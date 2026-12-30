@@ -88,6 +88,15 @@ Listen-server model: the host owns the simulation and also plays.
   (movement is owner-authoritative so it always feels instant), and
   `PlayerCommand`s for shared-state changes. Buttons pressed between sends are
   latched into the next one, so a one-frame tap still arrives.
+* **The host takes nothing on trust** (`oz_sim::referee`): sticks are clamped, and a
+  position is only taken if a body could have got there - no teleports, no running
+  faster than possible, no walking through walls, no flying, no areas still closed.
+  What cannot be is answered with a `Warp` back to the last honest place. It is
+  generous about lag, falls, pads, vehicles and the sea: `games/iron_town/tests/cheats.rs`
+  shows it every step of bots in matches on every map, and not one may be turned down.
+  A new way to move (a grapple, say) has to be known to `Pace` or `Trail::accepts`.
+  Orders are checked where they are carried out (distance, price, alive, host only),
+  and nobody can send more than a few a second.
 * The host broadcasts quantised snapshots (`EntState`, 17 bytes each),
   stamped with the host clock. Fast entities go in every snapshot; slow ones
   only in periodic full snapshots or when the set changes.

@@ -273,7 +273,7 @@ pub fn work_doors(
             continue;
         };
         let index = index as usize;
-        let near = players.iter().find(|(p, t, h, _)| p.id == order.player && h.alive() && map.doors.get(index).is_some_and(|d| d.center.distance(t.translation) < DOOR_REACH + 0.6));
+        let near = players.iter().find(|(p, t, h, _)| p.id == order.player && h.alive() && !state.is_downed(p.id) && map.doors.get(index).is_some_and(|d| d.center.distance(t.translation) < DOOR_REACH + 0.6));
         if let Some((_, from, ..)) = near {
             toggle(index, from.translation, &mut state, &mut fx);
         }

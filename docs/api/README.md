@@ -307,6 +307,7 @@ settings that are about the player rather than a game ([`shared`]).
 * [`oz_sim::player::flags`](oz_sim.md#oz_simplayerflags): Presentation bits in [`Player::flags`], replicated so others see what you are doing.
 * [`oz_sim::player::part`](oz_sim.md#oz_simplayerpart): Where a hit landed.
 * [`oz_sim::player::limb`](oz_sim.md#oz_simplayerlimb): Bits of [`Player::lost`].
+* [`oz_sim::referee`](oz_sim.md#oz_simreferee): The host's referee: what a guest's machine says is only taken if a body could have done it.
 * [`oz_sim::replay`](oz_sim.md#oz_simreplay): Bounded, versioned recordings taken from the authoritative simulation.
 * [`oz_sim::replay::archive`](oz_sim.md#oz_simreplayarchive): Stream an authoritative match to a replay file on a background writer.
 * [`oz_sim::revival`](oz_sim.md#oz_simrevival): Optional teammate revives for casual matches. The authority owns the timer, line-of-sight check and final score. Clients use the same crawl restrictions.

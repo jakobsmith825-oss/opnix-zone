@@ -4,7 +4,8 @@
 //!
 //! * The host owns the simulation. Clients send their input (and their own
 //!   position - movement is owner-authoritative so it feels instant) plus
-//!   [`PlayerCommand`]s for anything that changes shared state.
+//!   [`PlayerCommand`]s for anything that changes shared state. What cannot be is not
+//!   taken (see [`crate::referee`]).
 //! * The host broadcasts quantised [`Snapshot`]s (17 bytes per entity) at
 //!   20 Hz, dropping to 10 Hz for very large battles. Slow-changing entities
 //!   (structures, ore) only travel in periodic "full" snapshots or when the
@@ -24,9 +25,11 @@
 
 use crate::{
     combat::{Projectile, Solid},
+    custom::pads::Pads,
     enemy::Enemy,
     player::{Arsenal, Health, LocalPlayer, Player, PlayerInput},
-    session::{Carry, Content, LocalObserver, Map, MatchEntity, MatchSetup, PendingMatch, Seat, player_bundle},
+    referee::{Field, Pace, Tap},
+    session::{Carry, Content, LocalObserver, Map, MatchEntity, MatchSetup, PendingMatch, Seat, Statics, player_bundle},
     state::{CommandEvent, FxEvent, LobbyAction, MatchPhase, MatchState, NetRole, Phase, PlayerCommand, Rules},
     structures::{OreNode, Structure},
 };
@@ -45,7 +48,7 @@ use std::{
     time::Duration,
 };
 
-pub const PROTOCOL: u32 = 45;
+pub const PROTOCOL: u32 = 46;
 /// How long the host remembers someone who dropped, so they can reconnect into the same seat.
 pub const REJOIN_WINDOW: f32 = 600.0;
 /// How far behind the host's clock clients play back remote entities.
@@ -97,6 +100,8 @@ pub struct Remote {
     /// Where playback last put the entity (see [`smooth_remote`]); on the host, anything
     /// else having moved a remote player since means the authority teleported them.
     pub placed: Option<Vec3>,
+    /// Host: whether what a guest reports can be (see [`crate::referee`]).
+    pub trail: crate::referee::Trail,
 }
 
 /// A remote player's pose bits from a snapshot (see [`EntState`]).
@@ -109,8 +114,8 @@ pub struct Look {
     pub extra: u8,
 }
 
-/// Host: authority moves of a remote player (respawns, round resets, team swaps). Owner
-/// movement is trusted, so without this the guest's next position report would drag them
+/// Host: authority moves of a remote player (respawns, round resets, team swaps). Owners
+/// move themselves, so without this the guest's next position report would drag them
 /// straight back to where they were (where they died). Each move gets a number; the guest
 /// jumps there on hearing it and echoes the number back, and until then its reports are ignored.
 #[derive(Component, Clone, Copy, Debug)]
@@ -140,6 +145,7 @@ impl Remote {
     pub fn at(time: f32, pos: Vec3, yaw: f32) -> Self {
         let mut remote = Self::default();
         remote.push(time, pos, yaw);
+        remote.trail.reset(pos);
         remote
     }
 
@@ -163,6 +169,7 @@ impl Remote {
         self.samples.clear();
         self.samples.push_back((time, pos, yaw));
         self.placed = Some(pos);
+        self.trail.reset(pos);
     }
 
     pub fn push_look(&mut self, time: f32, look: Look) {
@@ -514,6 +521,8 @@ pub struct HostLink {
     pub grace: f32,
     /// Relaunches so far (see [`S2C::Relaunch`]).
     pub epoch: u32,
+    /// How many orders (and lines of chat) each guest may still give just now.
+    taps: HashMap<PeerId, (Tap, Tap)>,
     /// Custom games and maps sent round here.
     pub(crate) shelf: crate::share::Shelf,
 }
@@ -738,6 +747,7 @@ pub fn host_setup_with(rules: Rules, player_name: impl Into<String>, addr: &str,
         peers: HashMap::default(),
         observers: HashMap::default(),
         observer_targets: HashMap::default(),
+        taps: HashMap::default(),
         send_timer: 0.0,
         roster_at: 0.0,
         told: Vec::new(),
@@ -940,13 +950,33 @@ pub fn poll_joining(time: Res<Time>, joining: Option<ResMut<Joining>>, mut pendi
     }
 }
 
+/// How far from the host's vehicle a guest aboard may say to be: their own picture of it runs
+/// ahead by the delay of the line, metres.
+const DRIVING_SLACK: f32 = 15.0;
+const FLYING_SLACK: f32 = 45.0;
+/// Orders a guest may give a second, and in one go; the same for lines of chat.
+const ORDERS_PER_SECOND: f32 = 20.0;
+const ORDERS_IN_HAND: f32 = 60.0;
+const CHAT_PER_SECOND: f32 = 0.7;
+const CHAT_IN_HAND: f32 = 5.0;
+
+impl HostLink {
+    /// Whether another order from `peer` is taken: nobody floods the match with them.
+    fn orders_taken(&mut self, peer: PeerId, now: f32, command: &PlayerCommand) -> bool {
+        let (orders, words) = self.taps.entry(peer).or_insert((Tap::full(now, ORDERS_IN_HAND), Tap::full(now, CHAT_IN_HAND)));
+        // (A new name is told to everybody too.)
+        let heard_by_all = matches!(command, PlayerCommand::Chat(_) | PlayerCommand::Rename(_));
+        orders.take(now, ORDERS_PER_SECOND, ORDERS_IN_HAND) && (!heard_by_all || words.take(now, CHAT_PER_SECOND, CHAT_IN_HAND))
+    }
+}
+
 /// Host: accept players, apply their input, forward their commands.
 #[allow(clippy::too_many_arguments)]
 pub fn host_receive(
-    time: Res<Time>,
+    (time, real): (Res<Time>, Res<Time<Real>>),
     mut link: ResMut<NetLink>,
     content: Res<Content>,
-    map: Res<Map>,
+    (map, statics, pads): (Res<Map>, Res<Statics>, Option<Res<Pads>>),
     rules: Res<Rules>,
     modes: Res<crate::session::Modes>,
     state: Res<MatchState>,
@@ -962,6 +992,8 @@ pub fn host_receive(
         return;
     };
     let now = time.elapsed_secs();
+    // (The referee goes by the wall clock: the game's own stands still in a long frame.)
+    let wall = real.elapsed_secs();
     if let Some(beacon) = &link.beacon {
         let mode = modes.0.get(rules.mode as usize).map_or("MATCH", |m| m.name);
         let host_name = state.roster.iter().find(|r| r.id == 0).map_or("DEDICATED SERVER", |r| r.name.as_str());
@@ -1196,18 +1228,52 @@ pub fn host_receive(
                 };
                 match message {
                     C2S::Input { epoch, input, pos, view, warp } if epoch == link.epoch => {
-                        if let Some((entity, _, mut current, mut remote, _, moved)) = players.iter_mut().find(|(_, player, ..)| player.id == id) {
+                        if let Some((entity, player, mut current, mut remote, _, mut moved)) = players.iter_mut().find(|(_, player, ..)| player.id == id) {
+                            let input = crate::referee::tidy(input);
                             *current = input;
                             // Reports from before the guest heard about a teleport would undo it.
-                            let current_warp = match moved {
-                                Some(mut moved) => {
+                            let current_warp = match &mut moved {
+                                Some(moved) => {
                                     moved.acked = warp;
                                     !moved.pending()
                                 }
                                 None => true,
                             };
+                            if !current_warp || state.war.seat(id).is_some() {
+                                remote.trail.hear(wall);
+                            }
                             if pos.is_finite() && current_warp {
-                                remote.push(now, pos, input.yaw);
+                                if let Some((v, _)) = state.war.seat(id) {
+                                    // Aboard: wherever their vehicle is, near enough.
+                                    let slack = if v.kind.flies() { FLYING_SLACK } else { DRIVING_SLACK };
+                                    if v.pos.distance(pos) < slack {
+                                        remote.trail.reset(pos);
+                                        remote.push(now, pos, input.yaw);
+                                    }
+                                } else if player.form == crate::forge::form::WARDEN {
+                                    // Builders fly, through anything.
+                                    remote.trail.reset(pos);
+                                    remote.push(now, pos, input.yaw);
+                                } else {
+                                    let field = Field { map: &map, statics: &statics, pads: pads.as_deref(), doors: state.horde.doors };
+                                    let pace = Pace::of(&content, &rules, &state, &player, remote.trail.last());
+                                    if remote.trail.accepts(field, pace, wall, pos) {
+                                        remote.push(now, pos, input.yaw);
+                                    } else {
+                                        // Not where a body can have got to: back to where they were.
+                                        let at = remote.trail.last();
+                                        remote.reset(now, at, input.yaw);
+                                        match moved {
+                                            Some(mut warp) => {
+                                                warp.seq = warp.seq.wrapping_add(1).max(1);
+                                                warp.at = at;
+                                            }
+                                            None => {
+                                                commands.entity(entity).insert(Warp::new(at));
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             if view.is_finite() {
                                 commands.entity(entity).insert(crate::lagcomp::ViewTime(view));
@@ -1233,6 +1299,10 @@ pub fn host_receive(
                         }
                     }
                     C2S::Command { epoch, command } if epoch == link.epoch => {
+                        // Builders move many things a second; nobody else needs so many orders.
+                        if !matches!(command, PlayerCommand::Forge(_)) && !link.orders_taken(peer, wall, &command) {
+                            continue;
+                        }
                         orders.write(CommandEvent { player: id, command });
                     }
                     _ => {}
@@ -1240,6 +1310,7 @@ pub fn host_receive(
             }
             HostEvent::Disconnected(peer) => {
                 let token = link.tokens.remove(&peer).unwrap_or(0);
+                link.taps.remove(&peer);
                 link.observer_targets.remove(&peer);
                 if let Some(seat) = link.observers.remove(&peer) {
                     fx.write(FxEvent::notice(format!("{} LEFT", seat.name)));

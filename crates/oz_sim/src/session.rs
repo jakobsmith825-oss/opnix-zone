@@ -33,6 +33,8 @@ pub struct Map(pub Arc<GameMap>);
 #[derive(Resource, Clone, Deref)]
 pub struct Statics(pub Arc<StaticWorld>);
 
+/// How near a station somebody has to stand to use it, metres.
+pub const STATION_REACH: f32 = 3.4;
 /// Station footprint, shared by collision and placement checks.
 pub const STATION_HALF: Vec3 = Vec3::new(0.75, 1.1, 0.75);
 const CORE_HALF: Vec3 = Vec3::new(1.5, 0.45, 1.5);
