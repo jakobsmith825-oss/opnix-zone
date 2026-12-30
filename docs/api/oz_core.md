@@ -3808,6 +3808,12 @@ pub enum Layout {
     MillersDowns,
     /// Wild: a power works among basalt columns and streams of lava.
     EmberHollow,
+    /// Extraction: two holiday isles round a lagoon, a hotel and a fairground still lit.
+    LostResort,
+    /// Extraction: a city the forest has taken back, a river down its avenue.
+    Greenfall,
+    /// Extraction: a dark crater where giant mushrooms glow, a fallen ship in the middle.
+    GlowcapDeep,
 }
 ```
 
@@ -3821,7 +3827,11 @@ Which generator builds the map.
 * `pub fn leaves(self, roll: i32) -> [Paint; 2]` - The leaves of a tree or bush here, light and dark; `roll` (any whole number) picks one of the kinds that grow together.
 * `pub fn floor(self) -> Floor` - What is underfoot here, and so what grows.
 * `pub const WILD: [Layout; 8]` - The small maps made as open country: organic ground, winding paths, woods and undergrowth.
-* `pub fn is_wild(self) -> bool` - Whether this is one of [`Layout::WILD`].
+* `pub const ROAM: [Layout; 3]` - The open country of Extraction (which has its city besides): wild too, and larger.
+* `pub const EXTRACT: [Layout; 4]` - Extraction's maps.
+* `pub fn brightest(self) -> f32` - The most daylight there ever is here (1 is noon): some places are always in the dark.
+* `pub fn water_glow(self) -> [f32; 3]` - The light the water gives off by itself, where something lives in it.
+* `pub fn is_wild(self) -> bool` - Whether this is one of [`Layout::WILD`] or [`Layout::ROAM`].
 * `pub fn is_country(self) -> bool` - Whether the map is open country with a coast, roads that wind and things that grow: the battlefields and the small wild maps.
 * `pub fn is_great(self) -> bool` - The battlefields four kilometres across.
 * `pub fn horde_maps() -> impl Iterator<Item = Self>` - Every horde map, or just the one named in `OZ_MAP` (for testing one while working on it).
@@ -3885,6 +3895,7 @@ Everything needed to rebuild a map. This is what travels over the network.
 
 * `pub fn archipelago(seed: u64, biome: Biome) -> Self`
 * `pub fn town(seed: u64, biome: Biome) -> Self` - The random town: a big square of land about 230 m across, themed by its seed.
+* `pub fn extraction(layout: Layout, seed: u64, weather: Weather) -> Self` - One of [`Layout::EXTRACT`].
 * `pub fn metropolis(seed: u64, weather: Weather) -> Self` - Extraction's neon city: new streets and towers every seed.
 * `pub fn themed(seed: u64, biome: Biome, theme: Theme) -> Self` - The random town with a chosen theme: the first seed from `seed` on that rolls it.
 * `pub fn grid_town(layout: Layout, seed: u64, biome: Biome) -> Self` - A random street-grid town of the given layout ([`Layout::SmallTown`] or [`Layout::MediumTown`]): new streets every seed.
@@ -3915,6 +3926,8 @@ pub enum PropKind {
     Pine,
     /// A tree with nothing left on it.
     Bare,
+    /// A mushroom as tall as a tree, light under its cap.
+    Mushroom,
     /// Waist-high shrubs: hide in them, they stop nothing.
     Bush,
     /// A lamp post.
@@ -4520,6 +4533,8 @@ pub enum Floor {
     Autumn,
     /// Bare pale rock with thyme and dry grass in its cracks.
     Stone,
+    /// Dark ground where mushrooms grow, and glow.
+    Glow,
 }
 ```
 

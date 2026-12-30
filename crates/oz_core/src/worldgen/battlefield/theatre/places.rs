@@ -11,7 +11,7 @@ use crate::worldgen::{
 const RISE: f32 = 0.29;
 const TREAD: f32 = 0.34;
 /// How many can come in at one camp at once.
-const COMERS: usize = 6;
+pub(super) const COMERS: usize = 6;
 
 impl World {
     /// A straight flight of solid steps `width` wide, from `foot` up to `rise` above `low`, going
@@ -86,7 +86,7 @@ impl World {
     }
 
     /// A small lamp on a post, always lit: stone, wood or iron as it suits the place.
-    fn post_lamp(&mut self, p: Vec2, post: Paint, light: Paint) {
+    pub(super) fn post_lamp(&mut self, p: Vec2, post: Paint, light: Paint) {
         let foot = self.at(p);
         self.solid(Aabb::new(foot + Vec3::Y * 0.55, Vec3::new(0.13, 0.75, 0.13)), post);
         self.trim_part(Shape::Cube, light, foot + Vec3::Y * 1.45, Vec3::new(0.3, 0.32, 0.3), Quat::IDENTITY);
@@ -104,7 +104,7 @@ impl World {
             match floor {
                 Floor::Snow => self.cabin(rng, c, 0),
                 Floor::Desert => self.hut(rng, c, Vec2::new(3.8, 3.4), 1, Some(0)),
-                Floor::Jungle | Floor::Autumn => self.shelter(c, Vec2::new(3.6, 3.0), Paint::Thatch),
+                Floor::Jungle | Floor::Autumn | Floor::Glow => self.shelter(c, Vec2::new(3.6, 3.0), Paint::Thatch),
                 Floor::Ash => self.container(rng, c, false, 1),
                 Floor::Stone | Floor::Meadow => self.pavilion(c, colour),
             }
@@ -618,8 +618,8 @@ impl World {
     /// A ring of columns, some standing, some lying, round a floor of worn slabs.
     pub(super) fn colonnade(&mut self, rng: &mut Rng, stone: Paint) {
         let g = self.at(Vec2::ZERO).y;
-        self.round_core(Vec2::ZERO, 7.0, g - 0.5, g + 0.28, stone);
-        self.lathe(Vec2::ZERO, &[(8.0, g - 0.4), (8.0, g + 0.14), (7.5, g + 0.14), (7.5, g + 0.3), (0.0, g + 0.3)], stone, 28);
+        self.round_core(Vec2::ZERO, 7.0, g - 1.2, g + 0.28, stone);
+        self.lathe(Vec2::ZERO, &[(8.0, g - 1.2), (8.0, g + 0.14), (7.5, g + 0.14), (7.5, g + 0.3), (0.0, g + 0.3)], stone, 28);
         for k in 0..10 {
             let a = Vec2::from_angle(k as f32 * TAU / 10.0 + 0.15);
             let c = a * 6.5;

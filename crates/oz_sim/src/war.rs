@@ -673,7 +673,7 @@ const CHIP: f32 = 0.35;
 #[allow(clippy::too_many_arguments)]
 pub fn run_war(
     time: Res<Time>,
-    (map, content, rules, motors): (Res<Map>, Res<Content>, Res<Rules>, Res<parking::Motors>),
+    (content, rules, motors): (Res<Content>, Res<Rules>, Res<parking::Motors>),
     mut state: ResMut<MatchState>,
     mut traces: MessageReader<Trace>,
     mut bursts: MessageReader<Burst>,

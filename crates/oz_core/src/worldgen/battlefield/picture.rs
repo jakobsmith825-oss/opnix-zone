@@ -86,7 +86,7 @@ mod tests {
     #[test]
     fn every_map_is_known_by_its_stamp() {
         const STAMP: usize = 24;
-        let stamps: Vec<(Layout, Vec<[u8; 3]>)> = Layout::WAR.into_iter().chain(Layout::WILD).map(|l| (l, picture(l, STAMP))).collect();
+        let stamps: Vec<(Layout, Vec<[u8; 3]>)> = Layout::WAR.into_iter().chain(Layout::WILD).chain(Layout::ROAM).map(|l| (l, picture(l, STAMP))).collect();
         for (i, (a, one)) in stamps.iter().enumerate() {
             for (b, other) in stamps[i + 1..].iter().filter(|(b, _)| b.is_wild() == a.is_wild()) {
                 let apart = one.iter().zip(other).map(|(p, q)| (0..3).map(|k| (f32::from(p[k]) - f32::from(q[k])).powi(2)).sum::<f32>().sqrt()).sum::<f32>() / one.len() as f32;

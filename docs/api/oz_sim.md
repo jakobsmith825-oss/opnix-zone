@@ -2001,7 +2001,7 @@ The next round's contracts: a standard job, and two with modifiers.
 pub fn next_rules(rules: &Rules, run: Run, seed: u64) -> Rules
 ```
 
-The rules for the next round of a run: a new city, harder.
+The rules for the next round of a run: where its contract says, harder.
 
 ```rust
 pub fn hostile_health(round: u16) -> f32
@@ -2243,8 +2243,20 @@ pub const NAMES: [(u8, &str, &str); 5];
 ```
 
 ```rust
-pub const DISTRICTS: [&str; 8];
+pub const DISTRICTS: [&str; 11];
 ```
+
+```rust
+pub fn layout(district: u8) -> Layout
+```
+
+The map a district is on.
+
+```rust
+pub fn district_on(layout: Layout) -> u8
+```
+
+The first district on a map.
 
 ```rust
 pub fn bonus(mods: u8) -> f32
@@ -6961,6 +6973,18 @@ pub fn is_battle_map(choice: u8) -> bool
 ```
 
 ```rust
+pub const EXTRACT_MAP: u8 = 230;
+```
+
+Extraction's maps ([`Layout::EXTRACT`]) are counted from here on.
+
+```rust
+pub fn is_extract_map(choice: u8) -> bool
+```
+
+Whether a map choice is one of Extraction's.
+
+```rust
 pub const BATTLE_TEAM: u8 = 64;
 ```
 
@@ -7046,6 +7070,12 @@ pub fn battle_mode(modes: &Modes, mode: u8) -> bool
 ```
 
 Is this mode the Battlefield?
+
+```rust
+pub fn extract_mode(modes: &Modes, mode: u8) -> bool
+```
+
+Is this mode Extraction?
 
 ```rust
 pub fn one_squad(modes: &Modes, mode: u8) -> bool
@@ -7566,12 +7596,7 @@ Authority: nobody stands in lava for long, on whatever map it runs.
 ```rust
 pub fn run_war(
     time: Res<Time>,
-    (
-        map,
-        content,
-        rules,
-        motors,
-    ): (Res<Map>, Res<Content>, Res<Rules>, Res<parking::Motors>),
+    (content, rules, motors): (Res<Content>, Res<Rules>, Res<parking::Motors>),
     mut state: ResMut<MatchState>,
     mut traces: MessageReader<Trace>,
     mut bursts: MessageReader<Burst>,

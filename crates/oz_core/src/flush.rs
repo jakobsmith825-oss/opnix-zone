@@ -253,7 +253,7 @@ mod tests {
         use crate::worldgen::{Biome, Layout, Weather, World, WorldRecipe};
         let mut maps: Vec<WorldRecipe> = Layout::VERSUS.into_iter().map(|l| WorldRecipe::preset(l, Biome::IronShoals, Weather::Clear)).collect();
         maps.extend(Layout::HORDE.into_iter().map(WorldRecipe::horde));
-        maps.push(WorldRecipe::metropolis(5, Weather::Clear));
+        maps.extend(Layout::EXTRACT.into_iter().map(|l| WorldRecipe::extraction(l, 5, Weather::Clear)));
         maps.extend((1..5).map(|seed| WorldRecipe::town(seed, Biome::IronShoals)));
         maps.extend(Layout::WAR.into_iter().map(|l| WorldRecipe::war(l, Biome::IronShoals, Weather::Clear)));
         for recipe in maps {

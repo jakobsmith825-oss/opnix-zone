@@ -321,6 +321,14 @@ fn sprout_mesh(art: &Art, mesh: &mut MeshBuilder, sprout: &Sprout, salt: u32) {
             let size = Vec3::new(0.2, 0.13, 0.16) * s;
             art.add_part(mesh, &Part { shape: oz_core::model::Shape::Shard, paint: main, pos: foot + Vec3::Y * size.y * 0.5, size, rot: Quat::from_rotation_y(yaw), anim: oz_core::model::Anim::None }, Transform::IDENTITY);
         }
+        SproutKind::Cap => (0..4).for_each(|k| {
+            let turn = round(k, 4);
+            let tall = (0.14 + 0.24 * odd(k + 3)) * s;
+            let root = foot + turn * Vec3::Z * 0.2 * odd(k + 5) * s;
+            blade(art, mesh, root, turn, (0.0, tall, 0.05), main);
+            let wide = (0.12 + 0.12 * odd(k + 8)) * s;
+            art.add_part(mesh, &Part { shape: oz_core::model::Shape::Cone, paint: tip, pos: root + Vec3::Y * tall, size: Vec3::new(wide, wide * 0.55, wide), rot: Quat::IDENTITY, anim: oz_core::model::Anim::None }, Transform::IDENTITY);
+        }),
         SproutKind::Twig => {
             let way = Quat::from_rotation_y(yaw);
             for (k, bend) in [(0u32, 0.0f32), (1, 0.7), (2, -0.6)] {

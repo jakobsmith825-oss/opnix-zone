@@ -293,7 +293,7 @@ impl World {
                     let mut poly = clip(&rect, |p| keep * over(p));
                     for (k, a) in rim.iter().enumerate() {
                         let along = rim[(k + 1) % rim.len()] - *a;
-                        poly = clip(&poly, |p| along.perp_dot(p - *a));
+                        poly = clip(&poly, |p| (p - *a).perp_dot(along));
                     }
                     if poly.len() < 3 {
                         continue;
@@ -474,5 +474,23 @@ impl World {
         let lift = GROUND_PAINT + 0.0015 * (self.painted % 6) as f32;
         self.painted += 1;
         self.drape(Vec2::new(x0, z0), Vec2::new(x1, z1), lift, paint);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::WorldRecipe;
+
+    /// Worn ground covers what it should: nearly all of its square, and nothing outside its rim.
+    #[test]
+    fn worn_ground_lies_within_its_rim() {
+        let mut w = World::generate(WorldRecipe::preset(super::super::Layout::GullCove, super::super::Biome::IronShoals, super::super::Weather::Clear));
+        w.paving.clear();
+        let (c, half) = (Vec2::new(3.0, -70.0), Vec2::new(12.0, 7.0));
+        w.ground_worn(c, half, Paint::Cobble);
+        let area: f32 = w.paving.iter().map(|(_, [a, b, c])| { let (u, v) = (*b - *a, *c - *a); (u.x * v.z - u.z * v.x).abs() * 0.5 }).sum();
+        let all = 4.0 * half.x * half.y;
+        assert!(area > all * 0.8 && area < all, "{area} of {all}");
     }
 }

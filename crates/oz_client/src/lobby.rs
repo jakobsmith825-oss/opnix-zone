@@ -341,7 +341,7 @@ fn place(rules: &Rules) -> String {
         return map.name.clone();
     }
     if rules.extract {
-        return "NEON CITY".to_string();
+        return rules.recipe.layout.title().to_string();
     }
     match rules.recipe.layout {
         Layout::Town => format!("{} {}", rules.recipe.biome.look().title, Theme::from_seed(rules.recipe.seed).title()),
@@ -534,7 +534,7 @@ pub fn build_lobby(
             } else if page.0 == 1 {
                 if host { "MATCH SETTINGS".to_string() } else { "MATCH SETTINGS  (THE HOST CHANGES THESE)".to_string() }
             } else if rules.extract && host {
-                "LOOT THE CITY, GET TO A PICKUP TOGETHER, SHOP, GO AGAIN. STAY QUIET: THE ALERT CLIMBS.".to_string()
+                "FIND LOOT, GET TO A PICKUP TOGETHER, SHOP, GO AGAIN. STAY QUIET: THE ALERT CLIMBS.".to_string()
             } else if rules.hunt && host {
                 "CLEAR THE TOWN. HOSTILES HOLD IT AND LISTEN FOR YOU: STAY QUIET, USE SUPPRESSORS.".to_string()
             } else if host {
@@ -609,8 +609,8 @@ pub fn build_lobby(
                     rows.value(list, "SQUAD", format!("{n}"), LobbyAction::TeamSize);
                     rows.value(list, "THREAT", skill.to_string(), LobbyAction::BotSkill);
                 } else if rules.extract {
-                    // Every round is a fresh Neon City.
-                    fixed(list, "MAP", "NEON CITY  (NEW EVERY ROUND)".to_string());
+                    // Where the run begins; after that every contract has a place of its own.
+                    rows.value(list, "FIRST MAP", next_map_name.to_string(), LobbyAction::Map);
                     rows.value(list, "SQUAD", format!("{n}"), LobbyAction::TeamSize);
                     rows.settings(list, own_games);
                 } else if rules.battle || oz_sim::versus::is_battle_map(state.next_map) {
@@ -700,8 +700,8 @@ pub fn build_lobby(
                 ui::label(bottom, rules.custom.as_ref().map_or(mode.blurb, |v| v.game.blurb()), 14.0, ui::TEXT);
                 let map = if rules.forge.is_some() {
                     "FORGED MAP: BUILT BY HAND, WITH EVERYTHING WHERE ITS MAKER PUT IT."
-                } else if oz_sim::versus::is_battle_map(state.next_map) && coop.is_none() {
-                    oz_sim::versus::choice_layout(state.next_map).blurb()
+                } else if let Some(blurb) = Some(oz_sim::versus::choice_layout(state.next_map).blurb()).filter(|b| coop.is_none() && !b.is_empty()) {
+                    blurb
                 } else if coop.is_some() {
                     "A SET MAP BUILT FOR THIS MODE."
                 } else if !is_random_map(state.next_map) {

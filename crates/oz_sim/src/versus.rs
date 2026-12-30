@@ -42,6 +42,9 @@ pub const MAPS: u8 = 1 + Theme::ALL.len() as u8 + (Layout::VERSUS.len() - 1) as 
 
 /// The layout a map choice builds.
 pub fn choice_layout(choice: u8) -> Layout {
+    if is_extract_map(choice) {
+        return Layout::EXTRACT[((choice - EXTRACT_MAP) as usize).min(Layout::EXTRACT.len() - 1)];
+    }
     if is_battle_map(choice) {
         return Layout::WAR[((choice - BATTLE_MAP) as usize).min(Layout::WAR.len() - 1)];
     }
@@ -129,8 +132,17 @@ pub const COOP_SQUAD: u8 = 4;
 pub const BATTLE_MAP: u8 = 200;
 
 pub fn is_battle_map(choice: u8) -> bool {
-    choice >= BATTLE_MAP
+    (BATTLE_MAP..EXTRACT_MAP).contains(&choice)
 }
+
+/// Extraction's maps ([`Layout::EXTRACT`]) are counted from here on.
+pub const EXTRACT_MAP: u8 = 230;
+
+/// Whether a map choice is one of Extraction's.
+pub fn is_extract_map(choice: u8) -> bool {
+    choice >= EXTRACT_MAP
+}
+
 /// Most players a Battlefield team can have.
 pub const BATTLE_TEAM: u8 = 64;
 
@@ -166,6 +178,9 @@ pub fn map_choice(rules: &Rules) -> u8 {
     if rules.battle {
         return BATTLE_MAP + Layout::WAR.iter().position(|l| *l == rules.recipe.layout).unwrap_or(0) as u8;
     }
+    if rules.extract {
+        return EXTRACT_MAP + Layout::EXTRACT.iter().position(|l| *l == rules.recipe.layout).unwrap_or(0) as u8;
+    }
     if rules.horde {
         return MAPS + Layout::HORDE.iter().position(|layout| *layout == rules.recipe.layout).unwrap_or(0) as u8;
     }
@@ -177,7 +192,7 @@ pub fn map_choice(rules: &Rules) -> u8 {
 }
 
 pub fn map_title(choice: u8) -> &'static str {
-    if is_battle_map(choice) {
+    if is_battle_map(choice) || is_extract_map(choice) {
         return choice_layout(choice).title();
     }
     if choice >= MAPS {
@@ -194,6 +209,9 @@ pub fn map_title(choice: u8) -> &'static str {
 /// The world for a map choice. Towns roll their streets from `seed`; fixed maps only take
 /// their weather from it.
 pub fn map_recipe(choice: u8, seed: u64, biome: Biome) -> WorldRecipe {
+    if is_extract_map(choice) {
+        return WorldRecipe::extraction(choice_layout(choice), seed, Weather::from_seed(seed));
+    }
     if is_battle_map(choice) {
         return WorldRecipe::war(choice_layout(choice), Biome::IronShoals, Weather::Clear);
     }
@@ -289,6 +307,11 @@ pub fn coop_mode(modes: &Modes, mode: u8) -> Option<&ModeDef> {
 /// Is this mode the Battlefield?
 pub fn battle_mode(modes: &Modes, mode: u8) -> bool {
     modes.0.get(mode as usize).is_some_and(|m| (m.rules)(0).battle)
+}
+
+/// Is this mode Extraction?
+pub fn extract_mode(modes: &Modes, mode: u8) -> bool {
+    modes.0.get(mode as usize).is_some_and(|m| (m.rules)(0).extract)
 }
 
 /// Every human plays on one squad in this mode: co-op, or a terrorist hunt.
@@ -652,6 +675,8 @@ pub fn run_versus(
             2 => 0.0,
             _ => (0.5 + 0.6 * (state.clock / DAY_CYCLE * std::f32::consts::TAU).cos()).clamp(0.0, 1.0),
         };
+        // (Some places are never in full light.)
+        state.daylight *= rules.recipe.layout.brightest();
     }
     for order in orders.read() {
         if let PlayerCommand::Custom(wish) = &order.command {
@@ -778,8 +803,11 @@ pub fn run_versus(
                     // Battlefield brings its own maps; past it, the lobby's map is back.
                     if battle_mode(&modes, state.next_mode) {
                         state.next_map = Some(map_choice(&rules)).filter(|map| is_battle_map(*map)).unwrap_or(BATTLE_MAP);
-                    } else if is_battle_map(state.next_map) {
-                        state.next_map = Some(map_choice(&rules)).filter(|map| !is_battle_map(*map)).unwrap_or(0);
+                    } else if extract_mode(&modes, state.next_mode) {
+                        // (And so does Extraction.)
+                        state.next_map = Some(map_choice(&rules)).filter(|map| is_extract_map(*map)).unwrap_or(EXTRACT_MAP);
+                    } else if is_battle_map(state.next_map) || is_extract_map(state.next_map) {
+                        state.next_map = Some(map_choice(&rules)).filter(|map| !is_battle_map(*map) && !is_extract_map(*map)).unwrap_or(0);
                     }
                     let coop_now = coop_mode(&modes, state.next_mode).is_some();
                     if coop_now {
@@ -796,6 +824,9 @@ pub fn run_versus(
                 if battle_mode(&modes, state.next_mode) {
                     let maps = Layout::WAR.len() as i32;
                     state.next_map = BATTLE_MAP + (state.next_map.saturating_sub(BATTLE_MAP) as i32 + step as i32).rem_euclid(maps) as u8;
+                } else if extract_mode(&modes, state.next_mode) {
+                    let maps = Layout::EXTRACT.len() as i32;
+                    state.next_map = EXTRACT_MAP + (state.next_map.saturating_sub(EXTRACT_MAP) as i32 + step as i32).rem_euclid(maps) as u8;
                 } else if let Some(def) = coop_mode(&modes, state.next_mode) {
                     state.next_map = (state.next_map as i32 + step as i32).rem_euclid(coop_maps(def) as i32) as u8;
                 } else {
@@ -981,7 +1012,7 @@ pub fn run_versus(
                         transform.translation = bot.post;
                     }
                 }
-                let message = if rules.horde { "SURVIVE THE HORDE" } else if rules.extract { "LOOT THE CITY - GET TO A PICKUP" } else if rules.hunt { "CLEAR THE MAP" } else { "FIGHT" };
+                let message = if rules.horde { "SURVIVE THE HORDE" } else if rules.extract { "FIND THE LOOT - GET TO A PICKUP" } else if rules.hunt { "CLEAR THE MAP" } else { "FIGHT" };
                 fx.write(FxEvent::notice(message));
                 fx.write(FxEvent::Sound { sfx: Sfx::Horn, at: None });
             }

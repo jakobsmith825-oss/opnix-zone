@@ -16,24 +16,24 @@ pub(super) static ALL: [(Layout, &Design); 8] = [
 ];
 
 /// A small coast's raggedness, in metres.
-fn frayed(seed: u64, p: Vec2) -> f32 {
+pub(super) fn frayed(seed: u64, p: Vec2) -> f32 {
     9.0 * noise::fbm(seed ^ 0xc0, p.x * 0.017, p.y * 0.017, 3) + 2.5 * noise::fbm(seed ^ 0xc1, p.x * 0.07, p.y * 0.07, 2)
 }
 
 /// Lumps and hollows a person can hide behind.
-fn lumps(seed: u64, p: Vec2, tall: f32) -> f32 {
+pub(super) fn lumps(seed: u64, p: Vec2, tall: f32) -> f32 {
     tall * noise::fbm(seed ^ 0x1a, p.x * 0.026, p.y * 0.026, 3)
 }
 
 /// A path for people; a track for carts.
-const fn path(a: &'static str, b: &'static str) -> Link {
+pub(super) const fn path(a: &'static str, b: &'static str) -> Link {
     road(a, b, 2.4)
 }
-const fn track(a: &'static str, b: &'static str) -> Link {
+pub(super) const fn track(a: &'static str, b: &'static str) -> Link {
     road(a, b, 3.6)
 }
 
-const NOWHERE_OPEN: fn(Vec2) -> bool = |_| false;
+pub(super) const NOWHERE_OPEN: fn(Vec2) -> bool = |_| false;
 
 // ---------------------------------------------------------------------------------------------
 // Red Gorge: a river has cut a red plateau in two. Bridges join the rims; ramps at both ends lead
@@ -105,7 +105,7 @@ static RED_GORGE: Design = Design {
     rocky: NO_ROCK,
     rivers: &[Stream { line: &[(-34.0, -170.0, 0.0), (-12.0, -108.0, 0.0), (-22.0, -62.0, 0.0), (4.0, -18.0, 0.0), (-6.0, 26.0, 0.0), (22.0, 72.0, 0.0), (16.0, 170.0, 0.0)], half: 3.4 }],
     melts: &[],
-    green: Green { pines: 0.0, palms: 0.12, cactus: 0.52, dead: 0.14, rocks: 60 },
+    green: Green { pines: 0.0, palms: 0.12, cactus: 0.52, caps: 0.0, dead: 0.14, rocks: 60 },
     woods: 0.36,
     litter: rgb(150, 132, 74),
     farms: 0.0,
@@ -167,7 +167,7 @@ static GULL_COVE: Design = Design {
     rocky: NO_ROCK,
     rivers: &[],
     melts: &[],
-    green: Green { pines: 0.22, palms: 0.0, cactus: 0.0, dead: 0.03, rocks: 40 },
+    green: Green { pines: 0.22, palms: 0.0, cactus: 0.0, caps: 0.0, dead: 0.03, rocks: 40 },
     woods: 0.46,
     litter: rgb(96, 104, 58),
     farms: 0.0,
@@ -254,7 +254,7 @@ static OLD_QUARRY: Design = Design {
     // (The pool.)
     rivers: &[Stream { line: &[(12.0, 12.0, 0.0), (16.0, 6.0, 0.0), (14.0, -4.0, 0.0)], half: 6.0 }],
     melts: &[],
-    green: Green { pines: 0.45, palms: 0.0, cactus: 0.0, dead: 0.08, rocks: 70 },
+    green: Green { pines: 0.45, palms: 0.0, cactus: 0.0, caps: 0.0, dead: 0.08, rocks: 70 },
     woods: 0.42,
     litter: rgb(140, 126, 84),
     farms: 0.0,
@@ -323,7 +323,7 @@ static CLOUD_ABBEY: Design = Design {
     rocky: NO_ROCK,
     rivers: &[],
     melts: &[],
-    green: Green { pines: 0.30, palms: 0.0, cactus: 0.0, dead: 0.0, rocks: 50 },
+    green: Green { pines: 0.30, palms: 0.0, cactus: 0.0, caps: 0.0, dead: 0.0, rocks: 50 },
     woods: 0.50,
     litter: rgb(150, 122, 96),
     farms: 0.0,
@@ -396,7 +396,7 @@ static FROST_HOLLOW: Design = Design {
     rocky: NO_ROCK,
     rivers: &[],
     melts: &[],
-    green: Green { pines: 0.92, palms: 0.0, cactus: 0.0, dead: 0.08, rocks: 60 },
+    green: Green { pines: 0.92, palms: 0.0, cactus: 0.0, caps: 0.0, dead: 0.08, rocks: 60 },
     woods: 0.62,
     litter: rgb(186, 200, 216),
     farms: 0.0,
@@ -461,7 +461,7 @@ static SUNKEN_TEMPLE: Design = Design {
     rocky: NO_ROCK,
     rivers: &[],
     melts: &[],
-    green: Green { pines: 0.0, palms: 0.42, cactus: 0.0, dead: 0.03, rocks: 40 },
+    green: Green { pines: 0.0, palms: 0.42, cactus: 0.0, caps: 0.0, dead: 0.03, rocks: 40 },
     woods: 0.78,
     litter: rgb(70, 88, 42),
     farms: 0.0,
@@ -522,7 +522,7 @@ static MILLERS_DOWNS: Design = Design {
     rocky: NO_ROCK,
     rivers: &[Stream { line: &[(-24.0, -170.0, 0.0), (-10.0, -100.0, 0.0), (-20.0, -46.0, 0.0), (-26.0, 0.0, 0.0), (-6.0, 48.0, 0.0), (6.0, 96.0, 0.0), (-10.0, 170.0, 0.0)], half: 2.8 }],
     melts: &[],
-    green: Green { pines: 0.06, palms: 0.0, cactus: 0.0, dead: 0.02, rocks: 14 },
+    green: Green { pines: 0.06, palms: 0.0, cactus: 0.0, caps: 0.0, dead: 0.02, rocks: 14 },
     woods: 0.36,
     litter: rgb(104, 112, 56),
     farms: 80.0,
@@ -592,7 +592,7 @@ static EMBER_HOLLOW: Design = Design {
         Stream { line: &[(2.0, -72.0, 15.0), (-14.0, -58.0, 13.5), (-28.0, -30.0, 7.0), (-34.0, 6.0, 4.6), (-26.0, 40.0, 3.6), (-14.0, 74.0, 2.4), (-14.0, 128.0, -0.6)], half: 3.4 },
         Stream { line: &[(2.0, -72.0, 15.0), (18.0, -56.0, 13.0), (30.0, -28.0, 6.6), (35.0, 8.0, 4.6), (42.0, 40.0, 3.4), (86.0, 62.0, 1.8), (132.0, 78.0, -0.6)], half: 3.4 },
     ],
-    green: Green { pines: 0.0, palms: 0.0, cactus: 0.0, dead: 0.72, rocks: 90 },
+    green: Green { pines: 0.0, palms: 0.0, cactus: 0.0, caps: 0.0, dead: 0.72, rocks: 90 },
     woods: 0.30,
     litter: rgb(62, 50, 46),
     farms: 0.0,

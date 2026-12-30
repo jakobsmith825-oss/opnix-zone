@@ -59,6 +59,9 @@ impl World {
                 let mut plot = self.plot_at(Layout::Battlefield, h.level.at, h.level.yaw, h.level.half.max_element() + 9.0, h.seed, 0.0);
                 plot.style = h.style.paints();
                 plot.town_house(&mut rng, h);
+                if h.style == Style::Overgrown {
+                    plot.overgrow(&mut rng, h.level.half - 0.6, h.floors);
+                }
                 plot.finish_plot();
                 Guest { plot, at: h.level.at, yaw: h.level.yaw, lift: 0.0 }
             }
@@ -127,6 +130,14 @@ impl World {
             Kind::Mill => self.mill(rng),
             Kind::PowerWorks => self.power_works(rng),
             Kind::Colonnade => self.colonnade(rng, if stone == Paint::Rock { Paint::Marble } else { stone }),
+            Kind::Pad => self.landing_ground(),
+            Kind::Hotel => self.hotel(rng),
+            Kind::Fair => self.fairground(rng),
+            Kind::Flyover => self.flyover(rng),
+            Kind::Towers => self.green_towers(rng),
+            Kind::Observatory => self.observatory(rng),
+            Kind::Ship => self.fallen_ship(rng),
+            Kind::Crystals => self.crystal_garden(rng),
             Kind::Stilts => self.stilts(),
             Kind::KeepersHouse => self.keepers_house(rng),
         }
@@ -395,6 +406,10 @@ impl World {
         let (g, plan) = (ground(layout), plan_of(layout));
         self.pave_lanes();
         let points: Vec<(&'static str, Vec2)> = plan.stands.iter().filter(|s| !s.name.is_empty()).map(|s| (s.name, s.flag())).collect();
+        if let Some(pad) = plan.stands.iter().rev().find(|s| s.kind == Kind::Pad) {
+            // (Only one side starts from a camp here; whoever else there is starts at the last pad.)
+            self.team_spawns[1] = (0..places::COMERS).map(|k| pad.at + Vec2::from_angle(k as f32 * TAU / places::COMERS as f32) * 5.0).collect();
+        }
         self.areas.extend(points.iter().map(|(_, p)| Area { lo: *p - Vec2::splat(6.0), hi: *p + Vec2::splat(6.0), kind: AreaKind::Plaza }));
         self.war = Some(Box::new(WarLayout { points, pads: Vec::new(), bridges: plan.bridges.clone() }));
         self.spawn = plan.stands.iter().find(|s| s.kind == Kind::Headquarters(0)).map_or(Vec2::ZERO, |s| s.at);
@@ -554,6 +569,7 @@ impl Style {
             Style::Miners => (vec![Paint::Rust, Paint::Iron, Paint::Steel, Paint::Brick], vec![Paint::Dark, Paint::Rust], 0.4, 0.0),
             Style::Tropic => (vec![Paint::Bamboo, Paint::Cream, Paint::Teal, Paint::Coral, Paint::Bamboo], vec![Paint::Thatch, Paint::Thatch, Paint::Teal], 0.5, 0.5),
             Style::City => (vec![Paint::Brick, Paint::Concrete, Paint::Cream, Paint::Slate, Paint::Sandstone], vec![Paint::Slate, Paint::Dark], 0.4, 0.3),
+            Style::Overgrown => (vec![Paint::Concrete, Paint::Concrete, Paint::Brick, Paint::Bone, Paint::Moss], vec![Paint::Moss, Paint::Slate, Paint::Rust], 0.3, 0.2),
             Style::Hill => (vec![Paint::Cream, Paint::Sandstone, Paint::Cobble, Paint::Bone], vec![Paint::Rust, Paint::Coral, Paint::Rust], 0.6, 0.4),
         };
         Paints { walls, roofs, gable, hip }

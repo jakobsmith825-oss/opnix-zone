@@ -53,6 +53,8 @@ impl Style {
             Style::Tropic if r < 0.45 => (Form::Shack, v(3.2, 2.8), 1),
             Style::Tropic if r < 0.7 => (Form::Cabin, v(4.4, 3.6), 1),
             Style::Tropic => (Form::House, size(rng, (4.6, 5.8), (4.2, 5.0)), if rng.chance(0.4) { 2 } else { 1 }),
+            Style::Overgrown if r < 0.55 => (Form::Block, size(rng, (5.6, 7.8), (5.2, 6.8)), 2 + rng.below(3) as u32),
+            Style::Overgrown => (Form::House, size(rng, (5.0, 6.8), (4.6, 5.6)), 2),
             // Towers in the middle, then blocks, then brick houses.
             Style::City if r > 0.25 + out * 1.1 => (Form::Tower, v(9.6, 9.6), 1),
             Style::City if r < 0.75 => {

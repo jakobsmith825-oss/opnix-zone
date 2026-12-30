@@ -44,6 +44,7 @@ pub fn kinds(layout: Layout, biome: Biome) -> [Surface; KINDS] {
         Floor::Ash => [Scree, Basalt, Ground, Strand, Basalt, Ice],
         Floor::Jungle => [Turf, Ground, Litter, Strand, Crag, Ice],
         Floor::Autumn => [Turf, Litter, Litter, Strand, Crag, Ice],
+        Floor::Glow => [Ground, Scree, Litter, Strand, Crag, Ice],
         Floor::Stone => [Turf, Scree, Litter, Strand, Marble, Ice],
     }
 }

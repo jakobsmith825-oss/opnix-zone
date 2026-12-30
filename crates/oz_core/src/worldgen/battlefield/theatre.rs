@@ -15,7 +15,9 @@ use std::f32::consts::PI;
 mod build;
 pub(in crate::worldgen) mod wild;
 mod maps;
+mod fair;
 mod places;
+mod roam;
 mod small;
 mod routes;
 pub(super) mod settle;
@@ -153,6 +155,8 @@ pub enum Floor {
     Autumn,
     /// Bare pale rock with thyme and dry grass in its cracks.
     Stone,
+    /// Dark ground where mushrooms grow, and glow.
+    Glow,
 }
 
 /// A river or a stream of lava: points (x, z, height of the surface), and how far it reaches
@@ -200,6 +204,15 @@ pub(super) enum Kind {
     Colonnade,
     Stilts,
     KeepersHouse,
+    /// Where a helicopter comes for the squad; the first on the map is the first to be served.
+    Pad,
+    Hotel,
+    Fair,
+    Flyover,
+    Towers,
+    Observatory,
+    Ship,
+    Crystals,
 }
 
 /// Somewhere on the map: its key for the links, what the players call it if it is an objective,
@@ -226,6 +239,8 @@ pub(super) enum Style {
     Tropic,
     /// Towers in the middle, brick and stone round them.
     City,
+    /// A city long after: blocks and houses with their paint gone and ivy down their walls.
+    Overgrown,
     Hill,
 }
 
@@ -241,10 +256,11 @@ pub(super) struct Town {
 
 /// What grows and lies about.
 pub(super) struct Green {
-    /// Shares of the trees that are pines, palms, cactuses and dead.
+    /// Shares of the trees that are pines, palms, cactuses, giant mushrooms and dead.
     pub pines: f32,
     pub palms: f32,
     pub cactus: f32,
+    pub caps: f32,
     pub dead: f32,
     pub rocks: usize,
 }
@@ -303,6 +319,14 @@ impl Kind {
             Kind::PowerWorks => plain(&[(0.0, 0.0, 18.0, 12.0)], (0.0, -3.4), &[(0.0, -13.0), (-18.5, -8.0), (18.5, -3.0)], &[], 10.0),
             Kind::Colonnade => plain(&[(0.0, 0.0, 8.5, 8.5)], (3.2, 0.0), &[(0.0, -9.0), (0.0, 9.0), (-9.0, 0.0), (9.0, 0.0)], &[], 9.0),
             Kind::Stilts => plain(&[(0.0, -0.4, 3.0, 3.0)], (0.0, -3.4), &[(0.0, -4.4)], &[], 8.0),
+            Kind::Pad => plain(&[(0.0, 0.0, 10.5, 10.5)], (0.0, 0.0), &[(0.0, -11.5), (-11.5, 3.6), (11.5, -3.6)], &[], 11.0),
+            Kind::Hotel => plain(&[(0.0, 0.0, 15.5, 16.0)], (0.0, -14.6), &[(0.0, -17.0), (-16.5, 0.6), (16.5, 0.6)], &[], 11.0),
+            Kind::Fair => plain(&[(0.0, 0.0, 19.0, 14.5)], (0.0, -3.0), &[(0.0, -15.5), (-20.0, 1.6), (20.0, -3.4)], &[], 11.0),
+            Kind::Flyover => plain(&[(0.0, 0.0, 25.0, 7.0)], (3.0, 0.0), &[(-26.0, 0.0), (26.0, 0.8), (1.0, -8.0), (1.0, 8.0)], &[], 12.0),
+            Kind::Towers => plain(&[(0.0, 0.0, 18.0, 11.0)], (0.0, -6.0), &[(0.0, -12.0), (-19.0, -5.6), (19.0, -5.6)], &[], 11.0),
+            Kind::Observatory => plain(&[(1.0, 0.0, 12.5, 9.5)], (0.0, -2.6), &[(0.0, -10.5)], &[], 11.0),
+            Kind::Ship => plain(&[(0.0, 0.0, 14.5, 14.5)], (-13.0, 0.0), &[(-15.5, 0.0), (0.0, -15.5), (0.0, 15.5)], &[], 11.0),
+            Kind::Crystals => plain(&[(0.0, 1.0, 11.5, 10.5)], (0.0, -4.0), &[(0.0, -10.5), (-12.5, 0.0), (12.5, 1.0)], &[], 11.0),
             Kind::KeepersHouse => plain(&[(3.6, 0.6, 10.4, 6.6)], (3.8, -3.6), &[(3.4, -7.4), (14.6, -2.6)], &[], 9.0),
         }
     }
@@ -488,14 +512,14 @@ impl Melt {
 
 /// The great battlefields and the small maps made the same way.
 pub(super) fn design(layout: Layout) -> Option<&'static Design> {
-    maps::ALL.iter().chain(&small::ALL).find(|(l, _)| *l == layout).map(|(_, d)| *d)
+    maps::ALL.iter().chain(&small::ALL).chain(&roam::ALL).find(|(l, _)| *l == layout).map(|(_, d)| *d)
 }
 
 /// Every one of them, worked out the first time it is wanted.
 fn worked(layout: Layout) -> &'static (Ground, Plan4) {
-    const N: usize = maps::ALL.len() + small::ALL.len();
+    const N: usize = maps::ALL.len() + small::ALL.len() + roam::ALL.len();
     static ALL: [OnceLock<(Ground, Plan4)>; N] = [const { OnceLock::new() }; N];
-    let (k, d) = maps::ALL.iter().chain(&small::ALL).enumerate().find(|(_, (l, _))| *l == layout).map_or((0, maps::ALL[0].1), |(k, (_, d))| (k, *d));
+    let (k, d) = maps::ALL.iter().chain(&small::ALL).chain(&roam::ALL).enumerate().find(|(_, (l, _))| *l == layout).map_or((0, maps::ALL[0].1), |(k, (_, d))| (k, *d));
     ALL[k].get_or_init(|| plan(d))
 }
 

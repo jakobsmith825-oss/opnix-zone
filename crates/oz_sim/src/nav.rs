@@ -950,6 +950,30 @@ mod tests {
         }
     }
 
+    /// Extraction's open country: the squad can walk to every pad and every place with a name.
+    #[test]
+    fn a_squad_can_walk_to_every_pad() {
+        use oz_core::worldgen::{Layout, Weather};
+        for layout in Layout::ROAM {
+            let map = GameMap::generate(WorldRecipe::extraction(layout, 5, Weather::Clear));
+            let nav = Nav::build(&map, &map.statics());
+            let mut scratch = NavScratch::default();
+            for start in &map.team_spawns[0] {
+                let from = map.ground(start.x, start.y);
+                for (i, pad) in map.landing_zones.iter().enumerate() {
+                    let path = nav.path(&mut scratch, from, *pad).unwrap_or_else(|| panic!("{layout:?}: no way to pad {i} from {start}"));
+                    assert!(path.last().unwrap().xz().distance(pad.xz()) < 1.5, "{layout:?}: pad {i}");
+                }
+            }
+            let from = map.ground(map.team_spawns[0][0].x, map.team_spawns[0][0].y);
+            for (name, at) in &map.places {
+                // (Something may stand on the very middle of a place.)
+                let near = (0..60).map(|k| *at + Vec2::from_angle(k as f32 * 2.4) * (k as f32 * 0.3)).any(|p| nav.reaches(from, map.ground(p.x, p.y)));
+                assert!(near, "{layout:?}: no way to {name}");
+            }
+        }
+    }
+
     #[test]
     fn ladders_lead_up_onto_roofs() {
         // Find a town with a ladder, and path from its foot to the roof it reaches.

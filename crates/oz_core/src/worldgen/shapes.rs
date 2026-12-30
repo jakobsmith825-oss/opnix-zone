@@ -417,17 +417,36 @@ impl World {
 
     /// A rock outcrop: a few boulders, solid, irregular but clean-faced for cover.
     pub(crate) fn outcrop(&mut self, rng: &mut Rng, c: Vec2, size: f32) {
-        let stone = self.recipe.layout.stone();
+        // (In open country they lie every way round, and are of the hill, not of the masons' stone.)
+        let natural = self.recipe.layout.is_wild() || self.recipe.layout.is_great();
+        let stone = match self.recipe.layout.stone() {
+            Paint::Cobble | Paint::Concrete if natural => Paint::Rock,
+            Paint::Slate if natural => Paint::Basalt,
+            stone => stone,
+        };
+        let mut lie = self.detail_rng(c, 0x11e);
         let skin = self.blocks.len();
         let n = 2 + rng.below(3);
         for i in 0..n {
             let p = c + Vec2::new(rng.range(-size, size), rng.range(-size, size)) * 0.7;
             let half = Vec2::new(rng.range(0.8, 1.6), rng.range(0.8, 1.6)) * size.min(2.5) * 0.6;
             let height = if i == 0 { rng.range(1.6, 2.8) * size.min(2.0) * 0.7 + 0.8 } else { rng.range(COVER_HEIGHT, 1.9) };
+            let first = self.blocks.len();
             let top = self.boxed(p, half, height, stone);
             // A cap that overhangs a little.
             if rng.chance(0.5) {
                 self.solid(Aabb::span(Vec3::new(p.x - half.x * 0.7, top, p.y - half.y * 0.7), Vec3::new(p.x + half.x * 0.6, top + 0.35, p.y + half.y * 0.8)), stone);
+            }
+            if natural {
+                let yaw = lie.range(0.0, std::f32::consts::FRAC_PI_2);
+                for b in &mut self.blocks[first..] {
+                    b.aabb = b.aabb.turned(yaw);
+                }
+                // (Rooted deep enough that no corner shows daylight on a slope.)
+                const ROOTS: f32 = 0.8;
+                let foot = &mut self.blocks[first].aabb;
+                foot.half.y += ROOTS * 0.5;
+                foot.center.y -= ROOTS * 0.5;
             }
         }
         // Drawn as rock, not boxes, with stones round the foot.

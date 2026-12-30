@@ -162,6 +162,12 @@ pub(in crate::worldgen::battlefield) enum Sight {
     Garden,
     /// Bales and a cart.
     Hay,
+    /// Deck chairs under parasols, nobody in them.
+    Loungers,
+    /// Cars left in a line, grown over.
+    Cars,
+    /// Mushrooms in a ring, and light enough to read by.
+    Caps,
 }
 
 impl World {
@@ -202,6 +208,8 @@ impl World {
                     (PropKind::Bare, rng.range(3.0, 7.0))
                 } else if r < green.dead + green.cactus {
                     (PropKind::Crate, 0.0)
+                } else if r > 1.0 - green.caps {
+                    (PropKind::Mushroom, rng.range(3.2, 9.5) * deep * if rng.chance(0.12) { 1.6 } else { 1.0 })
                 } else if r < green.dead + green.cactus + green.palms {
                     (PropKind::Palm, rng.range(4.4, 8.2))
                 } else if r < green.dead + green.cactus + green.palms + green.pines {
@@ -270,7 +278,7 @@ impl World {
                 last = (last + 1 + rng.below(d.sights.len() - 1)) % d.sights.len();
                 let sight = d.sights[last];
                 // Room for it.
-                self.props.retain(|prop| Vec2::new(prop.pos.x, prop.pos.z).distance(p) > ROOM * 0.75 || !matches!(prop.kind, PropKind::Tree | PropKind::Pine | PropKind::Palm | PropKind::Bare | PropKind::Bush | PropKind::Rock));
+                self.props.retain(|prop| Vec2::new(prop.pos.x, prop.pos.z).distance(p) > ROOM * 0.75 || !matches!(prop.kind, PropKind::Tree | PropKind::Pine | PropKind::Palm | PropKind::Bare | PropKind::Mushroom | PropKind::Bush | PropKind::Rock));
                 self.sight(sight, p, dice.range(0.0, TAU), &mut dice);
             }
         }
@@ -527,8 +535,10 @@ impl World {
             }
             Sight::Boat => {
                 let paint = *rng_pick(rng.unit(), &[Paint::Teal, Paint::Coral, Paint::Mustard, Paint::Cream]);
-                // (Its keel is in the sand.)
-                self.beam(foot, yaw, Vec3::Y * 0.04, Vec3::new(0.62, 0.4, 1.9), paint);
+                // (Its keel is in the sand, and on a slope its low side is.)
+                let low = [(-0.6, -1.9), (0.6, -1.9), (-0.6, 1.9), (0.6, 1.9)].map(|(x, z)| at(self, x, z).y).into_iter().fold(f32::MAX, f32::min);
+                let foot = foot.with_y(foot.y.min(low + 0.9));
+                self.beam(foot, yaw, Vec3::Y * -0.14, Vec3::new(0.62, 0.58, 1.9), paint);
                 for s in [-1.0, 1.0f32] {
                     self.trim_part(Shape::Cube, paint, foot + turn * Vec3::new(s * 0.78, 0.62, 0.1), Vec3::new(0.08, 0.6, 3.5), turn * Quat::from_rotation_z(-s * 0.3));
                     self.trim_part(Shape::Cube, paint, foot + turn * Vec3::new(s * 0.4, 0.66, -2.15), Vec3::new(0.08, 0.6, 1.3), turn * Quat::from_rotation_y(-s * 0.7));
@@ -578,6 +588,53 @@ impl World {
                     self.trim_part(Shape::Cylinder, Paint::Wood, hub, Vec3::new(1.15, 0.09, 1.15), Quat::from_rotation_y(yaw + 0.4) * Quat::from_rotation_z(TAU / 4.0));
                 }
             }
+            Sight::Loungers => {
+                let cloth = *rng_pick(rng.unit(), &[Paint::Coral, Paint::Teal, Paint::Mustard, Paint::Cream]);
+                for (x, z, t) in [(-1.9, 0.0, 0.12), (1.7, 0.3, -0.2), (4.2, -1.0, 0.5)] {
+                    let q = at(self, x, z);
+                    let own = Quat::from_rotation_y(yaw + t);
+                    self.beam(q, yaw + t, Vec3::Y * 0.12, Vec3::new(0.36, 0.24, 0.8), Paint::Bone);
+                    self.trim_part(Shape::Cube, cloth, q + Vec3::Y * 0.4, Vec3::new(0.72, 0.08, 1.6), own);
+                    self.trim_part(Shape::Cube, cloth, q + own * Vec3::new(0.0, 0.66, -1.02), Vec3::new(0.72, 0.08, 0.86), own * Quat::from_rotation_x(0.75));
+                }
+                // The parasols: one up, one blown over.
+                let q = at(self, 0.0, -0.4);
+                self.beam(q, yaw, Vec3::Y * 1.2, Vec3::new(0.06, 1.3, 0.06), Paint::Bone);
+                self.trim_part(Shape::Cone, cloth, q + Vec3::Y * 2.6, Vec3::new(3.0, 0.7, 3.0), turn * Quat::from_rotation_z(0.1));
+                self.trim_part(Shape::Cone, Paint::Cream, q + Vec3::Y * 2.86, Vec3::new(1.5, 0.36, 1.5), turn * Quat::from_rotation_z(0.1));
+                let q = at(self, -4.2, 2.0);
+                self.trim_part(Shape::Cone, cloth, q + Vec3::Y * 0.75, Vec3::new(2.6, 0.6, 2.6), turn * Quat::from_rotation_z(1.25));
+                self.stick(q, yaw, Vec3::new(0.0, 0.7, 0.0), Vec3::new(1.9, 0.15, 0.0), 0.05, Paint::Bone);
+                // And a ball.
+                self.trim_part(Shape::Shard, Paint::Coral, at(self, 2.6, 2.6) + Vec3::Y * 0.24, Vec3::splat(0.5), turn);
+            }
+            Sight::Cars => {
+                for (x, z, t) in [(-2.8, -1.4, 0.1), (0.4, 0.9, -0.25), (3.4, -1.0, 0.4)] {
+                    let q = at(self, x, z);
+                    let own = Quat::from_rotation_y(yaw + t);
+                    let coat = *rng_pick(rng.unit(), &[Paint::Rust, Paint::Teal, Paint::Mustard, Paint::Bone, Paint::Rust]);
+                    self.beam(q, yaw + t, Vec3::Y * 0.3, Vec3::new(0.88, 0.52, 2.0), coat);
+                    self.beam(q, yaw + t, Vec3::new(0.0, 1.04, -0.15), Vec3::new(0.76, 0.28, 1.05), Paint::Dark);
+                    self.trim_part(Shape::Cube, coat, q + own * Vec3::new(0.0, 1.35, -0.15), Vec3::new(1.5, 0.07, 1.9), own);
+                    for (wx, wz) in [(-0.84, -1.25), (0.84, -1.25), (-0.84, 1.25), (0.84, 1.25)] {
+                        self.trim_part(Shape::Cylinder, Paint::Polymer, q + own * Vec3::new(wx, 0.22, wz), Vec3::new(0.62, 0.2, 0.62), own * Quat::from_rotation_z(TAU / 4.0));
+                    }
+                    // What has grown over it since.
+                    for _ in 0..5 {
+                        let v = Vec3::new(rng.range(-0.8, 0.8), rng.range(0.7, 1.4), rng.range(-1.9, 1.9));
+                        self.trim_part(Shape::Shard, *rng_pick(rng.unit(), &[Paint::Moss, Paint::Leaf, Paint::LeafLight]), q + own * v, Vec3::new(rng.range(0.4, 1.0), rng.range(0.2, 0.5), rng.range(0.5, 1.1)), own * Quat::from_rotation_y(v.z));
+                    }
+                }
+            }
+            Sight::Caps => {
+                let light = *rng_pick(rng.unit(), &[Paint::Aether, Paint::Violet]);
+                let n = 5 + rng.below(3);
+                for k in 0..n {
+                    let q = p + Vec2::from_angle(k as f32 * TAU / n as f32 + yaw) * rng.range(2.6, 4.4);
+                    self.props.push(Prop { kind: PropKind::Mushroom, pos: self.at(q) - Vec3::Y * 0.1, yaw: rng.range(0.0, TAU), scale: rng.range(1.6, 4.6) });
+                }
+                self.lights.push(MapLight { at: foot + Vec3::Y * 2.0, paint: light, intensity: 90_000.0, range: 15.0, flicker: Flicker::Pulse, ..Default::default() });
+            }
         }
     }
 }
@@ -595,6 +652,8 @@ pub enum SproutKind {
     Stone,
     /// A fallen branch.
     Twig,
+    /// A clump of small mushrooms that glow.
+    Cap,
     /// A row of what the field grows.
     Wheat,
     Maize,
@@ -690,6 +749,13 @@ impl World {
         let rock = layout.stone();
         let green = [Paint::Moss, Paint::LeafLight];
         match floor {
+            Floor::Glow => match roll {
+                r if r < 0.03 => make(rng, SproutKind::Stone, (0.4, 1.7), [rock; 2]),
+                r if r < 0.07 + 0.16 * wood => make(rng, SproutKind::Cap, (0.5, 1.6), [Paint::Bone, *rng_pick(roll, &[Paint::Aether, Paint::Violet, Paint::Aether, Paint::Blue])]),
+                r if r < 0.12 + 0.3 * wood => make(rng, SproutKind::Fern, (0.6, 1.4), [Paint::Teal, Paint::Purple]),
+                r if r < 0.2 + 0.45 * meadow => make(rng, if meadow > 0.6 { SproutKind::Tall } else { SproutKind::Grass }, (0.7, 1.2), [Paint::Navy, Paint::Teal]),
+                _ => None,
+            },
             Floor::Snow => match roll {
                 r if r < 0.03 => make(rng, SproutKind::Stone, (0.4, 1.6), [rock; 2]),
                 r if r < 0.03 + 0.16 * wood => make(rng, SproutKind::Twig, (0.6, 1.4), [Paint::Wood; 2]),

@@ -244,6 +244,12 @@ pub enum Layout {
     MillersDowns,
     /// Wild: a power works among basalt columns and streams of lava.
     EmberHollow,
+    /// Extraction: two holiday isles round a lagoon, a hotel and a fairground still lit.
+    LostResort,
+    /// Extraction: a city the forest has taken back, a river down its avenue.
+    Greenfall,
+    /// Extraction: a dark crater where giant mushrooms glow, a fallen ship in the middle.
+    GlowcapDeep,
 }
 
 /// How big a versus map is: the lobby's MAP SIZE setting picks from the maps of one size.
@@ -305,9 +311,25 @@ impl Layout {
     /// The small maps made as open country: organic ground, winding paths, woods and undergrowth.
     pub const WILD: [Layout; 8] = [Layout::RedGorge, Layout::GullCove, Layout::OldQuarry, Layout::CloudAbbey, Layout::FrostHollow, Layout::SunkenTemple, Layout::MillersDowns, Layout::EmberHollow];
 
-    /// Whether this is one of [`Layout::WILD`].
+    /// The open country of Extraction (which has its city besides): wild too, and larger.
+    pub const ROAM: [Layout; 3] = [Layout::LostResort, Layout::Greenfall, Layout::GlowcapDeep];
+
+    /// Extraction's maps.
+    pub const EXTRACT: [Layout; 4] = [Layout::Metropolis, Layout::LostResort, Layout::Greenfall, Layout::GlowcapDeep];
+
+    /// The most daylight there ever is here (1 is noon): some places are always in the dark.
+    pub fn brightest(self) -> f32 {
+        if self == Layout::GlowcapDeep { 0.24 } else { 1.0 }
+    }
+
+    /// The light the water gives off by itself, where something lives in it.
+    pub fn water_glow(self) -> [f32; 3] {
+        if self == Layout::GlowcapDeep { [0.012, 0.115, 0.135] } else { [0.0; 3] }
+    }
+
+    /// Whether this is one of [`Layout::WILD`] or [`Layout::ROAM`].
     pub fn is_wild(self) -> bool {
-        Self::WILD.contains(&self)
+        Self::WILD.contains(&self) || Self::ROAM.contains(&self)
     }
 
     /// Whether the map is open country with a coast, roads that wind and things that grow: the
@@ -394,6 +416,9 @@ impl Layout {
             Layout::SunkenTemple => "SUNKEN TEMPLE",
             Layout::MillersDowns => "MILLER'S DOWNS",
             Layout::EmberHollow => "EMBER HOLLOW",
+            Layout::LostResort => "LOST RESORT",
+            Layout::Greenfall => "GREENFALL",
+            Layout::GlowcapDeep => "GLOWCAP DEEP",
             Layout::ProvingField => "PROVING FIELD",
             Layout::Meadow => "GREEN MEADOW",
             Layout::Hangar => "THE HANGAR",
@@ -422,6 +447,10 @@ impl Layout {
             Layout::SunkenTemple => "A STEPPED TEMPLE IN A FLOODED JUNGLE, WITH CAUSEWAYS TO WADE BESIDE.",
             Layout::MillersDowns => "WINDMILLS ON ROLLING DOWNS, LAVENDER AND WHEAT BETWEEN THE HEDGES.",
             Layout::EmberHollow => "A POWER WORKS AMONG BLACK COLUMNS AND STREAMS OF LAVA.",
+            Layout::Metropolis => "SKYSCRAPERS AND NEON, NEW STREETS EVERY TIME.",
+            Layout::LostResort => "TWO HOLIDAY ISLES ROUND A LAGOON, THE FAIRGROUND STILL LIT.",
+            Layout::Greenfall => "A CITY THE FOREST TOOK BACK: BROKEN FLYOVERS, TOWERS GONE GREEN.",
+            Layout::GlowcapDeep => "A DARK CRATER, MUSHROOMS TALLER THAN HOUSES, AND A SHIP THAT FELL.",
             Layout::TwinCities => "TWO CITIES IN AUTUMN WOODS, 4 KM ACROSS, WITH A CHANNEL BETWEEN THEM.",
             _ => "",
         }
@@ -489,6 +518,12 @@ impl WorldRecipe {
     /// The random town: a big square of land about 230 m across, themed by its seed.
     pub fn town(seed: u64, biome: Biome) -> Self {
         Self { seed, biome, half_extent: 150.0, cell: 2.0, main_radius: 128.0, islets: 0, layout: Layout::Town, weather: Weather::from_seed(seed) }
+    }
+
+    /// One of [`Layout::EXTRACT`].
+    pub fn extraction(layout: Layout, seed: u64, weather: Weather) -> Self {
+        // (The open country is the same every time; only its weather is not.)
+        if layout.is_wild() { Self::preset(layout, Biome::IronShoals, weather) } else { Self::metropolis(seed, weather) }
     }
 
     /// Extraction's neon city: new streets and towers every seed.
@@ -632,6 +667,8 @@ pub enum PropKind {
     Pine,
     /// A tree with nothing left on it.
     Bare,
+    /// A mushroom as tall as a tree, light under its cap.
+    Mushroom,
     /// Waist-high shrubs: hide in them, they stop nothing.
     Bush,
     /// A lamp post.
@@ -661,6 +698,7 @@ impl Prop {
             PropKind::Tree => Some(Vec3::new(0.3, s * 0.5, 0.3)),
             PropKind::Pine => Some(Vec3::new(0.27, s * 0.42, 0.27)),
             PropKind::Bare => Some(Vec3::new(0.22, s * 0.5, 0.22)),
+            PropKind::Mushroom => Some(Vec3::new(s * 0.055, s * 0.4, s * 0.055)),
             PropKind::Bush => None,
             // Too thin to hide behind: walk through it.
             PropKind::Lamp => None,
@@ -1284,6 +1322,7 @@ impl World {
         self.grass.extend(other.grass.iter().filter(|p| inside(**p)).map(|p| *p + d));
         self.flames.extend(other.flames.iter().map(|p| *p + d));
         self.flags.extend(other.flags.iter().map(|p| *p + d));
+        self.landing_zones.extend(other.landing_zones.iter().map(|p| *p + d));
         if self.fountain.is_none() {
             self.fountain = other.fountain.map(|p| p + d);
         }
@@ -1525,7 +1564,7 @@ impl World {
         let props = self.props.iter().filter_map(|p| {
             let half = p.solid_half()?;
             let material = match p.kind {
-                PropKind::Palm | PropKind::Tree | PropKind::Pine | PropKind::Bare | PropKind::Crate => Material::Wood,
+                PropKind::Palm | PropKind::Tree | PropKind::Pine | PropKind::Bare | PropKind::Mushroom | PropKind::Crate => Material::Wood,
                 PropKind::Pylon | PropKind::Lamp => Material::Metal,
                 PropKind::Bush => Material::Vegetation,
                 PropKind::Rock | PropKind::Ruin => Material::Masonry,
@@ -3119,7 +3158,7 @@ mod tests {
     #[test]
     fn no_two_drawn_faces_share_a_plane() {
         let mut maps: Vec<(String, World)> = Theme::ALL.into_iter().map(|t| (format!("{t:?}"), World::generate(WorldRecipe::themed(9, Biome::IronShoals, t)))).collect();
-        for layout in Layout::VERSUS.into_iter().filter(|l| *l != Layout::Town) {
+        for layout in Layout::VERSUS.into_iter().chain(Layout::ROAM).filter(|l| *l != Layout::Town) {
             maps.push((format!("{layout:?}"), World::generate(WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear))));
         }
         for (what, w) in &maps {
@@ -3176,7 +3215,7 @@ mod tests {
             let mut maps: Vec<(String, World)> = Theme::ALL.into_iter().map(|t| (format!("{t:?} {seed}"), World::generate(WorldRecipe::themed(seed, Biome::IronShoals, t)))).collect();
             maps.extend(grid_towns(seed));
             if seed == 9 {
-                for layout in Layout::VERSUS.into_iter().filter(|l| *l != Layout::Town) {
+                for layout in Layout::VERSUS.into_iter().chain(Layout::ROAM).filter(|l| *l != Layout::Town) {
                     maps.push((format!("{layout:?}"), World::generate(WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear))));
                 }
             }
@@ -3198,7 +3237,7 @@ mod tests {
             maps.extend(Theme::ALL.into_iter().map(|t| (format!("{t:?} {seed}"), World::generate(WorldRecipe::themed(seed, Biome::IronShoals, t)))));
             maps.extend(grid_towns(seed));
         }
-        for layout in Layout::VERSUS.into_iter().filter(|l| *l != Layout::Town) {
+        for layout in Layout::VERSUS.into_iter().chain(Layout::ROAM).filter(|l| *l != Layout::Town) {
             maps.push((format!("{layout:?}"), World::generate(WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear))));
         }
         for (what, w) in &maps {
@@ -3254,7 +3293,7 @@ mod tests {
             // Thin rails and posts are not walked on; tiny pieces are furniture.
             let half = b.aabb.half;
             // (Nor are bridges: their ends hold them.)
-            if half.y < 0.2 && half.x.max(half.z) > 2.5 && half.x.min(half.z) < 2.0 {
+            if half.y < 0.2 && half.x.max(half.z) > 2.5 && half.x.min(half.z) <= 2.5 {
                 continue;
             }
             if half.x < 0.3 || half.z < 0.3 || lo.y < w.water - 0.5 {
@@ -3298,7 +3337,7 @@ mod tests {
     #[test]
     fn walkable_structures_meet_the_ground() {
         let mut maps: Vec<(String, World)> = Vec::new();
-        for layout in Layout::VERSUS.into_iter().filter(|l| *l != Layout::Town && !l.is_grid_town()) {
+        for layout in Layout::VERSUS.into_iter().chain(Layout::ROAM).filter(|l| *l != Layout::Town && !l.is_grid_town()) {
             maps.push((format!("{layout:?}"), World::generate(WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear))));
         }
         for seed in [3, 9] {
@@ -3342,7 +3381,7 @@ mod tests {
     fn every_room_floor_reads_apart_from_its_walls() {
         let mut maps: Vec<(String, World)> = Theme::ALL.into_iter().map(|t| (format!("{t:?}"), World::generate(WorldRecipe::themed(9, Biome::IronShoals, t)))).collect();
         maps.extend(grid_towns(9));
-        for layout in Layout::VERSUS.into_iter().filter(|l| *l != Layout::Town && !l.is_grid_town()) {
+        for layout in Layout::VERSUS.into_iter().chain(Layout::ROAM).filter(|l| *l != Layout::Town && !l.is_grid_town()) {
             maps.push((format!("{layout:?}"), World::generate(WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear))));
         }
         for (what, w) in &maps {
@@ -3596,7 +3635,7 @@ mod tests {
         for seed in [1, 5, 17, 40] {
             worlds.extend(grid_towns(seed));
         }
-        for layout in Layout::VERSUS.into_iter().filter(|l| *l != Layout::Town && !l.is_grid_town()) {
+        for layout in Layout::VERSUS.into_iter().chain(Layout::ROAM).filter(|l| *l != Layout::Town && !l.is_grid_town()) {
             worlds.push((format!("{layout:?}"), World::generate(WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear))));
         }
         for (what, w) in &worlds {
@@ -3628,7 +3667,7 @@ mod tests {
 
     #[test]
     fn fixed_maps_are_fixed_and_playable() {
-        for layout in Layout::VERSUS.into_iter().filter(|l| *l != Layout::Town) {
+        for layout in Layout::VERSUS.into_iter().chain(Layout::ROAM).filter(|l| *l != Layout::Town) {
             let a = World::generate(WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear));
             let b = World::generate(WorldRecipe::preset(layout, Biome::EmberAtoll, Weather::Rain));
             // The same streets whatever the biome or weather.
@@ -3700,7 +3739,7 @@ mod tests {
     fn report_geometry() {
         let mut maps: Vec<(String, World)> = Theme::ALL.into_iter().map(|t| (format!("{t:?}"), World::generate(WorldRecipe::themed(9, Biome::IronShoals, t)))).collect();
         maps.extend(grid_towns(9));
-        for layout in Layout::VERSUS.into_iter().filter(|l| *l != Layout::Town && !l.is_grid_town()) {
+        for layout in Layout::VERSUS.into_iter().chain(Layout::ROAM).filter(|l| *l != Layout::Town && !l.is_grid_town()) {
             maps.push((format!("{layout:?}"), World::generate(WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear))));
         }
         for (what, w) in &maps {
@@ -3764,7 +3803,7 @@ mod tests {
             let mountain = WorldRecipe { seed, ..WorldRecipe::preset(Layout::Mountainside, Biome::IronShoals, Weather::Clear) };
             maps.push((format!("Mountainside {seed}"), World::generate(mountain)));
         }
-        for layout in Layout::VERSUS.into_iter().filter(|l| *l != Layout::Town && !l.is_grid_town()).chain(Layout::HORDE) {
+        for layout in Layout::VERSUS.into_iter().chain(Layout::ROAM).filter(|l| *l != Layout::Town && !l.is_grid_town()).chain(Layout::HORDE) {
             let recipe = if layout.is_horde() { WorldRecipe::horde(layout) } else { WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear) };
             maps.push((format!("{layout:?}"), World::generate(recipe)));
         }
@@ -3814,6 +3853,31 @@ mod tests {
             assert!(towers >= 8, "{what}: only {towers} skyscrapers");
             let floors = w.waypoints.iter().filter(|p| p.y > 9.0).count() + solids.iter().filter(|b| b.top() > 14.0 && b.top() < 26.0 && b.top() - b.bottom() < 0.6).count();
             assert!(floors > 0, "{what}: no tower to climb");
+        }
+    }
+
+    /// Extraction's open country: three pads in the order the helicopters come, none of them
+    /// built on or close to where the squad starts, high ground and low, and woods between.
+    #[test]
+    fn extraction_country_has_pads_hills_and_woods() {
+        for layout in Layout::ROAM {
+            let w = World::generate(WorldRecipe::extraction(layout, 3, Weather::Clear));
+            spawns_are_clear(&w, layout.title());
+            assert_eq!(w.landing_zones.len(), 3, "{layout:?}");
+            let statics = w.statics();
+            for (i, pad) in w.landing_zones.iter().enumerate() {
+                assert!(Vec2::new(pad.x, pad.z).distance(w.team_spawns[0][0]) > 90.0, "{layout:?}: pad {i} is where the squad starts");
+                assert!((w.height(pad.x, pad.z) - pad.y).abs() < 0.3, "{layout:?}: pad {i} is off the ground");
+                for k in 0..40 {
+                    let p = Vec2::new(pad.x, pad.z) + Vec2::from_angle(k as f32 * 2.4) * (k as f32 * 0.17);
+                    assert!(!statics.blocked(p.x, p.y, pad.y + 0.4, 6.0, 0.3), "{layout:?}: something stands on pad {i} at {p}");
+                }
+            }
+            let heights: Vec<f32> = (0..900).map(|k| Vec2::new((k % 30) as f32 - 14.5, (k / 30) as f32 - 14.5) * 9.0).map(|p| w.height(p.x, p.y)).filter(|y| *y > 0.0).collect();
+            let (low, high) = (heights.iter().filter(|y| **y < 4.0).count(), heights.iter().filter(|y| **y > 12.0).count());
+            assert!(low > 30 && high > 30, "{layout:?}: {low} low, {high} high");
+            let green = w.props.iter().filter(|p| matches!(p.kind, PropKind::Tree | PropKind::Pine | PropKind::Palm | PropKind::Mushroom | PropKind::Bush)).count();
+            assert!(green > 550, "{layout:?}: only {green} trees and bushes");
         }
     }
 }

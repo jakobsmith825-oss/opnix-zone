@@ -159,6 +159,41 @@ fn prop_model(prop: &Prop) -> BlockModel {
             }
             model
         }
+        PropKind::Mushroom => {
+            // Three kinds: broad and flat, a bell, and one with a second growing out of its foot.
+            let kind = ((prop.yaw * 1000.0) as i32).rem_euclid(3);
+            let (skin, gills) = [(Paint::Purple, Paint::Violet), (Paint::Teal, Paint::Aether), (Paint::Coral, Paint::Violet)][((prop.yaw * 77.0) as i32).rem_euclid(3) as usize];
+            let mut model = BlockModel::new();
+            let mut grow = |foot: Vec3, s: f32, flat: bool| {
+                let lean = Vec3::new((prop.yaw * 3.0).sin(), 0.0, (prop.yaw * 5.0).cos()) * 0.05 * s;
+                let (knee, neck) = (foot + Vec3::Y * 0.4 * s + lean * 0.3, foot + Vec3::Y * 0.8 * s + lean);
+                let (wide, tall) = if flat { (0.86 * s, 0.24 * s) } else { (0.56 * s, 0.42 * s) };
+                let mut add = |shape, paint, pos: Vec3, size: Vec3| model.parts.push(Part { shape, paint, pos, size, rot: Quat::IDENTITY, anim: Anim::None });
+                add(Shape::Cone, Paint::Bone, foot + Vec3::Y * 0.12 * s, Vec3::new(0.2 * s, 0.26 * s, 0.2 * s));
+                // The light is a disc under the cap, and a ring round the stem.
+                add(Shape::Cylinder, gills, neck - Vec3::Y * 0.012 * s, Vec3::new(wide * 0.9, 0.024 * s, wide * 0.9));
+                add(Shape::Cylinder, Paint::Bone, foot + Vec3::Y * 0.58 * s + lean * 0.6, Vec3::new(0.19 * s, 0.03 * s, 0.19 * s));
+                for (k, (r, y, h)) in [(1.0, 0.0, 0.34), (0.86, 0.3, 0.32), (0.6, 0.58, 0.3)].into_iter().enumerate() {
+                    add(Shape::Cylinder, skin, neck + Vec3::Y * (y + h * 0.5) * tall, Vec3::new(wide * r, h * tall, wide * r));
+                    if k > 0 {
+                        for n in 0..4 {
+                            let a = prop.yaw + (n as f32 + 0.5 * k as f32) * TAU / 4.0;
+                            add(Shape::Shard, Paint::Cream, neck + Vec3::new(a.cos() * wide * r * 0.5, (y + h * 0.5) * tall, a.sin() * wide * r * 0.5), Vec3::splat(0.075 * s));
+                        }
+                    }
+                }
+                add(Shape::Cone, skin, neck + Vec3::Y * 0.98 * tall, Vec3::new(wide * 0.6, 0.22 * tall, wide * 0.6));
+                for (a, b, thick) in [(foot, knee, 0.12), (knee, neck, 0.095)] {
+                    model.parts.push(Part { shape: Shape::Cylinder, paint: Paint::Bone, pos: (a + b) * 0.5, size: Vec3::new(thick * s, a.distance(b) + 0.02 * s, thick * s), rot: Quat::from_rotation_arc(Vec3::Y, (b - a).normalize()), anim: Anim::None });
+                }
+            };
+            grow(Vec3::ZERO, s, kind != 1);
+            if kind == 2 {
+                let a = prop.yaw * 9.0;
+                grow(Vec3::new(a.cos(), 0.0, a.sin()) * 0.2 * s, 0.42 * s, false);
+            }
+            model
+        }
         PropKind::Bush => {
             let mut model = BlockModel::new()
                 .shard(Paint::Leaf, [0.0, 0.45 * s, 0.0], [1.0 * s, 0.7 * s, 0.9 * s])

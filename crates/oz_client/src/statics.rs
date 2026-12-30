@@ -337,7 +337,7 @@ fn detail_range(thickness: f32, fov: f32, height: f32, least: f32) -> f32 {
     thickness * height / (2.0 * (fov * 0.5).tan() * least)
 }
 
-fn cull_detail(cameras: Query<(&Camera, &Transform, &Projection), With<WorldCamera>>, mut tiles: Query<(&Detail, &bevy::camera::primitives::Aabb, &mut Visibility)>) {
+pub(crate) fn cull_detail(cameras: Query<(&Camera, &Transform, &Projection), With<WorldCamera>>, mut tiles: Query<(&Detail, &bevy::camera::primitives::Aabb, &mut Visibility)>) {
     let Ok((camera, eye, Projection::Perspective(lens))) = cameras.single() else { return };
     let height = camera.physical_target_size().map_or(720.0, |s| s.y as f32);
     let least = crate::lod::leniency() * 0.7;

@@ -66,7 +66,7 @@ impl World {
         for r in &mut self.ramps {
             r.planes.iter_mut().for_each(|p| p.z += by);
         }
-        for p in self.roofs.iter_mut().flat_map(|h| &mut h.points).chain(self.paving.iter_mut().flat_map(|t| &mut t.1)).chain(&mut self.grass).chain(&mut self.flames).chain(&mut self.flags).chain(&mut self.waypoints).chain(&mut self.fountain) {
+        for p in self.roofs.iter_mut().flat_map(|h| &mut h.points).chain(self.paving.iter_mut().flat_map(|t| &mut t.1)).chain(&mut self.grass).chain(&mut self.flames).chain(&mut self.flags).chain(&mut self.waypoints).chain(&mut self.fountain).chain(&mut self.landing_zones) {
             p.y += by;
         }
     }
@@ -92,7 +92,7 @@ impl World {
             prop.pos = lift(prop.pos);
             prop.yaw += yaw;
         }
-        for p in self.roofs.iter_mut().flat_map(|h| &mut h.points).chain(self.paving.iter_mut().flat_map(|t| &mut t.1)).chain(&mut self.grass).chain(&mut self.flames).chain(&mut self.flags).chain(&mut self.waypoints).chain(&mut self.fountain) {
+        for p in self.roofs.iter_mut().flat_map(|h| &mut h.points).chain(self.paving.iter_mut().flat_map(|t| &mut t.1)).chain(&mut self.grass).chain(&mut self.flames).chain(&mut self.flags).chain(&mut self.waypoints).chain(&mut self.fountain).chain(&mut self.landing_zones) {
             *p = lift(*p);
         }
         for r in &mut self.ramps {
