@@ -55,7 +55,7 @@ impl Set<'_> {
         let q = self.to(p);
         if self.layer == usize::MAX { return q }
         let w = self.c.corner();
-        if self.c.layers[self.layer].reach < 30.0 { q } else { Vec3::new(q.x, self.c.height(q.x + w.x, q.z + w.z).max(q.y - 0.7) + p.y, q.z) }
+        if self.c.layers[self.layer].reach < 30.0 { q } else { Vec3::new(q.x, self.c.height(q.x + w.x, q.z + w.z).max(q.y - p.y - 0.7) + p.y, q.z) }
     }
     fn put(&mut self, m: &BlockModel, p: [f32; 3], yaw: f32) {
         let at = self.lay(Vec3::from(p));
@@ -634,6 +634,18 @@ mod tests {
             assert!(!c.layers[layer].model.parts.is_empty());
             assert!(c.layers[layer].model.parts.iter().all(|p| p.pos.is_finite() && p.pos.distance(Vec3::new(32.0, 0.0, 32.0)) < 9.0), "{what:?}");
         }
+    }
+
+    #[test]
+    fn bunting_hangs_below_its_string() {
+        let w = World { seed: 4, downtown: World::new(4).downtown };
+        let mut c = make(&w, IVec2::new(9, 9));
+        c.layers.push(Layer { model: BlockModel::new(), reach: REACH_OUT, middle: Vec3::ZERO });
+        let (layer, mut rng) = (c.layers.len() - 1, Rng::new(3));
+        let at = Vec3::new(32.0, c.height(32.0 + c.corner().x, 32.0 + c.corner().z), 32.0);
+        outside(&mut Set { c: &mut c, rng: &mut rng, layer, at, yaw: 0.0 }, Out::Birthday);
+        let high = |s: Shape| c.layers[layer].model.parts.iter().filter(|p| p.shape == s).map(|p| p.pos.y).fold(f32::MIN, f32::max);
+        assert!(high(Shape::Cone) < high(Shape::Cube) + 1.3, "{} {}", high(Shape::Cone), high(Shape::Cube));
     }
 
     #[test]

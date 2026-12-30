@@ -102,7 +102,7 @@ fn step(p: Paint) -> Cue {
     match p {
         Paint::Planks | Paint::Oak | Paint::Walnut | Paint::Wood => Cue::StepWood,
         Paint::Metal | Paint::Iron | Paint::Steel | Paint::Rust | Paint::Gunmetal => Cue::StepMetal,
-        Paint::White | Paint::Haze => Cue::StepSnow,
+        Paint::White | Paint::Snow => Cue::StepSnow,
         Paint::Concrete | Paint::Tile | Paint::Lino | Paint::Brick | Paint::Slate | Paint::Rock => Cue::StepHard,
         _ => Cue::StepSoft,
     }

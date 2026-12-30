@@ -79,6 +79,19 @@ fn inside(r: &[i32; 4], (x, y): (i32, i32)) -> bool {
     x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]
 }
 
+/// A name in so many letters: what comes before the thing itself goes first, whole words of it.
+pub fn short(name: &str, most: usize) -> String {
+    let mut left = name;
+    while left.chars().count() > most && let Some((_, rest)) = left.split_once(' ') { left = rest }
+    cut(left, most)
+}
+/// The beginning of something, and a sign that there is more.
+pub fn cut(words: &str, most: usize) -> String {
+    if words.chars().count() <= most { return words.into() }
+    let kept: String = words.chars().take(most.saturating_sub(2)).collect();
+    format!("{}..", kept.trim_end())
+}
+
 impl Ui {
     /// Time goes on for what moves on a page. Call it once a frame, before `begin`.
     pub fn tick(&mut self, dt: f32) {
@@ -249,6 +262,14 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_that_is_too_long_keeps_what_it_is() {
+        assert_eq!(short("BLISTERING KITCHEN KNIFE", 16), "KITCHEN KNIFE");
+        assert_eq!(short("KNIFE", 16), "KNIFE");
+        assert_eq!(short("REFRIGERATORDOOR", 8), "REFRIG..");
+        assert_eq!(cut("SOMEBODY CALLED MARROW", 14), "SOMEBODY CAL..");
+    }
 
     fn page(ui: &mut Ui, said: Said) -> Vec<(u32, Did)> {
         ui.begin(640, 360, said, 1);

@@ -515,12 +515,11 @@ fn car(game: &Game, cast: &mut Cast, easel: &mut Easel, meshes: &mut Assets<Mesh
     }
     let f = c.kind.facts();
     if c.kind != CarKind::Bike {
-        let seat = f.seats[0];
-        easel.light(meshes, key((who, "steer")), key("steering"), Transform { translation: root.transform_point(Vec3::new(seat.x, seat.y + 0.72, seat.z - 0.52)), rotation: turned * Quat::from_rotation_x(-0.45) * Quat::from_rotation_z(-c.steer * 1.6), scale: Vec3::ONE }, props::steering);
+        easel.light(meshes, key((who, "steer")), key("steering"), Transform { translation: root.transform_point(Car::wheel_at(c.kind)), rotation: turned * Quat::from_rotation_x(-0.45) * Quat::from_rotation_z(-c.steer * 1.6), scale: Vec3::ONE }, props::steering);
     }
     if c.lamps && c.parts[2] > 0.08 {
         shines.push(Shine { at: root.transform_point(Vec3::new(0.0, f.half.y * 0.8, -f.half.z - 5.0)), rgb: [1.0, 0.86, 0.62], power: 1.5, reach: 24.0 });
-        shines.push(Shine { at: root.transform_point(Vec3::new(0.0, f.half.y * 0.9, f.half.z + 0.6)), rgb: [1.0, 0.1, 0.06], power: 0.3, reach: 6.0 });
+        shines.push(Shine { at: root.transform_point(Vec3::new(0.0, f.half.y * 0.9, f.half.z + 1.8)), rgb: [1.0, 0.1, 0.06], power: 0.3, reach: 4.0 });
     }
     if runs { fx.smoke(root.transform_point(Vec3::new(f.half.x * 0.5, 0.3, f.half.z + 0.1)), 0.09, 0.5, dt * if c.parts[0] < 0.4 { 14.0 } else { 4.0 }) }
     let pace = c.pace().abs();

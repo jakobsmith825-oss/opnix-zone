@@ -1,7 +1,7 @@
 //! Every page there is: the title, lives, joining, the pack, the map, benches, shops, settings. Each is
 //! written down anew every frame with [`Ui`], and does what was asked of it on the spot.
 
-use super::{chart::{self, Atlas, View}, signs::{self, Look, Sign}, options::{Do, KNOBS, Options, PAGES, name_buttons}, saves::{self, LIVES}, ui::{Did, Ui}};
+use super::{chart::{self, Atlas, View}, signs::{self, Look, Sign}, options::{Do, KNOBS, Options, PAGES, name_buttons}, saves::{self, LIVES}, ui::{Did, Ui, cut, short}};
 use crate::{
     data::{bodies::PAINTS, lore::NOTES, recipes::{Made, Place, RECIPES, Works}, skills::{Perk, SKILL_MOST, Skill, level_next, skill_next}, stuff::{Element, Heap, KINDS, Rare, Sort, Stuff}},
     net::Visit,
@@ -511,7 +511,7 @@ fn describe(ui: &mut Ui, desk: &mut Desk, g: &Game, i: &Item, x: i32, compare: b
     let ink = rare_ink(i.rare());
     ui.c.rect(x, 34, 1, 108, LINE);
     let mut y = 148;
-    for l in wrap(&i.name(), 100) { ui.c.bold(x + 6, y, 2, ink, &l); y += 18 }
+    for l in wrap(&i.name(), 100) { ui.c.bold(x + 6, y, 2, ink, &l); y += 20 }
     ui.c.text(x + 6, y, 1, DIM, &format!("{}  LEVEL {}", i.rare().name(), i.level()));
     if let (true, Some(n)) = (i.level() > g.hero.life.level + 2, Some(())) { let () = n; ui.c.right(x + 206, y, 1, BAD, "OVER YOUR HEAD") }
     y += 14;
@@ -652,7 +652,7 @@ fn more(ui: &mut Ui, desk: &mut Desk, g: &mut Game, s: Slot) {
     } else if !matches!(s, Slot::Blade) { all.push(("TAKE IT OFF".into(), 5)) }
     let (w, y0) = (196, 60);
     let x = 150;
-    ui.panel([x, y0, w, 26 + all.len() as i32 * 17], &i.name().chars().take(30).collect::<String>());
+    ui.panel([x, y0, w, 26 + all.len() as i32 * 17], &short(&i.name(), 30));
     let mut did = None;
     for (n, (t, k)) in all.iter().enumerate() { if ui.row(60 + n as u32, x + 6, y0 + 21 + n as i32 * 17, w - 12, PALE, t, "").accept { did = Some(*k) } }
     if ui.back() { desk.more = None; return }
@@ -806,7 +806,7 @@ fn map(ui: &mut Ui, desk: &mut Desk, g: &mut Game, now: f32) -> String {
         let s = list[n];
         ui.plate(at, did.on);
         signs::draw(&mut ui.c, s, at[0] + 12, at[1] + 8, Some(s.yaw), 1.0, 0.0);
-        ui.c.text(at[0] + 23, at[1] + 5, 1, if did.on { PALE } else { s.ink }, &s.name.chars().take(14).collect::<String>());
+        ui.c.text(at[0] + 23, at[1] + 5, 1, if did.on { PALE } else { s.ink }, &cut(&s.name, 15));
         if n > 0 { ui.c.right(at[0] + at[2] - 4, at[1] + 5, 1, DIM, &distance(s.at.distance(hero))) }
         if did.on { row_of = Some(n); chosen = did.accept; if stepped || did.accept && clicked { fly = Some(flat(s.at)) } }
     });
@@ -815,7 +815,7 @@ fn map(ui: &mut Ui, desk: &mut Desk, g: &mut Game, now: f32) -> String {
     let y = h - 90;
     ui.c.plate(x, y, 160, 70, [12, 12, 18, 226], LINE);
     if let Some(q) = &errand {
-        ui.c.text(x + 6, y + 5, 1, AMBER, &q.name.chars().take(25).collect::<String>());
+        ui.c.text(x + 6, y + 5, 1, AMBER, &cut(&q.name, 25));
         let mut yy = y + 16;
         for l in wrap(&q.about, 148).iter().take(3) { ui.c.text(x + 6, yy, 1, DIM, l); yy += 10 }
         ui.c.text(x + 6, y + 48, 1, GOOD, &q.line());
@@ -896,7 +896,7 @@ fn trade(ui: &mut Ui, desk: &mut Desk, g: &mut Game) -> String {
     ui.c.plate(c, h - 42, wide, 24, if t.across.they_shook { [40, 78, 44, 240] } else { [16, 16, 23, 200] }, if t.across.they_shook { GOOD } else { LINE });
     ui.c.centred(c + wide / 2, h - 34, 1, if t.across.they_shook { PALE } else { DIM }, &if t.across.they_shook { format!("{name} HOLDS OUT A HAND") } else { "NOT YET".to_string() });
     if t.across.shook { ui.c.frame(b - 1, h - 43, wide + 2, 26, GOOD) }
-    if let Some((i, at)) = look { super::hud::card(&mut ui.c, &mut desk.icons, g, &i, at + (wide - 164).max(0), 60) }
+    if let Some((i, at)) = look { super::hud::card(&mut ui.c, &mut desk.icons, g, &i, at + (wide - 164).max(0), 49 + table_h - 128) }
     if did.accept { g.shake() }
     if let Some((n, whole)) = lay { match mine[n] { Loot::Item(i) => g.lay_item(i), Loot::Heap(x) => g.lay_heap(x.what, if whole { i32::from(x.many) } else { 5 }) } }
     if let Some(n) = back { match give[n] { Loot::Item(i) => g.lay_item(i), Loot::Heap(x) => g.lay_heap(x.what, -i32::from(x.many)) } }
@@ -1012,8 +1012,9 @@ fn notes(ui: &mut Ui, desk: &mut Desk, g: &Game) {
     // Paper, with a fold across it.
     ui.c.rect(x + 3, 53, w, h, [0, 0, 0, 160]);
     ui.c.rect(x, 50, w, h, [206, 194, 164, 255]);
-    ui.c.rect(x, 50 + h / 2, w, 1, [180, 166, 136, 255]);
-    ui.c.bold(x + 20, 64, 1, [70, 48, 40, 255], n.title);
+    ui.c.rect(x + w / 2, 50, 1, h, [190, 177, 147, 255]);
+    ui.c.text(x + 20, 64, 1, [120, 48, 34, 255], n.title);
+    ui.c.rect(x + 20, 75, canvas::width(n.title), 1, [120, 48, 34, 255]);
     for (i, l) in lines.iter().enumerate() { ui.c.text(x + 20, 84 + i as i32 * 13, 1, [44, 40, 44, 255], l); }
 }
 
@@ -1022,7 +1023,7 @@ fn loot_row(ui: &mut Ui, desk: &mut Desk, at: [i32; 4], l: &Loot, on: bool, righ
     let (name, ink) = match l { Loot::Item(i) => (i.name(), rare_ink(i.rare())), Loot::Heap(h) => (format!("{} {}", h.many, h.what.name()), PALE) };
     match l { Loot::Item(i) => desk.icons.item(&mut ui.c, i, [at[0] + 5, at[1] + 2, 40, at[3] - 4], 1.0), Loot::Heap(h) => desk.icons.stuff(&mut ui.c, h.what, [at[0] + 13, at[1] + 2, 24, at[3] - 4], 1.0) }
     let most = ((at[2] - 50 - canvas::width(right) - 12) / 6).max(4) as usize;
-    ui.c.text(at[0] + 50, at[1] + at[3] / 2 - 3, 1, ink, &name.chars().take(most).collect::<String>());
+    ui.c.text(at[0] + 50, at[1] + at[3] / 2 - 3, 1, ink, &short(&name, most));
     ui.c.right(at[0] + at[2] - 6, at[1] + at[3] / 2 - 3, 1, if can { AMBER } else { BAD }, right);
 }
 
@@ -1207,13 +1208,16 @@ fn teacher(ui: &mut Ui, g: &mut Game) {
     let mut take = None;
     for (n, s) in Skill::ALL.into_iter().enumerate() {
         let (level, by) = g.hero.life.skills[n];
-        let at = [14, 54 + n as i32 * 30, 460, 27];
+        let at = [14, 54 + n as i32 * 30, 300, 27];
         let did = ui.spot(1 + n as u32, at, false, true);
         ui.plate(at, did.on);
         ui.c.text(24, at[1] + 5, 1, PALE, s.name());
-        ui.c.text(130, at[1] + 5, 1, DIM, s.about());
-        ui.c.right(466, at[1] + 5, 1, AMBER, &level.to_string());
-        ui.c.bar(24, at[1] + 19, 430, 2, by / skill_next(level.min(SKILL_MOST - 1)), GREEN);
+        if did.on {
+            ui.c.bold(334, 56, 2, AMBER, s.name());
+            ui.c.block(334, 80, (ui.c.w - 350).min(280), DIM, s.about());
+        }
+        ui.c.right(306, at[1] + 5, 1, AMBER, &level.to_string());
+        ui.c.bar(24, at[1] + 19, 280, 2, by / skill_next(level.min(SKILL_MOST - 1)), GREEN);
         if did.accept { take = Some(s) }
     }
     if let Some(s) = take { if price.is_some() { g.take_lesson(s) } else { ui.deny() } }

@@ -147,3 +147,24 @@ fn a_boarded_house_is_dark_and_they_come_through_in_the_end() {
     assert!(hit || g.foes.iter().all(|f| f.id != id), "it stands outside and does nothing");
     assert!(g.clock < DAY_SECONDS * 2.0);
 }
+
+/// How long the rules take while the land flies past, at night. `cargo test -p coldstart --test life -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn how_long_a_step_takes() {
+    let mut g = Game::open(WorldSave { seed: 5, clock: DAY_SECONDS + 60.0, ..WorldSave::default() }, Life::new("TEST"));
+    let mut took = Vec::new();
+    for n in 0..1800 {
+        // As fast as a car goes, to the north.
+        let to = g.hero.at + Vec3::new(0.0, 0.0, -30.0 / 60.0);
+        let y = g.places.ground(to.x, to.z);
+        g.move_to(Vec3::new(to.x, y + 0.1, to.z));
+        let since = std::time::Instant::now();
+        g.step(&Input { fire: n % 9 == 0, ..Input::default() });
+        took.push(since.elapsed().as_secs_f32() * 1000.0);
+        std::thread::sleep(std::time::Duration::from_millis(8));
+    }
+    took.sort_by(f32::total_cmp);
+    let at = |part: f32| took[((took.len() - 1) as f32 * part) as usize];
+    println!("A STEP: {:.2} ms middling, {:.2} at 95%, {:.2} at 99%, {:.2} at worst; {} foes", at(0.5), at(0.95), at(0.99), at(1.0), g.foes.len());
+}

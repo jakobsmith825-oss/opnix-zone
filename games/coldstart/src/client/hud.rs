@@ -94,7 +94,7 @@ fn lesson(g: &Game, o: &Options) -> Option<usize> {
     let h = &g.hero;
     let near = g.foes.iter().filter(|f| f.alive() && f.wild() && f.hunts()).map(|f| f.at.distance(h.at)).fold(99.0, f32::min);
     let wants = |n: usize| match n {
-        0 => true, 1 => g.prompt().is_some(), 2 => near < 25.0 && matches!(h.life.hand, Hand::Gun(_)), 3 => near < 4.0, 4 => g.foes.iter().any(|f| f.mood == Mood::Wind && f.at.distance(h.at) < 5.0), 5 => g.foes.iter().any(|f| f.mood == Mood::Wind && f.at.distance(h.at) < 9.0 && f.attack().is_some_and(|a| matches!(a.how, crate::data::foes::How::Slam(_)))),
+        0 => h.seat.is_none(), 1 => h.seat.is_none() && g.prompt().is_some(), 2 => near < 25.0 && matches!(h.life.hand, Hand::Gun(_)), 3 => near < 4.0, 4 => g.foes.iter().any(|f| f.mood == Mood::Wind && f.at.distance(h.at) < 5.0), 5 => g.foes.iter().any(|f| f.mood == Mood::Wind && f.at.distance(h.at) < 9.0 && f.attack().is_some_and(|a| matches!(a.how, crate::data::foes::How::Slam(_)))),
         6 => h.gun().is_some() && h.loaded() == 0, 7 => h.roofed && !h.lamp && near > 12.0, 8 => h.life.health < h.most() * 0.5, 9 => g.phase() == Phase::Siren, 10 => g.phase() == Phase::Curfew, 11 => g.clock > 200.0 && near > 20.0 && h.life.bag.has(Stuff::Wood) >= 6, 12 => h.life.warmth < 40.0, 13 => h.life.charge < 40.0,
         14 => h.life.points > 0 && near > 15.0, 15 => g.clock > 90.0 && near > 20.0, 16 => !g.mates.is_empty(), 17 => h.life.guns.iter().flatten().any(|i| i.wear() > 0.35), 18 => g.cars.iter().any(|c| c.at.distance(h.at) < 6.0 && !c.runs()), 19 => h.seat.is_some_and(|s| s.1 == 0), 20 => h.laden(),
         21 => g.places.at(h.at).and_then(|k| k.home(h.at)).is_some_and(|x| x.1.tower), _ => false,
@@ -495,10 +495,10 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
                 c.text(x - 38, y + 11, 1, DIM, &format!("/ {}", l.bag.has(gun.ammo)));
                 c.text(x - 38, y, 1, element_ink(gun.element), gun.ammo.name().split(' ').next().unwrap_or(""));
                 if hero.arms.jammed { c.right(x - 2, y - 18, 1, BAD, "JAMMED") }
-                c.right(x - 2, y + 25, 1, fade(rare_ink(gun.seed.rare), 0.9), &gun.name.chars().take(26).collect::<String>());
+                c.right(x - 2, y + 25, 1, fade(rare_ink(gun.seed.rare), 0.9), &super::ui::short(&gun.name, 26));
                 play.desk.icons.item(c, &crate::sim::bag::Item::gun(gun.seed), [x - 156 - jump, y - 3 - jump / 2, 60, 26], 0.95);
             }
-            None => { c.right(x - 2, y + 25, 1, rare_ink(hero.blade.seed.rare), &hero.blade.name.chars().take(26).collect::<String>()); play.desk.icons.item(c, &l.blade, [x - 156, y - 3, 150, 26], 0.95) }
+            None => { c.right(x - 2, y + 25, 1, rare_ink(hero.blade.seed.rare), &super::ui::short(&hero.blade.name, 26)); play.desk.icons.item(c, &l.blade, [x - 156, y - 3, 150, 26], 0.95) }
         }
         let have = l.bag.has(l.item);
         play.desk.icons.stuff(c, l.item, [x - 156, y + 31, 20, 13], if have > 0 { 1.0 } else { 0.35 });
@@ -537,7 +537,9 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.right(w - 10, LITTLE + 28, 1, if g.level_here() > l.level + 2 { BAD } else { DIM }, &format!("LEVEL {}", g.level_here()));
         under = LITTLE + 44;
     }
-    if let Some(q) = g.quests.iter().find(|q| q.chapter.is_some()).or_else(|| g.quests.first()) {
+    // The card of what is looked at has this corner to itself.
+    let carded = play.build.is_none() && g.prompt().is_some_and(|p| matches!(p.what, crate::sim::deeds::Thing::Drop(id) if g.drops.iter().any(|x| x.id == id && matches!(x.what, Loot::Item(_)))));
+    if !carded && let Some(q) = g.quests.iter().find(|q| q.chapter.is_some()).or_else(|| g.quests.first()) {
         c.right(w - 10, under, 1, AMBER, &q.name);
         c.right(w - 10, under + 10, 1, DIM, &format!("{}  {}", q.line(), if q.at == Vec3::ZERO { String::new() } else { distance(q.at.distance(hero.at)) }));
         under += 26;
@@ -630,7 +632,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.centred(mx, my - 10, 2, PALE, if g.sleeping { "ASLEEP" } else { "LYING DOWN" });
         if !g.sleeping { c.centred(mx, my + 14, 1, DIM, &if asleep < g.players() { format!("{asleep} OF {} LIE DOWN. THE NIGHT PASSES WHEN ALL DO.", g.players()) } else if g.phase() == Phase::Grey { "TOO EARLY TO SLEEP. THE FIRE IS NICE, THOUGH.".into() } else { "NOT WITH THEM SO NEAR".into() }) }
         c.centred(mx, my + 30, 1, DIM, &name_buttons("{use} GET UP", o, d));
-    } else if play.build.is_none() && let Some(p) = g.prompt() {
+    } else if play.build.is_none() && let Some(p) = g.prompt().filter(|_| g.my_car().is_none_or(|c| c.pace().abs() < 2.0)) {
         let use_name = o.binds.prompt(d, Do::Use);
         let words = p.tap.clone();
         if hud.prompt.1 != words { hud.prompt = (0.0, words.clone()) }
@@ -650,7 +652,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         if let crate::sim::deeds::Thing::Drop(id) = p.what && let Some(Loot::Item(i)) = g.drops.iter().find(|x| x.id == id).map(|x| x.what) { card(c, &mut play.desk.icons, g, &i, mx + 60, my - 50) }
     }
     // ---- A line of help ----
-    if o.on(Set::Teach) && g.task.is_none() && hero.down.is_none() {
+    if o.on(Set::Teach) && g.task.is_none() && hero.down.is_none() && play.build.is_none() {
         if let Some((n, t)) = &mut hud.lesson {
             *t += dt;
             let k = (*t * 3.0).min(1.0).min((8.0 - *t) * 2.0).clamp(0.0, 1.0);

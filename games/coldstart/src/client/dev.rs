@@ -5,7 +5,7 @@
 use super::{Play, pages::{Front, Open}};
 use crate::{
     data::{bodies, foes::Kind, skills::Skill, stuff::{Heap, Rare, Stuff}},
-    sim::{Game, bag::Item, body::{Life, toward}, foe::Mood, game::{Mate, Page, Pose, WorldSave}, loot},
+    sim::{Game, bag::Item, body::{Life, toward}, chunk::CarKind, foe::Mood, game::{Mate, Page, Pose, WorldSave}, loot},
 };
 use bevy::prelude::*;
 use oz_core::rng::Rng;
@@ -86,6 +86,16 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         g.marks.push((2, g.hero.at + Vec3::new(120.0, 0.0, -90.0)));
     }
     if name == "map" { let at = g.hero.at; for (n, d) in [(-190.0, 60.0), (210.0, 130.0), (80.0, -170.0)].into_iter().enumerate() { let p = at + Vec3::new(d.0, 0.0, d.1); for _ in 0..=n { g.next_note(p) } } g.set_mark(at + Vec3::new(520.0, 0.0, 300.0)) }
+    if name == "car" {
+        // On the road, on the way out, with somebody beside one.
+        let kind = [CarKind::Hatch, CarKind::Pickup, CarKind::Van, CarKind::Truck, CarKind::Bike][at(4, 1.0) as usize % 5];
+        let id = g.new_id();
+        let mut c = crate::sim::car::Car::new(id, kind, g.hero.at + Vec3::Y * 0.2, g.hero.yaw, 1.0);
+        (c.fuel, c.used, c.lamps) = (20.0, true, true);
+        c.vel = face(&g) * 17.0;
+        g.cars.push(c);
+        g.settle(g.me, crate::sim::game::Ask::Sit { car: id, seat: 0 });
+    }
     if name == "trade" {
         g.trade_with(1);
         let (a, b) = (g.hero.life.bag.items[0], g.hero.life.bag.items[4]);

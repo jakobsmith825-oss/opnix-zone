@@ -99,6 +99,11 @@ impl Paint2 {
 }
 
 impl Car {
+    /// Where the middle of the steering wheel is, as the car sees it: below the eyes, so that the road is
+    /// seen over it.
+    pub fn wheel_at(kind: CarKind) -> Vec3 {
+        kind.facts().seats[0] + Vec3::new(0.0, 0.45, -0.52)
+    }
     pub fn new(id: u32, kind: CarKind, at: Vec3, yaw: f32, state: f32) -> Self {
         let n = (at.x * 3.1 + at.z * 7.7) as i32;
         let r = |k: i32| oz_core::noise::hash3(n, k, id as i32);
