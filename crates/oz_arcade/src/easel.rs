@@ -4,24 +4,26 @@
 //! [`Eye`], and [`Easel::air`] says what sky, sun and haze it looks through.
 
 use crate::{
+    app::playing,
     save::Settings,
     sky::{SkyMaps, color, sky_maps, with_mips},
 };
 use bevy::{
     anti_alias::fxaa::Fxaa,
     asset::RenderAssetUsages,
-    camera::{Hdr, RenderTarget, visibility::NoFrustumCulling},
+    camera::Hdr,
     light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod, Skybox},
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
     post_process::bloom::Bloom,
     prelude::*,
     render::{
-        render_resource::{Extent3d, Face, TextureDimension, TextureFormat, TextureUsages},
+        render_resource::{Face, TextureFormat},
         view::{ColorGrading, Tonemapping},
     },
     window::PrimaryWindow,
 };
 pub use oz_core::texture::Surface;
+use oz_engine::{frugal::FrugalPlugin, small::{Share, Small, SmallPlugin, keep_pace}, swift::{SwiftPlugin, glow}};
 use std::{
     collections::HashMap,
     f32::consts::{PI, TAU},
@@ -452,7 +454,7 @@ fn paint(
             }
             if let Some(e) = free.get_mut(&(mesh.id(), key)).and_then(Vec::pop) {
                 if let Ok((.., mut t, mut seen)) = drawn.get_mut(e) {
-                    *t = at;
+                    t.set_if_neq(at);
                     seen.set_if_neq(Visibility::Inherited);
                 }
                 continue;
@@ -542,7 +544,10 @@ fn set_up(mut commands: Commands, mut easel: ResMut<Easel>) {
     basics(&mut easel);
     commands.spawn((
         Eye,
+        Small,
         Camera3d::default(),
+        bevy::core_pipeline::prepass::DepthPrepass,
+        Msaa::Off,
         Hdr,
         Projection::Perspective(PerspectiveProjection { near: 0.05, far: 4_000.0, ..default() }),
         Tonemapping::AcesFitted,
@@ -643,9 +648,9 @@ fn develop(
                 commands.entity(e).remove::<Hdr>();
             }
             commands.entity(e).insert(if q > 1 { ShadowFilteringMethod::Gaussian } else { ShadowFilteringMethod::Hardware2x2 });
-            commands.entity(e).insert((if q == 3 { Msaa::Sample4 } else { Msaa::Off }, Fxaa { enabled: q == 2 || q == 1, ..default() }));
+            commands.entity(e).insert(Fxaa { enabled: q > 0, ..default() });
             if q > 0 && settings.get("bloom") > 0.0 {
-                commands.entity(e).insert(Bloom { intensity: 0.17 * settings.get("bloom"), ..Bloom::NATURAL });
+                commands.entity(e).insert(glow(0.17 * settings.get("bloom")));
             } else {
                 commands.entity(e).remove::<Bloom>();
             }
@@ -654,46 +659,9 @@ fn develop(
     }
 }
 
-#[derive(Component)]
-struct Canvas;
-
-/// Draws into a smaller picture when SHARPNESS says so; words stay sharp.
-fn shrink(
-    mut commands: Commands,
-    settings: Res<Settings>,
-    mut small: Local<Option<(Handle<Image>, UVec2)>>,
-    mut images: ResMut<Assets<Image>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    mut eyes: Query<&mut RenderTarget, With<Eye>>,
-    overlay: Query<Entity, With<crate::ui::Overlay>>,
-    canvas: Query<Entity, With<Canvas>>,
-) {
-    let (Ok(window), Ok(overlay)) = (windows.single(), overlay.single()) else { return };
-    let (whole, scale) = (window.physical_size(), settings.get("sharpness"));
-    let want = (scale < 0.99 && whole.x > 16 && whole.y > 16).then(|| (whole.as_vec2() * scale).as_uvec2().max(UVec2::splat(16)));
-    if small.as_ref().map(|s| s.1) != want {
-        for e in &canvas {
-            commands.entity(e).despawn();
-        }
-        *small = want.map(|size| {
-            let mut image = Image::new_fill(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 }, TextureDimension::D2, &[0; 4], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
-            image.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
-            image.sampler = bevy::image::ImageSampler::linear();
-            let image = images.add(image);
-            commands.spawn((Canvas, ImageNode::new(image.clone()), Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, GlobalZIndex(-1000), UiTargetCamera(overlay)));
-            (image, size)
-        });
-    }
-    for mut target in &mut eyes {
-        let now = match &*target {
-            RenderTarget::Image(i) => Some(i.handle.id()),
-            _ => None,
-        };
-        let want = small.as_ref().map(|s| s.0.clone());
-        if now != want.as_ref().map(Handle::id) {
-            *target = want.map_or_else(RenderTarget::default, |i| RenderTarget::Image(i.into()));
-        }
-    }
+/// How many pixels the world gets: SHARPNESS as it is set, and fewer while there is no time for them.
+fn pixels(settings: Res<Settings>, mut share: ResMut<Share>) {
+    share.set_if_neq(Share { chosen: settings.get("sharpness"), auto: settings.on("smooth") });
 }
 
 /// Points around a circle, for building round things.
@@ -722,8 +690,8 @@ impl Plugin for EaselPlugin {
         app.init_resource::<Easel>()
             .insert_resource(GlobalAmbientLight::NONE)
             .add_systems(Startup, set_up)
-            .add_systems(PreUpdate, shrink)
+            .add_plugins((SwiftPlugin, SmallPlugin, FrugalPlugin))
+            .add_systems(PreUpdate, (pixels, keep_pace.run_if(playing)))
             .add_systems(PostUpdate, (breathe, develop, paint).before(TransformSystems::Propagate).before(bevy::asset::AssetEventSystems));
-        let _ = NoFrustumCulling;
     }
 }

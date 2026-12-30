@@ -22,6 +22,8 @@ pub struct Settings {
     pub fullscreen: bool,
     pub vsync: bool,
     pub fps: bool,
+    /// Fewer pixels for the world while the machine cannot keep up.
+    pub keep_smooth: bool,
     // Sound
     pub master: f32,
     pub effects: f32,
@@ -80,7 +82,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            quality: 2, shadows: true, bloom: true, contact_shadows: true, miniature: 0.35, smoothing: 1, brightness: 1.0, fov: 45.0, fullscreen: false, vsync: true, fps: false,
+            quality: 1, shadows: true, bloom: true, contact_shadows: true, miniature: 0.35, smoothing: 1, brightness: 1.0, fov: 45.0, fullscreen: false, vsync: true, fps: false, keep_smooth: true,
             master: 0.8, effects: 0.9, motors: 0.6, music: 0.5, clicks: 0.6,
             orbit: 1.0, pan: 1.0, zoom: 1.0, invert_x: false, invert_y: false, pointer: 1.0, deadzone: 0.15, swap_sticks: false, vibration: 0.7,
             keys: DEFAULT_KEYS.iter().map(|(c, k)| (format!("{c:?}"), (*k).to_string())).collect(),
@@ -124,7 +126,7 @@ pub fn rows() -> Vec<Row> {
     use Kind::{Pick, Slide, Toggle};
     let r = |tab, name, blurb, kind| Row { tab, name, blurb, kind };
     vec![
-        r(0, "Quality", "Sets shadow detail and how much of the room is dressed.", Pick(|s| &mut s.quality, &["Low", "Medium", "High"])),
+        r(0, "Quality", "Low leaves out the miniature blur and the soft shading.", Pick(|s| &mut s.quality, &["Low", "High"])),
         r(0, "Shadows", "Lamps cast shadows. Turning them off is the biggest speed-up.", Toggle(|s| &mut s.shadows)),
         r(0, "Contact shading", "Soft darkening where things meet. Not with Best edges.", Toggle(|s| &mut s.contact_shadows)),
         r(0, "Glow", "Bright lights bleed a little.", Toggle(|s| &mut s.bloom)),
@@ -132,6 +134,7 @@ pub fn rows() -> Vec<Row> {
         r(0, "Smooth edges", "Removes jagged lines.", Pick(|s| &mut s.smoothing, &["Off", "Fast", "Best"])),
         r(0, "Brightness", "", Slide(|s| &mut s.brightness, 0.5, 1.6, 0.05, "%")),
         r(0, "Field of view", "Narrow looks like a model, wide shows more.", Slide(|s| &mut s.fov, 30.0, 75.0, 1.0, "°")),
+        r(0, "Keep it smooth", "Draws the world a little coarser while this computer cannot keep up.", Toggle(|s| &mut s.keep_smooth)),
         r(0, "Full screen", "", Toggle(|s| &mut s.fullscreen)),
         r(0, "Wait for the screen (vsync)", "Stops tearing.", Toggle(|s| &mut s.vsync)),
         r(0, "Show frame rate", "", Toggle(|s| &mut s.fps)),
@@ -569,7 +572,7 @@ mod tests {
         let mut s = Settings { fov: 9999.0, quality: 77, name: String::new(), ..Settings::default() };
         s.keys.clear();
         s.tidy();
-        assert!(s.fov == 75.0 && s.quality == 2 && s.name == "Builder" && s.keys.len() == 20);
+        assert!(s.fov == 75.0 && s.quality == 1 && s.name == "Builder" && s.keys.len() == 20);
         let text = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), s);
         // Files from older versions simply lack fields.
