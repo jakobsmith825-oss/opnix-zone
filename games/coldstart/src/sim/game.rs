@@ -52,6 +52,8 @@ const MEETS_FROM: f32 = 26.0;
 const MEETING: f32 = 15.0;
 /// And what counts as close by, for whoever fights.
 const CLOSE: f32 = 6.0;
+/// Health the Reaper gives for each one felled with a blade.
+const REAPS: f32 = 9.0;
 
 /// Which of the players: the one who keeps the world is 0.
 pub type Who = u8;
@@ -1090,7 +1092,7 @@ impl Game {
                 self.make_noise(70.0);
                 // One's own as well: it does not ask who threw it.
                 let off = at.distance(self.hero.at + Vec3::Y);
-                if off < s.reach * 0.75 { self.hurt(34.0 * (1.0 - off / s.reach), at) }
+                if off < s.reach * 0.75 && self.places.sees(at + Vec3::Y * 0.3, self.hero.eye()) { self.hurt(34.0 * (1.0 - off / s.reach), at) }
             }
             ShotKind::Thrown(what) => {
                 let left = match what { Stuff::Flare => 45.0, Stuff::Firebomb => 8.0, _ => 16.0 };
@@ -1346,6 +1348,8 @@ impl Game {
             self.hero.life.felled += 1;
             let near = self.hero.at.distance(at) < CLOSE;
             self.warms(super::ember::Warms::Felled { near, blade, great: kind.facts().great });
+            let reaps = self.hero.perk(Perk::Reaper);
+            if blade && reaps > 0.0 { self.mend(REAPS * reaps) }
             if !blade { self.learn(Skill::Guns, 2.0 * kind.facts().threat) }
         }
     }

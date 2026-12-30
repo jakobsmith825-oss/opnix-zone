@@ -365,6 +365,12 @@ impl Places {
         best
     }
 
+    /// So far that way from a place, or as far as there is room: what starts behind a wall would not meet it.
+    pub fn before(&self, from: Vec3, dir: Vec3, far: f32) -> Vec3 {
+        const ROOM: f32 = 0.12;
+        from + dir * self.ray(from, dir, far + ROOM).map_or(far, |w| (w.far - ROOM).clamp(0.0, far))
+    }
+
     /// Nothing hard lies between two places. Glass counts as nothing.
     pub fn sees(&self, a: Vec3, b: Vec3) -> bool {
         let d = b - a;
