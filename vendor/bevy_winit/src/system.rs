@@ -35,7 +35,7 @@ use crate::{
 };
 use bevy_app::AppExit;
 use bevy_ecs::{prelude::MessageReader, query::With, system::Res};
-use bevy_math::{IVec2, UVec2};
+use bevy_math::IVec2;
 #[cfg(target_os = "ios")]
 use winit::platform::ios::WindowExtIOS;
 #[cfg(target_arch = "wasm32")]
@@ -710,7 +710,7 @@ fn video_modes(monitor: &winit::monitor::MonitorHandle) -> Vec<VideoMode> {
         .map(|v| {
             let size = v.size();
             VideoMode {
-                physical_size: UVec2::new(size.width, size.height),
+                physical_size: bevy_math::UVec2::new(size.width, size.height),
                 bit_depth: v.bit_depth(),
                 refresh_rate_millihertz: v.refresh_rate_millihertz(),
             }
