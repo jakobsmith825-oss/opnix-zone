@@ -154,6 +154,10 @@ impl History {
         }
         self.open = more;
     }
+    /// What comes next is a step of its own: the slider was let go.
+    pub fn close(&mut self) {
+        self.open = false;
+    }
     /// The changes that take the last step back. They have to be made with [`History::undid`].
     pub fn undo(&mut self) -> Option<Vec<Edit>> {
         self.open = false;

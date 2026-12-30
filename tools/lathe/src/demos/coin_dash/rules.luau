@@ -4,9 +4,9 @@ left = 0
 local done = false
 
 function tick(dt)
-    left = #world.group("coins")
+    left = #world.all("coins")
     if not done then
-        clock = string.format("%d:%02d", world.time // 60, world.time % 60)
+        clock = string.format("%d:%02d", world.time() // 60, world.time() % 60)
     end
 end
 
@@ -14,14 +14,14 @@ self:find("Goal"):on("enter", function(who)
     if done then return end
     done = true
     sound.play("win")
-    fx.hoop(who.at, "gold", 6)
+    fx.ring(who.at, "gold", 6)
     for i = 1, 5 do
         fx.burst(who.at + vec(random(-2, 2), random(1, 4), random(-2, 2)), pick({ "gold", "#ff5ab0", "#6ad8ff" }), 40, 8)
         wait(0.15)
     end
     local best = save.get("best", 9999)
-    if world.time < best then
-        save.set("best", world.time)
+    if world.time() < best then
+        save.set("best", world.time())
     end
     game.win(if left == 0 then "EVERY SINGLE COIN!" else "MADE IT! " .. left .. " COINS LEFT")
 end)

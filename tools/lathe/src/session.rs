@@ -95,7 +95,7 @@ pub struct Shelf {
 }
 
 /// A song nobody has: silence.
-const NO_SONG: usize = 9_999;
+pub const NO_SONG: usize = 9_999;
 
 /// One game, running.
 pub struct Session {

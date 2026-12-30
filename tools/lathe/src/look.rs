@@ -84,3 +84,11 @@ fn paint(r: &Recipe, sun: Vec3, d: Vec3) -> Vec3 {
     }
     c
 }
+
+/// The light things are built in at the desk: soft from all around, one warm side, nothing to
+/// draw the eye away.
+pub fn studio() -> Air {
+    let from = Vec3::new(0.5, 0.75, 0.45).normalize();
+    let high = Vec3::new(0.055, 0.065, 0.085);
+    Air { name: "studio".into(), sky: Arc::new(move |d| high * (1.0 - d.y * 0.6) + Vec3::splat(0.9) * step(0.80, 0.97, d.dot(from))), sun_from: from, sun: Vec3::new(1.0, 0.93, 0.84), lux: 6_500.0, fill: 1.6, fog: high, fog_far: 400.0, shadow_far: 40.0 }
+}

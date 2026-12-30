@@ -63,7 +63,7 @@ impl Drawer {
         self.grids.clear();
     }
     /// The project is another, or has changed.
-    fn follow(&mut self, project: &Arc<Project>) {
+    pub fn follow(&mut self, project: &Arc<Project>) {
         if self.project.as_ref().is_some_and(|p| Arc::ptr_eq(p, project)) {
             return;
         }

@@ -1,0 +1,817 @@
+//! The desk games are made at: a tree of nodes, an inspector, the view with its handles, and a
+//! workspace each for scripts, models, sprites, sounds, songs and tiles. Everything done here is
+//! an [`Edit`]; that is all there is to undo, to a game that is changed while it runs, and to
+//! building it with friends.
+
+mod code;
+mod game;
+pub mod gizmo;
+mod help;
+mod home;
+mod inspector;
+mod model;
+mod output;
+mod pad;
+mod song;
+mod sound;
+mod sprite;
+pub mod theme;
+mod tiles;
+mod tree;
+mod view;
+
+use crate::{
+    draw::{Drawer, How},
+    player,
+    session::{Input, Session, Workshop},
+};
+use bevy::{
+    camera::{CameraOutputMode, visibility::RenderLayers},
+    ecs::system::{NonSendMarker, SystemParam},
+    render::render_resource::BlendState,
+};
+use bevy_egui::{EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass, PrimaryEguiContext, egui};
+use egui::{Key as K, Modifiers as M, RichText};
+use gizmo::{Gizmo, Lens, Orbit, WIDE};
+use oz_arcade::{app, controls::{Menu, Shakes}, prelude::*};
+use oz_input::{actions::Hands, bind::Bind, pad::button_named};
+use oz_lathe::{
+    doc::Shelf,
+    edit::{Edit, History},
+    project::{MOST_ACTIONS, Project, clean},
+    scene::{Id, Node, Scene},
+    script::Said,
+    stage::Stage,
+};
+use std::{collections::BTreeMap, path::PathBuf, sync::{Arc, Mutex}};
+use theme::{BAD, DIM, GO, HOT};
+
+/// What fills the middle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Space {
+    /// The scene, in 3D.
+    #[default]
+    Scene,
+    /// Something on a shelf: a script, a model...
+    Bench(Shelf),
+    /// Name, buttons and levels of the game.
+    Game,
+    /// The manual.
+    Help,
+}
+
+/// How long after the last change a project is saved by itself, in seconds.
+const CALM: f32 = 1.2;
+/// How long a note stays, in seconds.
+const NOTE: f32 = 4.0;
+
+/// Everything that is open and chosen.
+pub struct Desk {
+    /// The game.
+    pub project: Arc<Project>,
+    /// Where it is kept; none while no project is open.
+    pub folder: Option<PathBuf>,
+    history: History,
+    queue: Vec<Vec<Edit>>,
+    /// Seconds since the last change that is not saved.
+    unsaved: Option<f32>,
+    /// What fills the middle.
+    pub space: Space,
+    /// The scene that is open.
+    pub scene: String,
+    /// The nodes that are chosen, the last one last.
+    pub chosen: Vec<Id>,
+    /// What is open on each shelf.
+    open: BTreeMap<Shelf, String>,
+    /// The scene as the view has it.
+    stage: Option<(Arc<Project>, String, Stage)>,
+    drawer: Drawer,
+    orbit: Orbit,
+    gizmo: Gizmo,
+    /// The part of the window with the picture, in points.
+    pane: egui::Rect,
+    window: egui::Vec2,
+    /// The game that runs in the view.
+    session: Option<Session>,
+    /// It is stopped for a look.
+    halted: bool,
+    /// The view has the mouse and the keys.
+    held: bool,
+    /// What a player at the pads did last.
+    log: Vec<Said>,
+    note: Option<(String, bool, f32)>,
+    /// To be played by the speaker.
+    hear: Vec<Hear>,
+    /// The name of the song that is tried out.
+    tune: Option<String>,
+    leave: Option<oz_shell::Leave>,
+    clipboard: Vec<Node>,
+    tree: tree::Tree,
+    view: view::View,
+    code: code::Code,
+    model: model::Bench,
+    sprite: sprite::Bench,
+    sound: sound::Bench,
+    song: song::Bench,
+    tiles: tiles::Bench,
+    game: game::Bench,
+    help: help::Help,
+    home: home::Home,
+    pad: pad::Pad,
+    clock: f32,
+    dressed: bool,
+    /// The panel with what scripts said is open.
+    output: bool,
+}
+
+/// A sound to try.
+enum Hear {
+    /// One of the project's, by name.
+    Named(String),
+    /// The program's own: a step, a yes, a no.
+    Click(usize),
+}
+
+impl Desk {
+    fn new() -> Self {
+        Self {
+            project: Arc::new(Project::fresh("MY GAME")), folder: None, history: History::default(), queue: Vec::new(), unsaved: None, space: Space::Scene, scene: "main".into(), chosen: Vec::new(), open: BTreeMap::new(), stage: None,
+            drawer: Drawer::default(), orbit: Orbit::default(), gizmo: Gizmo { step: 0.5, ..Gizmo::default() }, pane: egui::Rect::NOTHING, window: egui::Vec2::ONE, session: None, halted: false, held: false, log: Vec::new(), note: None, hear: Vec::new(), tune: None,
+            leave: None, clipboard: Vec::new(), tree: Default::default(), view: Default::default(), code: Default::default(), model: Default::default(), sprite: Default::default(), sound: Default::default(), song: Default::default(), tiles: Default::default(),
+            game: Default::default(), help: Default::default(), home: Default::default(), pad: Default::default(), clock: 0.0, dressed: false, output: false,
+        }
+    }
+
+    /// Opens a project folder.
+    pub fn load(&mut self, folder: PathBuf) {
+        match Project::load(&folder) {
+            Ok((p, wrong)) => {
+                let pad = std::mem::take(&mut self.pad);
+                let clock = self.clock;
+                *self = Desk { project: Arc::new(p), folder: Some(folder), pad, clock, dressed: self.dressed, ..Desk::new() };
+                self.log = wrong.into_iter().map(|w| Said { text: w, wrong: true, place: None, times: 1 }).collect();
+                self.output = !self.log.is_empty();
+                self.scene = self.project.about.start.clone();
+                if !self.project.scenes.contains_key(&self.scene) {
+                    self.scene = self.project.scenes.keys().next().cloned().unwrap_or_default();
+                }
+                for shelf in Shelf::ALL {
+                    if let Some(first) = self.project.names(shelf).first() {
+                        self.open.insert(shelf, first.clone());
+                    }
+                }
+                self.look_at_start();
+            }
+            Err(e) => self.say(format!("COULD NOT OPEN IT: {e}"), true),
+        }
+    }
+    /// Makes a project folder and opens it.
+    pub fn found(&mut self, project: &Project) {
+        let Some(home) = home::folder() else { return self.say("THERE IS NO FOLDER TO KEEP GAMES IN", true) };
+        let name = clean(&project.about.title);
+        let name = if name.is_empty() { "game".to_string() } else { name };
+        let folder = (1..).map(|i| home.join(if i == 1 { name.clone() } else { format!("{name}_{i}") })).find(|f| !f.exists()).unwrap_or(home);
+        match project.save(&folder) {
+            Ok(()) => self.load(folder),
+            Err(e) => self.say(format!("COULD NOT MAKE IT: {e}"), true),
+        }
+    }
+    /// Writes the project into its folder.
+    pub fn save(&mut self) {
+        let Some(folder) = &self.folder else { return };
+        self.unsaved = None;
+        if let Err(e) = self.project.save(folder) {
+            self.say(format!("COULD NOT SAVE: {e}"), true);
+        }
+    }
+    /// A note at the bottom for a moment.
+    pub fn say(&mut self, words: impl Into<String>, wrong: bool) {
+        self.hear.push(Hear::Click(if wrong { 3 } else { 1 }));
+        self.note = Some((words.into(), wrong, NOTE));
+    }
+
+    // ---- Changing things ----
+
+    /// Asks for a change. It is made at the end of this frame.
+    pub fn edit(&mut self, edits: Vec<Edit>) {
+        if !edits.is_empty() {
+            self.queue.push(edits);
+        }
+    }
+    /// A node of the open scene is now like this.
+    pub fn put_node(&mut self, node: Node) {
+        self.edit(vec![Edit::Node { scene: self.scene.clone(), node: Box::new(node), before: None }]);
+    }
+    /// Something on a shelf is now like this.
+    pub fn put(&mut self, shelf: Shelf, name: &str, thing: &impl Serialize) {
+        let text = serde_json::to_string_pretty(thing).unwrap_or_default();
+        self.edit(vec![Edit::Thing { shelf, name: name.into(), text: Some(text) }]);
+    }
+    fn sheet(&self) -> Option<&Scene> {
+        self.project.scenes.get(&self.scene)
+    }
+    /// The node that was chosen last.
+    pub fn node(&self) -> Option<&Node> {
+        self.sheet()?.node(*self.chosen.last()?)
+    }
+    fn choose(&mut self, id: Id, more: bool) {
+        if !more {
+            self.chosen.clear();
+        }
+        if let Some(i) = self.chosen.iter().position(|c| *c == id) {
+            self.chosen.remove(i);
+        } else {
+            self.chosen.push(id);
+        }
+    }
+    /// Opens something from a shelf where it can be worked on.
+    pub fn show(&mut self, shelf: Shelf, name: &str) {
+        if shelf == Shelf::Scenes {
+            if self.scene != name {
+                self.scene = name.into();
+                self.chosen.clear();
+                self.look_at_start();
+            }
+            self.space = Space::Scene;
+        } else {
+            self.open.insert(shelf, name.into());
+            self.space = Space::Bench(shelf);
+        }
+    }
+    fn opened(&self, shelf: Shelf) -> Option<String> {
+        let name = self.open.get(&shelf)?;
+        self.project.names(shelf).contains(name).then(|| name.clone())
+    }
+    /// Those chosen that stand in none of the others.
+    fn roots(&self) -> Vec<Id> {
+        let Some(s) = self.sheet() else { return Vec::new() };
+        self.chosen.iter().copied().filter(|c| s.node(*c).is_some() && !self.chosen.iter().any(|o| o != c && s.within(*c, *o))).collect()
+    }
+    fn remove_chosen(&mut self) {
+        let top = self.sheet().and_then(Scene::top).map_or(0, |t| t.id);
+        let edits: Vec<Edit> = self.roots().into_iter().filter(|r| *r != top).map(|id| Edit::Cut { scene: self.scene.clone(), id }).collect();
+        if !edits.is_empty() {
+            self.chosen.clear();
+            self.edit(edits);
+        }
+    }
+    fn copy(&mut self) {
+        let Some(s) = self.sheet() else { return };
+        self.clipboard = self.roots().iter().flat_map(|r| s.branch(*r)).filter_map(|id| s.node(id).cloned()).collect();
+    }
+    /// Puts copies of what was copied under a node.
+    fn paste(&mut self, under: Id) {
+        let nodes = self.clipboard.clone();
+        self.plant(nodes, under);
+    }
+    /// Copies stand where the originals do, beside them.
+    fn double(&mut self) {
+        let Some(s) = self.sheet() else { return };
+        let top = s.top().map_or(0, |t| t.id);
+        let mut new = Vec::new();
+        for r in self.roots().into_iter().filter(|r| *r != top) {
+            let under = s.node(r).map_or(top, |n| n.parent);
+            let nodes: Vec<Node> = s.branch(r).iter().filter_map(|id| s.node(*id).cloned()).collect();
+            new.push((nodes, under));
+        }
+        for (nodes, under) in new {
+            self.plant(nodes, under);
+        }
+    }
+    /// New nodes under one of the open scene, with new numbers. The first of each branch is chosen.
+    fn plant(&mut self, nodes: Vec<Node>, under: Id) {
+        let Some(s) = self.sheet() else { return };
+        let mut s = s.clone();
+        for edits in &self.queue {
+            for e in edits {
+                if let Edit::Node { scene, node, .. } = e && *scene == self.scene && s.node(node.id).is_none() {
+                    s.nodes.push((**node).clone());
+                }
+            }
+        }
+        let mut numbers = BTreeMap::new();
+        let mut edits = Vec::new();
+        let mut roots = Vec::new();
+        for n in nodes {
+            let was = n.id;
+            let parent = numbers.get(&n.parent).copied().unwrap_or(under);
+            let id = s.free();
+            let node = Node { id, parent, name: s.free_name(parent, &n.name), ..n };
+            if parent == under {
+                roots.push(id);
+            }
+            numbers.insert(was, id);
+            s.nodes.push(node.clone());
+            edits.push(Edit::Node { scene: self.scene.clone(), node: Box::new(node), before: None });
+        }
+        if !edits.is_empty() {
+            self.chosen = roots;
+            self.edit(edits);
+        }
+    }
+
+    fn undo(&mut self, again: bool) {
+        let Some(edits) = (if again { self.history.redo() } else { self.history.undo() }) else {
+            self.hear.push(Hear::Click(3));
+            return;
+        };
+        let back = Arc::make_mut(&mut self.project).change_all(&edits);
+        if again { self.history.redid(back) } else { self.history.undid(back) }
+        self.changed(&edits);
+        self.hear.push(Hear::Click(2));
+    }
+    /// The project has just been changed like this.
+    fn changed(&mut self, edits: &[Edit]) {
+        self.unsaved = Some(0.0);
+        if let Some(s) = &mut self.session {
+            s.engine.renew(self.project.clone(), edits);
+            s.project = self.project.clone();
+        }
+        if let Some(s) = self.project.scenes.get(&self.scene) {
+            self.chosen.retain(|c| s.node(*c).is_some());
+        } else {
+            self.scene = self.project.scenes.keys().next().cloned().unwrap_or_default();
+            self.chosen.clear();
+        }
+    }
+    /// Makes what was asked for. `more`: a slider is still held, so it is all one step.
+    fn settle(&mut self, more: bool) {
+        for edits in std::mem::take(&mut self.queue) {
+            let back = Arc::make_mut(&mut self.project).change_all(&edits);
+            if back.is_empty() {
+                continue;
+            }
+            self.history.keep(back, more);
+            self.changed(&edits);
+        }
+        if !more {
+            self.history.close();
+        }
+    }
+
+    // ---- Playing ----
+
+    /// Plays in the view: from the start, or the scene that is open.
+    fn play(&mut self, this_scene: bool) {
+        self.settle(false);
+        self.save();
+        let scene = if this_scene { self.scene.clone() } else { self.project.about.levels.first().unwrap_or(&self.project.about.start).clone() };
+        self.log.clear();
+        let mut s = Session::new(self.project.clone(), &scene, self.clock.to_bits() as u64, player::load(&self.project), 0, false);
+        s.seat(0, "YOU", player::COLORS[0]);
+        self.session = Some(s);
+        self.space = Space::Scene;
+        (self.halted, self.held) = (false, true);
+        self.tune = None;
+        self.hear.push(Hear::Click(1));
+    }
+    fn stop(&mut self) {
+        if self.session.take().is_some() {
+            self.held = false;
+            self.drawer.fresh();
+            self.hear.push(Hear::Click(2));
+        }
+    }
+    /// Plays it as whoever gets it will: with its menus, and with friends.
+    fn play_whole(&mut self) {
+        self.settle(false);
+        self.save();
+        self.stop();
+        self.leave = Some(oz_shell::Leave::To(player::place_of(player::Ticket { project: self.project.clone(), desk: self.folder.clone(), join: None })));
+    }
+    /// The view stands before where players start.
+    fn look_at_start(&mut self) {
+        let start = self.sheet().and_then(|s| s.nodes.iter().find(|n| n.kind == oz_lathe::kinds::Kind::Start).map(|n| s.spot(n.id).at));
+        let flat = self.sheet().is_some_and(|s| s.nodes.iter().any(|n| n.kind == oz_lathe::kinds::Kind::Sky && n.on("flat")));
+        self.orbit = Orbit { at: start.unwrap_or(Vec3::Y), far: if start.is_some() { 16.0 } else { 5.0 }, ..Orbit::default() };
+        if flat {
+            (self.orbit.yaw, self.orbit.pitch, self.orbit.flat) = (0.0, 0.0, true);
+        }
+    }
+    /// The open scene as something to be drawn and pointed at.
+    fn staged(&mut self) {
+        let same = self.stage.as_ref().is_some_and(|(p, s, _)| Arc::ptr_eq(p, &self.project) && *s == self.scene);
+        if same || !self.project.scenes.contains_key(&self.scene) {
+            return;
+        }
+        if self.stage.as_ref().is_none_or(|s| s.1 != self.scene) {
+            self.drawer.fresh();
+        }
+        let mut stage = Stage::new(self.project.clone(), 1);
+        stage.open(&self.scene);
+        stage.cues.clear();
+        self.stage = Some((self.project.clone(), self.scene.clone(), stage));
+    }
+    /// Who in the stage is that node of the open scene?
+    fn live(&self, id: Id) -> Option<&oz_lathe::stage::Live> {
+        let (_, scene, stage) = self.stage.as_ref()?;
+        stage.lives.values().find(|l| l.from.1 == id && *l.from.0 == **scene)
+    }
+    fn lens(&self) -> Lens {
+        Lens::new(self.pane, &self.orbit.sight())
+    }
+}
+
+/// The desk's own page of the arcade: it only has a name here.
+const DESK: Game = Game {
+    title: "LATHE", id: player::ID, tagline: "MAKE A GAME", port: player::PORT, version: player::VERSION, most: 8, accent: Vec3::new(1.0, 0.25, 0.03), deeds: &[], options: &[], songs: player::THEME, sounds: player::CLICKS, hums: &[], clicks: [0, 1, 2, 3],
+    colors: player::COLORS, setup: |_| Vec::new(), own: |_| Vec::new(), brief: |_| Vec::new(), page: |_, _| oz_arcade::ui::View::new("", Vec3::ONE), extras: &[], act: |_, _, _| {}, pack: |_| Vec::new(), unpack: |_, _| {},
+};
+
+static OPEN: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Where to go for the desk with that project open, for [`oz_shell::Leave::To`].
+pub fn place(project: Option<PathBuf>) -> oz_shell::Place {
+    *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = project;
+    oz_shell::Place { id: player::ID, title: "LATHE", accent: [1.0, 0.25, 0.03], run }
+}
+
+/// The desk.
+pub fn run() {
+    app::run(&DESK, |app| {
+        app.add_plugins(EguiPlugin::default());
+        app.world_mut().resource_mut::<EguiGlobalSettings>().auto_create_primary_context = false;
+        app.world_mut().resource_mut::<Shell>().desk = true;
+        app.world_mut().resource_mut::<Shell>().close();
+        let mut desk = Desk::new();
+        if let Some(folder) = OPEN.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            desk.load(folder);
+        }
+        app.insert_non_send(desk)
+            .init_resource::<Workshop>()
+            .add_systems(Startup, hang)
+            .add_systems(PreUpdate, pad::steer.after(EguiPreUpdateSet::ProcessInput).before(EguiPreUpdateSet::BeginPass))
+            .add_systems(Update, tend.in_set(GameSet))
+            .add_systems(EguiPrimaryContextPass, face);
+        let mut words = oz_arcade::script::Words::default();
+        words.0.extend(home::WORDS);
+        app.insert_resource(words);
+    });
+}
+
+/// The sheet the desk is drawn on, over the picture and its words.
+fn hang(mut commands: Commands) {
+    commands.spawn((
+        PrimaryEguiContext,
+        Camera2d,
+        Camera {
+            order: 40,
+            clear_color: ClearColorConfig::Custom(Color::NONE),
+            output_mode: CameraOutputMode::Write { blend_state: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING), clear_color: ClearColorConfig::None },
+            ..default()
+        },
+        RenderLayers::layer(31),
+        Msaa::Off,
+    ));
+}
+
+#[derive(SystemParam)]
+struct Kit<'w, 's> {
+    easel: ResMut<'w, Easel>,
+    sparks: ResMut<'w, Sparks>,
+    hud: ResMut<'w, Hud>,
+    speaker: ResMut<'w, Speaker>,
+    shakes: ResMut<'w, Shakes>,
+    settings: Res<'w, Settings>,
+    menu: Res<'w, Menu>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    motion: Res<'w, bevy::input::mouse::AccumulatedMouseMotion>,
+    pads: Query<'w, 's, &'static Gamepad>,
+    windows: Query<'w, 's, &'static Window>,
+    shell: ResMut<'w, Shell>,
+    leave: MessageWriter<'w, oz_shell::Leave>,
+}
+
+/// What the hands do in the game that runs in the view. (The arcade's own table of buttons is
+/// that of a finished game; here they may change at any moment.)
+fn hands(project: &Project, kit: &Kit, dt: f32) -> Input {
+    let pads: Vec<&Gamepad> = kit.pads.iter().collect();
+    let play = Play::of(Hands { keys: Some((&kit.keys, &kit.mouse)), pads: &pads }, &kit.settings, &Play::default(), dt);
+    let mut out = Input { step: play.step, look: play.look, ..default() };
+    let turn = 0.0022 * kit.settings.get("mouse_speed");
+    out.look += Vec2::new(kit.motion.delta.x, -kit.motion.delta.y * if kit.settings.on("mouse_flip") { -1.0 } else { 1.0 }) * turn;
+    for (i, a) in project.about.actions.iter().take(MOST_ACTIONS).enumerate() {
+        let button = button_named(&a.pad);
+        let binds: Vec<Bind> = a.keys.iter().filter_map(|k| Bind::parse(k)).collect();
+        let down = binds.iter().any(|b| b.pressed(&kit.keys, &kit.mouse)) || button.is_some_and(|b| pads.iter().any(|p| p.pressed(b)));
+        let hit = binds.iter().any(|b| b.just_pressed(&kit.keys, &kit.mouse)) || button.is_some_and(|b| pads.iter().any(|p| p.just_pressed(b)));
+        out.held |= (down as u16) << i;
+        out.hit |= (hit as u16) << i;
+    }
+    out
+}
+
+/// The picture: the scene, a model, or the game that runs.
+fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, time: Res<Time>) {
+    let d = &mut *desk;
+    let dt = time.delta_secs().min(0.1);
+    d.clock += dt;
+    work.follow(&d.project, player::SHELF, &mut kit.speaker);
+    work.deliver(&mut kit.speaker);
+    if let Some(leave) = d.leave.take() {
+        kit.leave.write(leave);
+    }
+    for hear in std::mem::take(&mut d.hear) {
+        match hear {
+            Hear::Click(n) => kit.speaker.play_as(n, 0.5, 1.0),
+            Hear::Named(name) => {
+                if let Some(i) = d.project.sounds.keys().position(|s| *s == name) {
+                    kit.speaker.play(player::SHELF.sounds + i);
+                }
+            }
+        }
+    }
+    // The picture is only where the view is.
+    let whole = |v: f32, w: f32| (v / w.max(1.0)).clamp(0.0, 1.0);
+    let p = d.pane;
+    let seen = p.is_positive() && d.folder.is_some() && matches!(d.space, Space::Scene | Space::Bench(Shelf::Models));
+    let frame = Rect { min: Vec2::new(whole(p.min.x, d.window.x), whole(p.min.y, d.window.y)), max: Vec2::new(whole(p.max.x, d.window.x), whole(p.max.y, d.window.y)) };
+    kit.easel.frame = seen.then_some(frame);
+    kit.hud.frame = seen.then_some(frame);
+    kit.shell.desk = !d.held;
+    kit.speaker.drive = 0.6;
+    kit.speaker.song = d.tune.as_ref().and_then(|t| d.project.songs.keys().position(|s| s == t)).map_or(crate::session::NO_SONG, |i| player::SHELF.songs + i);
+    d.orbit.ease(dt);
+    let wide = WIDE - kit.settings.get("fov");
+    if d.space == Space::Bench(Shelf::Models) && d.folder.is_some() {
+        d.model_scene(dt, &mut kit.easel);
+        kit.easel.wider = wide;
+        return;
+    }
+    if let Some(s) = &mut d.session {
+        let input = if d.held && !d.halted { hands(&d.project, &kit, dt) } else { Input::default() };
+        s.paused = d.halted;
+        s.advance(dt, &[input], None);
+        s.show(dt, player::SHELF, &mut kit.easel, &mut kit.sparks, &mut kit.hud, &mut kit.speaker, &mut kit.shakes, &kit.settings);
+        kit.shell.free = s.choosing;
+        let scale = kit.windows.single().map_or(1.0, |w| (w.width() / 1280.0).min(w.height() / 720.0).max(0.4));
+        let mouse = kit.windows.single().ok().and_then(Window::cursor_position).map(|c| c / scale);
+        s.choose(&kit.menu, mouse, kit.motion.delta != Vec2::ZERO, kit.mouse.just_pressed(MouseButton::Left), &mut kit.hud, None);
+        let new = std::mem::take(&mut s.log);
+        if new.iter().any(|l| l.wrong) {
+            d.output = true;
+        }
+        d.log.extend(new);
+        let extra = d.log.len().saturating_sub(400);
+        d.log.drain(..extra);
+        if let Some(kept) = s.kept.take() {
+            player::keep(&d.project, &kept);
+        }
+        if s.over.as_ref().is_some_and(|o| o.2 > 3.0) {
+            d.stop();
+        }
+        return;
+    }
+    kit.shell.free = false;
+    if d.folder.is_none() || d.space != Space::Scene {
+        // Something to look at behind the first page: one of the demos, slowly from all around.
+        if d.folder.is_none() {
+            d.home_scene(dt, &mut kit.easel, &mut kit.sparks);
+        }
+        return;
+    }
+    d.staged();
+    let sight = d.orbit.sight();
+    if let Some((_, _, stage)) = &mut d.stage {
+        // (What moves by itself shows that it does.)
+        for l in stage.lives.values_mut() {
+            l.clock += dt;
+        }
+        d.drawer.draw(stage, &sight, How { k: 1.0, dt }, &mut kit.easel, &mut kit.sparks);
+        kit.easel.wider = wide;
+    }
+}
+
+/// The desk itself.
+fn face(mut contexts: EguiContexts, mut desk: NonSendMut<Desk>, menu: Res<Menu>, time: Res<Time>, _here: NonSendMarker) {
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let ctx = ctx.clone();
+    let d = &mut *desk;
+    if !d.dressed {
+        d.dressed = true;
+        theme::dress(&ctx);
+        // (Letters are there from the next frame on.)
+        return;
+    }
+    d.window = ctx.viewport_rect().size();
+    let mut ui = egui::Ui::new(ctx.clone(), "desk".into(), egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.viewport_rect()));
+    let ui = &mut ui;
+    if d.folder.is_none() {
+        d.home_page(ui);
+    } else {
+        d.shortcuts(&ctx);
+        egui::Panel::top("bar").frame(egui::Frame::new().fill(theme::BASE).inner_margin(egui::Margin::symmetric(8, 5))).show(ui, |ui| d.bar(ui));
+        d.foot(ui, &menu);
+        if d.space != Space::Help && d.space != Space::Game {
+            egui::Panel::left("left").default_size(228.0).size_range(150.0..=420.0).show(ui, |ui| d.left(ui));
+        }
+        match d.space {
+            Space::Scene => {
+                egui::Panel::right("right").default_size(272.0).size_range(210.0..=520.0).show(ui, |ui| d.inspector(ui));
+                d.view(ui);
+            }
+            Space::Bench(Shelf::Scripts) => d.code_space(ui),
+            Space::Bench(Shelf::Models) => d.model_space(ui),
+            Space::Bench(Shelf::Sprites) => d.sprite_space(ui),
+            Space::Bench(Shelf::Sounds) => d.sound_space(ui),
+            Space::Bench(Shelf::Songs) => d.song_space(ui),
+            Space::Bench(_) => d.tiles_space(ui),
+            Space::Game => d.game_space(ui),
+            Space::Help => d.help_space(ui),
+        }
+    }
+    d.adder(&ctx);
+    d.namer(&ctx);
+    let dt = time.delta_secs();
+    if let Some((words, wrong, left)) = &mut d.note {
+        *left -= dt;
+        let c = if *wrong { BAD } else { GO };
+        egui::Area::new("note".into()).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -40.0]).order(egui::Order::Tooltip).interactable(false).show(&ctx, |ui| {
+            egui::Frame::new().fill(theme::BASE).stroke(egui::Stroke::new(1.5, c)).corner_radius(6).inner_margin(egui::Margin::symmetric(16, 9)).show(ui, |ui| ui.label(RichText::new(words.as_str()).font(theme::heavy(13.0)).color(c)));
+        });
+        if *left < 0.0 {
+            d.note = None;
+        }
+    }
+    d.pad.draw(&ctx, &menu);
+    let more = ctx.input(|i| i.pointer.any_down()) || ctx.text_edit_focused();
+    d.settle(more);
+    if let Some(since) = &mut d.unsaved {
+        *since += dt;
+        if *since > CALM && !ctx.input(|i| i.pointer.any_down()) {
+            d.save();
+        }
+    }
+}
+
+impl Desk {
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        let hit = |m: M, k: K| ctx.input_mut(|i| i.consume_key(m, k));
+        if hit(M::NONE, K::F5) {
+            self.play(false);
+        }
+        if hit(M::NONE, K::F6) {
+            self.play(true);
+        }
+        if hit(M::NONE, K::F8) {
+            self.stop();
+        }
+        if hit(M::NONE, K::F7) && self.session.is_some() {
+            self.halted = !self.halted;
+        }
+        if hit(M::NONE, K::F1) {
+            self.space = Space::Help;
+        }
+        // Out of the game that runs, and back into it with a click.
+        if self.held {
+            if hit(M::NONE, K::Escape) {
+                self.held = false;
+            }
+            return;
+        }
+        if hit(M::COMMAND, K::S) {
+            self.save();
+            self.say("SAVED", false);
+        }
+        if ctx.text_edit_focused() {
+            return;
+        }
+        if hit(M::COMMAND | M::SHIFT, K::Z) || hit(M::COMMAND, K::Y) {
+            self.undo(true);
+        } else if hit(M::COMMAND, K::Z) {
+            self.undo(false);
+        }
+        for (i, space) in SPACES.iter().enumerate() {
+            if let Some(k) = K::from_name(&format!("{}", i + 1)) && hit(M::ALT, k) {
+                self.space = space.0;
+            }
+        }
+        if self.space == Space::Scene {
+            if hit(M::NONE, K::Delete) || hit(M::NONE, K::Backspace) {
+                self.remove_chosen();
+            }
+            if hit(M::COMMAND, K::D) {
+                self.double();
+            }
+            // (Copying arrives as an event of its own.)
+            let (copy, cut, paste) = ctx.input(|i| (i.events.contains(&egui::Event::Copy), i.events.contains(&egui::Event::Cut), i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))));
+            if copy || cut {
+                self.copy();
+            }
+            if cut {
+                self.remove_chosen();
+            }
+            if paste {
+                let under = self.node().map(|n| if n.parent == 0 { n.id } else { n.parent }).or(self.sheet().and_then(Scene::top).map(|t| t.id)).unwrap_or(0);
+                self.paste(under);
+            }
+            if hit(M::COMMAND, K::A) || hit(M::SHIFT, K::A) {
+                self.tree.adding = Some(String::new());
+            }
+        }
+    }
+
+    fn bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.menu_button(RichText::new("LATHE").font(theme::heavy(15.0)).color(HOT), |ui| self.file_menu(ui));
+            ui.separator();
+            for (space, name, about) in SPACES {
+                if theme::tab(ui, self.space == *space, name).on_hover_text(*about).clicked() {
+                    self.space = *space;
+                    self.hear.push(Hear::Click(0));
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.session.is_some() {
+                    if ui.add(egui::Button::new(RichText::new("STOP").font(theme::heavy(13.0)).color(theme::BASE)).fill(BAD)).on_hover_text("F8").clicked() {
+                        self.stop();
+                    }
+                    let word = if self.halted { "GO ON" } else { "HALT" };
+                    if ui.button(word).on_hover_text("Stops time, to look around in the tree (F7)").clicked() {
+                        self.halted = !self.halted;
+                    }
+                } else {
+                    let play = ui.add(egui::Button::new(RichText::new("> PLAY").font(theme::heavy(13.0)).color(theme::BASE)).fill(GO));
+                    if play.on_hover_text("Plays it here in the view (F5). Everything can be changed while it runs.").clicked() {
+                        self.play(false);
+                    }
+                    if ui.button("THIS SCENE").on_hover_text("Plays the scene that is open (F6)").clicked() {
+                        self.play(true);
+                    }
+                    if ui.button("WHOLE GAME").on_hover_text("As those who get it will play it: with menus, settings and friends").clicked() {
+                        self.play_whole();
+                    }
+                }
+                ui.separator();
+                let (back, again) = self.history.depth();
+                if ui.add_enabled(again > 0, egui::Button::new("REDO")).on_hover_text("Ctrl+Y").clicked() {
+                    self.undo(true);
+                }
+                if ui.add_enabled(back > 0, egui::Button::new("UNDO")).on_hover_text("Ctrl+Z").clicked() {
+                    self.undo(false);
+                }
+            });
+        });
+    }
+
+    fn file_menu(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(190.0);
+        ui.label(theme::dim(self.project.about.title.clone()));
+        if ui.button("SAVE   (Ctrl+S)").on_hover_text("It is also saved by itself a moment after every change").clicked() {
+            self.save();
+            self.say("SAVED", false);
+        }
+        if ui.button("MAKE A PROGRAM OF IT").on_hover_text("One file that anybody can start, without LATHE").clicked() {
+            self.save();
+            match crate::export::export(&self.project) {
+                Ok(file) => self.say(format!("IT IS IN {}", file.display()), false),
+                Err(e) => self.say(format!("THAT DID NOT WORK: {e}"), true),
+            }
+        }
+        if ui.button("OPEN ANOTHER GAME").clicked() {
+            self.save();
+            self.stop();
+            self.folder = None;
+            self.home = Default::default();
+        }
+        ui.separator();
+        if ui.button(oz_shell::quit_label()).clicked() {
+            self.save();
+            self.leave = Some(oz_shell::Leave::Home);
+        }
+    }
+
+    /// The tree, and the shelves under it.
+    fn left(&mut self, ui: &mut egui::Ui) {
+        if self.space == Space::Scene {
+            let half = ui.available_height() * 0.5;
+            egui::Panel::bottom("shelves").resizable(true).default_size(half).size_range(90.0..=ui.available_height() - 120.0).frame(egui::Frame::new().inner_margin(egui::Margin { top: 4, ..Default::default() })).show(ui, |ui| self.shelves(ui));
+            self.tree(ui);
+        } else {
+            self.shelves(ui);
+        }
+    }
+}
+
+/// The workspaces, as they stand in the bar.
+const SPACES: &[(Space, &str, &str)] = &[
+    (Space::Scene, "SCENE", "Put the world together"),
+    (Space::Bench(Shelf::Scripts), "SCRIPT", "Say what happens"),
+    (Space::Bench(Shelf::Models), "MODEL", "Build things and make them move"),
+    (Space::Bench(Shelf::Sprites), "SPRITE", "Draw with pixels"),
+    (Space::Bench(Shelf::Tiles), "TILES", "What grids are laid with"),
+    (Space::Bench(Shelf::Sounds), "SOUND", "Make noises"),
+    (Space::Bench(Shelf::Songs), "SONG", "Write music"),
+    (Space::Game, "GAME", "Its name, buttons, levels and players"),
+    (Space::Help, "HELP", "Everything there is, explained (F1)"),
+];
+
+/// Words that take up all that is left of a line, cut off where it ends.
+fn cut(ui: &mut egui::Ui, text: RichText) -> egui::Response {
+    ui.add(egui::Label::new(text).truncate())
+}
+fn empty(ui: &mut egui::Ui, words: &str) {
+    ui.add_space(ui.available_height() * 0.35);
+    ui.vertical_centered(|ui| ui.label(RichText::new(words).color(DIM).size(15.0)));
+}

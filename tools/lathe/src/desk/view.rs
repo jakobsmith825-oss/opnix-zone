@@ -1,0 +1,581 @@
+//! The view of the scene: looking around, choosing, the handles, laying cells, and dropping
+//! things into it.
+
+use super::{Desk, Hear, gizmo::{self, Lens, Pull, Tool, edges, hits, meets}, theme, tree::{Carried, nice}};
+use bevy_egui::egui::{self, Align2, Color32, Key as K, Modifiers as M, PointerButton as B, Pos2, Rect, RichText, Sense, Stroke, vec2};
+use glam::{Quat, Vec2, Vec3};
+use oz_lathe::{
+    doc::{Shelf, Sort},
+    kinds::Kind,
+    scene::{Id, Node, Place, Scene, Spot, degrees},
+    stage::Live,
+    value::{Cell, Value},
+};
+use std::{f32::consts::{FRAC_PI_2, PI}, sync::Arc};
+use theme::{AXES, DIM, HOT};
+
+/// What the view remembers.
+pub struct View {
+    /// How the chosen ones were when a handle was taken.
+    held: Vec<(Id, Place, Value, Spot)>,
+    /// The place of a path that is moved, not the node.
+    point: Option<usize>,
+    /// What a grid is laid with, and how it is turned.
+    tile: u8,
+    turns: u8,
+    /// How cells are laid.
+    brush: Brush,
+    /// Where a box of cells began.
+    from: Option<glam::IVec3>,
+    /// The net on the floor and the boxes are drawn.
+    marks: bool,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self { held: Vec::new(), point: None, tile: 0, turns: 0, brush: Brush::Off, from: None, marks: true }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Brush {
+    Off,
+    Lay,
+    Box,
+    Take,
+}
+
+/// How large a node without a body is for choosing it, in metres.
+const DOT: f32 = 0.35;
+
+/// The corners of what is seen of a node, in its own place.
+fn bounds(l: &Live, project: &oz_lathe::project::Project) -> (Vec3, Vec3) {
+    let n = &l.node;
+    let half = |v: Vec3| (-v * 0.5, v * 0.5);
+    match n.kind {
+        Kind::Model | Kind::Body | Kind::Solid | Kind::Mover if project.models.contains_key(&n.text("model")) => project.models[&n.text("model")].bounds(),
+        k if k.solid() || k == Kind::Zone => half(n.vec("size")),
+        Kind::Walker => (Vec3::new(-n.number("wide") * 0.5, 0.0, -n.number("wide") * 0.5), Vec3::new(n.number("wide") * 0.5, n.number("tall"), n.number("wide") * 0.5)),
+        Kind::Robot => (Vec3::new(-0.35, 0.0, -0.3), Vec3::new(0.35, 1.8, 0.3)),
+        Kind::Sprite => {
+            let tall = n.number("tall").max(0.2);
+            (Vec3::new(-tall * 0.5, 0.0, -0.1), Vec3::new(tall * 0.5, tall, 0.1))
+        }
+        _ => half(Vec3::splat(DOT * 2.0)),
+    }
+}
+
+/// Whether there is nothing to see of it but its sign.
+fn unseen(k: Kind) -> bool {
+    !k.solid() && !matches!(k, Kind::Model | Kind::Robot | Kind::Sprite | Kind::Words | Kind::Grid | Kind::Land | Kind::Group | Kind::Scene | Kind::Sky) && !k.flat()
+}
+
+impl Desk {
+    /// Where the view looks, on the ground: new things go there.
+    pub(super) fn orbit_ground(&self) -> Vec3 {
+        let snap = |v: Vec3| (v * 2.0).round() / 2.0;
+        if self.orbit.flat && self.orbit.pitch.abs() < 0.1 {
+            return snap(self.orbit.at.with_z(0.0));
+        }
+        snap(self.ground_at(self.pane.center()).unwrap_or(self.orbit.at))
+    }
+    /// What lies under a point of the screen.
+    fn ground_at(&self, p: Pos2) -> Option<Vec3> {
+        let ray = self.lens().ray(p);
+        if self.orbit.flat && self.orbit.pitch.abs() < 0.1 {
+            return meets(ray, Vec3::ZERO, Vec3::Z);
+        }
+        let hit = self.stage.as_ref().and_then(|s| s.2.ray(ray.0, ray.1, 500.0, &[], None)).map(|h| ray.0 + ray.1.normalize() * h.1);
+        hit.or_else(|| meets(ray, Vec3::ZERO, Vec3::Y).filter(|m| m.distance(self.orbit.at) < 400.0))
+    }
+    /// Brings what is chosen into the view.
+    pub(super) fn find_chosen(&mut self) {
+        let mut low = Vec3::MAX;
+        let mut high = Vec3::MIN;
+        for l in self.chosen.iter().filter_map(|c| self.live(*c)) {
+            let (a, b) = bounds(l, &self.project);
+            for (p, q) in edges(a, b) {
+                for c in [p, q] {
+                    low = low.min(l.spot.point(c));
+                    high = high.max(l.spot.point(c));
+                }
+            }
+        }
+        if low.x <= high.x {
+            self.orbit.go((low + high) * 0.5, (high - low).length().max(1.5));
+        }
+    }
+
+    pub(super) fn view(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("tools").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| self.tools(ui));
+        let rect = ui.available_rect_before_wrap();
+        self.pane = rect;
+        let r = ui.interact(rect, "view".into(), Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        let edge = if self.held { theme::GO } else { Color32::from_rgb(12, 14, 18) };
+        painter.rect_stroke(rect, 0.0, Stroke::new(if self.held { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+        if self.session.is_some() {
+            // Playing: a click gives it the hands.
+            if r.clicked() && !self.held {
+                self.held = true;
+            }
+            if !self.held {
+                painter.text(rect.center_bottom() - vec2(0.0, 24.0), Align2::CENTER_CENTER, if self.halted { "TIME STANDS STILL" } else { "CLICK TO PLAY" }, theme::heavy(16.0), HOT);
+            }
+            return;
+        }
+        self.staged();
+        self.look_around(ui, &r);
+        let lens = self.lens();
+        let hand = ui.input(|i| i.pointer.hover_pos()).filter(|_| r.hovered() || r.dragged() || self.gizmo.held());
+        if self.view.marks {
+            gizmo::floor(&painter, &lens, self.orbit.at, self.orbit.far * 1.6, self.orbit.flat && self.orbit.pitch.abs() < 0.1);
+            self.signs(&painter, &lens);
+        }
+        // A grid that is chosen is laid by hand.
+        let grid = self.node().filter(|n| n.kind == Kind::Grid).cloned();
+        if let Some(g) = grid {
+            self.palette(ui, &g);
+            if self.view.brush != Brush::Off {
+                self.lay(ui, &painter, &lens, &g, &r, hand);
+                return;
+            }
+        }
+        let over = self.handles(ui, &painter, &lens, hand, &r);
+        if r.clicked() && !over && let Some(p) = r.interact_pointer_pos() {
+            let more = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+            match self.under(&lens, p) {
+                Some(id) => {
+                    self.choose(id, more);
+                    self.hear.push(Hear::Click(0));
+                }
+                None if !more => self.chosen.clear(),
+                None => {}
+            }
+        }
+        // Dropped from a shelf.
+        if let Some(c) = r.dnd_hover_payload::<Carried>() && let Some(p) = hand.or(ui.ctx().pointer_interact_pos()) {
+            let at = self.ground_at(p);
+            if let Some(s) = at.and_then(|a| lens.spot(a)) {
+                painter.circle_stroke(s, 12.0, Stroke::new(2.0, HOT));
+            }
+            if let Some(c2) = r.dnd_release_payload::<Carried>() {
+                debug_assert_eq!(c.1, c2.1);
+                self.drop_in(&c2, at, p);
+            }
+        }
+        self.shot_corner(ui);
+    }
+
+    /// A thing from a shelf let go over the view.
+    fn drop_in(&mut self, c: &Carried, at: Option<Vec3>, p: Pos2) {
+        let Carried(shelf, name) = c;
+        let at = at.map(|a| (a * 4.0).round() / 4.0);
+        match shelf {
+            Shelf::Scenes if *name == self.scene => self.say("A SCENE CANNOT STAND IN ITSELF", true),
+            Shelf::Scenes => self.add(Node::new(Kind::Scene, nice(name)).with("scene", name.clone()), at),
+            Shelf::Models => self.add(Node::new(Kind::Model, nice(name)).with("model", name.clone()), at),
+            Shelf::Sprites => self.add(Node::new(Kind::Sprite, nice(name)).with("sprite", name.clone()), at),
+            Shelf::Tiles => self.add(Node::new(Kind::Grid, nice(name)).with("tiles", name.clone()), Some(Vec3::ZERO)),
+            Shelf::Scripts => {
+                let lens = self.lens();
+                if let Some(n) = self.under(&lens, p).and_then(|id| self.sheet()?.node(id).cloned()) {
+                    self.chosen = vec![n.id];
+                    self.put_node(Node { script: name.clone(), vars: Default::default(), ..n });
+                }
+            }
+            Shelf::Sounds | Shelf::Songs => {}
+        }
+    }
+
+    fn tools(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            for (tool, word, about) in [(Tool::Pick, "PICK", "Only choose (Q)"), (Tool::Move, "MOVE", "Pull the arrows (W)"), (Tool::Turn, "TURN", "Pull the rings (E)"), (Tool::Size, "SIZE", "Pull the knobs (R)")] {
+                if theme::choice(ui, self.gizmo.tool == tool, word).on_hover_text(about).clicked() {
+                    self.gizmo.tool = tool;
+                }
+            }
+            ui.separator();
+            ui.toggle_value(&mut self.gizmo.own, "OWN AXES").on_hover_text("Along the thing itself, not along the world (T)");
+            ui.toggle_value(&mut self.gizmo.snap, "STEPS").on_hover_text("Everything goes in even steps. Hold Ctrl for the other way");
+            ui.add_enabled(self.gizmo.snap, egui::DragValue::new(&mut self.gizmo.step).range(0.05..=10.0).speed(0.05).suffix(" m"));
+            ui.separator();
+            for (word, yaw, pitch, flat) in [("FREE", 0.6, -0.42, false), ("TOP", 0.0, -FRAC_PI_2, true), ("FRONT", 0.0, 0.0, true), ("SIDE", FRAC_PI_2, 0.0, true)] {
+                let on = self.orbit.flat == flat && (!flat || (self.orbit.yaw - yaw).abs() < 0.01 && (self.orbit.pitch - pitch).abs() < 0.01);
+                if theme::choice(ui, on, word).clicked() {
+                    self.orbit.look(yaw, pitch, flat);
+                }
+            }
+            ui.separator();
+            ui.toggle_value(&mut self.view.marks, "MARKS").on_hover_text("The net on the floor, boxes, and signs of what cannot be seen (G)");
+            if !self.chosen.is_empty() && ui.button("FIND").on_hover_text("Brings what is chosen into the view (F)").clicked() {
+                self.find_chosen();
+            }
+        });
+    }
+
+    fn look_around(&mut self, ui: &egui::Ui, r: &egui::Response) {
+        let (by, wheel, mods, dt) = ui.input(|i| (i.pointer.delta(), i.smooth_scroll_delta.y, i.modifiers, i.stable_dt.min(0.1)));
+        let by = Vec2::new(by.x, by.y);
+        let turn = by * 0.0055;
+        if r.dragged_by(B::Secondary) {
+            self.orbit.glance(turn);
+            let k = |a: K, b: K| ui.input(|i| i.key_down(a) as i32 - i.key_down(b) as i32) as f32;
+            let way = Vec3::new(k(K::D, K::A), k(K::E, K::Q), k(K::W, K::S));
+            let fast = if mods.shift { 3.0 } else { 1.0 };
+            if way != Vec3::ZERO {
+                self.orbit.fly(way.normalize() * (self.orbit.far * 0.5).clamp(4.0, 60.0) * fast * dt);
+            }
+        } else if r.dragged_by(B::Middle) || (mods.alt && r.dragged_by(B::Primary)) {
+            if mods.shift || (self.orbit.flat && !mods.alt) { self.orbit.slide(by / self.pane.height().max(1.0)); } else { self.orbit.spin(turn); }
+        }
+        if r.hovered() && wheel != 0.0 {
+            self.orbit.zoom(wheel * 0.0035);
+        }
+        if ui.ctx().text_edit_focused() || r.dragged_by(B::Secondary) || !r.hovered() {
+            return;
+        }
+        let hit = |k| ui.input_mut(|i| i.consume_key(M::NONE, k));
+        for (k, tool) in [(K::Q, Tool::Pick), (K::W, Tool::Move), (K::E, Tool::Turn), (K::R, Tool::Size)] {
+            if hit(k) {
+                self.gizmo.tool = tool;
+            }
+        }
+        if hit(K::F) {
+            self.find_chosen();
+        }
+        if hit(K::T) {
+            self.gizmo.own = !self.gizmo.own;
+        }
+        if hit(K::G) {
+            self.view.marks = !self.view.marks;
+        }
+    }
+
+    /// Which node of the open scene is seen at a point of the screen.
+    fn under(&self, lens: &Lens, p: Pos2) -> Option<Id> {
+        let (_, _, stage) = self.stage.as_ref()?;
+        let ray = lens.ray(p);
+        let mut best: Option<(f32, Id)> = None;
+        for (id, l) in &stage.lives {
+            if matches!(l.node.kind, Kind::Sky | Kind::Group | Kind::Scene | Kind::Grid | Kind::Land) || l.node.kind.flat() || l.node.hidden {
+                continue;
+            }
+            // Signs are chosen by the hand's nearness, all else by its box.
+            let far = if unseen(l.node.kind) && l.node.kind != Kind::Zone {
+                lens.spot(l.spot.at).filter(|s| s.distance(p) < 12.0).map(|_| l.spot.at.distance(ray.0) - 0.5)
+            } else {
+                let (a, b) = bounds(l, &self.project);
+                // (A zone is air: what stands in it goes first.)
+                hits(ray, &l.spot, a, b).map(|t| if l.node.kind == Kind::Zone { t + 1_000.0 } else { t })
+            };
+            if let Some(far) = far && best.is_none_or(|b| far < b.0) {
+                best = Some((far, *id));
+            }
+        }
+        // Ground and grids where nothing else is, as physics have them.
+        if best.is_none() && let Some((id, far, _)) = stage.ray(ray.0, ray.1, 1_000.0, &[], None) {
+            best = Some((far, id));
+        }
+        // The one of this scene it belongs to.
+        let mut id = best?.1;
+        loop {
+            let l = stage.lives.get(&id)?;
+            if *l.from.0 == *self.scene {
+                let top = self.sheet()?.top()?.id;
+                return (l.from.1 != top || self.sheet()?.nodes.len() == 1).then_some(l.from.1);
+            }
+            id = l.node.parent;
+        }
+    }
+
+    /// Boxes around what is chosen, signs for what cannot be seen, and paths.
+    fn signs(&self, painter: &egui::Painter, lens: &Lens) {
+        let Some((_, _, stage)) = &self.stage else { return };
+        for l in stage.lives.values() {
+            let own = *l.from.0 == *self.scene;
+            let on = own && self.chosen.contains(&l.from.1);
+            let c = theme::of_group(l.node.kind.facts().group);
+            if on && !l.node.kind.flat() {
+                let (a, b) = bounds(l, &self.project);
+                for (p, q) in edges(a, b) {
+                    if let (Some(p), Some(q)) = (lens.spot(l.spot.point(p)), lens.spot(l.spot.point(q))) {
+                        painter.line_segment([p, q], Stroke::new(1.5, HOT));
+                    }
+                }
+            } else if l.node.kind == Kind::Zone && own {
+                let (a, b) = bounds(l, &self.project);
+                for (p, q) in edges(a, b) {
+                    if let (Some(p), Some(q)) = (lens.spot(l.spot.point(p)), lens.spot(l.spot.point(q))) {
+                        painter.line_segment([p, q], Stroke::new(1.0, c.gamma_multiply(0.45)));
+                    }
+                }
+            }
+            if own && unseen(l.node.kind) && let Some(s) = lens.spot(l.spot.at) {
+                painter.circle(s, 9.0, Color32::from_black_alpha(150), Stroke::new(1.5, if on { HOT } else { c }));
+                painter.text(s, Align2::CENTER_CENTER, l.node.kind.facts().sign, theme::heavy(10.0), if on { HOT } else { c });
+            }
+            // The reach of a light, and a path to go.
+            if on && l.node.kind == Kind::Lamp {
+                let far = l.node.number("reach");
+                for i in 0..48 {
+                    let at = |i: i32| l.spot.at + Quat::from_rotation_y(i as f32 / 48.0 * PI * 2.0) * Vec3::X * far;
+                    if let (Some(a), Some(b)) = (lens.spot(at(i)), lens.spot(at(i + 1))) {
+                        painter.line_segment([a, b], Stroke::new(1.0, c.gamma_multiply(0.5)));
+                    }
+                }
+            }
+            if on {
+                for p in l.node.kind.props().filter(|p| p.sort == Sort::Points) {
+                    let all = l.node.get(p.name);
+                    let spots: Vec<Option<Pos2>> = all.points().iter().map(|p| lens.spot(l.spot.point(*p))).collect();
+                    for w in spots.windows(2) {
+                        if let (Some(a), Some(b)) = (w[0], w[1]) {
+                            painter.extend(egui::Shape::dashed_line(&[a, b], Stroke::new(2.0, HOT), 7.0, 5.0));
+                        }
+                    }
+                    for (i, s) in spots.iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))) {
+                        let lit = self.view.point == Some(i);
+                        painter.circle(s, 8.0, if lit { HOT } else { theme::BASE }, Stroke::new(2.0, HOT));
+                        painter.text(s, Align2::CENTER_CENTER, i + 1, theme::heavy(10.0), if lit { theme::BASE } else { HOT });
+                    }
+                }
+            }
+        }
+    }
+
+    /// The handles, and what they do. True if the hand is on one.
+    fn handles(&mut self, ui: &egui::Ui, painter: &egui::Painter, lens: &Lens, hand: Option<Pos2>, r: &egui::Response) -> bool {
+        let Some(n) = self.node().filter(|n| !n.kind.flat() && n.kind != Kind::Sky).cloned() else { return false };
+        let Some(l) = self.live(n.id) else { return false };
+        let spot = l.spot;
+        // The places of a path are taken by a click of their own.
+        let path = n.kind.props().find(|p| p.sort == Sort::Points).map(|p| p.name);
+        let points = path.map(|p| n.get(p).points().to_vec()).unwrap_or_default();
+        if self.view.point.is_some_and(|i| i >= points.len()) {
+            self.view.point = None;
+        }
+        if r.clicked() && let Some(p) = hand {
+            let near = points.iter().position(|q| lens.spot(spot.point(*q)).is_some_and(|s| s.distance(p) < 10.0));
+            if near.is_some() {
+                self.view.point = near.filter(|i| Some(*i) != self.view.point);
+                return true;
+            }
+        }
+        let at = self.view.point.map_or(spot.at, |i| spot.point(points[i]));
+        let (down, pressed, fine) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_pressed() && !i.modifiers.alt, i.modifiers.command));
+        let was = self.gizmo.held();
+        let start = self.view.held.first().map(|h| h.3);
+        let turn = start.filter(|_| was).map_or(spot.turn, |s| s.turn);
+        let (pull, over) = self.gizmo.show(painter, lens, at, turn, hand, down, pressed && r.contains_pointer(), fine);
+        if self.gizmo.held() && !was {
+            let size = |n: &Node| if n.kind.prop("size").is_some_and(|p| p.sort == Sort::Vec) { n.get("size") } else { Value::Flag(false) };
+            self.view.held = self.roots().iter().filter_map(|id| Some((*id, self.sheet()?.node(*id)?.place, size(self.sheet()?.node(*id)?), self.live(*id)?.spot))).collect();
+            // (With a path's place held, that is what is remembered.)
+            if self.view.point.is_some() && let Some(p) = path {
+                self.view.held = vec![(n.id, n.place, n.get(p), spot)];
+            }
+        }
+        let Some(pull) = pull else { return over };
+        let Some(scene) = self.sheet().cloned() else { return over };
+        let centre = self.view.held.last().map_or(at, |h| h.3.at);
+        let mut edits = Vec::new();
+        for (id, place, size, spot) in &self.view.held {
+            let Some(mut n) = scene.node(*id).cloned() else { continue };
+            let on = scene.spot(n.parent);
+            if let (Some(i), Some(p), Pull::By(by)) = (self.view.point, path, pull) {
+                let mut all = size.points().to_vec();
+                if let Some(q) = all.get_mut(i) {
+                    *q = spot.inward(spot.point(*q) + by);
+                }
+                n.set(p, Value::Points(all));
+            } else {
+                n.place = *place;
+                match pull {
+                    Pull::By(by) => n.place.at = tidy(on.inward(spot.at + by)),
+                    Pull::Around(axis, angle) => {
+                        let q = Quat::from_axis_angle(axis, angle.to_radians());
+                        n.place.turn = tidy(degrees(on.turn.inverse() * q * spot.turn));
+                        n.place.at = tidy(on.inward(centre + q * (spot.at - centre)));
+                    }
+                    Pull::Times(k) => match size {
+                        Value::Vec(s) => {
+                            n.set("size", tidy(*s * k).max(Vec3::splat(0.02)));
+                        }
+                        _ => n.place.size = tidy(place.size * k),
+                    },
+                }
+            }
+            edits.push(oz_lathe::edit::Edit::Node { scene: self.scene.clone(), node: Box::new(n), before: None });
+        }
+        if edits.iter().any(|e| matches!(e, oz_lathe::edit::Edit::Node { node, .. } if scene.node(node.id) != Some(node))) {
+            self.edit(edits);
+        }
+        true
+    }
+
+    // ---- Grids ----
+
+    fn palette(&mut self, ui: &mut egui::Ui, g: &Node) {
+        let set = self.project.tiles_of(&g.text("tiles"));
+        egui::Area::new("palette".into()).fixed_pos(self.pane.left_top() + vec2(8.0, 8.0)).show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_max_width(172.0);
+                ui.horizontal_wrapped(|ui| {
+                    for (b, word, about) in [(Brush::Off, "MOVE IT", "Choose and move the whole grid"), (Brush::Lay, "LAY", "Click and pull to lay cells (1). Shift takes them"), (Brush::Box, "BOX", "Pull from corner to corner (2)"), (Brush::Take, "TAKE", "Takes cells away (3)")] {
+                        if theme::choice(ui, self.view.brush == b, word).on_hover_text(about).clicked() {
+                            self.view.brush = b;
+                        }
+                    }
+                });
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+                    for (i, t) in set.tiles.iter().enumerate() {
+                        let (rect, r) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+                        ui.painter().rect_filled(rect, 4.0, theme::paint(t.color));
+                        if self.view.tile as usize == i {
+                            ui.painter().rect_stroke(rect, 4.0, Stroke::new(2.5, HOT), egui::StrokeKind::Outside);
+                        }
+                        if r.on_hover_text(&t.name).clicked() {
+                            self.view.tile = i as u8;
+                            if self.view.brush == Brush::Off {
+                                self.view.brush = Brush::Lay;
+                            }
+                        }
+                    }
+                });
+                if ui.button(format!("TURN  ({})", self.view.turns as u32 * 90)).on_hover_text("Turns what is laid next (R)").clicked() {
+                    self.view.turns = (self.view.turns + 1) % 4;
+                }
+            });
+        });
+        if !ui.ctx().text_edit_focused() {
+            for (k, b) in [(K::Num1, Brush::Lay), (K::Num2, Brush::Box), (K::Num3, Brush::Take)] {
+                if ui.input_mut(|i| i.consume_key(M::NONE, k)) {
+                    self.view.brush = b;
+                }
+            }
+            if self.view.brush != Brush::Off && ui.input_mut(|i| i.consume_key(M::NONE, K::R)) {
+                self.view.turns = (self.view.turns + 1) % 4;
+            }
+        }
+    }
+
+    fn lay(&mut self, ui: &egui::Ui, painter: &egui::Painter, lens: &Lens, g: &Node, r: &egui::Response, hand: Option<Pos2>) {
+        let Some(spot) = self.live(g.id).map(|l| l.spot) else { return };
+        let Some(p) = hand else { return };
+        let cell = g.number("cell").max(0.05);
+        let value = g.get("cells");
+        let cells = value.cells();
+        let take = self.view.brush == Brush::Take || ui.input(|i| i.modifiers.shift);
+        let ray = lens.ray(p);
+        let side = self.orbit.flat && self.orbit.pitch.abs() < 0.1;
+        let inner = |v: Vec3| spot.inward(v) / cell;
+        // The first filled cell in the way, and the face it is met at; else the floor.
+        let (from, way) = (inner(ray.0), (inner(ray.0 + ray.1) - inner(ray.0)).normalize_or(Vec3::NEG_Y));
+        let mut met: Option<(f32, glam::IVec3)> = None;
+        if !side {
+            for c in cells {
+                let low = c.place().as_vec3();
+                if let Some(t) = hits((from, way), &Spot { at: Vec3::ZERO, turn: Quat::IDENTITY, size: Vec3::ONE }, low, low + 1.0) && met.is_none_or(|m| t < m.0) {
+                    met = Some((t, c.place()));
+                }
+            }
+        }
+        let plane = if side { Vec3::Z } else { Vec3::Y };
+        let at = match met {
+            // (While a stroke goes on, it stays in its layer.)
+            Some((t, c)) => if take { Some(c) } else { Some((from + way * (t - 0.01)).floor().as_ivec3()) },
+            None => meets((from, way), plane * if side { 0.5 } else { 0.0 }, plane).map(|m| (m + plane * 0.01).floor().as_ivec3()),
+        };
+        let Some(mut at) = at else { return };
+        if side {
+            at.z = 0;
+        }
+        let first = r.drag_started_by(B::Primary) || r.clicked_by(B::Primary);
+        if first {
+            self.view.from = Some(at);
+        }
+        let held = r.dragged_by(B::Primary) || r.clicked_by(B::Primary);
+        if held && let Some(f) = self.view.from && self.view.brush != Brush::Take && !side {
+            at.y = if self.view.brush == Brush::Box || !take { f.y } else { at.y };
+        }
+        let alt = ui.input(|i| i.modifiers.alt);
+        if alt {
+            return;
+        }
+        let boxed = self.view.brush == Brush::Box;
+        let (low, high) = if boxed && (held || r.drag_stopped()) { let f = self.view.from.unwrap_or(at); (f.min(at), f.max(at)) } else { (at, at) };
+        let c = if take { theme::BAD } else { HOT };
+        for (a, b) in edges(low.as_vec3(), high.as_vec3() + 1.0) {
+            if let (Some(a), Some(b)) = (lens.spot(spot.point(a * cell)), lens.spot(spot.point(b * cell))) {
+                painter.line_segment([a, b], Stroke::new(2.0, c));
+            }
+        }
+        painter.text(p + vec2(16.0, 14.0), Align2::LEFT_TOP, format!("{} {} {}", at.x, at.y, at.z), theme::code(11.0), DIM);
+        // A box is made when it is let go, single cells while pulling.
+        let now = if boxed { r.drag_stopped() || r.clicked() } else { held };
+        const MOST: i32 = 40_000;
+        let many = (high - low + 1).element_product();
+        if !now || many > MOST {
+            return;
+        }
+        let mut new: Vec<Cell> = cells.iter().filter(|c| { let p = c.place(); p.cmplt(low).any() || p.cmpgt(high).any() }).copied().collect();
+        if !take {
+            for x in low.x..=high.x {
+                for y in low.y..=high.y {
+                    for z in low.z..=high.z {
+                        new.push(Cell { at: [x as i16, y as i16, z as i16], tile: self.view.tile, turn: self.view.turns });
+                    }
+                }
+            }
+        }
+        // (The same as before is no step to take back.)
+        let had = cells.iter().find(|c| c.place() == at);
+        if !boxed && (take && had.is_none() || !take && had.is_some_and(|h| h.tile == self.view.tile && h.turn == self.view.turns)) {
+            return;
+        }
+        self.put_node(g.clone().with("cells", Value::Cells(Arc::new(new))));
+        self.hear.push(Hear::Click(0));
+    }
+
+    /// The three axes in the corner: a click looks along one.
+    fn shot_corner(&mut self, ui: &egui::Ui) {
+        const LONG: f32 = 30.0;
+        let c = self.pane.right_top() + vec2(-46.0, 46.0);
+        let turn = self.orbit.turn().inverse();
+        let mut tips: Vec<(f32, Pos2, usize, bool)> = (0..6).map(|i| {
+            let v = turn * [Vec3::X, Vec3::Y, Vec3::Z][i % 3] * if i < 3 { 1.0 } else { -1.0 };
+            (v.z, c + vec2(v.x, -v.y) * LONG, i % 3, i < 3)
+        }).collect();
+        tips.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let painter = ui.painter();
+        painter.circle_filled(c, LONG + 12.0, Color32::from_black_alpha(70));
+        for (_, at, axis, front) in tips {
+            let ink = AXES[axis];
+            if front {
+                painter.line_segment([c, at], Stroke::new(2.0, ink));
+            }
+            painter.circle(at, if front { 8.0 } else { 5.0 }, if front { ink } else { ink.gamma_multiply(0.3) }, Stroke::NONE);
+            if front {
+                painter.text(at, Align2::CENTER_CENTER, ["X", "Y", "Z"][axis], theme::heavy(10.0), theme::BASE);
+            }
+            let r = ui.interact(Rect::from_center_size(at, vec2(16.0, 16.0)), egui::Id::new(("axis", axis, front)), Sense::click());
+            if r.clicked() {
+                let (yaw, pitch) = match (axis, front) { (0, f) => (if f { FRAC_PI_2 } else { -FRAC_PI_2 }, 0.0), (1, f) => (self.orbit.yaw, if f { -FRAC_PI_2 } else { FRAC_PI_2 }), (_, f) => (if f { 0.0 } else { PI }, 0.0) };
+                self.orbit.look(yaw, pitch, true);
+            }
+        }
+    }
+}
+
+/// Without the crumbs of reckoning.
+fn tidy(v: Vec3) -> Vec3 {
+    (v * 1000.0).round() / 1000.0 + Vec3::ZERO
+}
+
+#[allow(dead_code)]
+fn note(ui: &mut egui::Ui, s: &Scene) {
+    ui.label(RichText::new(format!("{} NODES", s.nodes.len())));
+}

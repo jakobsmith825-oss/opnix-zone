@@ -16,7 +16,7 @@ function tick(dt)
     if self.grounded then
         safe = self.at
         -- A step is heard every so many metres.
-        steps += self.speed_now * dt
+        steps += self.velocity:flat():length() * dt
         if steps > 2.3 then
             steps = 0
             sound.play("step", self.at, 0.35)

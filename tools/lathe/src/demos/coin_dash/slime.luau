@@ -6,7 +6,7 @@ local home = self.at
 
 function start()
     while true do
-        local prey = world.nearest("players", self.at, sees)
+        local prey = world.near(self.at, sees, "players")[1]
         local to = home + vec(random(-roams, roams), 0, random(-roams, roams))
         if prey and home:far(prey.at) < roams + 2 then
             to = prey.at
@@ -24,11 +24,11 @@ function landed(speed)
 end
 
 self:find("Bite"):on("enter", function(who)
-    if who.velocity.y < -1 and who.y > self.y + 0.35 then
+    if who.velocity.y < -1 and who.at.y > self.at.y + 0.35 then
         who.velocity = vec(who.velocity.x, 9, who.velocity.z)
         sound.play("hit", self.at)
         fx.burst(self.at + vec(0, 0.4, 0), "#58d06a", 40, 6)
-        fx.hoop(self.at, "#9df0a0", 2.5)
+        fx.ring(self.at, "#9df0a0", 2.5)
         who.player:rumble(0.6, 0.15)
         self:remove()
     else

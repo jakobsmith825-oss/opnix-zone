@@ -33,7 +33,7 @@ pub struct Orbit {
     /// Nothing gets smaller with distance.
     pub flat: bool,
     /// Where it is going; it gets there softly.
-    aim: Option<(Vec3, f32, f32, f32)>,
+    pub(super) aim: Option<(Vec3, f32, f32, f32)>,
 }
 
 impl Default for Orbit {
@@ -46,6 +46,8 @@ impl Default for Orbit {
 pub const WIDE: f32 = 85.0;
 
 impl Orbit {
+    /// Near something small.
+    pub const NEAR: Orbit = Orbit { at: Vec3::new(0.0, 0.8, 0.0), yaw: 0.6, pitch: -0.35, far: 4.5, flat: false, aim: None };
     /// How it is turned.
     pub fn turn(&self) -> Quat {
         Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0)
@@ -185,7 +187,7 @@ pub fn hits(ray: (Vec3, Vec3), at: &oz_lathe::scene::Spot, low: Vec3, high: Vec3
 
 /// Which handle is held, and how it all was when it was taken.
 #[derive(Clone, Copy, Debug)]
-struct Grip {
+pub(super) struct Grip {
     /// 0 to 2 the axes, 3 the middle, 4 to 6 the planes across an axis.
     part: usize,
     from: Vec3,
@@ -215,7 +217,7 @@ pub struct Gizmo {
     pub snap: bool,
     /// How large a step is, in metres.
     pub step: f32,
-    grip: Option<Grip>,
+    pub(super) grip: Option<Grip>,
 }
 
 /// How long the arrows are, in points of the screen.

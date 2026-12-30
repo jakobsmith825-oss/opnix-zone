@@ -1,11 +1,13 @@
 //! LATHE: a program to make games with, and to play what was made.
 //!
 //! What a game *is* lives in [`oz_lathe`]. Here it gets a picture ([`draw`]), a voice ([`tune`]),
-//! menus and friends ([`player`]), and the desk it is made at.
+//! menus and friends ([`player`]), and the [`desk`] it is made at.
 
 pub mod board;
 pub mod demos;
+pub mod desk;
 pub mod draw;
+pub mod export;
 pub mod look;
 pub mod player;
 pub mod session;
@@ -14,18 +16,16 @@ pub mod tune;
 
 use std::{path::PathBuf, sync::Arc};
 
-/// The desk, with that project open, for [`oz_shell::Leave::To`].
-pub fn desk_place(_project: Option<PathBuf>) -> oz_shell::Place {
-    oz_shell::Place { id: player::ID, title: "LATHE", accent: [1.0, 0.42, 0.1], run }
-}
-
-/// The desk.
-pub fn run() {
-    player::run();
-}
+pub use desk::{place as desk_place, run};
 
 /// What was asked for on the command line; gives the number the program ends with.
 pub fn order(args: &[String]) -> i32 {
+    // A game that was made into a program of its own plays itself.
+    if let Some(project) = export::carried() {
+        player::hand_over(player::Ticket { project: Arc::new(project), ..Default::default() });
+        player::run();
+        return 0;
+    }
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => run(),
         ["play", name] => {
