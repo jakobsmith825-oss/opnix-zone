@@ -55,6 +55,8 @@ pub struct Dome;
 /// The ember as it is seen.
 #[derive(Component)]
 pub struct Sun;
+#[derive(Component)]
+pub struct Curtains;
 
 /// Where the ember hangs: low, and it does not move.
 pub const EMBER: Vec3 = Vec3::new(-0.62, 0.20, -0.76);
@@ -76,6 +78,8 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     });
     let sky = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, fog_enabled: false, cull_mode: None, ..default() });
     commands.spawn((Dome, Mesh3d(meshes.add(dome())), MeshMaterial3d(sky), AsItIs, NotShadowCaster, Transform::default()));
+    let curtain = materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Add, ..default() });
+    commands.spawn((Dome, Sun, Curtains, Mesh3d(meshes.add(curtains())), MeshMaterial3d(curtain), AsItIs, NotShadowCaster, Transform::default()));
     let red = materials.add(StandardMaterial { base_color: Color::linear_rgb(1.9, 3.9, 0.8), unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Add, ..default() });
     commands.spawn((Dome, Sun, Mesh3d(meshes.add(ember())), MeshMaterial3d(red), AsItIs, NotShadowCaster, Transform::default()));
 }
@@ -157,17 +161,48 @@ fn ember() -> Mesh {
     m.build()
 }
 
+/// Green light hung out over half the sky in folds, for the nights that have it.
+fn curtains() -> Mesh {
+    use oz_core::model::Paint;
+    let mut m = MeshBuilder::default();
+    /// How high each hangs over the edge of the world, how far round it begins, and how tall it is.
+    const HUNG: [(f32, f32, f32); 4] = [(0.22, 0.2, 0.34), (0.38, 1.9, 0.42), (0.58, 3.4, 0.36), (0.30, 4.6, 0.30)];
+    const FOLDS: usize = 90;
+    const HIGH: usize = 6;
+    for (n, (low, from, tall)) in HUNG.into_iter().enumerate() {
+        let at = |i: usize, k: usize| {
+            let (s, v) = (i as f32 / FOLDS as f32, k as f32 / HIGH as f32);
+            let fold = fbm(20 + n as u64, s * 6.0, 0.5, 3) - 0.5;
+            let a = from + s * 2.1 + fold * 0.34;
+            let e = low + 0.10 * (s * 5.0 + n as f32).sin() + v * tall * (0.7 + 0.6 * fbm(31, s * 8.0, n as f32, 2));
+            let p = Vec3::new(a.cos() * e.cos(), e.sin(), a.sin() * e.cos());
+            // Bright along its hem, gone further up, and out toward both ends.
+            let t = (1.0 - v).powf(1.7) * (v * 9.0).min(1.0) * (s * std::f32::consts::PI).sin().powf(0.6) * (0.35 + 0.9 * fbm(40, s * 13.0, n as f32, 2));
+            (p * DOME * 0.96, t, v)
+        };
+        for i in 0..FOLDS {
+            for k in 0..HIGH {
+                let (a, b, c, d) = (at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1));
+                for (p, t, v) in [a, b, c, a, c, d] { m.corner(p, -p.normalize(), if v > 0.6 { Paint::Violet } else { Paint::Green }, t) }
+            }
+        }
+    }
+    m.build()
+}
+
 /// Puts the camera where the eye is, and the weather round it.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn see(
     play: Res<Play>, worth: Res<Worth>, mut eye: ResMut<Eye>, mut ambient: ResMut<GlobalAmbientLight>,
     mut cameras: Query<(&mut Transform, &mut Projection, &mut DistanceFog, &mut Camera), With<WorldEye>>,
     mut ember: Query<&mut DirectionalLight, With<Ember>>, mut lamp: Query<&mut SpotLight, With<HeadLamp>>, mut dome: Query<&mut Transform, (With<Dome>, Without<WorldEye>)>,
-    skies: Query<&MeshMaterial3d<StandardMaterial>, (With<Dome>, Without<Sun>)>, mut materials: ResMut<Assets<StandardMaterial>>,
+    curtains: Query<&MeshMaterial3d<StandardMaterial>, With<Curtains>>, time: Res<Time>, skies: Query<&MeshMaterial3d<StandardMaterial>, (With<Dome>, Without<Sun>)>, mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     eye.turn = Quat::from_euler(EulerRot::YXZ, eye.yaw, eye.pitch, eye.roll);
     let grey = play.grey;
-    let base = haze(grey);
+    let omen = play.omen.0.facts();
+    let how = play.omen.1 * omen.tint;
+    let base = { let (a, b) = (haze(grey), omen.haze); LinearRgba::rgb(a.red + (b[0] - a.red) * how, a.green + (b[1] - a.green) * how, a.blue + (b[2] - a.blue) * how) };
     let far = eye.far;
     if let Ok((mut at, mut lens, mut fog, mut camera)) = cameras.single_mut() {
         *at = Transform::from_translation(eye.at).with_rotation(eye.turn);
@@ -181,7 +216,9 @@ pub fn see(
         camera.clear_color = ClearColorConfig::Custom(Color::LinearRgba(base));
     }
     ambient.color = Color::srgb(0.62, 0.68, 1.0);
-    ambient.brightness = 34.0 + 230.0 * grey + play.night_eyes * 30.0;
+    // The sky's own colour lies on everything a little.
+    if how > 0.0 { let most = omen.haze.iter().copied().fold(0.001, f32::max); let t = |i: usize, c: f32| c + (omen.haze[i] / most - c) * how * 0.6; ambient.color = Color::srgb(t(0, 0.62), t(1, 0.68), t(2, 1.0)) }
+    ambient.brightness = (34.0 + 230.0 * grey) * (1.0 + (omen.glow - 1.0) * play.omen.1) + play.night_eyes * 30.0;
     if let Ok(mut light) = ember.single_mut() {
         light.illuminance = 2600.0 * grey;
         light.shadow_maps_enabled = worth.moon_shadows() && grey > 0.05;
@@ -190,11 +227,18 @@ pub fn see(
         l.intensity = 1_500_000.0 * play.head_lamp;
         l.shadow_maps_enabled = worth.lamp_shadows() && play.head_lamp > 0.05;
     }
+    if let Some(mut m) = curtains.single().ok().and_then(|m| materials.get_mut(&m.0)) {
+        // It breathes, slowly.
+        let k = if play.omen.0 == crate::data::nights::Night::Aurora { play.omen.1 } else { 0.0 } * (0.75 + 0.25 * (time.elapsed_secs() * 0.5).sin());
+        m.base_color = Color::linear_rgb(0.55 * k, 0.75 * k, 0.6 * k);
+    }
     for mut d in &mut dome {
         d.translation = eye.at;
     }
     if let Some(mut m) = skies.single().ok().and_then(|m| materials.get_mut(&m.0)) {
         let k = 0.35 + 0.65 * grey;
-        m.base_color = Color::linear_rgb(k * 1.5, k * 1.35, k * 1.6);
+        let (glow, most) = (1.0 + (omen.glow - 1.0) * play.omen.1, omen.haze.iter().copied().fold(0.001, f32::max));
+        let t = |i: usize, c: f32| k * glow * (c + (omen.haze[i] / most * 1.9 - c) * how * 0.75);
+        m.base_color = Color::linear_rgb(t(0, 1.5), t(1, 1.35), t(2, 1.6));
     }
 }

@@ -3,7 +3,8 @@
 
 use super::{Play, chart::{self, View, ink}, signs::{self, Look as Of}, options::{Do, Options, Set, name_buttons}, pages::{distance, rare_ink}, sky::Eye, ui::Ui};
 use crate::{
-    data::{cues::Cue, lore::NOTES, stuff::{Element, Stuff}},
+    sim::ember::{SUNRISE, fire},
+    data::{cues::Cue, foes::Kind, lore::NOTES, nights::Night, stuff::{Element, Stuff}},
     sim::{Game, body::{Hand, flat}, director::Stage, foe::Mood, game::{News, Phase, SHOUTS}, loot::Loot, together::Known},
 };
 use bevy::prelude::*;
@@ -36,6 +37,9 @@ pub struct Hud {
     red: f32,
     shown: (f32, f32),
     lesson: Option<(usize, f32)>,
+    /// Those met for the first time, and for how long the first of them has been introduced.
+    met: Vec<Kind>,
+    met_for: f32,
     pub parry: f32,
     /// What the hand holds is written large for a moment after it is taken up.
     taken: f32,
@@ -89,6 +93,9 @@ const LESSONS: [&str; 22] = [
     "A TOWER. THE GOOD CHEST IS ON THE ROOF, AND SO IS WHOEVER THINKS IT IS THEIRS.",
 ];
 
+/// Seconds somebody new is introduced.
+const MET_SECONDS: f32 = 6.5;
+
 /// Which lesson would help now.
 fn lesson(g: &Game, o: &Options) -> Option<usize> {
     let h = &g.hero;
@@ -106,10 +113,15 @@ fn lesson(g: &Game, o: &Options) -> Option<usize> {
 /// The words for something heard, for whoever does not hear it.
 fn caption(c: Cue) -> Option<&'static str> {
     Some(match c {
-        Cue::Groan => "GROANING", Cue::Growl => "GROWLING", Cue::Shriek | Cue::Scream => "A SCREAM", Cue::FoeStep => "HEAVY STEPS", Cue::Servo => "SERVOS TURNING", Cue::WindUp => "SOMETHING DRAWS BACK", Cue::Beep => "BEEPING", Cue::Horn => "A DEEP HORN", Cue::Bark => "BARKING", Cue::Blast => "A BLAST", Cue::Glass => "GLASS BREAKS",
+        Cue::Groan => "GROANING", Cue::Growl => "GROWLING", Cue::Shriek | Cue::Scream => "A SCREAM", Cue::FoeStep => "HEAVY STEPS", Cue::Servo => "SERVOS TURNING", Cue::WindUp => "SOMETHING DRAWS BACK", Cue::Beep => "BEEPING", Cue::Horn => "A DEEP HORN", Cue::Bark => "BARKING", Cue::Caw => "A BIRD LAUGHS", Cue::Hatch => "SOMETHING HATCHES", Cue::Lob => "A PARCEL IS SENT", Cue::Flash => "A SHUTTER CLICKS", Cue::Heal => "SOMETHING IS MENDED", Cue::Blast => "A BLAST", Cue::Glass => "GLASS BREAKS",
         Cue::WoodHit => "SOMETHING BEATS ON WOOD", Cue::WoodBreak => "BOARDS GIVE WAY", Cue::DoorOpen => "A DOOR OPENS", Cue::SirenFar => "A SIREN, FAR OFF", Cue::Phone => "A PHONE RINGS", Cue::Bell => "A BELL", Cue::Knock => "KNOCKING", Cue::TrainHorn => "THE TRAIN", Cue::CarHorn => "A CAR HORN", Cue::Crash => "A CRASH", Cue::Pluck => "A GUITAR",
         Cue::Pistol | Cue::Revolver | Cue::Smg | Cue::Rifle | Cue::Long | Cue::Shotgun | Cue::Heavy => "SHOTS", _ => return None,
     })
+}
+
+/// The colour a night is spoken of in.
+fn night_ink(n: Night) -> Ink {
+    match n { Night::Usual | Night::Red => BAD, Night::Fog => [190, 205, 214, 255], Night::Stars => [140, 180, 255, 255], Night::Hounds => AMBER, Night::Quiet => [200, 200, 205, 255], Night::Aurora => [110, 240, 180, 255] }
 }
 
 fn element_ink(e: Element) -> Ink {
@@ -155,6 +167,7 @@ impl Hud {
                 News::Arrived => self.banner = Some(("YOU ARE THERE".into(), "YOUR MARK IS TAKEN DOWN.".into(), 0.0, GOOD)),
                 News::Clean => self.toast("CLEAN AWAY".into(), COLD),
                 News::Parry { at } => { self.parry = 1.0; self.numbers.push(Number { at: *at + Vec3::Y * 0.4, words: "THROWN BACK".into(), ink: [255, 214, 90, 255], age: 0.0, size: 1, drift: 0.0 }) }
+                News::Got(Loot::Heap(h)) if h.what == Stuff::Ember => self.banner = Some(("AN EMBER".into(), "TAKE IT HOME TO THE GREAT FIRE. EVERYTHING SEES YOU NOW.".into(), 0.0, AMBER)),
                 News::Got(l) => {
                     let (words, ink, many) = match l { Loot::Heap(h) => (h.what.name().to_string(), PALE, u32::from(h.many)), Loot::Item(i) => (i.name(), rare_ink(i.rare()), 0) };
                     if let Some(m) = self.got.iter_mut().find(|m| m.words == words && m.many > 0) { m.many += many; m.age = 0.08 } else { self.got.push(Line { words, ink, age: 0.0, many, what: Some(*l) }) }
@@ -164,8 +177,14 @@ impl Hud {
                 News::Page(n) => self.page = Some((*n, 0.0)),
                 News::Paid { tokens, words } => self.banner = Some((words.clone(), format!("{tokens} TOKENS"), 0.0, AMBER)),
                 News::Dawn(d) => { self.banner = Some((format!("DAY {}", d + 1), "THE GREY. YOU ARE STILL HERE.".into(), 0.0, PALE)); self.dawned = 0.0 }
-                News::Siren => self.banner = Some(("THE SIREN".into(), "ONE MINUTE TO CURFEW. GET INSIDE.".into(), 0.0, BAD)),
-                News::Curfew => self.banner = Some(("CURFEW".into(), "THEY ARE OUT.".into(), 0.0, BAD)),
+                News::Siren => { let n = g.tonight(); self.banner = Some((if n == Night::Usual { "THE SIREN" } else { n.facts().name }.into(), n.facts().warning.into(), 0.0, night_ink(n))) }
+                News::Curfew => { let n = g.tonight(); self.banner = Some((n.facts().name.into(), n.facts().begins.into(), 0.0, night_ink(n))) }
+                News::Met(k) => if self.met.len() < 3 { self.met.push(*k) },
+                News::Hot => self.banner = Some(("RUNNING HOT".into(), "STAY ON THEM.".into(), 1.6, [255, 170, 80, 255])),
+                News::Kindled { step, left, more, words } => self.banner = Some((if *step == SUNRISE { "THE SUN IS UP".into() } else if *more { format!("THE GREAT FIRE: {step} OF {SUNRISE}") } else { format!("{left} MORE") }, (*words).into(), 0.0, AMBER)),
+                News::Round(n) => self.banner = Some((format!("ROUND {n}"), if n % 5 == 0 { "THE UNDEFEATED" } else { "HERE THEY COME" }.into(), 1.0, AMBER)),
+                News::Reels(won) => if *won > crate::sim::pit::PULL { self.banner = Some((format!("{won} TOKENS"), if *won >= 500 { "THE SUN! THREE OF THEM! THE MACHINE CRIES A LITTLE." } else { "THE MACHINE PAYS." }.into(), 0.8, AMBER)) },
+                News::Robbed(n) => { self.toast(format!("IT TOOK {n} TOKENS! SHOOT IT DOWN"), BAD) }
                 News::Ping { who, what, .. } => self.toast(format!("{}: {}", g.name_of(*who), what.words()), if what.danger() { BAD } else { ink(chart::paint_of(g, *who)) }),
                 News::Found(Known { name, .. }) => self.banner = Some((name.clone(), "ON THE MAP NOW".into(), 0.0, AMBER)),
                 News::Died => self.banner = Some(("PUT BACK TOGETHER".into(), "HALF OF WHAT YOU CARRIED LIES WHERE YOU FELL.".into(), 0.0, BAD)),
@@ -424,9 +443,9 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     if let Some((_, s)) = ahead { c.centred(mx, 35, 1, s.ink, &format!("{}  {}", s.name, distance(s.at.distance(hero.at)))) }
     let phase = g.phase();
     let left = g.until();
-    let clock = format!("DAY {}   {} {}:{:02}", g.day() + 1, phase.name(), (left / 60.0) as i32, (left % 60.0) as i32);
+    let clock = format!("DAY {}   {} {}:{:02}", g.day() + 1, if phase.curfew() { g.tonight().facts().name } else { phase.name() }, (left / 60.0) as i32, (left % 60.0) as i32);
     let alarm = phase != Phase::Grey || left < 90.0;
-    c.centred(mx, 25, 1, if alarm { mix(BAD, PALE, (now * 3.0).sin() * 0.5 + 0.5) } else { fade(DIM, 0.9) }, &clock);
+    c.centred(mx, 25, 1, if alarm { mix(night_ink(g.tonight()), PALE, (now * 3.0).sin() * 0.5 + 0.5) } else { fade(DIM, 0.9) }, &clock);
 
     // ---- One's own state, bottom left ----
     let (kx, ky) = (hud.knock.x as i32, hud.knock.y as i32);
@@ -440,6 +459,13 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     c.rect(x, y + 8, (146.0 * (l.health / hero.most()).clamp(0.0, 1.0)) as i32, 9, if low > 0.0 { mix(BAD, [255, 120, 90, 255], (now * 5.0).sin() * 0.5 + 0.5) } else { [206, 74, 56, 255] });
     c.text(x + 4, y + 9, 1, PALE, &format!("{:.0}", l.health.ceil()));
     c.bar(x, y + 21, 146, 2, hero.breath / hero.breath_most().max(1.0), if hero.breath < 15.0 { BAD } else { [214, 206, 170, 255] });
+    // How warm the fight has made one: a line that fills, and burns once it is full.
+    if hero.heat > 1.0 {
+        let hot = hero.hot > 0.0;
+        let i = if hot { mix([255, 120, 40, 255], [255, 226, 150, 255], (now * 9.0).sin() * 0.5 + 0.5) } else { mix([150, 70, 40, 255], [255, 150, 60, 255], hero.heat / 100.0) };
+        c.bar(x, y - 9, 146, 3, hero.heat / 100.0, i);
+        c.text(x, y - 19, 1, i, if hot { "RUNNING HOT" } else { "HEAT" });
+    }
     for (n, (v, name, i)) in [(l.charge, "CHARGE", [240, 200, 84, 255]), (l.warmth, "WARMTH", if l.warmth < 35.0 { COLD } else { [236, 140, 74, 255] })].into_iter().enumerate() {
         let xx = x + n as i32 * 76;
         let i = if v < 25.0 && (now * 3.0).fract() < 0.5 { BAD } else { i };
@@ -536,6 +562,36 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.right(w - 10, LITTLE + 18, 1, PALE, &place.chars().take(28).collect::<String>());
         c.right(w - 10, LITTLE + 28, 1, if g.level_here() > l.level + 2 { BAD } else { DIM }, &format!("LEVEL {}", g.level_here()));
         under = LITTLE + 44;
+    }
+    // What it is all for, wherever one is: how far the fire is, and home with what one carries.
+    {
+        let (step, left) = fire(g.embers);
+        let has = g.carries();
+        if has > 0 && !Game::in_sanctuary(hero.at) {
+            c.right(w - 10, under, 1, mix(AMBER, [255, 236, 180, 255], (now * 4.0).sin() * 0.5 + 0.5), &if has == 1 { "CARRY THE EMBER HOME".into() } else { format!("CARRY {has} EMBERS HOME") });
+            c.right(w - 10, under + 10, 1, DIM, &distance(hero.at.distance(crate::sim::ember::HEARTH)));
+            under += 26;
+        } else if step < SUNRISE && (Game::in_sanctuary(hero.at) || has > 0) {
+            c.right(w - 10, under, 1, AMBER, &format!("THE GREAT FIRE  {step} OF {SUNRISE}"));
+            c.right(w - 10, under + 10, 1, DIM, &if has > 0 { "PUT IT INTO THE FIRE".to_string() } else { format!("{left} MORE EMBER{}. THE GREAT ONES KEEP THEM", if left == 1 { "" } else { "S" }) });
+            under += 26;
+        }
+    }
+    if let Some(b) = g.bout.filter(|_| hero.at.distance(crate::sim::pit::MIDDLE) < 45.0) {
+        c.centred(mx, 40, 2, AMBER, &if b.wait > 0.0 { format!("ROUND {} IN {:.0}", b.round + 1, b.wait.ceil()) } else { format!("ROUND {}", b.round) });
+        c.centred(mx, 58, 1, DIM, &if b.wait > 0.0 { format!("BEST: {}", g.best_round) } else { format!("{} LEFT", b.left) });
+    }
+    if let Some((show, t, won)) = g.reels {
+        // Three windows, each still when its reel is.
+        for (n, stop) in crate::sim::pit::REEL_STOPS.into_iter().enumerate() {
+            let (x, y) = (mx - 87 + n as i32 * 60, my + 46);
+            let still = t >= stop;
+            let k = if still { usize::from(show[n]) } else { ((t * 17.0) as usize + n * 2) % crate::sim::pit::REELS.len() };
+            let lit = t >= crate::sim::pit::REEL_STOPS[2] && won > 0;
+            c.rect(x - 1, y - 1, 56, 24, if lit { AMBER } else { LINE });
+            c.rect(x, y, 54, 22, if lit && (now * 8.0).fract() < 0.5 { [92, 60, 20, 255] } else { BLACK });
+            c.centred(x + 27, y + 8, 1, if still { PALE } else { DIM }, crate::sim::pit::REELS[k]);
+        }
     }
     // The card of what is looked at has this corner to itself.
     let carded = play.build.is_none() && g.prompt().is_some_and(|p| matches!(p.what, crate::sim::deeds::Thing::Drop(id) if g.drops.iter().any(|x| x.id == id && matches!(x.what, Loot::Item(_)))));
@@ -653,7 +709,22 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     }
     // ---- A line of help ----
     if o.on(Set::Teach) && g.task.is_none() && hero.down.is_none() && play.build.is_none() {
-        if let Some((n, t)) = &mut hud.lesson {
+        if let Some(k) = hud.met.first().copied() {
+            // Who that is, and what there is to know: short enough to read while running.
+            hud.met_for += dt;
+            let t = hud.met_for;
+            let k2 = (t * 5.0).min(1.0).min((MET_SECONDS - t) * 2.0).max(0.0);
+            let (know, all) = g.acquaintances();
+            let lines = wrap(k.facts().about, 280);
+            let wide = lines.iter().map(|l| canvas::width(l)).max().unwrap_or(0).max(canvas::width(k.facts().name) * 2 + 50) + 16;
+            let y = h - 92 - lines.len() as i32 * 11;
+            c.rect(mx - wide / 2, y - 6, wide, lines.len() as i32 * 11 + 26, fade(BLACK, 0.72 * k2));
+            c.rect(mx - wide / 2, y - 6, 2, lines.len() as i32 * 11 + 26, fade(if k.facts().great { BAD } else { AMBER }, k2));
+            c.text(mx - wide / 2 + 9, y, 2, fade(if k.facts().great { BAD } else { AMBER }, k2), k.facts().name);
+            c.right(mx + wide / 2 - 6, y + 4, 1, fade(DIM, k2), &format!("{know}/{all}"));
+            for (i, line) in lines.iter().enumerate() { c.text(mx - wide / 2 + 9, y + 18 + i as i32 * 11, 1, fade(PALE, k2), line); }
+            if t > MET_SECONDS { hud.met.remove(0); hud.met_for = 0.0 }
+        } else if let Some((n, t)) = &mut hud.lesson {
             *t += dt;
             let k = (*t * 3.0).min(1.0).min((8.0 - *t) * 2.0).clamp(0.0, 1.0);
             let lines = wrap(&name_buttons(LESSONS[*n], o, d), 300);

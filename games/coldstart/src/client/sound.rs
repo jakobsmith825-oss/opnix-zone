@@ -208,7 +208,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
             }
             if next <= 0.0 {
                 next = if known { 3.0 } else { 5.0 } + e.dice.unit() * 7.0;
-                let c = match f.kind { Kind::Hound => Cue::Growl, Kind::Tick | Kind::Kite => Cue::Beep, Kind::Strider | Kind::Collector => Cue::Servo, _ => if e.dice.unit() < 0.6 { Cue::Groan } else { Cue::Servo } };
+                let c = match f.kind { Kind::Hound | Kind::Plough => Cue::Growl, Kind::Tick | Kind::Kite | Kind::Photographer => Cue::Beep, Kind::Magpie => Cue::Caw, Kind::Matron => Cue::Hatch, Kind::Vendor | Kind::Commuter | Kind::LostProperty => Cue::Click, Kind::Moth | Kind::Wasp | Kind::Owl => Cue::Beep, Kind::Ballerina | Kind::Carousel | Kind::Chandelier => Cue::Bell, Kind::PiggyBank => Cue::Coin, Kind::DrumMajor => Cue::FoeStep, Kind::Teddy | Kind::Locomotive => Cue::Growl, Kind::Strider | Kind::Collector => Cue::Servo, _ => if e.dice.unit() < 0.6 { Cue::Groan } else { Cue::Servo } };
                 let s = from_here(&eye, g, f.at + Vec3::Y * tall * 0.8);
                 e.play(Sound::Cue(c), s, 0.5, low, 0.0, Bus::World);
             }
@@ -302,6 +302,8 @@ fn happened(e: &mut Ears, n: &News, g: &Game, eye: &Eye) {
         News::Ping { .. } => e.play(Sound::Cue(Cue::Ping), NEAR, 0.6, 1.0, 0.0, Bus::Menu),
         News::Trades | News::Handed { .. } => e.play(Sound::Cue(Cue::Coin), NEAR, 0.7, 1.0, 0.0, Bus::Player),
         News::Crash(k) => e.play(Sound::Cue(Cue::Crash), NEAR, 0.4 + 0.6 * k.min(1.0), 1.0, 0.0, Bus::Player),
+        News::Rises { at, .. } => { let h = from_here(eye, g, *at); e.play(Sound::Cue(Cue::Heal), h, 0.8, 0.8, 0.0, Bus::World) }
+        News::Robbed(_) => e.play(Sound::Cue(Cue::Down), NEAR, 0.5, 1.6, 0.0, Bus::Player),
         News::Clean => e.play(Sound::Cue(Cue::Good), NEAR, 0.6, 1.0, 0.0, Bus::Player),
         _ => {}
     }

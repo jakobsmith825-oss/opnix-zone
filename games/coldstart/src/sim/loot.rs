@@ -94,6 +94,9 @@ pub fn thing(rng: &mut Rng, level: u8, luck: f32, least: Rare, sort: Option<u8>)
     }
 }
 
+/// A thief with more tokens than this has something better as well.
+const RICH: u16 = 60;
+
 impl Game {
     /// Lets something fall, a little way off.
     pub fn throw(&mut self, what: Loot, at: Vec3, wide: f32) {
@@ -130,9 +133,15 @@ impl Game {
         let at = f.at + Vec3::Y * 0.7;
         let luck = 1.0 + 0.1 * f32::from(f.level) + if f.twist.is_some() { 1.5 } else { 0.0 };
         let mut rng = self.rng.fork();
-        let share = 1.0 + 0.4 * (self.players() - 1) as f32;
+        let night = self.omen().map_or(0.0, |n| n.facts().luck);
+        let luck = luck + night;
+        let share = 1.0 + 0.4 * (self.players() - 1) as f32 + 0.35 * night;
+        // What it had taken, all over the street.
+        let mut holds = f.mind.holds;
+        while holds > 0 { let n = holds.min(u16::max(9, f.mind.holds / 8)); holds -= n; self.throw(Loot::Heap(heap(Stuff::Token, n)), at, 2.6) }
+        if f.kind == Kind::Vendor { for w in [Stuff::Syrup, Stuff::Tin, Stuff::Syrup] { self.throw(Loot::Heap(heap(w, 1)), at, 2.2) } }
         let roll = |rng: &mut Rng, p: f32| rng.chance(p * share);
-        if f.kind == Kind::Tick && !roll(&mut rng, 0.25) { return }
+        if facts.threat < 0.7 && !roll(&mut rng, 0.25) { return }
         if roll(&mut rng, 0.55) { let n = rng.range(1.0, 3.0 + facts.threat) as u16; self.throw(Loot::Heap(heap(Stuff::Scrap, n)), at, 1.0) }
         if roll(&mut rng, 0.30) { let n = rng.range(2.0, 6.0 + 3.0 * facts.threat) as u16; self.throw(Loot::Heap(heap(Stuff::Token, n)), at, 1.0) }
         if roll(&mut rng, 0.42) {
@@ -140,9 +149,9 @@ impl Game {
             self.throw(Loot::Heap(heap(what, (n * rng.range(0.6, 1.4)) as u16)), at, 1.2);
         }
         if roll(&mut rng, 0.10) { self.throw(Loot::Heap(heap(if rng.chance(0.5) { Stuff::Patch } else { Stuff::Battery }, 1)), at, 1.0) }
-        let things = if facts.great { 3 } else { usize::from(roll(&mut rng, 0.03 + 0.028 * facts.threat + if f.twist.is_some() { 0.35 } else { 0.0 } + if f.side == Side::Rustler { 0.10 } else { 0.0 })) };
+        let things = if facts.great { 3 } else if matches!(f.kind, Kind::Magpie | Kind::PiggyBank | Kind::LostProperty) && f.mind.holds > RICH { 1 } else { usize::from(roll(&mut rng, 0.03 + 0.028 * facts.threat + if f.twist.is_some() { 0.35 } else { 0.0 } + if f.side == Side::Rustler { 0.10 } else { 0.0 })) };
         for i in 0..things {
-            let least = if facts.great && i == 0 { Rare::Great } else if facts.great { Rare::Fine } else { Rare::Plain };
+            let least = if facts.great && i == 0 { Rare::Great } else if facts.great || f.kind == Kind::Magpie { Rare::Fine } else { Rare::Plain };
             let item = thing(&mut rng, f.level, luck, least, None);
             self.throw(Loot::Item(item), at, 1.6);
         }

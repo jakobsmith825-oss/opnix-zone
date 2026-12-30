@@ -13,10 +13,11 @@ pub enum Stuff {
     Stew, Bread, Cocoa, Skewer,
     Patch, Surge, Flare, Firebomb, Pipebomb, MusicBox,
     Token,
+    Ember,
 }
 
 /// How many kinds of [`Stuff`] there are.
-pub const KINDS: usize = 28;
+pub const KINDS: usize = 29;
 
 /// What sort of thing it is, which is what it can be used for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +32,8 @@ pub enum Sort {
     Aid,
     Thrown,
     Money,
+    /// Nobody buys it, and it goes into no chest.
+    Sun,
 }
 
 /// What it does to whoever eats it.
@@ -95,6 +98,7 @@ static FACTS: [Facts; KINDS] = [
     of("PIPE BOMB", "SHORT FUSE.", Thrown, 0.5, 11, Paint::Iron),
     of("MUSIC BOX", "WIND IT AND THROW IT. THEY ALL REMEMBER THE TUNE.", Thrown, 0.4, 12, Paint::Gold),
     of("TOKEN", "TRAM TOKENS. EVERYBODY STILL TAKES THEM.", Money, 0.0, 1, Paint::Gold),
+    of("EMBER", "A PIECE OF THE SUN. TAKE IT HOME TO THE GREAT FIRE. EVERYTHING WILL SEE YOU.", Sun, 3.0, 0, Paint::Spark),
 ];
 
 impl Stuff {
@@ -105,7 +109,7 @@ impl Stuff {
         Self::Tin, Self::Shroom, Self::Grain, Self::Syrup,
         Self::Stew, Self::Bread, Self::Cocoa, Self::Skewer,
         Self::Patch, Self::Surge, Self::Flare, Self::Firebomb, Self::Pipebomb, Self::MusicBox,
-        Self::Token,
+        Self::Token, Self::Ember,
     ];
 
     pub fn facts(self) -> &'static Facts {

@@ -110,6 +110,18 @@ pub enum Slot {
     Bag(usize),
 }
 
+/// What a trader gives for so much of something. Less than it costs to make it again from what they sell:
+/// nobody gets rich between two counters.
+pub fn heap_fetches(what: Stuff, many: u16) -> u16 {
+    use crate::data::stuff::Sort;
+    let of = match what.facts().sort { Sort::Ammo => 7, Sort::Thrown => 4, Sort::Meal => 5, _ => 2 };
+    (u32::from(many) * what.facts().worth / of).min(9999) as u16
+}
+/// The same for one thing. A third of what they would ask for it is still in the price, two are not.
+pub fn item_fetches(i: &Item) -> u16 {
+    (i.worth() / 2).clamp(1, 9999) as u16
+}
+
 impl Game {
     // ---- What is in front ----
 
@@ -206,6 +218,8 @@ impl Game {
         let words = match s {
             Station::Bench => "USE THE BENCH", Station::Stove | Station::Fire => "COOK SOMETHING", Station::Bed => "LIE DOWN", Station::Stash => "OPEN THE STASH", Station::Radio => "LISTEN", Station::Quests => "READ THE BOARD", Station::Guitar => "PLAY THE GUITAR",
             Station::Piano => "PLAY THE PIANO", Station::Tap => "DRINK", Station::Window => "LOOK OUT", Station::Dummy => return None,
+            Station::Slots => return Some((Thing::Station(s, at), format!("PULL IT. {} TOKENS", super::pit::PULL), None)),
+            Station::Bell => match self.bout { None => "RING THE BELL", Some(_) => return None },
         };
         Some((Thing::Station(s, at), words.into(), None))
     }
@@ -281,7 +295,7 @@ impl Game {
         }
     }
 
-    fn lack(&mut self, cost: &[Heap]) {
+    pub(super) fn lack(&mut self, cost: &[Heap]) {
         let bag = &self.hero.life.bag;
         let short: Vec<String> = cost.iter().filter(|h| bag.has(h.what) < h.many).map(|h| format!("{} {}", h.many - bag.has(h.what), h.what.name())).collect();
         self.toast(format!("YOU NEED {} MORE", short.join(", ")));
@@ -355,6 +369,8 @@ impl Game {
             Station::Tap => { self.hero.life.charge = (self.hero.life.charge + 3.0).min(100.0); self.cue(Cue::Splash); self.toast("COLD, AND IT TASTES OF PIPES") }
             Station::Window => self.toast("NOTHING MOVES. THAT YOU CAN SEE."),
             Station::Dummy => {}
+            Station::Slots => self.pull(),
+            Station::Bell => self.ask(Ask::Ring),
         }
     }
 
@@ -633,7 +649,7 @@ impl Game {
         let mut out: Vec<(Loot, u32)> = heaps.iter().map(|(s, n)| (Loot::Heap(heap(*s, *n)), (s.facts().worth * u32::from(*n) * 3).div_ceil(2))).collect();
         if p.job != Job::Cook {
             for i in 0..6 {
-                let t = thing(&mut rng, level, 1.6, if i == 0 { Rare::Fine } else { Rare::Plain }, match i { 0..=3 => Some(0), 4 => Some(1), _ => Some(2) });
+                let t = thing(&mut rng, level, 1.6 + 0.2 * f32::from(self.fire_step()), if i == 0 { Rare::Fine } else { Rare::Plain }, match i { 0..=3 => Some(0), 4 => Some(1), _ => Some(2) });
                 let sold = self.bought.get(&(chunk.x, chunk.y, person * 16 + i)) == Some(&self.day());
                 if !sold { out.push((Loot::Item(t), t.worth() * 3)) }
             }
@@ -663,14 +679,16 @@ impl Game {
     }
     pub fn sell(&mut self, n: usize) {
         let Some(i) = self.take_out(n) else { return };
-        self.hero.life.bag.put(heap(Stuff::Token, i.worth().min(9999) as u16));
+        self.hero.life.bag.put(heap(Stuff::Token, item_fetches(&i)));
         self.cue(Cue::Coin);
     }
     pub fn sell_heap(&mut self, what: Stuff, many: u16) {
         let many = many.min(self.hero.life.bag.has(what));
         if many == 0 || what == Stuff::Token { self.cue(Cue::Deny); return }
+        let pays = heap_fetches(what, many);
+        if pays == 0 { self.toast(if what.facts().worth == 0 { "NOBODY HERE WOULD TOUCH IT" } else { "NOT WORTH A TOKEN. BRING MORE OF IT." }); self.cue(Cue::Deny); return }
         self.hero.life.bag.pay(&[heap(what, many)]);
-        self.hero.life.bag.put(heap(Stuff::Token, ((u32::from(many) * what.facts().worth) / 2).max(1) as u16));
+        self.hero.life.bag.put(heap(Stuff::Token, pays));
         self.cue(Cue::Coin);
     }
     /// What a lesson costs today, if there is still one to be had.
@@ -802,7 +820,7 @@ impl Game {
     pub(super) fn take_down(&mut self, who: Who, c: IVec2, id: u32) {
         let Some(p) = self.places.changed.get(&c).and_then(|k| k.placed.iter().find(|p| p.id == id)).cloned() else { return };
         self.change(c, |k| k.placed.retain(|p| p.id != id));
-        self.tell_one(who, Tell::Refund(p.what.facts().takes.iter().map(|h| heap(h.what, (h.many * 3).div_ceil(4))).collect()));
+        self.tell_one(who, Tell::Refund(p.what.facts().takes.iter().map(|h| heap(h.what, h.many * 3 / 4)).filter(|h| h.many > 0).collect()));
         self.spill(&p);
     }
     fn spill(&mut self, p: &Placed) {

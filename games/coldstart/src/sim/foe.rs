@@ -9,7 +9,7 @@ use super::{
 };
 use crate::data::{
     cues::Cue,
-    foes::{Attack, Build, How, Kind, Twist},
+    foes::{Attack, Build, Habit, How, Kind, Twist},
     stuff::Element,
 };
 use glam::{Vec2, Vec3};
@@ -55,13 +55,32 @@ pub struct Mind {
     push: Vec2,
     fall: f32,
     /// Seconds until it may strike again.
-    wait: f32,
+    pub wait: f32,
     turns: f32,
     /// It came for you, out of the dark, and does not go home.
     pub hunter: bool,
     pub leader: Who,
     swinging_at: Option<What>,
     done: bool,
+    /// It has what it came for, and wants to be somewhere else.
+    pub flees: bool,
+    /// Tokens it carries that were somebody's, or ought to be.
+    pub holds: u16,
+    /// It is on its way somewhere and minds nobody, until somebody minds it.
+    pub calm: bool,
+    /// It has been stood up again once: it leaves nothing, and stays down the next time.
+    pub raised: bool,
+    /// There is no end of it: made by the dozen, or got up again. Nobody learns anything from it.
+    pub again: bool,
+    /// Somebody beats time for it: seconds left of going faster.
+    pub spurred: f32,
+    /// It has got up again once, and how many it has seen fall.
+    rose: bool,
+    mourned: u8,
+    /// Where it last left a fire.
+    lit: Vec3,
+    /// It came out of the gates of the Pit.
+    pub pit: bool,
 }
 
 /// One of them.
@@ -98,13 +117,48 @@ pub struct Foe {
 const LIES: f32 = 9.0;
 /// Seconds a friend sits it out.
 const FRIEND_SITS: f32 = 22.0;
-/// Seconds a lunge lasts, and a beam.
+/// Seconds a lunge lasts, unless it goes further than this fast in metres a second; and a beam.
 const LUNGE: f32 = 0.3;
+const LUNGE_PACE: f32 = 20.0;
+/// From how many metres on it is a charge: whoever runs into a wall like that needs a moment.
+const CHARGE: f32 = 8.0;
+/// Metres to everybody from which a thief has got away with it.
+const AWAY: f32 = 62.0;
+/// How near one may come to those who are only passing.
+const BUMPED: f32 = 1.5;
+/// What a parcel falls with, in metres a second for each second.
+const PARCEL_FALLS: f32 = 13.0;
 const BEAM: f32 = 1.5;
 /// Degrees a second it turns while it is about to strike: this is what stepping aside is for.
 const TURNS: f32 = 2.6;
 /// How far one that has lost you still looks, in seconds.
 const FORGETS: f32 = 9.0;
+/// Share of its health the least hurt of them has when a nurse still bothers, and what she gives back.
+const HURT_ENOUGH: f32 = 0.75;
+const MENDS: f32 = 0.35;
+/// Seconds after which not even she can do anything for one that fell.
+const TOO_LATE: f32 = 6.5;
+/// How much faster one goes that is driven on, and for how many seconds.
+const SPURRED: f32 = 1.4;
+const SPUR_SECONDS: f32 = 7.0;
+/// Seconds between the fall of one that goes up and when it does; it beeps for as long.
+const GOES_UP_AFTER: f32 = 1.3;
+/// Share of a hit that comes through where something shelters them.
+const SHELTERED: f32 = 0.42;
+/// How often one of those who do steps aside from a bullet, and how fast, in metres a second.
+const STEPS_ASIDE: f32 = 0.45;
+const ASIDE: f32 = 11.0;
+/// What each one that falls near makes of an undertaker, how often, and within how many metres.
+const MOURNS: f32 = 1.16;
+const MOURNS_MOST: u8 = 8;
+const MOURNS_FROM: f32 = 22.0;
+/// Share of its health what grows back gets a second.
+const GROWS_BACK: f32 = 0.05;
+/// Metres between two fires on the ground, and how long each burns.
+const FIRES_APART: f32 = 2.2;
+const FIRE_SECONDS: f32 = 3.5;
+/// From this far the blind one knows anyway.
+const SMELLS: f32 = 2.4;
 /// Further than this from everybody they are only thought about now and then.
 const NEAR: f32 = 60.0;
 
@@ -147,10 +201,18 @@ impl Foe {
     pub fn hunts(&self) -> bool {
         matches!(self.mood, Mood::Hunt | Mood::Wind | Mood::Act | Mood::Rest)
     }
+    /// It has something of somebody's in its claws.
+    pub fn mind_holds(&self) -> bool {
+        self.kind == Kind::Magpie && self.awake()
+    }
+    /// A nurse would do something for it.
+    fn wants_mending(&self) -> bool {
+        self.wild() && if self.alive() { self.health < self.most * HURT_ENOUGH } else { self.t < TOO_LATE && !self.mind.raised && !self.kind.facts().great }
+    }
     /// Where its head is, and how large.
     pub fn head(&self) -> (Vec3, f32) {
         let (up, wide) = self.kind.head();
-        let ahead = match self.kind.facts().build { Build::Beast => 0.45, Build::Crawl => 0.4, _ => 0.05 };
+        let ahead = match self.kind.facts().build { Build::Beast => 0.47 * self.kind.facts().tall, Build::Crawl => 0.4, Build::Mite => self.kind.facts().tall * 0.4, _ => 0.05 };
         let f = self.facing() * ahead;
         (self.at + Vec3::new(f.x, up, f.y), wide)
     }
@@ -158,7 +220,7 @@ impl Foe {
         self.kind.facts().attacks.get(usize::from(self.attack))
     }
     pub fn fall(&mut self) {
-        (self.mood, self.t, self.health) = (Mood::Dead, 0.0, 0.0);
+        (self.mood, self.t, self.health, self.mind.done) = (Mood::Dead, 0.0, 0.0, false);
     }
 
     /// Where a line meets it, and whether in the head.
@@ -185,7 +247,7 @@ impl Foe {
             (t > 0.0 && y > -0.05 && y < tall).then_some(t)
         };
         let body = match f.build {
-            Build::Beast => { let d = self.facing() * 0.42; [post(self.at + Vec3::new(d.x, 0.0, d.y), 0.3, f.tall), post(self.at - Vec3::new(d.x, 0.0, d.y), 0.3, f.tall)].into_iter().flatten().min_by(f32::total_cmp) }
+            Build::Beast => { let (d, r) = (self.facing() * f.wide, f.wide * 0.72); [post(self.at + Vec3::new(d.x, 0.0, d.y), r, f.tall), post(self.at - Vec3::new(d.x, 0.0, d.y), r, f.tall)].into_iter().flatten().min_by(f32::total_cmp) }
             Build::Tripod => (0..3).filter_map(|i| { let a = self.yaw + i as f32 * TAU / 3.0; post(self.at + Vec3::new(a.sin() * 1.5, 0.0, a.cos() * 1.5), 0.22, f.tall - 1.0) }).chain(ball(self.at + Vec3::Y * (f.tall - 1.2), 1.0)).min_by(f32::total_cmp),
             Build::Flyer => ball(self.at + Vec3::Y * f.tall * 0.5, f.wide),
             _ => post(self.at, f.wide * 0.95, f.tall - 0.1),
@@ -224,6 +286,14 @@ struct Out {
     batters: Vec<(What, f32)>,
     noises: Vec<(Vec3, f32)>,
     gone: Vec<u32>,
+    /// Who mends, where, and how far round.
+    mends: Vec<(u32, Vec3, f32)>,
+    /// Small ones let out: how many, of what level, where.
+    broods: Vec<(u8, u8, Vec3)>,
+    /// Who drives the others on, where, and how far round.
+    rallies: Vec<(u32, Vec3, f32)>,
+    /// Where one of those passing was bumped into.
+    woken: Vec<Vec3>,
 }
 
 impl Game {
@@ -243,7 +313,7 @@ impl Game {
 
     /// A noise: whatever hears it comes to look.
     pub fn heard(&mut self, at: Vec3, metres: f32) {
-        for f in self.foes.iter_mut().filter(|f| f.alive() && f.wild() && !matches!(f.kind, Kind::Lamphead | Kind::Mannequin)) {
+        for f in self.foes.iter_mut().filter(|f| f.alive() && f.wild() && !f.kind.poses() && !f.mind.calm && !f.mind.flees) {
             let far = f.at.distance(at);
             if far < metres && f.mind.target.is_none() {
                 f.mind.goal = Some(at + Vec3::new((f.id as f32 * 1.7).sin(), 0.0, (f.id as f32 * 2.3).cos()) * (far * 0.12).min(5.0));
@@ -268,6 +338,7 @@ impl Game {
 
     pub(super) fn foes_step(&mut self, dt: f32) {
         let prey = self.prey();
+        self.director.wounded = self.foes.iter().filter(|f| f.wants_mending()).map(|f| (f.id, f.at)).collect();
         let mut foes = std::mem::take(&mut self.foes);
         let mut out = Out::default();
         let mut paths = 1;
@@ -287,8 +358,48 @@ impl Game {
         for (what, harm) in out.batters {
             match what { What::Gate(c, n) => self.batter(c, n, harm, false), What::Placed(c, id) => self.damage(c, id, harm), _ => {} }
         }
+        for (by, at, r) in out.mends { self.mends_others(by, at, r) }
+        for (many, level, at) in out.broods {
+            for i in 0..many {
+                if self.foes.len() >= super::director::MOST_FOES { break }
+                let a = i as f32 * TAU / f32::from(many) + at.x;
+                let p = at + Vec3::new(a.sin(), 0.2, a.cos()) * 1.6;
+                let p = if self.places.blocked(p, 0.25, 0.4).is_some() { at + Vec3::Y * 0.2 } else { p };
+                let f = self.spawn(Kind::Tick, level, p);
+                (f.mood, f.mind.goal, f.mind.push) = (Mood::Hunt, Some(at), Vec2::new(a.sin(), a.cos()) * 7.0);
+                // There is no end of them, so there is nothing on them.
+                (f.mind.raised, f.mind.again) = (true, true);
+            }
+        }
+        for (by, at, r) in out.rallies {
+            let mut some = Vec::new();
+            for f in self.foes.iter_mut().filter(|f| f.id != by && f.alive() && f.wild() && !f.mind.calm && f.at.distance(at) < r) { f.mind.spurred = SPUR_SECONDS; some.push(f.at) }
+            for at in some.into_iter().take(8) { self.tell(Tell::Rises { at, good: false }) }
+        }
+        for at in out.woken { self.wake_all(at) }
         self.foes.retain(|f| !out.gone.contains(&f.id));
         self.beams();
+    }
+
+    /// Everybody round a nurse is better for it, and those who fell a moment ago get up.
+    fn mends_others(&mut self, by: u32, at: Vec3, reach: f32) {
+        let mut done = Vec::new();
+        for f in self.foes.iter_mut().filter(|f| f.id != by && f.at.distance(at) < reach && f.wants_mending()) {
+            if f.alive() { f.health = (f.health + f.most * MENDS).min(f.most) } else {
+                (f.mood, f.t, f.health, f.quest) = (Mood::Stagger, 0.0, f.most * 0.45, None);
+                (f.mind.raised, f.mind.again) = (true, true);
+            }
+            done.push(f.at);
+        }
+        for at in done.into_iter().take(6) { self.tell(Tell::Rises { at, good: false }) }
+    }
+
+    /// Those who only pass, near here, have noticed somebody.
+    pub fn wake_all(&mut self, at: Vec3) {
+        for f in self.foes.iter_mut().filter(|f| f.alive() && f.mind.calm && f.at.distance(at) < 30.0) {
+            f.mind.calm = false;
+            (f.mood, f.t, f.mind.goal, f.mind.lost) = (Mood::Look, 0.0, Some(at), 0.0);
+        }
     }
 
     /// Everywhere but where the world is kept: they glide to where they are said to be.
@@ -297,6 +408,8 @@ impl Game {
         for f in &mut self.foes {
             f.t += dt;
             if let Some((at, yaw)) = f.told {
+                // One that is suddenly elsewhere is not seen flying there.
+                if f.at.distance(at) > 7.0 { f.at = at }
                 f.at += (at - f.at) * k;
                 f.yaw += turn(f.yaw, yaw) * k;
             }
@@ -332,12 +445,16 @@ impl Game {
         self.struck_by(Whose::Hero(who), b);
     }
 
-    fn struck_by(&mut self, by: Whose, b: &Blow) {
+    pub(super) fn struck_by(&mut self, by: Whose, b: &Blow) {
         let from = match by { Whose::Hero(w) => Some((Target::Hero(w), self.of(w))), Whose::Foe(id) => self.foes.iter().find(|f| f.id == id).map(|f| (Target::Foe(id), f.at)) };
+        let shelters: Vec<(u32, Vec3, f32)> = self.foes.iter().filter(|f| f.alive() && f.wild()).filter_map(|f| f.kind.habit(|h| if let Habit::Shelters(r) = h { Some((f.id, f.at, *r)) } else { None })).collect();
+        let aside = !b.blade && self.rng.chance(STEPS_ASIDE);
         let Some(f) = self.foes.iter_mut().find(|f| f.id == b.foe && f.alive()) else { return };
+        let sheltered = f.wild() && f.kind.habit(|h| matches!(h, Habit::Shelters(_)).then_some(())).is_none() && shelters.iter().any(|(id, at, r)| *id != f.id && at.distance(f.at) < *r);
         let facts = f.kind.facts();
         let mut harm = b.harm * if f.ills[Element::Acid as usize] > 0.0 { 1.25 } else { 1.0 };
         if f.twist == Some(Twist::Plated) && b.element != Element::Acid { harm *= 0.75 }
+        if sheltered { harm *= SHELTERED }
         if !harm.is_finite() { return }
         f.health -= harm;
         f.mind.push += b.push / (0.6 + facts.poise * 0.12);
@@ -354,7 +471,21 @@ impl Game {
             if f.mind.target.is_none() || matches!(who, Target::Hero(_)) && f.mind.lost > 1.0 { f.mind.target = Some(who); f.mind.goal = Some(at); f.mind.lost = 0.0 }
             if !f.awake() { (f.mood, f.t) = (Mood::Hunt, 0.0) }
         }
+        if aside && f.kind.has(Habit::StepsAside) && f.mood != Mood::Stagger && let Some((_, from)) = from {
+            let to = xz(f.at - from).normalize_or(Vec2::X);
+            f.mind.push = Vec2::new(-to.y, to.x) * if f.id.is_multiple_of(2) == (f.t.fract() > 0.5) { ASIDE } else { -ASIDE };
+        }
+        if f.mind.calm { let at = f.at; self.wake_all(at) }
+        let Some(f) = self.foes.iter_mut().find(|f| f.id == b.foe) else { return };
         if f.health > 0.0 { return }
+        if f.kind.has(Habit::GetsUp) && !f.mind.rose && !b.blade && !b.head {
+            // Not like that.
+            f.mind.rose = true;
+            (f.mood, f.t, f.health, f.mind.shake) = (Mood::Stagger, -1.4, f.most * 0.45, 0.0);
+            let at = f.at;
+            self.tell(Tell::Rises { at, good: false });
+            return;
+        }
         let (id, at, kind, level, friend) = (f.id, f.at, f.kind, f.level, f.side == Side::Friend);
         f.fall();
         if friend {
@@ -362,9 +493,28 @@ impl Game {
             return;
         }
         let f = f.clone();
-        self.tell(Tell::Died { foe: id, at, kind, by, blade: b.blade, level });
-        self.leaves(&f);
+        self.tell(Tell::Died { foe: id, at, kind, by, blade: b.blade, level, again: f.mind.again });
+        if !f.mind.raised {
+            self.leaves(&f);
+            if facts_great(f.kind) { self.great_fell(at, by) }
+        }
         self.quest_kill(&f);
+        // Those who grow with it.
+        for o in self.foes.iter_mut().filter(|o| o.alive() && o.id != id && o.mind.mourned < MOURNS_MOST && o.kind.has(Habit::Mourns) && o.at.distance(at) < MOURNS_FROM) {
+            o.mind.mourned += 1;
+            (o.most, o.health, o.mind.spurred) = (o.most * MOURNS, o.health * MOURNS + o.most * 0.1, 4.0);
+        }
+        if let Some((what, many)) = kind.habit(|h| if let Habit::Splits(k, n) = h { Some((*k, *n)) } else { None }) {
+            for i in 0..many {
+                let a = f32::from(i) * TAU / f32::from(many) + at.z;
+                let out = Vec3::new(a.sin(), 0.0, a.cos());
+                let p = at + out * 0.5 + Vec3::Y * 0.2;
+                let p = if self.places.blocked(p, 0.2, 0.4).is_some() { at + Vec3::Y * 0.2 } else { p };
+                let pit = f.mind.pit;
+                let one = self.spawn(what, level, p);
+                (one.mood, one.mind.goal, one.mind.push, one.mind.pit, one.mind.raised) = (Mood::Hunt, Some(at), xz(out) * 6.0, pit, pit);
+            }
+        }
         if f.twist == Some(Twist::Twin) {
             for s in [-1.0, 1.0] {
                 let two = self.spawn(Kind::Crawler, level, at + Vec3::new(s * 0.7, 0.2, 0.0));
@@ -395,24 +545,43 @@ impl Game {
             if f.side == Side::Friend && f.t > FRIEND_SITS {
                 (f.mood, f.t, f.health) = (Mood::Idle, 0.0, f.most * 0.6);
             } else if f.side != Side::Friend && f.t > LIES { out.gone.push(f.id) }
+            if f.kind.has(Habit::GoesUp) && f.t >= GOES_UP_AFTER && !f.mind.done {
+                f.mind.done = true;
+                if let Some((n, a)) = facts.attacks.iter().enumerate().find(|(_, a)| matches!(a.how, How::LastBreath(_))) && let How::LastBreath(r) = a.how {
+                    out.tells.push(Tell::Blast { at: f.at + Vec3::Y * 0.8, reach: r, element: a.element });
+                    out.tells.push(Tell::Judge { foe: f.id, attack: n as u8, at: f.at, way: f.facing() });
+                    // It makes no difference between you and them.
+                    for p in all.iter().filter(|p| p.at.distance(f.at) < r) { if let Target::Foe(id) = p.who { out.hits.push((f.id, id, a.harm * 3.0 * Foe::strength(f.level))) } }
+                    out.noises.push((f.at, 50.0));
+                }
+            }
             return;
         }
         // What clings to it.
         for i in &mut f.ills { *i = (*i - dt).max(0.0) }
-        let burns = f.ills[Element::Fire as usize] > 0.0 || self.patches.iter().any(|p| p.what == crate::data::stuff::Stuff::Firebomb && p.at.distance(f.at) < 2.4 && f.kind.aloft() == 0.0);
+        let hot = f.kind.has(Habit::LeavesFire);
+        let burns = !hot && (f.ills[Element::Fire as usize] > 0.0 || self.patches.iter().any(|p| p.what == crate::data::stuff::Stuff::Firebomb && p.at.distance(f.at) < 2.4 && f.kind.aloft() == 0.0));
         if burns || f.ills[Element::Acid as usize] > 0.0 {
             f.health -= dt * f.most.min(400.0 * Foe::strength(f.level)) * if burns { 0.07 } else { 0.035 };
             if f.health <= 1.0 { f.health = 1.0; out.hits.push((f.id, f.id, 9.0)) }
         }
+        if f.kind.has(Habit::GrowsBack) && f.ills.iter().all(|i| *i <= 0.0) { f.health = (f.health + f.most * GROWS_BACK * dt).min(f.most) }
+        if hot && f.hunts() && f.at.distance(f.mind.lit) > FIRES_APART && self.patches.len() < 40 {
+            f.mind.lit = f.at;
+            out.tells.push(Tell::Patch(super::game::Patch { at: f.at, what: crate::data::stuff::Stuff::Firebomb, left: FIRE_SECONDS, harm: 8.0 * Foe::strength(f.level) }));
+        }
         let slow = if f.ills[Element::Frost as usize] > 0.0 { 0.5 } else { 1.0 };
-        let fevered = if f.twist == Some(Twist::Fevered) { 1.2 } else { 1.0 };
+        let fevered = if f.twist == Some(Twist::Fevered) { 1.2 } else { 1.0 } * if f.mind.spurred > 0.0 { SPURRED } else { 1.0 } * if f.kind.has(Habit::Rages) { 1.0 + 0.8 * (1.0 - f.health / f.most) } else { 1.0 };
+        f.mind.spurred = (f.mind.spurred - dt).max(0.0);
         let m = &mut f.mind;
         m.shake = (m.shake - facts.poise * 0.22 * dt).max(0.0);
         m.wait = (m.wait - dt).max(0.0);
         m.way_age += dt;
         m.lost += dt;
         m.think -= dt;
-        if m.think <= 0.0 {
+        if m.calm && all.iter().any(|p| matches!(p.who, Target::Hero(_)) && !p.down && p.at.distance(f.at) < facts.wide + BUMPED) { out.woken.push(f.at) }
+        let m = &mut f.mind;
+        if m.think <= 0.0 && !m.calm {
             m.think = 0.22 + (f.id % 7) as f32 * 0.012;
             self.senses(f, all);
         }
@@ -427,17 +596,25 @@ impl Game {
         let mut go = Vec2::ZERO;
         let mut face: Option<f32> = None;
         // Those who only come while nobody looks.
-        if f.kind == Kind::Mannequin && f.mood != Mood::Stagger {
+        let (shy, eyes) = (f.kind.has(Habit::Shy), f.kind.has(Habit::WantsEyes));
+        if (shy || eyes) && f.mood != Mood::Stagger {
             let watched = all.iter().any(|p| matches!(p.who, Target::Hero(_)) && !p.down && { let d = f.middle() - p.eye; d.length() < 45.0 && p.look.dot(d.normalize_or_zero()) > 0.62 && self.places.sees(p.eye, f.middle()) });
-            if watched { return }
+            if watched == shy { return }
         }
-        match f.mood {
+        if f.mind.flees && !matches!(f.mood, Mood::Stagger) {
+            // Off with it, and never in a straight line.
+            f.mood = Mood::Hunt;
+            let near = all.iter().filter(|p| matches!(p.who, Target::Hero(_))).map(|p| xz(f.at - p.at)).min_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or(Vec2::X);
+            if near.length() > AWAY { out.gone.push(f.id); return }
+            let weave = (f.t * 1.9 + f.id as f32).sin() * 0.7 + if f.mind.stuck > 0.3 { 1.5 } else { 0.0 };
+            go = Vec2::from_angle(weave).rotate(near.normalize_or(Vec2::X)) * facts.run * if near.length() < 14.0 { 1.0 } else { 0.72 };
+        } else { match f.mood {
             Mood::Dead => {}
             Mood::Stagger => if f.t > 0.95 { (f.mood, f.t) = (Mood::Hunt, 0.0) },
             Mood::Idle | Mood::Walk => {
                 if f.side == Side::Friend { self.follow(f, all, &mut go, &mut face, paths); }
                 else if let Some(goal) = f.mind.goal {
-                    if self.goes(f, goal, &mut go, paths, dt) { f.mind.goal = None; f.mood = Mood::Idle; f.mind.wait = 2.0 + self.rng.unit() * 6.0 }
+                    if self.goes(f, goal, &mut go, paths, dt) { if f.mind.calm { out.gone.push(f.id) } f.mind.goal = None; f.mood = Mood::Idle; f.mind.wait = 2.0 + self.rng.unit() * 6.0 }
                     go *= facts.walk;
                 } else if facts.walk > 0.0 && f.mind.wait <= 0.0 {
                     // A turn round the room, or the street.
@@ -474,7 +651,7 @@ impl Game {
                 let rest = f.attack().map_or(0.6, |a| a.rest);
                 if f.t >= rest { (f.mood, f.t) = (Mood::Hunt, 0.0) }
             }
-        }
+        } }
         // Now the legs.
         let mut vel = go * slow * fevered;
         f.mind.push *= (-7.0 * dt).exp();
@@ -501,6 +678,7 @@ impl Game {
         let aloft = f.kind.aloft();
         if aloft > 0.0 {
             let (at, _) = self.places.walk(f.at, vel * dt, wide, 0.6, 0.3);
+            f.mind.stuck = if vel.length() > 0.8 && xz(at - f.at).length() < vel.length() * dt * 0.25 { f.mind.stuck + dt } else { (f.mind.stuck - dt * 2.0).max(0.0) };
             let under = self.places.support(at, 0.2, 0.3);
             let bob = (f.t * 1.7 + f.id as f32).sin() * 0.25;
             f.at = Vec3::new(at.x, at.y + (under + aloft + bob - at.y) * (1.0 - (-2.0 * dt).exp()), at.z);
@@ -534,16 +712,21 @@ impl Game {
             let d = p.at - f.at;
             let far = d.length();
             if matches!(p.who, Target::Foe(_)) && !friend && far > 14.0 { continue }
-            let mut sees = facts.sees.max(if friend { 22.0 } else { 0.0 }) * (0.3 + 0.95 * p.seen);
+            let blind = f.kind.has(Habit::Blind);
+            let shows = if f.kind.has(Habit::SeesInTheDark) { 1.0 } else if f.kind.has(Habit::LovesLight) { p.seen * p.seen * 1.6 } else { p.seen };
+            let mut sees = facts.sees.max(if friend { 22.0 } else { 0.0 }) * (0.3 + 0.95 * shows) * self.omen().map_or(1.0, |n| n.facts().sees);
             if hunting && f.mind.target == Some(p.who) { sees *= 1.6 }
             let ahead = f.facing().dot(xz(d).normalize_or_zero());
             if !hunting && ahead < -0.1 { sees *= 0.4 }
-            let heard = p.noise > 0.0 && far < p.noise && !friend;
+            if blind { sees = SMELLS }
+            let heard = p.noise > 0.0 && far < p.noise * if blind { 1.8 } else { 1.0 } && !friend;
+            // What it hears it knows as well as others know what they see.
+            if blind && heard && matches!(p.who, Target::Hero(_)) { sees = facts.sees }
             if far < sees && self.places.sees(eye, p.eye) {
                 let mut worth = far;
                 if f.mind.target == Some(p.who) { worth *= 0.7 }
                 if best.as_ref().is_none_or(|b| worth < b.0) { best = Some((worth, *p)) }
-            } else if heard && f.mind.target.is_none() && !matches!(f.kind, Kind::Lamphead | Kind::Mannequin) {
+            } else if heard && f.mind.target.is_none() && !f.kind.poses() {
                 f.mind.goal = Some(p.at);
                 if !f.awake() { (f.mood, f.t) = (Mood::Look, 0.0) }
             }
@@ -552,6 +735,7 @@ impl Game {
             f.mind.target = Some(p.who);
             f.mind.goal = Some(p.at);
             f.mind.lost = 0.0;
+            if f.kind.has(Habit::Runs) { f.mind.flees = true }
             if !f.awake() { (f.mood, f.t) = (if friend { Mood::Hunt } else { Mood::Look }, 0.0) }
         }
         // A light on the ground, a tune: better than you.
@@ -655,20 +839,30 @@ impl Game {
             let can: Vec<u8> = facts.attacks.iter().enumerate().filter(|(_, a)| match a.how {
                 How::Swipe => far < a.from && level,
                 How::Lunge(_) => far < a.from && far > 1.5 && level && d.y.abs() < 1.2,
+                How::Snatch(_) => far < a.from && matches!(p.who, Target::Hero(_)),
+                How::Mend(r) => self.director.wounded.iter().any(|(id, at)| *id != f.id && at.distance(f.at) < r),
+                How::Brood(_) | How::Flash(_) => far < a.from,
+                How::Lob(r) => far < a.from && far > r + 2.5,
                 How::Slam(_) | How::Blast(_) => far < a.from && level,
                 How::Shot(_) | How::Beam => far < a.from && (far > 3.0 || facts.attacks.len() == 1 || f.kind == Kind::Kite),
                 How::Scream => far < a.from,
+                How::Volley(..) => far < a.from && far > 2.5,
+                How::Pull(_) => far < a.from && far > 3.5,
+                How::Blink(_) => far < a.from && far > 5.0 && matches!(p.who, Target::Hero(_)),
+                How::Rally(_) => far < a.from && f.mind.spurred <= 0.0,
+                How::LastBreath(_) => false,
             }).map(|(i, _)| i as u8).collect();
             if let Some(n) = self.rng.pick(&can).copied() {
                 (f.mood, f.t, f.attack) = (Mood::Wind, 0.0, n);
                 f.aim = p.at;
-                let cue = match facts.attacks[usize::from(n)].how { How::Beam | How::Slam(_) => Cue::Servo, How::Blast(_) => Cue::Beep, How::Shot(_) if f.kind == Kind::Rustler => return, _ => Cue::WindUp };
+                let cue = match facts.attacks[usize::from(n)].how { How::Beam | How::Slam(_) => Cue::Servo, How::Blast(_) | How::Flash(_) => Cue::Beep, How::Shot(_) if f.kind == Kind::Rustler => return, _ => Cue::WindUp };
                 out.tells.push(Tell::Cue { cue, at: f.at });
                 return;
             }
         }
-        let shoots = facts.attacks.iter().any(|a| matches!(a.how, How::Shot(_) | How::Beam));
-        let keeps = if f.kind.aloft() > 0.0 { 8.0 } else if f.kind == Kind::Rustler { 11.0 } else if shoots { 9.0 } else { facts.wide + 0.75 };
+        let likes = f.kind.habit(|h| if let Habit::Keeps(m) = h { Some(*m) } else { None });
+        let shoots = likes.is_some() || f.kind != Kind::Vendor && !facts.great && facts.attacks.iter().any(|a| a.how.far_off());
+        let keeps = if let Some(m) = likes { m } else if shoots { 9.0 } else { facts.wide + 0.75 };
         if seen && far < keeps {
             // Close enough: round it, or a step back.
             let to = xz(d).normalize_or_zero();
@@ -700,13 +894,59 @@ impl Game {
         let judge = |f: &Foe| Tell::Judge { foe: id, attack, at: f.at, way };
         match a.how {
             How::Swipe => { out.tells.push(judge(f)); self.sweep(f, a, a.from, out); over(f) }
-            How::Lunge(metres) => {
-                let share = (1.0 - f.t / LUNGE).clamp(0.0, 1.0);
-                self.moves(f, way * metres / LUNGE * (0.5 + share), dt);
+            How::Lunge(metres) | How::Snatch(metres) => {
+                let long = LUNGE.max(metres / LUNGE_PACE);
+                let share = (1.0 - f.t / long).clamp(0.0, 1.0);
+                let was = f.at;
+                self.moves(f, way * metres / long * (0.5 + share), dt);
+                if metres >= CHARGE && f.t > dt * 1.5 && xz(f.at - was).length() < metres / long * dt * 0.2 {
+                    // Straight into the wall: now it is your turn.
+                    out.tells.push(Tell::Blast { at: f.at + Vec3::new(way.x, 0.6, way.y), reach: 1.6, element: Element::None });
+                    out.tells.push(Tell::Cue { cue: Cue::Crash, at: f.at });
+                    (f.mood, f.t, f.mind.shake) = (Mood::Stagger, -1.6, 0.0);
+                    return;
+                }
                 let near = prey.is_some_and(|p| xz(p.at - f.at).length() < f.kind.facts().wide + p.wide + 0.75);
-                if !f.mind.done && (near || f.t >= LUNGE) { f.mind.done = true; out.tells.push(judge(f)); self.sweep(f, a, 1.6, out) }
-                if f.t >= LUNGE { over(f) }
+                if !f.mind.done && (near || f.t >= long) { f.mind.done = true; out.tells.push(judge(f)); self.sweep(f, a, 1.6, out) }
+                if f.t >= long { over(f) }
             }
+            How::Volley(many, speed) => {
+                let from = f.head().0 + Vec3::new(way.x, -0.2, way.y) * 0.5;
+                let to = prey.map_or(from + Vec3::new(way.x, 0.0, way.y) * 10.0, |p| p.at + Vec3::Y * 0.9);
+                // A fan of them, with room between for whoever stands still and sees where.
+                for i in 0..many {
+                    let off = (f32::from(i) - f32::from(many - 1) * 0.5) * 0.16;
+                    let dir = glam::Quat::from_rotation_y(off) * (to - from).normalize_or(Vec3::NEG_Z);
+                    out.tells.push(Tell::Shot(Shot { id: self.new_shot_id(), whose: Whose::Foe(f.id), at: from, vel: dir * speed, gravity: 0.0, kind: ShotKind::Bolt, harm: a.harm * Foe::strength(level), reach: 0.0, element: a.element, left: 3.0, level }));
+                }
+                out.tells.push(Tell::Cue { cue: Cue::Zap, at: from });
+                over(f);
+            }
+            How::Pull(_) => { out.tells.push(judge(f)); out.tells.push(Tell::Cue { cue: Cue::Lob, at: f.at }); over(f); f.mind.wait = 0.1 }
+            How::Blink(behind) => {
+                if let Some(p) = prey {
+                    let back = xz(p.look).normalize_or(way);
+                    let to = p.at - Vec3::new(back.x, 0.0, back.y) * behind;
+                    let to = Vec3::new(to.x, self.places.support(to + Vec3::Y * 0.5, 0.3, 0.8), to.z);
+                    if (to.y - p.at.y).abs() < 1.5 && self.places.blocked(to + Vec3::Y * 0.1, 0.35, 1.7).is_none() && self.places.sees(p.eye, to + Vec3::Y) {
+                        out.tells.push(Tell::Rises { at: f.at, good: false });
+                        out.tells.push(Tell::Rises { at: to, good: false });
+                        out.tells.push(Tell::Cue { cue: Cue::Dodge, at: to });
+                        f.at = to;
+                        f.yaw = toward(back);
+                    }
+                }
+                // It lets you turn round. That is the trick.
+                over(f);
+                f.mind.wait = 0.45;
+            }
+            How::Rally(r) => {
+                out.rallies.push((f.id, f.at, r));
+                out.tells.push(Tell::Cue { cue: Cue::Horn, at: f.at });
+                f.mind.spurred = SPUR_SECONDS;
+                over(f);
+            }
+            How::LastBreath(_) => over(f),
             How::Slam(r) => {
                 out.tells.push(judge(f));
                 out.tells.push(Tell::Blast { at: f.at, reach: r * 0.8, element: Element::None });
@@ -740,6 +980,29 @@ impl Game {
             How::Beam => {
                 if let Some(p) = prey { let step = (p.at - f.aim).clamp_length_max(3.4 * dt); f.aim += step }
                 if f.t >= BEAM { over(f) }
+            }
+            How::Mend(r) => {
+                out.mends.push((f.id, f.at, r));
+                out.tells.push(Tell::Cue { cue: Cue::Heal, at: f.at });
+                over(f);
+            }
+            How::Brood(many) => {
+                out.broods.push((many, level, f.at));
+                out.tells.push(Tell::Cue { cue: Cue::Hatch, at: f.at });
+                over(f);
+                f.mind.wait = 5.0;
+            }
+            How::Flash(_) => { out.tells.push(judge(f)); over(f); f.mind.wait = 0.3 }
+            How::Lob(reach) => {
+                let Some(p) = prey else { over(f); return };
+                let from = f.at + Vec3::Y * f.kind.facts().tall * 1.05;
+                let time = (from.distance(p.at) / 13.0).clamp(1.2, 2.3);
+                let to = p.at + p.vel * time * 0.55 + Vec3::new(self.rng.range(-1.0, 1.0), 0.0, self.rng.range(-1.0, 1.0));
+                let vel = (to - from) / time + Vec3::Y * 0.5 * PARCEL_FALLS * time;
+                let shot = Shot { id: self.new_shot_id(), whose: Whose::Foe(f.id), at: from, vel, gravity: PARCEL_FALLS, kind: ShotKind::Parcel, harm: a.harm * Foe::strength(level), reach, element: a.element, left: 6.0, level };
+                out.tells.push(Tell::Shot(shot));
+                out.tells.push(Tell::Cue { cue: Cue::Lob, at: from });
+                over(f);
             }
             How::Scream => {
                 out.tells.push(Tell::Cue { cue: Cue::Scream, at: f.at });
@@ -784,7 +1047,11 @@ pub fn turn(from: f32, to: f32) -> f32 {
     (to - from + PI).rem_euclid(TAU) - PI
 }
 
+fn facts_great(k: Kind) -> bool {
+    k.facts().great
+}
+
 /// What it says when it sees you.
 fn call(kind: Kind) -> Cue {
-    match kind { Kind::Hound => Cue::Bark, Kind::Screamer | Kind::Runner => Cue::Shriek, Kind::Hauler | Kind::Foreman | Kind::Collector | Kind::Boiler => Cue::Growl, Kind::Strider => Cue::Horn, Kind::Tick | Kind::Kite => Cue::Beep, _ => Cue::Groan }
+    match kind { Kind::Hound => Cue::Bark, Kind::Screamer | Kind::Runner => Cue::Shriek, Kind::Hauler | Kind::Foreman | Kind::Collector | Kind::Boiler => Cue::Growl, Kind::Strider => Cue::Horn, Kind::Tick | Kind::Kite | Kind::Photographer => Cue::Beep, Kind::Magpie => Cue::Caw, Kind::Matron => Cue::Hatch, Kind::Vendor | Kind::Champion => Cue::Bell, Kind::Plough | Kind::Teddy | Kind::Undertaker => Cue::Growl, Kind::Commuter | Kind::Scarecrow | Kind::Barber => Cue::Shriek, Kind::Moth | Kind::Wasp | Kind::Angel | Kind::Owl => Cue::Beep, Kind::DrumMajor | Kind::Locomotive | Kind::Conductor => Cue::Horn, Kind::Chandelier | Kind::Ballerina | Kind::Carousel | Kind::LostProperty => Cue::Bell, Kind::PiggyBank => Cue::Bark, _ => Cue::Groan }
 }

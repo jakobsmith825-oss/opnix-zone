@@ -5,14 +5,17 @@ use super::{
     body::{toward, xz},
     car::Car,
     foe::{Foe, Mood, Side},
-    game::{Blow, Game, Phase, Tell, Who},
+    game::{Ask, Blow, Game, Phase, Shot, ShotKind, Tell, Who, Whose},
+    loot::Loot,
     story::{Errand, Quest},
+    chunk::CarKind,
     world::{chunk_of, chunk_seed, level_at},
 };
 use crate::data::{
     cues::Cue,
-    foes::{Kind, Twist, who_walks},
-    happenings::{HAPPENINGS, Happening, Turn, not_people, pick, turned},
+    foes::{Habit, Kind, Twist, who_walks},
+    happenings::{HAPPENINGS, Happening, Turn, not_people, pick, turned, wanted},
+    nights::Night,
     lore::NOTES,
     stuff::{Element, Rare, Stuff, heap},
 };
@@ -28,6 +31,10 @@ const WAKES: f32 = 62.0;
 const LETS_GO: f32 = 150.0;
 /// Seconds between one thing happening on the road and the next, about.
 const HAPPENS_EVERY: f32 = 85.0;
+/// Steps between one thing falling from the sky and the next.
+const RAIN_EVERY: u64 = 40;
+/// How many of the falling stars have a piece of the sun in them.
+const STAR_EMBER: f32 = 0.04;
 /// Days until somebody has moved in again.
 const EMPTY_FOR: u32 = 3;
 
@@ -43,6 +50,10 @@ pub struct Director {
     pub owed: Vec<(Vec3, usize)>,
     pub run_over: Vec<(u32, u64)>,
     day: Option<u32>,
+    /// Those a nurse would see to, this step.
+    pub wounded: Vec<(u32, Vec3)>,
+    /// Seconds to the next star, and to the next knock on a quiet night.
+    next_star: f32,
 }
 
 /// How far one of them has got.
@@ -115,7 +126,7 @@ impl Game {
             let first = !self.director.filled.contains_key(&c);
             self.director.filled.insert(c, day);
             let chunk = self.places.chunk(c);
-            if chunk.land.name() == "KINDLING" || chunk.people.len() > 3 { continue }
+            if c == super::pit::AT || chunk.land.name() == "KINDLING" || chunk.people.len() > 3 { continue }
             let quiet = self.places.changed.get(&c).and_then(|k| k.quiet).is_some_and(|q| day < q + EMPTY_FOR);
             let mut rng = Rng::new(chunk_seed(self.places.world.seed ^ u64::from(day), c));
             let level = chunk.level;
@@ -131,7 +142,7 @@ impl Game {
             for l in &chunk.lairs {
                 let tower = chunk.home(*l).is_some_and(|h| h.1.tower);
                 if !rng.chance(share * if tower && homes > 0 { 0.8 } else { 1.0 }) || self.foes.len() >= MOST_FOES - 8 || near_someone(self, *l, 7.0) { continue }
-                let kind = loop { let k = who_walks(level, curfew, rng.unit()); if !k.facts().great && !(k == Kind::Hauler || k == Kind::Lamphead || k == Kind::Kite) { break k } };
+                let kind = loop { let k = who_walks(level, curfew, rng.unit()); if k.fits() { break k } };
                 self.put(kind, level, *l, &mut rng);
             }
             for l in &chunk.open {
@@ -144,7 +155,9 @@ impl Game {
 
     /// One of them, or a few of those that never come alone.
     fn put(&mut self, kind: Kind, level: u8, at: Vec3, rng: &mut Rng) {
-        let many = match kind { Kind::Tick => 4, Kind::Hound => 2 + rng.below(2), Kind::Kite => 2, _ => 1 };
+        let many = kind.habit(|h| if let Habit::Pack(n) = h { Some(usize::from(*n)) } else { None }).map_or(1, |n| if n > 1 { n + rng.below(2) } else { 1 });
+        // A thief that has already been at somebody's.
+        let holds = kind.habit(|h| if let Habit::Holds(n) = h { Some(*n) } else { None }).map_or(0, |n| n + n / 10 * 2 * u16::from(level));
         let twist = rng.chance(0.03 + 0.012 * f32::from(level.min(14))).then(|| Twist::ALL[rng.below(Twist::ALL.len())]);
         for i in 0..many {
             let a = i as f32 * 2.1;
@@ -153,6 +166,7 @@ impl Game {
             let f = self.spawn(kind, level, p);
             let new = f.clone().twisted(if i == 0 { twist } else { None });
             *f = new;
+            f.mind.holds = holds;
         }
     }
 
@@ -197,7 +211,10 @@ impl Game {
             let Some(at) = self.out_of_sight(to, near, far) else { continue };
             let chance = self.rng.unit();
             let kind = who_walks(level, true, chance);
-            let kind = if matches!(kind, Kind::Lamphead | Kind::Mannequin) || kind.facts().great && self.rng.chance(0.6) { Kind::Runner } else { kind };
+            let kind = match self.omen() { Some(Night::Hounds) if chance < 0.8 => Kind::Hound, Some(Night::Quiet) => Kind::Mannequin, _ => kind };
+            let kind = if kind.poses() && self.omen() != Some(Night::Quiet) || kind.facts().great && self.rng.chance(0.6) { Kind::Runner } else { kind };
+            // Nobody runs away from you toward you.
+            let kind = if kind.has(Habit::Runs) { Kind::Commuter } else { kind };
             let twist = self.rng.chance(0.05).then_some(Twist::Quiet);
             let f = self.spawn(kind, level, at);
             let new = f.clone().twisted(twist);
@@ -226,7 +243,10 @@ impl Game {
     /// The curfew: more and more of them, and they are looking for you.
     fn night(&mut self, dt: f32) {
         if self.phase() != Phase::Curfew { self.director.next_wave = 6.0; return }
-        self.director.next_wave -= dt;
+        let omen = Night::of(self.places.world.seed, self.day());
+        self.strange(omen, dt);
+        let f = omen.facts();
+        self.director.next_wave -= dt * f.many.max(0.45).sqrt();
         if self.director.next_wave > 0.0 { return }
         let through = ((self.hour() - super::game::GREY_SECONDS) / super::game::CURFEW_SECONDS) as f32;
         let all: Vec<(Vec3, f32)> = std::iter::once((self.hero.at, self.hero.seen)).chain(self.mates.iter().map(|m| (m.at, m.pose.seen))).filter(|p| !Self::in_sanctuary(p.0)).collect();
@@ -234,11 +254,70 @@ impl Game {
         let Some((at, seen)) = self.rng.pick(&all).copied() else { return };
         let hunters = self.foes.iter().filter(|f| f.alive() && f.mind.hunter).count();
         let level = f32::from(level_at(xz(at)));
-        let most = 5.0 + level * 0.5 + 3.0 * (self.players() - 1) as f32;
+        let most = (5.0 + level * 0.5 + 3.0 * (self.players() - 1) as f32) * f.many.max(0.4);
         if hunters as f32 >= most { return }
         // Who cannot be seen is not found by many.
-        let many = (1.0 + level * 0.14 + 0.8 * (self.players() - 1) as f32) * (0.6 + 1.3 * seen);
-        self.wave(at, (many.round() as usize).clamp(1, 7), 42.0, 70.0);
+        let many = (1.0 + level * 0.14 + 0.8 * (self.players() - 1) as f32) * (0.6 + 1.3 * seen) * f.many;
+        self.wave(at, (many.round() as usize).clamp(1, 9), 42.0, 70.0);
+    }
+
+    /// What sort of night this day ends in.
+    pub fn tonight(&self) -> Night {
+        Night::of(self.places.world.seed, self.day())
+    }
+
+    /// The night there is, once it is one.
+    pub fn omen(&self) -> Option<Night> {
+        self.phase().curfew().then(|| Night::of(self.places.world.seed, self.day()))
+    }
+
+    /// What some nights have besides.
+    fn strange(&mut self, omen: Night, dt: f32) {
+        if !matches!(omen, Night::Stars | Night::Quiet) { return }
+        self.director.next_star -= dt;
+        if self.director.next_star > 0.0 { return }
+        let all: Vec<Vec3> = self.everybody().filter(|p| !Self::in_sanctuary(*p)).collect();
+        let Some(at) = self.rng.pick(&all).copied() else { return };
+        if omen == Night::Quiet {
+            // Three slow knocks, from where nobody is.
+            self.director.next_star = self.rng.range(22.0, 48.0);
+            let a = self.rng.range(0.0, TAU);
+            self.tell(Tell::Cue { cue: Cue::Knock, at: at + Vec3::new(a.cos(), 0.1, a.sin()) * 7.0 });
+            return;
+        }
+        self.director.next_star = self.rng.range(8.0, 15.0) / self.players() as f32;
+        let (a, r) = (self.rng.range(0.0, TAU), self.rng.range(12.0, 34.0));
+        self.star(Vec3::new(at.x + a.cos() * r, 0.0, at.z + a.sin() * r));
+    }
+
+    /// Lets one fall.
+    pub fn star(&mut self, to: Vec3) {
+        const SECONDS: f32 = 2.6;
+        let to = Vec3::new(to.x, self.places.ground(to.x, to.z), to.z);
+        let a = self.rng.range(0.0, TAU);
+        let from = to + Vec3::new(a.cos() * 46.0, 88.0, a.sin() * 46.0);
+        let level = level_at(xz(to)).max(1);
+        let shot = Shot { id: self.new_shot_id(), whose: Whose::Foe(0), at: from, vel: (to - from) / SECONDS, gravity: 0.0, kind: ShotKind::Star, harm: 30.0 * Foe::strength(level), reach: 3.4, element: Element::Shock, left: 6.0, level };
+        self.tell(Tell::Shot(shot));
+    }
+
+    /// What was in it.
+    pub(super) fn star_fell(&mut self, at: Vec3, level: u8) {
+        let near: Vec<u32> = self.foes.iter().filter(|f| f.alive() && f.wild() && f.at.distance(at) < 4.0).map(|f| f.id).collect();
+        for id in near { self.struck_by(Whose::Foe(0), &Blow { foe: id, harm: 90.0 * Foe::strength(level), shake: 8.0, element: Element::Shock, takes: true, push: Vec2::ZERO, head: false, at, blade: false }) }
+        let mut rng = self.rng.fork();
+        let up = at + Vec3::Y * 0.5;
+        if std::mem::take(&mut self.owes_ember) || rng.chance(STAR_EMBER) { self.leaves_ember(up) }
+        if rng.chance(0.34) {
+            let least = if rng.chance(0.12) { Rare::Great } else if rng.chance(0.4) { Rare::Fine } else { Rare::Good };
+            let item = super::loot::thing(&mut rng, level, 2.0, least, None);
+            self.throw(Loot::Item(item), up, 1.6);
+        }
+        let many = 1 + rng.below(3);
+        for _ in 0..many {
+            let (what, n) = [(Stuff::Token, 14), (Stuff::Cell, 12), (Stuff::Battery, 1), (Stuff::Scrap, 6), (Stuff::Chems, 3), (Stuff::Wire, 3), (Stuff::Parts, 1)][rng.below(7)];
+            self.throw(Loot::Heap(heap(what, n)), up, 1.8);
+        }
     }
 
     // ---- What happens ----
@@ -321,10 +400,51 @@ impl Game {
             }
         }
         if changed { self.tell_events() }
+        // It rains.
+        if self.steps.is_multiple_of(RAIN_EVERY) {
+            let falls: Vec<Event> = self.events.iter().filter(|e| e.turn == Turn::Rain && matches!(e.stage, Stage::Runs(t) if t > 0.6)).copied().collect();
+            for e in falls { self.rains(e.at) }
+        }
         // While something has to be held out for they keep coming.
         if self.steps.is_multiple_of(60 * 7) {
             let held: Vec<Vec3> = self.events.iter().filter(|e| matches!(e.stage, Stage::Runs(t) if t > 6.0) && matches!(e.turn, Turn::Siege | Turn::Alarm)).map(|e| e.at).collect();
             for at in held { let many = 2 + self.players(); self.wave(at, many, 24.0, 40.0) }
+        }
+    }
+
+    /// One thing out of the sky, beside where it was asked for.
+    fn rains(&mut self, at: Vec3) {
+        let mut rng = self.rng.fork();
+        let (a, r) = (rng.range(0.0, TAU), rng.range(1.5, 7.0));
+        let from = at + Vec3::new(a.cos() * r, 11.0, a.sin() * r);
+        if rng.chance(0.2) {
+            let item = super::loot::thing(&mut rng, level_at(xz(at)).max(1), 1.6, Rare::Plain, None);
+            self.throw(Loot::Item(item), from, 0.6);
+        } else {
+            let (what, n) = [(Stuff::Token, 8), (Stuff::Light, 12), (Stuff::Heavy, 8), (Stuff::Shell, 5), (Stuff::Scrap, 5), (Stuff::Tin, 1), (Stuff::Cloth, 3), (Stuff::Patch, 1), (Stuff::Wood, 5), (Stuff::Fuel, 2)][rng.below(10)];
+            self.throw(Loot::Heap(heap(what, n)), from, 0.6);
+        }
+    }
+
+    /// A row of them on their way to somewhere, past here. They mind nobody.
+    fn parade(&mut self, at: Vec3) {
+        const LONG: f32 = 62.0;
+        let a = self.rng.range(0.0, TAU);
+        let way = Vec2::from_angle(a);
+        let side = Vec2::new(-way.y, way.x) * 4.5;
+        let on = |g: &Self, along: f32, off: f32| { let p = xz(at) + side * (1.0 + off) + way * along; Vec3::new(p.x, g.places.ground(p.x, p.y) + 0.05, p.y) };
+        let level = level_at(xz(at)).max(1);
+        let kind = [Kind::Usher, Kind::Husk, Kind::Husk, Kind::Nurse, Kind::Hound][self.rng.below(5)];
+        let many = 8.min(MOST_FOES.saturating_sub(self.foes.len()));
+        for i in 0..many {
+            // Two by two, and somebody tall in front.
+            let kind = if i == 0 && level >= 3 { Kind::Lineman } else { kind };
+            let p = on(self, -20.0 - (i / 2) as f32 * 1.9, (i % 2) as f32 * 0.32);
+            if self.places.blocked(p + Vec3::Y * 0.1, 0.35, 1.6).is_some() { continue }
+            let to = on(self, LONG, (i % 2) as f32 * 0.32);
+            let f = self.spawn(kind, level, p);
+            (f.mood, f.yaw) = (Mood::Walk, toward(way));
+            (f.mind.calm, f.mind.goal) = (true, Some(to));
         }
     }
 
@@ -339,7 +459,7 @@ impl Game {
         self.tell(Tell::Cue { cue: Cue::Blast, at });
         self.heard(at, 80.0);
         let near: Vec<u32> = self.foes.iter().filter(|f| f.alive() && f.at.distance(at) < reach).map(|f| f.id).collect();
-        for id in near { self.struck(0, &Blow { foe: id, harm: harm * 3.0, shake: 9.0, element: Element::Fire, takes: true, push: Vec2::ZERO, head: false, at, blade: false }) }
+        for id in near { self.struck_by(Whose::Foe(0), &Blow { foe: id, harm: harm * 3.0, shake: 9.0, element: Element::Fire, takes: true, push: Vec2::ZERO, head: false, at, blade: false }) }
         self.tell(Tell::Patch(super::game::Patch { at, what: Stuff::Firebomb, left: 3.0, harm }));
     }
 
@@ -380,7 +500,7 @@ impl Game {
             Turn::Tip => {
                 if let Some(q) = self.offer_near(at) {
                     words = format!("{words} {}", q.name);
-                    self.settle(who, super::game::Ask::Accept { quest: q });
+                    self.settle(who, Ask::Accept { quest: q });
                 } else { self.reward(at, 1, Rare::Good) }
             }
             Turn::Memory => { let n = self.rng.below(NOTES.len()) as u16; self.tell(Tell::Note(n)); self.thank(at, 50.0) }
@@ -423,8 +543,49 @@ impl Game {
                 }
                 stage = Stage::Over(0.1);
             }
+            Turn::Rain => stage = Stage::Runs(13.0),
+            Turn::Thief => {
+                let f = self.spawn(Kind::Magpie, level + 1, at + Vec3::Y * 0.6);
+                f.most *= 2.4;
+                f.health = f.most;
+                f.mind.holds = 70 + 12 * u16::from(level);
+                f.mind.flees = true;
+                self.tell(Tell::Cue { cue: Cue::Caw, at });
+                stage = Stage::Over(1.0);
+            }
+            Turn::Parade => { self.parade(at); stage = Stage::Over(8.0) }
+            Turn::Feast => { self.tell(Tell::Feast { at }); self.thank(at, 30.0) }
+            Turn::Float => { self.tell(Tell::Floats { at, seconds: 50.0 }); self.reward(at, 0, Rare::Plain) }
+            Turn::Bounty => {
+                let kind = wanted(level, self.rng.unit());
+                let mut spot = at;
+                for _ in 0..24 {
+                    let (a, r) = (self.rng.range(0.0, TAU), self.rng.range(70.0, 120.0));
+                    let p = at + Vec3::new(a.cos(), 0.0, a.sin()) * r;
+                    self.places.chunk(chunk_of(p));
+                    spot = Vec3::new(p.x, self.places.ground(p.x, p.z) + 0.1, p.z);
+                    if !Self::in_sanctuary(spot) && self.places.blocked(spot, 0.9, 2.2).is_none() && self.places.at(spot).is_some_and(|k| k.home(spot + Vec3::Y).is_none()) { break }
+                }
+                let f = kind.facts();
+                let pays = (30.0 + 9.0 * f.threat * (1.0 + 0.15 * f32::from(level))) as u16;
+                words = format!("{words} {pays} TOKENS.");
+                let quest = Quest { id: 0, what: Errand::Slay(kind), name: format!("WANTED: {}", f.name.trim_start_matches("THE ")), about: f.about.into(), at: spot, pays, least: if f.great { Rare::Great } else { Rare::Fine }, left: 1, met: false, chapter: None };
+                if self.quests.len() >= super::story::MOST_QUESTS { words = "COME BACK WHEN YOU ARE LESS BUSY. TAKE THIS.".into(); self.reward(at, 1, Rare::Good) } else { self.settle(who, Ask::Accept { quest }) }
+            }
+            Turn::Wheels => {
+                let kind = if e.facts().name.contains("BIKE") { CarKind::Bike } else { [CarKind::Hatch, CarKind::Pickup, CarKind::Bike, CarKind::Van][self.rng.below(4)] };
+                let near = [Vec3::new(3.5, 0.0, 0.0), Vec3::new(-3.5, 0.0, 0.0), Vec3::new(0.0, 0.0, 3.5), Vec3::new(0.0, 0.0, -3.5)];
+                let spot = near.into_iter().map(|d| at + d).find(|p| self.places.blocked(*p + Vec3::Y * 0.5, 1.3, 1.0).is_none()).unwrap_or(at + near[0]);
+                let id = self.new_id();
+                let yaw = self.rng.range(0.0, TAU);
+                let mut car = Car::new(id, kind, Vec3::new(spot.x, self.places.ground(spot.x, spot.z) + 0.2, spot.z), yaw, 0.9);
+                (car.fuel, car.used, car.lamps) = (car.kind.facts().tank * 0.7, true, true);
+                self.cars.push(car);
+                self.show_car(id);
+                self.tell(Tell::Cue { cue: Cue::CarHorn, at: spot });
+            }
             Turn::Gamble => {
-                if self.rng.chance(0.47) { words = "WELL, WELL. LOOK AT THAT.".into(); self.throw(super::loot::Loot::Heap(heap(Stuff::Token, 45)), at + Vec3::Y, 1.4); if self.rng.chance(0.4) { self.reward(at, 1, Rare::Fine) } } else { words = "NOTHING. ROUND AND ROUND, AND NOTHING.".into() }
+                if self.rng.chance(0.47) { words = "WELL, WELL. LOOK AT THAT.".into(); self.throw(Loot::Heap(heap(Stuff::Token, 45)), at + Vec3::Y, 1.4); if self.rng.chance(0.4) { self.reward(at, 1, Rare::Fine) } } else { words = "NOTHING. ROUND AND ROUND, AND NOTHING.".into() }
             }
         }
         self.tell(Tell::Speech { at: at + Vec3::Y * 1.9, words });

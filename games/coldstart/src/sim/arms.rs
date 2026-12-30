@@ -247,7 +247,7 @@ impl Game {
 
     pub fn reload_haste(&self) -> f32 {
         let h = &self.hero;
-        (1.0 + 0.33 * h.perk(Perk::SteadyHands) + 0.015 * h.skill(Skill::Guns)) * h.spirits()
+        (1.0 + 0.33 * h.perk(Perk::SteadyHands) + 0.015 * h.skill(Skill::Guns) + super::ember::WARM_RELOAD * h.heat / 100.0) * h.spirits()
     }
 
     fn begin_reload(&mut self, gun: &crate::data::guns::Gun) {
@@ -275,6 +275,7 @@ impl Game {
         let beside = self.mates.iter().filter(|o| !o.down && o.at.distance(h.at) < 7.0);
         let backs = h.perk(Perk::BackToBack) + beside.filter(|o| o.back_to_back).count() as f32;
         if self.mates.iter().any(|o| o.at.distance(h.at) < 7.0) { m *= 1.0 + 0.16 * backs.min(2.0) }
+        if h.hot > 0.0 { m *= super::ember::HOT_HARM }
         if self.mates.iter().any(|o| o.down) { m *= 1.0 + 0.5 * h.perk(Perk::LastOneUp) }
         m
     }
@@ -356,6 +357,7 @@ impl Game {
             let id = foe.id;
             let taken = rng.chance(gun.takes * slow_burn);
             self.land(Hit { foe: id, harm, shake: harm / 26.0, element: gun.element, takes: taken, push, head, at: end, blade: false });
+            if head { self.warms(super::ember::Warms::Head) }
             self.learn(Skill::Guns, 0.5 + harm.min(200.0) * 0.012);
             if let Quirk::Mends(share) = gun.quirk {
                 let by = (harm * share).min(6.0);
@@ -537,6 +539,7 @@ impl Game {
             let push = way * match blow.special { Special::Shove => 9.0, _ if heavy => 6.0, _ => 3.0 };
             let dead = foe.health <= harm;
             self.land(Hit { foe: id, harm, shake: shake * if blow.special == Special::Ground { 1.3 } else { 1.0 }, element, takes: rng.chance(takes), push, head, at: mid, blade: true });
+            self.warms(super::ember::Warms::Blow);
             self.learn(Skill::Blades, 1.0 + harm.min(200.0) * 0.02);
             if dead && self.hero.perk(Perk::Reaper) > 0.0 { self.mend(9.0 * self.hero.perk(Perk::Reaper)) }
         }
@@ -605,9 +608,43 @@ impl Game {
             }
             How::Slam(r) => (h.on_ground && level_with && off < r, false),
             How::Blast(r) => (off < r && self.places.sees(at + Vec3::Y, h.eye()), false),
-            How::Shot(_) | How::Beam | How::Scream => (false, false),
+            How::Snatch(_) => ((h.at.y - at.y).abs() < 3.4 && off < 1.5, true),
+            How::Flash(reach) => {
+                // Only those who look see nothing.
+                let eye = at + Vec3::Y * kind.head().0;
+                let to = eye - h.eye();
+                let blinds = to.length() < reach && h.dir().dot(to.normalize_or_zero()) > 0.45 && self.places.sees(h.eye(), eye);
+                if blinds { self.hero.blind = BLIND_SECONDS }
+                self.news.push(News::Flash { at: eye, blinds });
+                self.news.push(News::CueAt(Cue::Flash, eye));
+                return;
+            }
+            How::LastBreath(r) => (off < r && self.places.sees(at + Vec3::Y, h.eye()), false),
+            How::Pull(line) => (off < line && (h.at.y - at.y).abs() < 3.0 && way.dot(d.normalize_or_zero()) > 0.93 && self.places.sees(at + Vec3::Y * 1.3, h.eye()), true),
+            How::Shot(_) | How::Beam | How::Scream | How::Mend(_) | How::Brood(_) | How::Lob(_) | How::Volley(..) | How::Blink(_) | How::Rally(_) => (false, false),
         };
-        if hit { self.taken(Some(foe), harm, element, blockable, at) }
+        if !hit { return }
+        self.hero.since_hurt = self.hero.since_hurt.max(0.01);
+        self.taken(Some(foe), harm, element, blockable, at);
+        if let (How::Pull(_), true) = (a.how, self.hero.since_hurt == 0.0) {
+            // Off your feet, and over there.
+            let to = xz(at - self.hero.at);
+            let pull = to.normalize_or_zero() * (to.length() * PULLS).min(PULL_MOST);
+            (self.hero.vel.x, self.hero.vel.z, self.hero.vel.y) = (pull.x, pull.y, 3.2);
+            self.hero.on_ground = false;
+            self.hero.shake = self.hero.shake.max(0.5);
+        }
+        // A dodge or a shield is enough to keep one's pockets shut.
+        if let (How::Snatch(_), true) = (a.how, self.hero.since_hurt == 0.0) {
+            let has = self.hero.life.bag.has(Stuff::Token);
+            let many = (has / 6).clamp(STOLEN_LEAST, STOLEN_MOST).min(has);
+            if many > 0 {
+                self.hero.life.bag.pay(&[crate::data::stuff::heap(Stuff::Token, many)]);
+                self.news.push(News::Robbed(many));
+                self.cue(Cue::Coin);
+                self.ask(Ask::Stolen { foe, many });
+            }
+        }
     }
 
     /// Something is about to hurt: dodged, blocked, parried or taken.
@@ -620,6 +657,7 @@ impl Game {
                 self.news.push(News::Clean);
                 self.cue(Cue::Ring);
                 self.learn(Skill::Body, 4.0);
+                self.warms(super::ember::Warms::Clean);
             }
             return;
         }
@@ -633,6 +671,7 @@ impl Game {
                 self.news.push(News::Parry { at: h.eye() + h.dir() * 0.8 });
                 self.cue(Cue::Parry);
                 self.learn(Skill::Blades, 9.0);
+                self.warms(super::ember::Warms::Parry);
                 if let Some(foe) = foe { self.ask(Ask::Parried { foe }) }
                 return;
             }
@@ -734,6 +773,14 @@ impl Game {
     }
 }
 
+/// Seconds of white after looking into a flash.
+pub const BLIND_SECONDS: f32 = 2.6;
+/// Tokens one of them takes at once.
+const STOLEN_LEAST: u16 = 12;
+/// How hard a hook pulls, for each metre of line, and at most: metres a second.
+const PULLS: f32 = 1.5;
+const PULL_MOST: f32 = 15.0;
+pub const STOLEN_MOST: u16 = 80;
 /// A dodge can end in a blow from here on.
 const SAFE_TO_STRIKE: f32 = 0.24;
 /// What a dummy can still teach.

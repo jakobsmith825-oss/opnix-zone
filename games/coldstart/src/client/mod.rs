@@ -46,6 +46,8 @@ use ui::{Heard, Said, Ui};
 
 /// Seconds between one writing down of everything and the next.
 const KEEPS_EVERY: f32 = 60.0;
+/// And after something was given away.
+const GIVEN_WAITS: f32 = 2.0;
 /// A slow machine is played slowly, not in leaps: so many steps in one picture at most.
 const MOST_STEPS: f32 = 6.0;
 /// Seconds after the window comes back in which a click is only that.
@@ -86,6 +88,8 @@ pub struct Play {
     ask: Input,
     pub shines: Vec<scene::Shine>,
     pub grey: f32,
+    /// Which night it is or will be, and how much of it is there.
+    pub omen: (crate::data::nights::Night, f32),
     pub night_eyes: f32,
     /// How bright the lamp on one's head is: less when what it falls on is near, as an eye would have it.
     pub head_lamp: f32,
@@ -131,7 +135,7 @@ impl Play {
     fn new() -> Self {
         Self {
             game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, gives_up: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0,
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, gives_up: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -149,7 +153,8 @@ impl Play {
         self.news.push(News::Toast(words.into()));
     }
 
-    fn enter(&mut self, game: Game) {
+    fn enter(&mut self, mut game: Game) {
+        if let Some(k) = self.desk.lives.get(self.slot).and_then(Option::as_ref) { game.remember(k.world.trades.clone()); game.met |= k.world.met }
         self.look = Vec2::new(game.hero.yaw, 0.0);
         self.game = Some(game);
         (self.on, self.black, self.open, self.build, self.owed, self.ask, self.kept) = (true, 1.0, None, None, 0.0, Input::default(), 0.0);
@@ -187,6 +192,7 @@ impl Play {
         let (Some(game), true) = (&self.game, self.on) else { return };
         let life = game.life_to_keep();
         let world = if game.keeps { game.save() } else { self.desk.lives.get(self.slot).and_then(Option::as_ref).map_or_else(|| new_kept(&life).world, |k| k.world.clone()) };
+        let world = WorldSave { trades: game.dealt(), met: game.met, ..world };
         let kept = Kept { life, world };
         if let Err(error) = saves::write(&options::home(), self.slot, &kept) {
             warn!("Could not save: {error}");
@@ -490,7 +496,9 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
     if play.news.iter().any(|n| matches!(n, News::Moved)) { play.black = 1.0; if let Some(g) = &play.game { play.look = Vec2::new(g.hero.yaw, 0.0) } }
     // Whatever happens to the machine or the line, not much is lost.
     play.kept += dt;
-    if play.kept > KEEPS_EVERY && play.game.as_ref().is_some_and(|g| g.hero.down.is_none()) || play.news.iter().any(|n| matches!(n, News::Dawn(_))) { play.keep() }
+    // What was given away is written down soon, so that it is not there twice after a sudden end.
+    if play.game.as_mut().is_some_and(|g| std::mem::take(&mut g.gave)) && !play.alone() { play.kept = play.kept.max(KEEPS_EVERY - GIVEN_WAITS) }
+    if play.kept > KEEPS_EVERY && play.game.as_ref().is_some_and(|g| g.hero.down.is_none()) || play.news.iter().any(|n| matches!(n, News::Dawn(_) | News::Kindled { .. })) { play.keep() }
 }
 
 /// Where someone was at the last two steps of the rules, to be drawn between them: the picture comes
@@ -523,7 +531,13 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     let Some(game) = &mut play.game else { return };
     play.grey = game.grey();
     let ease = |k: f32| 1.0 - (-k * dt).exp();
-    eye.far = 62.0 + 78.0 * play.grey;
+    // The night there will be shows a while before it is there.
+    let tonight = game.phase() != crate::sim::game::Phase::Grey;
+    if play.omen.1 < 0.01 { play.omen.0 = game.tonight() }
+    let to = if tonight && play.omen.0 == game.tonight() { 1.0 } else { 0.0 };
+    play.omen.1 += (to - play.omen.1) * (1.0 - (-0.35 * dt).exp());
+    if play.still || !play.on { play.omen.1 = to }
+    eye.far = (62.0 + 78.0 * play.grey) * (1.0 + (play.omen.0.facts().clear - 1.0) * play.omen.1);
     if !play.on {
         // Slowly past the fire, for as long as nobody goes in.
         let a = 0.5 + 0.35 * (now * 0.05).sin();
@@ -648,6 +662,13 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
             News::Level(_) => { fx.rises(game.hero.at, [1.0, 0.72, 0.28]); rumble.kick(0.5, 0.8, 0.5) }
             News::Clean => { fx.sparks(eye_at + eye.dir() * 0.6 - Vec3::Y * 0.2, Vec3::Y, 10, [0.6, 0.85, 1.0], 1.6); rumble.kick(0.0, 0.5, 0.06) }
             News::Step { surface, loud } => { use oz_core::model::Paint as P; if !matches!(surface, P::Planks | P::Tile | P::Carpet | P::Lino | P::Concrete) && *loud > 0.3 { fx.dust(game.hero.at + Vec3::Y * 0.04 - Vec3::new(game.hero.vel.x, 0.0, game.hero.vel.z) * 0.05, 0.05, loud * 2.5) } }
+            News::Rises { at, good } => { fx.rises(*at, if *good { [1.0, 0.8, 0.4] } else { [0.3, 1.0, 0.45] }); fx.flash(*at + Vec3::Y, if *good { [1.0, 0.8, 0.4] } else { [0.3, 1.0, 0.45] }, 1.6, 0.3) }
+            News::Flash { at, blinds } => { fx.flash(*at, [0.9, 0.95, 1.0], 9.0, 0.22); fx.hoop(*at, eye_at - *at, 1.6, 0.25, [2.4, 2.6, 3.0]); if *blinds { rumble.kick(0.5, 1.0, 0.3) } }
+            News::Robbed(_) => { fx.sparks(eye_at + eye.dir() * 0.7, Vec3::Y, 16, [1.0, 0.8, 0.3], 3.0); rumble.kick(0.6, 0.6, 0.18) }
+            News::Hot => { fx.rises(game.hero.at, [1.0, 0.5, 0.15]); fx.hoop(game.hero.at + Vec3::Y * 0.2, Vec3::Y, 5.0, 0.4, [3.0, 1.3, 0.4]); play.drawn = 1.0; rumble.kick(0.7, 1.0, 0.35) }
+            News::Kindled { more, .. } => { let at = crate::sim::ember::HEARTH; for i in 0..if *more { 5 } else { 2 } { fx.rises(at + Vec3::Y * i as f32, [1.0, 0.62, 0.2]) } fx.hoop(at + Vec3::Y * 0.3, Vec3::Y, 16.0, 0.9, [3.0, 1.6, 0.5]); fx.flash(at + Vec3::Y * 2.0, [1.0, 0.6, 0.2], 9.0, 0.7); rumble.kick(1.0, 0.7, if *more { 0.9 } else { 0.4 }) }
+            News::Round(_) => rumble.kick(0.5, 0.5, 0.3),
+            News::Reels(won) if *won > crate::sim::pit::PULL => { fx.sparks(eye_at + eye.dir() * 0.9, Vec3::Y, 40, [1.0, 0.8, 0.3], 4.0); rumble.kick(0.6, 1.0, 0.5) }
             News::Siren => rumble.kick(0.4, 0.4, 0.4),
             _ => {}
         }
@@ -800,6 +821,12 @@ fn paper(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Quer
     if paged { ui.comes_in() }
     // Kept for a frame: what was chosen lights up by it.
     if cfg!(feature = "audio") { play.heard.extend_from_slice(&ui.heard) }
+    if let Some(g) = play.game.as_ref().filter(|g| play.on && g.hero.blind > 0.0) {
+        // White fades from the middle of one's eyes last. Without flashes it goes dark instead.
+        let k = (g.hero.blind / 1.4).min(1.0).powf(0.7);
+        let (w, h) = (ui.c.w, ui.c.h);
+        ui.c.rect(0, 0, w, h, if o.on(Set::Flash) { [236, 240, 250, (k * 246.0) as u8] } else { [10, 11, 16, (k * 238.0) as u8] });
+    }
     if play.black > 0.0 { let (w, h) = (ui.c.w, ui.c.h); ui.c.rect(0, 0, w, h, [2, 2, 4, (play.black.min(1.0) * 255.0) as u8]) }
     picture.sheet_each = each;
     picture.lay(ui.c.w as u32, &ui.c.data);

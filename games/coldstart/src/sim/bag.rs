@@ -81,7 +81,7 @@ pub struct Bag {
 
 /// The most of one kind of round that can be carried, and of anything else.
 fn most(what: Stuff) -> u16 {
-    match what.facts().sort { Sort::Ammo => match what { Stuff::Rocket => 12, Stuff::Shell => 80, _ => 360 }, Sort::Money => 9999, Sort::Material => 400, _ => 30 }
+    match what.facts().sort { Sort::Ammo => match what { Stuff::Rocket => 12, Stuff::Shell => 80, _ => 360 }, Sort::Money => 9999, Sort::Sun => super::ember::CARRIES, Sort::Material => 400, _ => 30 }
 }
 
 /// Kilograms anybody can carry.

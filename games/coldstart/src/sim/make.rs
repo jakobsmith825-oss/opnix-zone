@@ -5,7 +5,7 @@ use super::{
     chunk::{CarKind, CarSpot, Chunk, Hold, Holds, Job, Lamp, Person, Ribbon, Scenery, Stand, Station},
     world::{CELL, CHUNK, Corners, HIGHWAY, Land, ROAD_HALF, SIDE, World, chunk_seed, level_at, middle_of},
 };
-use crate::data::{names, stuff::Rare};
+use crate::data::{bodies, names, stuff::Rare};
 use glam::{IVec2, Vec2, Vec3};
 use oz_core::{model::{BlockModel, Paint}, noise::{fbm, smooth}, rng::Rng};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -26,6 +26,7 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
     match land {
         Land::Kindling => kindling(&mut c, &mut rng),
         Land::Settlement => settlement(world, &mut c, &mut rng),
+        _ if at == super::pit::AT => pit(&mut c),
         Land::City | Land::Homes | Land::Works => town(world, &mut c, &mut rng),
         _ => {
             wild(world, &mut c, &mut rng, place.is_some());
@@ -34,7 +35,7 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
             }
         }
     }
-    super::tableaux::tell(world, &mut c, &mut Rng::new(chunk_seed(world.seed ^ 0x7e11, at)));
+    if at != super::pit::AT { super::tableaux::tell(world, &mut c, &mut Rng::new(chunk_seed(world.seed ^ 0x7e11, at))) }
     c.sort();
     // Nobody is found standing inside of something.
     let stand = |c: &Chunk, p: &Vec3| !c.near(Vec2::new(p.x - 0.4, p.z - 0.4), Vec2::new(p.x + 0.4, p.z + 0.4)).any(|s| s.min.y < p.y + 1.6 && s.max.y > p.y + 0.4 && s.min.x < p.x + 0.4 && s.max.x > p.x - 0.4 && s.min.z < p.z + 0.4 && s.max.z > p.z - 0.4);
@@ -477,10 +478,87 @@ fn kindling(c: &mut Chunk, rng: &mut Rng) {
         c.stations.push((Station::Dummy, w + at + Vec3::Y));
     }
     c.stations.push((Station::Guitar, w + Vec3::new(29.0, 0.6, 28.6)));
+    slots(c, Vec3::new(41.0, 0.04, 26.0), 0.9);
     c.put(0, &BlockModel::new().cube(Paint::Oak, [0.0, 0.34, 0.0], [0.36, 0.4, 0.1]).cube(Paint::Oak, [0.0, 0.6, 0.0], [0.27, 0.24, 0.1]).cylinder(Paint::Dark, [0.0, 0.44, 0.05], [0.12, 0.02, 0.12]).cube(Paint::Walnut, [0.0, 0.94, 0.0], [0.06, 0.6, 0.04]), Vec3::new(29.0, 0.04, 28.6), 2.2);
     for (x, z) in [(20.0, 6.2), (44.0, 57.8), (6.2, 44.0), (57.8, 20.0)] {
         lamp_post(c, Vec3::new(x, KERB_TALL, z), Vec2::new((x - 32.0_f32).signum() * f32::from(!(10.0..54.0).contains(&x)), (z - 32.0_f32).signum() * f32::from(!(10.0..54.0).contains(&z))), true, true);
     }
+}
+
+/// Where they fight for tokens: a ring of seats and car doors under lights, four gates, and a bell.
+fn pit(c: &mut Chunk) {
+    pavement(c);
+    c.name = Some("THE PIT".into());
+    let (w, mid, ring) = (c.corner(), CHUNK / 2.0, super::pit::RING);
+    c.seen(0, Paint::Slate, Vec3::new(9.3, -0.05, 9.3), Vec3::new(54.7, 0.03, 54.7));
+    // Sand, with the last evening still in it.
+    let mut floor = BlockModel::new().cylinder(Paint::Sand, [0.0, 0.0, 0.0], [ring * 2.0, 0.06, ring * 2.0]).cylinder(Paint::Ochre, [0.0, 0.035, 0.0], [ring * 0.7, 0.02, ring * 0.7]).cylinder(Paint::Sand, [0.0, 0.05, 0.0], [ring * 0.62, 0.02, ring * 0.62]);
+    for i in 0..11 { let a = i as f32 * 2.4; floor = floor.cube([Paint::Rust, Paint::Burnt, Paint::Mud][i % 3], [a.sin() * (3.0 + i as f32), 0.045, a.cos() * (3.0 + i as f32)], [0.9 + 0.1 * i as f32, 0.02, 0.5]).rotated([0.0, a * 40.0, 0.0]) }
+    c.put(0, &floor, Vec3::new(mid, 0.05, mid), 0.0);
+    let paints = [Paint::Rust, Paint::Teal, Paint::Coral, Paint::Metal, Paint::Mustard, Paint::Navy];
+    const PARTS: usize = 40;
+    for i in 0..PARTS {
+        let a = i as f32 / PARTS as f32 * TAU;
+        let at = |r: f32, y: f32| Vec3::new(mid + a.cos() * r, y, mid + a.sin() * r);
+        // Four gates across the corners for them, and one toward home for you.
+        let gate = (a - TAU / 8.0).rem_euclid(TAU / 4.0);
+        let gate = gate.min(TAU / 4.0 - gate) < 0.17;
+        let door = (a - PI).abs() < 0.24;
+        let yaw = -a.to_degrees() + 90.0;
+        if door { continue }
+        if gate {
+            c.put(0, &BlockModel::new().cube(Paint::Dark, [0.0, 1.5, 0.0], [2.9, 3.0, 0.14]).cube(Paint::Iron, [-0.8, 1.5, -0.1], [0.1, 3.0, 0.1]).cube(Paint::Iron, [0.0, 1.5, -0.1], [0.1, 3.0, 0.1]).cube(Paint::Iron, [0.8, 1.5, -0.1], [0.1, 3.0, 0.1]).cube(Paint::Red, [0.0, 3.05, -0.1], [2.8, 0.12, 0.1]), at(ring + 0.3, 0.05), -a - FRAC_PI_2);
+        } else {
+            c.put(0, &BlockModel::new().cube(paints[i % paints.len()], [0.0, 0.65, 0.0], [2.8, 1.3, 0.2]).cube(Paint::Cream, [0.0, 1.0, -0.11], [2.4, 0.12, 0.02]).cube(Paint::Iron, [0.0, 1.32, 0.0], [2.85, 0.08, 0.26]), at(ring + 0.3, 0.05), -a - FRAC_PI_2);
+        }
+        let p = w + at(ring + 0.3, 0.0);
+        c.solid(p - Vec3::new(0.9, 0.0, 0.9), p + Vec3::new(0.9, if gate { 3.0 } else { 1.35 }, 0.9), 0);
+        // The seats behind, three rows of them, and who still comes.
+        if !gate {
+            for row in 0..3_u8 {
+                let (r, y) = (ring + 1.9 + f32::from(row) * 1.3, 0.5 + f32::from(row) * 0.55);
+                c.put(0, &BlockModel::new().cube(Paint::Planks, [0.0, 0.0, 0.0], [2.9 + 0.2 * f32::from(row), 0.1, 0.9]).cube(Paint::Iron, [0.0, -y / 2.0, 0.3], [2.4, y, 0.08]), at(r, y), -a - FRAC_PI_2);
+                if (i * 7 + usize::from(row) * 5).is_multiple_of(4) {
+                    let look = (i + usize::from(row)) as u32;
+                    let mut who = bodies::person((look % 8) as u8, look).still(&if look.is_multiple_of(2) { bodies::sits() } else { bodies::reaches() });
+                    for p in &mut who.parts { if look.is_multiple_of(3) { p.paint = Paint::Slate } }
+                    c.put(0, &who, at(r, y + 0.05), -a - FRAC_PI_2 + PI);
+                }
+            }
+            let p = w + at(ring + 3.2, 0.0);
+            c.solid(p - Vec3::new(1.2, 0.0, 1.2), p + Vec3::new(1.2, 1.7, 1.2), 0);
+        }
+        let _ = yaw;
+    }
+    // Four masts with everything on them that still burned.
+    for (i, rgb) in [[1.0, 0.72, 0.38], [0.55, 0.8, 1.0], [1.0, 0.72, 0.38], [0.55, 0.8, 1.0]].into_iter().enumerate() {
+        let a = i as f32 * TAU / 4.0 + 0.45;
+        let at = Vec3::new(mid + a.cos() * (ring + 6.5), 0.0, mid + a.sin() * (ring + 6.5));
+        c.put(0, &BlockModel::new().cube(Paint::Iron, [0.0, 4.5, 0.0], [0.24, 9.0, 0.24]).cube(Paint::Gunmetal, [0.0, 8.9, -0.2], [2.4, 0.9, 0.2]).cube(Paint::Glow, [-0.7, 8.9, -0.32], [0.55, 0.6, 0.05]).cube(Paint::Glow, [0.0, 8.9, -0.32], [0.55, 0.6, 0.05]).cube(Paint::Glow, [0.7, 8.9, -0.32], [0.55, 0.6, 0.05]), at, -a + FRAC_PI_2);
+        c.lamps.push(Lamp { at: w + Vec3::new(mid + a.cos() * ring * 0.55, 6.2, mid + a.sin() * ring * 0.55), rgb, power: 1.5, reach: 24.0, flickers: i == 2 });
+    }
+    // By the door: the bell, and the machine.
+    let bell = Vec3::new(mid - ring - 1.4, 0.05, mid - 5.6);
+    c.put(0, &BlockModel::new().cube(Paint::Oak, [-0.5, 1.2, 0.0], [0.14, 2.4, 0.14]).cube(Paint::Oak, [0.5, 1.2, 0.0], [0.14, 2.4, 0.14]).cube(Paint::Oak, [0.0, 2.4, 0.0], [1.3, 0.14, 0.2]).cone(Paint::Gold, [0.0, 1.95, 0.0], [0.6, 0.7, 0.6]).shard(Paint::Gold, [0.0, 1.62, 0.0], [0.16, 0.16, 0.16]).segment(Paint::Linen, [0.0, 1.6, 0.0], [0.0, 1.0, 0.0], 0.03), bell, FRAC_PI_2);
+    c.stations.push((Station::Bell, w + bell + Vec3::Y * 1.4));
+    c.lamps.push(Lamp { at: w + bell + Vec3::new(-0.6, 2.7, 0.0), rgb: [1.0, 0.7, 0.35], power: 0.7, reach: 9.0, flickers: false });
+    slots(c, Vec3::new(mid - ring - 3.4, 0.05, mid + 5.8), FRAC_PI_2);
+    // What the wall says, from the street.
+    c.put(0, &BlockModel::new().cube(Paint::Dark, [0.0, 4.6, 0.0], [5.6, 1.5, 0.2]).cube(Paint::Red, [0.0, 5.4, -0.02], [5.8, 0.12, 0.26]).cube(Paint::Red, [0.0, 3.8, -0.02], [5.8, 0.12, 0.26]).cube(Paint::Iron, [-2.9, 2.6, 0.0], [0.2, 5.2, 0.2]).cube(Paint::Iron, [2.9, 2.6, 0.0], [0.2, 5.2, 0.2])
+        // P I T, in lamps.
+        .cube(Paint::Glow, [1.7, 4.6, -0.13], [0.16, 1.0, 0.06]).cube(Paint::Glow, [1.4, 5.02, -0.13], [0.6, 0.16, 0.06]).cube(Paint::Glow, [1.4, 4.62, -0.13], [0.6, 0.16, 0.06]).cube(Paint::Glow, [1.12, 4.82, -0.13], [0.16, 0.5, 0.06])
+        .cube(Paint::Glow, [0.0, 4.6, -0.13], [0.16, 1.0, 0.06]).cube(Paint::Glow, [-1.5, 5.02, -0.13], [0.9, 0.16, 0.06]).cube(Paint::Glow, [-1.5, 4.55, -0.13], [0.16, 0.9, 0.06]), Vec3::new(mid - ring - 4.6, 0.05, mid), FRAC_PI_2);
+    c.lamps.push(Lamp { at: w + Vec3::new(mid - ring - 6.4, 4.2, mid), rgb: [1.0, 0.35, 0.2], power: 0.9, reach: 14.0, flickers: true });
+}
+
+/// A machine that takes tokens and mostly keeps them.
+fn slots(c: &mut Chunk, at: Vec3, yaw: f32) {
+    c.put(0, &BlockModel::new().cube(Paint::Red, [0.0, 0.85, 0.0], [0.86, 1.7, 0.62]).cube(Paint::Gold, [0.0, 1.74, 0.0], [0.94, 0.1, 0.7]).cube(Paint::Glow, [0.0, 1.98, 0.0], [0.7, 0.34, 0.2]).cube(Paint::Dark, [0.0, 1.2, -0.315], [0.66, 0.34, 0.02]).cube(Paint::Cream, [-0.21, 1.2, -0.33], [0.17, 0.26, 0.02]).cube(Paint::Cream, [0.0, 1.2, -0.33], [0.17, 0.26, 0.02]).cube(Paint::Cream, [0.21, 1.2, -0.33], [0.17, 0.26, 0.02]).cube(Paint::Coral, [-0.21, 1.2, -0.345], [0.09, 0.1, 0.01]).cube(Paint::Gold, [0.0, 1.2, -0.345], [0.09, 0.1, 0.01]).cube(Paint::Coral, [0.21, 1.2, -0.345], [0.09, 0.1, 0.01]).cube(Paint::Steel, [0.0, 0.5, -0.36], [0.6, 0.08, 0.2]).cube(Paint::Dark, [0.0, 0.66, -0.315], [0.5, 0.2, 0.02]).segment(Paint::Steel, [0.48, 0.95, 0.0], [0.56, 1.45, -0.05], 0.05).shard(Paint::Spark, [0.56, 1.5, -0.05], [0.13, 0.13, 0.13]), at, yaw);
+    let w = c.corner() + at;
+    c.solid(w - Vec3::new(0.45, 0.0, 0.45), w + Vec3::new(0.45, 1.9, 0.45), 0);
+    c.stations.push((Station::Slots, w + Vec3::Y * 1.2));
+    let out = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
+    c.lamps.push(Lamp { at: w + Vec3::Y * 1.7 + out * 0.8, rgb: [1.0, 0.45, 0.35], power: 0.6, reach: 7.0, flickers: false });
 }
 
 /// What a settlement is called, without making it.

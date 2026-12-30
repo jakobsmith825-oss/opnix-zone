@@ -43,6 +43,14 @@ pub const SANCTUARY: f32 = 74.0;
 /// The most who can be out there together.
 pub const MOST_PLAYERS: usize = 4;
 
+/// Metres within which something that happens to everybody happens to one.
+const NEAR_EVENT: f32 = 24.0;
+/// From how many metres one gets to know somebody, and what one learns by it.
+const MEETS_FROM: f32 = 26.0;
+const MEETING: f32 = 15.0;
+/// And what counts as close by, for whoever fights.
+const CLOSE: f32 = 6.0;
+
 /// Which of the players: the one who keeps the world is 0.
 pub type Who = u8;
 
@@ -76,6 +84,10 @@ pub enum ShotKind {
     Bolt,
     Bullet,
     Thrown(Stuff),
+    /// It comes from above, and goes off where it lands.
+    Parcel,
+    /// The same, from much further up, and it was worth something once.
+    Star,
 }
 
 /// Something on its way through the air.
@@ -177,6 +189,12 @@ pub enum Ask {
     Note { at: Vec3, what: Option<Note> },
     /// Something said at a table where two trade.
     Table(super::trade::Says),
+    /// Embers into the great fire.
+    Kindle { many: u16 },
+    /// The bell at the Pit.
+    Ring,
+    /// A thief has so many of one's tokens.
+    Stolen { foe: u32, many: u16 },
     /// Something handed to another, wherever they are.
     Hand { to: Who, what: Loot },
     /// Land that has been seen, and what was found on it.
@@ -206,13 +224,24 @@ pub enum Tell {
     Blast { at: Vec3, reach: f32, element: Element },
     Cue { cue: Cue, at: Vec3 },
     Judge { foe: u32, attack: u8, at: Vec3, way: Vec2 },
-    Died { foe: u32, at: Vec3, kind: crate::data::foes::Kind, by: Whose, blade: bool, level: u8 },
+    Died { foe: u32, at: Vec3, kind: crate::data::foes::Kind, by: Whose, blade: bool, level: u8, again: bool },
     Paid { tokens: u16, learned: f32, words: String },
     Toast(String),
     Speech { at: Vec3, words: String },
     Note(u16),
     Raised { by: f32, more: bool },
     Mend(f32),
+    /// Somebody is suddenly better off, or something is.
+    Rises { at: Vec3, good: bool },
+    /// What the great fire has had by now, and whether that was enough for the next step.
+    Kindled { embers: u16, more: bool },
+    Hearth(u16),
+    /// How it stands in the Pit.
+    Bout { now: Option<super::pit::Bout>, best: u16 },
+    /// Everybody near this eats until they are as good as new.
+    Feast { at: Vec3 },
+    /// Everybody near this weighs next to nothing for a while.
+    Floats { at: Vec3, seconds: f32 },
     Fired { who: Who, from: Vec3, to: Vec3, gun: GunSeed },
     Seat(Option<(u32, u8)>),
     Car(Box<Car>),
@@ -263,6 +292,9 @@ pub struct Pose {
     pub stories: bool,
     pub back_to_back: bool,
     pub shares: bool,
+    /// They carry an ember, or run hot: seen from far off.
+    pub ember: bool,
+    pub hot: bool,
 }
 
 /// Another player.
@@ -298,6 +330,19 @@ pub enum News {
     Blast { at: Vec3, reach: f32, element: Element },
     Struck { at: Vec3, normal: Vec3, paint: Paint },
     Clean,
+    Rises { at: Vec3, good: bool },
+    /// The white light of it, and whether one looked.
+    Flash { at: Vec3, blinds: bool },
+    /// One of a kind never seen before.
+    Met(crate::data::foes::Kind),
+    /// One runs hot.
+    Hot,
+    /// The great fire has had another one.
+    Kindled { step: u8, left: u16, more: bool, words: &'static str },
+    Reels(u16),
+    Round(u16),
+    /// So many tokens are gone.
+    Robbed(u16),
     Parry { at: Vec3 },
     Dummy(Vec3),
     Cue(Cue),
@@ -350,7 +395,28 @@ pub struct WorldSave {
     pub seen: Vec<IVec2>,
     pub known: Vec<Known>,
     pub notes: Vec<Noted>,
+    // From version 2 on, at the end: an older one ends here, and has nothing of any of these.
+    /// What has been put into the great fire, and whether the first has come down.
+    pub embers: u16,
+    pub first_fell: bool,
+    pub best_round: u16,
+    pub pit_ember: u32,
+    /// What was bought and learned for tokens, in this world and in those of others.
+    pub trades: Vec<Traded>,
+    /// A mark for each [`Kind`](crate::data::foes::Kind) one has met.
+    pub met: u64,
 }
+
+/// What the shops of one world have sold somebody. Kept, so that going out and coming in again fills no
+/// shelf and buys no second lesson.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Traded {
+    pub seed: u64,
+    pub taught: u32,
+    pub bought: Vec<((i32, i32, u16), u32)>,
+}
+/// How many worlds are remembered.
+const WORLDS: usize = 8;
 
 pub struct Game {
     pub me: Who,
@@ -385,6 +451,20 @@ pub struct Game {
     /// What the hero has bought, and what they were offered, today.
     pub bought: BTreeMap<(i32, i32, u16), u32>,
     pub taught: u32,
+    trades: Vec<Traded>,
+    pub met: u64,
+    pub embers: u16,
+    pub first_fell: bool,
+    /// A star on its way down has one in it.
+    pub(super) owes_ember: bool,
+    pub bout: Option<super::pit::Bout>,
+    pub best_round: u16,
+    /// Something has just left the hands of the hero for good: worth writing down.
+    pub gave: bool,
+    pub(super) pit_ember: u32,
+    pub(super) pit_hurries: f32,
+    /// What the reels show, for how long they have run, and what was won.
+    pub reels: Option<([u8; 3], f32, u16)>,
     pub pings: Vec<Pinged>,
     /// Where each of them wants to go.
     pub marks: Vec<(Who, Vec3)>,
@@ -410,7 +490,7 @@ impl Game {
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
             me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), cars: save.cars, drops: Vec::new(), shots: Vec::new(), patches: Vec::new(), events: Vec::new(), quests: save.quests, chapter: save.chapter, stash: save.stash, clock: save.clock,
-            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
+            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         let bed = g.bed();
         g.move_to(bed);
@@ -431,8 +511,38 @@ impl Game {
         g
     }
 
+    /// Takes up again what was bought in this world.
+    pub fn remember(&mut self, trades: Vec<Traded>) {
+        self.trades = trades;
+        let seed = self.places.world.seed;
+        if let Some(n) = self.trades.iter().position(|t| t.seed == seed) { let t = self.trades.remove(n); (self.taught, self.bought) = (t.taught, t.bought.into_iter().collect()) }
+    }
+    /// What was bought here, before what was bought elsewhere.
+    pub fn dealt(&self) -> Vec<Traded> {
+        let day = self.day();
+        let here = Traded { seed: self.places.world.seed, taught: self.taught, bought: self.bought.iter().filter(|(_, d)| **d >= day).map(|(k, d)| (*k, *d)).collect() };
+        std::iter::once(here).chain(self.trades.iter().cloned()).take(WORLDS).collect()
+    }
+
+    /// Whoever is seen for the first time is something to remember.
+    fn meets(&mut self) {
+        if !self.steps.is_multiple_of(30) || self.hero.down.is_some() { return }
+        let eye = self.hero.eye();
+        let new = self.foes.iter().filter(|f| f.alive() && f.wild() && f.awake() && self.met & (1 << f.kind as u64) == 0 && f.at.distance(eye) < MEETS_FROM).find(|f| self.places.sees(eye, f.middle())).map(|f| f.kind);
+        if let Some(k) = new {
+            self.met |= 1 << k as u64;
+            self.news.push(News::Met(k));
+            self.grow(MEETING + 10.0 * f32::from(k.facts().from_level));
+        }
+    }
+    /// How many of them one has met, and how many there are.
+    pub fn acquaintances(&self) -> (u32, usize) {
+        (self.met.count_ones(), crate::data::foes::Kind::MANY - 1)
+    }
+
     pub fn save(&self) -> WorldSave {
         WorldSave {
+            embers: self.embers, first_fell: self.first_fell, best_round: self.best_round, pit_ember: self.pit_ember, trades: self.dealt(), met: self.met,
             seed: self.places.world.seed, clock: self.clock, changed: self.places.changed.iter().filter(|(_, c)| **c != Changed::default()).map(|(c, k)| (*c, k.clone())).collect(), cars: self.cars.iter().filter(|c| c.used).cloned().map(|mut c| { c.seats = [None; 4]; c }).collect(),
             quests: self.quests.clone(), chapter: self.chapter, stash: self.stash.clone(), friends: self.foes.iter().filter(|f| f.side == Side::Friend && f.alive()).map(|f| (f.name.clone().unwrap_or_default(), f.kind, f.level)).collect(), ids: self.ids, seen: self.seen.iter().copied().collect(), known: self.known.clone(), notes: self.notes.clone(),
         }
@@ -460,7 +570,7 @@ impl Game {
         let h = self.hour();
         let rise = oz_core::noise::smooth((h / 40.0) as f32);
         let fall = oz_core::noise::smooth(((GREY_SECONDS + 12.0 - h) / 130.0) as f32);
-        rise.min(fall)
+        rise.min(fall) * self.hearth_light()
     }
 
     // ---- Who is where ----
@@ -533,6 +643,7 @@ impl Game {
 
     /// Asks for something: settled at once by whoever keeps the world.
     pub fn ask(&mut self, ask: Ask) {
+        self.gave |= matches!(ask, Ask::Toss { .. } | Ask::Leave { .. } | Ask::Store { .. } | Ask::Hand { .. } | Ask::Table(_) | Ask::Kindle { .. });
         if self.keeps { self.settle(0, ask) } else { self.asked.push(ask) }
     }
     /// Tells everybody, this machine as well.
@@ -585,12 +696,18 @@ impl Game {
         self.hero.noise = (self.hero.noise - 26.0 * STEP).max(0.0);
         self.pings.retain_mut(|p| { p.left -= STEP; p.left > 0.0 });
         self.explore();
+        self.cools(STEP);
+        self.meets();
+        self.ember_step();
+        self.reels_step(STEP);
         if self.keeps {
             self.foes_step(STEP);
             self.works_step(STEP);
             self.direct(STEP);
             self.quests_step();
+            self.pit_step(STEP);
         } else {
+            if let Some(b) = &mut self.bout { b.wait = (b.wait - STEP).max(0.0) }
             self.beams_step(STEP);
         }
     }
@@ -678,6 +795,7 @@ impl Game {
             lit = lit.max(1.0 - p.at.distance(at) / 12.0);
         }
         let night = self.phase().curfew();
+        let ember = self.carries() > 0;
         let h = &mut self.hero;
         (h.roofed, h.shelter, h.fire_near) = (roofed, shelter, fire);
         h.lit = lit.clamp(0.0, 1.0);
@@ -687,6 +805,7 @@ impl Game {
         let moving = (xz(h.vel).length() / 9.0).min(0.35);
         let low = if h.crouch { 0.5 } else { 1.0 };
         let want = ((base + moving) * low + (h.lit * 0.5).max(lamp) + if h.seat.is_some() { 0.3 } else { 0.0 }) * open;
+        let want = if ember { want * super::ember::SHOWS } else { want };
         h.seen += (want.clamp(0.02, 1.0) - h.seen) * 0.35;
     }
 
@@ -753,15 +872,16 @@ impl Game {
                     let mid = h.at + Vec3::Y * h.tall() * 0.55;
                     let t = (mid - s.at).dot(dir).clamp(0.0, reach);
                     let off = s.at + dir * t - mid;
-                    if xz(off).length() < 0.42 && off.y.abs() < h.tall() * 0.6 && h.down.is_none() {
+                    if xz(off).length() < 0.42 && off.y.abs() < h.tall() * 0.6 && h.down.is_none() && s.reach == 0.0 {
                         let from = s.at - s.vel * 0.2;
                         self.taken(Some(id), s.harm, s.element, true, from);
                         return false;
                     }
-                    let hit_other = self.keeps && self.shot_meets(s, dir, reach);
+                    let hit_other = self.keeps && s.reach == 0.0 && self.shot_meets(s, dir, reach);
                     if hit_other { return false }
                     if let Some(w) = wall {
                         let at = s.at + dir * w.far;
+                        if s.reach > 0.0 { self.comes_down(s, at + w.normal * 0.1); return false }
                         self.news.push(News::Struck { at, normal: w.normal, paint: Paint::Concrete });
                         return false;
                     }
@@ -783,6 +903,34 @@ impl Game {
             self.hurt(burn, at);
         }
         self.patches.retain(|p| p.left > 0.0);
+    }
+
+    /// Something from above is down: everybody answers for themselves, as with any other shot.
+    fn comes_down(&mut self, s: &Shot, at: Vec3) {
+        self.news.push(News::Blast { at, reach: s.reach, element: s.element });
+        self.news.push(News::CueAt(Cue::Blast, at));
+        let h = &self.hero;
+        let off = at.distance(h.at + Vec3::Y * 0.4);
+        if h.down.is_none() && off < s.reach && self.places.sees(at + Vec3::Y * 0.3, h.eye()) {
+            let harm = s.harm * (1.0 - 0.55 * off / s.reach);
+            let from = match s.whose { Whose::Foe(id) => Some(id), Whose::Hero(_) => None };
+            self.taken(from, harm, s.element, false, at);
+        }
+        if self.keeps { self.heard(at, 34.0); if s.kind == ShotKind::Star { self.star_fell(at, s.level) } }
+    }
+
+    /// Where something that falls will come down, and in how many seconds.
+    pub fn will_land(&self, s: &Shot) -> (Vec3, f32) {
+        const BY: f32 = 0.08;
+        let (mut at, mut vel, mut t) = (s.at, s.vel, 0.0);
+        while t < 6.0 {
+            vel.y -= s.gravity * BY;
+            let by = vel * BY;
+            if let Some(w) = self.places.ray(at, by.normalize_or(Vec3::NEG_Y), by.length()) { return (at + by.normalize_or(Vec3::NEG_Y) * w.far, t) }
+            at += by;
+            t += BY;
+        }
+        (at, t)
     }
 
     fn goes_off(&mut self, s: &Shot, at: Vec3) {
@@ -874,6 +1022,9 @@ impl Game {
                 let notes = self.notes.clone();
                 self.tell(Tell::Notes(notes));
             }
+            Ask::Stolen { foe, many } => if let Some(f) = self.foes.iter_mut().find(|f| f.id == foe && f.alive()) { f.mind.holds = f.mind.holds.saturating_add(many); f.mind.flees = true },
+            Ask::Kindle { many } => self.kindle(who, many),
+            Ask::Ring => self.ring_bell(who),
             Ask::Table(says) => self.at_table(who, says),
             Ask::Hand { to, what } => self.tell_one(to, Tell::Handed { from: who, what }),
             Ask::Seen { chunks, found } => self.tell_others(who, Tell::Seen { chunks, found: found.into_iter().collect() }),
@@ -927,7 +1078,7 @@ impl Game {
             Tell::Blast { at, reach, element } => self.news.push(News::Blast { at, reach, element }),
             Tell::Cue { cue, at } => self.news.push(News::CueAt(cue, at)),
             Tell::Judge { foe, attack, at, way } => self.judge(foe, attack, at, way),
-            Tell::Died { foe, at, kind, by, blade, level } => self.somebody_died(foe, at, kind, by, blade, level),
+            Tell::Died { foe, at, kind, by, blade, level, again } => { self.somebody_died(foe, at, kind, by, blade); if !again { self.learns_from(at, kind, by, level) } },
             Tell::Paid { tokens, learned, words } => {
                 self.hero.life.bag.put(crate::data::stuff::heap(Stuff::Token, tokens));
                 self.grow(learned);
@@ -939,6 +1090,28 @@ impl Game {
             Tell::Note(n) => self.page(n),
             Tell::Raised { by, more } => if self.hero.down.is_some() { self.hero.getting_up += by; if self.hero.getting_up >= 1.0 { self.get_up(if more { 0.7 } else { 0.35 }) } },
             Tell::Mend(by) => self.mend(by),
+            Tell::Feast { at } => {
+                self.news.push(News::Rises { at, good: true });
+                if self.hero.at.distance(at) < NEAR_EVENT && self.hero.down.is_none() {
+                    let most = self.hero.most();
+                    let l = &mut self.hero.life;
+                    (l.health, l.charge, l.warmth) = (most, 100.0, 100.0);
+                    l.cheer = l.cheer.max(300.0);
+                    self.cue(Cue::Eat);
+                    self.toast("AS GOOD AS NEW");
+                }
+            }
+            Tell::Floats { at, seconds } => {
+                self.news.push(News::Rises { at, good: true });
+                if self.hero.at.distance(at) < NEAR_EVENT { self.hero.floats = seconds; self.cue(Cue::Shock); self.toast("YOU WEIGH NEXT TO NOTHING. JUMP!") }
+            }
+            Tell::Kindled { embers, more } => self.kindled(embers, more),
+            Tell::Hearth(embers) => self.embers = embers,
+            Tell::Bout { now, best } => {
+                if let Some(b) = now && b.wait == 0.0 && self.bout.is_none_or(|w| w.round != b.round) { self.news.push(News::Round(b.round)) }
+                (self.bout, self.best_round) = (now, best);
+            }
+            Tell::Rises { at, good } => self.news.push(News::Rises { at, good }),
             Tell::Fired { who, from, to, gun } => self.news.push(News::Fired { who, from, to, gun, silent: false }),
             Tell::Seat(s) => self.seated(s),
             Tell::Car(c) => { let mine = self.hero.seat == Some((c.id, 0)); if let Some(o) = self.cars.iter_mut().find(|o| o.id == c.id) { if mine { (o.parts, o.fuel, o.seats, o.heaps, o.items) = (c.parts, c.fuel, c.seats, c.heaps, c.items) } else { *o = *c } } else { self.cars.push(*c) } }
@@ -979,18 +1152,24 @@ impl Game {
         self.news.push(News::Page(n));
     }
 
-    fn somebody_died(&mut self, foe: u32, at: Vec3, kind: crate::data::foes::Kind, by: Whose, blade: bool, level: u8) {
+    /// What a fight taught: whoever did it, and whoever is near as well.
+    fn learns_from(&mut self, at: Vec3, kind: crate::data::foes::Kind, by: Whose, level: u8) {
+        let mine = by == Whose::Hero(self.me);
+        if mine || self.hero.at.distance(at) < 60.0 {
+            let worth = 9.0 * kind.facts().threat * (1.0 + 0.12 * f32::from(level));
+            let night = self.omen().map_or(1.0, |n| n.facts().learned);
+            self.grow(worth * night * if mine { 1.0 } else { 0.7 });
+        }
+    }
+    fn somebody_died(&mut self, foe: u32, at: Vec3, kind: crate::data::foes::Kind, by: Whose, blade: bool) {
         if !self.keeps
             && let Some(f) = self.foes.iter_mut().find(|f| f.id == foe) { f.fall() }
         let mine = by == Whose::Hero(self.me);
         self.news.push(News::Died2 { at, kind, mine });
-        // Whoever is near has learned something from it as well.
-        if mine || self.hero.at.distance(at) < 60.0 {
-            let worth = 9.0 * kind.facts().threat * (1.0 + 0.12 * f32::from(level));
-            self.grow(worth * if mine { 1.0 } else { 0.7 });
-        }
         if mine {
             self.hero.life.felled += 1;
+            let near = self.hero.at.distance(at) < CLOSE;
+            self.warms(super::ember::Warms::Felled { near, blade, great: kind.facts().great });
             if !blade { self.learn(Skill::Guns, 2.0 * kind.facts().threat) }
         }
     }
@@ -1007,7 +1186,7 @@ impl Game {
         };
         Pose {
             at: h.at, vel: h.vel, yaw: h.yaw, pitch: h.pitch, health: h.life.health / h.most(), down: h.down, crouch: h.crouch, lamp: h.lamp, resting: h.resting, aim: h.arms.aim, doing, t, blow, gun: h.gun().map(|g| g.0.seed), blade: Some(h.blade.seed), seat: h.seat, seen: h.seen, noise: h.noise,
-            stories: h.perk(Perk::Campfire) > 0.0, back_to_back: h.perk(Perk::BackToBack) > 0.0, shares: h.perk(Perk::Quartermaster) > 0.0,
+            stories: h.perk(Perk::Campfire) > 0.0, back_to_back: h.perk(Perk::BackToBack) > 0.0, shares: h.perk(Perk::Quartermaster) > 0.0, ember: self.carries() > 0, hot: h.hot > 0.0,
         }
     }
     /// How another is, from their own machine.

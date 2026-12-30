@@ -3,7 +3,7 @@
 
 use super::{Play, easel::{Easel, key}, fx::Fx, props, scene::Shine, sky::Eye};
 use crate::{
-    data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, How, Kind, Twist}, happenings::Prop, recipes::Works, stuff::{Element, Rare, Stuff}},
+    data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, recipes::Works, stuff::{Element, Rare, Stuff}},
     sim::{
         Game, body::flat, car::Car, chunk::{CarKind, Job}, director::Stage,
         foe::{Foe, Mood, Side, turn}, game::{Pose, ShotKind}, loot::Loot, world::{CHUNK, chunk_of, train},
@@ -85,7 +85,8 @@ fn foe_stance(f: &Foe, g: &Gait, now: f32) -> Stance {
         let side = if f.id.is_multiple_of(2) { 1.0 } else { -1.0 };
         s = s.set(HIPS, -0.05, 0.0, 0.05 * side).set(CHEST, -0.18, 0.12 * side, 0.09 * side).set(HEAD, 0.12, 0.2 * sway, -0.24 * side).set(ARM_L, 0.28, 0.0, -0.05).set(ARM_R, 0.1, 0.0, 0.05);
     }
-    if kind == Kind::Lamphead && !f.awake() { return s.set(ARM_L, 0.0, 0.0, 0.0).set(ARM_R, 0.0, 0.0, 0.0) }
+    if kind == Kind::Scarecrow && !f.awake() && f.mood != Mood::Dead { return s.set(ARM_L, 0.0, 0.0, -1.45).set(ARM_R, 0.0, 0.0, 1.45).set(FORE_L, 0.0, 0.0, 0.1).set(FORE_R, 0.0, 0.0, -0.1).set(HEAD, -0.35, 0.0, 0.2) }
+    if matches!(kind, Kind::Lamphead | Kind::Vendor) && !f.awake() { if kind == Kind::Vendor && f.mood != Mood::Dead { return folded(s) } return s.set(ARM_L, 0.0, 0.0, 0.0).set(ARM_R, 0.0, 0.0, 0.0) }
     if kind == Kind::Mannequin && f.mood != Mood::Dead {
         // Another pose each time it is not looked at.
         let n = (f.at.x * 0.7).floor() as i32 + (f.at.z * 0.7).floor() as i32;
@@ -99,6 +100,24 @@ fn foe_stance(f: &Foe, g: &Gait, now: f32) -> Stance {
     }
     let armed = kind == Kind::Rustler || (f.side == Side::Friend && kind != Kind::Hound);
     if armed && f.awake() { s = s.set(ARM_R, 1.35, -0.12, 0.0).set(FORE_R, 0.15, 0.0, 0.0).set(ARM_L, 1.25, 0.55, 0.0).set(FORE_L, 0.25, 0.0, 0.0) }
+    if kind == Kind::Doorman { s = s.set(ARM_L, 1.0, 0.0, 0.0).set(FORE_L, 0.3, 0.0, 0.0).set(ARM_R, 0.35, 0.0, 0.15).set(FORE_R, 0.7, 0.0, 0.0).set(HEAD, -0.05, 0.1 * sway, 0.0) }
+    if kind == Kind::Champion && f.awake() { let bob = (now * 5.0).sin() * 0.08; s = s.set(ARM_L, 1.15 + bob, 0.3, -0.1).set(FORE_L, 1.35, 0.0, 0.0).set(ARM_R, 0.95 - bob, -0.3, 0.1).set(FORE_R, 1.55, 0.0, 0.0).set(CHEST, -0.15, -0.25, 0.0) }
+    match kind {
+        // Beats time on what hangs before him.
+        Kind::DrumMajor => { let beat = (now * if f.mind.spurred > 0.0 || f.awake() { 9.0 } else { 4.0 }).sin(); s = s.set(ARM_L, 0.55, -0.2, 0.0).set(ARM_R, 0.55, 0.2, 0.0).set(FORE_L, 0.9 + 0.35 * beat, 0.0, 0.0).set(FORE_R, 0.9 - 0.35 * beat, 0.0, 0.0) }
+        // Comes on the tips of her toes, turning.
+        Kind::Ballerina => { let turned = if f.awake() { 0.0 } else { now * 1.4 }; s = s.set(HIPS, 0.0, turned, 0.0).set(ARM_L, 0.6, 0.0, -1.1).set(ARM_R, 0.6, 0.0, 1.1).set(FORE_L, 0.3, 0.0, 0.7).set(FORE_R, 0.3, 0.0, -0.7) }
+        // Arms wide open.
+        Kind::Teddy if f.awake() => s = s.set(ARM_L, 1.2, 0.0, -0.75 + 0.1 * sway).set(ARM_R, 1.2, 0.0, 0.75 - 0.1 * sway).set(FORE_L, 0.3, 0.0, 0.0).set(FORE_R, 0.3, 0.0, 0.0),
+        // The head goes from side to side, and it is not looking.
+        Kind::Tuner => s = s.set(HEAD, -0.1, 0.7 * (now * 0.8 + id).sin(), 0.3 * sway).set(CHEST, -0.2, 0.0, 0.0).set(ARM_R, 0.7, 0.0, 0.0),
+        Kind::Wallflower => s = s.set(ARM_L, 0.0, 0.0, -0.3).set(ARM_R, 0.0, 0.0, 0.3).set(HEAD, 0.0, 0.0, 0.3 * (f.at.x + f.at.z).sin()),
+        Kind::Commuter if f.awake() => s = s.set(CHEST, -0.25, 0.0, 0.0).set(ARM_R, 1.3, 0.0, 0.0).set(FORE_R, 1.0, 0.0, 0.0),
+        Kind::Cook | Kind::Janitor | Kind::Lamplighter | Kind::Undertaker | Kind::Angler | Kind::Fireman | Kind::Gardener => s = s.set(ARM_R, 0.5, 0.0, 0.05).set(FORE_R, 0.9, 0.0, 0.0),
+        Kind::Barber | Kind::Conductor if f.awake() => s = s.set(ARM_L, 0.9 + 0.2 * sway, 0.0, -0.4).set(ARM_R, 0.9 - 0.2 * sway, 0.0, 0.4).set(FORE_L, 0.9, 0.0, 0.0).set(FORE_R, 0.9, 0.0, 0.0),
+        _ => {}
+    }
+    if kind == Kind::Postmaster { s = s.set(ARM_L, 0.55, 0.2, 0.0).set(FORE_L, 1.0, 0.0, 0.0) }
     if kind == Kind::Warden { s = s.set(ARM_L, 0.95, 0.35, 0.0).set(FORE_L, 0.35, 0.0, 0.0).set(ARM_R, 0.5, 0.0, 0.1).set(FORE_R, 0.7, 0.0, 0.0) }
     s = stride(g.phase, g.pace, s, if armed || f.awake() { 0.25 } else { 0.7 });
     if kind.facts().build == Build::Crawl {
@@ -114,6 +133,12 @@ fn foe_stance(f: &Foe, g: &Gait, now: f32) -> Stance {
                 Some(How::Slam(_)) => s.set(ARM_L, 3.0, 0.0, -0.1).set(ARM_R, 3.0, 0.0, 0.1).set(FORE_L, 0.3, 0.0, 0.0).set(FORE_R, 0.3, 0.0, 0.0).set(CHEST, 0.35, 0.0, 0.0).set(HEAD, -0.2, 0.0, 0.0),
                 Some(How::Lunge(_)) => { let mut s = s.set(HIPS, -0.35, 0.0, 0.0).set(ARM_L, -0.7, 0.0, -0.3).set(ARM_R, -0.7, 0.0, 0.3).set(LEG_L, 0.9, 0.0, 0.0).set(SHIN_L, -1.2, 0.0, 0.0).set(LEG_R, 0.5, 0.0, 0.0).set(SHIN_R, -1.2, 0.0, 0.0).set(HEAD, 0.4, 0.0, 0.0); s.up.y -= 0.24; s }
                 Some(How::Scream | How::Blast(_)) => s.set(ARM_L, 0.5, 0.0, -1.1).set(ARM_R, 0.5, 0.0, 1.1).set(CHEST, 0.4, 0.0, 0.0).set(HEAD, 0.5, 0.0, 0.1 * (now * 50.0).sin()),
+                Some(How::Mend(_)) => s.set(ARM_L, 2.6, 0.0, -0.5).set(ARM_R, 2.6, 0.0, 0.5).set(HEAD, 0.5, 0.0, 0.0).set(CHEST, 0.2 + 0.05 * (now * 14.0).sin(), 0.0, 0.0),
+                Some(How::Lob(_)) => s.set(ARM_L, 2.9, 0.0, 0.0).set(FORE_L, 0.4, 0.0, 0.0).set(CHEST, 0.4, 0.4, 0.0),
+                Some(How::Flash(_)) => s.set(HIPS, -0.12, 0.0, 0.0).set(ARM_L, 1.7, 0.5, 0.0).set(FORE_L, 1.3, 0.0, 0.0).set(ARM_R, 1.7, -0.5, 0.0).set(FORE_R, 1.3, 0.0, 0.0),
+                Some(How::Volley(..) | How::Rally(_)) => s.set(ARM_L, 2.7, 0.0, -0.4).set(ARM_R, 2.7, 0.0, 0.4).set(FORE_L, 0.3, 0.0, 0.0).set(FORE_R, 0.3, 0.0, 0.0).set(HEAD, 0.35, 0.0, 0.0),
+                Some(How::Blink(_)) => { let mut s = s.set(HIPS, 0.0, k * 9.0, 0.0).set(ARM_L, 1.3, -0.9, 0.0).set(ARM_R, 1.3, 0.9, 0.0); s.up.y -= 0.12; s }
+                Some(How::Pull(_)) => s.set(ARM_R, 2.9, 0.0, 0.2).set(FORE_R, 0.7, 0.0, 0.0).set(CHEST, 0.3, -0.4, 0.0),
                 Some(How::Shot(_) | How::Beam) => s.set(ARM_R, 1.55, 0.0, 0.0).set(FORE_R, 0.0, 0.0, 0.0).set(CHEST, 0.05, -0.2, 0.0),
                 _ => if f.attack.is_multiple_of(2) { s.set(ARM_R, 2.5, -0.3, 0.7).set(FORE_R, 0.9, 0.0, 0.0).set(CHEST, 0.12, -0.6, 0.0).set(ARM_L, 0.7, 0.0, -0.2) } else { s.set(ARM_L, 2.5, 0.3, -0.7).set(FORE_L, 0.9, 0.0, 0.0).set(CHEST, 0.12, 0.6, 0.0).set(ARM_R, 0.7, 0.0, 0.2) },
             };
@@ -126,7 +151,12 @@ fn foe_stance(f: &Foe, g: &Gait, now: f32) -> Stance {
                 Some(How::Slam(_)) => { let mut s = s.set(ARM_L, 0.6, 0.0, 0.05).set(ARM_R, 0.6, 0.0, -0.05).set(FORE_L, 0.0, 0.0, 0.0).set(FORE_R, 0.0, 0.0, 0.0).set(CHEST, -0.85, 0.0, 0.0).set(HEAD, 0.4, 0.0, 0.0); s.up.y -= 0.1; s }
                 Some(How::Lunge(_)) => s.set(HIPS, -0.55, 0.0, 0.0).set(ARM_L, 2.0, 0.0, 0.1).set(ARM_R, 2.0, 0.0, -0.1).set(HEAD, 0.6, 0.0, 0.0).set(LEG_L, -0.4, 0.0, 0.0).set(LEG_R, 0.5, 0.0, 0.0),
                 Some(How::Scream | How::Blast(_)) => s.set(ARM_L, 0.3, 0.0, -1.4).set(ARM_R, 0.3, 0.0, 1.4).set(HEAD, 0.6, 0.0, 0.15 * (now * 60.0).sin()),
-                Some(How::Shot(_)) => s.set(ARM_R, 1.8, 0.0, 0.0),
+                Some(How::Mend(_)) => s.set(ARM_L, 1.6, 0.0, -1.3).set(ARM_R, 1.6, 0.0, 1.3),
+                Some(How::Lob(_)) => s.set(ARM_L, 1.0, 0.0, 0.0).set(CHEST, -0.4, -0.2, 0.0),
+                Some(How::Flash(_)) => s.set(ARM_L, 1.7, 0.5, 0.0).set(FORE_L, 1.3, 0.0, 0.0).set(ARM_R, 1.7, -0.5, 0.0).set(FORE_R, 1.3, 0.0, 0.0),
+                Some(How::Shot(_) | How::Pull(_)) => s.set(ARM_R, 1.8, 0.0, 0.0),
+                Some(How::Volley(..) | How::Rally(_)) => s.set(ARM_L, 1.4, 0.0, -0.7).set(ARM_R, 1.4, 0.0, 0.7).set(CHEST, -0.2, 0.0, 0.0),
+                Some(How::Blink(_)) => s,
                 Some(How::Beam) => s.set(ARM_R, 1.55, 0.0, 0.0).set(HEAD, 0.0, 0.0, 0.05 * (now * 40.0).sin()),
                 _ => if f.attack.is_multiple_of(2) { s.set(ARM_R, 0.75, 0.9, -0.3).set(FORE_R, 0.1, 0.0, 0.0).set(CHEST, -0.32, 0.75, 0.0) } else { s.set(ARM_L, 0.75, -0.9, 0.3).set(FORE_L, 0.1, 0.0, 0.0).set(CHEST, -0.32, -0.75, 0.0) },
             };
@@ -153,6 +183,13 @@ fn foe_stance(f: &Foe, g: &Gait, now: f32) -> Stance {
 }
 
 /// The same for what is not built like a man.
+/// A machine that waits for somebody to be thirsty: everything tucked in.
+fn folded(s: Stance) -> Stance {
+    let mut s = s.set(ARM_L, 0.0, 0.0, 0.0).set(ARM_R, 0.0, 0.0, 0.0).set(FORE_L, 0.0, 0.0, 0.0).set(FORE_R, 0.0, 0.0, 0.0).set(LEG_L, 1.5, 0.0, 0.0).set(LEG_R, 1.5, 0.0, 0.0).set(SHIN_L, -3.0, 0.0, 0.0).set(SHIN_R, -3.0, 0.0, 0.0);
+    s.up.y -= 0.52;
+    s
+}
+
 fn odd_stance(f: &Foe, g: &Gait, now: f32, n: usize) -> Stance {
     let mut s = Stance::default();
     let (p, a) = (g.phase, (g.pace / 4.0).min(1.0));
@@ -168,7 +205,7 @@ fn odd_stance(f: &Foe, g: &Gait, now: f32, n: usize) -> Stance {
             s = s.set(0, 0.05 * (p * 1.0).sin() * a - 0.18 * wind, 0.0, 0.0).set(1, 0.1 * (now * 1.1 + f.id as f32).sin() + if f.awake() { -0.1 } else { 0.0 }, if f.awake() { 0.0 } else { 0.5 * (now * 0.7 + f.id as f32).sin() }, 0.0).set(2, -0.1 - 0.5 * (wind + act) - if f.awake() { 0.12 * (now * 13.0).sin().abs() } else { 0.0 }, 0.0, 0.0).set(3, 0.3, (now * if f.side == Side::Friend { 11.0 } else { 2.0 }).sin() * 0.6, 0.0);
             s.up = Vec3::Y * ((p * 1.0).sin().abs() * 0.05 * a - 0.12 * wind);
         }
-        Build::Mite => { for i in 1..=6 { let q = p * 2.4 + (i % 2) as f32 * PI + i as f32 * 0.4; s = s.set(i, q.cos() * 0.5 * a, q.sin() * 0.5 * a, 0.2 * act) } s.up = Vec3::Y * (0.02 * (p * 3.0).sin() + 0.25 * act - 0.05 * wind) }
+        Build::Mite => { for i in 1..n { let q = p * 2.4 + (i % 2) as f32 * PI + i as f32 * 0.4; s = s.set(i, q.cos() * 0.5 * a, q.sin() * 0.5 * a, 0.2 * act) } s.up = Vec3::Y * (0.02 * (p * 3.0).sin() + 0.25 * act - 0.05 * wind) }
         Build::Tripod => {
             for i in 0..3 {
                 let q = p * 0.55 + i as f32 * TAU / 3.0;
@@ -186,9 +223,15 @@ fn odd_stance(f: &Foe, g: &Gait, now: f32, n: usize) -> Stance {
         Build::Flyer => {
             let aloft = Vec3::Y * 0.12 * (now * 2.3 + f.id as f32).sin();
             s.up = aloft;
-            if f.kind == Kind::Choir {
+            if matches!(f.kind, Kind::Choir | Kind::Chandelier) {
                 for i in 1..n { let a = now * (0.5 + 0.9 * (wind + act)) + i as f32 * TAU / (n - 1) as f32; s = s.set(i, 0.0, a, 0.0) }
                 s = s.set(0, 0.08 * (now * 0.8).sin(), now * 0.2, 0.0);
+            } else if n == 3 {
+                // Two wings: it beats them harder the faster it wants to be gone.
+                let beat = if f.mood == Mood::Act { 0.9 } else { (now * (if f.kind == Kind::Wasp { 60.0 } else if f.kind == Kind::Angel { 3.5 } else { 9.0 } + g.pace * 1.6) + f.id as f32).sin() };
+                s = s.set(1, 0.0, 0.25 * act, -0.15 - 0.85 * beat).set(2, 0.0, -0.25 * act, 0.15 + 0.85 * beat);
+                s.up -= Vec3::Y * (0.07 * beat + 1.0 * act);
+                s = s.set(0, 0.25 * wind - 0.5 * act - 0.03 * g.pace, 0.0, 0.12 * (now * 1.7).sin());
             } else {
                 for i in 1..n { s = s.set(i, 0.0, now * 42.0 * if i % 2 == 0 { 1.0 } else { -1.0 }, 0.0) }
                 s = s.set(0, -0.10 * g.pace.min(5.0) - 0.3 * wind, 0.0, 0.1 * (now * 1.9).sin());
@@ -307,6 +350,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
             let long = |r: f32| BlockModel::new().cube(Paint::Gunmetal, [0.0, 0.0, -0.12], [0.05, 0.09, 0.5]).cube(Paint::Oak, [0.0, -0.05, 0.2], [0.05, 0.12, 0.24]).cylinder(Paint::Steel, [0.0, 0.02, -0.48], [0.03, r, 0.03]).rotated([90.0, 0.0, 0.0]).cube(Paint::Dark, [0.0, -0.12, -0.08], [0.04, 0.14, 0.07]);
             easel.put(meshes, key((who, "gun")), key("a rifle"), Transform { translation: limb(FORE_R, Vec3::new(0.0, -0.32, -0.04)), rotation: turned(FORE_R) * Quat::from_rotation_x(-PI / 2.0), scale: Vec3::splat(b.size) }, || long(0.34));
         }
+        if !f.alive() && f.kind.has(Habit::GoesUp) && f.t < 1.3 { let k = f.t / 1.3; shines.push(Shine { at: f.at + Vec3::Y * 0.5, rgb: [0.55, 1.0, 0.2], power: 2.6 * k * (0.5 + 0.5 * (now * (14.0 + 40.0 * k)).sin()), reach: 10.0 }); fx.smoke(f.at + Vec3::Y * 0.3, 0.25, 1.0, dt * 22.0) }
         if !f.alive() { continue }
         let head = f.head().0 + (g.at - f.at);
         // What is different about it goes round it.
@@ -317,7 +361,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         // It is about to: a spark that grows, for as long as there is to answer.
         if f.mood == Mood::Wind && f.wild() && let Some(a) = f.attack() {
             let k = (f.t / a.wind).clamp(0.0, 1.0);
-            let blocked = !matches!(a.how, How::Slam(_) | How::Blast(_));
+            let blocked = !matches!(a.how, How::Slam(_) | How::Blast(_) | How::Mend(_) | How::Brood(_) | How::Lob(_) | How::Flash(_) | How::Blink(_) | How::Rally(_));
             let p = if blocked { Paint::Spark } else { Paint::Red };
             let grown = if k > 0.72 { 0.24 } else { 0.07 + 0.08 * k };
             easel.light(meshes, key((who, "omen")), key(("shard", p)), Transform { translation: head + Vec3::Y * (0.38 * (facts.tall / 1.8).min(2.0)), rotation: Quat::from_rotation_y(now * 9.0), scale: Vec3::new(grown * 0.5, grown * 1.7, grown * 0.5) }, shard(p));
@@ -325,9 +369,36 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         match f.kind {
             Kind::Lamphead => shines.push(Shine { at: head + Vec3::new(f.facing().x, -0.4, f.facing().y) * 1.5, rgb: if f.awake() { [1.0, 0.25, 0.12] } else { [1.0, 0.75, 0.42] }, power: 0.42, reach: 13.0 }),
             Kind::Strider | Kind::Collector | Kind::Choir => shines.push(Shine { at: head + Vec3::new(f.facing().x, -0.8, f.facing().y) * 1.3, rgb: if f.kind == Kind::Strider { [1.0, 0.18, 0.1] } else { [0.3, 0.9, 1.0] }, power: 0.8, reach: 17.0 }),
+            Kind::Magpie if f.alive() => { if f.mind_holds() { fx.sparks(f.middle() - Vec3::Y * 0.2, Vec3::NEG_Y, usize::from(hash3((now * 24.0) as i32, f.id as i32, 5) > 0.7), [1.0, 0.8, 0.3], 1.4) } shines.push(Shine { at: f.middle(), rgb: [1.0, 0.75, 0.3], power: 0.22, reach: 5.0 }) }
+            Kind::Nurse => { let k = if f.mood == Mood::Wind { 0.8 + 0.7 * f.t } else { 0.2 }; if f.mood == Mood::Wind { fx.mote(f.at + Vec3::Y * 0.2, [0.3, 1.0, 0.45], dt * 30.0) } shines.push(Shine { at: f.middle() - Vec3::new(f.facing().x, 0.0, f.facing().y) * 0.6, rgb: [0.3, 1.0, 0.45], power: k, reach: 7.0 + 4.0 * k }) }
+            Kind::Vendor => shines.push(Shine { at: f.middle() + Vec3::new(f.facing().x, 0.1, f.facing().y) * 0.9, rgb: if f.awake() { [1.0, 0.3, 0.2] } else { [1.0, 0.8, 0.55] }, power: 0.6, reach: 8.0 }),
+            Kind::Photographer if f.mood == Mood::Wind && matches!(f.attack().map(|a| a.how), Some(How::Flash(_))) => shines.push(Shine { at: head + Vec3::new(f.facing().x, 0.3, f.facing().y) * 0.4, rgb: [0.9, 0.95, 1.0], power: 0.4 + 2.2 * f.t * f.t, reach: 12.0 }),
+            Kind::Plough => { fx.smoke(f.at + Vec3::new(0.0, 1.8, 0.0) - Vec3::new(f.facing().x, 0.0, f.facing().y) * 0.6, 0.12, 0.6, dt * 5.0); let on = (now * 5.0 + f.id as f32).sin().max(0.0); shines.push(Shine { at: f.at + Vec3::Y * 2.1, rgb: [1.0, 0.55, 0.12], power: 1.1 * on, reach: 14.0 }) }
+            Kind::Matron => shines.push(Shine { at: f.middle() + Vec3::Y * 0.4, rgb: [1.0, 0.3, 0.55], power: 0.8 + 0.3 * (now * 2.2).sin() + if f.mood == Mood::Wind { f.t } else { 0.0 }, reach: 13.0 }),
+            Kind::Champion => shines.push(Shine { at: f.middle() + Vec3::new(f.facing().x, 0.6, f.facing().y), rgb: [1.0, 0.72, 0.3], power: 0.6, reach: 9.0 }),
             Kind::Boiler => { fx.smoke(head + Vec3::Y * 0.2, 0.16, 0.5, dt * 6.0); shines.push(Shine { at: f.middle(), rgb: [1.0, 0.42, 0.12], power: 0.4 + if f.mood == Mood::Wind { f.t } else { 0.0 }, reach: 8.0 }) }
+            Kind::Tuner => shines.push(Shine { at: head, rgb: [0.3, 0.9, 1.0], power: 0.3, reach: 5.0 }),
+            Kind::Moth | Kind::Owl | Kind::Commuter => shines.push(Shine { at: head + Vec3::new(f.facing().x, 0.0, f.facing().y) * 0.7, rgb: [1.0, 0.86, 0.6], power: 0.35, reach: 7.0 }),
+            Kind::Gasman => { fx.smoke(f.middle() + Vec3::Y * 0.3, 0.1, 0.4, dt * 3.0); shines.push(Shine { at: f.middle() - Vec3::new(f.facing().x, 0.0, f.facing().y) * 0.6, rgb: [0.5, 1.0, 0.25], power: 0.18, reach: 6.0 }) }
+            Kind::Lamplighter => { fx.flame(head + Vec3::Y * 0.05, 0.12, dt * 0.6); shines.push(Shine { at: head + Vec3::Y * 0.2, rgb: [1.0, 0.55, 0.2], power: 0.9, reach: 11.0 }) }
+            Kind::Angel | Kind::Chandelier => {
+                // What it shelters hangs on it by a thread of light.
+                let reach = f.kind.habit(|h| if let Habit::Shelters(r) = h { Some(*r) } else { None }).unwrap_or(0.0);
+                for o in game.foes.iter().filter(|o| o.alive() && o.wild() && o.id != f.id && o.at.distance(f.at) < reach).take(8) {
+                    let d = o.middle() - f.middle();
+                    let w = 0.02 + 0.012 * (now * 9.0 + o.id as f32).sin();
+                    easel.light(meshes, key((who, "thread", o.id)), key(("cube", Paint::Aether)), Transform { translation: f.middle() + d * 0.5, rotation: Quat::from_rotation_arc(Vec3::Z, d.normalize_or(Vec3::Z)), scale: Vec3::new(w, w, d.length()) }, cube(Paint::Aether));
+                }
+                shines.push(if f.kind == Kind::Angel { Shine { at: f.middle() + Vec3::Y * 0.5, rgb: [0.6, 0.9, 1.0], power: 0.6, reach: 9.0 } } else { Shine { at: f.middle(), rgb: [1.0, 0.74, 0.36], power: 1.5 + 0.2 * (now * 6.0).sin(), reach: 18.0 } });
+            }
+            Kind::Magician | Kind::Undertaker => shines.push(Shine { at: head + Vec3::new(f.facing().x, -0.3, f.facing().y) * 0.8, rgb: [0.72, 0.42, 1.0], power: 0.16 + if f.mood == Mood::Wind { f.t } else { 0.0 }, reach: 7.0 }),
+            Kind::Scarecrow if f.awake() => shines.push(Shine { at: head + Vec3::new(f.facing().x, 0.0, f.facing().y) * 0.5, rgb: [1.0, 0.45, 0.12], power: 0.6, reach: 7.0 }),
+            Kind::Conductor => shines.push(Shine { at: f.middle() + Vec3::Y * 0.8, rgb: [0.45, 0.8, 1.0], power: 0.5, reach: 14.0 }),
+            Kind::Locomotive => { fx.smoke(f.at + Vec3::Y * 3.2, 0.35, 1.0, dt * 9.0); let d = Vec3::new(f.facing().x, 0.0, f.facing().y); shines.push(Shine { at: f.at + Vec3::Y * 2.2 + d * 3.4, rgb: [1.0, 0.88, 0.62], power: 2.0, reach: 22.0 }) }
             _ => {}
         }
+        // Gone up in a moment: it says so.
+        if f.mind.spurred > 0.0 && f.wild() { fx.sparks(f.at + Vec3::Y * 0.1, Vec3::Y, usize::from(hash3((now * 24.0) as i32, f.id as i32, 11) > 0.6), [1.0, 0.4, 0.2], 1.6) }
         if let Some(a) = f.attack() && (f.mood == Mood::Act || f.mood == Mood::Wind) && a.how == How::Beam {
             let hot = f.mood == Mood::Act;
             let d = f.aim - head;
@@ -338,6 +409,10 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         }
         for (i, e) in [(1, Element::Fire), (2, Element::Shock), (3, Element::Acid), (4, Element::Frost)] { if f.ills[i] > 0.0 { fx.ill(f.middle() + (g.at - f.at), facts.wide, facts.tall, e, dt) } }
     }
+
+    // ---- What one carries ----
+    if game.carries() > 0 && game.hero.down.is_none() { let d = crate::sim::body::look(game.hero.yaw, 0.0); shines.push(Shine { at: game.hero.at + Vec3::Y * 1.1 + d * 0.9, rgb: [1.0, 0.56, 0.2], power: 1.5 + 0.12 * (now * 7.0).sin(), reach: 17.0 }) }
+    if let Some(b) = game.bout && b.wait == 0.0 { shines.push(Shine { at: crate::sim::pit::MIDDLE + Vec3::Y * 7.0, rgb: [1.0, 0.84, 0.62], power: 1.6, reach: 30.0 }) }
 
     // ---- Those who play ----
     for m in &game.mates {
@@ -359,6 +434,8 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
                 easel.put(meshes, key((who, "hand")), key(("blade", blade.kind, blade.rare)), Transform { translation: hand, rotation: turned * Quat::from_rotation_x(-PI / 2.0), scale: Vec3::ONE }, || props::blade(blade.kind, blade.rare));
             }
         }
+        if m.pose.ember { shines.push(Shine { at: at + Vec3::Y * 1.2, rgb: [1.0, 0.55, 0.18], power: 1.5, reach: 16.0 }); fx.mote(at + Vec3::Y, [1.0, 0.6, 0.2], dt * 12.0) }
+        if m.pose.hot { fx.sparks(at + Vec3::Y * 0.9, Vec3::Y, usize::from(hash3((now * 20.0) as i32, i32::from(m.id), 9) > 0.5), [1.0, 0.5, 0.15], 1.6) }
         if m.pose.lamp { let d = crate::sim::body::look(m.pose.yaw, m.pose.pitch - 0.12); shines.push(Shine { at: at + Vec3::Y * 1.7 + d * 2.4, rgb: [1.0, 0.86, 0.66], power: 0.45, reach: 11.0 }) }
     }
 
@@ -397,6 +474,26 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         match s.kind {
             ShotKind::Thrown(w) => easel.light(meshes, key(("shot", s.id)), key(("stuff", w)), t.with_rotation(Quat::from_rotation_x(now * 11.0)).with_scale(Vec3::splat(0.8)), || props::stuff(w)),
             ShotKind::Rocket => { easel.light(meshes, key(("shot", s.id)), key("a rocket"), t, || BlockModel::new().cylinder(Paint::Olive, [0.0; 3], [0.09, 0.4, 0.09]).rotated([90.0, 0.0, 0.0]).shard(Paint::Spark, [0.0, 0.0, 0.24], [0.12, 0.12, 0.3])); fx.smoke(s.at, 0.14, 0.7, 1.0); shines.push(Shine { at: s.at, rgb: [1.0, 0.6, 0.25], power: 0.8, reach: 10.0 }) }
+            ShotKind::Parcel | ShotKind::Star => {
+                let star = s.kind == ShotKind::Star;
+                let rgb = if star { [0.55, 0.75, 1.0] } else { [1.0, 0.45, 0.16] };
+                if star {
+                    easel.light(meshes, key(("shot", s.id)), key("a star"), t.with_scale(Vec3::new(1.0, 1.0, 3.6)), || BlockModel::new().shard(Paint::White, [0.0; 3], [0.7, 0.7, 0.9]).shard(Paint::Aether, [0.0, 0.0, 0.5], [0.5, 0.5, 1.3]));
+                    fx.sparks(s.at, -way * 3.0, 3, rgb, 2.0);
+                    fx.flash(s.at, rgb, 1.2, 0.05);
+                } else {
+                    easel.put(meshes, key(("shot", s.id)), key("a parcel"), t.with_rotation(Quat::from_euler(EulerRot::YXZ, now * 5.0, now * 7.0, 0.0)), || BlockModel::new().cube(Paint::Oak, [0.0; 3], [0.36, 0.3, 0.36]).cube(Paint::Cream, [0.0; 3], [0.08, 0.31, 0.37]).cube(Paint::Cream, [0.0; 3], [0.37, 0.31, 0.08]).cube(Paint::Red, [0.1, 0.16, 0.1], [0.08, 0.02, 0.08]));
+                    fx.sparks(s.at, -way, 1, rgb, 1.0);
+                }
+                // Where it comes down: a ring as wide as it reaches, that closes as it falls.
+                let (to, left) = game.will_land(s);
+                let paint = if star { Paint::Aether } else { Paint::Spark };
+                let ring = move || { let mut m = BlockModel::new(); for i in 0..36 { let a = i as f32 * TAU / 36.0; m = m.cube(paint, [a.sin(), 0.0, a.cos()], [0.11, 0.03, 0.02]).rotated([0.0, a.to_degrees(), 0.0]) } m };
+                let lies = |r: f32| Transform::from_translation(to + Vec3::Y * 0.06).with_scale(Vec3::new(r, 1.0, r));
+                easel.light(meshes, key(("lands", s.id)), key(("ring", star)), lies(s.reach), ring);
+                easel.light(meshes, key(("closes", s.id)), key(("ring", star)), lies(s.reach * (left / 2.2).clamp(0.05, 1.0)), ring);
+                shines.push(Shine { at: to + Vec3::Y * 0.5, rgb, power: 0.5 + 0.5 * (now * 16.0).sin().abs(), reach: 7.0 });
+            }
             _ => { let p = if s.element == Element::None { Paint::Spark } else { s.element.paint() }; easel.light(meshes, key(("shot", s.id)), key(("shard", p)), t.with_scale(Vec3::new(0.07, 0.07, if s.kind == ShotKind::Bolt { 0.5 } else { 0.8 })), shard(p)); if s.kind == ShotKind::Bolt { shines.push(Shine { at: s.at, rgb: s.element.rgb(), power: 0.4, reach: 7.0 }) } }
         }
     }
@@ -417,6 +514,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let (rgb, power) = match p { Prop::Camper => ([1.0, 0.5, 0.18], 0.9 + 0.15 * (now * 9.0).sin()), Prop::Television => ([0.7, 0.8, 1.0], 0.5 + 0.2 * hash3((now * 9.0) as i32, 1, 1)), Prop::Phone | Prop::Vending | Prop::Carousel => ([1.0, 0.76, 0.45], 0.7), _ => ([1.0, 0.72, 0.42], 0.3) };
         shines.push(Shine { at: e.at + Vec3::new(0.0, if p == Prop::Phone { 2.2 } else { 0.9 }, 0.0) - Vec3::new(flat(e.yaw + PI).x, 0.0, flat(e.yaw + PI).y) * if p == Prop::Camper { 1.3 } else { 0.7 }, rgb, power, reach: 9.0 });
         if p == Prop::Camper { let f = flat(e.yaw); fx.flame(e.at + Vec3::new(f.x, 0.05, f.y) * 1.3, 0.3, dt) }
+        if e.turn == crate::data::happenings::Turn::Rain && matches!(e.stage, Stage::Runs(_)) { shines.push(Shine { at: e.at + Vec3::Y * 5.0, rgb: [1.0, 0.8, 0.4], power: 1.6, reach: 18.0 }); fx.mote(e.at + Vec3::Y * 5.0, [1.0, 0.8, 0.4], dt * 20.0) }
         if let Stage::Race(_) = e.stage { easel.light(meshes, key(("goal", e.id)), key(("cube", Paint::Glow)), Transform::from_translation(e.goal + Vec3::Y * 20.0).with_scale(Vec3::new(0.3, 40.0, 0.3)), cube(Paint::Glow)) }
     }
 
@@ -487,7 +585,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         }
     }
     // What is on fire in the land itself.
-    for (at, large) in super::scene::fires(game, here) { if near(at, 60.0) { fx.flame(at, if large { 0.55 } else { 0.32 }, dt) } }
+    for (at, large) in super::scene::fires(game, here) { if near(at, 60.0) { { let step = f32::from(game.fire_step()); fx.flame(at, if large { 0.55 + 0.1 * step } else { 0.32 }, dt); if large && step > 0.0 { for i in 0..game.fire_step().min(6) { let a = f32::from(i) * 2.4 + now * 0.2; fx.flame(at + Vec3::new(a.sin(), 0.0, a.cos()) * (0.35 + 0.05 * step), 0.3 + 0.03 * step, dt * 0.5) } shines.push(Shine { at: at + Vec3::Y * (1.6 + 0.2 * step), rgb: [1.0, 0.56, 0.2], power: 0.35 * step * (0.92 + 0.08 * (now * 8.0).sin()), reach: 22.0 + 3.0 * step }) } } } }
 
     if cast.known.len() > 3000 { cast.known.clear() }
     cast.gaits.retain(|_, g| now - g.seen < 3.0);

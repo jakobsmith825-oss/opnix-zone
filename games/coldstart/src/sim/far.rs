@@ -112,6 +112,8 @@ impl Hosting {
         out.push(game.chart());
         out.push(Tell::Quests(game.quests.clone(), game.chapter));
         out.push(Tell::Events(game.events.clone()));
+        out.push(Tell::Hearth(game.embers));
+        out.push(Tell::Bout { now: game.bout, best: game.best_round });
         out.push(Tell::Marks(game.marks.clone()));
         out.push(Tell::Notes(game.notes.clone()));
         out.push(Tell::Keep(Keep::Stash, game.stash.0.clone(), game.stash.1.clone()));
@@ -139,10 +141,10 @@ impl Hosting {
                 if step <= s.step || !sound(&pose) { return }
                 s.step = step;
                 game.posed(who, pose);
-                if let Some(m) = game.mates.iter_mut().find(|m| m.id == who) { (m.level, m.paint) = (level, paint) }
+                if let Some(m) = game.mates.iter_mut().find(|m| m.id == who) { (m.level, m.paint) = (level.clamp(1, super::fair::LEVEL_MOST), paint) }
                 if let Some(c) = car.filter(Moves::sound) && let Some(o) = game.cars.iter_mut().find(|o| o.id == c.id && o.seats[0] == Some(who)) { c.to(o) }
             }
-            Up::Asks(all) => for a in all { game.settle(who, a) },
+            Up::Asks(all) => for a in all.into_iter().take(super::fair::ASKS) { if let Some(a) = game.fair(who, a) { game.settle(who, a) } },
         }
     }
 

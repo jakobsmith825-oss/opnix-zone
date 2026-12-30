@@ -5,7 +5,7 @@ use super::{chart::{self, Atlas, View}, signs::{self, Look, Sign}, options::{Do,
 use crate::{
     data::{bodies::PAINTS, lore::NOTES, recipes::{Made, Place, RECIPES, Works}, skills::{Perk, SKILL_MOST, Skill, level_next, skill_next}, stuff::{Element, Heap, KINDS, Rare, Sort, Stuff}},
     net::Visit,
-    sim::{Game, bag::{CARRY, Item, Order}, body::Life, car::{PARTS, fix_price}, deeds::{Doing, Slot}, game::{Ask, Keep, Page}, loot::Loot, world::chunk_of},
+    sim::{Game, bag::{CARRY, Item, Order}, body::Life, car::{PARTS, fix_price}, deeds::{Doing, Slot, heap_fetches, item_fetches}, game::{Ask, Keep, Page}, loot::Loot, world::chunk_of},
 };
 use bevy::{input::keyboard::Key, prelude::*};
 use oz_engine::{canvas::{self, AMBER, DIM, GREEN, Ink, LINE, PALE, SHADE, fade, wrap}, clipboard};
@@ -410,8 +410,8 @@ pub fn pause(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &Game,
     if next(ui, 5, if guest { "SAY GOODBYE" } else { "SAVE AND LEAVE" }) { wants = Some(Wants::Home) }
     if next(ui, 6, oz_shell::frame::quit_label()) { wants = Some(Wants::Quit) }
     let l = &game.hero.life;
-    let facts = [format!("LEVEL {}", l.level), format!("{} FELLED", l.felled), format!("{} NIGHTS", l.nights), format!("{:.1} KM ON FOOT", l.walked / 1000.0), format!("{:.1} KM ON WHEELS", l.driven / 1000.0), format!("PUT BACK TOGETHER {} TIMES", l.deaths), format!("{} PLACES FOUND", game.known.len())];
-    for (i, f) in facts.iter().enumerate() { ui.c.right(w - 34, h - 120 + i as i32 * 12, 1, DIM, f) }
+    let facts = [format!("LEVEL {}", l.level), format!("{} FELLED", l.felled), format!("{} NIGHTS", l.nights), { let (know, all) = game.acquaintances(); format!("{know} OF {all} KINDS MET") }, format!("{:.1} KM ON FOOT", l.walked / 1000.0), format!("{:.1} KM ON WHEELS", l.driven / 1000.0), format!("PUT BACK TOGETHER {} TIMES", l.deaths), format!("{} PLACES FOUND", game.known.len())];
+    for (i, f) in facts.iter().enumerate() { ui.c.right(w - 34, h - 132 + i as i32 * 12, 1, DIM, f) }
     wants
 }
 
@@ -1051,7 +1051,7 @@ fn shop(ui: &mut Ui, desk: &mut Desk, g: &mut Game, chunk: IVec2, person: u16, s
     let mine: Vec<Loot> = all_of(&g.hero.life.bag.heaps, &g.hero.life.bag.items).into_iter().filter(|l| !matches!(l, Loot::Heap(h) if h.what == Stuff::Token)).collect();
     ui.list(400, [22 + half, 50, half, h], 23, mine.len(), |ui, n, at, did| {
         let l = &mine[n];
-        let (worth, kept) = match l { Loot::Item(i) => (i.worth(), g.hero.life.bag.is_kept(i)), Loot::Heap(h) => (u32::from(h.many.min(10)) * h.what.facts().worth / 2, false) };
+        let (worth, kept) = match l { Loot::Item(i) => (u32::from(item_fetches(i)), g.hero.life.bag.is_kept(i)), Loot::Heap(h) => (u32::from(heap_fetches(h.what, h.many.min(10))), false) };
         loot_row(ui, desk, at, l, did.on, &if kept { "KEPT".into() } else { format!("+{worth}") }, true);
         if did.on { look = Some(*l); if did.accept { if kept { sell = None } else { sell = Some(n) } }
                 if did.alt && let Loot::Item(_) = l { g.hero.life.bag.mark_next(n) } }
@@ -1244,4 +1244,4 @@ pub fn build_bar(ui: &mut Ui, desk: &mut Desk, g: &Game, n: usize, stands: bool,
 }
 
 /// Kept so that nothing here outgrows the bag.
-const _: () = assert!(KINDS == 28);
+const _: () = assert!(KINDS == 29);

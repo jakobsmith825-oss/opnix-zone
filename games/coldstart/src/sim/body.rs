@@ -23,6 +23,8 @@ pub const RUN: f32 = 8.0;
 const CREEP: f32 = 2.5;
 const JUMP: f32 = 6.2;
 pub const GRAVITY: f32 = 15.0;
+/// The share of it that is left for those who float.
+const FLOATS: f32 = 0.22;
 pub const EYE: f32 = 1.68;
 const EYE_LOW: f32 = 1.05;
 pub const TALL: f32 = 1.78;
@@ -240,6 +242,15 @@ pub struct Hero {
     pub hold: f32,
     pub since_hurt: f32,
     pub thrown_wait: f32,
+    /// Seconds of seeing nothing but white, and of weighing next to nothing.
+    pub blind: f32,
+    pub floats: f32,
+    /// How warm one has fought oneself, of 100; seconds left of running hot; and since anything added to it.
+    pub heat: f32,
+    pub hot: f32,
+    pub since_warm: f32,
+    /// Health everybody has more, for what the great fire is.
+    pub hearth: f32,
     pub swing_heavy_after: bool,
 }
 
@@ -249,7 +260,7 @@ impl Hero {
         let mut h = Self {
             life, at, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: true, crouch: false, run: false, now: Do::Stand, t: 0.0, asked: [9.0; 5], next: 0, idle: 9.0, answer: 0.0, block: None, light_for: 0.0, arms: Arms::default(), built: [None, None], blade, plate: None, core: None,
             guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
-            mending: 0.0, ills: [0.0; 5], hold: 0.0, since_hurt: 9.0, thrown_wait: 0.0, swing_heavy_after: false,
+            mending: 0.0, ills: [0.0; 5], hold: 0.0, since_hurt: 9.0, thrown_wait: 0.0, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false,
         };
         h.dress();
         h.guard = h.guard_most();
@@ -280,7 +291,7 @@ impl Hero {
         f32::from(self.life.skills[s as usize].0)
     }
     pub fn most(&self) -> f32 {
-        100.0 + 5.0 * self.skill(Skill::Body) + 7.0 * f32::from(self.life.level - 1)
+        100.0 + 5.0 * self.skill(Skill::Body) + 7.0 * f32::from(self.life.level - 1) + self.hearth
     }
     pub fn guard_most(&self) -> f32 {
         let wear = self.life.plate.map_or(0.0, |p| p.wear());
@@ -386,6 +397,7 @@ impl Game {
 
     /// And at being who they are.
     pub fn grow(&mut self, by: f32) {
+        let by = by * self.hearth_learns();
         let life = &mut self.hero.life;
         life.learned += by;
         let mut up = false;
@@ -475,12 +487,12 @@ impl Game {
         let slowed = if h.ills[4] > 0.0 { 0.6 } else { 1.0 };
         let can_run = input.run && input.go.y > 0.3 && !h.crouch && !laden && h.breath > 0.0 && h.block.is_none() && h.arms.aim < 0.4;
         h.run = can_run && go.length() > 0.4;
-        if h.run && h.on_ground {
+        if h.run && h.on_ground && h.hot <= 0.0 {
             h.breath -= RUN_BREATH * dt / stride;
             h.breath_waits = 0.3;
         }
         let striking = matches!(h.now, Do::Strike { .. });
-        let mut pace = if h.crouch { CREEP } else if h.run { RUN } else { WALK } * stride * slowed * h.spirits().max(0.75);
+        let mut pace = if h.crouch { CREEP } else if h.run { RUN } else { WALK } * stride * slowed * h.spirits().max(0.75) * (1.0 + super::ember::WARM_PACE * h.heat / 100.0);
         if h.arms.aim > 0.4 { pace *= 0.62 }
         if h.block.is_some() { pace *= 0.6 }
         if striking { pace *= 0.55 }
@@ -528,7 +540,7 @@ impl Game {
                 flat_vel = real;
             }
         }
-        h.vel.y -= GRAVITY * dt;
+        h.vel.y -= GRAVITY * if h.floats > 0.0 { FLOATS } else { 1.0 } * dt;
         at.y += h.vel.y * dt;
         let floor = self.places.support(Vec3::new(at.x, was.y.max(at.y), at.z), WIDE * 0.8, if h.on_ground { UP } else { 0.05 }).max(carried.map_or(f32::MIN, |c| c.0));
         if h.on_ground && h.vel.y <= 0.0 && at.y > floor && at.y - floor < 0.5 {
@@ -625,6 +637,8 @@ impl Game {
         l.cheer = (l.cheer - dt).max(0.0);
         l.tune = (l.tune - dt).max(0.0);
         h.since_hurt += dt;
+        h.blind = (h.blind - dt).max(0.0);
+        h.floats = (h.floats - dt).max(0.0);
         for i in &mut h.ills {
             *i = (*i - dt).max(0.0);
         }
@@ -742,7 +756,8 @@ impl Game {
         let at = self.hero.at;
         let mut left: Vec<Heap> = Vec::new();
         for s in Stuff::ALL {
-            let many = self.hero.life.bag.has(s) / 2;
+            // Half of what is loose, but an ember always: nobody wakes up with one in their hand.
+            let many = if s == Stuff::Ember { self.hero.life.bag.has(s) } else { self.hero.life.bag.has(s) / 2 };
             if many > 0 {
                 let h = heap(s, many);
                 self.hero.life.bag.pay(&[h]);
@@ -751,6 +766,7 @@ impl Game {
         }
         self.ask(Ask::Leave { at, heaps: left });
         self.hero.life.deaths += 1;
+        (self.hero.heat, self.hero.hot) = (0.0, 0.0);
         self.hero.life.charge = self.hero.life.charge.max(50.0);
         self.hero.life.warmth = 80.0;
         let bed = self.bed();

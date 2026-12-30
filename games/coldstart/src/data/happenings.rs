@@ -20,6 +20,7 @@ pub enum Prop {
     /// Lying down, and not getting up.
     Body,
     Phone, Crate, Parachute, Gramophone, Vending, Grave, Piano, Cage, Television, Suitcase, Pram, Well, Statue, Carousel,
+    Balloon, Feast, Nest, Engine, Jukebox, ScrapMan,
 }
 
 /// What it comes to.
@@ -52,6 +53,20 @@ pub enum Turn {
     Gamble,
     /// Nobody is there any more, but their things are.
     Empty,
+    /// It comes down from above, one after the other.
+    Rain,
+    /// A thief had it first. After them!
+    Thief,
+    /// A lot of them walk by, and mind nobody, as long as nobody minds them.
+    Parade,
+    /// Everybody near is as good as new.
+    Feast,
+    /// The ground lets go a little.
+    Float,
+    /// There is a price on something large, and it is near.
+    Bounty,
+    /// Something to drive, with the keys in it.
+    Wheels,
 }
 
 /// One setting.
@@ -77,7 +92,7 @@ const fn h(name: &'static str, prop: Prop, verb: &'static str, asks: Option<Heap
 }
 
 /// All of them.
-pub static HAPPENINGS: [Happening; 44] = [
+pub static HAPPENINGS: [Happening; 74] = [
     h("SOMEBODY IS SCREAMING", Prop::Pinned, "LIFT IT OFF", None, 3.0, false, &[Honest, Ambush, Mimic, Tip, Follows, Bang], &["HELP! PLEASE! I CAN'T FEEL MY LEGS!", "IS SOMEBODY THERE? I CAN HEAR YOU! PLEASE!", "OVER HERE! IT'S COMING BACK! HURRY!", "DON'T GO! DON'T GO! DON'T GO!"]),
     h("A HAND FROM THE RUBBLE", Prop::Pinned, "PULL", None, 1.5, false, &[Honest, Memory, Mimic, Empty, Tip], &["...KNOCK. KNOCK. KNOCK...", "I'VE BEEN COUNTING. ELEVEN YEARS. IS THAT RIGHT?", "TAKE MY HAND. JUST TAKE MY HAND."]),
     h("STRANGER AT A FIRE", Prop::Camper, "SIT DOWN", None, 2.5, false, &[Honest, Memory, Ambush, Tip, Gamble, Follows], &["ROOM FOR ONE MORE. MIND THE POT.", "YOU LOOK COLD. EVERYBODY LOOKS COLD.", "EVENING. IS IT EVENING?"]),
@@ -122,6 +137,36 @@ pub static HAPPENINGS: [Happening; 44] = [
     h("THE SAME MAN", Prop::Stranger, "SAY HELLO", None, 0.9, true, &[Memory, Tip, Duel, Mimic, Honest], &["WE'VE MET. NO? THEN WE'RE ABOUT TO HAVE.", "YOU AGAIN. FIRST TIME FOR YOU, IS IT?"]),
     h("A TOY SOLDIER", Prop::Small, "WIND IT UP", None, 1.0, false, &[Follows, Alarm, Honest, Bang], &["TIN DRUM. LEFT, LEFT, LEFT."]),
     h("NIGHT FISHING", Prop::Camper, "ASK IF THEY BITE", None, 1.0, false, &[Honest, Memory, Tip, Gamble], &["SHH. YOU'LL WAKE THE ICE."]),
+    h("A BALLOON COMES DOWN", Prop::Balloon, "CUT IT LOOSE", None, 1.8, false, &[Rain, Float, Rain, Honest, Alarm], &["SOMETHING ENORMOUS SIGHS, AND SETTLES.", "HELLO DOWN THERE! CATCH!"]),
+    h("THE TABLE IS LAID", Prop::Feast, "SIT DOWN", None, 1.8, false, &[Feast, Feast, Ambush, Mimic, Memory], &["CANDLES. A WHITE CLOTH. NOBODY.", "DO COME IN. WE HAVE BEEN EXPECTING YOU SINCE THURSDAY."]),
+    h("SOMETHING GLITTERS", Prop::Nest, "PUT YOUR HAND IN", None, 1.8, false, &[Thief, Thief, Honest, Mimic, Bang], &["CLINK. CLINK. CLINK. SOMEBODY IS COUNTING.", "UP THERE. IT WINKED."]),
+    h("THE MACHINE NOBODY FINISHED", Prop::Engine, "PULL THE LEVER", None, 1.7, false, &[Float, Rain, Bang, Alarm, Float], &["IT HUMS. YOUR TEETH HUM.", "DO NOT PULL THE LEVER. DO NOT PULL THE LEVER. DO NOT"]),
+    h("ONE MORE SONG", Prop::Jukebox, "PICK A SONG", Some(heap(Token, 2)), 1.6, false, &[Parade, Feast, Memory, Siege, Honest], &["A SLOW ONE. IT SKIPS WHERE IT ALWAYS SKIPPED.", "TWO TOKENS A SONG. NO REFUNDS. NO REQUESTS."]),
+    h("A MAN MADE OF SCRAP", Prop::ScrapMan, "SHAKE HIS HAND", None, 1.4, false, &[Mimic, Honest, Follows, Memory, Bounty], &["SOMEBODY BUILT HIM. SOMEBODY GAVE HIM A HAT.", "HE WAS SMILING THE OTHER WAY."]),
+    h("WANTED", Prop::Statue, "READ THE POSTER", None, 2.0, true, &[Bounty, Bounty, Bounty, Duel], &["A HAMMER. FOUR NAILS. A NEW POSTER, AND NOBODY.", "REWARD. REWARD. REWARD."]),
+    h("A HUNTER, OUT OF BREATH", Prop::Stranger, "HEAR THEM OUT", None, 1.8, false, &[Bounty, Bounty, Ambush, Tip], &["IT'S BIG. IT'S SO BIG. DO YOU HAVE A BIG GUN?", "I HAD TWELVE SHELLS. IT HAD NONE. IT WON."]),
+    h("THE KEYS ARE IN IT", Prop::Body, "TAKE THE KEYS", None, 1.6, true, &[Wheels, Wheels, Alarm, Ambush], &["AN ENGINE TICKS AS IT COOLS.", "HE GOT THIS FAR. HE GOT IT THIS FAR."]),
+    h("A SALESMAN, STILL SMILING", Prop::Stranger, "TAKE A TEST DRIVE", Some(heap(Token, 30)), 1.4, true, &[Wheels, Wheels, Gamble, Bang], &["WHAT WILL IT TAKE TO GET YOU BEHIND THIS WHEEL TODAY?", "ONE CAREFUL OWNER! VERY CAREFUL! HE NEVER WENT OUT!"]),
+    h("A MARCHING BAND", Prop::Gramophone, "FALL IN", None, 1.5, false, &[Parade, Parade, Follows, Memory], &["DRUMS. A LONG WAY OFF, AND NOT ONE FOOT OUT OF STEP."]),
+    h("THEY ALL LOOK UP", Prop::Statue, "LOOK UP", None, 1.4, false, &[Rain, Parade, Float, Mimic], &["DO YOU HEAR THAT? NO. HIGHER."]),
+    h("SOMEBODY LEFT THE GAS ON", Prop::Crate, "TURN IT OFF", None, 1.0, false, &[Bang, Honest, Float, Empty], &["HISSSSS."]),
+    h("A BIRTHDAY", Prop::Feast, "BLOW OUT THE CANDLES", None, 1.2, false, &[Feast, Honest, Bang, Parade, Rain], &["HAPPY BIRTHDAY TO YOU. HAPPY BIRTHDAY TO YOU. HAPPY BIRTHDAY DEAR", "ELEVEN CANDLES. THE CAKE IS CONCRETE."]),
+    h("A PICKPOCKET", Prop::Small, "CHECK YOUR POCKETS", None, 1.4, false, &[Thief, Thief, Honest, Follows], &["SORRY! SORRY, DIDN'T SEE YOU THERE! SORRY!"]),
+    h("BANK HOLIDAY", Prop::Crate, "TAKE A HANDFUL", None, 1.3, true, &[Thief, Ambush, Alarm, Honest, Rain], &["TOKENS, ALL OVER THE ROAD. A WHOLE VAN OF THEM."]),
+    h("WISHING WELL", Prop::Well, "THROW ONE IN", Some(heap(Token, 1)), 1.4, false, &[Rain, Feast, Gamble, Mimic, Float], &["ONE TOKEN, ONE WISH. THE SIGN IS NEW."]),
+    h("THE LAST ELEVATOR", Prop::Phone, "PRESS UP", None, 1.0, false, &[Float, Mimic, Memory, Float], &["GOING UP. GOING UP. GOING UP."]),
+    h("A NEST OF WIRES", Prop::Nest, "PULL ONE", None, 1.2, false, &[Alarm, Bang, Honest, Bounty], &["SOMETHING IN THERE IS BREATHING THROUGH A FAN."]),
+    h("LAST BUS HOME", Prop::Stranger, "WAIT WITH THEM", None, 1.2, true, &[Parade, Memory, Wheels, Mimic], &["IT WILL COME. IT IS ONLY ELEVEN YEARS LATE."]),
+    h("A SMALL BRAVE KNIGHT", Prop::Small, "KNEEL", None, 1.0, false, &[Bounty, Follows, Honest, Duel], &["HALT! I GUARD THIS BRIDGE! ...IT IS A PRETEND BRIDGE."]),
+    h("RADIO BINGO", Prop::Television, "CHECK YOUR CARD", None, 1.2, false, &[Rain, Gamble, Memory, Alarm], &["LEGS ELEVEN. TWO FAT LADIES. ALL THE SIXES. THE SUN."]),
+    h("THE COOK WHO WOULD NOT STOP", Prop::Camper, "TASTE IT", None, 1.6, false, &[Feast, Feast, Mimic, Tip], &["SOUP! SOUP! ORDER UP! WHERE IS EVERYBODY? SOUP!"]),
+    h("SHE LOST HER RING", Prop::Stranger, "HELP LOOK", None, 1.3, false, &[Thief, Honest, Race, Memory], &["A BIRD! A METAL BIRD! IT TOOK IT RIGHT OFF MY FINGER!"]),
+    h("A PIANO, FALLING", Prop::Piano, "STEP CLOSER", None, 0.7, false, &[Rain, Bang, Memory, Float], &["LOOK OUT BELOW!"]),
+    h("THE RECRUITER", Prop::Stranger, "SIGN HERE", None, 1.1, true, &[Parade, Follows, Duel, Bounty], &["WE NEED PEOPLE LIKE YOU! WE NEED PEOPLE! WE NEED"]),
+    h("A DIRT BIKE IN THE DITCH", Prop::Suitcase, "PULL IT OUT", None, 1.3, true, &[Wheels, Wheels, Empty, Alarm], &["ONE WHEEL OVER THE GRASS. SOMEBODY WENT HOME WITHOUT IT."]),
+    h("THE TOWN CRIER", Prop::Stranger, "ASK WHAT IS NEW", None, 1.3, false, &[Bounty, Tip, Parade, Race], &["HEAR YE! NOTHING! AND ALL IS NOT WELL!"]),
+    h("A MIRROR IN THE STREET", Prop::Statue, "LOOK INTO IT", None, 0.9, false, &[Mimic, Duel, Feast, Memory], &["YOU WAVE. IT TAKES ITS TIME."]),
+    h("FIREWORKS", Prop::Crate, "LIGHT THE FUSE", None, 1.3, false, &[Rain, Rain, Bang, Alarm], &["THIS WAY UP. LIGHT HERE. STAND BACK. FURTHER."]),
 ];
 
 /// What is said when it turns out that way: one of them.
@@ -139,15 +184,30 @@ pub fn turned(turn: Turn) -> &'static [&'static str] {
         Race => &["THERE, WHERE THE LIGHT IS. GO! GO!", "THE CLOCK IS RUNNING!"],
         Follows => &["CAN I WALK WITH YOU A WHILE?", "IT SEEMS YOU HAVE A FRIEND.", "I'LL WATCH YOUR BACK. YOU WATCH MINE."],
         Gamble => &["ROUND AND ROUND IT GOES.", "LET US SEE. LET US SEE."],
+        Rain => &["LOOK UP!", "HERE IT COMES. MIND YOUR HEAD!", "IT IS RAINING. IT IS RAINING THINGS."],
+        Thief => &["HEY! AFTER IT!", "IT HAS IT! IT HAS ALL OF IT!", "THERE! SHOOT IT DOWN!"],
+        Parade => &["LET THEM PASS. DO NOT TOUCH THEM.", "HERE THEY COME. STAND STILL."],
+        Feast => &["EAT. EAT! THERE IS ENOUGH.", "LIKE IT USED TO BE. FOR A MINUTE."],
+        Float => &["OH. OH, THAT IS NEW. JUMP!", "THE GROUND LETS GO OF YOU."],
+        Bounty => &["YOU WILL KNOW IT WHEN YOU SEE IT.", "BRING FRIENDS. BRING EVERYTHING."],
+        Wheels => &["SHE'S YOURS. BE GOOD TO HER.", "FULL TANK. HALF A MIRROR. GO ON!"],
         Empty => &["NOBODY. NOT FOR A LONG TIME.", "THEY WON'T BE NEEDING IT."],
     }
 }
 
 /// Who comes when it is not people.
 pub fn not_people(level: u8, chance: f32) -> Kind {
-    const WHO: [Kind; 6] = [Kind::Husk, Kind::Mannequin, Kind::Usher, Kind::Hound, Kind::Lineman, Kind::Collector];
+    const WHO: [Kind; 9] = [Kind::Husk, Kind::Mannequin, Kind::Usher, Kind::Hound, Kind::Lineman, Kind::Nurse, Kind::Doorman, Kind::Photographer, Kind::Collector];
     let can: Vec<Kind> = WHO.into_iter().filter(|k| k.facts().from_level <= level).collect();
     can[((chance.clamp(0.0, 0.999)) * can.len() as f32) as usize]
+}
+
+/// Something large enough to put a price on, for how far out one is.
+pub fn wanted(level: u8, chance: f32) -> Kind {
+    const WHO: [Kind; 8] = [Kind::Hauler, Kind::Plough, Kind::Warden, Kind::Strider, Kind::Matron, Kind::Champion, Kind::Collector, Kind::Choir];
+    // The first of them are for anybody; the rest wait until one is out where they live.
+    let can = WHO.into_iter().enumerate().filter(|(i, k)| *i < 2 || k.facts().from_level.max(3) <= level).count().max(2);
+    WHO[(chance.clamp(0.0, 0.999) * can as f32) as usize]
 }
 
 /// Picks one for a chance from 0 to 1.
@@ -172,7 +232,7 @@ mod tests {
     #[test]
     fn there_are_hundreds() {
         let many: usize = HAPPENINGS.iter().map(|h| h.calls.len() * { let mut t = h.turns.to_vec(); t.sort_by_key(|t| *t as u8); t.dedup(); t.len() }).sum();
-        assert!(many > 250, "{many}");
+        assert!(many > 450, "{many}");
         assert!(HAPPENINGS.iter().all(|h| !h.calls.is_empty() && h.turns.len() >= 3));
         assert!((0..100).all(|i| !HAPPENINGS[pick(false, i as f32 / 100.0)].road));
     }

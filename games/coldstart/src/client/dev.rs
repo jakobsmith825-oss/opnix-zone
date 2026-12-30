@@ -18,7 +18,7 @@ fn veteran() -> Life {
     (l.level, l.points, l.paint) = (14, 2, 2);
     for (n, s) in l.skills.iter_mut().enumerate() { *s = (3 + (n as u8 * 5) % 6, 40.0) }
     for n in 0..13 { l.bag.items.push(loot::thing(&mut rng, 10 + n % 6, 1.0, [Rare::Plain, Rare::Good, Rare::Fine, Rare::Great, Rare::Storied][usize::from(n) % 5], None)) }
-    for s in Stuff::ALL { l.bag.put(Heap { what: s, many: 6 }); }
+    for s in Stuff::ALL.into_iter().filter(|s| *s != Stuff::Ember) { l.bag.put(Heap { what: s, many: 6 }); }
     for n in 0..400 { if l.guns[1].is_some() { break } let i = loot::thing(&mut rng, 14, 1.0, if n % 2 == 0 { Rare::Great } else { Rare::Storied }, Some(0)); if let Item::Gun { .. } = i { if l.guns[0].is_some_and(|g| g.level() == 1) { l.guns[0] = Some(i) } else { l.guns[1] = Some(i) } } }
     l.pages = vec![0, 3, 7, 12, 20];
     (l.felled, l.nights, l.walked, l.driven) = (212, 9, 18_400.0, 41_000.0);
@@ -54,10 +54,55 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     // `at:x,z,yaw`: somewhere in particular.
     let place = |g: &mut Game, x: f32, z: f32, yaw: f32| { g.need_land(Vec3::new(x, 0.0, z)); let y = g.places.support(Vec3::new(x, g.places.ground(x, z) + 1.0, z), 0.3, 2.0); g.move_to(Vec3::new(x, y + 0.05, z)); g.hero.yaw = yaw };
     match &*name {
-        "at" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
+        "at" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
         _ => {}
     }
+    if let Some(n) = name.strip_prefix("omen").map(|_| at(4, 1.0) as u32) {
+        // The first day that ends in such a night, at midnight.
+        let day = (0..400).find(|d| crate::data::nights::Night::of(g.places.world.seed, *d) as u32 == n).unwrap_or(0);
+        g.clock = f64::from(day) * crate::sim::game::DAY_SECONDS + crate::sim::game::GREY_SECONDS + 60.0;
+    }
     let face = |g: &Game| crate::sim::body::flat(g.hero.yaw);
+    // `more:x,z,yaw,pitch,n`: the later kinds, six at a time.
+    if &*name == "more" {
+        g.first_fell = true;
+        g.hero.life.hand = crate::sim::body::Hand::Blade;
+        let n = at(4, 0.0) as usize;
+        let f = face(&g);
+        let side = Vec2::new(-f.y, f.x);
+        for (i, k) in Kind::ALL.into_iter().skip(Kind::Bellhop as usize + n * 6).take(6).enumerate() {
+            let s = i as f32 * 1.5 - 3.75;
+            let d = if k.facts().great || k.facts().tall > 3.0 { 9.0 } else { 5.4 };
+            let p = g.hero.at + Vec3::new(f.x, 0.0, f.y) * d + Vec3::new(side.x, 0.0, side.y) * s * d / 5.4;
+            let p = Vec3::new(p.x, g.places.ground(p.x, p.z), p.z);
+            let to = g.hero.at;
+            let e = g.spawn(k, 6, p);
+            e.yaw = toward(Vec2::new(to.x - p.x, to.z - p.z)) + 0.25;
+            e.mind.calm = true;
+            e.mind.wait = 1000.0;
+        }
+    }
+    // `fire:x,z,yaw,pitch,n`: with so many embers in the great fire.
+    if &*name == "fire" { g.embers = at(4, 10.0) as u16; g.first_fell = true }
+    if &*name == "pit" {
+        g.first_fell = true;
+        g.hero.life.hand = crate::sim::body::Hand::Gun(1);
+        g.bout = Some(crate::sim::pit::Bout { round: 4, left: 0, wait: 0.2 });
+        (g.hero.heat, g.hero.hot) = (100.0, crate::sim::ember::HOT_SECONDS);
+    }
+    if let "zoo" | "zoo2" = &*name {
+        let f = face(&g);
+        let side = Vec2::new(-f.y, f.x);
+        let who: &[(Kind, f32, f32)] = if &*name == "zoo" { &[(Kind::Magpie, 3.4, -1.7), (Kind::Nurse, 4.6, -0.6), (Kind::Postmaster, 4.8, 0.8), (Kind::Doorman, 4.6, 2.3), (Kind::Photographer, 5.0, -2.2), (Kind::Vendor, 6.4, -3.9)] } else { &[(Kind::Plough, 6.0, -2.8), (Kind::Champion, 5.4, 0.2), (Kind::Matron, 7.4, 3.6)] };
+        for (k, d, s) in who {
+            let p = g.hero.at + Vec3::new(f.x, 0.0, f.y) * *d + Vec3::new(side.x, 0.0, side.y) * *s;
+            let p = Vec3::new(p.x, g.places.ground(p.x, p.z), p.z);
+            let to = g.hero.at;
+            let e = g.spawn(*k, 6, p);
+            e.yaw = toward(Vec2::new(to.x - p.x, to.z - p.z)) + s * 0.06;
+            e.mind.calm = true;
+        }
+    }
     if matches!(&*name, "fight" | "juice" | "night") {
         let f = face(&g);
         let side = Vec2::new(-f.y, f.x);
