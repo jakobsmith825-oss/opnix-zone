@@ -4,7 +4,7 @@
 //! window costs next to nothing, however many there are.
 
 use crate::{
-    city::{self, Build, CANAL, CITY, DISH_ROOM, EDGE, HIDDEN, House, Prop, SITES, STREET_WIDE, Shop, TOWER_SITE, WATER, inward, outward, room},
+    city::{self, Build, CANAL, CITY, DISH_ROOM, EDGE, HIDDEN, House, Prop, TOWN, STREET_WIDE, Shop, TOWER_SITE, WATER, inward, outward, room},
     folk::HOMES,
     models::sign,
 };
@@ -55,6 +55,7 @@ fn across(points: &[Vec2]) -> Vec<Vec2> {
 }
 
 pub fn town(easel: &mut Easel) {
+    crate::below::build(easel);
     let mut all = Pieces::default();
     let mut rng = Rng::new(9);
     ground(&mut all, &mut rng);
@@ -74,7 +75,7 @@ pub fn town(easel: &mut Easel) {
         tree(all.at(*at), up(*at, 0.05), *size, n, &mut rng);
     }
     for (at, arm) in &CITY.lamps {
-        let hidden = (HIDDEN..SITES).any(|s| CITY.dishes[s].distance(*at) < room(s) + 9.0);
+        let hidden = (HIDDEN..TOWN).any(|s| CITY.dishes[s].distance(*at) < room(s) + 9.0);
         lamp(all.at(*at), *at, *arm, hidden);
     }
     hangings(&mut all, &mut rng);
@@ -142,12 +143,12 @@ fn ground(all: &mut Pieces, rng: &mut Rng) {
             }
             // Puddles.
             let p = a + sa * rng.range(-0.7, 0.7) * street.half;
-            if rng.chance(0.13) && (0..SITES).all(|n| CITY.dishes[n].distance(p) > room(n) + 2.2) {
+            if rng.chance(0.13) && (0..TOWN).all(|n| CITY.dishes[n].distance(p) > room(n) + 2.2) {
                 puddle(s, p, y + 0.06, rng);
             }
         }
     }
-    for site in 0..SITES {
+    for site in 0..TOWN {
         square(all.at(CITY.dishes[site]), site, rng);
     }
 }
@@ -965,7 +966,7 @@ fn hangings(all: &mut Pieces, rng: &mut Rng) {
         }
     }
     // A net of lights over each hidden court.
-    for site in HIDDEN..SITES {
+    for site in HIDDEN..TOWN {
         let (at, r) = (CITY.dishes[site], room(site));
         let s = all.at(at);
         for k in 0..7 {

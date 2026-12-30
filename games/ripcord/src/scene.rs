@@ -3,7 +3,9 @@
 use crate::{
     arenas::{ARENAS, Feature, planet},
     battle::{Battle, End, Stage, Stuff, Top, What, Who},
+    below,
     city::{self, CITY, DISH_Y},
+    doings,
     folk::{self, FOLK, HOMES},
     kit::{Build, RADIUS},
     life::{self, Body, Holds, Life, Wear},
@@ -15,7 +17,7 @@ use crate::{
     purse,
     rules::{Rare, Twist},
     story,
-    town::{Town, stand},
+    town::{Event, Town, stand},
     walker::Does,
 };
 use bevy::math::Vec3Swizzles;
@@ -38,6 +40,9 @@ const FULL: usize = 22;
 const SIGHT: f32 = 75.0;
 /// How fast a top with all its spin turns, radians a second. (Faster would look slower.)
 const WHIRL: f32 = 26.0;
+
+/// The color of what Pip lost.
+pub const SPRING: Vec3 = Vec3::new(0.45, 1.0, 0.85);
 
 const SUN: Vec3 = Vec3::new(-0.62, 0.30, -0.72);
 
@@ -158,7 +163,7 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Town>, mut p: ResMut<Pages>, room: Res<
         let over = s.demo.as_ref().is_none_or(|d| d.0.over() && d.0.t > 3.0);
         if over {
             let n = (s.time * 7.0) as u64 + 3;
-            let card = |k: u64| folk::card_like(26, HOMES[((n + k * 2) % 6) as usize], n * 7 + k, true);
+            let card = |k: u64| folk::card_like(26, HOMES[((n + k * 3) % 8) as usize], n * 7 + k, true);
             s.demo = Some((Battle::new(0, crate::arenas::GRAND, crate::battle::Kind::Open, (0..4).map(|k| (Who::Bot((n % 40) as u8 + k), card(k as u64), k)).collect(), n), (0..4).map(|k| Mind::new(0.8, n + k)).collect()));
             s.spins.clear();
         }
@@ -235,8 +240,23 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Town>, mut p: ResMut<Pages>, room: Res<
     easel.dim = if mine.is_some() { (r.since * 3.0).clamp(0.05, 1.0) } else { 1.0 };
     // ---- Dishes and what goes on in them -------------------------------------------------------------
     let from = easel.eye.translation;
+    let deep = below::is(from.xz());
+    let air = if deep { below::air() } else { air() };
+    if easel.air.as_ref().is_none_or(|a| a.name != air.name) {
+        easel.air = Some(air);
+    }
+    let profile = &*profile;
+    if playing {
+        easel.dim *= 1.0 - (r.dark * 1.6).min(1.0);
+        glad(s, &r, sparks);
+        finds(easel, sparks, &r, &profile, s.time, from, dt);
+    }
+    below::draw(easel, sparks, s.time, from, dt, playing && story::choice(profile) == Some(story::Fate::Wakes));
     for (n, c) in CITY.dishes.iter().enumerate() {
         if battles.iter().any(|b| b.1.site as usize == n) {
+            continue;
+        }
+        if below::is(*c) != deep {
             continue;
         }
         let kind = r.queue(n as u8).map_or(if n == 0 { crate::arenas::GRAND as usize } else { (n * 3 + 1) % 8 }, |q| q.arena as usize);
@@ -306,7 +326,7 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Town>, mut p: ResMut<Pages>, room: Res<
         for i in 0..b.tops.len() {
             let at = stand(b, i);
             let c = CITY.dishes[0];
-            all.push(plain(Vec3::new(at.x, 0.0, at.y), (at.x - c.x).atan2(at.y - c.y), stance(does(b, i), 0.0, 0.0, s.time + i as f32), if i == 0 { room.color(room.me) } else { HOMES[i * 2 % 6].color() }));
+            all.push(plain(Vec3::new(at.x, 0.0, at.y), (at.x - c.x).atan2(at.y - c.y), stance(does(b, i), 0.0, 0.0, s.time + i as f32), if i == 0 { room.color(room.me) } else { HOMES[i * 3 % 8].color() }));
         }
         for k in 0..12 {
             let a = k as f32 / 12.0 * TAU + 0.35;
@@ -317,7 +337,11 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Town>, mut p: ResMut<Pages>, room: Res<
     let near: Vec<Vec3> = all.iter().map(|b| b.at).collect();
     let town = if playing { r.t } else { s.time + 40.0 };
     life::people(&mut all, town, s.time, from, SIGHT);
-    s.life.draw(easel, sparks, town, s.time, from, &near, dt);
+    if !deep {
+        s.life.draw(easel, sparks, town, s.time, from, &near, dt);
+    } else {
+        s.life.sounds.clear();
+    }
     // (Nobody stands in the lens.)
     all.retain(|b| b.at.xz().distance(from.xz()) > 0.7 || (b.at.y + 1.0 - from.y).abs() > 1.4);
     // Those in view and near are drawn whole.
@@ -341,7 +365,7 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Town>, mut p: ResMut<Pages>, room: Res<
     for (at, arm) in &CITY.lamps {
         let p = (*at + *arm * 1.3).extend(4.0).xzy();
         if p.distance(from) < 45.0 {
-            let hidden = CITY.dishes[city::HIDDEN..].iter().enumerate().any(|(n, d)| d.distance(*at) < city::room(city::HIDDEN + n) + 9.0);
+            let hidden = CITY.dishes[city::HIDDEN..city::TOWN].iter().enumerate().any(|(n, d)| d.distance(*at) < city::room(city::HIDDEN + n) + 9.0);
             if hidden {
                 easel.lamp((*at + *arm * 0.7).extend(2.4).xzy(), build::GREEN, 230.0, 9.0);
             } else {
@@ -372,6 +396,89 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Town>, mut p: ResMut<Pages>, room: Res<
 const MARK_SECONDS: f32 = 2.6;
 
 /// It rains colored paper on whoever won.
+/// Good news is thrown into the air around whoever got it.
+fn glad(s: &mut Scene, r: &Town, sparks: &mut Sparks) {
+    let at = r.me.at;
+    for e in &r.events {
+        match e {
+            Event::Spring(..) => {
+                sparks.burst(at + Vec3::Y * 0.9, SPRING, 26, 3.4);
+                sparks.hoop(at + Vec3::Y * 0.1, Vec3::Y, SPRING, 1.8, 0.5);
+                s.punch = s.punch.max(0.3);
+            }
+            Event::Found(_) | Event::Watched(_) | Event::Brought(_) | Event::Thanked(_) | Event::Paid(_) => {
+                // Coins, as a fountain.
+                for _ in 0..34 {
+                    let side = sparks.way() * 1.7;
+                    let up = sparks.rng.range(3.2, 5.6);
+                    sparks.add(Spark { at: at + Vec3::Y * 1.2, vel: Vec3::new(side.x, up, side.z), color: Vec3::new(1.0, 0.72, 0.2) * 1.3, size: 0.06, life: 1.1, fall: 9.0, ..default() });
+                }
+                s.shake = s.shake.max(0.2);
+                if !matches!(e, Event::Found(_) | Event::Watched(_)) {
+                    s.party = (2.4, at);
+                }
+            }
+            Event::Rank(_) | Event::Court(_) => {
+                sparks.hoop(at + Vec3::Y * 0.1, Vec3::Y, Vec3::new(0.7, 0.55, 1.0), 4.0, 0.9);
+                s.party = (3.2, at);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Lost springs, the cord in the canal, and where a parcel has to go.
+fn finds(easel: &mut Easel, sparks: &mut Sparks, r: &Town, p: &Profile, t: f32, from: Vec3, dt: f32) {
+    let mut lamps = 0;
+    for (n, (at, high)) in CITY.springs.iter().enumerate() {
+        let c = Vec3::new(at.x, high + 0.55 + (t * 2.2 + n as f32).sin() * 0.08, at.y);
+        let far = c.distance(from);
+        if far > 48.0 || doings::sprung(p, n) {
+            continue;
+        }
+        easel.put_light("spring", Transform::from_translation(c).with_rotation(Quat::from_rotation_y(t * 2.6 + n as f32) * Quat::from_rotation_z(0.3)), Paint::Light(SPRING * 0.9));
+        if far < 20.0 && lamps < 2 {
+            lamps += 1;
+            easel.lamp(c, SPRING, 160.0, 5.0);
+        }
+        if sparks.rng.chance((dt * 4.0).min(1.0)) {
+            let off = sparks.way() * 0.3;
+            sparks.add(Spark { at: c + off, vel: Vec3::Y * 0.5, color: SPRING * 0.9, size: 0.03, life: 0.9, ..default() });
+        }
+    }
+    if let Some(job) = &r.job {
+        // A pillar of blue light over whoever waits: to be seen over the roofs.
+        let c = Vec3::new(job.to.x, 0.0, job.to.y);
+        let far = c.distance(from).max(1.0);
+        easel.put_light("pillar", Transform::from_translation(c).with_scale(Vec3::new(0.5 + far * 0.006, 1.0, 0.5 + far * 0.006)), Paint::Haze(Vec3::new(0.25, 0.6, 1.0) * 0.35));
+        if far < 40.0 && t.fract() < dt {
+            sparks.hoop(c + Vec3::Y * 0.1, Vec3::Y, Vec3::new(0.25, 0.6, 1.0), doings::JOB_REACH, 1.0);
+        }
+    }
+    if let Some(line) = &r.line {
+        let c = &CITY.canal.points;
+        let mid = c.iter().copied().min_by(|a, b| a.distance(line.at).total_cmp(&b.distance(line.at))).unwrap_or(line.at);
+        let to = line.at.lerp(mid, 0.62);
+        let tug = if line.bites { (t * 23.0).sin() * 0.06 } else { 0.0 };
+        let end = Vec3::new(to.x + tug, city::WATER + 0.02, to.y + tug);
+        let hand = r.me.at + Vec3::Y * 1.0 + (end - r.me.at).with_y(0.0).normalize_or_zero() * 0.5;
+        let mut was = hand;
+        for k in 1..=8 {
+            let q = k as f32 / 8.0;
+            // (It hangs until something pulls at it.)
+            let p = hand.lerp(end, q) - Vec3::Y * (q * (1.0 - q)) * if line.bites { 0.1 } else { 1.0 };
+            let d = p - was;
+            easel.put("cube", Transform::from_translation((p + was) * 0.5).looking_to(d.normalize_or(Vec3::X), Vec3::Y).with_scale(Vec3::new(0.02, 0.02, d.length())), Paint::Tint(Vec3::splat(0.5)));
+            was = p;
+        }
+        if sparks.rng.chance((dt * if line.bites { 30.0 } else { 3.0 }).min(1.0)) {
+            let off = sparks.way() * 0.25;
+            let up = if line.bites { 1.8 } else { 0.2 };
+            sparks.add(Spark { at: end + off.with_y(0.0), vel: Vec3::new(off.x, up, off.z), color: Vec3::new(0.5, 0.8, 1.0) * 0.7, size: 0.05, life: 0.5, fall: 6.0, ..default() });
+        }
+    }
+}
+
 fn party(s: &mut Scene, sparks: &mut Sparks, dt: f32) {
     s.party.0 -= dt;
     if s.party.0 <= 0.0 {
@@ -452,7 +559,7 @@ fn filmed(s: &Scene, easel: &mut Easel, battles: &[(u32, &Battle)], wide: &mut f
         [3.0, seed] => {
             let c = STAGE + Vec3::X * 60.0;
             for i in 0..14 {
-                let tribe = HOMES[(i + seed as usize) % 6];
+                let tribe = HOMES[(i + seed as usize) % 8];
                 let b = folk::card_like(40, tribe, seed as u64 * 31 + i as u64 * 7, true).build;
                 let x = i as f32 * 1.7;
                 put_top(easel, &b, Transform::from_translation(c + Vec3::new(x, 0.0, 0.0)).with_rotation(Quat::from_rotation_x(0.35)).with_scale(Vec3::splat(2.0)), s.time * 1.6 + i as f32, 0.12 + 0.12 * (s.time * 2.0 + i as f32).sin());

@@ -2,7 +2,7 @@
 //! canal, squares with dishes, shops, and courts behind the houses that no map shows. Always the
 //! same city, so everybody knows their way.
 
-use crate::folk::{ALLEYS, CORPOS, EACH, FOLK, LAST};
+use crate::{below::{self, BELOW}, folk::{self, ALLEYS, CORPOS, EACH, FOLK, LAST}};
 use bevy::prelude::*;
 use oz_core::rng::Rng;
 use std::{f32::consts::{PI, TAU}, sync::LazyLock};
@@ -18,8 +18,11 @@ pub const DISH_Y: f32 = 0.42;
 /// Half as wide as the water, and how far below the street it stands.
 pub const CANAL: f32 = 3.6;
 pub const WATER: f32 = -1.3;
-/// Dishes: the plaza's, one in each quarter, three greens', the one before the tower, the hidden ones.
-pub const SITES: usize = 11 + ALLEYS;
+/// Dishes: the plaza's, one in each quarter, three greens', the one before the tower, the hidden ones,
+/// and those of the town below.
+pub const SITES: usize = TOWN + below::ROOMS.len();
+/// Those under the sky.
+pub const TOWN: usize = 11 + ALLEYS;
 pub const TOWER_SITE: usize = 10;
 pub const HIDDEN: usize = 11;
 
@@ -30,7 +33,13 @@ const SQUARES: [(f32, f32, f32); SITES] = [
     (-98.0, 10.0, 13.0), (44.0, 66.0, 11.5), (62.0, -72.0, 11.5),
     (54.0, -14.0, 13.0),
     (-36.0, 26.0, 7.9), (34.0, 42.0, 7.9), (-44.0, -86.0, 7.9), (84.0, 8.0, 7.9), (-24.0, -58.0, 7.9),
+    deep(0), deep(1), deep(2),
 ];
+/// A room of the town below, on the plan of the whole.
+const fn deep(n: usize) -> (f32, f32, f32) {
+    let (x, z, r) = below::ROOMS[n];
+    (BELOW.x + x, BELOW.y + z, r)
+}
 
 type Way = &'static [(f32, f32)];
 /// Half as wide as a street, a lane, an alley; and where they go.
@@ -167,7 +176,8 @@ impl Street {
 
 pub struct ShopAt {
     pub kind: Shop,
-    pub house: usize,
+    /// Its house, if it is not a stall.
+    pub house: Option<usize>,
     /// Where one stands to buy.
     pub door: Vec2,
 }
@@ -186,6 +196,10 @@ pub struct City {
     pub nooks: Vec<Vec2>,
     /// Between which two places everybody of [`crate::folk`] walks.
     pub beats: Vec<(Vec2, Vec2)>,
+    /// The cage that goes down.
+    pub lift: Vec2,
+    /// What somebody lost all over the town, and how high it hangs.
+    pub springs: Vec<(Vec2, f32)>,
     /// How far each square metre is from the nearest street or square; below 0: on it.
     paved: Vec<f32>,
     /// Houses and things near each [`CELL`].
@@ -352,6 +366,7 @@ impl City {
             && self.props.iter().all(|p| p.1.distance(at) > half.length() + p.0.size().0.length() + 0.4)
             && self.dishes.iter().all(|d| d.distance(at) > DISH_ROOM + 1.7 + half.length())
             && self.shops.iter().all(|s| s.door.distance(at) > 1.2 + half.length())
+            && self.lift.distance(at) > 3.4 + half.length()
             && (nearest(&self.canal.points, at).distance(at) > CANAL + half.length());
         if free {
             let n = self.props.len();
@@ -370,7 +385,7 @@ impl City {
                 out.extend([(w[0] + side * (s.half + 0.75), -side), (w[0] - side * (s.half + 0.75), side)]);
             }
         }
-        for site in 0..SITES {
+        for site in 0..TOWN {
             let n = (room(site) * TAU / STRIDE) as usize;
             for i in 0..n {
                 let d = Vec2::from_angle(i as f32 / n as f32 * TAU);
@@ -387,7 +402,7 @@ fn lay() -> City {
         canal: spline(STREAM, CANAL),
         houses: Vec::new(), props: Vec::new(), trees: Vec::new(),
         dishes: (0..SITES).map(v).collect(),
-        shops: Vec::new(), lamps: Vec::new(), nooks: Vec::new(), beats: Vec::new(),
+        shops: Vec::new(), lamps: Vec::new(), lift: Vec2::ZERO, springs: Vec::new(), nooks: Vec::new(), beats: Vec::new(),
         paved: vec![FAR; (FIELD * FIELD) as usize],
         cells: vec![Vec::new(); (CELLS * CELLS) as usize],
     };
@@ -397,7 +412,7 @@ fn lay() -> City {
         let fine: Vec<Vec2> = points.windows(2).flat_map(|w| [w[0], w[0].lerp(w[1], 0.5)]).collect();
         c.pave(&fine, half);
     }
-    for site in 0..SITES {
+    for site in 0..TOWN {
         c.pave(&[v(site)], room(site));
     }
     let fronts = c.fronts();
@@ -414,7 +429,7 @@ fn lay() -> City {
     place(&mut c, Vec2::new(54.0, -28.0), Vec2::new(8.5, 6.5), 66.0, Build::Tower, &mut rng);
     for (kind, x, z, half) in SHOPS {
         if let Some((foot, front)) = place(&mut c, Vec2::new(x, z), half, if kind == Shop::Cafe { 8.2 } else { 6.4 }, Build::Shop(kind), &mut rng) {
-            let house = c.houses.len() - 1;
+            let house = Some(c.houses.len() - 1);
             c.shops.push(ShopAt { kind, house, door: foot + front * 1.5 });
         }
     }
@@ -433,7 +448,7 @@ fn lay() -> City {
                 let at = foot - front * (half.y + back);
                 if c.fits(at, half, yaw_of(front) + rng.range(-0.03, 0.03), 0.08) {
                     let far = at.length() / 120.0;
-                    let hidden = (HIDDEN..SITES).any(|s| v(s).distance(at) < 20.0);
+                    let hidden = (HIDDEN..TOWN).any(|s| v(s).distance(at) < 20.0);
                     c.settle(at, half, yaw_of(front), rng.range(6.2, 11.5) + far * rng.range(0.0, 7.0) + if hidden { 2.5 } else { 0.0 }, Build::Home, &mut rng);
                     break;
                 }
@@ -451,9 +466,16 @@ fn lay() -> City {
             }
         }
     }
+    // The way down, at the edge of the forecourt, where nothing goes in or out.
+    let (mid, r) = (v(TOWER_SITE), room(TOWER_SITE));
+    let open = |p: Vec2| c.streets.iter().map(|s| nearest(&s.points, p).distance(p) - s.half).fold(f32::MAX, f32::min);
+    let lift = (0..48).map(|k| mid + Vec2::from_angle(k as f32 / 48.0 * TAU) * (r - 1.6)).max_by(|a, b| open(*a).total_cmp(&open(*b)));
+    c.lift = lift.unwrap_or(mid);
     furnish(&mut c, &mut rng);
+    c.shops.extend(below::stalls_at().map(|(kind, door)| ShopAt { kind, house: None, door }));
     c.nooks = nooks(&c);
     c.beats = beats(&c, &mut rng);
+    c.springs = springs(&c);
     c
 }
 
@@ -465,7 +487,7 @@ fn furnish(c: &mut City, rng: &mut Rng) {
         for (n, w) in points.windows(2).enumerate().skip(3) {
             let side = (w[1] - w[0]).normalize_or(Vec2::X).perp() * if (n / every).is_multiple_of(2) { 1.0 } else { -1.0 };
             let p = w[0] + side * (half + 0.15);
-            let clear = (0..SITES).all(|s| v(s).distance(p) > DISH_ROOM + 2.6);
+            let clear = (0..TOWN).all(|s| v(s).distance(p) > DISH_ROOM + 2.6);
             if n % every == 0 && clear && nearest(&c.canal.points, p).distance(p) > CANAL + 0.5 && c.lamps.iter().all(|l| l.0.distance(p) > 7.0) {
                 c.lamps.push((p, -side.normalize()));
             } else if half > ALLEY && rng.chance(0.34) {
@@ -485,7 +507,7 @@ fn furnish(c: &mut City, rng: &mut Rng) {
             }
         }
     }
-    for site in 0..SITES {
+    for site in 0..TOWN {
         let (at, r) = (v(site), room(site));
         let green = (7..10).contains(&site);
         let n = if green { 13 } else if site == 0 { 12 } else if site >= HIDDEN { 5 } else { 9 };
@@ -495,7 +517,7 @@ fn furnish(c: &mut City, rng: &mut Rng) {
             // Where a street comes in stays free.
             let p = at + d * (r - rng.range(0.7, 1.4));
             let clear = c.streets.iter().all(|s| nearest(&s.points, p).distance(p) > s.half + 0.7);
-            let room = c.shops.iter().all(|s| s.door.distance(p) > 2.6);
+            let room = c.shops.iter().all(|s| s.door.distance(p) > 2.6) && c.lift.distance(p) > 4.0;
             if !clear || !room {
                 continue;
             }
@@ -519,7 +541,7 @@ fn furnish(c: &mut City, rng: &mut Rng) {
     // Tables before the cafes.
     for n in 0..c.shops.len() {
         if c.shops[n].kind == Shop::Cafe {
-            let h = c.houses[c.shops[n].house];
+            let Some(h) = c.shops[n].house.map(|h| c.houses[h]) else { continue };
             for (x, z) in [(-3.4, 1.4), (-3.0, 3.1), (3.4, 1.4), (3.0, 3.1), (-4.6, 2.6), (4.7, 2.6)] {
                 let p = h.at + outward(Vec2::new(x, h.half.y + z), h.yaw);
                 c.stand(Prop::Table, p, h.yaw + x);
@@ -560,9 +582,44 @@ fn nooks(c: &City) -> Vec<Vec2> {
     for _ in 0..30_000 {
         let i = rng.below(been.len()) as i32;
         let p = Vec2::new((i % side) as f32 + 0.5 - EDGE, (i / side) as f32 + 0.5 - EDGE);
-        let hidden = (HIDDEN..SITES).any(|s| v(s).distance(p) < room(s) - 0.4 && v(s).distance(p) > DISH_ROOM + 1.0);
+        let hidden = (HIDDEN..TOWN).any(|s| v(s).distance(p) < room(s) - 0.4 && v(s).distance(p) > DISH_ROOM + 1.0);
         if been[i as usize] && (c.paved(p) > 1.2 || hidden) && p.length() < EDGE - 3.0 && out.iter().all(|q| q.distance(p) > 11.0) && c.props.iter().all(|q| q.1.distance(p) > 1.6) {
             out.push(p);
+        }
+    }
+    out
+}
+
+/// So many springs lie about in the town, and so many below it.
+pub const SPRINGS: usize = 60;
+const SPRINGS_BELOW: usize = 12;
+/// Those one has to jump for hang this high.
+pub const HANGS: f32 = 1.15;
+
+/// Where the lost springs are: some in the streets, most of them off them, every third in the air.
+fn springs(c: &City) -> Vec<(Vec2, f32)> {
+    let been = walked(c);
+    let side = (EDGE * 2.0) as i32;
+    let mut rng = Rng::new(404);
+    let mut out: Vec<(Vec2, f32)> = Vec::new();
+    for n in 0..60_000 {
+        if out.len() >= SPRINGS - SPRINGS_BELOW {
+            break;
+        }
+        let i = rng.below(been.len()) as i32;
+        let p = Vec2::new((i % side) as f32 + 0.5 - EDGE, (i / side) as f32 + 0.5 - EDGE);
+        let gap = if n < 30_000 { 17.0 } else { 10.0 };
+        let clear = c.dishes.iter().all(|d| d.distance(p) > DISH_ROOM + 1.5) && c.shops.iter().all(|s| s.door.distance(p) > 5.0) && c.nooks.iter().all(|q| q.distance(p) > 2.5);
+        if been[i as usize] && clear && c.bump(p, 0.0).distance(p) < 0.01 && (c.paved(p) > 0.3 || out.len().is_multiple_of(3)) && out.iter().all(|q| q.0.distance(p) > gap) {
+            out.push((p, if out.len() % 3 == 1 { HANGS } else { 0.0 }));
+        }
+    }
+    let mut tries = 0;
+    while out.len() < SPRINGS && tries < 20_000 {
+        tries += 1;
+        let p = BELOW + Vec2::from_angle(rng.range(0.0, TAU)) * rng.range(15.0, below::HALL - 1.0);
+        if below::bump_in(p, &c.dishes).distance(p) < 0.01 && c.dishes.iter().all(|d| d.distance(p) > DISH_ROOM + 1.5) && out.iter().all(|q| q.0.distance(p) > 11.0) {
+            out.push((p, if out.len() % 3 == 1 { HANGS } else { 0.0 }));
         }
     }
     out
@@ -573,6 +630,8 @@ fn beats(c: &City, rng: &mut Rng) -> Vec<(Vec2, Vec2)> {
     let free = |p: Vec2| c.bump(p, 0.0).distance(p) < 0.01;
     let line = |a: Vec2, b: Vec2| (0..=12).all(|k| free(a.lerp(b, k as f32 / 12.0)));
     let mut out: Vec<(Vec2, Vec2)> = Vec::new();
+    let free = |p: Vec2| if below::is(p) { below::bump_in(p, &c.dishes).distance(p) < 0.01 } else { free(p) };
+    let line = |a: Vec2, b: Vec2| if below::is(a) { (0..=12).all(|k| free(a.lerp(b, k as f32 / 12.0))) } else { line(a, b) };
     for n in 0..FOLK as u8 {
         if n == LAST {
             out.push((Vec2::new(0.0, -8.4), Vec2::new(0.0, -8.4)));
@@ -588,7 +647,7 @@ fn beats(c: &City, rng: &mut Rng) -> Vec<(Vec2, Vec2)> {
             let to = home + Vec2::from_angle(rng.range(0.0, TAU)) * if small { rng.range(1.0, 2.0) } else { rng.range(3.0, 6.5) };
             let apart = out.iter().all(|o| o.0.distance(home) > 2.4 && o.1.distance(to) > 1.6 && o.0.distance(to) > 1.6);
             let doors = c.shops.iter().all(|s| s.door.distance(home) > 3.2 && s.door.distance(to) > 3.2);
-            if apart && doors && c.paved(home) < -0.3 && c.paved(to) < -0.3 && line(home, to) {
+            if apart && doors && (below::is(home) || (c.paved(home) < -0.3 && c.paved(to) < -0.3)) && line(home, to) {
                 found = (home, to);
                 break;
             }
@@ -602,7 +661,9 @@ fn beats(c: &City, rng: &mut Rng) -> Vec<(Vec2, Vec2)> {
 pub fn site_of(n: u8) -> usize {
     let n = n as usize;
     let last = LAST as usize;
-    if n < last {
+    if n >= folk::FIRST_BELOW {
+        below::GROTTO + (n - folk::FIRST_BELOW) / EACH
+    } else if n < last {
         n / EACH + 1
     } else if n == last {
         0
@@ -630,6 +691,9 @@ fn push(p: &mut Vec2, at: Vec2, half: Vec2, yaw: f32) {
 
 impl City {
     pub fn bump(&self, mut p: Vec2, y: f32) -> Vec2 {
+        if below::is(p) {
+            return below::bump(p);
+        }
         // (Twice, for corners between two walls.)
         for _ in 0..2 {
             for (prop, n) in &self.cells[cell_of(p)] {
@@ -654,7 +718,7 @@ impl City {
         for (at, size) in &self.trees {
             round(*at, 0.3 * size);
         }
-        for at in &self.dishes {
+        for at in &self.dishes[..TOWN] {
             round(*at, DISH_ROOM - BODY);
         }
         // The water, but for the bridges.
@@ -684,6 +748,9 @@ pub fn bump(p: Vec2, y: f32) -> Vec2 {
 
 /// How far one sees from there before a house is in the way.
 pub fn clear(from: Vec3, way: Vec3, far: f32) -> f32 {
+    if below::is(Vec2::new(from.x, from.z)) {
+        return below::clear(from, way, far);
+    }
     let mut best = far;
     for h in &CITY.houses {
         if h.at.distance(Vec2::new(from.x, from.z)) > far + h.half.length() {
@@ -724,14 +791,13 @@ pub fn heading(d: Vec2) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::folk;
 
     /// `MAP=town.ppm cargo test`: the city from above.
     fn draw(c: &City) {
         let Some(path) = std::env::var_os("MAP") else { return };
         println!("dishes {:?}", c.dishes);
         for s in &c.shops {
-            println!("{:?} {} {}", s.kind, c.houses[s.house].at, s.door);
+            println!("{:?} {} {}", s.kind, s.house.map_or(s.door, |h| c.houses[h].at), s.door);
         }
         println!("canal {:?}", c.canal.points.iter().step_by(6).collect::<Vec<_>>());
         const K: f32 = 4.0;
@@ -764,10 +830,14 @@ mod tests {
         let _ = std::fs::write(path, out);
     }
 
+    fn can_stand(p: Vec2) -> bool {
+        bump(p, 0.0).distance(p) < 0.02
+    }
+
     #[test]
     fn everybody_has_room() {
         draw(&CITY);
-        assert_eq!((CITY.dishes.len(), CITY.shops.len()), (SITES, SHOPS.len()));
+        assert_eq!((CITY.dishes.len(), CITY.shops.len()), (SITES, SHOPS.len() + 2));
         assert!(CITY.houses.iter().any(|h| h.what == Build::Tower));
         for n in 0..FOLK as u8 {
             for t in 0..60 {
@@ -778,6 +848,8 @@ mod tests {
         for p in CITY.nooks.iter().chain(CITY.shops.iter().map(|s| &s.door)) {
             assert!(bump(*p, 0.0).distance(*p) < 0.02, "{p} is taken");
         }
+        assert_eq!(CITY.springs.len(), SPRINGS);
+        assert!(can_stand(CITY.lift + (CITY.dishes[TOWER_SITE] - CITY.lift).normalize() * 2.0));
         assert!(CITY.nooks.len() > CRATES * 2, "{} corners", CITY.nooks.len());
     }
 
@@ -789,13 +861,13 @@ mod tests {
             let q = p + EDGE;
             (-1..=1).any(|x| (-1..=1).any(|z| been[((q.y as i32 + z).clamp(0, side - 1) * side + (q.x as i32 + x).clamp(0, side - 1)) as usize]))
         };
-        for n in 0..FOLK as u8 {
+        for n in 0..folk::FIRST_BELOW as u8 {
             assert!(can(home(n)), "nobody gets to {}", folk::person(n).name);
         }
-        for s in &CITY.shops {
+        for s in CITY.shops.iter().filter(|s| s.house.is_some()) {
             assert!(can(s.door), "nobody gets to {}", s.kind.name());
         }
-        for site in 0..SITES {
+        for site in 0..TOWN {
             assert!((0..8).any(|k| can(v(site) + Vec2::from_angle(k as f32) * (DISH_ROOM + 1.0))), "nobody gets to dish {site}");
         }
     }

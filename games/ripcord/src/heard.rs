@@ -3,6 +3,7 @@
 use crate::{
     battle::{Stage, What},
     city::CITY,
+    doings::Catch,
     pages::{self, Pages},
     purse::Found,
     rules::Rare,
@@ -129,6 +130,11 @@ pub static SONGS: &[Song] = &[
         tune: ["a---a-c-", "e---d-c-", "b---b-d-", "f---e-d-", "d---f-a-", "c-a-f---", "e---c-a-", "b-------"],
         lead: Lead::Saw, arp: [0, 0, 4, 0, 5, 0, 4, 2], arp_voice: Lead::Chip, beat: Beat::Wave, grit: 0.95, pump: true, seed: 75, pad: Pad::Choir, ..PLAIN
     },
+    Song {
+        name: "UNDER IT ALL", bpm: 84.0, key: 43, scale: LYDIAN, chords: [1, 5, 2, 6, 1, 4, 2, 5],
+        tune: ["e-------", "b---a---", "f---a-c-", "a-------", "e---g---", "c---b-a-", "f---e-d-", "b-------"],
+        lead: Lead::Bell, arp: [0, 4, 2, 7, 4, 2, 5, 2], arp_voice: Lead::Marimba, beat: Beat::Half, grit: 0.15, seed: 76, pad: Pad::Glass, swing: 0.1, ..PLAIN
+    },
 ];
 
 #[derive(Default)]
@@ -143,7 +149,8 @@ pub struct Ears {
 pub fn play(r: Res<Town>, p: Res<Pages>, room: Res<Room>, shell: Res<Shell>, scene: Res<crate::scene::Scene>, mut speaker: ResMut<Speaker>, mut ears: Local<Ears>) {
     let one = |s: S| s as usize;
     speaker.carry = 9.0;
-    speaker.hum(0, 0.35, 1.0);
+    // (Below it is the same air, only far lower.)
+    speaker.hum(0, 0.35, if crate::below::is(Vec2::new(r.me.at.x, r.me.at.z)) { 0.55 } else { 1.0 });
     let mut spin = 0.0f32;
     let mut pitch = 1.0;
     let mut crowd = 0.0f32;
@@ -222,7 +229,8 @@ pub fn play(r: Res<Town>, p: Res<Pages>, room: Res<Room>, shell: Res<Shell>, sce
             What::Won => if matches!(b.stage, Stage::Over(_)) { play(S::ROAR, 0.9, 1.0); play(S::POPS, 0.6, 1.0) },
         }
     }
-    speaker.song = 1;
+    let deep = crate::below::is(Vec2::new(r.me.at.x, r.me.at.z));
+    speaker.song = if deep { 5 } else { 1 };
     speaker.drive = 0.35 + (r.me.vel.length() / 9.0).min(1.0) * 0.4;
     if let Some(n) = hears {
         let b = &r.all.battles[n].1;
@@ -235,7 +243,9 @@ pub fn play(r: Res<Town>, p: Res<Pages>, room: Res<Room>, shell: Res<Shell>, sce
         }
         crowd = 0.45;
         speaker.song = match b.kind {
-            crate::battle::Kind::Giant(_) => 4,
+            crate::battle::Kind::Giant(_) | crate::battle::Kind::Deep(crate::doings::FIRST_FLOOR) => 4,
+            crate::battle::Kind::Deep(n) if crate::battle::boss(n) => 3,
+            crate::battle::Kind::Cup(_, n) if n + 1 >= crate::doings::ROUNDS => 3,
             crate::battle::Kind::Trainer(f) if crate::folk::champion(f) => 3,
             _ => 2,
         };
@@ -280,6 +290,29 @@ pub fn play(r: Res<Town>, p: Res<Pages>, room: Res<Room>, shell: Res<Shell>, sce
             Event::Paid(_) => { speaker.play_as(one(S::COINS), 0.8, 1.0); speaker.play_as(one(S::WIN), 0.6, 1.0) }
             Event::Rank(_) => speaker.play_as(one(S::LEVEL), 0.8, 0.9),
             Event::Begins | Event::Won(_) => {}
+            // (Each spring of a row is a step higher.)
+            Event::Spring(n, pack) => {
+                speaker.play_as(one(S::SPIT), 0.5, 1.4);
+                speaker.play_as(one(S::PICKUP), 0.8, 2f32.powf((n % 8) as f32 / 12.0));
+                if pack.is_some() { speaker.play_as(one(S::RARE), 0.8, 1.0) }
+            }
+            Event::Parcel => speaker.play_as(one(S::GO), 0.6, 1.1),
+            Event::Brought(_) => { speaker.play_as(one(S::COINS), 0.8, 1.1); speaker.play_as(one(S::CHEER), 0.35, 1.2) }
+            Event::Cold | Event::Slipped => speaker.play_as(one(S::LOSE), 0.4, 1.2),
+            Event::Cast => { speaker.play_as(one(S::REEL), 0.5, 1.3); speaker.play_as(one(S::SPLASH), 0.7, 1.0) }
+            Event::Bites => speaker.play_as(one(S::ASK), 0.8, 1.3),
+            Event::Pull(true) => { speaker.play_as(one(S::REEL), 0.8, 1.0); speaker.play_as(one(S::CLINK), 0.6, 1.2) }
+            Event::Pull(false) => speaker.play_as(one(S::DENY), 0.6, 0.9),
+            Event::Landed(what) => {
+                speaker.play_as(one(S::SPLASH), 0.9, 1.1);
+                speaker.play_as(one(match what { Catch::Junk(..) | Catch::Scrap(_) => S::COINS, Catch::Part(..) => S::RARE, Catch::Pack(_) => S::MYTHIC }), 0.7, 1.0);
+            }
+            Event::Shut => speaker.play_as(one(S::DENY), 0.6, 0.7),
+            Event::Lift => { speaker.play_as(one(S::REEL), 0.9, 0.5); speaker.play_as(one(S::TOLL), 0.5, 0.7) }
+            Event::Duet(_) => { speaker.play_as(one(S::MYTHIC), 0.6, 1.2); speaker.play_as(one(S::TOLL), 0.5, 1.5) }
+            Event::Promised => speaker.play_as(one(S::ACCEPT), 0.8, 1.2),
+            Event::Thanked(_) => { speaker.play_as(one(S::COINS), 0.8, 1.0); speaker.play_as(one(S::WIN), 0.6, 1.1) }
+            Event::Struck => { speaker.play_as(one(S::CLINK), 0.9, 0.7); speaker.play_as(one(S::PARRY), 0.5, 0.8) }
         }
     }
     let won = r.last.as_ref().map(|l| (l.won, l.reward.levels));

@@ -152,6 +152,8 @@ pub struct Tally {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Top {
     pub who: Who,
+    /// So many times the spin of its parts: more than one only for the giants.
+    pub gift: f32,
     pub card: Card,
     pub team: u8,
     pub hands: Hands,
@@ -342,6 +344,13 @@ pub fn boss(floor: u8) -> bool {
     floor > 0 && floor.is_multiple_of(BOSS_EVERY)
 }
 
+/// How much heavier each of those makes it.
+const GIFT_WEIGHS: f32 = 0.42;
+/// How much more spin the BIG ONE has, for up to four at once.
+const GIANT_GIFT: f32 = 13.0;
+/// And the first of all tops, which is faced alone.
+const FIRST_GIFT: f32 = 2.6;
+
 /// Whether this moment of a round is on the beat.
 pub fn on_beat(clock: f32) -> bool {
     clock.rem_euclid(BEAT) < ON_BEAT
@@ -363,11 +372,7 @@ impl Top {
     }
     /// 0..1 of what it began with.
     pub fn share(&self, kit: &Kit) -> f32 {
-        (self.spin / (kit.spin * self.gift())).clamp(0.0, 1.0)
-    }
-    /// The BIG ONE has more of everything.
-    fn gift(&self) -> f32 {
-        if self.who == Who::Giant { 13.0 } else { 1.0 }
+        (self.spin / (kit.spin * self.gift)).clamp(0.0, 1.0)
     }
 }
 
@@ -376,7 +381,7 @@ impl Battle {
         let tops = players
             .into_iter()
             .map(|(who, card, team)| Top {
-                who, card, team, hands: Hands::default(), pos: Vec2::ZERO, vel: Vec2::ZERO, y: 0.0, vy: 0.0, spin: 100.0, lock: 0.0, charge: 0.0, wind: 100.0, dash: 0.0, way: Vec2::X, guard: 0.0, slamming: false, stun: 0.0, haste: 0.0, ghost: 0.0, heavy: 0.0, big: 0.0,
+                who, gift: match (who, kind) { (Who::Giant, Kind::Deep(_)) => FIRST_GIFT, (Who::Giant, _) => GIANT_GIFT, _ => 1.0 }, card, team, hands: Hands::default(), pos: Vec2::ZERO, vel: Vec2::ZERO, y: 0.0, vy: 0.0, spin: 100.0, lock: 0.0, charge: 0.0, wind: 100.0, dash: 0.0, way: Vec2::X, guard: 0.0, slamming: false, stun: 0.0, haste: 0.0, ghost: 0.0, heavy: 0.0, big: 0.0,
                 anchor: 0.0, burn: 0.0, chill: 0.0, might: 0.0, plates: 0, rush: 0, leap: 0.0, rust: 0.0, combo: 0, combo_left: 0.0, calm: 0.0, encore: 0.0, ripped: false, risen: false, end: None, ended: 0.0, tally: Tally::default(), cool: Vec::new(), touch: 0.0, dodged: 0.0, past: Vec::new(), by: 255,
             })
             .collect();
@@ -413,7 +418,7 @@ impl Battle {
     }
     pub fn need(&self) -> u8 {
         match self.kind {
-            Kind::Giant(_) => 1,
+            Kind::Giant(_) | Kind::Deep(crate::doings::FIRST_FLOOR) => 1,
             Kind::Deep(floor) => if boss(floor) { NEED } else { 2 },
             _ => NEED,
         }
@@ -428,7 +433,7 @@ impl Battle {
     }
     fn mass(&self, i: usize) -> f32 {
         let t = &self.tops[i];
-        self.kits[i].mass * self.grown(i, 0.022) * if t.heavy > 0.0 { 3.0 } else { 1.0 } * if t.big > 0.0 { 1.4 } else { 1.0 } * if t.who == Who::Giant { 6.0 } else { 1.0 } * if t.guarding() { 2.2 } else { 1.0 }
+        self.kits[i].mass * self.grown(i, 0.022) * if t.heavy > 0.0 { 3.0 } else { 1.0 } * if t.big > 0.0 { 1.4 } else { 1.0 } * (1.0 + (t.gift - 1.0) * GIFT_WEIGHS) * if t.guarding() { 2.2 } else { 1.0 }
     }
     /// What a sapling has put on by now.
     fn grown(&self, i: usize, a_second: f32) -> f32 {
@@ -462,7 +467,7 @@ impl Battle {
         self.pickup = PICKUP_EVERY * 0.6;
         for i in 0..n {
             let at = self.place(i);
-            let spin = self.kits[i].spin * self.tops[i].gift();
+            let spin = self.kits[i].spin * self.tops[i].gift;
             let rules = self.kits[i].rules.len();
             let t = &mut self.tops[i];
             (t.pos, t.vel, t.y, t.vy) = (at * r * 0.72, Vec2::ZERO, 0.9, 0.0);
@@ -709,7 +714,7 @@ impl Battle {
         let foe = foe.filter(|f| self.tops[*f].up()).or_else(|| self.nearest(i));
         let (at, way, r) = (self.tops[i].pos, self.tops[i].way, self.radius(i));
         let kit = self.kits[i].clone();
-        let full = kit.spin * self.tops[i].gift();
+        let full = kit.spin * self.tops[i].gift;
         // (A giant's hands are too large for gardening.)
         let lasts = if kit.has(Twist::Gardener) { 2.0 } else { 1.0 };
         let thing = |what, left: f32, power: f32, r: f32| Thing { what, owner: i as u8, at, vel: Vec2::ZERO, left, power, r };
@@ -954,7 +959,7 @@ impl Battle {
         t.lock = (t.lock + n * if hard { 1.0 } else { 0.55 } * if ki.has(Twist::Locksmith) { 1.33 } else { 1.0 }).min(if hard { 200.0 } else { 99.0 });
         t.by = i as u8;
         if ki.has(Twist::Vampire) {
-            let full = ki.spin * self.tops[i].gift();
+            let full = ki.spin * self.tops[i].gift;
             self.tops[i].spin = (self.tops[i].spin + n * 0.2).min(full);
         }
         if hard {

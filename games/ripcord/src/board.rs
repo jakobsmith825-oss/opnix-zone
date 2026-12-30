@@ -3,8 +3,10 @@
 use crate::{
     battle::{Battle, Kind, Stage, Who},
     city::{self, CITY, Shop},
-    folk::{self, EACH, FOLK, HOMES},
-    pages::DISTRICT_NAMES,
+    below,
+    doings::{self, Catch},
+    folk::{self, FOLK, HOMES},
+    pages::{DISTRICT_NAMES, GREEN_NAMES},
     parts::Slot,
     purse::{self, Found, PACKS},
     scene::{self, head, side_color},
@@ -19,6 +21,7 @@ const RED: Vec3 = Vec3::new(1.0, 0.25, 0.18);
 const GREY: Vec3 = Vec3::splat(0.7);
 const LILAC: Vec3 = Vec3::new(0.78, 0.62, 1.0);
 const GREEN: Vec3 = Vec3::new(0.4, 1.0, 0.5);
+const SPRING: Vec3 = scene::SPRING;
 const BLUE: Vec3 = Vec3::new(0.4, 0.75, 1.0);
 /// The map in the corner: how large it is, and how many metres it shows each way.
 const MAP: f32 = 78.0;
@@ -52,7 +55,7 @@ pub fn show(mut hud: ResMut<Hud>, r: Res<Town>, room: Res<Room>, shell: Res<Shel
     let seen = mine.map(|(b, i)| (b, Some(i))).or_else(|| r.watch.and_then(|s| r.at(s)).map(|b| (b, None)));
     if let Some((b, i)) = seen {
         let b = &r.all.battles[b].1;
-        battle(hud, &easel, b, i, &room, &r, &ask, settings.on("show_tips"), &mut m, dt);
+        battle(hud, &profile, &easel, b, i, &room, &r, &ask, settings.on("show_tips"), &mut m, dt);
         return;
     }
     town(hud, &easel, &r, &room, &profile, &settings, &ask, &mut m, dt);
@@ -74,6 +77,27 @@ fn news(hud: &mut Hud, r: &Town, room: &Room) {
             Event::Quit(n) => hud.toast(format!("YOU GAVE UP. THAT COST {n} COINS"), RED),
             Event::Court(k) => hud.toast(format!("YOU FOUND {}. IT IS ON NO MAP BUT YOURS", folk::COURTS[*k]), GREEN),
             Event::Paid(what) => hud.toast(format!("CHAPTER DONE: {what}"), GOLD),
+            Event::Spring(n, pack) => {
+                hud.toast(format!("A SPRING! {n} OF {}", city::SPRINGS), SPRING);
+                if let Some(k) = pack {
+                    hud.toast(format!("{n} SPRINGS: A {} WAITS FOR YOU", PACKS[*k].name), GOLD);
+                }
+            }
+            Event::Parcel => if let Some(job) = &r.job { hud.toast(format!("{}, FOR {}. RUN!", job.what, folk::person(job.who).name), BLUE) },
+            Event::Brought(n) => hud.toast(format!("IN TIME! +{n} COINS"), GOLD),
+            Event::Cold => hud.toast("TOO LATE. NOBODY WANTS IT NOW", RED),
+            Event::Landed(what) => match what {
+                Catch::Junk(what, n) => hud.toast(format!("{what}: +{n} COINS"), GREY),
+                Catch::Scrap(n) => hud.toast(format!("RUSTY, BUT GOOD: +{n} SCRAP"), BLUE),
+                Catch::Part(id, new) => hud.toast(format!("SOMEBODY LOST THIS: {}{}", id.part().name, if *new { ", NEW" } else { "" }), id.part().rare.color()),
+                Catch::Pack(k) => hud.toast(format!("A {}, STILL DRY INSIDE!", PACKS[*k].name), GOLD),
+            },
+            Event::Slipped => hud.toast("IT SLIPPED OFF", GREY),
+            Event::Shut => hud.toast("THE LIFT DOES NOT MOVE. SOMEBODY HAS TO UNLOCK IT FIRST", GREY),
+            Event::Duet(n) => hud.toast(format!("A DUET: {}", crate::extras::DUETS[*n].wakes.name), LILAC),
+            Event::Promised => hud.toast("PROMISED. IT IS IN YOUR BAG UNDER FAVOURS", LILAC),
+            Event::Thanked(n) => hud.toast(format!("THANKS! +{} COINS, AND A BETTER NAME", story::FAVOURS[*n].coins), GOLD),
+            Event::Cast | Event::Bites | Event::Pull(_) | Event::Lift | Event::Struck => {}
             Event::Rank(k) => hud.toast(format!("NOW THEY CALL YOU {}", purse::RANKS[*k].0), LILAC),
         }
     }
@@ -88,7 +112,7 @@ fn town(hud: &mut Hud, easel: &Easel, r: &Town, room: &Room, p: &Profile, settin
     hud.loud(At::TopLeft, Vec2::new(28.0, 34.0), 26.0, Vec3::ONE, format!("LEVEL {level}"));
     hud.bar(At::TopLeft, Vec2::new(28.0, 54.0), Vec2::new(170.0, 6.0), if level < purse::TOP_LEVEL { xp as f32 / purse::step(level) as f32 } else { 1.0 }, GOLD);
     hud.word(At::TopLeft, Vec2::new(28.0, 76.0), 17.0, GOLD, format!("{} COINS", purse::coins(p)));
-    for d in 0..folk::DISTRICTS {
+    for d in 0..if p.get("below") > 0 { folk::PEOPLES } else { folk::DISTRICTS } {
         let have = purse::has_badge(p, d);
         hud.diamond(At::TopLeft, Vec2::new(36.0 + d as f32 * 24.0, 102.0), if have { 9.0 } else { 6.0 }, if have { HOMES[d].color() } else { Vec3::splat(0.25) }, 0.95);
     }
@@ -122,12 +146,16 @@ fn town(hud: &mut Hud, easel: &Easel, r: &Town, room: &Room, p: &Profile, settin
         let a = m.sign.min(1.0);
         let (title, about, hue) = match place as usize {
             0 => ("THE PLAZA".to_string(), "SHOPS, AND THE GREAT DISH".to_string(), GOLD),
+            below::GROTTO => ("THE GROTTO".to_string(), "WHAT GROWS PLAYS HERE. CHAMPION: MOTHER BLOOM".to_string(), folk::HOMES[6].color().lerp(Vec3::ONE, 0.3)),
+            below::BELFRY => ("THE BELFRY".to_string(), "WHAT TICKS PLAYS HERE. CHAMPION: GRANDFATHER HOUR".to_string(), folk::HOMES[7].color().lerp(Vec3::ONE, 0.3)),
+            below::WELL => ("THE WELL".to_string(), "FROM HERE IT GOES ON DOWN, FLOOR AFTER FLOOR".to_string(), GREEN),
+            UNDERTOWN => ("THE UNDERTOWN".to_string(), "IT WAS HERE FIRST. SO WAS THE THING IN THE MIDDLE".to_string(), GREEN),
             k if k >= city::HIDDEN => (folk::COURTS[k - city::HIDDEN].to_string(), "ON NO MAP. THEY PLAY FOR A NAME HERE, AND FOR COINS".to_string(), GREEN),
             city::TOWER_SITE => ("THE GLASS TOWER".to_string(), "OVERWIND. THEY ONLY SEE PEOPLE WITH A NAME, AND PAY WELL".to_string(), Vec3::new(0.4, 0.85, 1.0)),
-            k if k >= 7 => (["THE WEST GREEN", "THE SOUTH GREEN", "THE NORTH-EAST GREEN"][k - 7].to_string(), "GRASS, LIGHTS, AND SOMEBODY WITH A TAPE MEASURE".to_string(), GREEN),
+            k if k >= 7 => (GREEN_NAMES[k - 7].to_string(), "THEY PLAY FOR CUPS HERE".to_string(), GREEN),
             k => {
                 let d = k - 1;
-                (DISTRICT_NAMES[d].to_string(), format!("{} PLAY HERE. CHAMPION: {}", HOMES[d].name(), folk::person((d * EACH + EACH - 1) as u8).name), HOMES[d].color().lerp(Vec3::ONE, 0.3))
+                (DISTRICT_NAMES[d].to_string(), format!("{} PLAY HERE. CHAMPION: {}", HOMES[d].name(), folk::person(folk::chief(d)).name), HOMES[d].color().lerp(Vec3::ONE, 0.3))
             }
         };
         hud.write(At::Top, Vec2::new(0.0, 90.0), 38.0, Vec3::ONE, a, title, true);
@@ -157,6 +185,18 @@ fn town(hud: &mut Hud, easel: &Easel, r: &Town, room: &Room, p: &Profile, settin
             hud.write(At::Share(q), Vec2::new(0.0, -14.0), 17.0, Vec3::splat(0.03), ((34.0 - far) * 0.2).min(1.0), "!", true);
         }
     }
+    // So can whoever has something on their heart, or waits to hear that it is done.
+    for f in &story::FAVOURS {
+        let at = r.folk[f.who as usize].at;
+        let far = at.distance(me);
+        let Some((_, how)) = story::favour_of(p, f.who).filter(|_| far < 30.0) else { continue };
+        let (sign, ink) = match how { story::Stands::Open => ("?", LILAC), story::Stands::Kept => ("!", GREEN), _ => continue };
+        if let Some(q) = hud.find(&easel.eye, easel.fov, head(at.extend(0.35).xzy())) {
+            let a = ((30.0 - far) * 0.2).min(0.95);
+            hud.disc(At::Share(q), Vec2::new(22.0, -14.0), 11.0, ink, a, 0.0);
+            hud.write(At::Share(q), Vec2::new(22.0, -14.0), 17.0, Vec3::splat(0.03), a, sign, true);
+        }
+    }
     // What one hears in passing.
     let mut said = 0;
     for n in 0..folk::PASSERS {
@@ -183,6 +223,17 @@ fn town(hud: &mut Hud, easel: &Easel, r: &Town, room: &Room, p: &Profile, settin
             }
         }
     }
+    if let Some(line) = &r.line {
+        fishing(hud, line, ask);
+    }
+    if let Some(job) = &r.job {
+        let left = job.left / job.time;
+        let ink = if left < 0.25 { RED } else { BLUE };
+        let beat = if left < 0.25 { (job.left * 9.0).sin() * 2.0 } else { 0.0 };
+        hud.word(At::Top, Vec2::new(0.0, 34.0), 17.0, ink, format!("{} FOR {}", job.what, folk::person(job.who).name));
+        hud.bar(At::Top, Vec2::new(-150.0, 50.0), Vec2::new(300.0, 9.0), left, ink);
+        hud.word(At::Top, Vec2::new(0.0, 78.0), 22.0 + beat, Vec3::ONE, format!("{:.0} S     {:.0} M", job.left.max(0.0).ceil(), job.to.distance(me)));
+    }
     // What stands before one.
     if let Some(near) = r.near {
         let use_ = ask(SLAM);
@@ -192,6 +243,8 @@ fn town(hud: &mut Hud, easel: &Easel, r: &Town, room: &Room, p: &Profile, settin
             Near::Shop(s) => format!("{use_}  {}", s.name()),
             Near::Passer(_) => format!("{use_}  SAY HELLO"),
             Near::Crate(_) => format!("{use_}  OPEN THE CRATE"),
+            Near::Lift => format!("{use_}  {}", if below::is(me) { "UP TO WHIRL CITY" } else { "DOWN TO THE UNDERTOWN" }),
+            Near::Water => format!("{use_}  THROW THE MAGNET IN"),
             Near::Dish(site) => {
                 if r.at(site).is_some() {
                     format!("{use_}  WATCH FROM ABOVE")
@@ -199,6 +252,10 @@ fn town(hud: &mut Hud, easel: &Easel, r: &Town, room: &Room, p: &Profile, settin
                     if q.who.contains(&room.me) { format!("WAITING FOR OTHERS: {:.0}", q.left.max(0.0)) } else { format!("{use_}  JOIN IN: {:.0}", q.left.max(0.0)) }
                 } else if site == 0 {
                     if r.all.sleep > 0.0 { format!("THE BIG ONE SLEEPS FOR {:.0} S", r.all.sleep) } else { format!("{use_}  WAKE THE BIG ONE  (ALL TOGETHER)") }
+                } else if site as usize == below::WELL {
+                    format!("{use_}  DOWN INTO THE DEEP")
+                } else if doings::cups_at(site as usize).next().is_some() {
+                    format!("{use_}  PLAY FOR A CUP")
                 } else {
                     format!("{use_}  FREE FOR ALL: FOUR TOPS, ONE WINNER")
                 }
@@ -218,10 +275,13 @@ fn town(hud: &mut Hud, easel: &Easel, r: &Town, room: &Room, p: &Profile, settin
     }
 }
 
+/// All of the town below that is not a dish.
+const UNDERTOWN: usize = 200;
+
 /// The square one is at, by its number; or the quarter one walks through.
 fn place_of(me: Vec2) -> u8 {
     let square = (0..city::SITES).find(|k| CITY.dishes[*k].distance(me) < city::room(*k) + 1.0);
-    square.unwrap_or(city::quarter(me) as usize + 1) as u8
+    square.unwrap_or(if below::is(me) { UNDERTOWN } else { city::quarter(me) as usize + 1 }) as u8
 }
 
 fn map(hud: &mut Hud, r: &Town, room: &Room, p: &Profile) {
@@ -248,9 +308,24 @@ fn map(hud: &mut Hud, r: &Town, room: &Room, p: &Profile) {
     }
     for (n, at) in CITY.dishes.iter().enumerate() {
         let d = on(*at);
-        if inside(d, 5.0) && (n < city::HIDDEN || purse::court(p, n - city::HIDDEN)) {
+        if inside(d, 5.0) && (!(city::HIDDEN..city::TOWN).contains(&n) || purse::court(p, n - city::HIDDEN)) {
             let busy = r.at(n as u8).is_some();
             hud.disc(At::TopRight, c + d, if busy { 6.0 } else { 4.5 }, if busy { RED } else { GREY }, 0.9, 2.0);
+        }
+    }
+    for (at, r) in [(below::BELOW, below::HALL), (below::BELOW, 10.0)] {
+        // The hall below, and what lies in its middle.
+        for k in 0..64 {
+            let d = on(at + Vec2::from_angle(k as f32 / 64.0 * std::f32::consts::TAU) * r);
+            if inside(d, 2.0) {
+                hud.disc(At::TopRight, c + d, 1.8, Vec3::new(0.25, 0.75, 0.6), 0.8, 0.0);
+            }
+        }
+    }
+    for lift in [CITY.lift, below::LIFT] {
+        let d = on(lift);
+        if inside(d, 4.0) {
+            hud.plate(At::TopRight, c + d - 4.0, Vec2::splat(8.0), GREEN, 1.0, 2.0);
         }
     }
     for n in 0..FOLK {
@@ -264,7 +339,7 @@ fn map(hud: &mut Hud, r: &Town, room: &Room, p: &Profile) {
     let pin = |d: Vec2| d * ((MAP - 7.0) / d.abs().max_element().max(MAP - 7.0));
     for (n, shop) in CITY.shops.iter().enumerate() {
         let d = on(shop.door);
-        if n < Shop::ALL.len() || inside(d, 5.0) {
+        if (n < Shop::ALL.len() && !below::is(me)) || inside(d, 5.0) {
             hud.diamond(At::TopRight, c + pin(d), 5.0, shop.kind.color(), 1.0);
         }
     }
@@ -280,8 +355,11 @@ fn map(hud: &mut Hud, r: &Town, room: &Room, p: &Profile) {
     let yaw = r.me.look.x;
     hud.disc(At::TopRight, c, 4.5, Vec3::ONE, 1.0, 0.0);
     hud.tick(At::TopRight, c + Vec2::new(-yaw.sin(), -yaw.cos()) * 9.0, Vec2::new(2.5, 9.0), Vec3::ONE, 1.0, -yaw);
+    if let Some(job) = &r.job {
+        hud.diamond(At::TopRight, c + pin(on(job.to)), 7.0, BLUE, 1.0);
+    }
     // Where the story goes on, as something to walk after.
-    if let Some(goal) = story::place(p) {
+    if let Some(goal) = story::place(p, me) {
         let d = on(goal);
         hud.diamond(At::TopRight, c + pin(d), 6.5, GOLD, 1.0);
         let far = goal.distance(me);
@@ -291,10 +369,34 @@ fn map(hud: &mut Hud, r: &Town, room: &Room, p: &Profile) {
     }
 }
 
+/// The scale of the magnet: pull while the needle is on the bright part.
+fn fishing(hud: &mut Hud, line: &doings::Line, ask: &dyn Fn(Do) -> String) {
+    const LONG: f32 = 360.0;
+    let at = At::Bottom;
+    let y = -150.0;
+    hud.plate(at, Vec2::new(-LONG * 0.5 - 24.0, y - 48.0), Vec2::new(LONG + 48.0, 112.0), Vec3::new(0.0, 0.004, 0.012), 0.7, 12.0);
+    if !line.bites {
+        hud.word(at, Vec2::new(0.0, y + 4.0), 20.0, GREY, "WAIT FOR IT...");
+        return;
+    }
+    hud.word(at, Vec2::new(0.0, y - 26.0), 19.0, Vec3::ONE, format!("{}  PULL ON THE BRIGHT PART", ask(SLAM)));
+    let left = -LONG * 0.5;
+    hud.plate(at, Vec2::new(left, y - 6.0), Vec2::new(LONG, 18.0), Vec3::splat(0.12), 0.95, 6.0);
+    let on = (line.needle() - line.zone).abs() < line.wide();
+    hud.plate(at, Vec2::new(left + (line.zone - line.wide()) * LONG, y - 6.0), Vec2::new(line.wide() * 2.0 * LONG, 18.0), if on { Vec3::new(0.6, 1.0, 0.7) } else { GREEN * 0.7 }, 0.95, 6.0);
+    hud.plate(at, Vec2::new(left + line.needle() * LONG - 2.5, y - 14.0), Vec2::new(5.0, 34.0), Vec3::ONE, 1.0, 2.0);
+    for k in 0..doings::PULLS {
+        hud.disc(at, Vec2::new(-20.0 + k as f32 * 20.0, y + 42.0), 6.0, if k < line.good { GREEN } else { Vec3::splat(0.25) }, 1.0, 0.0);
+    }
+    for k in 0..line.bad {
+        hud.disc(at, Vec2::new(LONG * 0.5 - k as f32 * 18.0, y + 42.0), 5.0, RED, 1.0, 0.0);
+    }
+}
+
 // ---- At a dish --------------------------------------------------------------------------------------------
 
 #[allow(clippy::too_many_arguments)]
-fn battle(hud: &mut Hud, easel: &Easel, b: &Battle, me: Option<usize>, room: &Room, r: &Town, ask: &dyn Fn(Do) -> String, tips: bool, m: &mut Memo, dt: f32) {
+fn battle(hud: &mut Hud, p: &Profile, easel: &Easel, b: &Battle, me: Option<usize>, room: &Room, r: &Town, ask: &dyn Fn(Do) -> String, tips: bool, m: &mut Memo, dt: f32) {
     m.spin.resize(b.tops.len(), 1.0);
     m.hurt = (m.hurt - dt * 2.2).max(0.0);
     m.row.1 -= dt;
@@ -355,6 +457,16 @@ fn battle(hud: &mut Hud, easel: &Easel, b: &Battle, me: Option<usize>, room: &Ro
         }
     }
     hud.word(At::Top, Vec2::new(0.0, 88.0), 13.0, GREY, b.arena().name);
+    // How far down one is, and how often one may still lose; or how far one has come in a cup.
+    let way = match b.kind {
+        Kind::Deep(doings::FIRST_FLOOR) => "THE FIRST TOP".to_string(),
+        Kind::Deep(n) => format!("FLOOR {n}     {} TO LOSE", doings::lives(p)),
+        Kind::Cup(n, round) => format!("{}     ROUND {} OF {}", doings::TROPHIES[n as usize % doings::TROPHIES.len()].name, round + 1, doings::ROUNDS),
+        _ => String::new(),
+    };
+    if !way.is_empty() {
+        hud.word(At::Top, Vec2::new(0.0, 108.0), 16.0, GREEN, way);
+    }
     // ---- Over every top: how it does --------------------------------------------------------------
     let ground = scene::ground(b);
     for (i, t) in b.tops.iter().enumerate() {

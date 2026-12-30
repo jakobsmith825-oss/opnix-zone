@@ -103,7 +103,7 @@ fn every_part_and_every_dish_works() {
     for (n, id) in all().enumerate() {
         let mut card = starter(n % 3);
         card.build.parts[id.slot() as usize] = id;
-        let other = folk::card_like(1 + rng.below(36) as u8, folk::HOMES[n % 6], n as u64, false);
+        let other = folk::card_like(1 + rng.below(36) as u8, folk::HOMES[n % 8], n as u64, false);
         let told = fight((n % OWNABLE) as u8, &[(card, 0.7), (other, 0.7)], n as u64);
         assert!(told.winner.is_some(), "{} in dish {} never ends", id.part().name, n % OWNABLE);
         assert!(told.seconds < 400.0, "{}: {} s", id.part().name, told.seconds);
@@ -208,4 +208,47 @@ fn two_machines_agree() {
     }
     assert_eq!(a.tops, b.tops);
     assert!(bytes.len() < 1_400, "{} bytes", bytes.len());
+}
+
+#[test]
+fn the_first_top_can_be_beaten_alone_but_not_by_anybody() {
+    use ripcord::doings::{FIRST_FLOOR, floor_foe};
+    let share = |level: u8, skill: f32| {
+        let mut won = 0;
+        let mut long = 0.0;
+        for seed in 0..16 {
+            let me = folk::card_like(level, folk::HOMES[seed as usize % 8], seed * 3 + 1, true);
+            let mut b = Battle::new(18, ripcord::arenas::GRAND, Kind::Deep(FIRST_FLOOR), vec![(Who::Player(0), me, 0), (Who::Giant, floor_foe(FIRST_FLOOR, seed), 1)], seed + 40);
+            let mut minds = [Mind::new(skill, seed), Mind::new(0.7, seed + 99)];
+            let mut t = 0.0;
+            while !b.over() && t < 300.0 {
+                t += STEP;
+                for i in 0..2 {
+                    let (hands, press) = minds[i].hands(&b, i, STEP);
+                    b.tops[i].hands = hands;
+                    if let Some(p) = press { b.press(i, p) }
+                }
+                b.step(STEP);
+            }
+            won += (b.stage == Stage::Over(0)) as u32;
+            long += t / 16.0;
+        }
+        println!("level {level}, skill {skill}: {won}/16, {long:.0} s");
+        won
+    };
+    assert!((5..=14).contains(&share(26, 0.8)));
+    assert!(share(10, 0.4) <= 4);
+}
+
+#[test]
+fn cups_and_the_deep_get_harder() {
+    use ripcord::doings::{cup_foe, floor_foe};
+    // One of level twelve gets through the first floors and not through the late ones.
+    let me = |s: u64| folk::card_like(12, folk::HOMES[s as usize % 8], s + 5, false);
+    let wins = |foe: &dyn Fn(u64) -> Card| (0..24).filter(|s| fight(0, &[(me(*s), 0.6), (foe(*s), 0.6)], *s).winner == Some(0)).count();
+    let (early, late) = (wins(&|s| floor_foe(1, s)), wins(&|s| floor_foe(40, s)));
+    let (easy, hard) = (wins(&|s| cup_foe(0, 0, s)), wins(&|s| cup_foe(8, 2, s)));
+    println!("floor 1: {early}/24, floor 40: {late}/24, first cup: {easy}/24, last cup: {hard}/24");
+    assert!(early > 13 && late < 8 && early > late + 6);
+    assert!(easy > hard + 4 && hard < 12);
 }

@@ -160,7 +160,7 @@ pub fn fit(p: &mut Profile, id: Id) {
     }
 }
 pub fn card(p: &Profile) -> Card {
-    Card { build: build(p), level: level(p).0, talents: talents(p), trick: trick(p), boons: [0; crate::extras::CARRIED] }
+    Card { build: build(p), level: level(p).0, talents: talents(p), trick: trick(p), boons: crate::doings::boons(p) }
 }
 
 /// Three to begin with: one that pushes, one that stands, one that lasts.
@@ -309,10 +309,10 @@ pub fn badges(p: &Profile) -> usize {
     (0..DISTRICTS).filter(|d| has_badge(p, *d)).count()
 }
 pub fn has_badge(p: &Profile, district: usize) -> bool {
-    beaten(p, (district * EACH + EACH - 1) as u8) > 0
+    beaten(p, folk::chief(district)) > 0
 }
 pub fn beaten_in(p: &Profile, district: usize) -> usize {
-    (0..EACH - 1).filter(|k| beaten(p, (district * EACH + k) as u8) > 0).count()
+    (0..EACH - 1).filter(|k| beaten(p, folk::one_of(district, *k)) > 0).count()
 }
 /// People of a district one has to beat before its champion takes notice.
 pub const FOLLOWERS: usize = 4;
@@ -336,6 +336,7 @@ pub fn asks_for(n: u8) -> usize {
         Side::Alley => (n - LAST - 1) as usize / 3,
         Side::Corpo => [2, 3, 3, 4, 5, 1, 3, 3][(n as usize - LAST as usize - 1 - folk::ALLEYS * 2) % folk::CORPOS],
         Side::Cord => 5,
+        Side::Below => 2 + folk::district(n) - DISTRICTS + (n as usize - folk::FIRST_BELOW) % EACH / 4,
     }
 }
 /// What a battle did to one's name: how much, and whether there is a new word for it.
@@ -371,6 +372,7 @@ pub fn pays(foe: u8, eager: bool) -> f32 {
     (match folk::side(foe) {
         Side::Corpo => 5.0,
         Side::Alley => 1.4,
+        Side::Below => 1.6,
         _ => 1.0,
     }) * if eager { 1.5 } else { 1.0 }
 }
@@ -439,11 +441,12 @@ pub fn refusal(p: &Profile, n: u8) -> Option<String> {
         return Some(match folk::side(n) {
             Side::Corpo => format!("SECURITY! WE ONLY MEET PEOPLE WHO ARE AT LEAST {rank}."),
             Side::Alley => format!("NEVER HEARD OF YOU. COME BACK WHEN YOU ARE {rank}."),
+            Side::Below => format!("WE HEAR EVERYTHING DOWN HERE. NOT YOUR NAME, THOUGH. BE {rank} FIRST."),
             _ => format!("WHO ARE YOU AGAIN? I PLAY WHOEVER IS AT LEAST {rank}."),
         });
     }
     if folk::champion(n) && n != LAST {
-        let have = beaten_in(p, n as usize / EACH);
+        let have = beaten_in(p, folk::district(n));
         return (have < FOLLOWERS).then(|| format!("BEAT {} MORE OF MY PEOPLE FIRST.", FOLLOWERS - have));
     }
     None
@@ -527,6 +530,7 @@ pub fn settle(p: &mut Profile, won: bool, worth: u8, tally: &Tally, fee: f32, pa
             p.set(&format!("done{i}"), done);
         }
     }
+    crate::story::note(p, tally);
     p.set("fights", p.get("fights") + 1);
     p.set("wins", p.get("wins") + won as i64);
     p.set("streak", if won { p.get("streak") + 1 } else { 0 });

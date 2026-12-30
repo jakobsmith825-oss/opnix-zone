@@ -19,7 +19,18 @@ pub const LAST: u8 = (EACH * DISTRICTS) as u8;
 pub const ALLEYS: usize = 5;
 /// OVERWIND's people: five before the tower, three on the greens.
 pub const CORPOS: usize = 8;
-pub const FOLK: usize = LAST as usize + 1 + ALLEYS * 2 + CORPOS;
+/// The first of those who live below the town: two peoples of [`EACH`], with a champion each.
+pub const FIRST_BELOW: usize = LAST as usize + 1 + ALLEYS * 2 + CORPOS;
+pub const FOLK: usize = FIRST_BELOW + EACH * 2;
+/// All who have a champion: the districts, and the two peoples below.
+pub const PEOPLES: usize = DISTRICTS + 2;
+/// The champion of one of them, and the others by number.
+pub fn chief(people: usize) -> u8 {
+    one_of(people, EACH - 1)
+}
+pub fn one_of(people: usize, k: usize) -> u8 {
+    (if people < DISTRICTS { people * EACH } else { FIRST_BELOW + (people - DISTRICTS) * EACH } + k) as u8
+}
 
 /// Whom somebody belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,11 +40,14 @@ pub enum Side {
     Corpo,
     /// The CORDMASTER belongs to nobody.
     Cord,
+    /// From the town below.
+    Below,
 }
 pub fn side(n: u8) -> Side {
     match n as usize {
         k if k < LAST as usize => Side::Street,
         k if k == LAST as usize => Side::Cord,
+        k if k >= FIRST_BELOW => Side::Below,
         k if k <= LAST as usize + ALLEYS * 2 => Side::Alley,
         _ => Side::Corpo,
     }
@@ -42,10 +56,11 @@ pub fn side(n: u8) -> Side {
 pub fn partner(n: u8) -> u8 {
     match side(n) {
         Side::Street => n ^ 1,
+        Side::Below => FIRST_BELOW as u8 + ((n - FIRST_BELOW as u8) ^ 1),
         Side::Cord => LAST - 1,
         Side::Alley => LAST + 1 + ((n - LAST - 1) ^ 1),
         Side::Corpo => {
-            let first = (FOLK - CORPOS) as u8;
+            let first = (FIRST_BELOW - CORPOS) as u8;
             first + ((n - first) ^ 1)
         }
     }
@@ -53,7 +68,7 @@ pub fn partner(n: u8) -> u8 {
 /// The tribe they swear by.
 pub fn tribe(n: u8) -> Tribe {
     match side(n) {
-        Side::Street | Side::Cord => HOMES[district(n)],
+        Side::Street | Side::Cord | Side::Below => HOMES[district(n)],
         Side::Alley => HOMES[(n as usize * 5 + 2) % DISTRICTS],
         Side::Corpo => HOMES[(n as usize * 7 + 1) % DISTRICTS],
     }
@@ -139,16 +154,34 @@ pub static PEOPLE: [Person; FOLK] = [
     who("SURVEYOR KLINE", "FOUR POINT TWO METRES. AND ALL OF THEM OURS."),
     who("THE COLLECTOR", "WHAT A LOVELY TOP. IT WILL LOOK WELL IN THE CASE."),
     who("VP OF OPTIONS", "YOU HAVE TWO OPTIONS. BOTH ARE MINE."),
+    // Below: those who grow things.
+    who("SPROUT", "YOU CAME DOWN! NOBODY COMES DOWN! DO YOU HAVE A SKY WITH YOU?"),
+    who("OLD MOSS", "SIT STILL FOR A YEAR OR TWO. THEN WE CAN PLAY."),
+    who("BRIAR ROSE", "PRETTY, IS IT NOT? NOW TRY TO TOUCH IT."),
+    who("TOADSTOOL TED", "THIS IS NOT A HAT."),
+    who("NETTLE NAN", "IT ONLY STINGS IF YOU PUSH. SO PUSH."),
+    who("DOCTOR HUMUS", "EVERYTHING FEEDS SOMETHING. TODAY, YOU FEED ME."),
+    who("CREEPER", "YOU HAVE STOOD THERE TOO LONG. I HAVE YOUR FOOT."),
+    who("MOTHER BLOOM", "I WATERED THIS HALL WITH LOST BATTLES. YOURS WILL DO NICELY."),
+    // And those who keep time.
+    who("TOCK", "YOU ARE FOUR SECONDS LATE."),
+    who("PENDULA", "BACK AND FORTH, BACK AND FORTH. AND BACK."),
+    who("DING", "I HIT THINGS. THEY RING. IT IS A GOOD LIFE."),
+    who("QUARTER PAST", "I USED TO BE HALF PAST. LONG STORY."),
+    who("SISTER CARILLON", "EVERY TOP HAS A NOTE. LET ME FIND YOURS."),
+    who("OVERDUE", "I SHOULD HAVE WON THIS YEARS AGO."),
+    who("THE UNWINDER", "THREE. TWO. ONE. OH, YOU ARE STILL HERE."),
+    who("GRANDFATHER HOUR", "I HAVE COUNTED EVERY TURN IT EVER MADE. IT HAS ONE LEFT."),
 ];
 
 /// The tribe of each district, easiest first.
-pub const HOMES: [Tribe; DISTRICTS] = [Tribe::Stone, Tribe::Gale, Tribe::Frost, Tribe::Volt, Tribe::Ember, Tribe::Void];
+pub const HOMES: [Tribe; PEOPLES] = [Tribe::Stone, Tribe::Gale, Tribe::Frost, Tribe::Volt, Tribe::Ember, Tribe::Void, Tribe::Bloom, Tribe::Chime];
 
 pub fn district(n: u8) -> usize {
-    (n as usize / EACH).min(DISTRICTS - 1)
+    if n as usize >= FIRST_BELOW { DISTRICTS + (n as usize - FIRST_BELOW) / EACH } else { (n as usize / EACH).min(DISTRICTS - 1) }
 }
 pub fn champion(n: u8) -> bool {
-    (n < LAST && n as usize % EACH == EACH - 1) || n == LAST
+    (n < LAST && n as usize % EACH == EACH - 1) || n == LAST || (0..2).any(|k| n == chief(DISTRICTS + k))
 }
 pub fn person(n: u8) -> &'static Person {
     &PEOPLE[n as usize % FOLK]
@@ -156,7 +189,7 @@ pub fn person(n: u8) -> &'static Person {
 
 /// How good they are, after losing to this player so many times: they learn too.
 pub fn level(n: u8, beaten: i64) -> u8 {
-    let base = if n == LAST { 36 } else if side(n) == Side::Alley { 5 + (n - LAST - 1) * 3 } else if side(n) == Side::Corpo { [14, 18, 23, 28, 34, 7, 16, 20][(n as usize - LAST as usize - 1 - ALLEYS * 2) % CORPOS] } else { 1 + district(n) as u8 * 5 + (n as usize % EACH) as u8 * 5 / 7 + champion(n) as u8 * 2 };
+    let base = if side(n) == Side::Below { let k = n - FIRST_BELOW as u8; 14 + k / EACH as u8 * 8 + k % EACH as u8 * 7 / 5 + champion(n) as u8 * 3 } else if n == LAST { 36 } else if side(n) == Side::Alley { 5 + (n - LAST - 1) * 3 } else if side(n) == Side::Corpo { [14, 18, 23, 28, 34, 7, 16, 20][(n as usize - LAST as usize - 1 - ALLEYS * 2) % CORPOS] } else { 1 + district(n) as u8 * 5 + (n as usize % EACH) as u8 * 5 / 7 + champion(n) as u8 * 2 };
     (base as i64 + beaten.clamp(0, 8) * 2).min(crate::purse::TOP_LEVEL as i64) as u8
 }
 pub fn skill(level: u8) -> f32 {

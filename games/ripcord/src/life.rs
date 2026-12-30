@@ -4,7 +4,7 @@
 
 use crate::{
     build::{GREEN, RAIL_FAR, RAIL_HIGH},
-    city::{self, CITY, HIDDEN, Prop, SITES, outward},
+    city::{self, CITY, HIDDEN, Prop, TOWN, outward},
     folk::{self, Side},
 };
 use bevy::math::Vec3Swizzles;
@@ -60,6 +60,9 @@ pub fn dress(n: u8) -> Wear {
         Side::Corpo => Wear::Suit,
         Side::Alley => Wear::Hood,
         Side::Cord => Wear::Crown,
+        Side::Below if folk::champion(n) => Wear::Crown,
+        Side::Below if folk::district(n) == folk::DISTRICTS => [Wear::Straw, Wear::Hood][n as usize % 2],
+        Side::Below => [Wear::Bowler, Wear::Scarf][n as usize % 2],
         Side::Street if folk::champion(n) => Wear::Crown,
         Side::Street => [Wear::Cap, Wear::Nothing, Wear::Scarf, Wear::Bowler, Wear::Nothing, Wear::Straw][n as usize * 5 % 6],
     }
@@ -246,7 +249,7 @@ impl Life {
             }
         }
         // ---- Cats keep the hidden courts, and know it.
-        for site in HIDDEN..SITES {
+        for site in HIDDEN..TOWN {
             let a = site as f32 * 2.4;
             let at = CITY.bump(CITY.dishes[site] + Vec2::from_angle(a) * (city::room(site) - 0.8), 0.0);
             let p = at.extend(0.0).xzy();
@@ -292,7 +295,7 @@ impl Life {
             }
         }
         // Moths of light over the greens and in the courts.
-        for site in 7..SITES {
+        for site in 7..TOWN {
             let c = CITY.dishes[site].extend(1.2).xzy();
             if site != city::TOWER_SITE && c.distance(from) < 34.0 && sparks.rng.chance((dt * 5.0).min(1.0)) {
                 let off = sparks.way() * Vec3::new(8.0, 1.0, 8.0);

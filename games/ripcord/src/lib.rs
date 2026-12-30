@@ -8,9 +8,11 @@
 
 pub mod arenas;
 pub mod battle;
+pub mod below;
 pub mod board;
 pub mod build;
 pub mod city;
+pub mod doings;
 pub mod extras;
 pub mod folk;
 pub mod heard;
@@ -111,21 +113,40 @@ pub fn run() {
         words.0.push(("gear", |w, n| {
             let [tribe, seed, ..] = *n else { return };
             let mut p = w.resource_mut::<Profile>();
-            for id in folk::card_like(purse::TOP_LEVEL, folk::HOMES[tribe as usize % 6], seed as u64, true).build.parts {
+            for id in folk::card_like(purse::TOP_LEVEL, folk::HOMES[tribe as usize % folk::PEOPLES], seed as u64, true).build.parts {
                 purse::gain(&mut p, id);
                 purse::fit(&mut p, id);
             }
         }));
         words.0.push(("brawl", |w, n| {
             let [site, arena, seed, level, ..] = *n else { return };
-            let who = (0..4).map(|k| (battle::Who::Bot(k * 9 + seed as u8 % 9), folk::card_like(level as u8, folk::HOMES[(k as usize * 5 + seed as usize) % 6], seed as u64 * 9 + k as u64, true), k)).collect();
+            let who = (0..4).map(|k| (battle::Who::Bot(k * 9 + seed as u8 % 9), folk::card_like(level as u8, folk::HOMES[(k as usize * 5 + seed as usize) % folk::PEOPLES], seed as u64 * 9 + k as u64, true), k)).collect();
             w.resource_mut::<town::Town>().put_on(site as u8, arena as u8, battle::Kind::Open, who);
         }));
         words.0.push(("titan", |w, n| {
             let seed = n.first().map_or(0, |k| *k as u64);
-            let mut who: Vec<_> = (0..3).map(|k| (battle::Who::Bot(k * 9 + 2), folk::card_like(purse::TOP_LEVEL, folk::HOMES[(k as usize * 2 + 1) % 6], seed * 9 + k as u64, true), 0)).collect();
+            let mut who: Vec<_> = (0..3).map(|k| (battle::Who::Bot(k * 9 + 2), folk::card_like(purse::TOP_LEVEL, folk::HOMES[(k as usize * 2 + 1) % folk::PEOPLES], seed * 9 + k as u64, true), 0)).collect();
             who.push((battle::Who::Giant, folk::card_like(purse::TOP_LEVEL, folk::HOMES[5], seed + 40, true), 1));
             w.resource_mut::<town::Town>().put_on(0, arenas::GRAND, battle::Kind::Giant(1), who);
+        }));
+        // `tale 13`: at that chapter, told already. `deep 7`: on that floor. `run`: a parcel. `cast`: a line.
+        words.0.push(("tale", |w, n| {
+            let mut p = w.resource_mut::<Profile>();
+            p.set("chapter", n.first().map_or(0, |k| *k as i64));
+            p.set("chapter_told", 1);
+            if story::now(&p) > story::LIFT_OPENS {
+                p.set("below", 1);
+            }
+        }));
+        words.0.push(("deep", |w, n| w.resource_mut::<oz_arcade::room::Room>().say(&town::Say::Down { floor: n.first().map_or(1, |k| *k as u8) })));
+        words.0.push(("run", |w, n| {
+            let mut t = w.resource_mut::<town::Town>();
+            let job = doings::parcel(&Profile::default(), Vec2::new(t.me.at.x, t.me.at.z), n.first().map_or(1, |k| *k as u64));
+            t.job = Some(job);
+        }));
+        words.0.push(("cast", |w, _| {
+            let mut t = w.resource_mut::<town::Town>();
+            t.line = Some(doings::Line::cast(Vec2::new(t.me.at.x, t.me.at.z), 3));
         }));
         words.0.push(("seed", |w, n| w.resource_mut::<town::Town>().seed(n.first().map_or(1, |k| *k as u64))));
         words.0.push(("cam", |w, n| {

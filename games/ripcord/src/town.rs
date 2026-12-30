@@ -3,8 +3,10 @@
 
 use crate::{
     arenas::GRAND,
+    below,
     battle::{Battle, Fx, Hands, Kind, OVER_SECONDS, Press, Stage, Tally, Who},
     city::{self, CITY, DISH_ROOM, Shop},
+    doings::{self, Catch, FIRST_FLOOR, Job, Line, TROPHIES, Went},
     folk::{self, FOLK, LAST},
     kit::Card,
     pages,
@@ -58,6 +60,10 @@ pub enum Say {
     No(u8),
     /// I play at this open dish.
     Join { site: u8, arena: u8 },
+    /// A round of a cup.
+    Cup { cup: u8, round: u8 },
+    /// Whoever holds this floor of THE DEEP.
+    Down { floor: u8 },
     Hands(Hands),
     /// With the needle where I saw it.
     Press(Press, f32),
@@ -134,6 +140,10 @@ pub enum Near {
     Crate(u8),
     /// Somebody who only lives here.
     Passer(u8),
+    /// The cage between the two towns.
+    Lift,
+    /// The canal, with room to throw a line.
+    Water,
 }
 
 /// How a battle ended for this player.
@@ -149,6 +159,10 @@ pub struct Last {
     pub badge: Option<usize>,
     /// What losing cost.
     pub lost: i64,
+    /// What a floor of THE DEEP did.
+    pub went: Went,
+    /// What a cup paid, if this won it.
+    pub trophy: Option<i64>,
 }
 
 /// Things to be told about at the edge of the screen, and heard.
@@ -170,6 +184,28 @@ pub enum Event {
     Court(usize),
     Paid(String),
     Rank(usize),
+    /// A lost spring: how many that makes, and a pack for it.
+    Spring(i64, Option<usize>),
+    /// A parcel is on its way, was brought, or is cold.
+    Parcel,
+    Brought(i64),
+    Cold,
+    /// The magnet: thrown, something bites, pulled well or not, landed or gone.
+    Cast,
+    Bites,
+    Pull(bool),
+    Landed(Catch),
+    Slipped,
+    /// The lift moves, or does not.
+    Lift,
+    Shut,
+    /// Two parts sing.
+    Duet(usize),
+    /// A favour was promised, or thanked for.
+    Promised,
+    Thanked(usize),
+    /// Something was struck, forged or made better.
+    Struck,
 }
 
 #[derive(Resource, Default)]
@@ -214,6 +250,14 @@ pub struct Town {
     pub leaving: f32,
     /// Seconds since the last battle of this player began.
     pub since: f32,
+    /// A parcel in hand.
+    pub job: Option<Job>,
+    /// A magnet in the water.
+    pub line: Option<Line>,
+    /// What the pages did, for the next frame to show.
+    pub said: Vec<Event>,
+    /// How dark it is while the lift moves, from 1 down.
+    pub dark: f32,
 }
 
 /// The battle somebody is in, and which top is theirs.
@@ -263,7 +307,8 @@ pub fn run(mut r: ResMut<Town>, mut room: ResMut<Room>, play: Res<Play>, mut pro
     let dt = time.delta_secs().min(0.05);
     r.t = room.time() as f32;
     r.fx.clear();
-    r.events.clear();
+    r.events = std::mem::take(&mut r.said);
+    r.dark = (r.dark - dt * 0.8).max(0.0);
     r.others = room.others();
     r.since += dt;
     if let Some(w) = &mut r.word {
@@ -400,6 +445,11 @@ fn fight(r: &mut Town, b: usize, i: usize, room: &mut Room, profile: &mut Profil
         r.leaving = 0.0;
         room.say(&Say::Leave);
         // (Running does not save the stake.)
+        match r.all.battles[b].1.kind {
+            Kind::Cup(..) => { doings::cup_round(profile, false); }
+            Kind::Deep(floor) if floor != FIRST_FLOOR => { doings::went(profile, false); }
+            _ => {}
+        }
         if let Kind::Trainer(foe) = r.all.battles[b].1.kind {
             let lost = purse::wager(profile, foe);
             purse::pay(profile, lost);
@@ -448,8 +498,31 @@ fn walk(r: &mut Town, room: &mut Room, play: &Play, profile: &mut Profile, dt: f
         }
         return;
     }
+    if let Some(mut line) = r.line {
+        if line.step(dt) {
+            r.events.push(Event::Bites);
+        }
+        let mut done = play.step.length() > 0.6 || play.hit(DASH);
+        if play.hit(SLAM) && line.bites {
+            let ok = line.pull();
+            r.events.push(Event::Pull(ok));
+            if line.good >= doings::PULLS {
+                r.events.push(Event::Landed(doings::landed(profile, line.seed)));
+                profile.save();
+                done = true;
+            } else if line.bad > doings::SLIPS {
+                r.events.push(Event::Slipped);
+                done = true;
+            }
+        }
+        r.line = (!done && !busy).then_some(line);
+        r.near = None;
+        r.me.step(Vec2::ZERO, play.look, false, false, dt);
+        return;
+    }
     r.me.step(play.step, play.look, play.held(GUARD), play.hit(DASH), dt);
     r.near = nearest(r, room);
+    pick_up(r, profile, dt, busy);
     if busy {
         return;
     }
@@ -475,10 +548,20 @@ fn walk(r: &mut Town, room: &mut Room, play: &Play, profile: &mut Profile, dt: f
     if play.hit(SLAM) && let Some(near) = r.near {
         match near {
             Near::Folk(_) | Near::Friend(_) => open(r, near, pages::TALK),
+            Near::Lift if story::lift_moves(profile) => ride(r, profile),
+            Near::Lift => r.events.push(Event::Shut),
+            Near::Water => {
+                r.line = Some(Line::cast(r.me.at.xz(), r.host.seed ^ (r.t.to_bits() as u64) << 8));
+                r.events.push(Event::Cast);
+            }
             Near::Shop(shop) => open(r, near, [pages::PACK_SHOP, pages::PARTS, pages::DISH_SHOP, pages::BENCH, pages::CAFE][shop as usize]),
             Near::Dish(site) => {
                 if r.at(site).is_some() {
                     (r.watch, r.orbit) = (Some(site), Vec2::ZERO);
+                } else if site as usize == below::WELL {
+                    open(r, near, pages::DEEP);
+                } else if doings::cups_at(site as usize).next().is_some() && r.queue(site).is_none() {
+                    open(r, near, pages::CUPS);
                 } else {
                     room.say(&Say::Join { site, arena: purse::my_arena(profile) });
                 }
@@ -496,6 +579,48 @@ fn walk(r: &mut Town, room: &mut Room, play: &Play, profile: &mut Profile, dt: f
                 }
             }
         }
+    }
+}
+
+/// Springs one walks through, and a parcel that has to be somewhere.
+fn pick_up(r: &mut Town, profile: &mut Profile, dt: f32, busy: bool) {
+    let me = r.me.at;
+    for (n, (at, high)) in CITY.springs.iter().enumerate() {
+        // (Those in the air ask for a jump.)
+        if at.distance(me.xz()) < doings::SPRING_REACH && me.y > high - 0.7 && let Some((_, pack)) = doings::spring(profile, n) {
+            r.events.push(Event::Spring(doings::springs(profile), pack));
+            profile.save();
+        }
+    }
+    let Some(job) = &mut r.job else { return };
+    if !busy {
+        job.left -= dt;
+    }
+    if job.to.distance(me.xz()) < doings::JOB_REACH {
+        let paid = doings::delivered(profile, job);
+        r.job = None;
+        r.events.push(Event::Brought(paid));
+        profile.save();
+    } else if job.left <= 0.0 {
+        r.job = None;
+        r.events.push(Event::Cold);
+    }
+}
+
+/// Down with the lift, or up again.
+fn ride(r: &mut Town, profile: &mut Profile) {
+    let (to, front) = if below::is(r.me.at.xz()) { (CITY.lift, (CITY.dishes[city::TOWER_SITE] - CITY.lift).normalize_or(Vec2::Y)) } else { (below::LIFT, Vec2::Y) };
+    let at = to + front * 2.1;
+    r.me.at = at.extend(0.0).xzy();
+    r.me.yaw = city::heading(front);
+    r.me.look = Vec2::new(r.me.yaw, -0.1);
+    r.dark = 1.0;
+    // (Nothing keeps warm on the way.)
+    r.job = None;
+    r.events.push(Event::Lift);
+    if profile.get("below") == 0 {
+        profile.set("below", 1);
+        profile.save();
     }
 }
 
@@ -552,6 +677,8 @@ fn nearest(r: &Town, room: &Room) -> Option<Near> {
             look(*at, 2.0, Near::Crate(*n));
         }
     }
+    look(CITY.lift, below::LIFT_REACH, Near::Lift);
+    look(below::LIFT, below::LIFT_REACH, Near::Lift);
     if best.is_none() {
         let mut look = |at: Vec2, reach: f32, near: Near| {
             let k = at.distance(me) / reach;
@@ -563,7 +690,7 @@ fn nearest(r: &Town, room: &Room) -> Option<Near> {
             look(folk::passer(n, r.t).at, 1.9, Near::Passer(n as u8));
         }
     }
-    best.map(|b| b.1)
+    best.map(|b| b.1).or_else(|| doings::at_water(me).then_some(Near::Water))
 }
 
 /// Takes one of the parts that were at stake.
@@ -604,7 +731,7 @@ fn hear(r: &mut Town, n: News, room: &mut Room, profile: &mut Profile, shell: Op
             let win = *team == won;
             let pay = if let Kind::Trainer(foe) = kind { if win { purse::pays(foe, r.eager) } else { 1.0 } } else { 1.0 };
             let fee = match kind { Kind::Trainer(_) => 1.0, Kind::Friends => 0.8, Kind::Open => 1.1, Kind::Giant(_) => 1.6, Kind::Cup(..) => 1.2, Kind::Deep(_) => 1.0 };
-            let mut last = Last { kind, won: win, reward: purse::settle(profile, win, worth(*team), tally, fee, pay), tally: *tally, prize: Vec::new(), taken: None, badge: None, lost: 0 };
+            let mut last = Last { kind, won: win, reward: purse::settle(profile, win, worth(*team), tally, fee, pay), tally: *tally, prize: Vec::new(), taken: None, badge: None, lost: 0, went: Went::default(), trophy: None };
             if let Kind::Trainer(foe) = kind {
                 let (rep, up) = purse::fame(profile, foe, win, r.eager);
                 (last.reward.rep, last.reward.rank) = (rep, up.then(|| purse::rank(profile)));
@@ -620,6 +747,20 @@ fn hear(r: &mut Town, n: News, room: &mut Room, profile: &mut Profile, shell: Op
                 }
             }
             match kind {
+                Kind::Cup(..) => {
+                    last.trophy = doings::cup_round(profile, win);
+                    last.reward.coins += last.trophy.unwrap_or(0);
+                }
+                Kind::Deep(FIRST_FLOOR) => {
+                    if win {
+                        profile.set("first", profile.get("first") + 1);
+                    }
+                }
+                Kind::Deep(_) => {
+                    last.went = doings::went(profile, win);
+                    last.reward.coins += last.went.coins;
+                    last.reward.packs.extend(last.went.pack);
+                }
                 Kind::Trainer(foe) if win => {
                     let before = purse::beaten(profile, foe);
                     last.prize = stake;
@@ -750,6 +891,21 @@ fn host(r: &mut Town, room: &mut Room, dt: f32) {
                     None => all.queues.push(Queue { site, arena: if site == 0 { GRAND } else { arena.min(GRAND - 1) }, who: vec![id], left: if site != 0 { GATHER } else if here.len() > 1 { GATHER_GIANT } else { 4.0 } }),
                 }
             }
+            Say::Cup { cup, round } if playing.is_none() && (cup as usize) < TROPHIES.len() => {
+                let t = &TROPHIES[cup as usize];
+                let near = CITY.dishes[doings::GREENS + t.green];
+                let foe = (h.seed.wrapping_add(h.next as u64 * 13) % LAST as u64) as u8;
+                if !begin(h, all, Kind::Cup(cup, round), vec![(Who::Player(id), 0), (Who::Bot(foe), 1)], Place { arena: t.arena, near, site: None }, 0) {
+                    room.tell(&News::Busy(id));
+                }
+            }
+            Say::Down { floor } if playing.is_none() && floor > 0 => {
+                let foe = if floor == FIRST_FLOOR { Who::Giant } else { Who::Bot(folk::FIRST_BELOW as u8 + floor.wrapping_mul(5) % 16) };
+                let arena = if floor == FIRST_FLOOR { GRAND } else { floor.wrapping_mul(7) % GRAND };
+                if !begin(h, all, Kind::Deep(floor), vec![(Who::Player(id), 0), (foe, 1)], Place { arena, near: CITY.dishes[below::WELL], site: None }, 0) {
+                    room.tell(&News::Busy(id));
+                }
+            }
             Say::Give { to, part } if part.real() && here.contains(&to) => room.tell(&News::Gave { from: id, to, part }),
             _ => {}
         }
@@ -835,16 +991,24 @@ fn begin(h: &mut Host, all: &mut Shared, kind: Kind, who: Vec<(Who, u8)>, place:
     let near = |n: &usize| CITY.dishes[*n].distance(place.near);
     // (Hidden courts are for those who live there.)
     let hidden = matches!(kind, Kind::Trainer(f) if folk::side(f) == folk::Side::Alley);
-    let last = if hidden { SITES } else { city::HIDDEN };
-    let Some(site) = place.site.or_else(|| (first..last).filter(free).min_by(|a, b| near(a).total_cmp(&near(b))).map(|n| n as u8)) else { return false };
+    let sites = match kind {
+        Kind::Deep(_) => city::TOWN..SITES,
+        Kind::Trainer(f) if folk::side(f) == folk::Side::Below => city::TOWN..SITES,
+        _ if hidden => first..city::TOWN,
+        _ => first..city::HIDDEN,
+    };
+    let Some(site) = place.site.or_else(|| sites.filter(free).min_by(|a, b| near(a).total_cmp(&near(b))).map(|n| n as u8)) else { return false };
     let top = who.iter().filter_map(|w| if let Who::Player(id) = w.0 { h.cards.get(&id) } else { None }).map(|c| c.level).max().unwrap_or(1);
     let card = |w: Who| {
         let seed = h.seed + h.next as u64;
         Some(match w {
-            Who::Player(id) => *h.cards.get(&id)?,
+            // (What was found in THE DEEP only works there.)
+            Who::Player(id) => { let c = *h.cards.get(&id)?; if matches!(kind, Kind::Deep(_)) { c } else { c.plain() } }
+            Who::Bot(_) if matches!(kind, Kind::Cup(..)) => { let Kind::Cup(n, round) = kind else { return None }; doings::cup_foe(n, round, seed) }
+            Who::Bot(_) | Who::Giant if matches!(kind, Kind::Deep(_)) => { let Kind::Deep(floor) = kind else { return None }; doings::floor_foe(floor, seed) }
             Who::Trainer(n) => folk::card(n, beaten as i64),
-            Who::Bot(n) => folk::card_like(top.max(2) - 1 + n % 3, folk::HOMES[n as usize % 6], seed + n as u64, false),
-            Who::Giant => folk::card_like((top + all.giant.min(20)).min(purse::TOP_LEVEL), folk::HOMES[all.giant as usize % 6], seed, true),
+            Who::Bot(n) => folk::card_like(top.max(2) - 1 + n % 3, folk::tribe(n), seed + n as u64, false),
+            Who::Giant => folk::card_like((top + all.giant.min(20)).min(purse::TOP_LEVEL), folk::HOMES[all.giant as usize % folk::PEOPLES], seed, true),
         })
     };
     let Some(players) = who.into_iter().map(|(w, team)| Some((w, card(w)?, team))).collect::<Option<Vec<_>>>() else { return false };
@@ -872,7 +1036,7 @@ fn crowd(h: &mut Host, all: &mut Shared, q: Queue) {
     let mut rng = Rng::new(h.seed + h.next as u64 * 7);
     let fill = if q.site == 0 { 3 } else { 4 };
     while who.len() < fill {
-        let n = rng.below(FOLK - 1) as u8;
+        let n = if q.site as usize >= city::TOWN { (folk::FIRST_BELOW + rng.below(16)) as u8 } else { rng.below(folk::FIRST_BELOW - 1) as u8 };
         if who.iter().all(|w| w.0 != Who::Bot(n)) {
             who.push((Who::Bot(n), 0));
         }

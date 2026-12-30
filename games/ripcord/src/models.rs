@@ -477,6 +477,16 @@ pub fn shapes(easel: &mut Easel) {
     make("cog", &|s| {
         s.glow(1.4).add(disc(64, &|a| 0.16 + 0.03 * (a * 8.0).sin().signum(), 0.07, 0.0, 0.05, 0.012), Transform::IDENTITY, Vec3::ONE);
     });
+    make("spring", &|s| {
+        // Five turns of wire.
+        let at = |k: f32| Vec3::new((k * TAU).cos() * 0.15, (k - 2.5) * 0.085, (k * TAU).sin() * 0.15);
+        for k in 0..50 {
+            s.glow(1.4).rod(at(k as f32 / 10.0), at((k + 1) as f32 / 10.0), 0.026, 0.026, Vec3::ONE);
+        }
+    });
+    make("pillar", &|s| {
+        s.glow(1.0).rod(Vec3::ZERO, Vec3::Y * 60.0, 0.5, 0.35, Vec3::ONE);
+    });
     make("crate", &|s| {
         s.of(Surface::Planks).block(Vec3::Y * 0.35, Vec3::new(0.95, 0.62, 0.66), Vec3::new(0.45, 0.28, 0.14));
         s.of(Surface::Sheet);
