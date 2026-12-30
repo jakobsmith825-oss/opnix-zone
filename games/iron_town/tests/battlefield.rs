@@ -417,6 +417,12 @@ fn wild_driving_again() {
     drive_wildly(22);
 }
 
+/// (This one used to slide down a steep bank and on into the river.)
+#[test]
+fn wild_driving_along_the_river() {
+    drive_wildly(521);
+}
+
 fn drive_wildly(seed: u64) {
     let mut f = Field::new();
     let mut rng = Rng::new(std::env::var("WILD").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) * 100 + seed);

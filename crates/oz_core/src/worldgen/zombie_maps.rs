@@ -286,6 +286,25 @@ impl HordeLayout {
         best.map(|(_, i)| i)
     }
 
+    /// Whether a point is well inside an area whose way in is still closed, with doors `open`.
+    pub fn shut_off(&self, p: Vec3, open: u64) -> bool {
+        /// (Doorways and shared edges belong to both sides.)
+        const EDGE: f32 = 0.6;
+        let zones = self.open_zones(open);
+        let mut inside = false;
+        for (i, z) in self.zones.iter().enumerate().filter(|(_, z)| z.on_level(p.y)) {
+            let d = z.distance(p.xz());
+            if zones & (1 << i) != 0 {
+                if d <= EDGE {
+                    return false;
+                }
+            } else {
+                inside |= d < -EDGE;
+            }
+        }
+        inside
+    }
+
     /// The zone a point is in, storey and all.
     pub fn zone_of(&self, p: Vec3) -> Option<u8> {
         self.find(p.xz(), |z| z.on_level(p.y))

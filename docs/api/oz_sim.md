@@ -1314,6 +1314,9 @@ Every pad on the map, and (while building) its ladders, which the world does not
 
 * `pub fn read(map: &ForgeMap, building: bool) -> Self`
 * `pub fn kills(&self, feet: Vec3) -> bool` - Is someone at `feet` in a kill field?
+* `pub fn fastest(&self) -> Vec2` - The fastest any pad here sends anybody: along the ground, and up, in m/s.
+* `pub fn sends(&self, from: Vec3, to: Vec3) -> bool` - Whether a teleporter near `from` leads to `to` (give or take a step on either side).
+* `pub fn holds_up(&self, feet: Vec3) -> bool` - Whether a lift may be holding somebody up at `feet`.
 * `pub fn act(&self, feet: Vec3, mover: &mut Mover, dt: f32) -> Option<(Vec3, f32)>` - Lets the pad under a player act on them. Returns where a teleporter took them, with the way they come out facing.
 
 ```rust
@@ -3721,7 +3724,8 @@ The model is deliberately simple and cheap:
 
 * The host owns the simulation. Clients send their input (and their own
   position - movement is owner-authoritative so it feels instant) plus
-  [`PlayerCommand`]s for anything that changes shared state.
+  [`PlayerCommand`]s for anything that changes shared state. What cannot be is not
+  taken (see [`crate::referee`]).
 * The host broadcasts quantised [`Snapshot`]s (17 bytes per entity) at
   20 Hz, dropping to 10 Hz for very large battles. Slow-changing entities
   (structures, ore) only travel in periodic "full" snapshots or when the
@@ -3740,7 +3744,7 @@ Clients spawn the same components the host has (`Enemy`, `Structure`,
 ...), so the presentation layer does not know or care which side it is on.
 
 ```rust
-pub const PROTOCOL: u32 = 45;
+pub const PROTOCOL: u32 = 46;
 ```
 
 ```rust
@@ -3772,6 +3776,8 @@ pub struct Remote {
     /// Where playback last put the entity (see [`smooth_remote`]); on the host, anything
     /// else having moved a remote player since means the authority teleported them.
     pub placed: Option<Vec3>,
+    /// Host: whether what a guest reports can be (see [`crate::referee`]).
+    pub trail: crate::referee::Trail,
     // and private fields
 }
 ```
@@ -3807,8 +3813,8 @@ pub struct Warp {
 }
 ```
 
-Host: authority moves of a remote player (respawns, round resets, team swaps). Owner
-movement is trusted, so without this the guest's next position report would drag them
+Host: authority moves of a remote player (respawns, round resets, team swaps). Owners
+move themselves, so without this the guest's next position report would drag them
 straight back to where they were (where they died). Each move gets a number; the guest
 jumps there on hearing it and echoes the number back, and until then its reports are ignored.
 
@@ -4177,10 +4183,10 @@ pub fn poll_joining(
 
 ```rust
 pub fn host_receive(
-    time: Res<Time>,
+    (time, real): (Res<Time>, Res<Time<Real>>),
     mut link: ResMut<NetLink>,
     content: Res<Content>,
-    map: Res<Map>,
+    (map, statics, pads): (Res<Map>, Res<Statics>, Option<Res<Pads>>),
     rules: Res<Rules>,
     modes: Res<crate::session::Modes>,
     state: Res<MatchState>,
@@ -4724,6 +4730,7 @@ pub fn process_commands(
     solids: Query<(Entity, &Transform, &Solid)>,
     structures: Query<&Structure>,
     ores: Query<(Entity, &Transform), With<OreNode>>,
+    stations: Query<&Transform, With<Station>>,
     mut fx: MessageWriter<FxEvent>,
 )
 ```
@@ -5716,6 +5723,75 @@ pub fn speed_penalty(lost: u8) -> f32
 Movement multiplier from missing legs.
 
 
+## `oz_sim::referee`
+
+The host's referee: what a guest's machine says is only taken if a body could have done it.
+
+Guests move themselves, so that it feels instant (see `player::move_players`), and tell the
+host where they are. Somebody with a changed program could say anything: that they stand
+behind the enemy, in the middle of a wall or fifty metres up. [`Trail`] follows each guest
+and turns such reports down; the host then puts them back where they last honestly were.
+
+It is generous wherever honest guests differ from what the host sees: after a hiccup of the
+line a second of running arrives at once, and vehicles, pads and the sea carry people along.
+What it lets through is worth little to a cheat; what it stops is what ruins a match.
+
+```rust
+pub struct Field<'a> {
+    pub map: &'a GameMap,
+    pub statics: &'a StaticWorld,
+    /// Pads that throw people about, on a forged map.
+    pub pads: Option<&'a Pads>,
+    /// Horde: the doors that have been paid for.
+    pub doors: u64,
+}
+```
+
+The world as the referee needs it.
+
+```rust
+pub struct Pace {
+    /// The fastest they get along on their own feet, m/s.
+    pub run: f32,
+    /// What else may be carrying them along (a vehicle against them), m/s.
+    pub carried: f32,
+    /// How long a jump can keep them up under the rules, against the usual.
+    pub float: f32,
+}
+```
+
+How a guest may move just now.
+
+* `pub fn of(content: &Catalog, rules: &Rules, state: &MatchState, player: &Player, at: Vec3) -> Self` - How `player` may move just now, standing at `at`.
+
+```rust
+pub struct Trail { /* private fields */ }
+```
+
+Where a guest has honestly been, and how far they may have got since.
+
+* `pub fn reset(&mut self, at: Vec3)` - The authority put them at `at` (or something it moves itself carried them there).
+* `pub fn hear(&mut self, now: f32)` - Something came from them that says nothing of where they are on foot (they are aboard a vehicle, or have yet to hear where they were put): a silence counts from here.
+* `pub fn last(&self) -> Vec3` - Where they last honestly were.
+* `pub fn accepts(&mut self, field: Field, pace: Pace, now: f32, at: Vec3) -> bool` - Whether the guest can be at `at` now. Taken down if so.
+
+```rust
+pub fn tidy(input: PlayerInput) -> PlayerInput
+```
+
+A guest's input as a pad or a mouse could have made it. Nothing further on has to wonder
+about numbers that are none, or a stick pushed to ten times its reach.
+
+```rust
+pub struct Tap { /* private fields */ }
+```
+
+Lets through so many a second and no more, with some in hand for a quick row of them.
+
+* `pub fn full(now: f32, in_hand: f32) -> Self`
+* `pub fn take(&mut self, now: f32, per_second: f32, in_hand: f32) -> bool` - Takes one, if there is one.
+
+
 ## `oz_sim::replay`
 
 Bounded, versioned recordings taken from the authoritative simulation.
@@ -6013,6 +6089,12 @@ pub struct Statics(pub Arc<StaticWorld>);
 
 Every static collision box: architecture, props, stations, the objective
 and ore. Built identically on every machine from the map recipe.
+
+```rust
+pub const STATION_REACH: f32 = 3.4;
+```
+
+How near a station somebody has to stand to use it, metres.
 
 ```rust
 pub const STATION_HALF: Vec3 = Vec3::new(0.75, 1.1, 0.75);
