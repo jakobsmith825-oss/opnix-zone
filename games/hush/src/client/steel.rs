@@ -262,25 +262,41 @@ pub fn weapon(w: Weapon) -> Shape {
             }
         }
     }
+    fittings(s, w);
     std::mem::take(s)
 }
 
 /// What the other hand carries when it is neither a weapon nor the old shield.
 pub fn held(h: Held) -> Shape {
     let s = &mut Shape::default();
-    let ring = |s: &mut Shape, r: Vec2, z: f32, thick: f32, ink: Stain| for i in 0..16 {
-        let at = |i: i32| { let a = i as f32 / 16.0 * TAU; v(a.cos() * r.x, a.sin() * r.y, z) };
-        s.tube(&[(at(i), thick), (at(i + 1), thick)], 5, ink);
+    let ring = |s: &mut Shape, r: Vec2, z: f32, thick: f32, ink: Stain| {
+        for i in 0..16 {
+            let at = |i: i32| {
+                let a = i as f32 / 16.0 * TAU;
+                v(a.cos() * r.x, a.sin() * r.y, z)
+            };
+            s.tube(&[(at(i), thick), (at(i + 1), thick)], 5, ink);
+        }
     };
     match h {
         Held::Buckler => {
             let mut c = Clay::new(0.006, 0.0028);
-            c.turned(v(0.0, 0.0, -0.005), Quat::from_rotation_x(-FRAC_PI_2), &[(0.0, 0.150), (0.014, 0.140), (0.034, 0.080), (0.040, 0.066), (0.066, 0.052), (0.082, 0.018)], 1.0, IRON.dim(1.15));
+            c.turned(
+                v(0.0, 0.0, -0.005),
+                Quat::from_rotation_x(-FRAC_PI_2),
+                &[(0.0, 0.150), (0.014, 0.140), (0.034, 0.080), (0.040, 0.066), (0.066, 0.052), (0.082, 0.018)],
+                1.0,
+                IRON.dim(1.15),
+            );
             c.fire(0.0105, s);
             ring(s, Vec2::splat(0.150), -0.008, 0.010, BRONZE);
             for i in 0..8 {
                 let a = i as f32 / 8.0 * TAU + 0.2;
-                s.tube(&[(v(a.cos() * 0.118, a.sin() * 0.118, -0.018), 0.009), (v(a.cos() * 0.118, a.sin() * 0.118, -0.034), 0.004)], 6, BRONZE);
+                s.tube(
+                    &[(v(a.cos() * 0.118, a.sin() * 0.118, -0.018), 0.009), (v(a.cos() * 0.118, a.sin() * 0.118, -0.034), 0.004)],
+                    6,
+                    BRONZE,
+                );
             }
             s.tube(&[(v(-0.09, 0.05, -0.034), 0.002), (v(0.02, 0.0, -0.050), 0.005), (v(0.10, -0.07, -0.030), 0.002)], 4, VOID);
         }
@@ -288,14 +304,24 @@ pub fn held(h: Held) -> Shape {
             let mut c = Clay::new(0.004, 0.004);
             for i in 0..5 {
                 let x = -0.20 + i as f32 * 0.10;
-                c.slab(v(x, if i == 1 { -0.02 } else { 0.0 }, -0.02 + x * x * 0.7), v(0.048, 0.44, 0.018), 0.006, Quat::from_rotation_y(-x * 1.4), HAFT.dim(if i % 2 == 0 { 0.95 } else { 0.72 }));
+                c.slab(
+                    v(x, if i == 1 { -0.02 } else { 0.0 }, -0.02 + x * x * 0.7),
+                    v(0.048, 0.44, 0.018),
+                    0.006,
+                    Quat::from_rotation_y(-x * 1.4),
+                    HAFT.dim(if i % 2 == 0 { 0.95 } else { 0.72 }),
+                );
             }
             c.fire(0.013, s);
             let mut c = Clay::new(0.008, 0.003);
             for y in [-0.32f32, 0.0, 0.32] {
                 c.slab(v(0.0, y, -0.040), v(0.235, 0.024, 0.009), 0.004, Quat::IDENTITY, IRON);
             }
-            c.slab(v(0.0, 0.0, -0.046), v(0.024, 0.44, 0.009), 0.004, Quat::IDENTITY, IRON).ball(v(0.0, 0.0, -0.050), v(0.062, 0.062, 0.040), IRON.dim(1.2));
+            c.slab(v(0.0, 0.0, -0.046), v(0.024, 0.44, 0.009), 0.004, Quat::IDENTITY, IRON).ball(
+                v(0.0, 0.0, -0.050),
+                v(0.062, 0.062, 0.040),
+                IRON.dim(1.2),
+            );
             c.fire(0.012, s);
             // It was a door. The knocker is still on it.
             ring(s, Vec2::new(0.042, 0.048), -0.092, 0.007, BRONZE);
@@ -307,10 +333,16 @@ pub fn held(h: Held) -> Shape {
             s.tube(&[(v(0.0, -0.16, 0.02), 0.014), (v(0.0, 0.02, 0.0), 0.017), (v(0.004, 0.24, -0.02), 0.020)], 7, HAFT);
             for i in 0..5 {
                 let y = 0.21 + i as f32 * 0.022;
-                s.tube(&[(v(0.012, y, -0.018), 0.032 + (i % 2) as f32 * 0.004), (v(-0.010, y + 0.018, -0.022), 0.034)], 7, WRAP.dim(if i > 2 { 0.25 } else { 0.55 }));
+                s.tube(
+                    &[(v(0.012, y, -0.018), 0.032 + (i % 2) as f32 * 0.004), (v(-0.010, y + 0.018, -0.022), 0.034)],
+                    7,
+                    WRAP.dim(if i > 2 { 0.25 } else { 0.55 }),
+                );
             }
             // Several tongues, the bright ones before the dull.
-            for (x, z, tall) in [(0.0, -0.022, 0.150), (0.024, -0.006, 0.105), (-0.022, -0.010, 0.115), (0.006, 0.008, 0.085), (-0.008, -0.044, 0.075)] {
+            for (x, z, tall) in
+                [(0.0, -0.022, 0.150), (0.024, -0.006, 0.105), (-0.022, -0.010, 0.115), (0.006, 0.008, 0.085), (-0.008, -0.044, 0.075)]
+            {
                 s.flame(v(x, 0.315, z), tall);
             }
             for (x, y, r) in [(0.0, 0.350, 0.026), (0.014, 0.335, 0.020), (-0.012, 0.338, 0.020), (0.0, 0.385, 0.014)] {
@@ -343,7 +375,13 @@ pub fn held(h: Held) -> Shape {
             for i in 0..4 {
                 let x = -0.030 + i as f32 * 0.020;
                 let long = [0.060, 0.074, 0.070, 0.054][i];
-                c.bone(v(x, 0.185, -0.010), v(x * 1.25, 0.185 + long * 0.6, -0.018), 0.0095, 0.0080, skin).bone(v(x * 1.25, 0.185 + long * 0.6, -0.018), v(x * 1.3, 0.185 + long, -0.040), 0.0080, 0.0055, skin);
+                c.bone(v(x, 0.185, -0.010), v(x * 1.25, 0.185 + long * 0.6, -0.018), 0.0095, 0.0080, skin).bone(
+                    v(x * 1.25, 0.185 + long * 0.6, -0.018),
+                    v(x * 1.3, 0.185 + long, -0.040),
+                    0.0080,
+                    0.0055,
+                    skin,
+                );
             }
             c.bone(v(0.034, 0.145, -0.012), v(0.066, 0.180, -0.030), 0.0105, 0.0070, skin);
             c.fire(0.0068, s);
@@ -351,6 +389,73 @@ pub fn held(h: Held) -> Shape {
             s.tube(&[(v(0.0, 0.102, -0.004), 0.038), (v(0.0, 0.115, -0.004), 0.037)], 9, BRONZE);
             s.ember(v(0.0, 0.155, -0.030), 0.009, 0xe8_c0_70);
             s.chain(v(0.03, 0.06, 0.0), v(0.05, -0.06, 0.02), 0.03, BRONZE);
+        }
+    }
+    match h {
+        Held::Buckler => {
+            ring(s, Vec2::splat(0.101), -0.029, 0.006, BRASS);
+            for j in 0..8 {
+                let a = TAU * j as f32 / 8.0;
+                let dir = v(a.cos(), a.sin(), 0.);
+                s.tube(&[(dir * 0.027 - Vec3::Z * 0.047, 0.012), (dir * 0.103 - Vec3::Z * 0.028, 0.003)], 6, BRASS);
+            }
+        }
+        Held::Tower => {
+            for side in [-1., 1.] {
+                for t in [-1., 1.] {
+                    s.tube(
+                        &[
+                            (v(0., t * 0.4, -0.048), 0.016),
+                            (v(side * 0.21, t * 0.29, -0.017), 0.013),
+                            (v(side * 0.22, t * 0.043, 0.), 0.014),
+                        ],
+                        6,
+                        BRASS,
+                    );
+                    s.tube(&[(v(0., t * 0.113, -0.049), 0.021), (v(side * 0.183, t * 0.29, -0.017), 0.003)], 5, STEEL);
+                }
+            }
+        }
+        Held::Torch => {
+            for i in 0..6 {
+                let a = TAU * i as f32 / 6.;
+                let d = v(a.cos(), 0., a.sin());
+                s.tube(
+                    &[
+                        (v(0., 0.171, -0.018), 0.012),
+                        (d * 0.048 + v(0., 0.255, -0.018), 0.009),
+                        (d * 0.061 + v(0., 0.32, -0.018), 0.001),
+                    ],
+                    5,
+                    IRON,
+                );
+            }
+            hoop(s, v(0., 0.24, -0.018), Vec3::X * 0.044, Vec3::Z * 0.044, 0.006, BRASS);
+        }
+        Held::Book => {
+            for x in [-1., 1.] {
+                let lean = Quat::from_rotation_x(0.55) * Quat::from_rotation_z(-x * 0.16);
+                let page = |u, d| v(x * 0.082, 0.072, -0.034) + lean * v(x * u, 0.011, d);
+                for side in [-1., 1.] {
+                    s.tube(
+                        &[(page(-0.073, side * 0.091), 0.003), (page(0.071, side * 0.091), 0.003), (page(0.071, 0.), 0.003)],
+                        5,
+                        BRASS,
+                    );
+                }
+                let p = page(0.028, 0.094);
+                s.rag(&[p, p + v(0.016, 0., 0.)], v(-0.021, -0.09, 0.051), 0.16, OXBLOOD);
+            }
+        }
+        Held::Relic => {
+            for y in [0.015, 0.087, 0.11] {
+                let r = 0.025 + y * 0.12;
+                hoop(s, v(0., y, -0.003), Vec3::X * r, Vec3::Z * r, 0.005, BRASS);
+            }
+            for j in 0..4 {
+                let x = (j as f32 - 1.5) * 0.021;
+                s.tube(&[(v(x, 0.196, -0.013), 0.011), (v(x, 0.205, -0.015), 0.011)], 8, BRASS);
+            }
         }
     }
     std::mem::take(s)
@@ -363,25 +468,47 @@ pub fn sleeve(left: bool) -> Shape {
     let s = &mut Shape::default();
     let skin = Stain(0x6e_58_48, 0.42);
     let mut c = Clay::new(0.012, 0.0012);
-    c.ball(v(m * 0.018, -0.006, 0.006), v(0.030, 0.043, 0.050), LEATHER);
+    // A hollow through the fist leaves room for the haft. The thumb crosses the index.
+    let point = |x, y, z| v(m * x, y, z);
+    c.bone(point(0.022, -0.020, 0.051), point(0.033, 0.015, -0.026), 0.025, 0.019, LEATHER);
+    c.soft(0.004);
     for i in 0..4 {
-        let z = -0.036 + i as f32 * 0.024;
-        let tuck = if i == 3 { 0.004 } else { 0.0 };
-        c.soft(0.005);
-        c.bone(v(m * 0.026, 0.030, z), v(m * -0.012, 0.034 - tuck, z - 0.003), 0.0135, 0.0125, LEATHER);
-        c.bone(v(m * -0.012, 0.034 - tuck, z - 0.003), v(m * -0.030, 0.006, z), 0.0120, 0.0110, skin);
-        c.bone(v(m * -0.030, 0.006, z), v(m * -0.016, -0.018, z + 0.002), 0.0110, 0.0095, skin);
+        let z = -0.034 + i as f32 * 0.022;
+        let r = [0.0115, 0.012, 0.011, 0.0095][i];
+        let tip = [0.0, 0.004, 0.001, -0.006][i];
+        let knuckle = point(0.023, 0.031, z);
+        let mid = point(-0.012, 0.034, z - 0.002);
+        let bend = point(-0.031, 0.008, z);
+        c.bone(point(0.033, 0.008, z), knuckle, 0.015, r, LEATHER);
+        c.bone(knuckle, mid, r, r * 0.93, LEATHER);
+        c.bone(mid, bend, r, r * 0.9, skin);
+        c.bone(bend, point(-0.018 + tip, -0.020, z + 0.004), r * 0.91, r * 0.78, skin);
     }
-    c.bone(v(m * 0.020, 0.018, -0.030), v(m * -0.004, 0.040, -0.070), 0.0145, 0.0110, LEATHER);
+    c.bone(point(0.024, -0.018, 0.013), point(0.009, -0.033, -0.032), 0.021, 0.014, LEATHER);
+    c.bone(point(0.009, -0.033, -0.032), point(-0.027, -0.017, -0.039), 0.014, 0.011, skin);
     c.soft(0.02);
     c.bone(v(m * 0.018, -0.022, 0.045), v(m * 0.050, -0.105, 0.24), 0.027, 0.036, WRAP);
     c.bone(v(m * 0.050, -0.105, 0.24), v(m * 0.085, -0.19, 0.44), 0.047, 0.062, Stain(0x1b_18_1d, 0.4));
-    c.fire(0.0075, s);
+    c.fire(0.005, s);
+    for i in 0..4 {
+        let z = -0.034 + i as f32 * 0.022;
+        s.tube(&[(point(0.033, 0.015, z), 0.012), (point(0.027, 0.036, z), 0.011), (point(0.008, 0.04, z), 0.008)], 7, IRON);
+        s.rivet(point(0.028, 0.041, z), BRASS);
+    }
+    for t in [0.08, 0.79] {
+        let a = point(0.018, -0.022, 0.045).lerp(point(0.05, -0.105, 0.24), t);
+        s.tube(&[(a, 0.035 + t * 0.009), (a + point(0.004, -0.008, 0.02), 0.036 + t * 0.009)], 10, LEATHER);
+        s.rivet(a + point(0.005, 0.033 + t * 0.009, 0.019), BRASS);
+    }
     // The turns of the bandage.
     for i in 0..7 {
         let t = i as f32 / 7.0;
         let p = v(m * 0.018, -0.022, 0.045).lerp(v(m * 0.050, -0.105, 0.24), t);
-        s.tube(&[(p, 0.0295 + t * 0.008), (p + v(m * 0.004, -0.006, 0.016), 0.0305 + t * 0.008)], 8, WRAP.dim(if i % 3 == 1 { 0.6 } else { 0.95 }));
+        s.tube(
+            &[(p, 0.0295 + t * 0.008), (p + v(m * 0.004, -0.006, 0.016), 0.0305 + t * 0.008)],
+            8,
+            WRAP.dim(if i % 3 == 1 { 0.6 } else { 0.95 }),
+        );
     }
     s.rag(&[v(m * 0.030, -0.075, 0.10), v(m * 0.034, -0.09, 0.15)], v(0.0, -0.09, 0.01), 0.7, WRAP.dim(0.7));
     // The cuff of the coat, and what holds it.
@@ -396,13 +523,25 @@ pub fn shield() -> Shape {
     for i in 0..5 {
         let x = -0.18 + i as f32 * 0.09;
         let tall = 0.30 - (x * x) * 1.6 + if i == 3 { -0.03 } else { 0.0 };
-        c.slab(v(x, 0.0, -0.02 + x * x * 0.55), v(0.043, tall, 0.014), 0.006, Quat::from_rotation_y(-x * 1.1), HAFT.dim(if i % 2 == 0 { 1.0 } else { 0.8 }));
+        c.slab(
+            v(x, 0.0, -0.02 + x * x * 0.55),
+            v(0.043, tall, 0.014),
+            0.006,
+            Quat::from_rotation_y(-x * 1.1),
+            HAFT.dim(if i % 2 == 0 { 1.0 } else { 0.8 }),
+        );
     }
     c.fire(0.011, s);
     let mut c = Clay::new(0.010, 0.0025);
     c.ball(v(0.0, 0.0, -0.035), v(0.072, 0.072, 0.045), IRON);
     c.slab(v(0.0, 0.0, -0.036), v(0.018, 0.29, 0.007), 0.004, Quat::IDENTITY, IRON);
-    c.slab(v(0.0, 0.12, -0.030), v(0.19, 0.016, 0.008), 0.004, Quat::IDENTITY, IRON).slab(v(0.0, -0.13, -0.030), v(0.18, 0.016, 0.008), 0.004, Quat::IDENTITY, IRON);
+    c.slab(v(0.0, 0.12, -0.030), v(0.19, 0.016, 0.008), 0.004, Quat::IDENTITY, IRON).slab(
+        v(0.0, -0.13, -0.030),
+        v(0.18, 0.016, 0.008),
+        0.004,
+        Quat::IDENTITY,
+        IRON,
+    );
     c.fire(0.0105, s);
     for i in 0..18 {
         let a = i as f32 / 18.0 * TAU;
@@ -420,6 +559,20 @@ pub fn shield() -> Shape {
     }
     // The arm goes through a strap behind it.
     s.tube(&[(v(-0.05, 0.05, 0.0), 0.010), (v(-0.02, 0.0, 0.03), 0.010), (v(-0.05, -0.05, 0.0), 0.010)], 5, LEATHER);
+    hoop(s, v(0., 0., -0.044), Vec3::X * 0.073, Vec3::Y * 0.073, 0.008, BRASS);
+    for x in [-1., 1.] {
+        for y in [-1., 1.] {
+            s.tube(
+                &[
+                    (v(x * 0.042, y * 0.05, -0.046), 0.013),
+                    (v(x * 0.155, y * 0.128, -0.032), 0.007),
+                    (v(x * 0.192, y * 0.22, -0.01), 0.003),
+                ],
+                5,
+                BRASS,
+            );
+        }
+    }
     std::mem::take(s)
 }
 
@@ -435,11 +588,208 @@ pub fn hand_lamp(lit: bool) -> Shape {
     for i in 0..5 {
         let a = i as f32 / 5.0 * TAU + 0.3;
         let p = v(a.cos() * 0.050, 0.0, a.sin() * 0.050);
-        s.tube(&[(p + v(0.0, -0.155, 0.0), 0.0055), (p * 1.14 + v(0.0, -0.22, 0.0), 0.0055), (p + v(0.0, -0.29, 0.0), 0.0055)], 4, IRON);
+        s.tube(
+            &[(p + v(0.0, -0.155, 0.0), 0.0055), (p * 1.14 + v(0.0, -0.22, 0.0), 0.0055), (p + v(0.0, -0.29, 0.0), 0.0055)],
+            4,
+            IRON,
+        );
     }
     s.tube(&[(v(0.0, -0.285, 0.0), 0.018), (v(0.0, -0.245, 0.0), 0.016)], 7, Stain(0x8a_7c_5c, 0.3));
     if lit {
         s.flame(v(0.0, -0.245, 0.0), 0.075);
     }
+    for y in [-0.158, -0.286] {
+        hoop(s, v(0., y, 0.), Vec3::X * 0.056, Vec3::Z * 0.056, 0.006, BRASS);
+    }
+    s.tube(&[(v(0., 0., -0.046), 0.015), (v(0., 0., 0.046), 0.015)], 8, LEATHER);
     std::mem::take(s)
+}
+
+// Old brass is worn bright where hands and straps polish it.
+const BRASS: Stain = Stain(0xb6_83_47, 0.24);
+const EDGE: Stain = Stain(0xa4_ad_b2, 0.2);
+const OXBLOOD: Stain = Stain(0x67_20_1d, 0.36);
+
+fn ferrule(s: &mut Shape, z: f32, r: f32) {
+    let at = |d| v(0., 0., z + d);
+    s.tube(
+        &[(at(-0.027), r * 0.8), (at(-0.014), r), (at(0.014), r), (at(0.027), r * 0.8)],
+        10,
+        IRON,
+    );
+    s.tube(&[(at(-0.007), r * 1.04), (at(0.007), r * 1.04)], 10, BRASS);
+}
+
+fn hoop(s: &mut Shape, at: Vec3, u: Vec3, w: Vec3, r: f32, ink: Stain) {
+    let points: Vec<_> = (0..=24)
+        .map(|i| {
+            let a = TAU * i as f32 / 24.;
+            (at + u * a.cos() + w * a.sin(), r)
+        })
+        .collect();
+    s.tube(&points, 6, ink);
+}
+
+// The guards, sockets and counterweights sit on the same local axis as the grip.
+fn fittings(s: &mut Shape, w: Weapon) {
+    let z = |d| v(0., 0., d);
+    // Wind a continuous leather binding around the long haft. The ends tuck under brass collars.
+    if matches!(w, Weapon::Spear | Weapon::Staff | Weapon::Halberd | Weapon::Maul | Weapon::Axe | Weapon::Mace | Weapon::Flail) {
+        let end = match w {
+            Weapon::Spear | Weapon::Halberd => -0.46,
+            Weapon::Staff | Weapon::Maul => -0.37,
+            _ => -0.24,
+        };
+        let radius = if w == Weapon::Maul { 0.026 } else { 0.022 };
+        let bind = if matches!(w, Weapon::Spear | Weapon::Maul | Weapon::Staff) { OXBLOOD } else { WRAP };
+        s.tube(&[(z(0.074), radius), (z(end), radius)], 9, bind);
+        let winding: Vec<_> = (0..=64)
+            .map(|i| {
+                let t = i as f32 / 64.0;
+                let a = t * TAU * 8.0;
+                (v(radius * a.sin(), radius * a.cos(), 0.074 + t * (end - 0.074)), 0.004)
+            })
+            .collect();
+        s.tube(&winding, 4, LEATHER);
+        for at in [0.074, end] {
+            ferrule(s, at, radius + 0.006);
+        }
+    }
+    match w {
+        Weapon::Dagger | Weapon::Sword | Weapon::Shortsword | Weapon::Greatblade | Weapon::Rapier => {
+            let (guard, butt, span, sweep, ink) = match w {
+                Weapon::Dagger => (-0.061, 0.081, 0.066, 0.044, BRASS),
+                Weapon::Sword => (-0.086, 0.121, 0.153, -0.064, BRASS),
+                Weapon::Greatblade => (-0.138, 0.284, 0.218, -0.121, EDGE),
+                Weapon::Rapier => (-0.071, 0.104, 0.128, 0.066, BRASS),
+                _ => (-0.078, 0.104, 0.094, -0.069, BRONZE.dim(1.85)),
+            };
+            let r = span * 0.091 + 0.005;
+            for side in [-1., 1.] {
+                let root = v(0., side * span * 0.63, guard);
+                let tip = v(0., side * span, guard + sweep);
+                s.tube(&[(z(guard), r * 1.5), (root, r * 0.68), (tip, r * 0.14)], 6, ink);
+                s.bow(root, v(0., side * span * 0.48, guard + sweep * 0.63), z(guard + sweep * 0.48), r * 0.42, 0.005, IRON);
+                s.tube(&[(z(guard), r * 1.72), (v(side * r * 2., 0., guard), r)], 8, ink);
+                s.tube(&[(v(side * r * 1.88, 0., guard), r * 0.75), (v(side * r * 2.35, 0., guard), r * 0.45)], 6, OXBLOOD);
+            }
+            ferrule(s, butt - 0.022, r * 0.5 + 0.016);
+            hoop(s, z(butt), Vec3::Y * r * 1.37, Vec3::Z * r * 1.37, 0.006, ink);
+            if w == Weapon::Rapier {
+                for i in 0..4 {
+                    let x = (i as f32 - 1.5) * 0.043;
+                    s.bow(z(butt), v(x, -0.16, 0.039), v(0., -0.078, guard), 0.006, 0.005, BRASS);
+                }
+            }
+        }
+        Weapon::Axe | Weapon::Halberd => {
+            let hub = if w == Weapon::Axe { -0.60 } else { -1.125 };
+            ferrule(s, hub + 0.092, 0.029);
+            for side in [-1., 1.] {
+                let x = 0.023 * side;
+                s.tube(&[(v(x * 0.5, 0., hub + 0.25), 0.003), (v(x, 0., hub), 0.017), (v(0., -0.153, hub - 0.016), 0.003)], 6, BRASS);
+                s.bow(v(x, 0., hub), v(x, -0.095, hub + 0.081), v(0., -0.158, hub + 0.07), 0.013, 0.004, EDGE);
+            }
+            if w == Weapon::Axe {
+                s.blade(
+                    &[(hub + 0.063, 0.012, 0.024, 0.006), (hub, 0.0, 0.133, 0.018), (hub - 0.033, 0.068, 0.161, 0.003)],
+                    STEEL,
+                    0.4,
+                );
+            } else {
+                s.blade(&[(-1.17, -0.034, 0.036, 0.014), (-1.29, -0.063, 0.066, 0.012), (-1.5, 0., 0.003, 0.003)], EDGE, 0.4);
+            }
+        }
+        Weapon::Spear => {
+            ferrule(s, -1.22, 0.031);
+            ferrule(s, 0.69, 0.023);
+            for side in [-1., 1.] {
+                s.bow(z(-1.212), v(0., side * 0.147, -1.234), v(0., side * 0.115, -1.355), 0.021, 0.002, STEEL);
+                s.rag(&[z(-1.18), z(-1.11)], v(side * 0.056, -0.151, 0.304 + side * 0.075), 0.39, OXBLOOD);
+            }
+        }
+        Weapon::Bow => {
+            for side in [-1., 1.] {
+                let base = v(0., side * 0.072, 0.017);
+                s.bow(base, v(0., side * 0.17, -0.098), v(0., side * 0.365, 0.123), 0.018, 0.006, BONE.dim(1.36));
+                for j in 0..4 {
+                    let k = j as f32 * 0.034;
+                    let a = base + v(0., k * side, k * 0.34);
+                    s.tube(&[(a, 0.024), (a + v(0., side * 0.015, 0.004), 0.024)], 9, BRASS);
+                }
+            }
+        }
+        Weapon::Staff => {
+            ferrule(s, -0.811, 0.039);
+            hoop(s, z(-0.96), Vec3::Y * 0.124, Vec3::Z * 0.145, 0.012, BRASS);
+            for i in 0..9 {
+                let a = TAU * i as f32 / 9.;
+                let d = v(0., a.sin() * 0.124, a.cos() * 0.145);
+                s.tube(&[(z(-0.96) + d, 0.015), (z(-0.96) + d * 1.47, 0.001)], 5, BONE);
+            }
+            s.tube(&[(z(-0.937), 0.021), (z(-1.11), 0.01)], 6, BRASS);
+        }
+        Weapon::Handbell => {
+            for (d, r) in [(-0.33, 0.104), (-0.273, 0.078), (-0.177, 0.057)] {
+                hoop(s, z(d), Vec3::X * r, Vec3::Y * r, 0.006, BRASS);
+            }
+            for i in 0..10 {
+                let a = TAU * i as f32 / 10.;
+                let d = v(a.cos(), a.sin(), 0.);
+                s.tube(&[(z(-0.172) + d * 0.052, 0.008), (z(-0.25) + d * 0.072, 0.004), (z(-0.33) + d * 0.104, 0.009)], 6, IRON);
+            }
+        }
+        Weapon::Mace | Weapon::Flail => {
+            let hub = if w == Weapon::Mace { -0.575 } else { -0.735 };
+            ferrule(s, if w == Weapon::Mace { -0.472 } else { -0.332 }, 0.03);
+            for i in 0..7 {
+                let a = TAU * i as f32 / 7.;
+                let d = v(a.cos(), a.sin(), 0.);
+                let reach = if w == Weapon::Mace { 0.119 } else { 0.136 };
+                s.tube(&[(z(hub) + d * 0.03, 0.024), (z(hub) + d * 0.079, 0.015), (z(hub - 0.022) + d * reach, 0.001)], 5, EDGE);
+            }
+        }
+        Weapon::Maul => {
+            ferrule(s, -0.787, 0.039);
+            for side in [-1., 1.] {
+                let a = v(side * 0.078, 0., -0.90);
+                hoop(s, a, Vec3::Y * 0.075, Vec3::Z * 0.071, 0.009, BRASS);
+                for k in [-1., 1.] {
+                    s.tube(&[(a + v(0., k * 0.146, 0.), 0.01), (a, 0.024), (a + v(0., -k * 0.03, 0.073), 0.006)], 6, IRON);
+                }
+                let y = side * 0.158;
+                for j in -2..=2 {
+                    let p = v(0., y, -0.9 + j as f32 * 0.03);
+                    s.tube(&[(p, 0.025), (p + Vec3::Y * side * 0.045, 0.008)], 5, STEEL);
+                }
+            }
+        }
+        Weapon::Crossbow => {
+            for side in [-1., 1.] {
+                let x = side * 0.017;
+                s.tube(&[(v(x, 0.035, -0.33), 0.009), (v(x, 0.032, -0.06), 0.012), (v(x, 0.007, 0.08), 0.017)], 6, BRASS);
+                s.bow(v(x, 0.032, -0.24), v(side * 0.098, 0.037, -0.346), v(side * 0.212, 0.04, -0.245), 0.017, 0.005, HAFT.dim(1.64));
+            }
+            hoop(s, z(-0.36) + Vec3::Y * 0.034, Vec3::X * 0.054, Vec3::Z * 0.056, 0.007, IRON);
+        }
+        Weapon::Scythe | Weapon::Hooks => {
+            let long = w == Weapon::Scythe;
+            let d = if long { -1.084 } else { -0.435 };
+            ferrule(s, if long { -1.01 } else { -0.154 }, 0.026);
+            if long {
+                s.bow(z(d), v(0., 0.192, d), v(0., 0.1, d - 0.114), 0.028, 0.003, STEEL);
+                s.bow(z(d + 0.21), v(0., -0.04, d - 0.02), v(0., -0.266, d - 0.044), 0.019, 0.009, BRASS);
+            } else {
+                s.bow(z(-0.16), v(0., 0.17, -0.49), v(0., 0.004, -0.47), 0.012, 0.002, EDGE);
+            }
+        }
+        Weapon::Lantern => {
+            for d in [-0.666, -0.804] {
+                hoop(s, z(d), Vec3::X * 0.082, Vec3::Y * 0.082, 0.009, BRASS);
+            }
+            for side in [-1., 1.] {
+                s.bow(z(-0.625), v(0., side * 0.205, -0.715), z(-0.889), 0.014, 0.008, STEEL);
+            }
+        }
+    }
 }

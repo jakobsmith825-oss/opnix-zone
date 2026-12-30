@@ -193,6 +193,36 @@ impl Shape {
         self.seed
     }
 
+    /// Sample a smooth patch on the unit square. The row direction crossed with
+    /// the column direction points out. Neighbouring cells share vertices.
+    pub fn patch(&mut self, cols: usize, rows: usize, sample: impl Fn(f32, f32) -> (Vec3, Stain)) {
+        if cols == 0 || rows == 0 {
+            return;
+        }
+        let start = self.lit.at.len();
+        let stride = cols + 1;
+        for y in 0..=rows {
+            for x in 0..=cols {
+                let (p, ink) = sample(x as f32 / cols as f32, y as f32 / rows as f32);
+                self.lit.put(p, Vec3::Y, ink.linear());
+            }
+        }
+        for y in 0..=rows {
+            for x in 0..=cols {
+                let i = start + y * stride + x;
+                let at = |j| Vec3::from_array(self.lit.at[j]);
+                let across = at(if x < cols { i + 1 } else { i }) - at(if x > 0 { i - 1 } else { i });
+                let up = at(if y < rows { i + stride } else { i }) - at(if y > 0 { i - stride } else { i });
+                self.lit.normal[i] = up.cross(across).normalize_or(Vec3::Y).to_array();
+                if x < cols && y < rows {
+                    let a = i as u32;
+                    let b = (i + stride) as u32;
+                    self.lit.index.extend([a, b, a + 1, a + 1, b, b + 1]);
+                }
+            }
+        }
+    }
+
     /// A tube through these places, so thick at each.
     pub fn tube(&mut self, path: &[(Vec3, f32)], sides: usize, stain: Stain) -> &mut Self {
         let seed = self.seed();
@@ -700,6 +730,15 @@ mod tests {
             let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(s.lit.at[t[i] as usize]));
             assert!((b - a).cross(c - a).dot(a + b + c) >= -1e-9, "wound inward at {a}");
         }
+    }
+
+    #[test]
+    fn patch_shares_vertices_and_faces_forward() {
+        let mut s = Shape::default();
+        s.patch(4, 3, |u, v| (Vec3::new(u, v, 0.0), Stain(0xabcdef, 0.0)));
+        assert_eq!(s.many(), 24);
+        assert_eq!(s.lit.at.len(), 20);
+        assert!(s.corners().iter().all(|(_, n)| n.z < -0.99));
     }
 
     #[test]

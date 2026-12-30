@@ -262,13 +262,21 @@ and look pitch in its `pitch` byte, so everyone sees what everyone is doing.
   background threads at startup and mixed by `oz_client::audio`.
 * **Sky** is a generated cubemap; day/night is a blend driven by `MatchState::daylight`.
 
-## HUSH guardian models
+## HUSH character models
 
 `hush::client::beings::anatomy` builds six parts for each creature. Guardian
 equipment in `beings/regalia.rs` follows the part it joins. The grip and
 weapon share the held vertices used by the animator. The cuff belongs to
 the arm and overlaps the palm at the wrist. The game counts triangles on
 both lit and glowing surfaces before accepting a model in its body test.
+
+The portrait and the other players in a session use the same delver model.
+Its face comes from `heads`, which also builds the townspeople. Weapon fittings
+are part of `steel::weapon` before equipment effects are applied.
+
+`oz_engine` provides `Shape::patch` for continuous surfaces such as faces and
+coat panels. Adjacent cells share vertices. The row tangent crossed with the
+column tangent gives the outward normal, so reverse one axis for a lining.
 
 ## Drawing smoothly, at any size of screen
 
