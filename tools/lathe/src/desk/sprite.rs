@@ -252,9 +252,18 @@ impl Desk {
         }
         b.frame = b.frame.min(s.frames.len().saturating_sub(1));
         b.clock += ui.input(|i| i.stable_dt).min(0.1);
-        if let Some(new) = Self::drawn_after(ui.ctx(), b, &self.project) {
-            s = new;
-            (b.frame, b.reel, b.picked) = (0, (!s.reels.is_empty()).then_some(0), None);
+        if let Some((model, new, over)) = Self::drawn_after(ui.ctx(), b, &self.project) {
+            // (An empty one that waits for its picture is not left lying there.)
+            if over || s.frames.iter().flatten().all(|r| r.chars().all(|c| c == '.')) {
+                s = new;
+                (b.frame, b.reel, b.picked) = (0, (!s.reels.is_empty()).then_some(0), None);
+            } else {
+                let own = self.project.free_name(Shelf::Sprites, &model);
+                self.put(Shelf::Sprites, &own, &new);
+                self.show(Shelf::Sprites, &own);
+                self.say(&format!("{} IS A NEW SPRITE", own.to_uppercase()), false);
+                return;
+            }
         }
         let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
         egui::Panel::right("inks").default_size(232.0).show(ui, |ui| {
@@ -665,8 +674,9 @@ impl Desk {
         }
     }
 
-    /// The box in which a sprite is drawn after a model. Gives it once that is wanted.
-    fn drawn_after(ctx: &egui::Context, b: &mut Bench, project: &oz_lathe::project::Project) -> Option<Sprite> {
+    /// The box in which a sprite is drawn after a model. Gives the name of that model and the
+    /// sprite once that is wanted, and whether it takes the place of the one that is open.
+    fn drawn_after(ctx: &egui::Context, b: &mut Bench, project: &oz_lathe::project::Project) -> Option<(String, Sprite, bool)> {
         let (mut name, mut how) = b.after.clone()?;
         let (mut open, mut done) = (true, None);
         egui::Window::new("A SPRITE FROM A MODEL").open(&mut open).collapsible(false).resizable(false).default_pos(ctx.content_rect().center() - vec2(240.0, 220.0)).show(ctx, |ui| {
@@ -710,8 +720,11 @@ impl Desk {
             let (w, h) = made.size();
             ui.label(theme::dim(format!("{w} x {h} PIXELS   {} PICTURES   {} COLORS   {}", made.frames.len(), made.inks.len(), made.reels.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", "))));
             ui.horizontal(|ui| {
-                if theme::press(ui, None, "DRAW IT", theme::Press::Hot).on_hover_text("In place of what this sprite is now. Undo brings that back").clicked() {
-                    done = Some((*made).clone());
+                if theme::press(ui, None, "DRAW IT", theme::Press::Hot).on_hover_text("As a new sprite with the name of the model").clicked() {
+                    done = Some((name.clone(), (*made).clone(), false));
+                }
+                if theme::press(ui, None, "OVER THIS ONE", theme::Press::Plain).on_hover_text("In place of what the open sprite is now. Undo brings that back").clicked() {
+                    done = Some((name.clone(), (*made).clone(), true));
                 }
                 ui.label(theme::dim("THEN GO OVER IT BY HAND"));
             });
