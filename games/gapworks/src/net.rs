@@ -14,7 +14,7 @@ pub const PORT: u16 = 27_690;
 /// Frames a second from the host.
 pub const FRAMES: f32 = 20.0;
 pub const MOST: usize = 8;
-const VERSION: u16 = 6;
+const VERSION: u16 = 7;
 /// `Rules::level` and `Room::level` for a level the host made.
 pub const HOMEMADE: u8 = 255;
 /// Robots have numbers from here on.

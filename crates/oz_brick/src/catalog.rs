@@ -46,7 +46,7 @@ fn new(id: &'static str, name: &'static str, blurb: &'static str, family: Family
     PartDef {
         id, name, blurb, family, unlock, colour,
         cells: Vec::new(), sockets: Vec::new(), nodes: 1, joints: Vec::new(), gearing: Vec::new(), collide: Vec::new(), looks: Vec::new(),
-        device: None, rim: None, tie: None, density: None, lift: 0.0, sail: 0.0, drag: 0.0, bounce: 0.0, bite: 1.0, cut: 0.0, tough: 1.0, symmetric: 2, axle: false,
+        device: None, rim: None, tie: None, density: None, lift: 0.0, sail: 0.0, pitch: 0.0, flex: 0.0, drag: 0.0, bounce: 0.0, bite: 1.0, cut: 0.0, tough: 1.0, symmetric: 2, axle: false,
     }
 }
 
@@ -558,7 +558,7 @@ fn make() -> Vec<PartDef> {
             .solid(o, ivec3(1, 0, 1), 0, 1.0)
             .look(0, Prim::Block(vec3(1.98, 0.98, 1.98)), vec3(0.5, 0.0, 0.5), Tint::Main).look(0, Prim::Block(vec3(1.3, 0.1, 0.5)), vec3(0.5, 0.49, 0.15), Tint::Glow(0x4cff8a)).look(0, Prim::Disc(0.06, 1.2), vec3(-0.2, 1.0, 1.1), Tint::Metal).turned(Quat::from_rotation_z(FRAC_PI_2))
             .device(D::Receiver).weighs(0.4),
-        new("battery", "Battery", "Feeds more motors. Without enough power everything slows down.", Family::Control, 5, GREEN).solid(o, ivec3(1, 0, 0), 0, 1.0)
+        new("battery", "Battery", "Everything powered gets up to half as strong again. Many motors need one just to keep up.", Family::Control, 5, GREEN).solid(o, ivec3(1, 0, 0), 0, 1.0)
             .look(0, Prim::Block(vec3(1.98, 0.98, 0.98)), vec3(0.5, 0.0, 0.0), Tint::Main).look(0, Prim::Block(vec3(0.4, 0.12, 0.6)), vec3(0.0, 0.5, 0.0), Tint::Metal).look(0, Prim::Block(vec3(0.4, 0.12, 0.6)), vec3(1.0, 0.5, 0.0), Tint::Glow(0xffe060))
             .device(D::Battery { power: 6.0 }).weighs(0.7),
         gadget("bumper", "Bumper Switch", "On while its front touches something.", Family::Control, 14, YELLOW).look(0, Prim::Block(vec3(0.16, 0.8, 0.8)), vec3(0.42, 0.0, 0.0), Tint::Glow(0xff5040)).device(D::Bumper),
@@ -597,10 +597,10 @@ fn make() -> Vec<PartDef> {
     ];
     parts.iter_mut().find(|p| p.id == "winch").unwrap().tie = Some(vec3(0.5, 0.0, 0.0));
     let spoiler = {
-        let mut p = show("spoiler", "Spoiler", "Real downforce. A little.", 16, RED);
+        let mut p = show("spoiler", "Spoiler", "Presses the wheels down at speed, for grip in fast bends.", 16, RED);
         for z in 1..4 { p = p.cell(ivec3(0, 0, z), 0); }
-        p = p.socket(ivec3(0, 0, 3), &[IVec3::NEG_Y], 0);
-        p.sail = 3.0;
+        for z in 1..4 { p = p.socket(ivec3(0, 0, z), &[IVec3::NEG_Y], 0); }
+        (p.sail, p.pitch) = (6.0, 0.2);
         p.look(0, Prim::Block(vec3(0.9, 0.16, 3.96)), vec3(-0.1, 0.35, 1.5), Tint::Main).turned(Quat::from_rotation_z(-0.2)).look(0, Prim::Block(vec3(0.5, 0.8, 0.2)), vec3(0.0, -0.1, 0.0), Tint::Dark).look(0, Prim::Block(vec3(0.5, 0.8, 0.2)), vec3(0.0, -0.1, 3.0), Tint::Dark)
     };
     parts.push(spoiler);

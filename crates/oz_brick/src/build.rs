@@ -657,6 +657,14 @@ impl Build {
         (used, devices().map(|(_, d)| d.supply()).sum())
     }
 
+    /// How strong everything is at full use: 1 is as written on the parts, less when there is not
+    /// enough power, more with batteries to spare.
+    pub fn strength(&self) -> f32 {
+        let (need, have) = self.power();
+        let batteries = self.parts.iter().filter_map(|p| p.def().device).filter(|d| matches!(d, Device::Battery { .. })).map(Device::supply).sum();
+        strength(need, have, batteries)
+    }
+
     /// What stands between this machine and working.
     pub fn problems(&self) -> Vec<Problem> {
         let mut out = Vec::new();
@@ -699,6 +707,13 @@ impl Build {
                 whole.iter_mut().filter(|w| **w == b).for_each(|w| *w = a);
             }
         }
+        // A wheel or gear locked to what should carry it does nothing.
+        let frame = s.body[self.index(receiver.id).unwrap()][0];
+        for (i, p) in self.parts.iter().enumerate() {
+            let d = p.def();
+            let round = d.nodes == 1 && (d.rim.is_some() || d.family == Family::Wheels && d.device.is_none() && d.collide.iter().any(|c| matches!(c.solid, Solid::Disc(..))));
+            if round && s.body[i][0] == frame { say(format!("{} cannot turn: it is fixed to the frame. Put it on a motor's shaft or an Axle Hub.", d.name), Some(p.id), false) }
+        }
         let main = whole[s.body[self.index(receiver.id).unwrap()][0]];
         let loose: Vec<&Part> = self.parts.iter().enumerate().filter(|(i, _)| whole[s.body[*i][0]] != main).map(|(_, p)| p).collect();
         if let Some(first) = loose.first() {
@@ -706,6 +721,16 @@ impl Build {
         }
         out
     }
+}
+
+/// The most that spare batteries add to the strength of motors and all else that is powered.
+pub const BOOST: f32 = 0.5;
+
+/// How strong everything is that needs `need`, with `have` of power, `batteries` of it from batteries.
+/// The receiver alone only feeds; what a battery has to spare makes everything stronger and faster.
+pub fn strength(need: f32, have: f32, batteries: f32) -> f32 {
+    if need > have { return have / need }
+    1.0 + BOOST * ((have - need).min(batteries) / need.max(1.0)).min(1.0)
 }
 
 pub fn collide_mass(part: &Part, c: &Collide) -> f32 {

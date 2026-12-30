@@ -63,6 +63,16 @@ impl<T: Clone> History<T> {
         while self.steps.len() > self.keep { self.forget() }
     }
 
+    /// Forgets the step just begun, when nothing came of it: its state is as before.
+    pub fn take_back(&mut self) {
+        let last = self.steps.len() - 1;
+        if self.at != last { return }
+        let Some(p) = self.steps[last].parent else { return };
+        self.steps.pop();
+        self.at = p;
+        self.steps[p].next = self.steps.iter().rposition(|s| s.parent == Some(p));
+    }
+
     /// Is there anything before this?
     pub fn can_undo(&self) -> bool {
         self.steps[self.at].parent.is_some()
@@ -197,6 +207,19 @@ mod tests {
         d.0 = 3;
         assert_eq!(d.1.look(&d.0, 1), Some((&3, Some(&0))));
         assert!(d.undo() && d.0 == 0 && d.redo() && d.0 == 3);
+    }
+
+    #[test]
+    fn a_step_that_came_to_nothing_leaves_no_trace() {
+        let mut d = Desk(0, History::new(0));
+        d.set(1);
+        d.undo();
+        d.1.begin(&d.0);
+        d.1.take_back();
+        assert_eq!((d.1.rows().len(), d.redo(), d.0), (2, true, 1));
+        d.undo();
+        d.1.take_back();
+        assert_eq!(d.1.rows().len(), 2, "only the newest can be taken back");
     }
 
     #[test]

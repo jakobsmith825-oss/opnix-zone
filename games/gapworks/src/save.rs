@@ -41,6 +41,8 @@ pub struct Settings {
     pub swap_sticks: bool,
     pub vibration: f32,
     pub keys: BTreeMap<String, String>,
+    /// Keys, mouse and controller buttons of the workbench and so on that were changed.
+    pub jobs: BTreeMap<String, Vec<String>>,
     // Workbench
     pub grid: bool,
     pub balance: bool,
@@ -86,6 +88,7 @@ impl Default for Settings {
             master: 0.8, effects: 0.9, motors: 0.6, music: 0.5, clicks: 0.6,
             orbit: 1.0, pan: 1.0, zoom: 1.0, invert_x: false, invert_y: false, pointer: 1.0, deadzone: 0.15, swap_sticks: false, vibration: 0.7,
             keys: DEFAULT_KEYS.iter().map(|(c, k)| (format!("{c:?}"), (*k).to_string())).collect(),
+            jobs: BTreeMap::new(),
             grid: true, balance: true, auto_turn: true, drag_place: false, keep_part: true, wires_always: false, problems: true,
             camera: 0, cam_distance: 1.0, cam_ease: 0.5, shake: 0.5, game_speed: 1.0, auto_reset: true, tips: true, show_pad: true, ghost: true,
             ui_scale: 1.0, contrast: false, calm: false, wire_marks: true,
@@ -578,6 +581,31 @@ mod tests {
         // Files from older versions simply lack fields.
         assert_eq!(serde_json::from_str::<Settings>("{\"fov\": 50}").unwrap().fov, 50.0);
         assert!(rows().iter().all(|r| r.tab < TABS.len()));
+    }
+
+    /// A machine a player sent in, because it did not work: its axles now turn and it drives.
+    #[test]
+    fn a_players_machine_drives() {
+        let code = concat!(
+            "GAPWORKS2:eNqlkr1ugzAUhV8lurNT4QsqiLHt0KEdO0Wo4scKKNiOnKaoQrx7rw0mJFRdIqb7+fPxAdODghTefzYyL+tGCWBwhHS3g0LkMgG25RHj9AQZu2HByIwoRfMtDOGEoadkmkbtRxfJRrS4",
+            "PheEYjsznlyTrZe6Woj2U3qMf+Jw2l+YpjwgjgeF=nipv7QZmavv1D11SnwjXECMvHrdioeu+lrE+fg583GE8aVp63E0uTd4fjH7VV1wfPl+RlfoRe8R4=NmVytjUNrLiqahs0MPz3WulGghDQbGA8",
+            "YfArt4sIsB60HlUtCdT9aG2ytvzydahrePI5AqGzXNL7pTjujK7nnVbUX6SeX0k1DuQL34OhLvjMR1ZLiIfFoG=peUDb8DE8VD",
+        );
+        let b = unshare(code).expect("the code opens");
+        assert_eq!(unshare(&share(&b)).unwrap(), b);
+        let mut sim = oz_brick::sim::Sim::new(oz_brick::levels::yard().clone());
+        sim.add_machine(b.clone(), 0.0);
+        sim.run(0.5);
+        let from = sim.receiver_at(0).unwrap();
+        let pads = b.channels.iter().filter_map(|c| c.plus.first().copied());
+        for c in pads { sim.machines[0].pad.set(c, 1.0) }
+        let mut worst = 0.0_f32;
+        for _ in 0..240 { sim.step(); worst = worst.max(sim.worst_gap(0).0) }
+        let went = sim.receiver_at(0).unwrap() - from;
+        // Geared up nine times it is slow to get going, but it goes, and straight.
+        assert!(went.x.abs() > 6.0 && went.z.abs() < 2.0, "went {went}");
+        assert!(worst < 0.1, "a joint came {worst} apart");
+        assert!(sim.is_finite());
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! on a ray and a click, so tests drive it exactly as a mouse or a stick-moved pointer does.
 
 use bevy::{math::{IVec3, Vec3}, platform::collections::{HashMap, HashSet}};
+use oz_core::history::History;
 use oz_brick::{
     control::Channel,
     build::{Belt, Build, Finish, Part, PartId, Rope, RopeKind, Source, Sticker, Wire},
@@ -47,10 +48,10 @@ impl Tool {
 
     pub fn help(self) -> &'static str {
         match self {
-            Tool::Build => "Pick a part, point at a face, click. R, T and Y turn it.",
-            Tool::Select => "Click a part, or draw a box round many. Shift adds. Drag to move, Ctrl D copies.",
-            Tool::Paint => "Click a part to paint it. Alt-click picks up its paint.",
-            Tool::Sticker => "Click a face. Click again to take it off. R turns it.",
+            Tool::Build => "Pick a part, point at a face, click. {Turn}, {Tip} and {Roll} turn it. {RemoveHere} removes.",
+            Tool::Select => "Click a part, or draw a box round many. Shift adds. Drag to move, {Duplicate} copies.",
+            Tool::Paint => "Click a part to paint it. {Sample} picks up its paint.",
+            Tool::Sticker => "Click a face. Click again to take it off. {Turn} turns it.",
             Tool::Link => "Click two touching parts to let them slide past each other, or to lock them again.",
             Tool::Wire => "Pick a channel, or click a sensor. Then click what it should power.",
             Tool::Rope => "Click two parts with rope eyes. Winches and hooks have one too.",
@@ -90,16 +91,51 @@ pub enum Note {
     Placed,
     /// Put down, but its mirror image would have hung in the air.
     OneSided,
+    /// Put down, but both its halves would be locked to the same part, so it is loose there.
+    Loose,
     Removed,
     Clicked,
     Painted,
     Refused(&'static str),
 }
 
+/// What was done from one machine to the next, for the history: "+ Motor", "Moved 3 parts".
+pub fn told(was: Option<&Build>, now: &Build) -> String {
+    let Some(was) = was else { return if now.parts.is_empty() { "Empty mat".into() } else { "The beginning".into() } };
+    let many = |n: usize| if n == 1 { "1 part".to_string() } else { format!("{n} parts") };
+    let named = |p: Option<&&Part>, n: usize| if let (Some(p), 1) = (p, n) { p.def().name.to_string() } else { many(n) };
+    let old: HashMap<PartId, &Part> = was.parts.iter().map(|p| (p.id, p)).collect();
+    let new: HashMap<PartId, &Part> = now.parts.iter().map(|p| (p.id, p)).collect();
+    let added: Vec<&Part> = now.parts.iter().filter(|p| !old.contains_key(&p.id)).collect();
+    let gone: Vec<&Part> = was.parts.iter().filter(|p| !new.contains_key(&p.id)).collect();
+    if !added.is_empty() && gone.is_empty() { return format!("+ {}", named(added.first(), added.len())) }
+    if added.is_empty() && !gone.is_empty() { return format!("- {}", named(gone.first(), gone.len())) }
+    if !added.is_empty() {
+        let kinds = |l: &[&Part]| { let mut k: Vec<u16> = l.iter().map(|p| p.kind).collect(); k.sort_unstable(); k };
+        return if kinds(&added) == kinds(&gone) { format!("Moved {}", named(added.first(), added.len())) } else { format!("Swapped {} for {}", many(gone.len()), many(added.len())) };
+    }
+    let both = || now.parts.iter().filter_map(|p| Some((*old.get(&p.id)?, p)));
+    let count = |f: &dyn Fn(&Part, &Part) -> bool| both().filter(|(a, b)| f(a, b)).count();
+    for (word, n) in [
+        ("Moved", count(&|a, b| a.at != b.at || a.rot != b.rot)), ("Resized", count(&|a, b| a.kind != b.kind)),
+        ("Painted", count(&|a, b| a.colour != b.colour || a.finish != b.finish || a.material != b.material)),
+        ("Sticker on", count(&|a, b| a.stickers != b.stickers)), ("Adjusted", count(&|a, b| a.tune != b.tune)),
+    ] {
+        if n > 0 { return format!("{word} {}", many(n)) }
+    }
+    if was.wires != now.wires { return if now.wires.len() > was.wires.len() { "+ Wire" } else if now.wires.len() < was.wires.len() { "- Wire" } else { "Changed a wire" }.into() }
+    if was.ropes != now.ropes { return if now.ropes.len() >= was.ropes.len() { "+ Rope" } else { "- Rope" }.into() }
+    if was.belts != now.belts { return if now.belts.len() >= was.belts.len() { "+ Belt" } else { "- Belt" }.into() }
+    if was.cuts != now.cuts { return "Joined or loosened".into() }
+    if was.channels != now.channels { return "Controller".into() }
+    if was.name != now.name { return format!("Named {}", now.name) }
+    "No change".into()
+}
+
 pub struct Bench {
     pub build: Build,
-    undo: Vec<Build>,
-    redo: Vec<Build>,
+    /// Every machine this one has been, with all the ways it went.
+    pub past: History<Build>,
     pub tool: Tool,
     pub part: u16,
     /// The player's own turning, on top of the automatic one.
@@ -147,8 +183,9 @@ pub struct Bench {
 
 impl Default for Bench {
     fn default() -> Self {
+        let build = Build { name: "My machine".into(), ..Build::default() };
         Self {
-            build: Build { name: "My machine".into(), ..Build::default() }, undo: Vec::new(), redo: Vec::new(), tool: Tool::Build, part: kind("beam8"), spin: Orient(0), colour: [0xd8, 0x3a, 0x2f], brush: false,
+            past: History::new(build.clone()), build, tool: Tool::Build, part: kind("beam8"), spin: Orient(0), colour: [0xd8, 0x3a, 0x2f], brush: false,
             material: None, finish: Finish::Gloss, picture: 0, picture_turn: 0, selected: Vec::new(), hand: None, lifted: None, clipboard: None, first: None, channel: 0, mirror: false, ends: false, planes: [None; 3], last: Vec::new(), step: None,
             auto_turn: true, keep_part: true, drawer: Family::Beams, hover: None, ghost: Vec::new(), copies: Vec::new(), version: 1, owned: 0, limit: Default::default(),
         }
@@ -170,29 +207,25 @@ impl Bench {
     /// Starts afresh without a way back (another slot, another mode).
     pub fn open(&mut self, build: Build) {
         self.load(build);
-        self.undo.clear();
-        self.redo.clear();
+        self.past = History::new(self.build.clone());
     }
 
     pub fn owns(&self, d: &PartDef) -> bool {
         d.unlock <= self.owned && self.limit.allows(d)
     }
 
+    /// Call before a change: a new step begins.
     fn checkpoint(&mut self) {
-        self.undo.push(self.build.clone());
-        if self.undo.len() > 200 {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
+        self.past.begin(&self.build);
         self.version += 1;
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.lifted.is_some() || self.past.can_undo()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.lifted.is_none() && self.past.can_redo()
     }
 
     pub fn undo(&mut self) -> bool {
@@ -200,15 +233,26 @@ impl Bench {
             self.cancel();
             return true;
         }
-        let Some(b) = self.undo.pop() else { return false };
-        self.redo.push(std::mem::replace(&mut self.build, b));
-        self.after_time_travel();
-        true
+        let to = self.past.undo(&self.build);
+        self.become_(to)
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(b) = self.redo.pop() else { return false };
-        self.undo.push(std::mem::replace(&mut self.build, b));
+        if self.lifted.is_some() { return false }
+        let to = self.past.redo(&self.build);
+        self.become_(to)
+    }
+
+    /// To a step of the history, on whatever branch.
+    pub fn go_back_to(&mut self, step: u64) -> bool {
+        self.cancel();
+        let to = self.past.go(&self.build, step);
+        self.become_(to)
+    }
+
+    fn become_(&mut self, to: Option<Build>) -> bool {
+        let Some(b) = to else { return false };
+        self.build = b;
         self.after_time_travel();
         true
     }
@@ -239,6 +283,8 @@ impl Bench {
         let had = self.hand.is_some() || self.first.is_some();
         if let Some(b) = self.lifted.take() {
             self.build = b;
+            // It was only looked at.
+            self.past.take_back();
             self.version += 1;
         }
         self.drop_hand();
@@ -623,7 +669,7 @@ impl Bench {
                 self.last = new;
                 if !self.keep_part { self.tool = Tool::Select }
                 self.point(None);
-                if half { Note::OneSided } else { Note::Placed }
+                if self.last.first().zip(onto).is_some_and(|(a, b)| self.build.is_cut(*a, b)) { Note::Loose } else if half { Note::OneSided } else { Note::Placed }
             }
             Tool::Select => {
                 match on {
@@ -768,6 +814,21 @@ impl Bench {
             self.after_time_travel();
             self.point(None);
         }
+    }
+
+    /// What is under the pointer goes, whatever is selected or in hand.
+    pub fn remove_here(&mut self) -> Note {
+        // With a group in hand it is that which is let go of.
+        if self.hand.is_some() || self.first.is_some() { self.cancel(); return Note::Clicked }
+        let Some(id) = self.hover.and_then(|h| h.part) else {
+            self.selected.clear();
+            self.version += 1;
+            return Note::Clicked;
+        };
+        let mut ids = vec![id];
+        ids.extend(self.twins(id));
+        self.remove(&ids);
+        Note::Removed
     }
 
     /// Delete: the selection, or what is under the pointer.
@@ -1442,6 +1503,60 @@ mod tests {
         aim(&mut b, Vec3::new(0.0, 6.0, -30.0), Vec3::new(0.0, 0.0, -0.45));
         assert_eq!(b.click(false, false), Note::OneSided);
         assert_eq!(b.build.parts.len(), 2);
+    }
+
+    /// Going back and doing something else keeps what was there as a branch.
+    #[test]
+    fn undo_is_a_tree() {
+        let mut b = bench();
+        put(&mut b, "beam8", ABOVE, Vec3::new(0.0, -0.5, 0.0));
+        put(&mut b, "brick22", ABOVE, Vec3::new(0.0, 0.5, 0.0));
+        let first = b.build.clone();
+        assert!(b.undo());
+        put(&mut b, "weight", ABOVE, Vec3::new(0.0, 0.5, 0.0));
+        let second = b.build.clone();
+        assert_eq!(b.past.branches(), 2);
+        let steps: Vec<(u64, String)> = b.past.rows().iter().map(|r| { let (now, was) = b.past.look(&b.build, r.number).unwrap(); (r.number, told(was, now)) }).collect();
+        let brick = steps.iter().find(|s| s.1 == "+ Brick 2x2").expect("the other way is still listed").0;
+        assert!(steps.iter().any(|s| s.1 == "+ Counterweight"), "{steps:?}");
+        assert!(b.go_back_to(brick));
+        assert_eq!(b.build, first);
+        let weight = steps.iter().find(|s| s.1 == "+ Counterweight").unwrap().0;
+        assert!(b.go_back_to(weight));
+        assert_eq!(b.build, second);
+    }
+
+    #[test]
+    fn a_right_click_removes_a_part_and_its_twin() {
+        let (mut b, _) = one_side();
+        b.mirror = true;
+        let before = b.build.parts.len();
+        // Nothing under the pointer: nothing happens.
+        b.point(None);
+        b.remove_here();
+        assert_eq!(b.build.parts.len(), before);
+        put(&mut b, "weight", ABOVE, Vec3::new(1.0, 0.5, 0.0));
+        aim(&mut b, ABOVE, Vec3::new(1.0, 1.5, 0.0));
+        assert_eq!(b.remove_here(), Note::Removed);
+        assert_eq!(b.build.parts.len(), before);
+        assert!(b.undo());
+        assert_eq!(b.build.parts.len(), before + 1);
+    }
+
+    /// A shock laid along a beam touches it with both halves: it cannot be held there.
+    #[test]
+    fn what_ends_up_loose_is_said() {
+        let mut b = bench();
+        put(&mut b, "beam8", ABOVE, Vec3::new(0.0, -0.5, 0.0));
+        b.pick(kind("hinge"));
+        let mut said = Vec::new();
+        for turn in 0..24 {
+            b.spin = Orient(turn);
+            aim(&mut b, ABOVE, Vec3::new(0.0, 0.5, 0.0));
+            said.push(b.click(false, false));
+            if b.build.parts.len() > 1 { b.undo(); }
+        }
+        assert!(said.contains(&Note::Loose) && said.contains(&Note::Placed), "{said:?}");
     }
 
     #[test]

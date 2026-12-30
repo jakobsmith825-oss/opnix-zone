@@ -152,6 +152,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::forge::file`](oz_core.md#oz_coreforgefile): Forged maps as text files: one line per setting, then one line per object.
 * [`oz_core::forge::props`](oz_core.md#oz_coreforgeprops): The prop catalogue: everything that can be placed in Forge, made from primitives.
 * [`oz_core::forge::starters`](oz_core.md#oz_coreforgestarters): Maps to start from: played as they are, or opened in Forge and taken apart to see how a map with every kind of place in it is made.
+* [`oz_core::history`](oz_core.md#oz_corehistory): Undo that never forgets: going back and doing something else starts a new branch, and the old one stays there to return to.
 * [`oz_core::kit`](oz_core.md#oz_corekit): A ready-made arsenal any game can start from.
 * [`oz_core::kit::gun`](oz_core.md#oz_corekitgun): Index of each kit gun in [`standard_guns`].
 * [`oz_core::lighting`](oz_core.md#oz_corelighting): Lighting: how every light in the game looks and behaves, apart from any renderer.
@@ -214,6 +215,7 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 
 * [`oz_input::actions`](oz_input.md#oz_inputactions): A game's whole control scheme: for every action up to two keys (or mouse buttons) and a pad button, all rebindable, saved as text, and named for prompts.
 * [`oz_input::bind`](oz_input.md#oz_inputbind): Keyboard keys and mouse buttons as things a player can bind, name and save.
+* [`oz_input::chord`](oz_input.md#oz_inputchord): A key or mouse button together with Ctrl, Shift or Alt: "CTRL+SHIFT+Z". For editors, which have more shortcuts than there are keys.
 * [`oz_input::device`](oz_input.md#oz_inputdevice): Which device the player is using right now, for prompts, the cursor and rumble.
 * [`oz_input::hands`](oz_input.md#oz_inputhands): All the devices, gathered once a frame into one resource. HUSH runs on this.
 * [`oz_input::hands::bind`](oz_input.md#oz_inputhandsbind): One physical button: a key, a mouse button or a pad button, with a name for the settings file and one for the screen.

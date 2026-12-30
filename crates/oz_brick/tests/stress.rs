@@ -62,16 +62,26 @@ fn wire_all(b: &mut Build) {
     for id in to { b.wires.push(oz_brick::build::Wire { from: Source::Channel(0), to: id, gain: 1.0 }) }
 }
 
-/// Runs a machine: rest, full on, full back. Says what went wrong.
+/// How far (studs) a joint may give while something very strong is jammed against it, and what may
+/// be left of that once the power has been off for a moment. A light part with the weight of the
+/// whole machine on it, against the floor, sags that much. Of all pairs (PAIR_STEP=1) none does
+/// worse; of 1500 mad machines (MAD=1500) one does, a spine under two battery packs (0.86).
+const BENT: f32 = 1.1;
+const CLOSED: f32 = 0.35;
+const REST: f32 = 1.0;
+
+/// Runs a machine: rest, full on, full back, and off again. Says what went wrong.
 fn trial(b: &Build, seconds: f32) -> Option<String> {
     let mut sim = Sim::new(flat());
     sim.add_machine(b.clone(), 0.0);
     let mut worst = (0.0_f32, None);
     let mut fast = 0.0_f32;
     let rockets = b.has(|d| matches!(d, Device::Rocket { .. } | Device::Popper { .. }));
-    for (on, back) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)] {
+    for (on, back) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (0.0, 0.0)] {
         sim.machines[0].pad.set(Ctl::A, on);
         sim.machines[0].pad.set(Ctl::B, back);
+        // What was pressed together gets a moment to let go in.
+        let seconds = if fast > 0.0 && on + back == 0.0 { seconds.max(REST) } else { seconds };
         for _ in 0..(seconds * 60.0) as usize {
             sim.step();
             if !sim.is_finite() { return Some("not a number".into()) }
@@ -82,7 +92,9 @@ fn trial(b: &Build, seconds: f32) -> Option<String> {
         }
     }
     let name = |id: Option<u32>| id.and_then(|i| b.get(i)).map_or("?", |p| p.def().id);
-    if worst.0 > 0.5 { return Some(format!("joint of {} apart by {:.2}", name(worst.1), worst.0)) }
+    if worst.0 > BENT { return Some(format!("joint of {} apart by {:.2}", name(worst.1), worst.0)) }
+    let left = sim.worst_gap(0);
+    if left.0 > CLOSED { return Some(format!("joint of {} still apart by {:.2}", name(left.1), left.0)) }
     if fast > if rockets { 400.0 } else { 90.0 } { return Some(format!("went {fast:.0} studs a second")) }
     None
 }

@@ -36,6 +36,10 @@ const WHIRL: f32 = 25.0;
 /// everything else.
 const SHAFT_HOLD: f32 = 60.0;
 const LINK_HOLD: f32 = 240.0;
+/// How fast a swung fin can drive something (studs a second).
+const FIN_SPEED: f32 = 14.0;
+/// How much more a sail or fin catches in water than in air.
+const SAIL_IN_WATER: f32 = 8.0;
 /// Mass of a stud cube of water.
 pub const WATER: f32 = 0.32;
 /// Ticks a second; each is [`SUBSTEPS`] physics steps.
@@ -624,6 +628,20 @@ impl Sim {
         self.judge();
     }
 
+    /// How far apart the two ends of a joint are (studs).
+    fn gap(&self, machine: usize, i: usize, j: usize) -> f32 {
+        let m = &self.machines[machine];
+        let (p, d) = (&m.build.parts[i], m.build.joint(i, j));
+        let [a, b] = [d.a, d.b].map(|n| self.pose(m.handles[m.body_of[i][n as usize]]));
+        let at = p.point(d.at);
+        let mut gap = b.point(at) - a.point(at);
+        if matches!(d.kind, JointKind::Slide { .. } | JointKind::Shock { .. }) {
+            let rail = a.rot * p.orient().applyf(d.axis);
+            gap -= rail * gap.dot(rail);
+        }
+        gap.length()
+    }
+
     /// Runs until `seconds` have passed.
     pub fn run(&mut self, seconds: f32) {
         for _ in 0..(seconds * RATE).round() as usize {
@@ -705,14 +723,15 @@ impl Sim {
             m.states[i].input = sum;
         }
         // Everyone shares the batteries.
-        let (mut need, mut have) = (0.0, 0.0);
+        let (mut need, mut have, mut batteries) = (0.0, 0.0, 0.0);
         for ((p, s), live) in m.build.parts.iter().zip(&m.states).zip(&m.live) {
             if *live && let Some(d) = p.def().device {
                 need += d.draw() * s.input.abs() * if matches!(d.tuning(), Some(("Power", ..))) { p.tune } else { 1.0 };
                 have += d.supply();
+                if matches!(d, Device::Battery { .. }) { batteries += d.supply() }
             }
         }
-        m.charge = if need > have { have / need } else { 1.0 };
+        m.charge = crate::build::strength(need, have, batteries);
         m.drives.clear();
         for i in 0..m.build.parts.len() {
             self.act(&mut m, i, belts);
@@ -762,6 +781,7 @@ impl Sim {
                 let stiff = if input.abs() < 0.02 { torque / speed * 40.0 } else { torque / speed * 4.0 };
                 // In races and ball games a wheel that still spins rolls out and brakes softly: with
                 // all its strength at once, letting go would throw a light machine on its nose.
+                let torque = if racing && spin * input <= 0.0 { torque / charge.max(1.0) } else { torque };
                 let torque = if racing && (input.abs() < 0.02 || spin * input < 0.0) && spin.abs() > speed * 0.12 { torque * if input.abs() < 0.02 { 0.22 } else { 0.5 } } else { torque };
                 let speed = input * speed * charge.sqrt() * p.tune.max(0.1);
                 on_train(speed, stiff, torque);
@@ -772,6 +792,7 @@ impl Sim {
             }
             Device::Servo { torque, speed, .. } => {
                 let want = input * p.tune.to_radians();
+                let torque = torque * charge.max(1.0);
                 let s = &mut m.states[i];
                 s.at += (want - s.at).clamp(-speed * charge * DT, speed * charge * DT);
                 let at = s.at;
@@ -785,6 +806,7 @@ impl Sim {
                 });
             }
             Device::Piston { force, travel, speed, kicks } => {
+                let force = force * charge.max(1.0);
                 let want = if kicks { input.max(0.0) } else { input.max(0.0).max((input < 0.0) as u8 as f32 * 0.0) } * travel;
                 let s = &mut m.states[i];
                 let rate = if kicks && want < s.at { 3.0 } else { speed };
@@ -956,12 +978,18 @@ impl Sim {
             }
             if d.sail > 0.0 || d.drag > 0.0 {
                 let vel = self.speed_at(Some(body), centre);
-                let n = if d.drag > 0.0 { vel.normalize_or_zero() } else { pose.rot * p.orient().applyf(Vec3::Y) };
+                let n = if d.drag > 0.0 { vel.normalize_or_zero() } else { pose.rot * p.orient().applyf(vec3(d.pitch.sin(), d.pitch.cos(), 0.0)) };
                 // Worked out for the end of the step: drag may stop a light part, never turn it round.
-                let c = 0.25 * (d.sail + d.drag) * vel.length();
+                let thick = if self.level.water.iter().any(|w| w.holds(centre)) { SAIL_IN_WATER } else { 1.0 };
+                let c = 0.25 * (d.sail + d.drag) * vel.length() * thick;
                 let give = self.give(Some(body), centre, n);
                 let push = (-c * vel.dot(n) / (1.0 + c * SUB * give)).clamp(-6000.0, 6000.0);
                 self.push(body, n * push, centre);
+                if d.flex > 0.0 {
+                    // It can only throw the water back so fast.
+                    let ahead = self.speed_at(Some(body), centre).dot(front);
+                    self.push(body, front * push.abs() * d.flex * (1.0 - ahead / FIN_SPEED).clamp(0.0, 1.0), centre);
+                }
             }
             match d.device {
                 Some(Device::Fan { force, water }) if input != 0.0 => {
@@ -1337,15 +1365,8 @@ impl Sim {
     pub fn worst_gap(&self, machine: usize) -> (f32, Option<PartId>) {
         let m = &self.machines[machine];
         m.joints.keys().fold((0.0, None), |worst, (i, j)| {
-            let (p, d) = (&m.build.parts[*i], m.build.joint(*i, *j));
-            let [a, b] = [d.a, d.b].map(|n| self.pose(m.handles[m.body_of[*i][n as usize]]));
-            let at = p.point(d.at);
-            let mut gap = b.point(at) - a.point(at);
-            if matches!(d.kind, JointKind::Slide { .. } | JointKind::Shock { .. }) {
-                let rail = a.rot * p.orient().applyf(d.axis);
-                gap -= rail * gap.dot(rail);
-            }
-            if gap.length() > worst.0 { (gap.length(), Some(p.id)) } else { worst }
+            let gap = self.gap(machine, *i, *j);
+            if gap > worst.0 { (gap, Some(m.build.parts[*i].id)) } else { worst }
         })
     }
 

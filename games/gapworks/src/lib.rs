@@ -4,6 +4,7 @@
 
 mod art;
 mod bench;
+mod controls;
 mod drive;
 mod font;
 mod fx;

@@ -19,6 +19,7 @@ authoritative simulation, the client, and any future tooling.
   archipelagos, themed random towns, and fixed maps indoors and out.
 * [`arsenal`] - weapons, attachments, mods and the stat pipeline.
 * [`content`] - enemy / structure / upgrade definitions and the [`content::Catalog`].
+* [`history`] - undo with branches.
 * [`kit`] - a ready-made arsenal games can reuse.
 * [`economy`] - shared stock and costs.
 * [`forge`] - maps players build: the prop catalogue and the map format.
@@ -1738,6 +1739,55 @@ pub fn starters() -> Vec<ForgeMap>
 ```
 
 Every starter map.
+
+
+## `oz_core::history`
+
+Undo that never forgets: going back and doing something else starts a new branch, and the
+old one stays there to return to.
+
+```rust
+pub const KEEP: usize = 300;
+```
+
+Steps kept unless told otherwise.
+
+```rust
+pub struct History<T> { /* private fields */ }
+```
+
+A tree of states, with one of them current. The current one may still be changing: it is
+written down when it is left.
+
+* `pub fn new(state: T) -> Self` - Starts with one state and nothing to undo.
+* `pub fn keeping(state: T, keep: usize) -> Self` - The same, with room for `keep` steps.
+* `pub fn begin(&mut self, now: &T)` - Call before a change, with the state as it is now: a new step begins, as a branch of its own if this one was left before.
+* `pub fn take_back(&mut self)` - Forgets the step just begun, when nothing came of it: its state is as before.
+* `pub fn can_undo(&self) -> bool` - Is there anything before this?
+* `pub fn can_redo(&self) -> bool` - Is there anything after this?
+* `pub fn undo(&mut self, now: &T) -> Option<T>` - One step back: gives the state to show instead of `now`.
+* `pub fn redo(&mut self, now: &T) -> Option<T>` - One step on, along the branch that was taken last.
+* `pub fn go(&mut self, now: &T, number: u64) -> Option<T>` - Straight to a step, on whatever branch it is.
+* `pub fn look<'a>(&'a self, now: &'a T, number: u64) -> Option<(&'a T, Option<&'a T>)>` - The state of a step and of the one before it. `now` stands in for the current one.
+* `pub fn branches(&self) -> usize` - How many ends there are; more than one means something was undone and done differently.
+* `pub fn rows(&self) -> Vec<Row>` - Every step, newest first, each in the lane of its branch.
+
+```rust
+pub struct Row {
+    /// For [`History::go`].
+    pub number: u64,
+    /// The step it came from.
+    pub parent: Option<u64>,
+    /// Which column to draw it in; 0 is the branch that is current.
+    pub lane: usize,
+    /// It is the current one.
+    pub here: bool,
+    /// It lies between the beginning and the current one.
+    pub on_path: bool,
+}
+```
+
+A step as a list of branches shows it, newest first.
 
 
 ## `oz_core::kit`

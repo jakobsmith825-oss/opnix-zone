@@ -372,6 +372,10 @@ pub struct PartDef {
     pub lift: f32,
     /// Area that catches air, facing local y.
     pub sail: f32,
+    /// How far the sail leans forward (radians): then speed presses it down.
+    pub pitch: f32,
+    /// A fin that bends as it is swung: how much it drives forwards (along local x), compared with what it pushes aside.
+    pub flex: f32,
     /// Cloth: holds back movement in any direction.
     pub drag: f32,
     /// Replaces the material's bounce when above 0.

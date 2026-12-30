@@ -35,7 +35,6 @@ impl Stand {
         for x in (-6..wide + 6).step_by(4) { for y in 1..HIGH + 6 { b.add("brick42", [x, y, 0], O); } }
         for p in &mut b.parts { p.material = Material::Steel }
         b.add("receiver", [0, HIGH + 6, 0], O);
-        for y in 0..3 { b.add("battery_big", [0, HIGH + 7 + 2 * y, 0], O); }
         // The motor stands on the wall with its back.
         let long = 1 - def(find(motor).unwrap()).cells.iter().map(|c| c.at.x).min().unwrap();
         let motor = b.add(motor, [0, HIGH, 1 + long], along_z(true));
