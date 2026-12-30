@@ -166,6 +166,10 @@ impl Desk {
             }
         }
         right -= 18.0;
+        if n.locked && right > words.right() {
+            icons::draw(painter, Icon::Lock, egui::pos2(right, rect.center().y), 13.0, theme::SOFT);
+            right -= 18.0;
+        }
         if !n.script.is_empty() && right > words.right() {
             let mark = egui::Rect::from_center_size(egui::pos2(right, rect.center().y), vec2(16.0, TALL));
             let bad = self.log.iter().any(|l| l.wrong && l.place.as_ref().is_some_and(|p| p.0 == n.script));
@@ -185,7 +189,7 @@ impl Desk {
         }
         row.context_menu(|ui| {
             ui.set_min_width(190.0);
-            for (word, id) in [("ADD INSIDE", "add"), ("RENAME  (F2)", "name"), ("DOUBLE  (Ctrl+D)", "double"), ("COPY  (Ctrl+C)", "copy"), ("CUT  (Ctrl+X)", "cut"), ("PASTE INSIDE  (Ctrl+V)", "paste"), ("NEW SCRIPT FOR IT", "script"), ("MAKE A SCENE OF IT", "scene"), ("SHOW IN THE VIEW  (F)", "look"), ("REMOVE  (Del)", "gone")] {
+            for (word, id) in [("ADD INSIDE", "add"), ("RENAME  (F2)", "name"), ("DOUBLE  (Ctrl+D)", "double"), ("GROUP  (Ctrl+G)", "group"), ("COPY  (Ctrl+C)", "copy"), ("CUT  (Ctrl+X)", "cut"), ("PASTE INSIDE  (Ctrl+V)", "paste"), ("NEW SCRIPT FOR IT", "script"), ("MAKE A SCENE OF IT", "scene"), ("SHOW IN THE VIEW  (F)", "look"), ("FASTEN OR FREE  (L)", "lock"), ("REMOVE  (Del)", "gone")] {
                 if ui.button(word).clicked() {
                     deeds.push(Deed::Menu(n.id, id));
                     ui.close();
@@ -254,6 +258,7 @@ impl Desk {
                     }
                     "name" => self.tree.naming = Some(Naming { what: Named::Node(id), text: name, fresh: true }),
                     "double" => self.double(),
+                    "group" => self.group(),
                     "copy" => self.copy(),
                     "cut" => {
                         self.copy();
@@ -263,6 +268,7 @@ impl Desk {
                     "script" => self.tree.naming = Some(Naming { what: Named::ScriptFor(id), text: self.project.free_name(Shelf::Scripts, &clean(&name)), fresh: true }),
                     "scene" => self.tree.naming = Some(Naming { what: Named::SceneOf(id), text: self.project.free_name(Shelf::Scenes, &clean(&name)), fresh: true }),
                     "look" => self.find_chosen(),
+                    "lock" => self.lock_or_not(),
                     _ => self.remove_chosen(),
                 }
             }
@@ -341,7 +347,7 @@ impl Desk {
                 }
                 r.context_menu(|ui| {
                     ui.set_min_width(170.0);
-                    for (word, id) in [("OPEN", "open"), ("RENAME", "name"), ("DOUBLE", "double"), ("REMOVE", "gone")] {
+                    for (word, id) in [("OPEN", "open"), ("RENAME", "name"), ("DOUBLE", "double"), ("WHERE IS IT USED?", "uses"), ("REMOVE", "gone")] {
                         if ui.button(word).clicked() {
                             deed = Some((name.clone(), id));
                             ui.close();
@@ -368,6 +374,7 @@ impl Desk {
                 self.show(shelf, &name);
             }
             "name" => self.tree.naming = Some(Naming { what: Named::Thing(shelf, name.clone()), text: name, fresh: true }),
+            "uses" => self.seek_uses(shelf, &name),
             "double" => {
                 let new = self.project.free_name(shelf, &name);
                 self.edit(vec![Edit::Thing { shelf, name: new.clone(), text: self.project.text(shelf, &name) }]);

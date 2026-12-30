@@ -696,3 +696,15 @@ fn near_finds_what_does_not_move_if_its_group_is_named() {
     run(&mut e, 3);
     assert_eq!((var(&e, "Eye", "all"), var(&e, "Eye", "none")), ("3".into(), "0".into()));
 }
+
+#[test]
+fn a_scene_that_does_not_run_can_be_felt() {
+    use oz_lathe::stage::Stage;
+    let p = std::sync::Arc::new(Project::fresh("T"));
+    let mut s = Stage::new(p, 1);
+    s.open("main");
+    s.solidify();
+    let (_, far, up) = s.ray(Vec3::new(3.0, 9.0, 3.0), Vec3::NEG_Y, 50.0, &[], None).expect("there is ground");
+    assert!(far > 5.0 && up.y > 0.9, "{far} {up}");
+    assert_eq!(s.time, 0.0, "and nothing went on by it");
+}

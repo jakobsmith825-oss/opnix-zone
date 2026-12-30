@@ -132,6 +132,9 @@ pub(super) fn steer(mut desk: NonSendMut<Desk>, mut inputs: Query<&mut EguiInput
     if hit(G::East) {
         press(out, K::Escape);
     }
+    if hit(G::North) && d.folder.is_some() && !d.boxed {
+        d.seek();
+    }
     let over = d.folder.is_some() && !d.boxed && d.pane.contains(at) && matches!(d.space, Space::Scene | Space::Bench(oz_lathe::doc::Shelf::Models));
     let near = (held(G::RightTrigger2) as i32 - held(G::LeftTrigger2) as i32) as f32;
     if near != 0.0 && d.space == Space::Bench(oz_lathe::doc::Shelf::Scripts) {
@@ -174,6 +177,10 @@ impl Desk {
 }
 
 impl Pad {
+    /// Letters are wanted, for a box that came up without a click.
+    pub(super) fn ask(&mut self) {
+        self.wants = self.seen;
+    }
     /// The pointer, and the letters when some are wanted.
     pub(super) fn draw(&mut self, ctx: &egui::Context, menu: &Menu) {
         if !self.seen {

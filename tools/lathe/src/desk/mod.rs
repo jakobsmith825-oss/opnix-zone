@@ -13,11 +13,13 @@ pub mod icons;
 mod inspector;
 mod model;
 mod moves;
+mod arrange;
 mod board;
 mod boxes;
 mod build;
 mod output;
 mod pad;
+mod seek;
 mod song;
 mod sound;
 mod sprite;
@@ -120,6 +122,12 @@ pub struct Desk {
     clipboard: Vec<Node>,
     tree: tree::Tree,
     view: view::View,
+    arrange: arrange::Arrange,
+    /// The box that finds everything.
+    seek: Option<seek::Seek>,
+    cost: seek::Cost,
+    /// What is asked for belongs to one pull of a brush.
+    stroke: bool,
     code: code::Code,
     bug: debug::Bug,
     model: model::Bench,
@@ -150,7 +158,7 @@ impl Desk {
         Self {
             project: Arc::new(Project::fresh("MY GAME")), folder: None, history: History::default(), queue: Vec::new(), unsaved: None, space: Space::Scene, scene: "main".into(), chosen: Vec::new(), open: BTreeMap::new(), stage: None,
             drawer: Drawer::default(), orbit: Orbit::default(), gizmo: Gizmo { step: 0.5, ..Gizmo::default() }, pane: egui::Rect::NOTHING, window: egui::Vec2::ONE, boxed: false, session: None, halted: false, held: false, log: Vec::new(), note: None, hear: Vec::new(), tune: None,
-            leave: None, clipboard: Vec::new(), tree: Default::default(), view: Default::default(), code: Default::default(), bug: Default::default(), model: Default::default(), sprite: Default::default(), sound: Default::default(), song: Default::default(), tiles: Default::default(),
+            leave: None, clipboard: Vec::new(), tree: Default::default(), view: Default::default(), arrange: Default::default(), seek: None, cost: Default::default(), stroke: false, code: Default::default(), bug: Default::default(), model: Default::default(), sprite: Default::default(), sound: Default::default(), song: Default::default(), tiles: Default::default(),
             game: Default::default(), help: Default::default(), home: Default::default(), pad: Default::default(), clock: 0.0, dressed: false, output: false,
         }
     }
@@ -371,11 +379,12 @@ impl Desk {
             if back.is_empty() {
                 continue;
             }
-            self.history.keep(back, more);
+            if self.stroke { self.history.join(back, more) } else { self.history.keep(back, more) }
             self.changed(&edits);
         }
         if !more {
             self.history.close();
+            self.stroke = false;
         }
     }
 
@@ -437,6 +446,8 @@ impl Desk {
         }
         let mut stage = Stage::new(self.project.clone(), 1);
         stage.open(&self.scene);
+        // (Or nothing would be found under the hand.)
+        stage.solidify();
         stage.cues.clear();
         self.stage = Some((self.project.clone(), self.scene.clone(), stage));
     }
@@ -592,8 +603,11 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
     if let Some(s) = &mut d.session {
         let input = if d.held && !d.halted { hands(&d.project, &kit, dt) } else { Input::default() };
         s.paused = d.halted;
+        let began = std::time::Instant::now();
         s.advance(dt, &[input], None);
+        let stepped = began.elapsed();
         s.show(dt, player::SHELF, &mut kit.easel, &mut kit.sparks, &mut kit.hud, &mut kit.speaker, &mut kit.shakes, &kit.settings, &kit.menu);
+        d.cost.note(time.delta_secs(), stepped, began.elapsed() - stepped);
         kit.shell.free = s.choosing;
         let scale = kit.windows.single().map_or(1.0, |w| (w.width() / 1280.0).min(w.height() / 720.0).max(0.4));
         let mouse = kit.windows.single().ok().and_then(Window::cursor_position).map(|c| c / scale);
@@ -677,7 +691,8 @@ fn face(mut contexts: EguiContexts, mut desk: NonSendMut<Desk>, menu: Res<Menu>,
             Space::Help => d.help_space(ui),
         });
     }
-    d.boxed = d.tree.boxed() || egui::Popup::is_any_open(&ctx);
+    d.seek_box(&ctx);
+    d.boxed = d.tree.boxed() || d.seek.is_some() || egui::Popup::is_any_open(&ctx);
     d.adder(&ctx);
     d.namer(&ctx);
     let dt = time.delta_secs();
@@ -740,6 +755,10 @@ impl Desk {
         if hit(M::COMMAND, K::S) {
             self.save_now();
         }
+        // (In a script Ctrl+P goes to its own places; Ctrl+K is the same everywhere.)
+        if hit(M::COMMAND, K::K) || self.space != Space::Bench(Shelf::Scripts) && hit(M::COMMAND, K::P) {
+            self.seek();
+        }
         if ctx.text_edit_focused() {
             return;
         }
@@ -772,6 +791,7 @@ impl Desk {
                 let under = self.node().map(|n| if n.parent == 0 { n.id } else { n.parent }).or(self.sheet().and_then(Scene::top).map(|t| t.id)).unwrap_or(0);
                 self.paste(under);
             }
+            self.arrange_keys(ctx);
             if hit(M::COMMAND, K::A) || hit(M::SHIFT, K::A) {
                 self.tree.adding = Some(String::new());
             }
@@ -824,6 +844,9 @@ impl Desk {
                     }
                 }
                 ui.separator();
+                if theme::press(ui, Icon::Find, "FIND", Press::Quiet).on_hover_text("Finds everything: scenes, nodes, functions, what to do, words of the manual (Ctrl+K)").clicked() {
+                    self.seek();
+                }
                 let (back, again) = self.history.depth();
                 if ui.add_enabled_ui(again > 0, |ui| theme::press(ui, Icon::Redo, "", Press::Quiet)).inner.on_hover_text("Does it again (Ctrl+Y)").clicked() {
                     self.undo(true);
@@ -841,6 +864,7 @@ impl Desk {
         if ui.button("SAVE   (Ctrl+S)").on_hover_text("It is also saved by itself a moment after every change").clicked() {
             self.save_now();
         }
+        self.versions_menu(ui);
         if ui.button("MAKE A PROGRAM OF IT").on_hover_text("One file that anybody can start, without LATHE").clicked() {
             self.settle(false);
             self.save();

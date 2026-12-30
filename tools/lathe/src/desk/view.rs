@@ -49,7 +49,7 @@ enum Brush {
 const DOT: f32 = 0.35;
 
 /// The corners of what is seen of a node, in its own place.
-fn bounds(l: &Live, project: &oz_lathe::project::Project) -> (Vec3, Vec3) {
+pub(super) fn bounds(l: &Live, project: &oz_lathe::project::Project) -> (Vec3, Vec3) {
     let n = &l.node;
     let half = |v: Vec3| (-v * 0.5, v * 0.5);
     match n.kind {
@@ -81,11 +81,19 @@ impl Desk {
     }
     /// What lies under a point of the screen.
     fn ground_at(&self, p: Pos2) -> Option<Vec3> {
+        self.ground_but(p, &[])
+    }
+    /// It is a game seen from the side, and the view as well.
+    pub(super) fn sideways(&self) -> bool {
+        self.orbit.flat && self.orbit.pitch.abs() < 0.1
+    }
+    /// The same, but these are not there.
+    pub(super) fn ground_but(&self, p: Pos2, but: &[Id]) -> Option<Vec3> {
         let ray = self.lens().ray(p);
-        if self.orbit.flat && self.orbit.pitch.abs() < 0.1 {
+        if self.sideways() {
             return meets(ray, Vec3::ZERO, Vec3::Z);
         }
-        let hit = self.stage.as_ref().and_then(|s| s.2.ray(ray.0, ray.1, 500.0, &[], None)).map(|h| ray.0 + ray.1.normalize() * h.1);
+        let hit = self.stage.as_ref().and_then(|s| s.2.ray(ray.0, ray.1, 500.0, but, None)).map(|h| ray.0 + ray.1.normalize() * h.1);
         hit.or_else(|| meets(ray, Vec3::ZERO, Vec3::Y).filter(|m| m.distance(self.orbit.at) < 400.0))
     }
     /// Brings the view to what is chosen, with room around it.
@@ -122,6 +130,7 @@ impl Desk {
             if !self.held {
                 painter.text(rect.center_bottom() - vec2(0.0, 24.0), Align2::CENTER_CENTER, if self.halted { "TIME STANDS STILL" } else { "CLICK TO PLAY" }, theme::heavy(16.0), HOT);
             }
+            self.numbers(&painter);
             return;
         }
         self.staged();
@@ -141,8 +150,23 @@ impl Desk {
                 return;
             }
         }
+        if self.scatter(ui, &painter, &lens, &r, hand) {
+            return;
+        }
+        self.repeat_box(ui, &painter, &lens);
         let over = self.handles(ui, &painter, &lens, hand, &r);
-        if r.clicked() && !over && let Some(p) = r.interact_pointer_pos() {
+        // (What counts is where the button went down, not what the hand passes on its way.)
+        if ui.input(|i| i.pointer.primary_pressed()) {
+            self.arrange.free = !over;
+        }
+        let pulls = self.arrange.free && !self.gizmo.held() && self.pull_or_frame(ui, &painter, &lens, &r, hand);
+        if let Some(words) = self.chosen_words() {
+            let g = painter.layout_no_wrap(words, theme::heavy(12.0), HOT);
+            let at = Rect::from_min_size(rect.left_bottom() + vec2(8.0, -30.0), g.size() + vec2(16.0, 8.0));
+            painter.rect_filled(at, 5.0, Color32::from_black_alpha(170));
+            painter.galley(at.min + vec2(8.0, 4.0), g, HOT);
+        }
+        if r.clicked() && !over && !pulls && let Some(p) = r.interact_pointer_pos() {
             let more = ui.input(|i| i.modifiers.shift || i.modifiers.command);
             match self.under(&lens, p) {
                 Some(id) => {
@@ -205,17 +229,25 @@ impl Desk {
             }
             ui.add_enabled(self.gizmo.snap, egui::DragValue::new(&mut self.gizmo.step).range(0.05..=10.0).speed(0.05).suffix(" m"));
             ui.separator();
-            for (word, yaw, pitch, flat) in [("FREE", 0.6, -0.42, false), ("TOP", 0.0, -FRAC_PI_2, true), ("FRONT", 0.0, 0.0, true), ("SIDE", FRAC_PI_2, 0.0, true)] {
-                let on = self.orbit.flat == flat && (!flat || (self.orbit.yaw - yaw).abs() < 0.01 && (self.orbit.pitch - pitch).abs() < 0.01);
-                if theme::tool(ui, on, None, word).clicked() {
-                    self.orbit.look(yaw, pitch, flat);
+            theme::menu(ui, Icon::Eye, "VIEW", |ui| {
+                ui.set_min_width(210.0);
+                for (word, yaw, pitch, flat) in [("FREE", 0.6, -0.42, false), ("FROM ABOVE", 0.0, -FRAC_PI_2, true), ("FROM IN FRONT", 0.0, 0.0, true), ("FROM THE SIDE", FRAC_PI_2, 0.0, true)] {
+                    let on = self.orbit.flat == flat && (!flat || (self.orbit.yaw - yaw).abs() < 0.01 && (self.orbit.pitch - pitch).abs() < 0.01);
+                    if ui.add(egui::Button::selectable(on, word)).clicked() {
+                        self.orbit.look(yaw, pitch, flat);
+                        ui.close();
+                    }
                 }
-            }
-            ui.separator();
-            if theme::press(ui, if self.view.marks { Icon::Eye } else { Icon::Shut }, "MARKS", if self.view.marks { Press::On } else { Press::Quiet }).on_hover_text("The net on the floor, boxes, and signs of what cannot be seen (G)").clicked() {
-                self.view.marks = !self.view.marks;
-            }
-            if !self.chosen.is_empty() && theme::press(ui, Icon::Find, "FIND", Press::Quiet).on_hover_text("Brings what is chosen into the view (F)").clicked() {
+                ui.separator();
+                for (on, word, about) in [(&mut self.view.marks, "MARKS  (G)", "The net on the floor, boxes, and signs of what cannot be seen"), (&mut self.cost.on, "NUMBERS WHILE IT PLAYS", "How long each picture takes, and what for")] {
+                    ui.horizontal(|ui| {
+                        theme::tick(ui, on);
+                        ui.label(word).on_hover_text(about);
+                    });
+                }
+            });
+            theme::menu(ui, Icon::Both, "ARRANGE", |ui| self.arrange_menu(ui));
+            if !self.chosen.is_empty() && theme::press(ui, Icon::Eye, "SHOW IT", Press::Quiet).on_hover_text("Brings what is chosen into the view (F)").clicked() {
                 self.find_chosen();
             }
         });
@@ -260,7 +292,7 @@ impl Desk {
     }
 
     /// Which node of the open scene is seen at a point of the screen.
-    fn under(&self, lens: &Lens, p: Pos2) -> Option<Id> {
+    pub(super) fn under(&self, lens: &Lens, p: Pos2) -> Option<Id> {
         let (_, _, stage) = self.stage.as_ref()?;
         let ray = lens.ray(p);
         let mut best: Option<(f32, Id)> = None;
@@ -290,7 +322,7 @@ impl Desk {
             let l = stage.lives.get(&id)?;
             if *l.from.0 == *self.scene {
                 let top = self.sheet()?.top()?.id;
-                return (l.from.1 != top || self.sheet()?.nodes.len() == 1).then_some(l.from.1);
+                return ((l.from.1 != top || self.sheet()?.nodes.len() == 1) && !self.fast(l.from.1)).then_some(l.from.1);
             }
             id = l.node.parent;
         }
@@ -303,7 +335,13 @@ impl Desk {
             let own = *l.from.0 == *self.scene;
             let on = own && self.chosen.contains(&l.from.1);
             let c = theme::of_group(l.node.kind.facts().group);
-            if on && !l.node.kind.flat() {
+            if on && matches!(l.node.kind, Kind::Group | Kind::Scene) && let Some((a, b)) = self.reach(l.from.1) {
+                for (p, q) in edges(a, b) {
+                    if let (Some(p), Some(q)) = (lens.spot(p), lens.spot(q)) {
+                        painter.line_segment([p, q], Stroke::new(1.5, HOT));
+                    }
+                }
+            } else if on && !l.node.kind.flat() {
                 let (a, b) = bounds(l, &self.project);
                 for (p, q) in edges(a, b) {
                     if let (Some(p), Some(q)) = (lens.spot(l.spot.point(p)), lens.spot(l.spot.point(q))) {
@@ -353,7 +391,7 @@ impl Desk {
 
     /// The handles, and what they do. True if the hand is on one.
     fn handles(&mut self, ui: &egui::Ui, painter: &egui::Painter, lens: &Lens, hand: Option<Pos2>, r: &egui::Response) -> bool {
-        let Some(n) = self.node().filter(|n| !n.kind.flat() && n.kind != Kind::Sky).cloned() else { return false };
+        let Some(n) = self.node().filter(|n| !n.kind.flat() && n.kind != Kind::Sky && !self.fast(n.id)).cloned() else { return false };
         let Some(l) = self.live(n.id) else { return false };
         let spot = l.spot;
         // The places of a path are taken by a click of their own.
@@ -581,6 +619,6 @@ impl Desk {
 const ROOM: f32 = 2.2;
 
 /// Without the crumbs of reckoning.
-fn tidy(v: Vec3) -> Vec3 {
+pub(super) fn tidy(v: Vec3) -> Vec3 {
     (v * 1000.0).round() / 1000.0 + Vec3::ZERO
 }

@@ -107,6 +107,9 @@ pub struct Node {
     /// Not drawn, and nothing in it either.
     #[serde(default)]
     pub hidden: bool,
+    /// It cannot be taken hold of in LATHE's view, nor what is in it. The game knows nothing of it.
+    #[serde(default)]
+    pub locked: bool,
     /// Properties that are not as usual.
     #[serde(default)]
     pub props: BTreeMap<String, Value>,
@@ -124,7 +127,7 @@ pub struct Node {
 impl Node {
     /// One as it comes.
     pub fn new(kind: Kind, name: impl Into<String>) -> Self {
-        Self { id: 0, parent: 0, name: name.into(), kind, place: Place::default(), hidden: false, props: BTreeMap::new(), script: String::new(), vars: BTreeMap::new(), groups: Vec::new() }
+        Self { id: 0, parent: 0, name: name.into(), kind, place: Place::default(), hidden: false, locked: false, props: BTreeMap::new(), script: String::new(), vars: BTreeMap::new(), groups: Vec::new() }
     }
     /// A property as it is, or as it usually is, to look at.
     pub fn look(&self, name: &str) -> &Value {

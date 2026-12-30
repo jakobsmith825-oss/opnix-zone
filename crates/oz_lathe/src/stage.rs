@@ -1140,7 +1140,8 @@ impl Stage {
         stale.iter().for_each(|id| self.harden(*id));
         !stale.is_empty()
     }
-    /// Makes what is new solid at once, so that it can be asked for before the next step.
+    /// Makes what is new solid at once, so that it can be asked for before the next step, or in a
+    /// scene that is only looked at and never runs.
     pub fn solidify(&mut self) {
         /// So little that nothing moves.
         const NOTHING: f32 = 1e-5;

@@ -154,6 +154,21 @@ impl History {
         }
         self.open = more;
     }
+    /// The same for a pull of a brush: whatever it does until the hand is lifted is one step.
+    pub fn join(&mut self, mut back: Vec<Edit>, more: bool) {
+        if back.is_empty() {
+            return;
+        }
+        self.undone.clear();
+        match self.done.last_mut().filter(|_| self.open) {
+            Some(last) => {
+                back.append(last);
+                *last = back;
+            }
+            None => self.done.push(back),
+        }
+        self.open = more;
+    }
     /// What comes next is a step of its own: the slider was let go.
     pub fn close(&mut self) {
         self.open = false;
