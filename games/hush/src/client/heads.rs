@@ -98,6 +98,23 @@ fn scalp(down: f32, round: f32, off: f32) -> Vec3 {
 pub fn head(l: &Look) -> Shape {
     let s = &mut Shape::default();
     flesh(s, l);
+    // Flush over the cheeks and nose, cooler shadows beneath the eyes.
+    s.paint(|p, _| {
+        let cheek = ((p.abs() - v(0.041, 0.082, 0.076)) * v(37.0, 57.0, 38.0)).length();
+        let warmth = (1.0 - cheek).max(0.0);
+        (raw(l.skin, 1.32), if p.z < 0.0 { warmth * 0.48 } else { 0.0 })
+    });
+    // Folds follow the skin as the jaw and cheek controls change.
+    if l.age > 0.43 {
+        s.paint(|p, _| {
+            let x = p.x.abs() * 1000.;
+            let y = p.y * 1000.;
+            let crease = falloff((x - 17. - (73. - y) * 0.44) / 1.8) * falloff((y - 58.) / 15.);
+            let brow = falloff((y - 143. + 3. * (x * 0.1).cos()) / 1.25) * falloff(x / 37.);
+            let bag = falloff((y - 95. - (x - 30.).powi(2) * 0.02) / 1.75) * falloff((x - 31.) / 17.);
+            (l.skin.dim(0.48), if p.z < -0.045 { (crease + brow + bag) * l.age * 0.9 } else { 0. })
+        });
+    }
     marked(s, l);
     eyes(s, l);
     mouth(s, l);
@@ -110,83 +127,221 @@ pub fn head(l: &Look) -> Shape {
     std::mem::take(s).moved(Transform::from_scale(v(1.0 + 0.075 * l.more.wide, 1.0, 1.0 + 0.02 * l.more.wide)))
 }
 
+// Heights and depths are in millimetres here. A common profile keeps the
+// brows, eyelids and mouth attached when the player changes the proportions.
+fn falloff(x: f32) -> f32 {
+    (-x * x).exp()
+}
+
+fn profile(l: &Look, y: f32) -> Vec3 {
+    // Half width, distance to the face, distance to the back of the head.
+    let jaw = l.jaw;
+    let chin = l.more.chin;
+    let rings = [
+        (0., v(3., 62., -57.)),
+        (4., v(23. * jaw, 79. + 5. * chin, -28.)),
+        (12., v(36. * jaw, 87. + 5. * chin, 3.)),
+        (25., v(45. * jaw, 86. + 2. * chin, 21.)),
+        (42., v(54. * jaw, 89., 34.)),
+        (62., v(59. * jaw.sqrt(), 88., 59.)),
+        (84., v(66., 86., 79.)),
+        (104., v(69., 84., 96.)),
+        (122., v(69., 86., 106.)),
+        (147., v(72., 81., 110.)),
+        (173., v(71., 75., 107.)),
+        (193., v(65., 64., 98.)),
+        (214., v(52., 45., 82.)),
+        (230., v(29., 18., 54.)),
+        (237., v(1., -17., 19.)),
+    ];
+    let i = rings.partition_point(|(h, _)| *h <= y).saturating_sub(1).min(rings.len() - 2);
+    let (a, p) = rings[i];
+    let (b, q) = rings[i + 1];
+    let (lo, prev) = rings[i.saturating_sub(1)];
+    let (hi, next) = rings[(i + 2).min(rings.len() - 1)];
+    let t = (y - a) / (b - a);
+    p.lerp(q, t * t * (3. - 2. * t)) + ((q - prev) * ((1. - t) / (b - lo)) - (next - p) * (t / (hi - a))) * (t * (1. - t) * (b - a))
+}
+
+fn lip_line(l: &Look, t: f32) -> f32 {
+    46. + 1.0 * falloff((t.abs() - 0.35) / 0.24) + (2.2 * l.seed.cos() - 1.8 * l.age) * t * t + l.seed.sin() * t
+}
+
+fn face_depth(l: &Look, x: f32, y: f32, r: Vec3) -> f32 {
+    let m = &l.more;
+    let a = x.abs();
+    let u = (a / r.x).min(1.);
+    let plane = |cx: f32, cy: f32, w: f32, h: f32| falloff((a - cx) / w) * falloff((y - cy) / h);
+    let eye = 31. + 3.6 * m.apart;
+    let cheek = plane(40., 87. + m.cheek * 4., 21., 16.);
+    let socket = plane(eye, 107., 19., 10.);
+    let brow = plane(eye, 121. + 2. * l.seed.sin() * x.signum(), 25., 8.);
+    let bridge = 1. + 0.23 * m.nose_wide;
+    let nose = (10. + 5. * l.nose) * plane(0., 96., 9. * bridge, 24.)
+        + (10. + 4.8 * l.nose) * plane(0., 79., 10. * bridge, 10.)
+        + 7.2 * plane(11. * bridge, 77., 6.2 * bridge, 7.2)
+        - 1.2 * plane(8. * bridge, 73., 3.3, 2.2);
+    let t = x / (24. + l.more.mouth * 4. + (l.jaw - 1.) * 11.);
+    let lip = (y - lip_line(l, t.clamp(-1., 1.))) / (1. + m.lips * 0.3 - l.age * 0.18);
+    let mouth = (4.4 * falloff((lip - 3.) / 4.) + 5. * falloff((lip + 4.) / 4.5) - 1.7 * falloff(lip / 1.6)) * falloff(t * t)
+        - 2.2 * plane(24., 46., 4., 4.)
+        - 1.7 * plane(0., 60., 3., 7.)
+        - 2. * plane(0., 33., 15., 4.);
+    let fold = falloff((a - (17. + (73. - y) * 0.43)) / 3.8) * falloff((y - 59.) / 16.);
+    let forms = nose + mouth + cheek * (4.3 + 3. * m.cheek) - socket * (8. + 3. * m.sunk) + brow * (4. + m.brow)
+        - plane(49., 62., 13., 19.) * (1. + 4. * l.age)
+        - fold * (0.3 + 2.4 * l.age)
+        + plane(0., 16., 20., 9.) * (2. + m.chin);
+    let round = (1. - u * u).max(0.).sqrt();
+    r.y * round * (1. + 0.22 * u * u * falloff((y - 94.) / 70.)) + forms * (1. - u.powi(8))
+}
+
+fn point(l: &Look, x: f32, y: f32) -> Vec3 {
+    v(x, y, -face_depth(l, x, y, profile(l, y))) * 0.001
+}
+
 fn flesh(s: &mut Shape, l: &Look) {
-    let (skin, age, j, n, m) = (l.skin, l.age, l.jaw, l.nose, &l.more);
-    let (apart, broad, ear) = (0.0300 + 0.0036 * m.apart, 1.0 + 0.38 * m.nose_wide, 1.0 + 0.32 * m.ears);
-    let mut c = Clay::new(0.020, 0.0006 + age * 0.0009);
-    c.ball(CROWN, SKULL, skin).ball(v(0.0, 0.090, -0.026), v(0.054 * j.sqrt(), 0.068, 0.058), skin);
-    for x in [-1.0f32, 1.0] {
-        // The jaw comes forward from under the ear to the chin.
-        c.bone(v(x * 0.056 * j, 0.066, 0.006), v(x * 0.024 * j, 0.014, -0.056), 0.015, 0.014, skin);
-    }
-    c.ball(v(0.0, 0.013 - 0.006 * m.chin, -0.066 - 0.008 * m.chin), v(0.021 * j, 0.015, 0.016) * (1.0 + 0.24 * m.chin), skin);
-    c.bone(v(0.0, -0.045, 0.018), v(0.0, 0.05, 0.010), 0.043 * j.sqrt(), 0.045, skin);
-    c.soft(0.013);
-    for x in [-1.0f32, 1.0] {
-        c.ball(v(x * (0.044 + 0.004 * m.cheek), 0.087 + 0.002 * m.cheek, -0.057 - 0.003 * m.cheek), v(0.017, 0.011, 0.016) * (1.0 + 0.30 * m.cheek), skin);
-        // The cords of the neck.
-        c.bone(v(x * 0.040, 0.040, 0.022), v(x * 0.014, -0.045, -0.018), 0.009, 0.008, skin);
-    }
-    c.ball(v(0.0, 0.051, -0.076), v(0.027, 0.021, 0.019), skin);
-    // Sockets first, and the brow over them.
-    c.soft(0.009);
-    for x in [-1.0f32, 1.0] {
-        c.ball(v(x * apart, 0.1065, -0.0990), v(0.0165, 0.0115, 0.0195 + 0.0035 * m.sunk) * (1.0 + 0.10 * m.eye_big), skin.dim(0.62 - age * 0.12 - 0.14 * m.sunk)).cut();
-        c.ball(v(x * (0.066 + 0.006 * (1.0 - age) - 0.003 * m.cheek), 0.050, -0.052), v(0.017, 0.028, 0.024), skin.dim(0.72)).cut();
-    }
-    c.soft(0.017);
-    for x in [-1.0f32, 1.0] {
-        c.bone(v(x * 0.011, 0.1245, -0.0840), v(x * 0.047, 0.1255, -0.0630), 0.0070, 0.0060, skin);
-    }
-    c.soft(0.006);
-    c.bone(v(0.0, 0.1240, -0.0830), v(0.0, 0.0860, -0.0950 - n * 0.010), 0.0068 * broad.sqrt(), 0.0082 * broad.sqrt(), skin);
-    c.ball(v(0.0, 0.0800, -0.0985 - n * 0.011), v(0.0092 * broad, 0.0082, 0.0090), skin);
-    for x in [-1.0f32, 1.0] {
-        c.ball(v(x * 0.0105 * broad, 0.0775, -0.0920 - n * 0.004), v(0.0066 * broad, 0.0062, 0.0092), skin);
-    }
-    c.soft(0.002);
-    for x in [-1.0f32, 1.0] {
-        c.ball(v(x * 0.0056 * broad, 0.0725, -0.0975 - n * 0.006), v(0.0034, 0.0030, 0.0048), skin.dim(0.16)).cut();
-        // An ear, with some shape to it.
-        let at = v(x * 0.0755, 0.103, 0.014);
-        c.ball(at, v(0.0075, 0.026, 0.016) * ear, skin).ball(at + v(x * 0.006, 0.003, -0.003), v(0.0050, 0.016, 0.0085) * ear, skin.dim(0.45)).cut();
-        c.ball(at + v(-x * 0.002, -0.022 * ear, -0.004), v(0.0060, 0.009, 0.0075), skin);
-    }
-    c.fire(0.0056, s);
-    // What the years have cut into it.
-    if age > 0.42 {
-        let ink = skin.dim(0.62);
-        for x in [-1.0f32, 1.0] {
-            s.tube(&[(v(x * 0.0165, 0.0760, -0.0925), 0.0008), (v(x * 0.0275, 0.0600, -0.0885), 0.0020 * age), (v(x * 0.0300, 0.0420, -0.0815), 0.0006)], 4, ink);
-            s.tube(&[(v(x * 0.0480, 0.1070, -0.0720), 0.0005), (v(x * 0.0590, 0.1020, -0.0600), 0.0013 * age)], 3, ink);
+    let skin = l.skin;
+    // More columns toward the nose, more rows from the chin to the brows.
+    s.patch(100, 90, |u, t| {
+        let y = if t < 0.75 { t * 192. } else { 144. + (t - 0.75) * 372. };
+        let r = profile(l, y);
+        let k = u * 2. - 1.;
+        let a = k * (1.15 + (PI - 1.15) * k.abs().powi(5));
+        let x = r.x * a.sin();
+        let d = if a.cos() > 0. { face_depth(l, x, y, r) } else { r.z * a.cos() };
+        let mut ink = skin;
+        if d > 40. {
+            let w = x / (24. + 4. * l.more.mouth + (l.jaw - 1.) * 11.);
+            let lip = (y - lip_line(l, w)) / (1. + 0.3 * l.more.lips - l.age * 0.18);
+            if w.abs() < 1. && lip.abs() < (1. - w * w).sqrt() * if lip > 0. { 5.5 } else { 7. } {
+                ink = raw(skin, if lip > 0. { 0.97 } else { 1.16 });
+            }
+
+            if (x.abs() - 31.).abs() < 17. && (y - 107.).abs() < 8. {
+                ink = skin.dim(0.79);
+            }
         }
-        for (k, y) in if age > 0.60 { &[0.148f32, 0.160, 0.171][..] } else { &[] }.iter().copied().enumerate() {
-            let line: Vec<_> = (0..=6).map(|i| {
-                let a = (i as f32 / 6.0 - 0.5) * (1.1 - k as f32 * 0.18);
-                let down = ((y - CROWN.y) / SKULL.y).clamp(-1.0, 1.0).acos();
-                (scalp(down + a.abs() * 0.05, a, 0.0012), if i == 0 || i == 6 { 0.0003 } else { 0.0014 * age })
-            }).collect();
-            s.tube(&line, 3, ink);
+        (v(x, y, -d) * 0.001, ink)
+    });
+    // A second pass picks out the nostril opening along the underside of the wing.
+    for side in [-1., 1.] {
+        let path: Vec<_> = (0..=6)
+            .map(|i| {
+                let t = i as f32 / 6.;
+                let x = side * (5. + t * 7.) * (1. + 0.23 * l.more.nose_wide);
+                (point(l, x, 73.5 + 1.2 * (PI * t).sin()) - Vec3::Z * 0.00035, 0.00025 + 0.00065 * (PI * t).sin())
+            })
+            .collect();
+        s.tube(&path, 5, l.skin.dim(0.31));
+    }
+    let mut c = Clay::new(0.009, 0.0004);
+    c.bone(v(0., -0.055, 0.015), v(0., 0.077, 0.014), 0.045 * l.jaw.sqrt(), 0.041, skin);
+    for side in [-1., 1.] {
+        c.bone(v(side * 0.012, -0.045, -0.023), v(side * 0.05, 0.067, 0.006), 0.008, 0.011, skin);
+        let ear = 1. + l.more.ears * 0.25;
+        let at = v(side * 0.071, 0.103, 0.001);
+        c.bone(v(side * 0.047, 0.094, 0.004), at, 0.014, 0.009, skin);
+        c.ball(at, v(0.011, 0.028, 0.016) * ear, skin);
+        c.soft(0.002).ball(at + v(side * 0.008, 0.003, -0.008), v(0.007, 0.017, 0.01) * ear, skin.dim(0.65)).cut();
+    }
+    c.fire(0.007, s);
+}
+
+fn eyes(s: &mut Shape, l: &Look) {
+    let m = &l.more;
+    let span = 14.0 + 1.8 * m.eye_big;
+    for side in [-1.0f32, 1.] {
+        let cx = side * (31. + 3.6 * m.apart);
+        let slit = 5.25 + 1.4 * m.open - 0.7 * l.age;
+        let contour = |t: f32, h: f32| {
+            let x = cx + span * t;
+            let y = 106. + 1.4 * t * side + h * slit * (1. - t * t);
+            let p = point(l, x, y);
+            p - Vec3::Z * (0.001 + 0.0048 * (1. - t * t) * (1. - 0.25 * h * h))
+        };
+        if m.patch != side {
+            s.patch(24, 9, |u, w| {
+                let t = 2. * u - 1.;
+                let h = w * 1.78 - 0.83;
+                let p = contour(t, h);
+                let radius = ((p.x * 1000. - cx + 0.45 * side).powi(2) + (p.y * 1000. - 106.0).powi(2)).sqrt();
+                let ink = if (p.x * 1000. - cx + 1.9).abs() < 0.82 && (p.y * 1000. - 107.).abs() < 0.62 {
+                    Stain(0xcf_b9_9f, 0.)
+                } else if radius < 3.4 {
+                    Stain(0x09_07_06, 0.)
+                } else if radius < 5.6 {
+                    Stain(l.iris, 0.).dim(if h < 0. { 1.23 } else { 0.74 })
+                } else if radius < 6.35 {
+                    Stain(0x2b_20_19, 0.)
+                } else {
+                    Stain(0x76_6b_62, 0.1)
+                };
+                (p, ink.dim(1. - 0.22 * h - 0.42 * t * t))
+            });
+            for h in [-0.83, 0.95] {
+                let above = h > 0.;
+                s.patch(24, 5, |u, w| {
+                    let t = u * 2. - 1.;
+                    let f = if above { w } else { 1. - w };
+                    let rim = contour(t, h);
+                    let y = rim.y * 1000. + h * 8. * f;
+                    let p = rim.lerp(point(l, rim.x * 1000., y) + Vec3::Z * 0.001, f);
+                    (p - Vec3::Z * (0.002 * (PI * f).sin()), l.skin.dim(if above { 0.86 } else { 0.95 }))
+                });
+                let line: Vec<_> = (0..=20)
+                    .map(|i| {
+                        let t = i as f32 / 10. - 1.;
+                        (contour(t, h), (1. - 0.84 * t * t) * if above { 0.00125 } else { 0.00045 })
+                    })
+                    .collect();
+                s.tube(&line, 5, if above { l.dye.dim(0.45) } else { raw(l.skin, 1.0) });
+            }
+        }
+        let brow = |t: f32| {
+            let x = cx + side * t * 21.;
+            let y = 121. + 3.6 * (1. - (t - 0.23).powi(2)) + 1.7 * side * l.seed.sin() + 1.5 * t;
+            point(l, x, y)
+        };
+        for i in 0..27 {
+            let t = i as f32 / 14. - 1.;
+            let a = brow(t);
+            let d = (1. - t * t * 0.74) * (1. + 0.42 * m.brow);
+            s.tube(
+                &[
+                    (a + v(0., -0.002 * d, 0.0004), 0.00155 * d),
+                    (a.lerp(brow(t + 0.24), 0.55) - Vec3::Z * 0.001, 0.00195 * d),
+                    (brow(t + 0.24) + v(0., 0.002 * d, 0.), 0.0003),
+                ],
+                5,
+                l.dye.dim(0.72),
+            );
         }
     }
+}
+
+fn mouth(s: &mut Shape, l: &Look) {
+    let lip: Vec<_> = (0..=30)
+        .map(|i| {
+            let t = i as f32 / 15. - 1.;
+            let x = t * (24. + 4. * l.more.mouth + (l.jaw - 1.) * 11.);
+            (point(l, x, lip_line(l, t)) - Vec3::Z * 0.00055, 0.0009 - 0.00055 * t * t)
+        })
+        .collect();
+    s.tube(&lip, 5, raw(l.skin, 0.52));
 }
 
 /// What has been done to a face since: paint, scars, a patch, rings, and what a razor leaves.
 fn marked(s: &mut Shape, l: &Look) {
     let m = &l.more;
-    let (hair, beard) = (l.dye.dim(0.55), m.beard_dye.unwrap_or(l.dye).dim(0.55));
-    let shorn = matches!(l.cut, Cut::Crest(_) | Cut::Cropped);
+    let beard = m.beard_dye.unwrap_or(l.dye).dim(0.55);
     let stubble = l.beard > 0.0;
     s.paint(|p, _| {
-        let line = 0.150 - p.z * 0.42;
-        if shorn && p.y > line.max(0.098) + value3(p * 160.0) * 0.004 && (p.x.abs() < 0.072 || p.z > 0.0) {
-            return (hair, 0.72);
-        }
         let jaw = p.y < 0.062 - p.z.max(-0.09) * 0.10 && p.y > 0.0 && p.z < 0.012 && !(p.y > 0.036 && p.y < 0.054 && p.x.abs() < 0.024);
         if stubble && jaw {
-            return (beard, 0.50 + value3(p * 240.0) * 0.25);
+            return (beard, 0.32 + value3(p * 240.0) * 0.24);
         }
-        (hair, 0.0)
+        (l.skin, 0.0)
     });
     if let Some((kind, ink)) = m.paint {
         let ink = Stain(ink, 0.06);
@@ -251,73 +406,6 @@ fn marked(s: &mut Shape, l: &Look) {
     }
 }
 
-fn zed(a: f32) -> Quat {
-    Quat::from_rotation_z(a)
-}
-
-fn eyes(s: &mut Shape, l: &Look) {
-    let (skin, age, m) = (l.skin, l.age, &l.more);
-    let (apart, big) = (0.0300 + 0.0036 * m.apart, 1.0 + 0.16 * m.eye_big);
-    let deep = -0.0756 + 0.0024 * m.sunk;
-    let mut c = Clay::new(0.0004, 0.0);
-    for x in [-1.0f32, 1.0] {
-        let at = v(x * apart, 0.1075, deep);
-        c.ball(at, Vec3::splat(0.0118 * big), Stain(0x86_7e_74, 0.04));
-        c.ball(at + v(-x * 0.0004, -0.0004, -0.0088 * big), v(0.0060, 0.0060, 0.0040) * big, Stain(l.iris, 0.0).dim(0.70));
-        c.ball(at + v(-x * 0.0004, -0.0004, -0.0112 * big), v(0.0040, 0.0040, 0.0027) * big, Stain(0x02_02_03, 0.0));
-    }
-    c.fire(0.0030, s);
-    // Skin over the ball, open like an almond, a little higher at the outer end.
-    let tall = 0.0056 * (1.0 - age * 0.22 + 0.42 * m.open);
-    let mut c = Clay::new(0.0050, 0.0004);
-    for x in [-1.0f32, 1.0] {
-        let at = v(x * apart, 0.1075, deep);
-        c.egg(at + v(0.0, 0.0, 0.0024), v(0.0195, 0.0140, 0.0140) * big, zed(x * 0.08), skin);
-    }
-    c.soft(0.0008);
-    for x in [-1.0f32, 1.0] {
-        let at = v(x * apart, 0.1075, deep);
-        c.egg(at + v(0.0, 0.0002, -0.0120), v(0.0128 * big, tall * big, 0.0125), zed(x * 0.10), skin.dim(0.80)).cut();
-    }
-    c.fire(0.0025, s);
-    for x in [-1.0f32, 1.0] {
-        let at = v(x * apart, 0.1075, deep);
-        // A lid lies on the ball of the eye all along its edge.
-        let mut lid = |up: f32, thick: f32, ink: Stain| {
-            let line: Vec<_> = (0..=6).map(|i| {
-                let t = i as f32 / 3.0 - 1.0;
-                let (a, b) = (t * 1.02, up * (1.0 - t * t) + 0.02);
-                (at + v(x * a.sin() * b.cos(), b.sin() - x * 0.0 + -(0.10 * t * f32::from(u8::from(t > 0.0))), -a.cos() * b.cos()) * 0.0126 * big, thick * (1.0 - 0.55 * t.abs().powi(2)))
-            }).collect();
-            s.tube(&line, 5, ink);
-        };
-        lid(0.40 - age * 0.10 + 0.17 * m.open, 0.0012, Stain(0x08_06_06, 0.1));
-        lid(-0.38, 0.0009, raw(skin, 0.62));
-        // The brow, hair by hair.
-        for i in 0..9 {
-            let t = i as f32 / 8.0;
-            let from = v(x * (0.0125 + 0.0030 * m.apart + 0.034 * t), 0.1265 + (t * PI * 0.8).sin() * 0.0055 - age * 0.001, -0.0935 + 0.0225 * t * t);
-            let long = if age > 0.7 { 0.012 } else { 0.0085 };
-            s.tube(&[(from, 0.0027 * (1.0 + 0.75 * m.brow)), (from + v(x * long, 0.0032 - t * 0.0065, 0.0022 + t * 0.003), 0.0005)], 3, l.dye.dim(0.75));
-        }
-    }
-}
-
-fn mouth(s: &mut Shape, l: &Look) {
-    let (skin, wide) = (l.skin, (0.0205 + (l.jaw - 1.0) * 0.010) * (1.0 + 0.20 * l.more.mouth));
-    let droop = 0.0012 + l.age * 0.0022;
-    let full = (1.0 - l.age * 0.40) * (1.0 + 0.50 * l.more.lips);
-    let at = |t: f32, y: f32, out: f32| v(t * wide, 0.0450 + y - droop * t * t, -0.0962 + 0.0100 * t * t - out);
-    let line = |f: &dyn Fn(f32) -> (Vec3, f32)| (0..=10).map(|i| f(i as f32 / 5.0 - 1.0)).collect::<Vec<_>>();
-    let (red, dark) = (raw(skin, 0.86), Stain(0x20_0e_0c, 0.0));
-    // The upper lip dips in the middle. The lower is fuller, and shorter.
-    s.tube(&line(&|t| (at(t, 0.0028 * full + 0.0014 * (1.0 - ((t.abs() - 0.28) * 2.2).powi(2)).max(0.0), 0.0004), (0.0032 * full * (1.0 - t * t).max(0.0).powf(0.6)).max(0.0004))), 6, red.dim(0.86));
-    s.tube(&line(&|t| (at(t * 0.82, -0.0036 * full, 0.0002), (0.0042 * full * (1.0 - t * t).max(0.0).powf(0.6)).max(0.0004))), 6, red);
-    s.tube(&line(&|t| (at(t * 1.04, 0.0, 0.0022 + 0.0006 * (1.0 - t * t)), 0.0009 * (1.0 - 0.6 * t * t))), 4, dark);
-    // Its own small shadow under the lower lip.
-    s.tube(&line(&|t| (at(t * 0.52, -0.0108 * (0.6 + 0.4 * full), -0.0052), 0.0018 * (1.0 - 0.8 * t * t))), 4, skin.dim(0.52));
-}
-
 /// One lock: over the skull from the parting to `round`, and then down.
 #[allow(clippy::too_many_arguments)]
 fn lock(s: &mut Shape, root: Vec3, round: f32, down: f32, long: f32, thick: f32, k: f32, ink: Stain, tie: Option<Vec3>, curl: f32) {
@@ -350,18 +438,53 @@ fn lock(s: &mut Shape, root: Vec3, round: f32, down: f32, long: f32, thick: f32,
 fn hair(s: &mut Shape, l: &Look) {
     let h = |i: i32| ((i as f32 * 12.9898 + l.seed * 78.233).sin() * 43_758.547).fract().abs();
     let ink = |i: i32| l.dye.dim(0.70 + h(i + 500) * 0.55);
-    // Close to the skull, so that no skin shows between the locks. It stops at the brow.
-    let mut c = Clay::new(0.004, if l.cut == Cut::Cropped { 0.0022 } else { 0.0012 });
-    let near = if l.cut == Cut::Cropped { 0.0020 } else { 0.0032 };
     let back = (1.0 - l.age * 0.35) * 0.010;
-    c.ball(CROWN, SKULL + Vec3::splat(near), l.dye.dim(0.62));
-    c.soft(0.003);
-    c.egg(v(0.0, 0.096 - back, -0.074), v(0.063, 0.093, 0.082), Quat::from_rotation_x(-0.12), l.dye.dim(0.55)).cut();
-    c.ball(v(0.0, 0.030, 0.010), v(0.120, 0.058, 0.090), l.dye.dim(0.5)).cut();
-    for x in [-1.0f32, 1.0] {
-        c.ball(v(x * 0.080, 0.098, 0.006), v(0.020, 0.030, 0.026), l.dye.dim(0.5)).cut();
+    let cropped = matches!(l.cut, Cut::Cropped | Cut::Crest(_));
+    let hairline = |a: f32| {
+        let t = a.abs();
+        let temple = falloff((t - 0.93) / 0.22);
+        let side = falloff((t - 1.52) / 0.30);
+        167. + l.age * 9. + 7. * falloff((t - 0.43) / 0.28) - 44. * temple - 12. * side - 78. * ((t - 0.62) / 1.32).clamp(0., 1.)
+            + 2. * (a * 17. + l.seed).sin()
+    };
+    let root = |a: f32, y: f32, raise: f32| {
+        let r = profile(l, y);
+        let x = a.sin() * r.x;
+        let z = if a.cos() > 0. { -face_depth(l, x, y, r) } else { -a.cos() * r.z };
+        v(x, y, z) * 0.001 + v(a.sin(), (y - 150.) / 85., -a.cos()).normalize_or_zero() * raise
+    };
+    // The first row sits under the skin. Every lock grows out of the cap.
+    s.patch(78, 11, |u, t| {
+        let a = (u * 2. - 1.) * PI;
+        let start = hairline(a);
+        let y = start + (237. - start) * t;
+        let lift = if cropped { 0.003 } else { 0.007 };
+        let p = root(a, y, if t < 0.01 { -0.001 } else { lift * (0.92 + 0.09 * (a * 35.).sin()) });
+        (p, ink((u * 110.) as i32).dim(0.79))
+    });
+    // Close the crown where the last ring of hair converges.
+    s.tube(&[(v(0., 0.232, 0.018), 0.021), (v(0., if cropped { 0.240 } else { 0.244 }, 0.018), 0.003)], 10, l.dye.dim(0.85));
+    // The fringe sweeps away from a parting. Tied hair pulls back at the temples.
+    let loose = matches!(l.cut, Cut::Loose(_) | Cut::Swept(_) | Cut::Curls(_));
+    let parting = 0.35 * l.seed.sin();
+    for i in 0..62 {
+        let a = (i as f32 / 30.5 - 1.) * 1.22;
+        let y = hairline(a);
+        let dir = (a - parting).signum();
+        let sweep = if loose { 0.35 + h(i) * 0.34 } else { 0.13 };
+        let length = if loose { (10. + h(i + 20) * 22.) * (1. - 0.62 * l.age) } else { 3. + h(i + 20) * 5. };
+        let width = if cropped { 0.0018 } else { 0.0045 + 0.002 * h(i + 22) };
+        let mut path = Vec::new();
+        for j in 0..=6 {
+            let f = j as f32 / 6.;
+            let angle = a + dir * sweep * (f * f - 0.36);
+            let height = (y + (1. - f) * (if cropped { 19. } else { 49. } + h(i + 3) * 15.) - length * f).min(231.);
+            let offset = if cropped { 0.002 } else { 0.006 + 0.006 * (PI * f).sin() };
+            let p = root(angle, height, if j == 0 { -0.002 } else { offset });
+            path.push((p, width * (1. - f.powi(3)).max(0.035)));
+        }
+        s.tube(&path, 4, ink(i + 8));
     }
-    c.fire(0.0056, s);
     let mut part = (h(1) - 0.5) * 0.032;
     let curl = if matches!(l.cut, Cut::Curls(_)) { 0.020 } else { 0.0 };
     let bulk = 1.0 + 0.32 * l.more.thick;
@@ -396,31 +519,73 @@ fn hair(s: &mut Shape, l: &Look) {
             let k = i as f32 / 23.0;
             let id = i + n as i32 * 40;
             // From front to back along the parting, and round from the temple to the nape.
-            let root = scalp((k * 1.25 - 0.62 + back * 6.0).abs().max(0.02), if k * 1.25 - 0.62 + back * 6.0 < 0.0 { part * 8.0 } else { PI }, 0.0) + v(part * (1.0 - k), 0.0, 0.0);
+            let root = scalp(
+                (k * 1.25 - 0.62 + back * 6.0).abs().max(0.02),
+                if k * 1.25 - 0.62 + back * 6.0 < 0.0 { part * 8.0 } else { PI },
+                0.0,
+            ) + v(part * (1.0 - k), 0.0, 0.0);
             let round = x * (0.98 + k * (PI - 1.02) + (h(id) - 0.5) * 0.10);
             // Shorter where it would hang in the eyes.
-            let fall = if matches!(l.cut, Cut::Swept(_)) { if x < 0.0 { 1.35 } else { 0.25 } } else { 1.0 } * long * (0.62 + 0.38 * (k * 2.4).min(1.0)) * (0.80 + h(id + 90) * 0.34);
+            let fall = if matches!(l.cut, Cut::Swept(_)) { if x < 0.0 { 1.35 } else { 0.25 } } else { 1.0 }
+                * long
+                * (0.62 + 0.38 * (k * 2.4).min(1.0))
+                * (0.80 + h(id + 90) * 0.34);
             let tie = if matches!(l.cut, Cut::Braids(_)) { Some(v(x * 0.082, 0.052, 0.020)) } else { tie };
             if matches!(l.cut, Cut::Top(_)) {
                 // From the hairline up, all the way round.
                 let from = scalp(1.36 + 0.28 * k, x * (0.42 + k * (PI - 0.42)), 0.0);
-                lock(s, from, x * (0.4 + k * 2.6), 0.16, 0.0, (0.0105 + h(id + 30) * 0.003) * bulk, l.seed * 3.0 + id as f32 * 1.37, ink(id), tie, 0.0);
+                lock(
+                    s,
+                    from,
+                    x * (0.4 + k * 2.6),
+                    0.16,
+                    0.0,
+                    (0.0105 + h(id + 30) * 0.003) * bulk,
+                    l.seed * 3.0 + id as f32 * 1.37,
+                    ink(id),
+                    tie,
+                    0.0,
+                );
                 continue;
             }
-            lock(s, root, round, 1.62 + (h(id + 60) - 0.5) * 0.16, fall, (0.0098 + h(id + 30) * 0.0035) * bulk, l.seed * 3.0 + id as f32 * 1.37, ink(id), tie, curl);
+            lock(
+                s,
+                root,
+                round,
+                1.62 + (h(id + 60) - 0.5) * 0.16,
+                fall,
+                (0.0098 + h(id + 30) * 0.0035) * bulk,
+                l.seed * 3.0 + id as f32 * 1.37,
+                ink(id),
+                tie,
+                curl,
+            );
             if i % 2 == 0 {
-                lock(s, root + v(x * 0.004, 0.001, 0.003), round + x * 0.06, 1.25 + h(id + 70) * 0.25, if tie.is_some() { 0.0 } else { fall * 0.55 }, 0.0070 * bulk, l.seed * 5.0 + id as f32, ink(id + 7).dim(1.12), tie, curl);
+                lock(
+                    s,
+                    root + v(x * 0.004, 0.001, 0.003),
+                    round + x * 0.06,
+                    1.25 + h(id + 70) * 0.25,
+                    if tie.is_some() { 0.0 } else { fall * 0.55 },
+                    0.0070 * bulk,
+                    l.seed * 5.0 + id as f32,
+                    ink(id + 7).dim(1.12),
+                    tie,
+                    curl,
+                );
             }
         }
     }
     let braid = |s: &mut Shape, from: Vec3, by: &dyn Fn(f32) -> Vec3, id: i32| {
         let steps = (long / 0.011).ceil().max(6.0) as i32;
         for strand in 0..3 {
-            let path: Vec<_> = (0..=steps).map(|i| {
-                let t = i as f32 / steps as f32;
-                let a = t * steps as f32 * 0.62 + strand as f32 * 2.0 * PI / 3.0;
-                (from + by(t) + v(a.sin() * 0.0085, 0.0, (a * 2.0).sin() * 0.0050) * bulk, 0.0082 * bulk * (1.0 - 0.45 * t))
-            }).collect();
+            let path: Vec<_> = (0..=steps)
+                .map(|i| {
+                    let t = i as f32 / steps as f32;
+                    let a = t * steps as f32 * 0.62 + strand as f32 * 2.0 * PI / 3.0;
+                    (from + by(t) + v(a.sin() * 0.0085, 0.0, (a * 2.0).sin() * 0.0050) * bulk, 0.0082 * bulk * (1.0 - 0.45 * t))
+                })
+                .collect();
             s.tube(&path, 5, ink(id + strand));
         }
         let end = from + by(1.0);
@@ -432,7 +597,12 @@ fn hair(s: &mut Shape, l: &Look) {
         Cut::Braids(_) => {
             for x in [-1.0f32, 1.0] {
                 // Over the shoulder, and down in front of it.
-                braid(s, v(x * 0.082, 0.052, 0.020), &|t| v(x * 0.022 * (t * 2.0).min(1.0), -long * t, -0.120 * (t * 1.5).min(1.0).powf(1.4)), 320 + x as i32 * 5);
+                braid(
+                    s,
+                    v(x * 0.082, 0.052, 0.020),
+                    &|t| v(x * 0.022 * (t * 2.0).min(1.0), -long * t, -0.120 * (t * 1.5).min(1.0).powf(1.4)),
+                    320 + x as i32 * 5,
+                );
             }
             return;
         }
@@ -445,7 +615,15 @@ fn hair(s: &mut Shape, l: &Look) {
             for i in 0..7 {
                 let a = i as f32 * 0.9;
                 let e = knot + v(a.cos() * 0.012, 0.020, a.sin() * 0.012);
-                s.tube(&[(e, 0.008), (e + v(a.cos() * 0.03, 0.018, 0.020 + a.sin() * 0.03), 0.008), (e + v(a.cos() * 0.05, 0.010 - long * 0.6, 0.050 + a.sin() * 0.03), 0.0008)], 5, ink(i + 260));
+                s.tube(
+                    &[
+                        (e, 0.008),
+                        (e + v(a.cos() * 0.03, 0.018, 0.020 + a.sin() * 0.03), 0.008),
+                        (e + v(a.cos() * 0.05, 0.010 - long * 0.6, 0.050 + a.sin() * 0.03), 0.0008),
+                    ],
+                    5,
+                    ink(i + 260),
+                );
             }
             return;
         }
@@ -457,7 +635,11 @@ fn hair(s: &mut Shape, l: &Look) {
             let a = i as f32 * 0.7;
             let e = knot + v(a.cos() * 0.010, 0.0, 0.010 + a.sin() * 0.007);
             let end = v((h(i + 200) - 0.5) * 0.05, -long * (0.8 + h(i + 210) * 0.3), 0.018);
-            s.tube(&[(e, 0.009), (e + end * 0.4 + v(0.0, 0.0, 0.016), 0.011), (e + end * 0.8, 0.007), (e + end, 0.0008)], 5, ink(i + 220));
+            s.tube(
+                &[(e, 0.009), (e + end * 0.4 + v(0.0, 0.0, 0.016), 0.011), (e + end * 0.8, 0.007), (e + end, 0.0008)],
+                5,
+                ink(i + 220),
+            );
         }
     }
     // A few that will not lie down.
@@ -465,7 +647,15 @@ fn hair(s: &mut Shape, l: &Look) {
         let (a, x) = ((1.1 + h(i + 300) * 1.9) * if i % 2 == 0 { 1.0 } else { -1.0 }, h(i + 320));
         let p = scalp(0.5 + x * 0.9, a, 0.006);
         let out = (p - CROWN).normalize();
-        s.tube(&[(p, 0.0016), (p + out * 0.012 + v(0.0, -0.006, 0.006), 0.0012), (p + out * 0.018 + v(0.0, -0.024 - x * 0.02, 0.012), 0.0003)], 3, ink(i));
+        s.tube(
+            &[
+                (p, 0.0016),
+                (p + out * 0.012 + v(0.0, -0.006, 0.006), 0.0012),
+                (p + out * 0.018 + v(0.0, -0.024 - x * 0.02, 0.012), 0.0003),
+            ],
+            3,
+            ink(i),
+        );
     }
 }
 
@@ -473,36 +663,42 @@ fn beard(s: &mut Shape, l: &Look) {
     let (dye, kind) = (l.more.beard_dye.unwrap_or(l.dye), l.more.beard);
     let h = |i: i32| ((i as f32 * 7.131 + l.seed * 31.7).sin() * 9_631.17).fract().abs();
     let ink = |i: i32| dye.dim(0.68 + h(i + 50) * 0.60);
-    // Along the jaw from one ear to the other, in three courses, the lowest first.
-    for row in 0..if kind == Beard::Lip { 0 } else { 3 } {
-        let many = 13 - row;
-        for i in 0..many {
-            let id = row * 20 + i;
-            let t = (i as f32 / (many - 1) as f32 * 2.0 - 1.0) * (1.0 - row as f32 * 0.16);
-            if kind == Beard::Chin && t.abs() > 0.30 {
+    // A short beard follows the jaw before individual strands fall away.
+    if kind == Beard::Grown {
+        s.paint(|p, _| {
+            let edge = 0.034 + p.x.abs() * 0.66 + 0.004 * value3(p * 190.0);
+            let below = (edge - p.y) * 93.0;
+            let covered = p.z < 0.006 && p.y > 0.0 && (p.x.abs() > 0.025 || p.y < 0.035);
+            (dye, if covered { below.clamp(0.0, 1.0) * 0.86 } else { 0.0 })
+        });
+    }
+    if kind != Beard::Lip {
+        for i in 0..105 {
+            let t = i as f32 / 52. - 1.;
+            if kind == Beard::Chin && t.abs() > 0.34 {
                 continue;
             }
-            let a = t * 1.42;
-            let j = l.jaw.sqrt();
-            let from = v(a.sin() * 0.0555 * j, 0.008 + row as f32 * 0.010 + (1.0 - a.cos()) * 0.056, 0.004 - a.cos() * 0.082);
-            // Not over the mouth.
-            let from = if row == 2 && t.abs() < 0.32 { from.with_y(0.0300) } else { from };
-            let long = l.beard * (1.0 - 0.58 * t * t) * (0.72 + h(id) * 0.42) * (1.0 - row as f32 * 0.12);
-            let out = v(a.sin(), 0.0, -a.cos());
-            let sway = v((h(id + 9) - 0.5) * 0.018, 0.0, (h(id + 19) - 0.5) * 0.010);
-            s.tube(&[
-                (from - out * 0.004, 0.0060), (from + out * 0.005 - Vec3::Y * long * 0.22, 0.0088),
-                (v(from.x * 0.78, from.y - long * 0.62, from.z + 0.004) + sway * 0.6, 0.0066), (v(from.x * 0.56, from.y - long, from.z + 0.014) + sway, 0.0006),
-            ], 5, ink(id));
+            let x = 59. * t * l.jaw.sqrt();
+            let y = 18. + 47. * t * t + h(i) * 12.;
+            let top = point(l, x, y);
+            let len = l.beard * (1. - 0.6 * t * t) * (0.66 + 0.42 * h(i + 441));
+            let out = v(t * 0.5, 0., -1.);
+            let mid = top + out * 0.003 - Vec3::Y * 0.012;
+            let fall = v(x * 0.00083, 0.004 + 0.039 * t * t - len * 0.5, -0.091 + 0.028 * t * t);
+            let end = v(x * 0.00072, 0.002 + 0.037 * t * t - len, -0.084 + 0.024 * t * t);
+            let wave = v(h(i + 20) - 0.5, 0., h(i + 30) - 0.5) * 0.007;
+            s.tube(&[(top - out * 0.005, 0.0025), (mid, 0.0035), (fall + wave, 0.0032), (end + wave * 1.5, 0.0002)], 4, ink(i));
         }
     }
     if kind == Beard::Braided {
         let from = v(0.0, -0.030, -0.078);
         for strand in 0..3 {
-            let path: Vec<_> = (0..=16).map(|i| {
-                let (t, a) = (i as f32 / 16.0, i as f32 * 0.72 + strand as f32 * 2.0 * PI / 3.0);
-                (from + v(a.sin() * 0.0080, -0.15 * t, -0.010 * t + (a * 2.0).sin() * 0.0045), 0.0085 * (1.0 - 0.4 * t))
-            }).collect();
+            let path: Vec<_> = (0..=16)
+                .map(|i| {
+                    let (t, a) = (i as f32 / 16.0, i as f32 * 0.72 + strand as f32 * 2.0 * PI / 3.0);
+                    (from + v(a.sin() * 0.0080, -0.15 * t, -0.010 * t + (a * 2.0).sin() * 0.0045), 0.0085 * (1.0 - 0.4 * t))
+                })
+                .collect();
             s.tube(&path, 5, ink(strand + 70));
         }
         s.tube(&[(from + v(0.0, -0.142, -0.010), 0.0095), (from + v(0.0, -0.156, -0.010), 0.0095)], 6, Stain(0xa0_78_38, 0.1));
@@ -511,9 +707,9 @@ fn beard(s: &mut Shape, l: &Look) {
     for x in [-1.0f32, 1.0] {
         for i in 0..6 {
             let t = i as f32 / 5.0;
-            let from = v(x * (0.0025 + t * 0.012), 0.0630 - t * 0.0015, -0.0985 + t * 0.0030);
-            let to = v(x * (0.012 + t * 0.022), 0.0470 - t * 0.0150 - l.beard * 0.10, -0.0985 + t * 0.0130);
-            s.tube(&[(from, 0.0024), (from.lerp(to, 0.5) + v(x * 0.002, 0.003, -0.0022), 0.0040), (to, 0.0005)], 4, ink(i + 100));
+            let from = v(x * (0.0025 + t * 0.012), 0.0630 - t * 0.0015, -0.0920 + t * 0.0030);
+            let to = v(x * (0.012 + t * 0.019), 0.0510 - t * 0.0120 - l.beard * 0.08, -0.0985 + t * 0.0130);
+            s.tube(&[(from, 0.0024), (from.lerp(to, 0.5) + v(x * 0.002, 0.003, -0.0022), 0.0032), (to, 0.0005)], 4, ink(i + 100));
         }
     }
 }

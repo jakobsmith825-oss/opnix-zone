@@ -538,6 +538,12 @@ fn bone_arm(bone: Stain, long: f32) -> Shape {
 
 /// An arm of flesh, or of cloth to the wrist.
 fn arm(skin: Stain, sleeve: Option<Stain>, thick: f32, fingers: f32, shut: bool) -> Shape {
+    let mut limb = arm_to_wrist(skin, sleeve, thick);
+    hand(&mut limb, WRIST, fingers, skin, shut, BONE.dim(0.55));
+    limb
+}
+
+fn arm_to_wrist(skin: Stain, sleeve: Option<Stain>, thick: f32) -> Shape {
     let s = &mut Shape::default();
     let elbow = v(0.0, -0.31, 0.055);
     let mut c = Clay::new(0.022, 0.0022);
@@ -552,7 +558,6 @@ fn arm(skin: Stain, sleeve: Option<Stain>, thick: f32, fingers: f32, shut: bool)
         let ring = |r: f32| (0..=5).map(|i| { let a = i as f32 / 5.0 * TAU; WRIST + v(a.cos() * r, 0.035 + a.sin() * r * 0.4, a.sin() * r) }).collect::<Vec<_>>();
         s.rag(&ring(0.036), v(0.0, -0.075, -0.012), 0.6, cloth.dim(0.8));
     }
-    hand(s, WRIST, fingers, skin, shut, BONE.dim(0.55));
     std::mem::take(s)
 }
 
@@ -571,6 +576,12 @@ fn wide_sleeve(cloth: Stain, skin: Stain, fingers: f32) -> Shape {
 }
 
 fn plate_arm(metal: Stain) -> Shape {
+    let mut arm=plate_sleeve(metal);
+    hand(&mut arm, WRIST + v(0.0, 0.004, 0.0), 0.05, IRON, true, IRON);
+    arm
+}
+
+fn plate_sleeve(metal: Stain) -> Shape {
     let s = &mut Shape::default();
     let elbow = v(0.0, -0.31, 0.050);
     let mut c = Clay::new(0.007, 0.0026);
@@ -583,7 +594,6 @@ fn plate_arm(metal: Stain) -> Shape {
     c.ball(elbow + v(0.0, 0.0, 0.012), v(0.052, 0.046, 0.050), metal).bone(elbow + v(0.0, 0.0, 0.03), elbow + v(0.0, 0.01, 0.085), 0.018, 0.006, metal);
     c.turned(WRIST + v(0.0, 0.055, 0.022), ex(-0.45), &[(-0.03, 0.040), (0.05, 0.056)], 1.0, metal);
     c.fire(0.0125, s);
-    hand(s, WRIST + v(0.0, 0.004, 0.0), 0.05, IRON, true, IRON);
     std::mem::take(s)
 }
 
@@ -983,46 +993,152 @@ fn mourning_wing(side: f32) -> Shape {
     s
 }
 
-fn road_gear(trunk: &mut Shape, cloth: Stain, mark: Stain) {
-    let hide = Stain(0x60_39_25, 0.34);
-    let brass = Stain(0xb0_7b_43, 0.24);
-    folds(trunk, v(0.0,1.01,0.0), v(0.15,0.099,0.12), v(0.255,0.40,0.197), cloth.dim(1.7), LEATHER);
-    folds(trunk, v(0.0,1.06,0.0), v(0.14,0.105,0.12), v(0.251,0.28,0.20), cloth.dim(2.35), cloth);
-    for i in 0..3 {
-        let line: Vec<_> = (0..=25).map(|j| {
-            let a = TAU * j as f32 / 24.0;
-            (v((0.116+0.046*i as f32) * a.sin(),1.535 - i as f32 * 0.052 - (0.032+0.024*i as f32) * a.cos() + 0.052 * (a + i as f32*1.95).sin(), -(0.144+0.025*i as f32) * a.cos()),0.037 + 0.009*(3.0*a).sin())
-        }).collect();
-        trunk.tube(&line, 7, mark.dim(0.98 - i as f32 * 0.073));
-    }
-    for i in 0..2 {
-        let mut top = Vec::new();
-        let mut bottom = Vec::new();
-        for j in 0..=30 {
-            let t = j as f32 / 30.0;
-            let a = v(-0.074 - t * (0.65 - i as f32 * 0.09),1.495 + (t * 8.0).sin() * 0.045 - t * (0.105 + i as f32 * 0.27),0.13 + t * 0.14);
-            top.push(a);
-            bottom.push(a - Vec3::Y * (0.132 + 0.034 * (t * 26.0).cos() - 0.06 * t.powi(6)));
+// A fitted coat opens into two panels at the knees. Its folds start at the belt.
+fn skirt_panels(s: &mut Shape, cloth: Stain, drop: f32) {
+    for side in [-1.0f32, 1.] {
+        let panel = |u: f32, t: f32| {
+            let k = 1. - t;
+            let a = side * (0.025 + u * (PI - 0.025) + 0.27 * k * k * (1. - u));
+            let flute = (9. * a + side * k).sin() * 0.011 * k;
+            let hem = drop + 0.13 * u + 0.024 * (a * 5.).sin() + 0.032 * side;
+            v(a.sin() * (0.164 + 0.072 * k + flute), 0.986 - k * hem, -a.cos() * (0.149 + 0.043 * k + flute) + 0.026 * u * k)
+        };
+        s.patch(26, 7, |u, t| {
+            let f = if side < 0. { 1. - u } else { u };
+            (panel(f, t), cloth.dim(1.29 + 0.16 * (f * 24.).cos()))
+        });
+        for u in [0., 0.39] {
+            let seam: Vec<_> = (0..=10).map(|i| (panel(u, i as f32 / 10.), if u == 0. { 0.007 } else { 0.003 })).collect();
+            s.tube(&seam, 5, LEATHER);
         }
-        trunk.sheet(&top,&bottom,mark.dim(1.18 - i as f32 * 0.34));
-        trunk.rag(&bottom[17..],v(-0.07,-0.06,0.0),0.85,mark);
+        let hem: Vec<_> = (0..=26).map(|i| (panel(i as f32 / 26., 0.), 0.005)).collect();
+        s.tube(&hem, 4, LEATHER);
     }
-    for x in [-1.0,1.0] {
-        trunk.tube(&[(v(0.139*x,1.00,-0.091),0.023),(v(0.0,1.171,-0.167),0.025),(v(-0.147*x,1.363,-0.121),0.026)],5,hide);
+}
+
+fn road_gear(trunk: &mut Shape, cloth: Stain, mark: Stain) {
+    let hide = Stain(0x53_34_24, 0.29);
+    let brass = Stain(0xb2_85_50, 0.21);
+    skirt_panels(trunk, cloth, 0.375);
+    // Broad folds stack at the collarbone and drop over the left shoulder.
+    trunk.patch(48, 15, |u, t| {
+        let a = TAU * u;
+        let k = 1. - t;
+        let fold = (k * 16. + a.sin() * 1.9).sin();
+        let r = 0.087 + k * 0.095 + 0.012 * fold;
+        (
+            v(
+                a.sin() * r * 1.38,
+                1.534 - k * (0.162 + 0.049 * a.cos() - 0.064 * a.sin()) + 0.009 * (2. * a).sin(),
+                -r * a.cos() - 0.016,
+            ),
+            mark.dim(0.68 + 0.19 * fold + 0.13 * t),
+        )
+    });
+    let ribbon = |d: f32, t: f32| {
+        let p = v(-0.119 - d * 0.491, 1.45 + 0.058 * (7. * d).sin() - d * 0.172, 0.065 + d * 0.26);
+        p + v(0.057 * t, -(1. - t) * (0.122 + 0.018 * (22. * d).sin() + 0.018 * (t * 7.).cos()), 0.028 * (d * 8. + t * 4.).sin())
+    };
+    for back in [false, true] {
+        trunk.patch(28, 7, |u, t| {
+            let d = if back { u } else { 1. - u };
+            (ribbon(d, t), mark.dim(if back { 0.54 } else { 0.76 + 0.14 * (t * 10. + d * 7.).sin() }))
+        });
     }
-    trunk.tube(&[(v(0.0,0.935,0.0),0.18),(v(0.0,1.014,0.0),0.175)],12,hide.dim(0.69));
-    let mut kit = Clay::new(0.008,0.002);
+    let trim: Vec<_> = (0..=28).map(|i| (ribbon(i as f32 / 28., 0.09), 0.0027)).collect();
+    trunk.tube(&trim, 4, brass);
+    // Flat leather baldric with a stitched edge. The ends disappear under the belt and cowl.
+    let strap = |t: f32, u: f32| {
+        let x = -0.147 + t * 0.294 + u * 0.022;
+        v(x, 0.97 + 0.44 * t - u * 0.016, -0.155 - 0.028 * (t * PI).sin() + 0.041 * (2. * t - 1.).powi(2))
+    };
+    trunk.patch(4, 16, |u, t| (strap(t, u * 2. - 1.), hide.dim(1.08)));
+    for side in [-1., 1.] {
+        let edge: Vec<_> = (0..=16).map(|j| (strap(j as f32 / 16., side), 0.004)).collect();
+        trunk.tube(&edge, 4, hide);
+        for i in 0..15 {
+            let t = i as f32 / 16.;
+            trunk.tube(&[(strap(t, side * 0.78), 0.0016), (strap(t + 0.026, side * 0.78), 0.0016)], 3, brass);
+        }
+    }
+    trunk.patch(40, 3, |u, t| {
+        let a = u * TAU;
+        (v(0.179 * a.sin(), 0.943 + t * 0.066 - 0.023 * a.sin(), -0.16 * a.cos()), hide)
+    });
+    let mut kit = Clay::new(0.006, 0.001);
     for i in 0..2 {
-        let x = 0.103 + i as f32 * 0.081;
-        kit.slab(v(x,0.901,-0.15),v(0.038,0.063,0.035),0.008,Quat::IDENTITY,hide);
-        kit.slab(v(x,0.932,-0.182),v(0.039,0.027,0.01),0.006,Quat::IDENTITY,hide.dim(1.28));
-        trunk.rivet(v(x,0.918,-0.197),brass);
+        let x = 0.092 + i as f32 * 0.073;
+        let z = -0.158 + 0.048 * i as f32;
+        kit.slab(v(x, 0.914, z), v(0.038, 0.061, 0.031), 0.009, Quat::IDENTITY, hide);
+        kit.slab(v(x, 0.944, z - 0.028), v(0.041, 0.026, 0.009), 0.006, Quat::IDENTITY, hide.dim(1.32));
+        trunk.rivet(v(x, 0.935, z - 0.036), brass);
     }
-    kit.fire(0.006,trunk);
-    for y in [0.976,1.177] {
-        let path = [(-0.038,-0.027),(0.038,-0.027),(0.038,0.027),(-0.038,0.027),(-0.038,-0.027)];
-        trunk.tube(&path.map(|(x,h)|(v(x,y+h,-0.194),0.006)),5,brass);
+    kit.fire(0.011, trunk);
+    let buckle = [(-0.037, -0.024), (0.037, -0.024), (0.037, 0.024), (-0.037, 0.024), (-0.037, -0.024)];
+    trunk.tube(&buckle.map(|(x, y)| (v(x, 0.976 + y, -0.163), 0.006)), 6, brass);
+    trunk.tube(&[(v(-0.036, 0.976, -0.164), 0.005), (v(0.012, 0.976, -0.167), 0.004)], 6, brass);
+    // Pinch the cowl under a brooch.
+    let pin = v(0.139, 1.417, -0.166);
+    trunk.tube(&[(pin + Vec3::Z * 0.077, 0.031), (pin, 0.039), (pin - Vec3::Z * 0.012, 0.029)], 10, brass);
+    trunk.tube(&[(pin, 0.027), (pin - Vec3::Z * 0.017, 0.022)], 8, IRON);
+    trunk.rivet(pin - Vec3::Z * 0.016, brass);
+}
+
+fn riding_boot(s: &mut Shape, hide: Stain, side: f32) {
+    // A flared cuff, calf and narrow ankle above a sole with a separate heel.
+    s.tube(
+        &[(v(0., -0.493, -0.027), 0.063), (v(0., -0.56, -0.009), 0.068), (v(0., -0.749, 0.012), 0.042), (v(0., -0.806, 0.008), 0.052)],
+        12,
+        hide,
+    );
+    for (y, z, r) in [(-0.493, -0.027, 0.073), (-0.714, 0.011, 0.052), (-0.772, 0.011, 0.053)] {
+        let p = v(0., y, z);
+        s.tube(&[(p, r), (p - Vec3::Y * 0.031, r - 0.003)], 11, hide.dim(1.48));
+        s.rivet(p + v(side * r * 0.62, -0.015, -r * 0.75), BRONZE.dim(1.65));
     }
+    let shoe = |u: f32, t: f32| {
+        let a = u * TAU;
+        let toe = (-a.cos()).max(0.);
+        let top = 0.112 - 0.068 * toe;
+        let radius = 0.93 + 0.11 * (PI * t).sin() - 0.12 * t;
+        v(side * 0.02 * toe + a.sin() * 0.054 * radius, -0.873 + top * t, -0.04 + a.cos() * 0.105 * radius - 0.02 * toe + 0.024 * t)
+    };
+    s.patch(24, 6, |u, t| (shoe(1. - u, t), if t < 0.19 { LEATHER.dim(0.64) } else { hide }));
+    let edge: Vec<_> = (0..=24).map(|j| (shoe(j as f32 / 24., 0.18), 0.004)).collect();
+    s.tube(&edge, 5, hide.dim(1.38));
+    for top in [false, true] {
+        let center = v(0., if top { -0.787 } else { -0.873 }, 0.);
+        s.patch(24, 3, |u, t| {
+            let p = if top { shoe(1. - u, 1.) } else { shoe(u, 0.) };
+            (p.lerp(center, t), if top { hide } else { LEATHER })
+        });
+    }
+}
+
+// Keep the fist and its held item together when the wrist turns.
+// The bow grip runs vertically, while sword hilts run down the blade axis.
+fn grasp(arm: &mut Shape, mut item: Shape, skin: Stain, left: bool, tilt: f32, vertical: bool) {
+    let turn = if vertical { -FRAC_PI_2 } else { 0.0 };
+    let mut fist = Shape::default();
+    // Fill the gap between the curled fingers and the narrower delver grips.
+    fist.tube(&[(v(0.0, 0.0, -0.046), 0.026), (v(0.0, 0.0, 0.046), 0.026)], 8, LEATHER);
+    clasp_at(&mut fist, tilt + turn, skin, 0.0075);
+    let mirror = if left { -1.0 } else { 1.0 };
+    item.join(&fist, Transform::from_scale(v(mirror, 1.0, 1.0)).with_rotation(ex(turn)));
+    give(arm, &item, tilt);
+}
+
+fn travelling_limbs(arm: &mut Shape, leg: &mut Shape, cloth: Stain, trousers: Stain, thick: f32) {
+    // Give the upper arm and thigh weight above the narrow elbow and knee.
+    let mut sleeve = Clay::new(0.028, 0.001);
+    sleeve.bone(v(0.0, -0.015, 0.0), v(0.0, -0.15, 0.006), 0.076 * thick, 0.058 * thick, cloth);
+    sleeve.bone(v(0.0, -0.15, 0.006), v(0.0, -0.31, 0.055), 0.058 * thick, 0.044 * thick, cloth);
+    sleeve.fire(0.018, arm);
+    let mut pants = Clay::new(0.025, 0.002);
+    let knee = v(0.0, -0.42, -0.04);
+    pants.bone(Vec3::ZERO, knee, 0.083 * thick, 0.055 * thick, trousers);
+    pants.bone(knee, v(0.0, -0.62, 0.006), 0.054 * thick, 0.052 * thick, trousers);
+    pants.fire(0.02, leg);
 }
 
 fn road_limbs(m: &mut Man) {
@@ -1037,21 +1153,19 @@ fn road_limbs(m: &mut Man) {
     }
     for i in 0..3 {
         let t = i as f32;
-        folds(&mut m.arms[1],v(0.0,0.095 - t*0.062,0.0),v(0.056,0.021,0.054),v(0.156-t*0.014,0.087,0.139-t*0.01),hide.dim(1.35-t*0.22),brass);
+        folds(&mut m.arms[1],v(0.0,0.078 - t*0.052,0.0),v(0.056,0.021,0.054),v(0.117-t*0.009,0.076,0.111-t*0.01),hide.dim(1.35-t*0.22),brass);
     }
-    for leg in &mut m.legs {
-        leg.tube(&[(v(0.0,-0.455,-0.022),0.075),(v(0.0,-0.81,0.016),0.053)],9,hide.dim(0.65));
-        leg.tube(&[(v(0.0,-0.816,0.028),0.058),(v(0.0,-0.838,-0.136),0.039)],8,hide);
-        for i in 0..3 {
-            let a = v(0.0,-0.48 - i as f32*0.129,-0.025+i as f32*0.018);
-            leg.tube(&[(a,0.078),(a-Vec3::Y*0.027,0.076)],8,hide.dim(1.11));
-            leg.rivet(a+v(0.03,-0.02,-0.074),brass);
-        }
+    for (i,leg) in m.legs.iter_mut().enumerate() {
+        riding_boot(leg,hide.dim(0.74),if i==0{-1.}else{1.});
     }
 }
 
 // Sculpt the fingers around the local Z axis of a staff before it is rotated into the wrist.
 fn clasp(shaft: &mut Shape, tilt: f32, skin: Stain) {
+    clasp_at(shaft, tilt, skin, 0.0045);
+}
+
+fn clasp_at(shaft: &mut Shape, tilt: f32, skin: Stain, grain: f32) {
     let wrist = ex(-tilt) * v(0.0,0.075,0.045);
     let mut palm = Clay::new(0.006,0.001);
     palm.ball(wrist,Vec3::splat(0.021),skin);
@@ -1072,7 +1186,7 @@ fn clasp(shaft: &mut Shape, tilt: f32, skin: Stain) {
     palm.bone(wrist,v(-0.042,0.038,-0.034),0.014,0.016,skin);
     palm.bone(v(-0.042,0.038,-0.034),v(-0.051,-0.026,-0.034),0.016,0.014,skin);
     palm.bone(v(-0.051,-0.026,-0.034),v(-0.005,-0.054,-0.009),0.014,0.009,skin);
-    palm.fire(0.0045,shaft);
+    palm.fire(grain,shaft);
 }
 
 fn crab(skin: Stain, shell: Shape, claws: Option<Stain>) -> [Limb; 6] {
@@ -2792,6 +2906,27 @@ pub fn foe(kind: Kind) -> Rig {
     Rig { parts: anatomy(kind), scale: facts.tall / drawn }
 }
 
+// Fingers rest at different lengths, curled toward the leg.
+fn resting_hand(arm: &mut Shape, skin: Stain, side: f32) {
+    let p = |x, y, z| WRIST + v(side * x, y, z);
+    arm.tube(&[(p(0., 0.025, 0.), 0.019), (p(0., -0.02, -0.012), 0.028), (p(-0.003, -0.061, -0.018), 0.029)], 8, skin);
+    for (i, len) in [0.067, 0.074, 0.068, 0.054].into_iter().enumerate() {
+        let z = i as f32 * 0.016 - 0.042;
+        arm.tube(
+            &[
+                (p(0., -0.042, z), 0.011),
+                (p(0., -0.068, z), 0.009),
+                (p(-0.007, -0.066 - len * 0.49, z - 0.004), 0.008),
+                (p(-0.018, -0.06 - len * 0.85, z - 0.005), 0.007),
+                (p(-0.028, -0.056 - len * 0.93, z - 0.005), 0.004),
+            ],
+            6,
+            skin,
+        );
+    }
+    arm.tube(&[(p(0., -0.019, -0.023), 0.014), (p(-0.009, -0.046, -0.049), 0.012), (p(-0.026, -0.068, -0.056), 0.007)], 6, skin);
+}
+
 /// Someone of the town: alive, and tired of it.
 pub fn person(who: Who) -> Rig {
     let skins = [Stain(0x86_66_50, 0.30), Stain(0x5c_40_30, 0.32), Stain(0x74_5a_48, 0.30), Stain(0x90_74_60, 0.32)];
@@ -2815,7 +2950,18 @@ pub fn person(who: Who) -> Rig {
         Who::Mae => (skins[2], Stain(0x24_2a_24, 0.42), 0.46, 0.0, 0x24_1a_16, 1.74),
         Who::Iva => (skins[3], Stain(0x40_1e_20, 0.38), 0.40, 0.20, 0x5a_34_20, 1.80),
         Who::Wren => {
-            let head = heads::head(&Look { skin: skins[2], dye: HAIR, iris: 0x3c_4a_4c, age: 0.0, jaw: 0.84, nose: 0.1, cut: Cut::Loose(0.24), beard: 0.0, seed: 4.4, more: heads::More::default() });
+            let head = heads::head(&Look {
+                skin: skins[2],
+                dye: HAIR,
+                iris: 0x3c_4a_4c,
+                age: 0.0,
+                jaw: 0.84,
+                nose: 0.1,
+                cut: Cut::Loose(0.24),
+                beard: 0.0,
+                seed: 4.4,
+                more: heads::More::default(),
+            });
             return Rig { parts: child(skins[2], Stain(0x5a_1e_1c, 0.36), sized(&head, 0.98, Vec3::ZERO), 0.2), scale: 1.0 };
         }
     };
@@ -2842,7 +2988,43 @@ pub fn person(who: Who) -> Rig {
         _ => (0.25, 0.96, 0.8, Cut::Tied(locks), 0.0),
     };
     let iris = [0x3c_4a_4c, 0x38_26_18, 0x34_40_2c, 0x4a_40_2a][who as usize % 4];
-    let mut head = heads::head(&Look { skin, dye, iris, age, jaw, nose, cut, beard, seed: who as i32 as f32 * 1.7 + 0.3, more: heads::More::default() });
+    // Give the townspeople individual proportions underneath their hats.
+    let features = match who {
+        Who::Hesk => (-0.22, 0.55, 0.40, 0.66, -0.30, 0.22),
+        Who::Merrin => (0.28, 0.27, 0.56, -0.34, 0.46, 0.37),
+        Who::Tavi => (0.48, -0.44, -0.25, -0.75, 0.85, -0.44),
+        Who::Bram => (0.72, 0.85, 0.77, 0.48, -0.30, 0.74),
+        Who::Olla => (0.85, -0.24, 0.42, -0.36, 0.10, 0.69),
+        Who::Ness => (-0.58, 0.15, -0.36, -0.51, 0.61, 0.26),
+        Who::Vale => (0.04, 0.75, -0.19, 0.22, -0.55, 0.16),
+        Who::Widow => (-0.61, 0.70, -0.51, 0.82, -0.46, -0.52),
+        Who::Odd => (0.06, -0.34, 0.87, 0.83, 0.22, 0.35),
+        Who::Sister => (0.23, 0.11, -0.36, -0.26, 0.42, -0.44),
+        Who::Gravekeeper => (-0.67, 0.51, 0.05, 0.95, -0.36, -0.24),
+        Who::Fisher => (0.37, -0.47, 0.59, 0.38, -0.53, 0.44),
+        Who::Rook => (0.81, 0.49, 0.58, 0.52, -0.24, 0.35),
+        Who::Vex => (-0.44, -0.45, -0.32, 0.03, 0.38, -0.12),
+        Who::Orin => (-0.16, 0.61, 0.21, 0.79, -0.09, -0.20),
+        Who::Mae => (-0.50, 0.06, -0.46, 0.42, -0.41, 0.09),
+        Who::Iva => (0.37, 0.27, 0.23, 0.0, 0.29, 0.47),
+        Who::Wren => unreachable!(),
+    };
+    let (wide, chin, nose_wide, sunk, open, mouth) = features;
+    let more = heads::More {
+        wide,
+        chin,
+        nose_wide,
+        sunk,
+        open,
+        mouth,
+        cheek: 0.4 * chin + 0.5 * wide,
+        lips: 0.55 * nose_wide - 0.36 * sunk,
+        apart: 0.42 * wide + 0.34 * open,
+        eye_big: open * 0.4,
+        brow: 0.7 * sunk,
+        ..Default::default()
+    };
+    let mut head = heads::head(&Look { skin, dye, iris, age, jaw, nose, cut, beard, seed: who as i32 as f32 * 1.7 + 0.3, more });
     match who {
         Who::Widow | Who::Sister | Who::Mae => head = over(hood(cloth, 0.6), &sized(&head, 0.95, v(0.0, 0.0, -0.018))),
         Who::Fisher | Who::Rook => {
@@ -2859,24 +3041,63 @@ pub fn person(who: Who) -> Rig {
     }
     let armed = matches!(who, Who::Vale | Who::Iva);
     let body = if armed { plate(IRON, cloth) } else { coat(cloth, long, 0.25, 0.02) };
-    let wide = if who == Who::Bram || who == Who::Rook { 1.22 } else { 1.0 };
-    let mut m = Man::new(body, head, if armed { plate_arm(IRON) } else { arm(skin, Some(cloth.dim(0.9)), wide, 0.05, true) }, if armed { plate_leg(IRON) } else { leg(skin, Some(ASH), wide) }).lean(0.02).wide(if armed { 0.228 } else { 0.205 });
+    let build = match who {
+        Who::Bram | Who::Rook => 1.25,
+        Who::Fisher | Who::Olla => 1.12,
+        Who::Ness | Who::Vex | Who::Tavi => 0.92,
+        _ => 1.0,
+    };
+    let mut sleeve = if armed { plate_sleeve(IRON) } else { arm_to_wrist(skin, Some(cloth.dim(0.9)), build) };
+    let mut legs = if armed { plate_leg(IRON) } else { leg(skin, Some(ASH), build) };
+    if !armed {
+        travelling_limbs(&mut sleeve, &mut legs, cloth.dim(0.9), ASH, build);
+    }
+    let mut m =
+        Man::new(body, head, sleeve, legs).lean(0.014 + age * 0.038).wide(if armed { 0.228 } else { 0.205 + 0.10 * (build - 1.) });
     if !armed {
         wraps(&mut m.trunk, who, cloth);
+        if matches!(who, Who::Widow | Who::Sister | Who::Olla | Who::Merrin | Who::Orin | Who::Vex) {
+            skirt_panels(&mut m.trunk, cloth, long * 0.86);
+        }
+        if matches!(who, Who::Bram | Who::Fisher | Who::Gravekeeper | Who::Rook) {
+            for arm in &mut m.arms {
+                arm.tube(&[(v(0., -0.34, 0.035), 0.06), (WRIST, 0.038)], 8, LEATHER);
+                for t in [0.24, 0.77] {
+                    let p = v(0., -0.34, 0.035).lerp(WRIST, t);
+                    arm.tube(&[(p, 0.064 - t * 0.02), (p + v(0., -0.026, -0.018), 0.061 - t * 0.02)], 8, BRONZE);
+                }
+            }
+        }
+        for (i, leg) in m.legs.iter_mut().enumerate() {
+            riding_boot(leg, LEATHER.dim(1.35), if i == 0 { -1. } else { 1. });
+        }
     }
-    let low = -1.15;
-    match who {
-        Who::Hesk => give(&mut m.arms[1], &steel::hand_lamp(true), 0.0),
-        Who::Bram => give(&mut m.arms[1], &steel::weapon(Weapon::Mace), low),
-        Who::Vale | Who::Iva => give(&mut m.arms[1], &steel::weapon(Weapon::Sword), low),
-        Who::Gravekeeper => give(&mut m.arms[1], &steel::weapon(Weapon::Scythe), 1.2),
-        Who::Fisher => give(&mut m.arms[0], &steel::weapon(Weapon::Spear), 1.35),
-        _ => {}
+    let hand_skin = if armed { IRON } else { skin };
+    for (i, arm) in m.arms.iter_mut().enumerate() {
+        let item = match (who, i) {
+            (Who::Hesk, 1) => Some((steel::hand_lamp(true), 0.0)),
+            (Who::Bram, 1) => Some((steel::weapon(Weapon::Mace), -1.15)),
+            (Who::Vale | Who::Iva, 1) => Some((steel::weapon(Weapon::Sword), -1.15)),
+            (Who::Gravekeeper, 1) => Some((steel::weapon(Weapon::Scythe), 1.2)),
+            (Who::Fisher, 0) => Some((steel::weapon(Weapon::Spear), 1.35)),
+            _ => None,
+        };
+        if let Some((tool, tilt)) = item {
+            grasp(arm, tool, hand_skin, i == 0, tilt, false);
+        } else {
+            resting_hand(arm, hand_skin, if i == 0 { -1. } else { 1. });
+        }
     }
     match who {
-        Who::Bram => { m.trunk.rag(&[v(0.13, 1.33, -0.168), v(-0.13, 1.33, -0.168)], v(0.0, -0.80, -0.03), 0.2, LEATHER); }
-        Who::Olla | Who::Merrin | Who::Ness => { m.trunk.rag(&[v(0.10, 0.96, -0.130), v(-0.10, 0.96, -0.130)], v(0.0, -0.52, -0.05), 0.2, WRAP); }
-        Who::Widow => { m.trunk.rag(&[v(0.12, 1.47, -0.09), v(0.0, 1.49, -0.12), v(-0.12, 1.47, -0.09)], v(0.0, -0.42, -0.05), 0.4, ASH); }
+        Who::Bram => {
+            m.trunk.rag(&[v(0.13, 1.33, -0.168), v(-0.13, 1.33, -0.168)], v(0.0, -0.80, -0.03), 0.2, LEATHER);
+        }
+        Who::Olla | Who::Merrin | Who::Ness => {
+            m.trunk.rag(&[v(0.10, 0.96, -0.130), v(-0.10, 0.96, -0.130)], v(0.0, -0.52, -0.05), 0.2, WRAP);
+        }
+        Who::Widow => {
+            m.trunk.rag(&[v(0.12, 1.47, -0.09), v(0.0, 1.49, -0.12), v(-0.12, 1.47, -0.09)], v(0.0, -0.42, -0.05), 0.4, ASH);
+        }
         _ => {}
     }
     Rig { parts: m.parts(), scale: tall / 1.8 }
@@ -2981,9 +3202,6 @@ pub fn delver(fit: &Outfit) -> Rig {
     let mut trunk = coat(garb::under(&fit.worn, Slot::Coat, cloth), 0.52, 0.35, 0.02);
     if on(Slot::Coat).is_none() {
         road_gear(&mut trunk, cloth, mark);
-        for x in [-1.0f32, 1.0] {
-            trunk.tube(&[(v(x * 0.115, 1.080, -0.128), 0.012), (v(x * 0.105, 1.300, -0.148), 0.013), (v(x * 0.125, 1.450, -0.02), 0.014), (v(x * 0.110, 1.38, 0.115), 0.013)], 5, LEATHER);
-        }
     }
     garb::on_trunk(&mut trunk, &fit.worn);
     for (y, w, tip) in [(1.470f32, 0.088f32, 0.014f32), (1.500, 0.079, -0.012), (1.526, 0.070, 0.008)] {
@@ -3001,38 +3219,55 @@ pub fn delver(fit: &Outfit) -> Rig {
     let mut c = Clay::new(0.010, 0.004);
     c.slab(v(0.0, 1.17, 0.205), v(0.120, 0.140, 0.062), 0.035, Quat::IDENTITY, LEATHER.dim(0.85));
     c.slab(v(0.0, 1.27, 0.212), v(0.126, 0.052, 0.070), 0.022, Quat::IDENTITY, LEATHER.dim(0.65));
-    c.fire(0.013, &mut trunk);
+    c.fire(0.018, &mut trunk);
     trunk.tube(&[(v(-0.17, 1.345, 0.19), 0.045), (v(0.0, 1.352, 0.20), 0.048), (v(0.17, 1.345, 0.19), 0.045)], 8, WRAP.dim(0.8));
     }
     let (broad, stout) = (l.much(Knob::Broad), l.much(Knob::Stout));
     let trunk = trunk.moved(Transform::from_scale(v(1.0 + 0.08 * broad + 0.07 * stout, 1.0, 1.0 + 0.03 * broad + 0.15 * stout)));
     let thick = 1.02 + 0.07 * broad + 0.12 * stout;
-    let mut limb = arm(skin, Some(garb::under(&fit.worn, Slot::Coat, cloth.dim(0.9))), thick, 0.05, true);
+    let sleeve = garb::under(&fit.worn, Slot::Coat, cloth.dim(0.9));
+    let mut limb = Shape::default();
+    limb.tube(
+        &[(v(0.0, -0.27, 0.043), 0.043 * thick), (v(0.0, -0.32, 0.053), 0.046 * thick), (WRIST, 0.036)],
+        10, sleeve,
+    );
+    let trousers = garb::under(&fit.worn, Slot::Legs, ASH);
+    let mut walks = leg(skin, Some(trousers), thick);
+    travelling_limbs(&mut limb, &mut walks, sleeve, trousers, thick);
     garb::on_arm(&mut limb, &fit.worn);
-    let mut walks = leg(skin, Some(garb::under(&fit.worn, Slot::Legs, ASH)), thick);
     garb::on_leg(&mut walks, &fit.worn);
-    let mut m = Man::new(trunk, head, limb, walks).lean(0.02).wide(0.215 + 0.020 * broad + 0.010 * stout);
+    let mut m = Man::new(trunk, head, limb, walks).lean(0.026).wide(0.212 + 0.020 * broad + 0.010 * stout);
     if on(Slot::Coat).is_none() { road_limbs(&mut m); }
     let armed = |w: Weapon, e: Element| { let mut s = steel::weapon(w); garb::touched(&mut s, e); s };
     if let Some((w, e)) = fit.weapon {
-        give(&mut m.arms[1], &armed(w, e), -0.35);
+        grasp(&mut m.arms[1], armed(w, e), skin, false, -0.35, w == Weapon::Bow);
+    } else {
+        hand(&mut m.arms[1], WRIST, 0.05, skin, false, BONE);
     }
     if let Some((off, e)) = fit.off {
+        let shield = |arm: &mut Shape, item: &Shape| {
+            hand(arm, WRIST, 0.05, skin, true, BONE);
+            strap(arm, item);
+        };
         match off {
-            What::Arm(w) => give(&mut m.arms[0], &armed(w, e), -0.35),
+            What::Arm(w) => grasp(&mut m.arms[0], armed(w, e), skin, true, -0.35, w == Weapon::Bow),
             What::Held(h) => {
                 let mut held = steel::held(h);
                 if !matches!(h, crate::data::gear::Held::Torch) {
                     garb::touched(&mut held, e);
                 }
-                if h.is_shield() { strap(&mut m.arms[0], &held) } else { give(&mut m.arms[0], &held, 0.0) }
+                if h.is_shield() {
+                    shield(&mut m.arms[0], &held);
+                } else {
+                    grasp(&mut m.arms[0], held, skin, true, 0.0, true);
+                }
             }
-            _ => strap(&mut m.arms[0], &steel::shield()),
+            _ => shield(&mut m.arms[0], &steel::shield()),
         }
         // Both hands are spoken for, so it swings at the belt.
         m.trunk.join(&steel::hand_lamp(fit.lit).moved(Transform::from_scale(Vec3::splat(0.75))), Transform::from_xyz(-0.200, 0.93, -0.05));
     } else {
-        give(&mut m.arms[0], &steel::hand_lamp(fit.lit), 0.0);
+        grasp(&mut m.arms[0], steel::hand_lamp(fit.lit), skin, true, 0.0, false);
     }
     Rig { parts: m.parts(), scale: (1.80 + 0.12 * l.much(Knob::Tall)) / 1.8 }
 }
@@ -3284,6 +3519,18 @@ pub fn dressing(n: usize) -> Shape {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_grip_meets_the_wrist_for_both_weapon_axes() {
+        for left in [false, true] {
+            for vertical in [false, true] {
+                let mut arm = Shape::default();
+                grasp(&mut arm, Shape::default(), BONE, left, -0.35, vertical);
+                assert!(arm.lit.places().all(|(p, carried)| carried && p.is_finite()));
+                assert!(arm.lit.places().any(|(p, _)| p.distance(WRIST) < 0.025));
+            }
+        }
+    }
 
     #[test]
     fn everything_has_a_body_that_stands_on_the_floor() {

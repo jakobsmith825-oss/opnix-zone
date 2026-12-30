@@ -43,3 +43,14 @@ The Choirless and Ferrywife have custom hands and weapons in their builders.
 shares a grip that moves with the weapon. Keep each complete model below 110,000
 triangles, including its glowing surfaces. Check with
 `cargo test -p hush everything_has_a_body_that_stands_on_the_floor`.
+
+### Player and weapon models
+
+Players and the people of Lowmarch share the face builder in `src/client/heads.rs`.
+The skull, facial features and hairline use one profile in millimetres. Check
+the uncovered head and hood together when changing its proportions.
+The four starting looks come from `Looks::of_seat`. The player’s hands follow
+the items they hold in `beings::delver`. The first-person view uses the separate
+`steel::sleeve` mesh, coloured and fitted with gloves in `garb::sleeve`.
+The blade, guard and grip share a local origin in `steel::weapon`. A bow has a
+vertical grip. Check both grip orientations when changing a hand.
