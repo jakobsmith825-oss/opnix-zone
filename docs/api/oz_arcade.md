@@ -176,6 +176,17 @@ What does not move is built into the scene once ([`Easel::build`]). The one came
 [`Eye`], and [`Easel::air`] says what sky, sun and haze it looks through.
 
 ```rust
+pub struct Picture {
+    /// How many pixels it is wide.
+    pub wide: u32,
+    /// Its pixels from the top left, as on the screen; what is not opaque is not there.
+    pub pixels: Vec<[u8; 4]>,
+}
+```
+
+A small picture made in code, for faces that show one: each pixel stays a sharp square.
+
+```rust
 pub struct Sculpt {
     /// Everything added is placed in here first.
     pub at: Transform,
@@ -187,9 +198,12 @@ A shape put together from simple ones, each with a color, a surface, or its own 
 
 * `pub fn new() -> Self`
 * `pub fn of(&mut self, surface: Surface) -> &mut Self` - What follows is made of this.
+* `pub fn metal(&mut self, surface: Surface) -> &mut Self` - What follows is made of this, and polished: it takes its color from what is around it.
 * `pub fn glow(&mut self, power: f32) -> &mut Self` - What follows shines this many times as bright as white.
+* `pub fn over(&mut self, holders: Holders) -> &mut Self` - All of it is a skin over bones: it bends when it is put with [`Easel::put_bent`].
 * `pub fn plain(&mut self) -> &mut Self` - What follows is plain and does not shine.
 * `pub fn skin(&mut self, mesh: Mesh, at: Transform) -> &mut Self` - Something with colors of its own, a triangle at a time.
+* `pub fn face(&mut self, picture: &Arc<Picture>, corners: [Vec3; 4], part: Rect, tint: Vec3) -> &mut Self` - A face with a part of a picture on it. Its corners go around against the clock from the lower left one; `part` is the part's upper left and lower right corner, as shares.
 * `pub fn net(&mut self, places: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, colors: Vec<[f32; 4]>, triangles: Vec<u32>) -> &mut Self` - Bare triangles: places, the way each looks, a color each, and which three belong together.
 * `pub fn add(&mut self, mesh: Mesh, at: Transform, tint: Vec3) -> &mut Self`
 * `pub fn block(&mut self, centre: Vec3, size: Vec3, tint: Vec3) -> &mut Self`
@@ -201,6 +215,12 @@ A shape put together from simple ones, each with a color, a surface, or its own 
 * `pub fn parts<'a>(&mut self, parts: impl IntoIterator<Item = &'a oz_core::model::Part>) -> &mut Self` - Parts painted the way Opnix Zone's other games paint them.
 * `pub fn plate(&mut self, corners: &[Vec3], tint: Vec3) -> &mut Self` - A flat plate in the plane of these corners, seen from both sides.
 * `pub fn both(&mut self, make: impl Fn(&mut Sculpt)) -> &mut Self` - The same shape on the other side of the YZ plane too.
+
+```rust
+pub type Holders = Arc<dyn Fn(Vec3) -> [(u16, f32); 4] + Send + Sync>;
+```
+
+Says of a place which bones hold it and how much each: four at most, the shares make 1.
 
 ```rust
 pub enum Paint {
@@ -289,6 +309,7 @@ pub struct Easel {
 * `pub fn forget(&mut self, name: &str)` - This shape is not needed any more.
 * `pub fn put(&mut self, name: &str, at: Transform, paint: Paint)` - This frame, that shape stands here.
 * `pub fn put_light(&mut self, name: &str, at: Transform, paint: Paint)` - The same without a shadow, for small or bright things.
+* `pub fn put_bent(&mut self, name: &str, at: Transform, bones: Vec<Transform>, paint: Paint, shadow: bool)` - This frame, a skin made with [`Sculpt::over`] stands here, and each bone is turned and moved so from where it is at rest.
 * `pub fn beam(&mut self, from: Vec3, to: Vec3, thick: f32, paint: Paint)` - A bar of light between two points.
 * `pub fn lamp(&mut self, at: Vec3, color: Vec3, power: f32, reach: f32)` - This frame, light comes from here. The strongest near the camera are kept.
 * `pub fn clear(&mut self)` - Takes down what was built before.
@@ -343,6 +364,12 @@ pub struct Faces {
     pub loud: Handle<Font>,
 }
 ```
+
+```rust
+pub fn long(text: &str, tall: f32, loud: bool) -> f32
+```
+
+How wide words are in one of the two faces, when they are this tall.
 
 ```rust
 pub fn install(app: &mut App)
@@ -471,11 +498,15 @@ pub struct Hud {
 ```
 
 * `pub fn grow(&self) -> f32` - How much larger everything is drawn than it is asked for. Things hung from an [`At::Share`] are not, so whoever hangs them multiplies by this.
+* `pub fn inward(&self, at: At, point: Vec2) -> Vec2` - Where a point of the window is, counted from where things hang that hang there.
 * `pub fn over(&self, at: At, off: Vec2, size: Vec2, point: Vec2) -> bool` - Is this point of the window over that area? In the units of [`Hud::area`].
 * `pub fn word(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, text: impl Into<String>)`
 * `pub fn loud(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, text: impl Into<String>)`
 * `pub fn write(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, alpha: f32, text: impl Into<String>, loud: bool)`
+* `pub fn lean(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, alpha: f32, text: impl Into<String>, loud: bool, lean: f32)` - The same, but leaning as asked: 0 grows to the right, 0.5 both ways, 1 to the left.
 * `pub fn plate(&mut self, at: At, off: Vec2, size: Vec2, ink: Vec3, alpha: f32, round: f32)` - A filled shape by its top left corner.
+* `pub fn rim(&mut self, at: At, off: Vec2, size: Vec2, ink: Vec3, alpha: f32, round: f32, thick: f32)` - The edge of a shape by its top left corner, this thick.
+* `pub fn rise(&mut self)` - What is asked for from now on lies over everything so far, words too.
 * `pub fn disc(&mut self, at: At, off: Vec2, radius: f32, ink: Vec3, alpha: f32, ring: f32)` - A circle by its middle: filled, or a ring this thick.
 * `pub fn diamond(&mut self, at: At, off: Vec2, radius: f32, ink: Vec3, alpha: f32)` - A square standing on its corner, by its middle.
 * `pub fn tick(&mut self, at: At, off: Vec2, size: Vec2, ink: Vec3, alpha: f32, turn: f32)` - A bar by its middle, turned.
@@ -921,6 +952,8 @@ pub struct Shell {
     pub desk: bool,
     /// While playing there is something to click on.
     pub free: bool,
+    /// BACK and the letters of the keyboard are the game's own just now; START still pauses.
+    pub claims: bool,
     // and private fields
 }
 ```

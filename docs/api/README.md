@@ -187,6 +187,7 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_engine::frugal`](oz_engine.md#oz_enginefrugal): What Bevy hands to the graphics card that these games are better off without.
 * [`oz_engine::lean`](oz_engine.md#oz_enginelean): The light on everything, for as little as it can be had.
 * [`oz_engine::lod`](oz_engine.md#oz_enginelod): Drawing no more than can be seen.
+* [`oz_engine::net`](oz_engine.md#oz_enginenet): Closed forms made of triangles, and what can be done to them: turned on a lathe, cut out of a sheet, drawn as a tube, rounded, bent, painted, and cut into one another.
 * [`oz_engine::pace`](oz_engine.md#oz_enginepace): How much a machine can be asked to draw, found out by watching it.
 * [`oz_engine::present`](oz_engine.md#oz_enginepresent): What is drawn small is shown large, in one go.
 * [`oz_engine::profile`](oz_engine.md#oz_engineprofile): Where a frame's time goes: `cargo run -p hush --features profile` with `OPNIX_PROFILE=5` prints, every five seconds, what each system, render pass and wait took of each frame.
@@ -226,7 +227,7 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 scripts and co-op, without a screen. The design is in `docs/LATHE.md`.
 
 * [`oz_lathe::api`](oz_lathe.md#oz_latheapi): Every function a script can call. **A new one is one entry here**: its `///` lines, its arguments and what it gives, in Rust's own types, and what it does. The manual, the help in the editor and completion while typing are made of the same entries.
-* [`oz_lathe::assets`](oz_lathe.md#oz_latheassets): What is made besides nodes, as data: models, sprites, sounds, songs and tiles. How they are drawn and played is the program's business; how they move and what they measure is here.
+* [`oz_lathe::assets`](oz_lathe.md#oz_latheassets): What is made besides nodes, as data: sprites, sounds, songs and tiles; models are in [`crate::model`]. How they are drawn and played is the program's business; how they move and what they measure is here.
 * [`oz_lathe::book`](oz_lathe.md#oz_lathebook): The manual, made from the same entries the program runs on: every kind of node with its properties and signals, every function, and what a script can hold. Hovering, F1, the HELP tab, completion while typing and `docs/lathe` are all views of [`entries`].
 * [`oz_lathe::debug`](oz_lathe.md#oz_lathedebug): Stopping a game in the middle of a line and looking around in it: where to stop, going on line by line, who called whom, and what everything is right there.
 * [`oz_lathe::doc`](oz_lathe.md#oz_lathedoc): What a documented thing is. Nothing a maker of games can use exists without its line of explanation: the macros that declare properties, signals and functions ask for one.
@@ -234,6 +235,10 @@ scripts and co-op, without a screen. The design is in `docs/LATHE.md`.
 * [`oz_lathe::eye`](oz_lathe.md#oz_latheeye): What each player sees the world from: follows whoever a camera follows, softly, and never from inside a wall.
 * [`oz_lathe::kinds`](oz_lathe.md#oz_lathekinds): Every kind of node there is. **A new kind is one entry here**, and code in [`crate::stage`] or in the drawing that does something with it: the inspector, the files, the scripts, the network and the manual read the entry.
 * [`oz_lathe::land`](oz_lathe.md#oz_latheland): The shape of the land, the same for whoever draws it and whoever walks on it.
+* [`oz_lathe::act`](oz_lathe.md#oz_latheact): How a model stands at a moment of a game: the movement it makes, others played over it on some of its limbs, and limbs that are held by scripts.
+* [`oz_lathe::model`](oz_lathe.md#oz_lathemodel): Models, as data: pieces of simple form that are shaped, repeated, painted and cut into one another, hung on limbs, and moved along a line of time.
+* [`oz_lathe::kit`](oz_lathe.md#oz_lathekit): What models are put together from besides plain forms: stuffs to make a piece of, ready parts such as eyes, legs, wheels and windows, and whole models to begin with. All of it is made of ordinary pieces and limbs, and can be changed like anything else.
+* [`oz_lathe::moves`](oz_lathe.md#oz_lathemoves): Movements that make themselves: a model's limbs are known by their names, so it can be made to walk, fly or strike without a single key set by hand. What comes out are keys like any others.
 * [`oz_lathe::net`](oz_lathe.md#oz_lathenet): What goes between the host and guests: a guest's hands one way, and the other way a report of everything that is no longer as the scene was made. A guest opens the same scene, so what never moved is never sent.
 * [`oz_lathe::project`](oz_lathe.md#oz_latheproject): A whole game as data, and the folder it is kept in: one readable file for each scene, model, sound and script, so that other editors and version control get on with it.
 * [`oz_lathe::scene`](oz_lathe.md#oz_lathescene): Nodes, and the trees they stand in.

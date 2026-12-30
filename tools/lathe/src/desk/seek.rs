@@ -44,6 +44,7 @@ const DEEDS: &[(&str, &str, Icon, fn(&mut Desk))] = &[
     ("WHOLE GAME", "", Icon::Whole, |d| d.play_whole()),
     ("SAVE", "Ctrl+S", Icon::Folder, |d| d.save_now()),
     ("KEEP THIS VERSION", "", Icon::Folder, |d| d.keep_version()),
+    ("LAY OUT THE SCREEN", "B", Icon::Kind(Kind::Menu), |d| { d.space = Space::Scene; d.screen.on = !d.screen.on; }),
     ("UNDO", "Ctrl+Z", Icon::Undo, |d| d.undo(false)),
     ("REDO", "Ctrl+Y", Icon::Redo, |d| d.undo(true)),
     ("ADD A NODE", "Shift+A", Icon::Plus, |d| { d.space = Space::Scene; d.tree.adding = Some(String::new()); }),
@@ -114,6 +115,11 @@ fn users(p: &Project, shelf: Shelf, name: &str) -> Vec<Found> {
             if by_script || by_prop || by_var {
                 out.push(Found { word: n.name.clone(), home: format!("{} in {scene}", n.kind.facts().name), icon: Icon::Kind(n.kind), act: Act::Node(scene.clone(), n.id) });
             }
+        }
+    }
+    for (set, t) in p.tiles.iter().flat_map(|(set, all)| all.tiles.iter().map(move |t| (set, t))) {
+        if shelf == Shelf::Models && t.model == name || shelf == Shelf::Sprites && t.sprite == name {
+            out.push(Found { word: t.name.clone(), home: format!("a tile of {set}"), icon: Icon::Shelf(Shelf::Tiles), act: Act::Open(Shelf::Tiles, set.clone()) });
         }
     }
     for (script, words) in &p.scripts {

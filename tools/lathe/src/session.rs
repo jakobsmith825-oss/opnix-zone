@@ -2,7 +2,7 @@
 //! heard of it, and how it is told to friends. The desk has one in its view, a full game has
 //! nothing else.
 
-use crate::{board, draw::{Drawer, How}, tune};
+use crate::{board, draw::{Drawer, How}, tune, widgets::{Came, Hand, Touch}};
 use oz_arcade::{controls::{Do, Menu, Shakes}, prelude::*};
 use oz_lathe::{
     debug::Stops,
@@ -54,6 +54,8 @@ impl Input {
 pub enum Ask {
     /// This entry of this list, for this player.
     Choose(Id, u16, u8),
+    /// This was done with this widget, by this player.
+    Handle(Id, Value, u8),
     /// The project; theirs is another.
     Project,
 }
@@ -125,8 +127,14 @@ pub struct Session {
     unlaid: Vec<(u32, Id, Vec<(oz_lathe::value::Cell, bool)>)>,
     /// Which entry of an open list is lit.
     cursor: usize,
-    /// Whether one is open.
+    /// Where the hand is in a menu that is open.
+    pub hand: Hand,
+    /// Whether what is pressed is for the screen and not for the game.
     pub choosing: bool,
+    /// Whether there is something to point at with the mouse.
+    pub pointing: bool,
+    /// Whether BACK and the keys with letters are for the screen too.
+    pub claims: bool,
     /// Stands still.
     pub paused: bool,
     /// Seconds since it was won or lost.
@@ -171,7 +179,7 @@ impl Session {
         let act = engine.stage().opened;
         Self {
             engine, project, left: 0.0, act, heads: Vec::new(), drawer: Drawer::default(), mirror: Mirror::default(), step: 0, steps: Vec::new(), seats: Vec::new(), log: Vec::new(), sight: Sight::default(),
-            shake: 0.0, flares: Vec::new(), cues: Vec::new(), unlaid: Vec::new(), cursor: 0, choosing: false, paused: false, over: None, kept: None, song: String::new(), heat: 0.0, clock: 0.0, words: Vec::new(),
+            shake: 0.0, flares: Vec::new(), cues: Vec::new(), unlaid: Vec::new(), cursor: 0, hand: Hand::default(), choosing: false, pointing: false, claims: false, paused: false, over: None, kept: None, song: String::new(), heat: 0.0, clock: 0.0, words: Vec::new(),
         }
     }
 
@@ -373,7 +381,8 @@ impl Session {
         for (seat, ask) in room.hear::<Ask>() {
             match ask {
                 Ask::Choose(node, index, who) if who % BESIDE == seat => self.engine.choose(node, index as usize, who),
-                Ask::Choose(..) => {}
+                Ask::Handle(node, value, who) if who % BESIDE == seat => self.engine.handle(node, value, who),
+                Ask::Choose(..) | Ask::Handle(..) => {}
                 Ask::Project => room.tell(&News::Project(self.project.pack())),
             }
         }
@@ -448,7 +457,7 @@ impl Session {
         });
         let actions = &self.project.about.actions;
         let keys = |word: &str| actions.iter().position(|a| a.id == word).map(|i| menu.prompt(settings, Do::first(i as u8)));
-        board::show(&stage, me, hud, &keys);
+        board::show(&stage, me, &self.hand, hud, &keys);
         // Words that rise: quick at first, then they hang and fade.
         self.words.retain_mut(|w| {
             /// How long they are there, in seconds, and how far they rise, in metres.
@@ -548,14 +557,14 @@ impl Session {
 
     /// Lets the player choose from a list that is open: keys, pad or mouse. True if something was
     /// lit or taken, to be heard.
-    pub fn choose(&mut self, menu: &Menu, mouse: Option<Vec2>, moved: bool, clicked: bool, hud: &mut Hud, room: Option<&mut Room>) -> bool {
+    pub fn choose(&mut self, menu: &Menu, touch: Touch, dt: f32, hud: &mut Hud, room: Option<&mut Room>) -> Came {
         let me = self.me();
         let open = board::open(&self.engine.stage(), me);
-        self.choosing = open.is_some();
         let Some((id, items)) = open else {
             self.cursor = 0;
-            return false;
+            return self.handle(menu, touch, dt, hud, room);
         };
+        (self.choosing, self.pointing, self.claims) = (true, true, false);
         let last = items.len().saturating_sub(1);
         let was = self.cursor.min(last);
         let mut cursor = was;
@@ -565,23 +574,43 @@ impl Session {
         if menu.nav.up {
             cursor = if cursor == 0 { last } else { cursor - 1 };
         }
-        let over = board::choices(&self.engine.stage(), id, &items, cursor, mouse.filter(|_| !menu.device.is_pad()), hud);
-        if let Some(i) = over.filter(|_| moved || clicked) {
+        let over = board::choices(&self.engine.stage(), id, &items, cursor, touch.mouse.filter(|_| !menu.device.is_pad()), hud);
+        if let Some(i) = over.filter(|_| touch.moved || touch.clicked) {
             cursor = i;
         }
         self.cursor = cursor;
-        let taken = menu.nav.accept || (clicked && over.is_some());
-        if taken {
-            if self.guest() {
-                if let Some(room) = room {
-                    room.say(&Ask::Choose(id, cursor as u16, me));
-                }
-            } else {
+        if menu.nav.accept || (touch.clicked && over.is_some()) {
+            if !self.guest() {
                 self.engine.choose(id, cursor, me);
+            } else if let Some(room) = room {
+                room.say(&Ask::Choose(id, cursor as u16, me));
             }
             self.cursor = 0;
+            Came::Taken
+        } else if cursor != was {
+            Came::Moved
+        } else {
+            Came::Nothing
         }
-        taken || cursor != was
+    }
+
+    /// What hands do in a `Menu` that is open.
+    fn handle(&mut self, menu: &Menu, touch: Touch, dt: f32, hud: &Hud, mut room: Option<&mut Room>) -> Came {
+        let me = self.me();
+        let (deeds, came) = {
+            let stage = self.engine.stage();
+            let done = self.hand.handle(&stage, me, menu, touch, hud, dt);
+            (self.choosing, self.pointing, self.claims) = (self.hand.stops(&stage), self.hand.menu.is_some(), self.hand.claims(&stage));
+            done
+        };
+        for (id, value) in deeds {
+            if !self.guest() {
+                self.engine.handle(id, value, me);
+            } else if let Some(room) = room.as_deref_mut() {
+                room.say(&Ask::Handle(id, value, me));
+            }
+        }
+        came
     }
 }
 

@@ -79,10 +79,12 @@ Shows a model, and plays its movements.
 | `pace` | number, 0 to 8 | 1 | How fast it makes it. |
 | `shadow` | boolean | true | Whether it throws a shadow. |
 | `limb` | string | none | The limb of the model it stands in that it goes along with: a sword in `arm_right`. |
+| `pose` | string | none | How its limbs are held, which scripts write with `reach`, `aim` and `bend`: `hand_right reach 1 2 3 \| head look 0 1 5`. |
 
 A function of one of these names in its script is called when it happens; others listen with `node:on("name", function)`.
 
 * `clip_done(clip: string)` - A movement that does not go round has ended.
+* `cue(name: string, clip: string)` - A moment marked in a movement was passed: a foot came down, a blow landed.
 
 ## Sprite
 
@@ -319,6 +321,8 @@ A world of cells, painted with tiles: levels from the side, houses, whole block 
 | `tiles` | name of a tile set | none | The set of tiles it is laid with. Empty is the set every project has. |
 | `cell` | number, 0.1 to 16 | 1 | How large one cell is, in metres. |
 | `cells` | cells | none | What is laid. Paint it in the view. |
+| `ghost` | boolean | false | Is only seen: nobody bumps into it. For what lies behind or in front. |
+| `color` | color | `#ffffff` | What its colors are multiplied by. Darker is farther away. |
 
 ## Joint
 
@@ -492,4 +496,237 @@ Things to choose from, with a controller, the keys or the mouse. Everybody waits
 A function of one of these names in its script is called when it happens; others listen with `node:on("name", function)`.
 
 * `choose(index: number, item: string, player: Player)` - Somebody chose: which one, counted from 1, its words, and who.
+
+## Stack
+
+Puts what is in it side by side, under each other or in rows, so that nothing has to be placed by hand.
+
+*In Godot: VBoxContainer / HBoxContainer / GridContainer.*
+
+| Property | Holds | Usually | |
+|---|---|---|---|
+| `anchor` | "top left" \| "top" \| "top right" \| "left" \| "middle" \| "right" \| "bottom left" \| "bottom" \| "bottom right" | "top left" | The corner, side or middle of the screen it hangs from. |
+| `offset` | vector | 24, 24, 0 | How far right and down from there, on a screen 1280 wide and 720 high. |
+| `way` | "down" \| "across" \| "rows" | "down" | Under each other, side by side, or in rows of so many. |
+| `columns` | number, 1 to 20 | 3 | With `rows`: how many stand side by side. |
+| `gap` | number, 0 to 200 | 10 | How far they are from each other. |
+| `pad` | number, 0 to 200 | 18 | How far they stay away from its edge. |
+| `line` | "start" \| "middle" \| "end" \| "fill" | "fill" | Where each stands if there is more room than it needs, or that it takes all of it. |
+| `title` | string | none | Written above them. |
+| `measure` | vector | 0, 0, 0 | How wide and how high it is at least. |
+| `color` | color | `#0a0e18` | The color of the plate behind them. |
+| `cover` | number, 0 to 1 | 0.85 | How much the plate covers. 0 is no plate. |
+| `round` | number, 0 to 100 | 14 | How round its corners are. |
+| `accent` | color | `#ffc43c` | The color of the title, and of what is lit in it. |
+
+## Menu
+
+A page with buttons and more in it, for a controller, the keys or the mouse: a main menu, a
+ shop, settings. Set `open` and it comes up.
+
+*In Godot: CanvasLayer with Controls.*
+
+| Property | Holds | Usually | |
+|---|---|---|---|
+| `anchor` | "top left" \| "top" \| "top right" \| "left" \| "middle" \| "right" \| "bottom left" \| "bottom" \| "bottom right" | "top left" | The corner, side or middle of the screen it hangs from. |
+| `offset` | vector | 24, 24, 0 | How far right and down from there, on a screen 1280 wide and 720 high. |
+| `way` | "down" \| "across" \| "rows" | "down" | Under each other, side by side, or in rows of so many. |
+| `columns` | number, 1 to 20 | 3 | With `rows`: how many stand side by side. |
+| `gap` | number, 0 to 200 | 10 | How far they are from each other. |
+| `pad` | number, 0 to 200 | 18 | How far they stay away from its edge. |
+| `line` | "start" \| "middle" \| "end" \| "fill" | "fill" | Where each stands if there is more room than it needs, or that it takes all of it. |
+| `title` | string | none | Written above them. |
+| `measure` | vector | 0, 0, 0 | How wide and how high it is at least. |
+| `color` | color | `#0a0e18` | The color of the plate behind them. |
+| `cover` | number, 0 to 1 | 0.85 | How much the plate covers. 0 is no plate. |
+| `round` | number, 0 to 100 | 14 | How round its corners are. |
+| `accent` | color | `#ffc43c` | The color of the title, and of what is lit in it. |
+| `open` | boolean | true | Whether it is on the screen. |
+| `stops` | "everybody" \| "me" \| "nobody" | "everybody" | Who stands still while it is open: everybody, the player who has it open, or nobody. |
+| `key` | string | none | The button of the game that brings it up, by its name in GAME: a bag, a map. Empty: none. |
+| `back` | boolean | true | It goes away when BACK is pressed. |
+| `dim` | number, 0 to 1 | 0.45 | How dark all behind it gets. |
+
+A function of one of these names in its script is called when it happens; others listen with `node:on("name", function)`.
+
+* `closed(player: Player)` - Somebody left it with BACK.
+
+## Button
+
+Something to press in a `Menu`.
+
+*In Godot: Button.*
+
+| Property | Holds | Usually | |
+|---|---|---|---|
+| `anchor` | "top left" \| "top" \| "top right" \| "left" \| "middle" \| "right" \| "bottom left" \| "bottom" \| "bottom right" | "top left" | The corner, side or middle of the screen it hangs from. |
+| `offset` | vector | 24, 24, 0 | How far right and down from there, on a screen 1280 wide and 720 high. |
+| `tall` | number, 8 to 120 | 20 | How tall its letters are. |
+| `color` | color | `#1c2434` | Its color. |
+| `ink` | color | `#ffffff` | The color of its words. |
+| `round` | number, 0 to 100 | 8 | How round its corners are. |
+| `text` | string | "PLAY" | What is written on it. `{gold}` shows a variable, as in a Label. |
+| `sprite` | name of a sprite | none | A sprite in front of the words. |
+| `measure` | vector | 220, 44, 0 | How wide and how high at least. |
+| `on` | boolean | true | Whether it can be pressed. If not it is faint. |
+| `does` | "only tells" \| "go" \| "again" \| "open" \| "shut" | "only tells" | What it does by itself, without a script: goes to another scene, begins this one anew,  opens another menu, or shuts the one it is in. |
+| `scene` | name of a scene | none | With `go`: which scene. |
+| `menu` | name of a node | none | With `open`: which menu. The one it is in stays behind it. |
+
+A function of one of these names in its script is called when it happens; others listen with `node:on("name", function)`.
+
+* `press(player: Player)` - Somebody pressed it.
+
+## Switch
+
+On or off, in a `Menu`.
+
+*In Godot: CheckButton.*
+
+| Property | Holds | Usually | |
+|---|---|---|---|
+| `anchor` | "top left" \| "top" \| "top right" \| "left" \| "middle" \| "right" \| "bottom left" \| "bottom" \| "bottom right" | "top left" | The corner, side or middle of the screen it hangs from. |
+| `offset` | vector | 24, 24, 0 | How far right and down from there, on a screen 1280 wide and 720 high. |
+| `tall` | number, 8 to 120 | 20 | How tall its letters are. |
+| `color` | color | `#1c2434` | Its color. |
+| `ink` | color | `#ffffff` | The color of its words. |
+| `round` | number, 0 to 100 | 8 | How round its corners are. |
+| `text` | string | "SOUND" | What is written beside it. |
+| `on` | boolean | true | Whether it is on. |
+| `measure` | vector | 220, 40, 0 | How wide and how high at least. |
+
+A function of one of these names in its script is called when it happens; others listen with `node:on("name", function)`.
+
+* `change(on: boolean, player: Player)` - Somebody switched it.
+
+## Slider
+
+A number to be pulled up and down, in a `Menu`.
+
+*In Godot: HSlider.*
+
+| Property | Holds | Usually | |
+|---|---|---|---|
+| `anchor` | "top left" \| "top" \| "top right" \| "left" \| "middle" \| "right" \| "bottom left" \| "bottom" \| "bottom right" | "top left" | The corner, side or middle of the screen it hangs from. |
+| `offset` | vector | 24, 24, 0 | How far right and down from there, on a screen 1280 wide and 720 high. |
+| `tall` | number, 8 to 120 | 20 | How tall its letters are. |
+| `color` | color | `#1c2434` | Its color. |
+| `ink` | color | `#ffffff` | The color of its words. |
+| `round` | number, 0 to 100 | 8 | How round its corners are. |
+| `text` | string | "VOLUME" | What is written above it. |
+| `value` | number, -1000000 to 1000000 | 5 | The number. |
+| `low` | number, -1000000 to 1000000 | 0 | The lowest it goes. |
+| `high` | number, -1000000 to 1000000 | 10 | The highest. |
+| `step` | number, 0.001 to 1000000 | 1 | How far it goes at once. |
+| `measure` | vector | 220, 48, 0 | How wide and how high. |
+
+A function of one of these names in its script is called when it happens; others listen with `node:on("name", function)`.
+
+* `change(value: number, player: Player)` - Somebody pulled it.
+
+## Field
+
+A line to write into, in a `Menu`. With a controller up and down go through the letters.
+
+*In Godot: LineEdit.*
+
+| Property | Holds | Usually | |
+|---|---|---|---|
+| `anchor` | "top left" \| "top" \| "top right" \| "left" \| "middle" \| "right" \| "bottom left" \| "bottom" \| "bottom right" | "top left" | The corner, side or middle of the screen it hangs from. |
+| `offset` | vector | 24, 24, 0 | How far right and down from there, on a screen 1280 wide and 720 high. |
+| `tall` | number, 8 to 120 | 20 | How tall its letters are. |
+| `color` | color | `#1c2434` | Its color. |
+| `ink` | color | `#ffffff` | The color of its words. |
+| `round` | number, 0 to 100 | 8 | How round its corners are. |
+| `text` | string | "YOUR NAME" | What stands in it while it is empty. |
+| `value` | string | none | What was written. |
+| `most` | number, 1 to 60 | 12 | How many letters it takes. |
+| `measure` | vector | 260, 44, 0 | How wide and how high. |
+
+A function of one of these names in its script is called when it happens; others listen with `node:on("name", function)`.
+
+* `change(value: string, player: Player)` - Somebody has written something and is done.
+
+## Tabs
+
+Pages behind each other, in a `Menu`: the first tab shows the first thing in it, the second the second.
+
+*In Godot: TabContainer.*
+
+| Property | Holds | Usually | |
+|---|---|---|---|
+| `anchor` | "top left" \| "top" \| "top right" \| "left" \| "middle" \| "right" \| "bottom left" \| "bottom" \| "bottom right" | "top left" | The corner, side or middle of the screen it hangs from. |
+| `offset` | vector | 24, 24, 0 | How far right and down from there, on a screen 1280 wide and 720 high. |
+| `tall` | number, 8 to 120 | 20 | How tall its letters are. |
+| `color` | color | `#1c2434` | Its color. |
+| `ink` | color | `#ffffff` | The color of its words. |
+| `round` | number, 0 to 100 | 8 | How round its corners are. |
+| `items` | string | "ITEMS \| MAP \| QUESTS" | What is written on them, parted by `\|`. |
+| `at` | number, 1 to 20 | 1 | Which is open, counted from 1. |
+| `measure` | vector | 120, 36, 0 | How wide and how high each tab is. |
+
+A function of one of these names in its script is called when it happens; others listen with `node:on("name", function)`.
+
+* `choose(index: number, item: string, player: Player)` - Somebody opened another.
+
+## Slots
+
+Rows of places with things in them: a bag, a hotbar, a shop. In a `Menu` they can be chosen.
+
+*In Godot: GridContainer of TextureButtons.*
+
+| Property | Holds | Usually | |
+|---|---|---|---|
+| `anchor` | "top left" \| "top" \| "top right" \| "left" \| "middle" \| "right" \| "bottom left" \| "bottom" \| "bottom right" | "top left" | The corner, side or middle of the screen it hangs from. |
+| `offset` | vector | 24, 24, 0 | How far right and down from there, on a screen 1280 wide and 720 high. |
+| `tall` | number, 8 to 120 | 20 | How tall its letters are. |
+| `color` | color | `#1c2434` | Its color. |
+| `ink` | color | `#ffffff` | The color of its words. |
+| `round` | number, 0 to 100 | 8 | How round its corners are. |
+| `items` | string | none | What is in them, parted by `\|`: names of sprites, with how many. `sword \| potion*3 \| \| key`. `{bag}` shows a variable. |
+| `many` | number, 1 to 100 | 8 | How many places there are. |
+| `columns` | number, 1 to 20 | 4 | How many stand side by side. |
+| `large` | number, 16 to 200 | 56 | How large each is. |
+| `gap` | number, 0 to 60 | 6 | How far they are from each other. |
+| `at` | number, 0 to 100 | 0 | The place that is lit, counted from 1; 0 for none. For a hotbar. |
+
+A function of one of these names in its script is called when it happens; others listen with `node:on("name", function)`.
+
+* `choose(index: number, item: string, player: Player)` - Somebody chose one: which place, what is in it, and who.
+
+## Dial
+
+A ring that is more or less full: a clock, a charge, what is left until it can be used again.
+
+*In Godot: TextureProgressBar (radial).*
+
+| Property | Holds | Usually | |
+|---|---|---|---|
+| `anchor` | "top left" \| "top" \| "top right" \| "left" \| "middle" \| "right" \| "bottom left" \| "bottom" \| "bottom right" | "top left" | The corner, side or middle of the screen it hangs from. |
+| `offset` | vector | 24, 24, 0 | How far right and down from there, on a screen 1280 wide and 720 high. |
+| `shows` | string | none | Which variable of this node, or of one it stands in, it shows. Empty shows `full`. |
+| `full` | number, 0 to 1000000 | 1 | How full it is, from 0 to `most`. |
+| `most` | number, 0.001 to 1000000 | 1 | When it is full. |
+| `large` | number, 16 to 600 | 80 | How large it is from side to side. |
+| `thick` | number, 1 to 100 | 12 | How thick the ring is. |
+| `color` | color | `#4ae0ff` | Its color. |
+| `sprite` | name of a sprite | none | A sprite in the middle. |
+
+## Radar
+
+A small map from above, with a dot for everything of some groups. The player is in the middle.
+
+*In Godot: SubViewport minimap.*
+
+| Property | Holds | Usually | |
+|---|---|---|---|
+| `anchor` | "top left" \| "top" \| "top right" \| "left" \| "middle" \| "right" \| "bottom left" \| "bottom" \| "bottom right" | "top left" | The corner, side or middle of the screen it hangs from. |
+| `offset` | vector | 24, 24, 0 | How far right and down from there, on a screen 1280 wide and 720 high. |
+| `groups` | string | "enemy red \| coin gold" | What is shown: a group and its color, parted by `\|`. `enemy red \| coin gold`. |
+| `reach` | number, 1 to 1000 | 30 | How far it sees, in metres. |
+| `measure` | vector | 150, 150, 0 | How wide and how high. |
+| `round` | number, 0 to 300 | 75 | How round its corners are. |
+| `turns` | boolean | true | It turns with the player: ahead is up. |
+| `color` | color | `#0e1a22` | Its color. |
+| `cover` | number, 0 to 1 | 0.75 | How much it covers. |
 

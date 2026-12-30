@@ -201,7 +201,7 @@ declare world: {
     find: (name: string) -> Node?,
     --- All nodes of a group. `for _, enemy in world.all("enemies") do ... end`
     all: (group: string) -> { Node },
-    --- Walkers and bodies within so many metres of a place, nearest first; only those of a group, if you name one.
+    --- Walkers and bodies within so many metres of a place, nearest first. If you name a group: all of that group, levers and doors too.
     near: (at: vector, far: number, group: string?) -> { Node },
     --- What a straight line first meets: `{node, at, normal, far}`, or nothing. The one who asks is not in the way.
     --- `local hit = world.ray(self.at, self.ahead, 50)`
@@ -252,8 +252,9 @@ declare approach: (from: any, to: any, most: number) -> any
 declare noise: (x: number, y: number?, z: number?) -> number
 --- Everyone who plays.
 declare players: () -> { Player }
---- Runs something beside everything else. It may `wait`.
-declare run: (what: (...any) -> ...any) -> ()
+--- Runs something beside everything else. It may `wait`. What stands behind its name is given to it.
+--- `run(open, door)`
+declare run: (what: (...any) -> ...any, with: ...any) -> ()
 --- The functions of another script, for what several share: `local tools = use("tools")`.
 declare use: (name: string) -> { [any]: any }
 --- Writes into the OUTPUT below the view, to see what is going on.

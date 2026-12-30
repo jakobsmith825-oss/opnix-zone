@@ -78,6 +78,34 @@ fn sprites(p: &mut Project) {
     p.sprites.insert("spikes".into(), Sprite::draw(&[&["...3...........3", "...3.....3.....3", "..323....3....32", "..323...323...32", ".32123..323..321", ".32123.32123.321", "3211123321123321", "3211113211112211"]]));
 }
 
+/// The pictures of the rock: earth with stones, moss that hangs over it, and bricks.
+fn rock(p: &mut Project) {
+    const SIDE: i32 = 12;
+    let grain = |x: i32, y: i32, seed: u32| oz_arcade::sky::hash(glam::IVec3::new(x.rem_euclid(SIDE), y, 0), seed);
+    // (0 earth, 1 lighter, 2 darker, 3 stone, 4 moss, 5 light moss, 6 dark moss, 7 mortar.)
+    let earth = |x: i32, y: i32| {
+        let stone = [(8, 8)].iter().any(|(a, b)| (x - a).pow(2) + (y - b) * (y - b) * 2 <= 3);
+        if stone { '3' } else if grain(x, y, 5) < 0.12 { '1' } else if grain(x, y, 6) < 0.2 { '2' } else { '0' }
+    };
+    let moss = |x: i32, y: i32| {
+        let deep = 3 + (grain(x, 0, 9) * 4.0) as i32;
+        if y < deep - 1 { if grain(x, y, 4) < 0.25 { '5' } else { '4' } } else if y < deep { '6' } else { earth(x, y) }
+    };
+    let brick = |x: i32, y: i32| {
+        let row = y / 4;
+        if y % 4 == 3 || (x + row % 2 * 3) % 6 == 5 { '7' } else if y % 4 == 0 { '1' } else if grain(x / 6, row, 2) < 0.4 { '2' } else { '0' }
+    };
+    let soil = ["#6a4c44", "#7e5c50", "#553b36", "#7d6a66", "#5f9a52", "#86c262", "#3d7040", "#4a3a3a"];
+    let clay = ["#a86a52", "#c88a6a", "#935a48", "#8a8088", "#5f9a52", "#86c262", "#3d7040", "#54403c"];
+    let mut add = |name: &str, inks: &[&str], look: &dyn Fn(i32, i32) -> char| {
+        let rows = (0..SIDE).map(|y| (0..SIDE).map(|x| look(x, y)).collect()).collect();
+        p.sprites.insert(name.into(), Sprite { frames: vec![rows], ..Sprite::default() }.inks(inks));
+    };
+    add("moss", &soil, &moss);
+    add("earth", &soil, &earth);
+    add("brick", &clay, &brick);
+}
+
 fn level(name: &str, look: &str, rows: &[&str]) -> Scene {
     let mut cells = Vec::new();
     let mut things: Vec<Node> = Vec::new();
@@ -166,7 +194,8 @@ pub fn make() -> Project {
         p.sounds.insert(name.into(), Sound::preset(name, 11));
     }
     p.songs.insert("cave".into(), Song { arp: [0, 3, 1, 3, 2, 3, 1, 3], arp_voice: "chip".into(), grit: 0.4, pump: true, ..Song::new(128.0, 45, "dorian", [1, 1, 4, 4, 6, 7, 1, 1], ["1.3.5.3.", "b-a-5---", "4.6.b.6.", "a-6-4---", "6.b.c.b.", "7.b.d.b.", "e-d-b-a-", "5-------"], "chip", "funk") });
-    let set = vec![Tile::new("moss", Lay::Full, "#5f9a52", "ground"), Tile::new("earth", Lay::Full, "#6a4c44", "ground"), Tile::new("brick", Lay::Full, "#a86a52", "brick"), Tile::new("lava", Lay::Full, "#ff9a30", "plain").lit(1.5).air(), Tile::new("back", Lay::Full, "#3c3450", "stone").air()];
+    rock(&mut p);
+    let set = vec![Tile::new("moss", Lay::Full, "#5f9a52", "ground").drawn("moss"), Tile::new("earth", Lay::Full, "#6a4c44", "ground").drawn("earth"), Tile::new("brick", Lay::Full, "#a86a52", "brick").drawn("brick"), Tile::new("lava", Lay::Full, "#ff9a30", "plain").lit(1.5).air(), Tile::new("back", Lay::Full, "#3c3450", "stone").air()];
     p.tiles.insert("cave".into(), Tiles { tiles: set });
 
     p.scenes.insert("ember".into(), scene(n(K::Walker, "Ember").runs("ember").of("players").with("moves", "side").with("speed", 7.5).with("jump", 3.3).with("tall", 0.85).with("wide", 0.32).with("faces", false).with("step", 0.2).with("air", 0.8), |s| {

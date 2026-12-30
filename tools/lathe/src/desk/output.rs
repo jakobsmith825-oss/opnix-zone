@@ -41,6 +41,7 @@ impl Desk {
             return format!("{} CLICK   {} BACK   {} MENU   {}/{} WORKSPACE   {}/{} ZOOM   HOLD {} CHOOSE MORE", l(G::South), l(G::East), l(G::West), l(G::LeftTrigger), l(G::RightTrigger), l(G::LeftTrigger2), l(G::RightTrigger2), l(G::RightThumb));
         }
         match self.space {
+            Space::Scene if self.screen.on => "DRAG WIDGETS, ALSO INTO EACH OTHER   PULL THE KNOBS TO SIZE   DOUBLE CLICK TO WRITE   ARROWS NUDGE   CTRL NO STEPS   B WORLD".into(),
             Space::Scene => "RIGHT MOUSE + WASD FLY   MIDDLE TURN   WHEEL ZOOM   F FIND   Q W E R TOOLS   SHIFT+A ADD".into(),
             Space::Bench(Shelf::Scripts) => "CTRL+P GO TO   CTRL+F FIND   F12 WHERE IT IS MADE   F9 STOP HERE   F5 PLAY   RIGHT CLICK FOR MORE".into(),
             Space::Bench(Shelf::Models) => match (self.model.clip.is_some(), self.model.hand) {

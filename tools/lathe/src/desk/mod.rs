@@ -15,6 +15,7 @@ mod model;
 mod moves;
 mod arrange;
 mod board;
+mod screen;
 mod boxes;
 mod build;
 mod output;
@@ -30,6 +31,7 @@ mod tree;
 mod view;
 
 use crate::{
+    widgets::{self, Came, Touch},
     draw::{Drawer, How},
     player,
     session::{Input, Session, Workshop},
@@ -123,6 +125,7 @@ pub struct Desk {
     tree: tree::Tree,
     view: view::View,
     arrange: arrange::Arrange,
+    screen: screen::Screen,
     /// The box that finds everything.
     seek: Option<seek::Seek>,
     cost: seek::Cost,
@@ -158,7 +161,7 @@ impl Desk {
         Self {
             project: Arc::new(Project::fresh("MY GAME")), folder: None, history: History::default(), queue: Vec::new(), unsaved: None, space: Space::Scene, scene: "main".into(), chosen: Vec::new(), open: BTreeMap::new(), stage: None,
             drawer: Drawer::default(), orbit: Orbit::default(), gizmo: Gizmo { step: 0.5, ..Gizmo::default() }, pane: egui::Rect::NOTHING, window: egui::Vec2::ONE, boxed: false, session: None, halted: false, held: false, log: Vec::new(), note: None, hear: Vec::new(), tune: None,
-            leave: None, clipboard: Vec::new(), tree: Default::default(), view: Default::default(), arrange: Default::default(), seek: None, cost: Default::default(), stroke: false, code: Default::default(), bug: Default::default(), model: Default::default(), sprite: Default::default(), sound: Default::default(), song: Default::default(), tiles: Default::default(),
+            leave: None, clipboard: Vec::new(), tree: Default::default(), view: Default::default(), arrange: Default::default(), screen: Default::default(), seek: None, cost: Default::default(), stroke: false, code: Default::default(), bug: Default::default(), model: Default::default(), sprite: Default::default(), sound: Default::default(), song: Default::default(), tiles: Default::default(),
             game: Default::default(), help: Default::default(), home: Default::default(), pad: Default::default(), clock: 0.0, dressed: false, output: false,
         }
     }
@@ -249,6 +252,10 @@ impl Desk {
         self.sheet()?.node(*self.chosen.last()?)
     }
     fn choose(&mut self, id: Id, more: bool) {
+        // (What lies flat is worked on where it lies.)
+        if let Some(n) = self.sheet().and_then(|s| s.node(id)).filter(|_| !more) {
+            self.screen.on = n.kind.flat();
+        }
         if !more {
             self.chosen.clear();
         }
@@ -537,6 +544,7 @@ struct Kit<'w, 's> {
     menu: Res<'w, Menu>,
     keys: Res<'w, ButtonInput<KeyCode>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
+    typed: MessageReader<'w, 's, bevy::input::keyboard::KeyboardInput>,
     motion: Res<'w, bevy::input::mouse::AccumulatedMouseMotion>,
     pads: Query<'w, 's, &'static Gamepad>,
     windows: Query<'w, 's, &'static Window>,
@@ -585,7 +593,9 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
     }
     // The picture is only where the view is.
     let whole = |v: f32, w: f32| (v / w.max(1.0)).clamp(0.0, 1.0);
-    let p = d.pane;
+    let lays = d.screen.on && d.space == Space::Scene && d.session.is_none();
+    // (The screen is laid out in the form it will have.)
+    let p = if lays && d.pane.is_positive() { screen::canvas(d.pane) } else { d.pane };
     let seen = p.is_positive() && d.folder.is_some() && (matches!(d.space, Space::Scene | Space::Bench(Shelf::Models)) || d.session.is_some() && d.space == Space::Bench(Shelf::Scripts));
     let frame = Rect { min: Vec2::new(whole(p.min.x, d.window.x), whole(p.min.y, d.window.y)), max: Vec2::new(whole(p.max.x, d.window.x), whole(p.max.y, d.window.y)) };
     kit.easel.frame = seen.then_some(frame);
@@ -601,17 +611,26 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
         return;
     }
     if let Some(s) = &mut d.session {
-        let input = if d.held && !d.halted { hands(&d.project, &kit, dt) } else { Input::default() };
+        // (What is pressed in a menu is not pressed in the game.)
+        let input = if d.held && !d.halted && !s.choosing { hands(&d.project, &kit, dt) } else { Input::default() };
         s.paused = d.halted;
         let began = std::time::Instant::now();
         s.advance(dt, &[input], None);
         let stepped = began.elapsed();
         s.show(dt, player::SHELF, &mut kit.easel, &mut kit.sparks, &mut kit.hud, &mut kit.speaker, &mut kit.shakes, &kit.settings, &kit.menu);
         d.cost.note(time.delta_secs(), stepped, began.elapsed() - stepped);
-        kit.shell.free = s.choosing;
+        kit.shell.free = s.pointing;
         let scale = kit.windows.single().map_or(1.0, |w| (w.width() / 1280.0).min(w.height() / 720.0).max(0.4));
         let mouse = kit.windows.single().ok().and_then(Window::cursor_position).map(|c| c / scale);
-        s.choose(&kit.menu, mouse, kit.motion.delta != Vec2::ZERO, kit.mouse.just_pressed(MouseButton::Left), &mut kit.hud, None);
+        let typed: Vec<_> = kit.typed.read().cloned().collect();
+        let idle = Menu::default();
+        let plays = d.held && !d.halted;
+        let touch = if !plays { Touch::default() } else { Touch { mouse, moved: kit.motion.delta != Vec2::ZERO, clicked: kit.mouse.just_pressed(MouseButton::Left), down: kit.mouse.pressed(MouseButton::Left), away: kit.mouse.just_pressed(MouseButton::Right), typed: &typed } };
+        match s.choose(if plays { &kit.menu } else { &idle }, touch, dt, &mut kit.hud, None) {
+            Came::Nothing => {}
+            Came::Moved => kit.speaker.play_as(0, 0.7, 1.0),
+            Came::Taken => kit.speaker.play_as(1, 0.7, 1.0),
+        }
         let new = std::mem::take(&mut s.log);
         if new.iter().any(|l| l.wrong) && s.engine.halted().is_none() {
             d.output = true;
@@ -637,6 +656,7 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
         return;
     }
     d.staged();
+    let chosen = d.chosen_there();
     let sight = d.orbit.sight();
     if let Some((_, _, stage)) = &mut d.stage {
         // (What moves by itself shows that it does.)
@@ -644,6 +664,20 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
             l.clock += dt;
         }
         d.drawer.draw(stage, &sight, How { k: 1.0, dt }, &mut kit.easel, &mut kit.sparks);
+        // (A flat view stands far off, and is not to look through all that haze.)
+        if d.orbit.flat && let Some(a) = &mut kit.easel.air {
+            const CLEAR: f32 = 20_000.0;
+            (a.fog_far, a.shadow_far) = (CLEAR, a.shadow_far + d.orbit.far + 60.0);
+        }
+        if lays {
+            widgets::show(stage, widgets::Eyes::Maker(&chosen), None, &mut kit.hud, &screen::no_keys, |_| false);
+            for id in &chosen {
+                if let Some(n) = stage.lives.get(id).map(|l| &l.node).filter(|n| n.kind == oz_lathe::kinds::Kind::Choices) {
+                    let items: Vec<String> = n.text("items").split('|').map(|s| s.trim().to_string()).collect();
+                    crate::board::choices(stage, *id, &items, 0, None, &mut kit.hud);
+                }
+            }
+        }
         kit.easel.wider = wide;
     }
 }
@@ -743,7 +777,7 @@ impl Desk {
         }
         // Out of the game that runs, and back into it with a click.
         if self.held {
-            if hit(M::NONE, K::Escape) {
+            if hit(M::NONE, K::Escape) && !self.session.as_ref().is_some_and(|s| s.claims) {
                 self.held = false;
             }
             return;

@@ -477,14 +477,14 @@ impl Cx {
         use crate::kinds::Kind;
         let mut new: Vec<(Id, Option<String>)> = Vec::new();
         let stage = self.stage.borrow();
-        for (id, l) in [Kind::Label, Kind::Bar, Kind::Picture, Kind::Words].into_iter().flat_map(|k| stage.of(k)).filter_map(|id| Some((id, stage.lives.get(id)?))) {
+        for (id, l) in [Kind::Label, Kind::Bar, Kind::Picture, Kind::Words, Kind::Button, Kind::Switch, Kind::Slider, Kind::Slots, Kind::Dial].into_iter().flat_map(|k| stage.of(k)).filter_map(|id| Some((id, stage.lives.get(id)?))) {
             let shown = match l.node.kind {
-                Kind::Label | Kind::Words => {
-                    let text = l.node.word("text");
+                Kind::Label | Kind::Words | Kind::Button | Kind::Switch | Kind::Slider | Kind::Slots => {
+                    let text = l.node.word(if l.node.kind == Kind::Slots { "items" } else { "text" });
                     text.contains('{').then(|| Stage::fill(text, |name| self.look_up(&stage, *id, name)))
                 }
                 k => {
-                    let name = l.node.text(if k == Kind::Bar { "shows" } else { "times" });
+                    let name = l.node.text(if matches!(k, Kind::Bar | Kind::Dial) { "shows" } else { "times" });
                     (!name.is_empty() && name.parse::<f32>().is_err()).then(|| self.look_up(&stage, *id, &name).map_or_else(|| "0".into(), |v| v.number().to_string()))
                 }
             };
@@ -731,6 +731,11 @@ impl Engine {
     pub fn choose(&mut self, node: Id, index: usize, person: u8) {
         self.perform(move |h| h.choose(node, index, person));
     }
+    /// Somebody did something with a widget in a `Menu`: a switch, a slider or a field is like
+    /// this now, that tab or slot was chosen (counted from 1), a button was pressed, or the menu left.
+    pub fn handle(&mut self, node: Id, value: Value, person: u8) {
+        self.perform(move |h| h.handle(node, &value, person));
+    }
     /// One step of the game, for the host. None is made while it stands still.
     pub fn step(&mut self) {
         if self.halted().is_none() {
@@ -952,6 +957,87 @@ impl Heart {
         let Some(item) = items.split('|').nth(index).map(|s| s.trim().to_string()) else { return };
         stage.set(node, "open", false.into());
         stage.signal(node, "choose", vec![Told::Value((index as f32 + 1.0).into()), Told::Value(item.into()), Told::Person(person)]);
+        drop(stage);
+        self.happen();
+    }
+
+    /// Somebody did something with a widget. It may come from anybody: nothing is believed.
+    fn handle(&self, node: Id, value: &Value, person: u8) {
+        use crate::kinds::Kind;
+        let mut stage = self.cx.stage.borrow_mut();
+        // Only what is in a menu that is open, and not another player's.
+        let mut at = Some(node);
+        let mut menu = None;
+        while let Some(l) = at.and_then(|a| stage.lives.get(&a)) {
+            if l.owner.is_some_and(|o| o != person) || l.node.hidden {
+                return;
+            }
+            if menu.is_none() && l.node.kind == Kind::Menu && l.node.on("open") {
+                menu = at;
+            }
+            at = Some(l.node.parent);
+        }
+        let Some(n) = stage.lives.get(&node).filter(|_| menu.is_some()).map(|l| l.node.clone()) else { return };
+        let who = Told::Person(person);
+        let entry = |items: &str, i: usize| items.split('|').nth(i.wrapping_sub(1)).map(|s| s.trim().to_string());
+        match n.kind {
+            Kind::Button if n.on("on") => {
+                stage.signal(node, "press", vec![who]);
+                match n.word("does") {
+                    "go" if stage.project.scenes.contains_key(n.word("scene")) => stage.go_to = Some(n.text("scene")),
+                    "again" => stage.go_to = Some(stage.scene.clone()),
+                    "open" => {
+                        if let Some(m) = stage.near(node, n.word("menu")) {
+                            stage.set(m, "open", true.into());
+                        }
+                    }
+                    "shut" => {
+                        if let Some(m) = menu {
+                            stage.set(m, "open", false.into());
+                            stage.signal(m, "closed", vec![Told::Person(person)]);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Kind::Menu if n.on("back") => {
+                stage.set(node, "open", false.into());
+                stage.signal(node, "closed", vec![who]);
+            }
+            Kind::Switch => {
+                let on = *value == Value::Flag(true);
+                stage.set(node, "on", on.into());
+                stage.signal(node, "change", vec![Told::Value(on.into()), who]);
+            }
+            Kind::Slider => {
+                let (low, high, step) = (n.number("low"), n.number("high"), n.number("step").max(1e-4));
+                let v = (low + ((value.number() - low) / step).round() * step).clamp(low.min(high), high.max(low));
+                stage.set(node, "value", v.into());
+                stage.signal(node, "change", vec![Told::Value(v.into()), who]);
+            }
+            Kind::Field => {
+                let text: String = value.text().chars().filter(|c| !c.is_control()).take(n.number("most") as usize).collect();
+                stage.set(node, "value", text.clone().into());
+                stage.signal(node, "change", vec![Told::Value(text.into()), who]);
+            }
+            Kind::Tabs => {
+                let i = value.number().max(0.0) as usize;
+                let Some(item) = entry(&n.text("items"), i) else { return };
+                stage.set(node, "at", (i as f32).into());
+                stage.signal(node, "choose", vec![Told::Value((i as f32).into()), Told::Value(item.into()), who]);
+            }
+            Kind::Slots => {
+                let i = value.number().max(0.0) as usize;
+                if i == 0 || i > n.number("many") as usize {
+                    return;
+                }
+                let items = stage.lives.get(&node).and_then(|l| l.shown.clone()).unwrap_or_else(|| n.text("items"));
+                let item = entry(&items, i).unwrap_or_default();
+                let item = item.split('*').next().unwrap_or_default().trim().to_string();
+                stage.signal(node, "choose", vec![Told::Value((i as f32).into()), Told::Value(item.into()), who]);
+            }
+            _ => return,
+        }
         drop(stage);
         self.happen();
     }

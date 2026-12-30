@@ -234,7 +234,9 @@ impl Desk {
             }
             if n.kind.props().next().is_some() {
                 theme::section(ui, &f.name.to_uppercase(), true, |ui| {
-                    for p in n.kind.props() {
+                    // (What stands in a stack is put in its place by it.)
+                    let piled = n.kind.flat() && self.sheet().and_then(|s| s.node(n.parent)).is_some_and(|p| p.kind.piles());
+                    for p in n.kind.props().filter(|p| !piled || !matches!(p.name, "anchor" | "offset")) {
                         let own = n.props.contains_key(p.name);
                         let mut value = None;
                         if row(ui, p.name, p.about, own, |ui| value = control(ui, &self.project, &nodes, p.name, p.sort, &n.get(p.name))) {

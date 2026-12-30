@@ -2620,6 +2620,12 @@ pub fn width(ch: char) -> f32
 How far a letter reaches to the right on the grid.
 
 ```rust
+pub fn long(text: &str, weight: f32) -> f32
+```
+
+How wide words are, for letters one unit tall, in the font [`build`] makes with that weight.
+
+```rust
 pub fn build(family: &str, weight: f32, lean: f32) -> Vec<u8>
 ```
 

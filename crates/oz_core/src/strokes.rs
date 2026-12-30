@@ -72,6 +72,8 @@ pub const STROKES: &[(char, &str)] = &[
     ('@', "303010010516364532222434"),
     ('^', "042644"),
     ('~', "02133243"),
+    ('{', "36252413222130"),
+    ('}', "16252433222110"),
 ];
 
 /// Small letters, and signs only code has: [`build_plain`] uses them.
@@ -102,8 +104,6 @@ pub const SMALL: &[(char, &str)] = &[
     ('x', "0440 0044"),
     ('y', "042144 211a"),
     ('z', "04440040"),
-    ('{', "36252413222130"),
-    ('}', "16252433222110"),
     ('`', "1625"),
     ('…', "00 20 40"),
 ];
@@ -127,6 +127,11 @@ pub fn width(ch: char) -> f32 {
 
 /// Font units between two points of the grid.
 const PX: f32 = 116.0;
+
+/// How wide words are, for letters one unit tall, in the font [`build`] makes with that weight.
+pub fn long(text: &str, weight: f32) -> f32 {
+    text.chars().map(|c| if c.is_whitespace() { 330.0 } else if c.is_ascii_digit() { 4.0 * PX + weight + 94.0 } else { width(c) * PX + weight + 94.0 }).sum::<f32>() / 1000.0
+}
 
 /// A letter thickened: its paths in font units, and the outlines around them.
 fn thicken(strokes: &str, half: f32, lean: f32, place: impl Fn(Vec2) -> Vec2) -> (Vec<Vec<Vec2>>, Vec<Vec<(i16, i16)>>) {

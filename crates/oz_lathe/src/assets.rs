@@ -338,6 +338,13 @@ pub struct Tile {
     /// A model shown instead, one cell large.
     #[serde(default)]
     pub model: String,
+    /// A sprite on its sides instead of the plain color. Only for full tiles.
+    #[serde(default)]
+    pub sprite: String,
+    /// It grows together with others that do: where none stands beside it, it gets an edge. A sprite
+    /// with 16 pictures says itself what each looks like: 1 for one to the right, 2 left, 4 above, 8 below, added up.
+    #[serde(default)]
+    pub joins: bool,
     /// Whether one bumps into it.
     pub solid: bool,
 }
@@ -384,11 +391,16 @@ pub struct Tiles {
 impl Tile {
     /// One of this form and color.
     pub fn new(name: &str, form: Lay, paint: &str, surface: &str) -> Self {
-        Self { name: name.into(), form, color: color(paint).unwrap_or(Vec3::ONE), surface: surface.into(), glow: 0.0, model: String::new(), solid: true }
+        Self { name: name.into(), form, color: color(paint).unwrap_or(Vec3::ONE), surface: surface.into(), glow: 0.0, model: String::new(), sprite: String::new(), joins: false, solid: true }
     }
     /// Shining so much.
     pub fn lit(mut self, glow: f32) -> Self {
         self.glow = glow;
+        self
+    }
+    /// With this sprite on its sides, and edges where it ends.
+    pub fn drawn(mut self, sprite: &str) -> Self {
+        (self.sprite, self.joins) = (sprite.into(), true);
         self
     }
     /// Nobody bumps into it.

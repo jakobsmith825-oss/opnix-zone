@@ -3,7 +3,7 @@
 //! A shape's name says what it is made from, so the same thing is never made twice, and a thing
 //! that was changed is simply another.
 
-use oz_arcade::{easel::{Holders, Surface}, prelude::*};
+use oz_arcade::{easel::{Holders, Picture, Surface}, prelude::*};
 use oz_engine::{net::{self, Net}, sculpt::{Clay, Shape, Stain}};
 use oz_lathe::{
     assets::{Form, Lay, Model, Part, Sprite, Stroke, Tiles, SURFACES},
@@ -559,10 +559,95 @@ pub fn chunks(laid: &BTreeMap<[i16; 3], (u8, u8)>) -> BTreeMap<[i32; 3], Vec<([i
     out
 }
 
+/// The pixels of a tile in rows of one color: where each begins, how long it is, and its light.
+/// `beside`: whether another of its kind stands to the right, left, above and below it.
+pub fn tile_pixels(s: &Sprite, beside: [bool; 4]) -> Vec<(usize, usize, usize, Vec3)> {
+    /// Pictures a sprite has that says itself what its edges look like.
+    const ALL_EDGES: usize = 16;
+    let (w, h) = s.size();
+    let own = s.frames.len() >= ALL_EDGES;
+    let frame = if own { beside.iter().enumerate().map(|(i, b)| (*b as usize) << i).sum() } else { 0 };
+    let look = |x: usize, y: usize| -> Option<Vec3> {
+        let c = light(*s.inks.get(s.ink(frame, x, y)?)?);
+        // How far it is to each side that is open.
+        let far = [w - 1 - x, x, y, h - 1 - y];
+        let open = |i: usize, d: usize| !own && !beside[i] && far[i] == d;
+        let edges = (0..4).filter(|i| open(*i, 0)).count();
+        match edges {
+            // Corners are a little round.
+            2.. => None,
+            1 => Some(c * 0.35),
+            _ if open(2, 1) => Some((c * 1.6 + 0.04).min(Vec3::ONE)),
+            _ if open(3, 1) => Some(c * 0.7),
+            _ => Some(c),
+        }
+    };
+    let mut out = Vec::new();
+    for y in 0..h {
+        let mut x = 0;
+        while x < w {
+            let ink = look(x, y);
+            let long = (x..w).take_while(|x| look(*x, y) == ink).count();
+            if let Some(c) = ink {
+                out.push((x, y, long, c));
+            }
+            x += long;
+        }
+    }
+    out
+}
+
+/// The sprites of a set of tiles in one picture: a row for each, with all of its edges.
+pub struct Atlas {
+    picture: Arc<Picture>,
+    /// The row of each tile that has a sprite, and how large that is.
+    rows: BTreeMap<u8, (usize, usize, usize)>,
+    whole: Vec2,
+}
+
+/// How much of the light the grain of a surface lets through: drawn tiles are no brighter than
+/// plain ones of the same color.
+const GRAIN: f32 = 0.55;
+/// So many edges a tile may have: any of its four sides.
+const EDGES: usize = 16;
+
+impl Atlas {
+    /// Of all tiles of the set whose sprite there is.
+    pub fn of<'a>(set: &Tiles, sprite: impl Fn(&str) -> Option<&'a Sprite>) -> Self {
+        let drawn: Vec<(u8, &Sprite)> = set.tiles.iter().enumerate().filter_map(|(i, t)| Some((i as u8, sprite(&t.sprite)?))).collect();
+        let wide = drawn.iter().map(|d| d.1.size().0).max().unwrap_or(1);
+        let high: usize = drawn.iter().map(|d| d.1.size().1).sum();
+        let mut pixels = vec![[0; 4]; wide * EDGES * high.max(1)];
+        let mut rows = BTreeMap::new();
+        let mut top = 0;
+        for (tile, s) in drawn {
+            for edge in 0..EDGES {
+                for (x, y, long, ink) in tile_pixels(s, [0, 1, 2, 3].map(|i| edge >> i & 1 == 1)) {
+                    let c = Color::linear_rgb(ink.x, ink.y, ink.z).to_srgba().to_u8_array();
+                    let from = (top + y) * wide * EDGES + edge * wide + x;
+                    pixels[from..from + long].fill(c);
+                }
+            }
+            rows.insert(tile, (top, s.size().0, s.size().1));
+            top += s.size().1;
+        }
+        Self { picture: Arc::new(Picture { wide: (wide * EDGES) as u32, pixels }), rows, whole: Vec2::new(wide as f32, high.max(1) as f32) }
+    }
+    /// The part of the picture with these neighbours.
+    fn part(&self, (top, w, h): (usize, usize, usize), beside: [bool; 4]) -> Rect {
+        /// A hair inside, so that nothing of the next one shows.
+        const HAIR: f32 = 0.02;
+        let edge: usize = beside.iter().enumerate().map(|(i, b)| (*b as usize) << i).sum();
+        let size = Vec2::new(self.whole.x * EDGES as f32, self.whole.y);
+        let from = Vec2::new(edge as f32 * self.whole.x, top as f32);
+        Rect { min: (from + HAIR) / size, max: (from + Vec2::new(w as f32, h as f32) - HAIR) / size }
+    }
+}
+
 /// A piece of a grid: only the sides one can see. `model` finds the models tiles show instead.
-pub fn tiles<'a>(cells: &[([i16; 3], (u8, u8))], laid: &BTreeMap<[i16; 3], (u8, u8)>, set: &Tiles, cell: f32, model: impl Fn(&str) -> Option<&'a Model>) -> Sculpt {
+pub fn tiles<'a>(cells: &[([i16; 3], (u8, u8))], laid: &BTreeMap<[i16; 3], (u8, u8)>, set: &Tiles, cell: f32, model: impl Fn(&str) -> Option<&'a Model>, atlas: &Atlas) -> Sculpt {
     let mut out = Sculpt::new();
-    let full = |at: [i16; 3]| laid.get(&at).and_then(|c| set.tiles.get(c.0 as usize)).is_some_and(|t| t.form == Lay::Full && t.model.is_empty() && t.glow <= 0.0);
+    let full = |at: [i16; 3]| laid.get(&at).and_then(|c| set.tiles.get(c.0 as usize)).is_some_and(|t| t.form == Lay::Full && t.model.is_empty() && t.glow <= 0.0 && (t.sprite.is_empty() || !t.joins));
     let sides = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
     // By tile, so that each has its own surface.
     let mut by: BTreeMap<u8, Vec<([i16; 3], u8)>> = BTreeMap::new();
@@ -571,6 +656,8 @@ pub fn tiles<'a>(cells: &[([i16; 3], (u8, u8))], laid: &BTreeMap<[i16; 3], (u8, 
         let Some(t) = set.tiles.get(tile as usize) else { continue };
         let tint = light(t.color);
         let own = model(&t.model);
+        let drawn = atlas.rows.get(&tile).copied();
+        let same = |at: IVec3| laid.get(&at.to_array().map(|v| v as i16)).and_then(|c| set.tiles.get(c.0 as usize)).is_some_and(|o| o.joins);
         let (mut p, mut n, mut colors, mut i) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         if t.glow > 0.0 { out.glow(t.glow) } else { out.of(surface(&t.surface)) };
         for (at, turn) in cells {
@@ -596,6 +683,17 @@ pub fn tiles<'a>(cells: &[([i16; 3], (u8, u8))], laid: &BTreeMap<[i16; 3], (u8, 
                         let s = side.as_vec3();
                         let u = if side.y != 0 { Vec3::X } else { Vec3::Y };
                         let w = s.cross(u);
+                        if let Some(row) = drawn {
+                            // As one looks at that side.
+                            let up = if side.y != 0 { IVec3::NEG_Z } else { IVec3::Y };
+                            let right = up.cross(side);
+                            let here = IVec3::from(at.map(i32::from));
+                            let beside = [right, -right, up, -up].map(|d| !t.joins || same(here + d));
+                            let (r, u) = (right.as_vec3(), up.as_vec3());
+                            let corners = [(-r - u), (r - u), (r + u), (-r + u)].map(|c| middle + (s + c) * 0.5 * cell);
+                            out.face(&atlas.picture, corners, atlas.part(row, beside), Vec3::splat(GRAIN * (0.97 + 0.03 * speck) * (1.0 + t.glow)));
+                            continue;
+                        }
                         let first = p.len() as u32;
                         for (a, b) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
                             let corner = middle + (s * 0.5 + u * a + w * b) * cell;
@@ -692,5 +790,13 @@ mod tests {
         let longest = net.index.iter().map(|t| { let p = t.map(|i| net.at[i as usize]); p[0].distance(p[1]).max(p[1].distance(p[2])) }).fold(0.0, f32::max);
         assert!(longest < 0.12, "no triangle is torn: {longest}");
         assert!(net.at.iter().any(|p| p.z > 0.85) && net.at.iter().all(|p| p.y < 1.3));
+    }
+
+    #[test]
+    fn a_drawn_tile_has_an_edge_only_where_none_is_beside_it() {
+        let s = Sprite { frames: vec![vec!["000000".into(); 6]], ..Sprite::default() };
+        let inks = |beside| tile_pixels(&s, beside).into_iter().map(|p| p.3.to_array().map(f32::to_bits)).collect::<std::collections::HashSet<_>>().len();
+        assert_eq!(inks([true; 4]), 1, "in the middle it is as it was drawn");
+        assert!(inks([true, true, false, true]) > 1, "under the open sky it has a rim");
     }
 }

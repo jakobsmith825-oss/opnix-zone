@@ -23,6 +23,11 @@ pub struct View {
     /// What a grid is laid with, and how it is turned.
     tile: u8,
     turns: u8,
+    /// Others that are mixed in by chance.
+    mix: Vec<u8>,
+    /// A piece that is laid as a whole, counted from its corner; and whether one is being taken.
+    stamp: Vec<Cell>,
+    copying: bool,
     /// How cells are laid.
     brush: Brush,
     /// Where a box of cells began.
@@ -33,7 +38,7 @@ pub struct View {
 
 impl Default for View {
     fn default() -> Self {
-        Self { held: Vec::new(), point: None, tile: 0, turns: 0, brush: Brush::Off, from: None, marks: true }
+        Self { held: Vec::new(), point: None, tile: 0, turns: 0, mix: Vec::new(), stamp: Vec::new(), copying: false, brush: Brush::Off, from: None, marks: true }
     }
 }
 
@@ -43,6 +48,47 @@ enum Brush {
     Lay,
     Box,
     Take,
+    /// Everything of the same kind that hangs together.
+    Fill,
+    /// Takes up what lies there, to go on with it.
+    Pick,
+    /// A piece of the grid, again and again.
+    Stamp,
+}
+
+/// What the hand can do with tiles: the word for it, and what it is.
+const BRUSHES: &[(Brush, &str, &str)] = &[
+    (Brush::Off, "MOVE IT", "Choose and move the whole grid"),
+    (Brush::Lay, "LAY", "Click and pull to lay cells (1). Shift takes them"),
+    (Brush::Box, "BOX", "Pull from corner to corner (2). Shift takes them"),
+    (Brush::Take, "TAKE", "Takes cells away (3)"),
+    (Brush::Fill, "FILL", "Fills all that is alike and hangs together (4)"),
+    (Brush::Pick, "PICK", "Goes on with the tile you click (5). Alt does it with every brush"),
+    (Brush::Stamp, "STAMP", "Pull a frame around a piece, then lay it again and again (6). R turns it"),
+];
+
+/// Everything that is like this cell and hangs together with it in its layer: the same tile, or
+/// the empty place as far as other cells go around it.
+fn flood(cells: &[Cell], from: glam::IVec3, plane: [glam::IVec3; 2]) -> std::collections::HashSet<glam::IVec3> {
+    /// How far beyond the outermost cells an empty place is filled, and how many cells at most.
+    const BEYOND: i32 = 1;
+    const MOST: usize = 6_000;
+    let normal = glam::IVec3::ONE - plane[0] - plane[1];
+    let layer: std::collections::HashMap<glam::IVec3, u8> = cells.iter().filter(|c| (c.place() - from) * normal == glam::IVec3::ZERO).map(|c| (c.place(), c.tile)).collect();
+    let low = layer.keys().fold(from, |a, b| a.min(*b)) - BEYOND * (plane[0] + plane[1]);
+    let high = layer.keys().fold(from, |a, b| a.max(*b)) + BEYOND * (plane[0] + plane[1]);
+    let kind = layer.get(&from).copied();
+    let mut out = std::collections::HashSet::from([from]);
+    let mut open = vec![from];
+    while let Some(p) = open.pop() {
+        for d in [plane[0], -plane[0], plane[1], -plane[1]] {
+            let q = p + d;
+            if q.cmpge(low).all() && q.cmple(high).all() && layer.get(&q).copied() == kind && out.len() < MOST && out.insert(q) {
+                open.push(q);
+            }
+        }
+    }
+    out
 }
 
 /// How large a node without a body is for choosing it, in metres.
@@ -115,7 +161,7 @@ impl Desk {
     }
 
     pub(super) fn view(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::top("tools").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| self.tools(ui));
+        egui::Panel::top("tools").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| if self.screen.on && self.session.is_none() { self.screen_tools(ui) } else { self.tools(ui) });
         let rect = ui.available_rect_before_wrap();
         self.pane = rect;
         let r = ui.interact(rect, "view".into(), Sense::click_and_drag());
@@ -134,6 +180,10 @@ impl Desk {
             return;
         }
         self.staged();
+        if self.screen.on {
+            self.screen_view(ui, &painter, &r);
+            return;
+        }
         self.look_around(ui, &r);
         let lens = self.lens();
         let hand = ui.input(|i| i.pointer.hover_pos()).filter(|_| r.hovered() || r.dragged() || self.gizmo.held());
@@ -230,7 +280,12 @@ impl Desk {
             ui.add_enabled(self.gizmo.snap, egui::DragValue::new(&mut self.gizmo.step).range(0.05..=10.0).speed(0.05).suffix(" m"));
             ui.separator();
             theme::menu(ui, Icon::Eye, "VIEW", |ui| {
-                ui.set_min_width(210.0);
+                ui.set_width(210.0);
+                if ui.add_enabled(!self.chosen.is_empty(), egui::Button::new("SHOW WHAT IS CHOSEN  (F)")).clicked() {
+                    self.find_chosen();
+                    ui.close();
+                }
+                ui.separator();
                 for (word, yaw, pitch, flat) in [("FREE", 0.6, -0.42, false), ("FROM ABOVE", 0.0, -FRAC_PI_2, true), ("FROM IN FRONT", 0.0, 0.0, true), ("FROM THE SIDE", FRAC_PI_2, 0.0, true)] {
                     let on = self.orbit.flat == flat && (!flat || (self.orbit.yaw - yaw).abs() < 0.01 && (self.orbit.pitch - pitch).abs() < 0.01);
                     if ui.add(egui::Button::selectable(on, word)).clicked() {
@@ -246,10 +301,10 @@ impl Desk {
                     });
                 }
             });
-            theme::menu(ui, Icon::Both, "ARRANGE", |ui| self.arrange_menu(ui));
-            if !self.chosen.is_empty() && theme::press(ui, Icon::Eye, "SHOW IT", Press::Quiet).on_hover_text("Brings what is chosen into the view (F)").clicked() {
-                self.find_chosen();
+            if theme::press(ui, Icon::Kind(Kind::Menu), "SCREEN", Press::Quiet).on_hover_text("Lay out what is on the screen: numbers, bars, menus (B)").clicked() {
+                self.screen.on = true;
             }
+            theme::menu(ui, Icon::Both, "ARRANGE", |ui| self.arrange_menu(ui));
         });
     }
 
@@ -275,6 +330,10 @@ impl Desk {
             return;
         }
         let hit = |k| ui.input_mut(|i| i.consume_key(M::NONE, k));
+        // (With a brush in hand R turns what it lays.)
+        if self.view.brush != Brush::Off && self.node().is_some_and(|n| n.kind == Kind::Grid) && hit(K::R) {
+            self.turn_tiles();
+        }
         for (k, tool) in [(K::Q, Tool::Pick), (K::W, Tool::Move), (K::E, Tool::Turn), (K::R, Tool::Size)] {
             if hit(k) {
                 self.gizmo.tool = tool;
@@ -461,15 +520,17 @@ impl Desk {
 
     // ---- Grids ----
 
+    /// The tiles, and what the hand does with them.
     fn palette(&mut self, ui: &mut egui::Ui, g: &Node) {
         let set = self.project.tiles_of(&g.text("tiles"));
         egui::Area::new("palette".into()).fixed_pos(self.pane.left_top() + vec2(8.0, 8.0)).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_max_width(172.0);
+                ui.set_max_width(196.0);
                 ui.horizontal_wrapped(|ui| {
-                    for (b, word, about) in [(Brush::Off, "MOVE IT", "Choose and move the whole grid"), (Brush::Lay, "LAY", "Click and pull to lay cells (1). Shift takes them"), (Brush::Box, "BOX", "Pull from corner to corner (2)"), (Brush::Take, "TAKE", "Takes cells away (3)")] {
-                        if theme::tool(ui, self.view.brush == b, None, word).on_hover_text(about).clicked() {
-                            self.view.brush = b;
+                    ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+                    for (b, word, about) in BRUSHES {
+                        if theme::tool(ui, self.view.brush == *b, None, word).on_hover_text(*about).clicked() {
+                            self.view.brush = *b;
                         }
                     }
                 });
@@ -478,33 +539,68 @@ impl Desk {
                     ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
                     for (i, t) in set.tiles.iter().enumerate() {
                         let (rect, r) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
-                        ui.painter().rect_filled(rect, 4.0, theme::paint(t.color));
-                        if self.view.tile as usize == i {
-                            ui.painter().rect_stroke(rect, 4.0, Stroke::new(2.5, HOT), egui::StrokeKind::Outside);
+                        super::tiles::face(ui.painter(), rect, t, self.project.sprites.get(&t.sprite));
+                        let mixed = self.view.mix.contains(&(i as u8));
+                        if self.view.tile as usize == i || mixed {
+                            ui.painter().rect_stroke(rect, 4.0, Stroke::new(2.5, if mixed { theme::GO } else { HOT }), egui::StrokeKind::Outside);
                         }
-                        if r.on_hover_text(&t.name).clicked() {
+                        if r.on_hover_text(format!("{}  (Shift: mixes it in)", t.name)).clicked() {
+                            if ui.input(|i| i.modifiers.shift) {
+                                let i = i as u8;
+                                if mixed { self.view.mix.retain(|m| *m != i) } else if i != self.view.tile { self.view.mix.push(i) }
+                                continue;
+                            }
                             self.view.tile = i as u8;
-                            if self.view.brush == Brush::Off {
+                            self.view.mix.clear();
+                            if matches!(self.view.brush, Brush::Off | Brush::Take | Brush::Pick) {
                                 self.view.brush = Brush::Lay;
                             }
                         }
                     }
                 });
-                if theme::press(ui, Icon::Turn, &format!("TURN  ({})", self.view.turns as u32 * 90), Press::Plain).on_hover_text("Turns what is laid next (R)").clicked() {
-                    self.view.turns = (self.view.turns + 1) % 4;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    if theme::press(ui, Icon::Turn, &format!("{}", self.view.turns as u32 * 90), Press::Plain).on_hover_text("Turns what is laid next (R)").clicked() {
+                        self.turn_tiles();
+                    }
+                    if theme::press(ui, Icon::Plus, "LAYER BEHIND", Press::Plain).on_hover_text("One more grid behind this one that nobody bumps into, for what is farther away").clicked() {
+                        self.layer_behind(g);
+                    }
+                });
+                if self.view.brush == Brush::Stamp {
+                    ui.label(theme::dim(if self.view.stamp.is_empty() { "PULL A FRAME AROUND WHAT YOU WANT AGAIN" } else { "CLICK TO LAY IT. CTRL AND PULL FOR ANOTHER" }));
                 }
             });
         });
         if !ui.ctx().text_edit_focused() {
-            for (k, b) in [(K::Num1, Brush::Lay), (K::Num2, Brush::Box), (K::Num3, Brush::Take)] {
+            for ((b, ..), k) in BRUSHES.iter().skip(1).zip([K::Num1, K::Num2, K::Num3, K::Num4, K::Num5, K::Num6]) {
                 if ui.input_mut(|i| i.consume_key(M::NONE, k)) {
-                    self.view.brush = b;
+                    self.view.brush = *b;
                 }
             }
-            if self.view.brush != Brush::Off && ui.input_mut(|i| i.consume_key(M::NONE, K::R)) {
-                self.view.turns = (self.view.turns + 1) % 4;
+        }
+    }
+
+    /// What is laid next is turned; a stamp as a whole.
+    fn turn_tiles(&mut self) {
+        self.view.turns = (self.view.turns + 1) % 4;
+        if self.view.brush == Brush::Stamp {
+            // (Seen from the side a turn would lead into the picture: there it is mirrored.)
+            let side = self.orbit.flat && self.orbit.pitch.abs() < 0.1;
+            for c in &mut self.view.stamp {
+                (c.at, c.turn) = if side { ([-c.at[0], c.at[1], c.at[2]], (4 - c.turn) % 4) } else { ([c.at[2], c.at[1], -c.at[0]], (c.turn + 1) % 4) };
             }
         }
+    }
+
+    /// One more grid like this, one cell farther back, to be seen only.
+    fn layer_behind(&mut self, g: &Node) {
+        let Some(s) = self.sheet() else { return };
+        let mut n = g.clone().with("cells", Vec::<Cell>::new()).with("ghost", true).with("color", "#6a7088");
+        n.name = s.free_name(g.parent, "Behind");
+        n.place.at.z -= g.number("cell");
+        self.plant(vec![n], g.parent);
+        self.say("LAY WHAT IS FARTHER AWAY ON THIS ONE", false);
     }
 
     fn lay(&mut self, ui: &egui::Ui, painter: &egui::Painter, lens: &Lens, g: &Node, r: &egui::Response, hand: Option<Pos2>) {
@@ -546,11 +642,64 @@ impl Desk {
         if held && let Some(f) = self.view.from && self.view.brush != Brush::Take && !side {
             at.y = if self.view.brush == Brush::Box || !take { f.y } else { at.y };
         }
-        let alt = ui.input(|i| i.modifiers.alt);
-        if alt {
+        let (alt, again) = ui.input(|i| (i.modifiers.alt, i.modifiers.command));
+        // Takes up the tile under the hand.
+        if self.view.brush == Brush::Pick || alt {
+            let under = met.map(|m| m.1).unwrap_or(at);
+            if let Some(c) = cells.iter().find(|c| c.place() == under).filter(|_| first) {
+                (self.view.tile, self.view.turns) = (c.tile, c.turn);
+                self.view.mix.clear();
+                if self.view.brush == Brush::Pick {
+                    self.view.brush = Brush::Lay;
+                }
+            }
             return;
         }
-        let boxed = self.view.brush == Brush::Box;
+        let plane = if side { [glam::IVec3::X, glam::IVec3::Y] } else { [glam::IVec3::X, glam::IVec3::Z] };
+        let tiles: Vec<u8> = std::iter::once(self.view.tile).chain(self.view.mix.iter().copied()).collect();
+        // (Of several one by chance, but the same one for the same cell.)
+        let turns = self.view.turns;
+        let new_cell = |p: glam::IVec3| {
+            let k = (oz_arcade::sky::hash(p, 7) * tiles.len() as f32) as usize;
+            Cell { at: p.to_array().map(|v| v as i16), tile: tiles[k.min(tiles.len() - 1)], turn: turns }
+        };
+        if self.view.brush == Brush::Fill {
+            // (What is filled is what lies under the hand, not what would be laid on it.)
+            let from = if side { at } else { met.map(|m| m.1).unwrap_or(at) };
+            let spread = flood(cells, from, plane);
+            for p in spread.iter().take(600) {
+                if let (Some(a), Some(b)) = (lens.spot(spot.point((p.as_vec3() + Vec3::Y * if side { 0.5 } else { 1.0 } + (Vec3::X + Vec3::Z) * 0.5 - Vec3::X * 0.2) * cell)), lens.spot(spot.point((p.as_vec3() + Vec3::Y * if side { 0.5 } else { 1.0 } + (Vec3::X + Vec3::Z) * 0.5 + Vec3::X * 0.2) * cell))) {
+                    painter.line_segment([a, b], Stroke::new(3.0, HOT));
+                }
+            }
+            if first && !spread.is_empty() {
+                let new: Vec<Cell> = cells.iter().filter(|c| !spread.contains(&c.place())).copied().chain(if take { Vec::new() } else { spread.iter().map(|p| new_cell(*p)).collect() }).collect();
+                self.put_node(g.clone().with("cells", Value::Cells(Arc::new(new))));
+                self.hear.push(Hear::Click(1));
+            }
+            return;
+        }
+        let stamps = self.view.brush == Brush::Stamp;
+        let copies = stamps && (self.view.stamp.is_empty() || again || self.view.copying);
+        if stamps && !copies {
+            for c in &self.view.stamp {
+                let p = (at + c.place()).as_vec3();
+                for (a, b) in edges(p, p + 1.0) {
+                    if let (Some(a), Some(b)) = (lens.spot(spot.point(a * cell)), lens.spot(spot.point(b * cell))) {
+                        painter.line_segment([a, b], Stroke::new(1.0, HOT));
+                    }
+                }
+            }
+            if first {
+                let put: Vec<Cell> = self.view.stamp.iter().map(|c| Cell { at: (at + c.place()).to_array().map(|v| v as i16), ..*c }).collect();
+                let new: Vec<Cell> = cells.iter().filter(|c| !put.iter().any(|p| p.at == c.at)).copied().chain(put.iter().copied()).collect();
+                self.put_node(g.clone().with("cells", Value::Cells(Arc::new(new))));
+                self.hear.push(Hear::Click(1));
+            }
+            return;
+        }
+        self.view.copying = copies && held;
+        let boxed = self.view.brush == Brush::Box || copies;
         let (low, high) = if boxed && (held || r.drag_stopped()) { let f = self.view.from.unwrap_or(at); (f.min(at), f.max(at)) } else { (at, at) };
         let c = if take { theme::BAD } else { HOT };
         for (a, b) in edges(low.as_vec3(), high.as_vec3() + 1.0) {
@@ -561,6 +710,19 @@ impl Desk {
         painter.text(p + vec2(16.0, 14.0), Align2::LEFT_TOP, format!("{} {} {}", at.x, at.y, at.z), theme::code(11.0), DIM);
         // A box is made when it is let go, single cells while pulling.
         let now = if boxed { r.drag_stopped() || r.clicked() } else { held };
+        if copies {
+            if now {
+                // All that stands there, up to the highest.
+                let within = |p: glam::IVec3| p.x >= low.x && p.x <= high.x && if side { p.y >= low.y && p.y <= high.y } else { p.z >= low.z && p.z <= high.z };
+                let mut all: Vec<Cell> = cells.iter().filter(|c| within(c.place())).copied().collect();
+                let foot = all.iter().map(|c| c.place()).fold(glam::IVec3::MAX, glam::IVec3::min);
+                all.iter_mut().for_each(|c| c.at = (c.place() - foot).to_array().map(|v| v as i16));
+                self.view.stamp = all;
+                self.view.copying = false;
+                self.hear.push(Hear::Click(1));
+            }
+            return;
+        }
         const MOST: i32 = 40_000;
         let many = (high - low + 1).element_product();
         if !now || many > MOST {
@@ -571,14 +733,14 @@ impl Desk {
             for x in low.x..=high.x {
                 for y in low.y..=high.y {
                     for z in low.z..=high.z {
-                        new.push(Cell { at: [x as i16, y as i16, z as i16], tile: self.view.tile, turn: self.view.turns });
+                        new.push(new_cell(glam::IVec3::new(x, y, z)));
                     }
                 }
             }
         }
         // (The same as before is no step to take back.)
         let had = cells.iter().find(|c| c.place() == at);
-        if !boxed && (take && had.is_none() || !take && had.is_some_and(|h| h.tile == self.view.tile && h.turn == self.view.turns)) {
+        if !boxed && (take && had.is_none() || !take && had.is_some_and(|h| h.tile == new_cell(at).tile && h.turn == self.view.turns)) {
             return;
         }
         self.put_node(g.clone().with("cells", Value::Cells(Arc::new(new))));
@@ -621,4 +783,17 @@ const ROOM: f32 = 2.2;
 /// Without the crumbs of reckoning.
 pub(super) fn tidy(v: Vec3) -> Vec3 {
     (v * 1000.0).round() / 1000.0 + Vec3::ZERO
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filling_stays_between_the_walls() {
+        let ring: Vec<Cell> = (0..5).flat_map(|x| (0..5).map(move |y| [x, y])).filter(|[x, y]| matches!(x, 0 | 4) || matches!(y, 0 | 4)).map(|[x, y]| Cell { at: [x, y, 0], tile: 1, turn: 0 }).collect();
+        let side = [glam::IVec3::X, glam::IVec3::Y];
+        assert_eq!(flood(&ring, glam::IVec3::new(2, 2, 0), side).len(), 9, "the hole in the middle");
+        assert_eq!(flood(&ring, glam::IVec3::ZERO, side).len(), 16, "the ring itself");
+    }
 }

@@ -100,6 +100,44 @@ const HANG: &[Prop] = props! {
     offset: Sort::Vec => [24.0, 24.0, 0.0],
 };
 
+/// How several things stand together.
+const PILE: &[Prop] = props! {
+    /// Under each other, side by side, or in rows of so many.
+    way: Sort::Pick(&["down", "across", "rows"]) => "down",
+    /// With `rows`: how many stand side by side.
+    columns: Sort::Number(1.0, 20.0, 1.0) => 3.0,
+    /// How far they are from each other.
+    gap: Sort::Number(0.0, 200.0, 1.0) => 10.0,
+    /// How far they stay away from its edge.
+    pad: Sort::Number(0.0, 200.0, 1.0) => 18.0,
+    /// Where each stands if there is more room than it needs, or that it takes all of it.
+    line: Sort::Pick(&["start", "middle", "end", "fill"]) => "fill",
+    /// Written above them.
+    title: Sort::Text => "",
+    /// How wide and how high it is at least.
+    measure: Sort::Vec => [0.0, 0.0, 0.0],
+    /// The color of the plate behind them.
+    color: Sort::Color => "#0a0e18",
+    /// How much the plate covers. 0 is no plate.
+    cover: Sort::Number(0.0, 1.0, 0.05) => 0.85,
+    /// How round its corners are.
+    round: Sort::Number(0.0, 100.0, 1.0) => 14.0,
+    /// The color of the title, and of what is lit in it.
+    accent: Sort::Color => "gold",
+};
+
+/// How something to press looks.
+const FACE: &[Prop] = props! {
+    /// How tall its letters are.
+    tall: Sort::Number(8.0, 120.0, 1.0) => 20.0,
+    /// Its color.
+    color: Sort::Color => "#1c2434",
+    /// The color of its words.
+    ink: Sort::Color => "white",
+    /// How round its corners are.
+    round: Sort::Number(0.0, 100.0, 1.0) => 8.0,
+};
+
 kinds! {
     /// Holds other nodes together. Move it and they all move.
     Group in Order, godot "Node3D", props [], signals [];
@@ -392,6 +430,10 @@ kinds! {
         cell: Sort::Number(0.1, 16.0, 0.1) => 1.0,
         /// What is laid. Paint it in the view.
         cells: Sort::Cells => Vec::<crate::value::Cell>::new(),
+        /// Is only seen: nobody bumps into it. For what lies behind or in front.
+        ghost: Sort::Flag => false,
+        /// What its colors are multiplied by. Darker is farther away.
+        color: Sort::Color => "white",
     }], signals [];
 
     /// Holds two bodies together, and may be a motor.
@@ -562,6 +604,164 @@ kinds! {
         /// Somebody chose: which one, counted from 1, its words, and who.
         choose(index: "number", item: "string", player: "Player")
     ];
+
+    /// Puts what is in it side by side, under each other or in rows, so that nothing has to be placed by hand.
+    Stack in Screen, godot "VBoxContainer / HBoxContainer / GridContainer", props [HANG, PILE], signals [];
+
+    /// A page with buttons and more in it, for a controller, the keys or the mouse: a main menu, a
+    /// shop, settings. Set `open` and it comes up.
+    Menu in Screen, godot "CanvasLayer with Controls", props [HANG, PILE, props! {
+        /// Whether it is on the screen.
+        open: Sort::Flag => true,
+        /// Who stands still while it is open: everybody, the player who has it open, or nobody.
+        stops: Sort::Pick(&["everybody", "me", "nobody"]) => "everybody",
+        /// The button of the game that brings it up, by its name in GAME: a bag, a map. Empty: none.
+        key: Sort::Text => "",
+        /// It goes away when BACK is pressed.
+        back: Sort::Flag => true,
+        /// How dark all behind it gets.
+        dim: Sort::Number(0.0, 1.0, 0.05) => 0.45,
+    }], signals [
+        /// Somebody left it with BACK.
+        closed(player: "Player")
+    ];
+
+    /// Something to press in a `Menu`.
+    Button in Screen, godot "Button", props [HANG, FACE, props! {
+        /// What is written on it. `{gold}` shows a variable, as in a Label.
+        text: Sort::Text => "PLAY",
+        /// A sprite in front of the words.
+        sprite: Sort::Of(Shelf::Sprites) => "",
+        /// How wide and how high at least.
+        measure: Sort::Vec => [220.0, 44.0, 0.0],
+        /// Whether it can be pressed. If not it is faint.
+        on: Sort::Flag => true,
+        /// What it does by itself, without a script: goes to another scene, begins this one anew,
+        /// opens another menu, or shuts the one it is in.
+        does: Sort::Pick(&["only tells", "go", "again", "open", "shut"]) => "only tells",
+        /// With `go`: which scene.
+        scene: Sort::Of(Shelf::Scenes) => "",
+        /// With `open`: which menu. The one it is in stays behind it.
+        menu: Sort::Node => "",
+    }], signals [
+        /// Somebody pressed it.
+        press(player: "Player")
+    ];
+
+    /// On or off, in a `Menu`.
+    Switch in Screen, godot "CheckButton", props [HANG, FACE, props! {
+        /// What is written beside it.
+        text: Sort::Text => "SOUND",
+        /// Whether it is on.
+        on: Sort::Flag => true,
+        /// How wide and how high at least.
+        measure: Sort::Vec => [220.0, 40.0, 0.0],
+    }], signals [
+        /// Somebody switched it.
+        change(on: "boolean", player: "Player")
+    ];
+
+    /// A number to be pulled up and down, in a `Menu`.
+    Slider in Screen, godot "HSlider", props [HANG, FACE, props! {
+        /// What is written above it.
+        text: Sort::Text => "VOLUME",
+        /// The number.
+        value: Sort::Number(-1000000.0, 1000000.0, 0.1) => 5.0,
+        /// The lowest it goes.
+        low: Sort::Number(-1000000.0, 1000000.0, 0.1) => 0.0,
+        /// The highest.
+        high: Sort::Number(-1000000.0, 1000000.0, 0.1) => 10.0,
+        /// How far it goes at once.
+        step: Sort::Number(0.001, 1000000.0, 0.1) => 1.0,
+        /// How wide and how high.
+        measure: Sort::Vec => [220.0, 48.0, 0.0],
+    }], signals [
+        /// Somebody pulled it.
+        change(value: "number", player: "Player")
+    ];
+
+    /// A line to write into, in a `Menu`. With a controller up and down go through the letters.
+    Field in Screen, godot "LineEdit", props [HANG, FACE, props! {
+        /// What stands in it while it is empty.
+        text: Sort::Text => "YOUR NAME",
+        /// What was written.
+        value: Sort::Text => "",
+        /// How many letters it takes.
+        most: Sort::Number(1.0, 60.0, 1.0) => 12.0,
+        /// How wide and how high.
+        measure: Sort::Vec => [260.0, 44.0, 0.0],
+    }], signals [
+        /// Somebody has written something and is done.
+        change(value: "string", player: "Player")
+    ];
+
+    /// Pages behind each other, in a `Menu`: the first tab shows the first thing in it, the second the second.
+    Tabs in Screen, godot "TabContainer", props [HANG, FACE, props! {
+        /// What is written on them, parted by `|`.
+        items: Sort::Text => "ITEMS | MAP | QUESTS",
+        /// Which is open, counted from 1.
+        at: Sort::Number(1.0, 20.0, 1.0) => 1.0,
+        /// How wide and how high each tab is.
+        measure: Sort::Vec => [120.0, 36.0, 0.0],
+    }], signals [
+        /// Somebody opened another.
+        choose(index: "number", item: "string", player: "Player")
+    ];
+
+    /// Rows of places with things in them: a bag, a hotbar, a shop. In a `Menu` they can be chosen.
+    Slots in Screen, godot "GridContainer of TextureButtons", props [HANG, FACE, props! {
+        /// What is in them, parted by `|`: names of sprites, with how many. `sword | potion*3 | | key`. `{bag}` shows a variable.
+        items: Sort::Text => "",
+        /// How many places there are.
+        many: Sort::Number(1.0, 100.0, 1.0) => 8.0,
+        /// How many stand side by side.
+        columns: Sort::Number(1.0, 20.0, 1.0) => 4.0,
+        /// How large each is.
+        large: Sort::Number(16.0, 200.0, 1.0) => 56.0,
+        /// How far they are from each other.
+        gap: Sort::Number(0.0, 60.0, 1.0) => 6.0,
+        /// The place that is lit, counted from 1; 0 for none. For a hotbar.
+        at: Sort::Number(0.0, 100.0, 1.0) => 0.0,
+    }], signals [
+        /// Somebody chose one: which place, what is in it, and who.
+        choose(index: "number", item: "string", player: "Player")
+    ];
+
+    /// A ring that is more or less full: a clock, a charge, what is left until it can be used again.
+    Dial in Screen, godot "TextureProgressBar (radial)", props [HANG, props! {
+        /// Which variable of this node, or of one it stands in, it shows. Empty shows `full`.
+        shows: Sort::Text => "",
+        /// How full it is, from 0 to `most`.
+        full: Sort::Number(0.0, 1000000.0, 0.1) => 1.0,
+        /// When it is full.
+        most: Sort::Number(0.001, 1000000.0, 0.1) => 1.0,
+        /// How large it is from side to side.
+        large: Sort::Number(16.0, 600.0, 1.0) => 80.0,
+        /// How thick the ring is.
+        thick: Sort::Number(1.0, 100.0, 1.0) => 12.0,
+        /// Its color.
+        color: Sort::Color => "cyan",
+        /// A sprite in the middle.
+        sprite: Sort::Of(Shelf::Sprites) => "",
+    }], signals [];
+
+    /// A small map from above, with a dot for everything of some groups. The player is in the middle.
+    Radar in Screen, godot "SubViewport minimap", props [HANG, props! {
+        /// What is shown: a group and its color, parted by `|`. `enemy red | coin gold`.
+        groups: Sort::Text => "enemy red | coin gold",
+        /// How far it sees, in metres.
+        reach: Sort::Number(1.0, 1000.0, 1.0) => 30.0,
+        /// How wide and how high.
+        measure: Sort::Vec => [150.0, 150.0, 0.0],
+        /// How round its corners are.
+        round: Sort::Number(0.0, 300.0, 1.0) => 75.0,
+        /// It turns with the player: ahead is up.
+        turns: Sort::Flag => true,
+        /// Its color.
+        color: Sort::Color => "#0e1a22",
+        /// How much it covers.
+        cover: Sort::Number(0.0, 1.0, 0.05) => 0.75,
+    }], signals [];
 }
 
 impl Kind {
@@ -587,6 +787,14 @@ impl Kind {
     /// Lies flat on the screen and has no place in the world.
     pub fn flat(self) -> bool {
         self.facts().group == Group::Screen
+    }
+    /// Something a hand does something with, in a `Menu`.
+    pub fn handled(self) -> bool {
+        matches!(self, Kind::Button | Kind::Switch | Kind::Slider | Kind::Field | Kind::Tabs | Kind::Slots)
+    }
+    /// Says itself where what is in it stands on the screen.
+    pub fn piles(self) -> bool {
+        matches!(self, Kind::Stack | Kind::Menu | Kind::Tabs)
     }
     /// Has a `shape` others bump into.
     pub fn solid(self) -> bool {

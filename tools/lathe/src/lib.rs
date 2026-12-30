@@ -15,6 +15,7 @@ pub mod shapes;
 pub mod shelf;
 pub mod snap;
 pub mod tune;
+pub mod widgets;
 
 use std::{path::PathBuf, sync::Arc};
 

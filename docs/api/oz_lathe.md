@@ -130,153 +130,15 @@ What a signal tells, for scripts.
 
 ## `oz_lathe::assets`
 
-What is made besides nodes, as data: models, sprites, sounds, songs and tiles. How they are
-drawn and played is the program's business; how they move and what they measure is here.
+What is made besides nodes, as data: sprites, sounds, songs and tiles; models are in
+[`crate::model`]. How they are drawn and played is the program's business; how they move and
+what they measure is here.
 
 ```rust
 pub const SURFACES: &[&str];
 ```
 
 What things can be made of, in the order of `oz_core::texture::Surface::ALL`.
-
-```rust
-pub enum Form {
-    /// Six sides.
-    Block,
-    /// Round all over.
-    Ball,
-    /// A round bar, standing. `taper` makes its top wider or thinner.
-    Rod,
-    /// Comes to a point on top.
-    Cone,
-    /// Eight sides, pointed on top and below.
-    Gem,
-    /// A ring, lying.
-    Ring,
-    /// A block cut away along its length: a ramp, a roof.
-    Wedge,
-    /// A block that gets smaller to the top by `taper`.
-    Tower,
-}
-```
-
-The simple forms models are put together from.
-
-* `pub const ALL: [Form; 8]` - All of them.
-
-```rust
-pub struct Part {
-    /// Its form.
-    pub form: Form,
-    /// Its middle, in metres.
-    pub at: Vec3,
-    /// Degrees around x, y, z.
-    pub turn: Vec3,
-    /// How large it is, from side to side.
-    pub size: Vec3,
-    /// Its color, as on the screen.
-    pub color: Vec3,
-    /// What it is made of; one of [`SURFACES`].
-    pub surface: String,
-    /// How brightly it shines by itself.
-    pub glow: f32,
-    /// Rods and towers: how wide the top is against the foot.
-    pub taper: f32,
-    /// The limb it belongs to; empty is the body.
-    pub limb: String,
-    /// Stands on the other side as well. In a limb called `x_left`, that is `x_right`.
-    pub mirror: bool,
-}
-```
-
-One piece of a model.
-
-* `pub fn meets(&self, from: Vec3, to: Vec3) -> bool` - Whether a line from one place to another goes through it. Rings are holes with an edge, and are looked through.
-* `pub fn new(form: Form, at: [f32; 3], size: [f32; 3], paint: &str) -> Self` - A piece as it comes.
-* `pub fn turned(mut self, x: f32, y: f32, z: f32) -> Self` - Turned by these degrees.
-* `pub fn of(mut self, surface: &str) -> Self` - Made of this.
-* `pub fn lit(mut self, glow: f32) -> Self` - Shining so much.
-* `pub fn taper(mut self, taper: f32) -> Self` - Its top so wide against its foot.
-* `pub fn on(mut self, limb: &str) -> Self` - A piece of this limb.
-* `pub fn both(mut self) -> Self` - On both sides.
-* `pub fn other_side(&self) -> Part` - The same on the other side.
-
-```rust
-pub fn across(limb: &str) -> String
-```
-
-The limb on the other side: `arm_left` for `arm_right`, and the other way round.
-
-```rust
-pub struct Limb {
-    /// Its name; those in `_left` and `_right` belong together.
-    pub name: String,
-    /// The limb it hangs from; empty is the body.
-    pub from: String,
-    /// The point it turns around, in metres.
-    pub joint: Vec3,
-}
-```
-
-Something that turns around a point, with all pieces and limbs that belong to it.
-
-```rust
-pub struct Key {
-    /// When, in seconds from its beginning.
-    pub at: f32,
-    /// Which limb; empty is all of it.
-    pub limb: String,
-    /// Degrees around x, y, z.
-    pub turn: Vec3,
-    /// Metres away from where it usually is.
-    pub shift: Vec3,
-}
-```
-
-How a limb stands at one moment of a movement.
-
-```rust
-pub struct Clip {
-    /// Its name.
-    pub name: String,
-    /// How long it takes.
-    pub seconds: f32,
-    /// Begins again when it is over.
-    pub again: bool,
-    /// How the limbs stand when; in between they are on the way.
-    pub keys: Vec<Key>,
-}
-```
-
-A movement.
-
-* `pub fn pose(&self, limb: &str, at: f32) -> (Quat, Vec3)` - How a limb is turned and shifted at a moment. Eased, so that nothing jerks.
-
-```rust
-pub struct Model {
-    /// What it is put together from.
-    pub parts: Vec<Part>,
-    /// What can move.
-    pub limbs: Vec<Limb>,
-    /// How it moves.
-    pub clips: Vec<Clip>,
-    /// Pieces melt into each other over this many metres, like clay. 0 leaves them as they are.
-    pub soft: f32,
-}
-```
-
-A thing in 3D: pieces, limbs and movements.
-
-* `pub fn sane(mut self) -> Self` - Made safe to use, whoever wrote it: movements take some time, and limbs hang from one another without going round in a ring.
-* `pub fn hangs(&self, limb: &str, from: &str) -> bool` - Whether a limb is another one, or hangs from it over any number of others.
-* `pub fn of(parts: Vec<Part>) -> Self` - Of these pieces.
-* `pub fn all_parts(&self) -> Vec<Part>` - All pieces, those on the other side too.
-* `pub fn limb(mut self, name: &str, from: &str, joint: [f32; 3]) -> Self` - With a limb.
-* `pub fn clip(mut self, name: &str, seconds: f32, again: bool, keys: &[(f32, &str, [f32; 3])]) -> Self` - With a movement; its keys are (when, limb, degrees).
-* `pub fn soft(mut self, soft: f32) -> Self` - Melting together.
-* `pub fn bounds(&self) -> (Vec3, Vec3)` - The lowest and the highest corner of the box around it.
-* `pub fn meets(&self, from: Vec3, to: Vec3) -> bool` - Whether a line from one place to another, both seen from the model, goes through any of its parts as they stand at rest.
-* `pub fn pose(&self, clip: Option<&Clip>, at: f32) -> Vec<(String, Quat, Vec3)>` - How each limb stands at a moment of a movement: its name, how it is turned and where it is, seen from the model. The body, which has no name, comes first.
 
 ```rust
 pub const INKS: &str = "0123456789abcdefghijklmnopqrstuvwxyz";
@@ -442,6 +304,11 @@ pub struct Tile {
     pub glow: f32,
     /// A model shown instead, one cell large.
     pub model: String,
+    /// A sprite on its sides instead of the plain color. Only for full tiles.
+    pub sprite: String,
+    /// It grows together with others that do: where none stands beside it, it gets an edge. A sprite
+    /// with 16 pictures says itself what each looks like: 1 for one to the right, 2 left, 4 above, 8 below, added up.
+    pub joins: bool,
     /// Whether one bumps into it.
     pub solid: bool,
 }
@@ -451,6 +318,7 @@ What fills a cell.
 
 * `pub fn new(name: &str, form: Lay, paint: &str, surface: &str) -> Self` - One of this form and color.
 * `pub fn lit(mut self, glow: f32) -> Self` - Shining so much.
+* `pub fn drawn(mut self, sprite: &str) -> Self` - With this sprite on its sides, and edges where it ends.
 * `pub fn air(mut self) -> Self` - Nobody bumps into it.
 
 ```rust
@@ -869,6 +737,7 @@ pub struct History { /* private fields */ }
 What can be taken back, and made again.
 
 * `pub fn keep(&mut self, back: Vec<Edit>, more: bool)` - Remembers what takes a change back. `more`: it belongs to the one before, as while a slider is pulled.
+* `pub fn join(&mut self, mut back: Vec<Edit>, more: bool)` - The same for a pull of a brush: whatever it does until the hand is lifted is one step.
 * `pub fn close(&mut self)` - What comes next is a step of its own: the slider was let go.
 * `pub fn undo(&mut self) -> Option<Vec<Edit>>` - The changes that take the last step back. They have to be made with [`History::undid`].
 * `pub fn redo(&mut self) -> Option<Vec<Edit>>` - The changes that make the last one taken back again.
@@ -988,6 +857,555 @@ pub fn road(node: &Node, x: f32, z: f32) -> Option<(f32, f32)>
 ```
 
 How far a place is from the road, and how high the road is there.
+
+
+## `oz_lathe::act`
+
+How a model stands at a moment of a game: the movement it makes, others played over it on some
+of its limbs, and limbs that are held by scripts.
+
+```rust
+pub type Pose = Vec<(String, Quat, Vec3)>;
+```
+
+Each limb by name, how it is turned and where it is, seen from the model.
+
+```rust
+pub struct Act {
+    /// Which.
+    pub clip: String,
+    /// Only this limb and what hangs from it; empty is all of it.
+    pub limb: String,
+    /// How far it is, in its own seconds.
+    pub clock: f32,
+    /// How fast it goes.
+    pub pace: f32,
+    /// Seconds since it was called off.
+    pub off: Option<f32>,
+}
+```
+
+A movement that is played over the one the model makes anyway.
+
+```rust
+pub enum Hold {
+    /// Turned further by so many degrees.
+    Turn(Vec3),
+    /// Its front looks at this place in the world.
+    Look(Vec3),
+    /// Its far end is at this place in the world, and what it hangs from bends with it.
+    Reach(Vec3),
+}
+```
+
+What a script does with a limb.
+
+* `pub fn word(self) -> &'static str` - What it is called in the text of a node.
+
+```rust
+pub fn holds(text: &str) -> Vec<(String, Hold)>
+```
+
+Holds as they are kept in the `pose` of a node: `hand_right reach 1 2 3 | head look 0 1 5`.
+
+```rust
+pub fn written(holds: &[(String, Hold)]) -> String
+```
+
+And back.
+
+```rust
+pub struct Acting {
+    /// What is played over its movement, the last one on top.
+    pub acts: Vec<Act>,
+    /// The limbs that are held, and how far they have come, 0 to 1.
+    pub holds: Vec<(String, Hold, f32)>,
+    /// How far its legs are, for movements that go with its steps.
+    pub legs: f32,
+    /// The movement it made last by itself or by order, and how far that was.
+    pub last: (String, f32),
+    // and private fields
+}
+```
+
+All of it for one model in play.
+
+* `pub fn play(&mut self, clip: &str, limb: &str, pace: f32)` - Plays a movement over the others. The same once more begins anew.
+* `pub fn halt(&mut self, clip: &str)` - Calls it off; all of them, if none is named.
+* `pub fn step(&mut self, m: &Model, pose: &str, dt: f32) -> (Vec<String>, Vec<(String, String)>)` - Time passes. Gives the movements that came to their end, and the cues that were passed.
+* `pub fn pose(&self, m: &Model, clip: &str, clock: f32, spot: &Spot) -> Pose` - How the model stands, that is `clock` into the movement `clip` and is itself at `spot`.
+
+
+## `oz_lathe::model`
+
+Models, as data: pieces of simple form that are shaped, repeated, painted and cut into one
+another, hung on limbs, and moved along a line of time.
+
+```rust
+pub enum Form {
+    /// Six sides.
+    Block,
+    /// Round all over.
+    Ball,
+    /// A round bar, standing. `taper` makes its top wider or thinner.
+    Rod,
+    /// Comes to a point on top.
+    Cone,
+    /// Eight sides, pointed on top and below.
+    Gem,
+    /// A ring, lying.
+    Ring,
+    /// A block cut away along its length: a ramp, a roof.
+    Wedge,
+    /// A block that gets smaller to the top by `taper`.
+    Tower,
+    /// A line turned on a lathe: vases, wheels, domes, rockets.
+    Spun,
+    /// An outline cut out of a sheet: stars, wings, blades, gears.
+    Outline,
+    /// A tube through any places: horns, tails, vines, pipes.
+    Tube,
+}
+```
+
+The simple forms models are put together from.
+
+* `pub const ALL: [Form; 11]` - All of them.
+* `pub fn lined(self) -> bool` - Whether it is made from a line of its own.
+* `pub fn edged(self) -> bool` - Whether its edges can be rounded.
+* `pub fn line(self) -> Vec<Vec3>` - The line it begins with, inside a box one metre wide. For what is spun the first number is how far from the middle, the second how high.
+
+```rust
+pub const LATHED: &[(&str, &[(f32, f32)])];
+```
+
+Lines to begin with at the lathe: (how far from the middle, how high), from the foot up.
+
+```rust
+pub fn star(points: usize, deep: f32) -> Vec<Vec3>
+```
+
+A star of so many points, as an outline; `deep` is where its dents are.
+
+```rust
+pub fn gear(teeth: usize) -> Vec<Vec3>
+```
+
+A gear of so many teeth, as an outline.
+
+```rust
+pub fn outlines() -> Vec<(&'static str, Vec<Vec3>, bool)>
+```
+
+Outlines to begin with, and whether each is round between its corners.
+
+```rust
+pub struct Part {
+    /// Its form.
+    pub form: Form,
+    /// Its middle, in metres.
+    pub at: Vec3,
+    /// Degrees around x, y, z.
+    pub turn: Vec3,
+    /// How large it is, from side to side.
+    pub size: Vec3,
+    /// Its color, as on the screen.
+    pub color: Vec3,
+    /// What it is made of; one of [`SURFACES`].
+    pub surface: String,
+    /// How brightly it shines by itself.
+    pub glow: f32,
+    /// Rods and towers: how wide the top is against the foot.
+    pub taper: f32,
+    /// The limb it belongs to; empty is the body.
+    pub limb: String,
+    /// Stands on the other side as well. In a limb called `x_left`, that is `x_right`.
+    pub mirror: bool,
+    /// What it is called, for whoever builds with it.
+    pub name: String,
+    /// The line it is made from, in a box one metre wide: of what is spun, how far from the middle
+    /// and how high; an outline; or the places a tube goes through.
+    pub line: Vec<Vec3>,
+    /// That line runs softly from point to point instead of in corners.
+    pub curved: bool,
+    /// Tubes: how thick, in metres; `taper` says how thick the far end is against that.
+    pub thick: f32,
+    /// Blocks and outlines: how round their edges are, 0 to 1.
+    pub round: f32,
+    /// How far its top is turned against its foot, in degrees.
+    pub twist: f32,
+    /// How far it is bent over to its right (+x) from foot to top, in degrees.
+    pub bend: f32,
+    /// How many there are of it, one after another.
+    pub many: u32,
+    /// How far each is from the one before, in metres.
+    pub step: Vec3,
+    /// How far each is turned around `hub` from the one before, in degrees around x, y, z.
+    pub swing: Vec3,
+    /// The point those that are turned go around.
+    pub hub: Vec3,
+    /// How large each is against the one before.
+    pub grow: f32,
+    /// It is not there itself but takes away what is inside of it from the pieces before it in the
+    /// list, of the same limb: a hole. What comes after it stays: a door in a doorway.
+    pub carve: bool,
+    /// In a model of clay it stays as it is: teeth, buttons, armour.
+    pub hard: bool,
+    /// Shines like polished metal.
+    pub metal: bool,
+    /// The color at its top, if it is another than at its foot.
+    pub fade: Option<Vec3>,
+    /// Those with the same number are chosen together; 0 is alone.
+    pub group: u32,
+}
+```
+
+One piece of a model.
+
+* `pub fn meets(&self, from: Vec3, to: Vec3) -> bool` - Whether a line from one place to another goes through it. Rings are holes with an edge, and are looked through.
+* `pub fn new(form: Form, at: [f32; 3], size: [f32; 3], paint: &str) -> Self` - A piece as it comes.
+* `pub fn tube(places: &[[f32; 3]], thick: f32, taper: f32, paint: &str) -> Self` - A tube through these places, in metres.
+* `pub fn lined(mut self, line: &[(f32, f32)], curved: bool) -> Self` - Turned on a lathe from this line, or cut out along it: in a box one metre wide.
+* `pub fn like(mut self, name: &str) -> Self` - The line of the preset with this name, for what is spun or an outline.
+* `pub fn named(mut self, name: &str) -> Self` - Called this.
+* `pub fn round(mut self, round: f32) -> Self` - Its edges rounded so much.
+* `pub fn bent(mut self, bend: f32, twist: f32) -> Self` - Bent over by so many degrees, and wrung by so many.
+* `pub fn row(mut self, many: u32, step: [f32; 3]) -> Self` - So many of it, each so far from the last.
+* `pub fn ring(mut self, many: u32, axis: usize, hub: [f32; 3]) -> Self` - So many of it, all the way around a point: `axis` 0 to 2 is x, y or z.
+* `pub fn hole(mut self) -> Self` - A hole instead of a thing.
+* `pub fn hard(mut self) -> Self` - Not of clay, in a model that is.
+* `pub fn metal(mut self) -> Self` - Of polished metal.
+* `pub fn fade(mut self, paint: &str) -> Self` - This color at its top.
+* `pub fn fit(&mut self)` - A tube's box is laid closely around its places again, which stay where they are.
+* `pub fn shaped(&self, p: Vec3) -> Vec3` - Where a place in it goes when it is made narrower, wrung and bent. In metres, seen from its middle, before it is turned.
+* `pub fn is_shaped(&self) -> bool` - Whether [`Part::shaped`] changes anything.
+* `pub fn copies(&self) -> Vec<Part>` - All there are of it on its own side.
+* `pub fn turned(mut self, x: f32, y: f32, z: f32) -> Self` - Turned by these degrees.
+* `pub fn of(mut self, surface: &str) -> Self` - Made of this.
+* `pub fn lit(mut self, glow: f32) -> Self` - Shining so much.
+* `pub fn taper(mut self, taper: f32) -> Self` - Its top so wide against its foot.
+* `pub fn on(mut self, limb: &str) -> Self` - A piece of this limb.
+* `pub fn both(mut self) -> Self` - On both sides.
+* `pub fn bounds(&self) -> (Vec3, Vec3)` - The lowest and the highest corner of the box around it, those there are many of left out.
+* `pub fn other_side(&self) -> Part` - The same on the other side.
+
+```rust
+pub const MOST_COPIES: u32 = 64;
+```
+
+The most there can be of one piece.
+
+```rust
+pub fn across(limb: &str) -> String
+```
+
+The limb on the other side: `arm_left` for `arm_right`, and the other way round.
+
+```rust
+pub struct Stroke {
+    /// The limb it was painted on; empty is the body.
+    pub limb: String,
+    /// Where the brush went, in metres.
+    pub line: Vec<Vec3>,
+    /// How far from there it reaches.
+    pub wide: f32,
+    /// How soft its edge is, 0 to 1.
+    pub soft: f32,
+    /// The color, as on the screen.
+    pub color: Vec3,
+    /// On the other side as well.
+    pub mirror: bool,
+}
+```
+
+A stroke of color over whatever is there.
+
+* `pub fn on(&self, p: Vec3) -> f32` - How much of its color is on a place, 0 to 1.
+* `pub fn other_side(&self) -> Stroke` - The same on the other side.
+
+```rust
+pub struct Limb {
+    /// Its name; those in `_left` and `_right` belong together.
+    pub name: String,
+    /// The limb it hangs from; empty is the body.
+    pub from: String,
+    /// The point it turns around, in metres.
+    pub joint: Vec3,
+}
+```
+
+Something that turns around a point, with all pieces and limbs that belong to it.
+
+```rust
+pub struct Key {
+    /// When, in seconds from its beginning.
+    pub at: f32,
+    /// Which limb; empty is all of it.
+    pub limb: String,
+    /// Degrees around x, y, z.
+    pub turn: Vec3,
+    /// Metres away from where it usually is.
+    pub shift: Vec3,
+    /// How it goes on from here to the next one.
+    pub ease: Ease,
+}
+```
+
+How a limb stands at one moment of a movement.
+
+```rust
+pub enum Ease {
+    /// Starts and ends softly.
+    Soft,
+    /// At one speed, as a wheel goes round.
+    Even,
+    /// Slowly at first, then faster and faster: something heavy that falls, a blow.
+    In,
+    /// Fast at first, then slower: something that is thrown.
+    Out,
+    /// A little too far, and back.
+    Over,
+    /// Stays until the next one, and then jumps.
+    Hold,
+}
+```
+
+How a limb goes from one key to the next.
+
+* `pub const ALL: [Ease; 6]` - All of them.
+* `pub fn at(self, k: f32) -> f32` - How far on the way it is after this share of the time.
+
+```rust
+pub struct Cue {
+    /// When, in seconds from its beginning.
+    pub at: f32,
+    /// What scripts are told.
+    pub name: String,
+}
+```
+
+A moment in a movement that scripts are told of: a foot comes down, a blow lands.
+
+```rust
+pub struct Clip {
+    /// Its name.
+    pub name: String,
+    /// How long it takes.
+    pub seconds: f32,
+    /// Begins again when it is over.
+    pub again: bool,
+    /// How the limbs stand when; in between they are on the way.
+    pub keys: Vec<Key>,
+    /// Moments scripts are told of.
+    pub cues: Vec<Cue>,
+}
+```
+
+A movement.
+
+* `pub fn passed(&self, was: f32, now: f32) -> Vec<String>` - The cues between two moments of a clock that runs on, which goes round if the movement does.
+* `pub fn pose(&self, limb: &str, at: f32) -> (Quat, Vec3)` - How a limb is turned and shifted at a moment. Eased, so that nothing jerks.
+
+```rust
+pub struct Model {
+    /// What it is put together from.
+    pub parts: Vec<Part>,
+    /// What can move.
+    pub limbs: Vec<Limb>,
+    /// How it moves.
+    pub clips: Vec<Clip>,
+    /// Pieces melt into each other over this many metres, like clay. 0 leaves them as they are.
+    pub soft: f32,
+    /// Clay of all limbs is one skin that bends at the joints.
+    pub skin: bool,
+    /// How finely clay is worked: 1 is as usual, 2 twice as fine.
+    pub fine: f32,
+    /// What was painted on, one stroke over another.
+    pub paint: Vec<Stroke>,
+}
+```
+
+A thing in 3D: pieces, limbs and movements.
+
+* `pub fn sane(mut self) -> Self` - Made safe to use, whoever wrote it: movements take some time, and limbs hang from one another without going round in a ring.
+* `pub fn hangs(&self, limb: &str, from: &str) -> bool` - Whether a limb is another one, or hangs from it over any number of others.
+* `pub fn of(parts: Vec<Part>) -> Self` - Of these pieces.
+* `pub fn all_parts(&self) -> Vec<Part>` - All pieces, with those there are many of and those on the other side too; holes as well.
+* `pub fn limb(mut self, name: &str, from: &str, joint: [f32; 3]) -> Self` - With a limb.
+* `pub fn clip(mut self, name: &str, seconds: f32, again: bool, keys: &[(f32, &str, [f32; 3])]) -> Self` - With a movement; its keys are (when, limb, degrees).
+* `pub fn soft(mut self, soft: f32) -> Self` - Melting together.
+* `pub fn skin(mut self) -> Self` - Its clay is one skin that bends at the joints.
+* `pub fn bounds(&self) -> (Vec3, Vec3)` - The lowest and the highest corner of the box around it.
+* `pub fn meets(&self, from: Vec3, to: Vec3) -> bool` - Whether a line from one place to another, both seen from the model, goes through any of its parts as they stand at rest.
+* `pub fn hanging(&self, limb: &str) -> Vec<String>` - Everything that hangs from a limb over any number of others, and the limb itself.
+* `pub fn tip(&self, limb: &str) -> Option<Vec3>` - The far end of a limb: a hand of an arm, the foot of a leg. In metres, at rest.
+* `pub fn reach(&self, pose: &mut [(String, Quat, Vec3)], limb: &str, to: Vec3) -> Vec<String>` - Bends a limb and what it hangs from so that its far end is at a place, seen from the model, or as near as it can be. `pose` is changed. Gives the limbs that were turned.
+* `pub fn pull(&self, pose: &mut [(String, Quat, Vec3)], limb: &str, tip: Vec3, to: Vec3) -> Vec<String>` - The same with any place of the limb, given as it is at rest: what the hand has hold of.
+* `pub fn own_turn(&self, pose: &[(String, Quat, Vec3)], limb: &str) -> Vec3` - How far a limb is turned against what it hangs from, in a pose: what a key would say.
+* `pub fn pose(&self, clip: Option<&Clip>, at: f32) -> Vec<(String, Quat, Vec3)>` - How each limb stands at a moment of a movement: its name, how it is turned and where it is, seen from the model. The body, which has no name, comes first.
+* `pub fn stand(&self, own: impl Fn(&str) -> (Quat, Vec3)) -> Vec<(String, Quat, Vec3)>` - The same, for whoever knows how each limb is turned against what it hangs from.
+
+
+## `oz_lathe::kit`
+
+What models are put together from besides plain forms: stuffs to make a piece of, ready parts
+such as eyes, legs, wheels and windows, and whole models to begin with. All of it is made of
+ordinary pieces and limbs, and can be changed like anything else.
+
+```rust
+pub struct Stuff {
+    /// What it is called.
+    pub name: &'static str,
+    /// Its color.
+    pub color: &'static str,
+    /// Its surface; one of [`crate::assets::SURFACES`].
+    pub surface: &'static str,
+    /// Whether it is polished metal.
+    pub metal: bool,
+    /// How brightly it shines by itself.
+    pub glow: f32,
+}
+```
+
+Something to make a piece of.
+
+* `pub fn on(&self, p: &mut Part)` - Makes a piece of it.
+
+```rust
+pub const STUFFS: &[Stuff];
+```
+
+The stuffs there are.
+
+```rust
+pub struct Piece {
+    /// What it is called.
+    pub name: &'static str,
+    /// It is laid flat on what it is put on; otherwise it stands upright, or hangs.
+    pub leans: bool,
+    /// Makes it.
+    pub make: fn() -> Model,
+}
+```
+
+A ready part. It is made standing on 0, with +y away from what it is put on; what is meant for
+a wall has its upper side toward +z.
+
+```rust
+pub struct Drawer {
+    /// What they are for.
+    pub name: &'static str,
+    /// The parts.
+    pub pieces: &'static [Piece],
+}
+```
+
+Ready parts of one sort.
+
+```rust
+pub const KIT: &[Drawer];
+```
+
+All ready parts.
+
+```rust
+pub fn piece(name: &str) -> Option<&'static Piece>
+```
+
+A ready part by its name.
+
+```rust
+pub const STARTERS: &[(&str, fn() -> Model)];
+```
+
+Models to begin with.
+
+```rust
+pub fn put(
+    into: &mut Model,
+    piece: Model,
+    at: [f32; 3],
+    turn: [f32; 3],
+    size: f32,
+    limb: &str,
+    both: bool,
+)
+```
+
+Puts a ready part into a model: its foot at a place, turned so many degrees, so large. What it
+has on its right is there on the left as well if `both`.
+
+```rust
+pub fn place(
+    into: &mut Model,
+    piece: Model,
+    at: glam::Vec3,
+    turn: glam::Quat,
+    size: f32,
+    limb: &str,
+    both: bool,
+) -> std::ops::Range<usize>
+```
+
+The same, turned any way. Gives the numbers of the new pieces.
+
+
+## `oz_lathe::moves`
+
+Movements that make themselves: a model's limbs are known by their names, so it can be made to
+walk, fly or strike without a single key set by hand. What comes out are keys like any others.
+
+```rust
+pub enum Role {
+    /// Carries: `leg`, and `fore` and `hind` of what has four.
+    Leg,
+    /// The lower half of one: `shin`, `foot`.
+    Shin,
+    /// Swings: `arm`.
+    Arm,
+    /// The lower half of one: `hand`, `elbow`.
+    Hand,
+    /// Nods: `head`, `neck`.
+    Head,
+    /// Opens: `jaw`.
+    Jaw,
+    /// Wags: `tail`.
+    Tail,
+    /// Beats: `wing`, `ear`, `fin`.
+    Wing,
+    /// Goes round: `wheel`, `gear`.
+    Wheel,
+    /// Goes round and stands up: `spinner`, `rotor`.
+    Rotor,
+}
+```
+
+What a limb is, as its name says.
+
+```rust
+pub fn role(limb: &str) -> Option<Role>
+```
+
+What a limb is; nothing if its name does not say.
+
+```rust
+pub const MOVES: &[(&str, f32, bool)];
+```
+
+The movements that can be made: their names, how many seconds each takes, and whether it goes
+on and on.
+
+```rust
+pub fn can_move(m: &Model) -> bool
+```
+
+Whether anything of a model has a name that says how it moves.
+
+```rust
+pub fn make(m: &Model, name: &str) -> Clip
+```
+
+A movement for the limbs a model has.
 
 
 ## `oz_lathe::net`
@@ -1233,6 +1651,8 @@ pub struct Node {
     pub place: Place,
     /// Not drawn, and nothing in it either.
     pub hidden: bool,
+    /// It cannot be taken hold of in LATHE's view, nor what is in it. The game knows nothing of it.
+    pub locked: bool,
     /// Properties that are not as usual.
     pub props: BTreeMap<String, Value>,
     /// The script it runs; empty for none.
@@ -1410,6 +1830,7 @@ A game with its scripts: open a scene and step.
 * `pub fn leave(&mut self, person: u8)` - Somebody is gone.
 * `pub fn hands(&mut self, person: u8, mut hands: crate::stage::Hands)` - What somebody's hands do from now on.
 * `pub fn choose(&mut self, node: Id, index: usize, person: u8)` - Somebody chose something from a node with `Choices`.
+* `pub fn handle(&mut self, node: Id, value: Value, person: u8)` - Somebody did something with a widget in a `Menu`: a switch, a slider or a field is like this now, that tab or slot was chosen (counted from 1), a button was pressed, or the menu left.
 * `pub fn step(&mut self)` - One step of the game, for the host. None is made while it stands still.
 * `pub fn renew(&mut self, project: Arc<Project>, edits: &[Edit])` - The project has been changed while it runs: scripts are read again and keep their variables, properties change at once. New nodes come with the next start.
 * `pub fn variables(&self, id: Id) -> Vec<(String, String)>` - The variables of a node, for whoever looks on.
@@ -1595,6 +2016,10 @@ pub enum Show {
     Song(String),
     /// How much of its drums is heard.
     Heat(f32),
+    /// A model plays a movement over the one it makes: which, on which limb, how fast.
+    Play(Id, String, String, f32),
+    /// And stops with it.
+    Halt(Id, String),
     /// Cells of a grid are laid, or taken.
     Lay(Id, Vec<(Cell, bool)>),
     /// It is over: whether it was won, and words about it.
@@ -1646,6 +2071,8 @@ pub struct Live {
     pub walk: Walk,
     /// How many of a spawner's have come so far; whether a sound has been heard.
     pub count: f32,
+    /// Models: what their limbs do besides their movement.
+    pub acting: crate::act::Acting,
     /// Labels and bars: what their variables make of them.
     pub shown: Option<String>,
     /// Grids: every cell that is laid now.
@@ -1745,14 +2172,22 @@ A game that runs.
 * `pub fn join(&mut self, person: Person) -> Option<Id>` - Somebody comes in while it runs, or is there from the start.
 * `pub fn leave(&mut self, person: u8)` - Somebody goes.
 * `pub fn ray(&self, from: Vec3, way: Vec3, far: f32, but: &[Id], only: Option<&str>) -> Option<(Id, f32, Vec3)>` - What a line first meets: the node, how far, and which way that looks.
-* `pub fn around(&self, at: Vec3, far: f32, group: Option<&str>) -> Vec<Id>` - Walkers and bodies within so far of a place, nearest first; only those of a group, if one is named.
+* `pub fn around(&self, at: Vec3, far: f32, group: Option<&str>) -> Vec<Id>` - Walkers and bodies within so far of a place, nearest first; or all of a group, whatever they are, if one is named.
 * `pub fn middle(&self, l: &Live) -> Vec3` - The middle of something; a walker is measured from its feet.
 * `pub fn shove(&mut self, id: Id, push: Vec3, at: Option<Vec3>)` - Pushes a body or a walker: metres a second it gets at once.
 * `pub fn fling(&mut self, id: Id, velocity: Vec3)` - Gives a body or a walker this speed.
 * `pub fn turning(&mut self, id: Id, to: Option<Vec3>) -> Vec3` - How a body turns, in radians a second; and giving it that.
 * `pub fn jump(&mut self, id: Id, high: Option<f32>, anyway: bool) -> bool` - Makes a walker jump, if it has a jump left or `anyway`.
-* `pub fn solidify(&mut self)` - Makes what is new solid at once, so that it can be asked for before the next step.
+* `pub fn solidify(&mut self)` - Makes what is new solid at once, so that it can be asked for before the next step, or in a scene that is only looked at and never runs.
+* `pub fn grouped(&self, group: &str) -> &[Id]` - The ones of this group, in the order they came.
+* `pub fn seen(&self, id: Id) -> bool` - Whether neither it nor anything it stands in is hidden.
 * `pub fn step(&mut self)` - One step of [`DT`].
+* `pub fn clip_of(&self, id: Id) -> Option<(String, f32)>` - The movement a model makes and how far that is: the one it was told, or if it is in a walker and has movements of those names, it runs, jumps and rests as the walker does.
+* `pub fn pose_of(&self, id: Id, spot: &Spot) -> Option<crate::act::Pose>` - How a model stands now: each limb, seen from it. `spot` is where it is.
+* `pub fn model_in(&self, id: Id) -> Option<Id>` - The model a node is, or the first one in it.
+* `pub fn limb_at(&self, id: Id, limb: &str) -> Option<Vec3>` - The far end of a limb in the world, or its joint if nothing is on it.
+* `pub fn play(&mut self, id: Id, clip: &str, limb: &str, pace: f32)` - A model plays a movement over the one it makes, here and for everybody who watches.
+* `pub fn halt(&mut self, id: Id, clip: &str)` - And stops with it.
 * `pub fn walk(&mut self, id: Id, dt: f32)` - Moves a walker. This also runs on a guest's own machine for their own walker, so it uses nothing a guest does not know.
 * `pub fn inside(&self, id: Id) -> Vec<Id>` - Who is in a zone.
 * `pub fn path(&self, from: Vec3, to: Vec3, wide: f32, step: f32) -> Vec<Vec3>` - The way on foot from one place to another, around what is solid. Empty if there is none.

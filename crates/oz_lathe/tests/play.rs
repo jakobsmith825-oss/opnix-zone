@@ -708,3 +708,41 @@ fn a_scene_that_does_not_run_can_be_felt() {
     assert!(far > 5.0 && up.y > 0.9, "{far} {up}");
     assert_eq!(s.time, 0.0, "and nothing went on by it");
 }
+
+#[test]
+fn a_menu_stops_the_game_tells_its_script_and_goes_on() {
+    let mut e = with(|p, main| {
+        p.scripts.insert("menu".into(), "got = \"\"\nfunction start()\n    for _, n in { \"Play\", \"Loud\", \"Sound\", \"Name\", \"Pages\", \"Bag\" } do\n        local w = self:find(n)\n        for _, s in { \"press\", \"change\", \"choose\" } do pcall(function() w:on(s, function(v) got ..= n .. \":\" .. (if type(v) == \"table\" or type(v) == \"userdata\" then \"-\" else tostring(v)) .. \" \" end) end) end\n    end\nend".into());
+        p.scenes.insert("next".into(), Scene::new(Node::new(Kind::Group, "There")));
+        let menu = main.add(1, Node::new(Kind::Menu, "Menu").runs("menu"));
+        main.add(menu, Node::new(Kind::Slider, "Loud").with("high", 10.0));
+        main.add(menu, Node::new(Kind::Switch, "Sound"));
+        main.add(menu, Node::new(Kind::Field, "Name").with("most", 4.0));
+        main.add(menu, Node::new(Kind::Tabs, "Pages"));
+        main.add(menu, Node::new(Kind::Slots, "Bag").with("items", "coin*3 | key"));
+        main.add(menu, Node::new(Kind::Button, "Play").with("does", "shut"));
+        main.add(menu, Node::new(Kind::Button, "On").with("does", "go").with("scene", "next"));
+        main.add(1, Node::new(Kind::Button, "Loose"));
+    });
+    let find = |e: &Engine, n: &str| e.stage().find(0, n).unwrap();
+    run(&mut e, 3);
+    assert!(e.stage().waiting, "everybody waits");
+    for (name, value) in [("Loud", Value::from(99.0)), ("Sound", false.into()), ("Name", "ABCDEFG".into()), ("Pages", 2.0.into()), ("Bag", 1.0.into()), ("Bag", 77.0.into()), ("Loose", true.into()), ("Play", true.into())] {
+        let id = find(&e, name);
+        e.handle(id, value, 0);
+    }
+    run(&mut e, 2);
+    assert_eq!(e.said(), vec![]);
+    assert_eq!(var(&e, "Menu", "got").trim(), "Loud:10 Sound:false Name:ABCD Pages:2 Bag:1 Play:-");
+    assert!(!e.stage().waiting, "the button has shut it");
+    // What is shut cannot be pressed.
+    let on = find(&e, "On");
+    e.handle(on, true.into(), 0);
+    run(&mut e, 2);
+    assert_eq!(e.stage().scene, "main");
+    let menu = find(&e, "Menu");
+    e.stage_mut().set(menu, "open", true.into());
+    e.handle(on, true.into(), 0);
+    run(&mut e, 2);
+    assert_eq!(e.stage().scene, "next");
+}

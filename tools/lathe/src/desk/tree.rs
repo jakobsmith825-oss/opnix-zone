@@ -686,10 +686,11 @@ impl Desk {
                 }
             }
         }
-        if shelf == Shelf::Models {
-            for (set, tiles) in self.project.tiles.iter().filter(|(_, t)| t.tiles.iter().any(|t| t.model == was)) {
+        if matches!(shelf, Shelf::Models | Shelf::Sprites) {
+            let of = |t: &oz_lathe::assets::Tile| if shelf == Shelf::Models { t.model == was } else { t.sprite == was };
+            for (set, tiles) in self.project.tiles.iter().filter(|(_, t)| t.tiles.iter().any(of)) {
                 let mut new = tiles.clone();
-                new.tiles.iter_mut().filter(|t| t.model == was).for_each(|t| t.model = name.into());
+                new.tiles.iter_mut().filter(|t| of(t)).for_each(|t| if shelf == Shelf::Models { t.model = name.into() } else { t.sprite = name.into() });
                 edits.push(Edit::Thing { shelf: Shelf::Tiles, name: set.clone(), text: serde_json::to_string_pretty(&new).ok() });
             }
         }

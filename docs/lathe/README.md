@@ -50,4 +50,14 @@
 * [Panel](nodes.md#panel) - A plain plate behind other things on the screen.
 * [Picture](nodes.md#picture) - A sprite on the screen.
 * [Choices](nodes.md#choices) - Things to choose from, with a controller, the keys or the mouse. Everybody waits while it is open.
+* [Stack](nodes.md#stack) - Puts what is in it side by side, under each other or in rows, so that nothing has to be placed by hand.
+* [Menu](nodes.md#menu) - A page with buttons and more in it, for a controller, the keys or the mouse: a main menu, a
+* [Button](nodes.md#button) - Something to press in a `Menu`.
+* [Switch](nodes.md#switch) - On or off, in a `Menu`.
+* [Slider](nodes.md#slider) - A number to be pulled up and down, in a `Menu`.
+* [Field](nodes.md#field) - A line to write into, in a `Menu`. With a controller up and down go through the letters.
+* [Tabs](nodes.md#tabs) - Pages behind each other, in a `Menu`: the first tab shows the first thing in it, the second the second.
+* [Slots](nodes.md#slots) - Rows of places with things in them: a bag, a hotbar, a shop. In a `Menu` they can be chosen.
+* [Dial](nodes.md#dial) - A ring that is more or less full: a clock, a charge, what is left until it can be used again.
+* [Radar](nodes.md#radar) - A small map from above, with a dot for everything of some groups. The player is in the middle.
 

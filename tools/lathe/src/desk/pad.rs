@@ -62,7 +62,7 @@ pub(super) fn steer(mut desk: NonSendMut<Desk>, mut inputs: Query<&mut EguiInput
     if d.held {
         // Playing: START gives the pointer back.
         if hit(G::Start) {
-            press(out, K::Escape);
+            d.held = false;
         }
         return;
     }

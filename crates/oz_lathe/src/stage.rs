@@ -917,7 +917,7 @@ impl Stage {
                 return;
             }
             Kind::Grid => {
-                parts = self.tiles(l);
+                parts = if n.on("ghost") { Vec::new() } else { self.tiles(l) };
                 RigidBodyBuilder::fixed()
             }
             Kind::Land => {
@@ -1151,6 +1151,38 @@ impl Stage {
         }
     }
 
+    /// The ones of this group, in the order they came.
+    pub fn grouped(&self, group: &str) -> &[Id] {
+        self.groups.get(group).map_or(&[], |g| g)
+    }
+    /// Whether neither it nor anything it stands in is hidden.
+    pub fn seen(&self, id: Id) -> bool {
+        let mut at = self.lives.get(&id);
+        while let Some(l) = at {
+            if l.node.hidden {
+                return false;
+            }
+            at = self.lives.get(&l.node.parent);
+        }
+        true
+    }
+
+    /// Menus with a button of their own come up when somebody presses it.
+    fn call_menus(&mut self) {
+        if self.mirror || self.waiting || self.ended.is_some() {
+            return;
+        }
+        let called = |m: &&Id| self.lives.get(m).is_some_and(|l| {
+            let key = l.node.word("key");
+            !key.is_empty() && self.people.iter().filter(|p| !p.bot && l.owner.is_none_or(|o| o == p.id)).any(|p| self.button(p.id, key).1)
+        });
+        let all: Vec<Id> = self.of(Kind::Menu).iter().filter(called).copied().collect();
+        for id in all {
+            let open = self.lives[&id].node.on("open");
+            self.set(id, "open", (!open).into());
+        }
+    }
+
     // ---- A step -----------------------------------------------------------------------------
 
     /// One step of [`DT`].
@@ -1161,7 +1193,8 @@ impl Stage {
             l.was = l.spot;
         }
         self.steps = self.steps.wrapping_add(1);
-        self.waiting = self.of(Kind::Choices).iter().any(|c| self.lives.get(c).is_some_and(|l| l.node.on("open") && !l.node.hidden));
+        self.call_menus();
+        self.waiting = self.of(Kind::Choices).iter().any(|c| self.lives.get(c).is_some_and(|l| l.node.on("open") && !l.node.hidden)) || self.of(Kind::Menu).iter().any(|c| self.lives.get(c).is_some_and(|l| l.node.on("open") && l.node.is("stops", "everybody")) && self.seen(*c));
         if self.waiting || self.ended.is_some() {
             return;
         }

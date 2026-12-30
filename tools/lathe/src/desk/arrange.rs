@@ -399,6 +399,9 @@ impl Desk {
         if hit(M::NONE, K::H) {
             self.hide_or_show();
         }
+        if hit(M::NONE, K::B) {
+            self.screen.on = !self.screen.on;
+        }
         if hit(M::NONE, K::L) {
             self.lock_or_not();
         }

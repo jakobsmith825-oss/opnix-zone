@@ -2,13 +2,50 @@
 
 use super::{Desk, inspector::{name_of, row}, theme};
 use bevy_egui::egui::{self, Color32, Sense, Stroke, vec2};
-use oz_lathe::{assets::{Lay, SURFACES, Tile, Tiles}, doc::Shelf};
+use oz_lathe::{assets::{Lay, SURFACES, Sprite, Tile, Tiles}, doc::Shelf};
 use theme::HOT;
 
 /// Which tile is chosen.
 #[derive(Default)]
 pub struct Bench {
     at: usize,
+}
+
+/// A tile as one sees it from the front: its sprite, or its color.
+pub(super) fn face(p: &egui::Painter, r: egui::Rect, t: &Tile, sprite: Option<&Sprite>) {
+    let Some(s) = sprite else {
+        p.rect_filled(r, 4.0, theme::paint(t.color));
+        return;
+    };
+    p.rect_filled(r, 0.0, theme::WELL);
+    let (w, h) = s.size();
+    let k = vec2(r.width() / w as f32, r.height() / h as f32);
+    for (x, y, long, ink) in crate::shapes::tile_pixels(s, [!t.joins; 4]) {
+        let at = r.min + vec2(x as f32 * k.x, y as f32 * k.y);
+        p.rect_filled(egui::Rect::from_min_size(at, vec2(long as f32 * k.x + 0.3, k.y + 0.3)), 0.0, theme::paint(unlight(ink)));
+    }
+}
+
+/// A color of light as it is on the screen.
+fn unlight(c: glam::Vec3) -> glam::Vec3 {
+    let one = |c: f32| if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    glam::Vec3::new(one(c.x), one(c.y), one(c.z))
+}
+
+/// A sprite to begin a tile with: its color, uneven as if made of something.
+fn first_sprite(t: &Tile) -> Sprite {
+    /// How many pixels are lighter and darker than the rest, of a hundred.
+    const LIGHT: f32 = 0.16;
+    const DARK: f32 = 0.2;
+    let mut s = Sprite::default();
+    s.inks = [1.0, 1.18, 0.82, 0.64].iter().map(|k| (t.color * *k).min(glam::Vec3::ONE)).chain(s.inks).take(36).collect();
+    let (w, h) = s.size();
+    let letter = |i: usize| oz_lathe::assets::INKS.as_bytes()[i] as char;
+    s.frames[0] = (0..h).map(|y| (0..w).map(|x| {
+        let k = oz_arcade::sky::hash(glam::IVec3::new(x as i32, y as i32, 0), 11);
+        letter(if k < LIGHT { 1 } else if k > 1.0 - DARK { if k > 1.0 - DARK * 0.25 { 3 } else { 2 } } else { 0 })
+    }).collect()).collect();
+    s
 }
 
 /// A tile as a block seen from a corner.
@@ -34,6 +71,7 @@ impl Desk {
             return;
         };
         let mut s: Tiles = was.clone();
+        let mut draw = None;
         egui::Panel::right("tile").default_size(272.0).show(ui, |ui| {
             ui.add_space(4.0);
             let i = self.tiles.at.min(s.tiles.len().saturating_sub(1));
@@ -55,6 +93,24 @@ impl Desk {
                     t.model = m;
                 }
             });
+            if t.form == Lay::Full && t.model.is_empty() {
+                row(ui, "sprite", "A picture on its sides instead of the plain color.", !t.sprite.is_empty(), |ui| {
+                    if let Some(m) = name_of(ui, &self.project, "tile sprite", Shelf::Sprites, &t.sprite) {
+                        t.sprite = m;
+                    }
+                });
+                row(ui, "joins", "Grows together with others of its kind, and gets an edge where none stands beside it.", t.joins, |ui| { theme::tick(ui, &mut t.joins); });
+                let word = if t.sprite.is_empty() { "DRAW IT" } else { "OPEN ITS SPRITE" };
+                if theme::press(ui, super::icons::Icon::Pen, word, theme::Press::Plain).on_hover_text("Pixels for this tile, in the place for sprites").clicked() {
+                    if t.sprite.is_empty() {
+                        t.sprite = self.project.free_name(Shelf::Sprites, &t.name);
+                        t.joins = true;
+                        draw = Some((t.sprite.clone(), Some(first_sprite(t))));
+                    } else {
+                        draw = Some((t.sprite.clone(), None));
+                    }
+                }
+            }
         });
         egui::CentralPanel::default().show(ui, |ui| {
             theme::head(ui, &name.to_uppercase());
@@ -66,7 +122,10 @@ impl Desk {
                     for (i, t) in s.tiles.iter().enumerate() {
                         let (r, hit) = ui.allocate_exact_size(vec2(96.0, 104.0), Sense::click());
                         ui.painter().rect_filled(r, 8.0, if hit.hovered() { theme::PLATE } else { theme::WELL });
-                        block(ui.painter(), egui::Rect::from_min_size(r.min, vec2(96.0, 84.0)), t);
+                        match self.project.sprites.get(&t.sprite) {
+                            Some(p) => face(ui.painter(), egui::Rect::from_center_size(r.center() - vec2(0.0, 10.0), vec2(64.0, 64.0)), t, Some(p)),
+                            None => block(ui.painter(), egui::Rect::from_min_size(r.min, vec2(96.0, 84.0)), t),
+                        }
                         ui.painter().text(r.center_bottom() - vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, &t.name, egui::FontId::proportional(12.0), theme::INK);
                         if self.tiles.at == i {
                             ui.painter().rect_stroke(r, 8.0, Stroke::new(2.0, HOT), egui::StrokeKind::Inside);
@@ -84,6 +143,12 @@ impl Desk {
         });
         if s != was {
             self.put(Shelf::Tiles, &name, &s);
+        }
+        if let Some((sprite, new)) = draw {
+            if let Some(new) = new {
+                self.put(Shelf::Sprites, &sprite, &new);
+            }
+            self.show(Shelf::Sprites, &sprite);
         }
     }
 }

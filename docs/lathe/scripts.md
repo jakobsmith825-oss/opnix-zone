@@ -75,8 +75,9 @@ A soft hilly number from 0 to 1 for a place: near places give near numbers.
 **`players(): {Player}`**  
 Everyone who plays.
 
-**`run(what: function)`**  
-Runs something beside everything else. It may `wait`.
+**`run(what: function, with: ...any)`**  
+Runs something beside everything else. It may `wait`. What stands behind its name is given to it.  
+ `run(open, door)`
 
 **`use(name: string): table`**  
 The functions of another script, for what several share: `local tools = use("tools")`.
@@ -98,7 +99,7 @@ The first node of that name.
 All nodes of a group. `for _, enemy in world.all("enemies") do ... end`
 
 **`world.near(at: vector, far: number, group: string?): {Node}`**  
-Walkers and bodies within so many metres of a place, nearest first; only those of a group, if you name one.
+Walkers and bodies within so many metres of a place, nearest first. If you name a group: all of that group, levers and doors too.
 
 **`world.ray(from: vector, way: vector, far: number?, group: string?): table?`**  
 What a straight line first meets: `{node, at, normal, far}`, or nothing. The one who asks is not in the way.  
@@ -260,6 +261,32 @@ Stands still.
 
 **`walker:jump(high: number?, anyway: boolean?): boolean`**  
 Jumps, if it stands or has a jump left; so high, if you say. With `anyway` it jumps in the air as well.
+
+
+## Model
+
+**`model:play(clip: string, limb: string?, pace: number?)`**  
+Plays a movement over the one it makes, once, or until `halt` if it goes round. With a limb only that one  
+ and what hangs from it move: an arm strikes while the legs go on walking. Can be asked of anything with a model in it.  
+ `self:play("attack", "arm_right")`
+
+**`model:halt(clip: string?)`**  
+Stops with what `play` began; with all of it, if none is named.
+
+**`model:reach(limb: string, to: any?)`**  
+A hand or a foot goes to a place or another node and stays there, and the arm or leg bends with it. Without a place it lets go.  
+ `self:reach("hand_left", lever.at)`
+
+**`model:aim(limb: string, to: any?)`**  
+Turns a head or a turret to look at a place or another node, as far as a neck can. Without a place it looks ahead again.  
+ `self:aim("head", player.at)`
+
+**`model:bend(limb: string, by: vector?)`**  
+Turns a limb further than its movement does, in degrees around x, y and z: a jaw, a tail, a hatch. Without a number it lets go.  
+ `self:bend("tail", vec(0, math.sin(time * 6) * 20, 0))`
+
+**`model:limb_at(limb: string): vector`**  
+Where the far end of a limb is in the world: the hand of an arm, the end of a barrel.
 
 
 ## Zone

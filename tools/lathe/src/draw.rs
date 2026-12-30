@@ -436,20 +436,23 @@ impl Drawer {
         if self.grids.get(&id).is_none_or(|g| g.0 != l.look) {
             let set = stage.project.tiles_of(&l.node.text("tiles"));
             let cell = l.node.number("cell");
-            let which = shapes::mark(&(&set, cell));
+            // (A sprite that is drawn anew changes the tiles that show it.)
+            let drawn: Vec<_> = set.tiles.iter().map(|t| stage.project.sprites.get(&t.sprite)).collect();
+            let which = shapes::mark(&(&set, cell, drawn));
+            let atlas = shapes::Atlas::of(&set, |s| stage.project.sprites.get(s));
             let mut names = Vec::new();
             for (chunk, cells) in shapes::chunks(laid) {
                 // What stands beside it counts too: it hides sides.
                 let edge: Vec<_> = cells.iter().filter(|c| c.0.iter().any(|v| matches!((*v as i32).rem_euclid(shapes::CHUNK), 0 | 15))).flat_map(|(at, _)| [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map(|d: [i16; 3]| laid.get(&[at[0] + d[0], at[1] + d[1], at[2] + d[2]]).map(|c| c.0))).collect();
                 let name = format!("grid {:x}", shapes::mark(&(which, &cells, edge)));
-                self.need(easel, &name, || shapes::tiles(&cells, laid, &set, cell, |m| stage.project.models.get(m)));
+                self.need(easel, &name, || shapes::tiles(&cells, laid, &set, cell, |m| stage.project.models.get(m), &atlas));
                 names.push((name, Vec3::from(chunk.map(|c| c as f32))));
             }
             self.grids.insert(id, (l.look, names));
         }
         for (name, _) in &self.grids[&id].1 {
             self.used.insert(name.clone(), self.clock);
-            easel.put(name, at, Paint::Own);
+            easel.put(name, at, tint(light(l.node.vec("color")), 0.0));
         }
     }
 }

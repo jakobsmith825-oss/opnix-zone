@@ -38,12 +38,30 @@ struct Skin {
     indices: Vec<u32>,
 }
 
+/// A small picture made in code, for faces that show one: each pixel stays a sharp square.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Picture {
+    /// How many pixels it is wide.
+    pub wide: u32,
+    /// Its pixels from the top left, as on the screen; what is not opaque is not there.
+    pub pixels: Vec<[u8; 4]>,
+}
+
+/// Faces with a part of a [`Picture`] on each.
+#[derive(Clone, Default)]
+struct Shown {
+    skin: Skin,
+    uv: Vec<[f32; 2]>,
+}
+
 /// A shape put together from simple ones, each with a color, a surface, or its own light.
 #[derive(Clone)]
 pub struct Sculpt {
     /// By surface, and whether it is polished metal; the shining parts by themselves.
     solid: HashMap<(u32, bool), (Surface, Skin)>,
     shine: Skin,
+    /// Faces with pictures.
+    shown: Vec<(Arc<Picture>, Shown)>,
     surface: Surface,
     metal: bool,
     glow: f32,
@@ -58,7 +76,7 @@ pub type Holders = Arc<dyn Fn(Vec3) -> [(u16, f32); 4] + Send + Sync>;
 
 impl Default for Sculpt {
     fn default() -> Self {
-        Self { solid: HashMap::new(), shine: Skin::default(), surface: Surface::Plain, metal: false, glow: 0.0, at: Transform::IDENTITY, bones: None }
+        Self { solid: HashMap::new(), shine: Skin::default(), shown: Vec::new(), surface: Surface::Plain, metal: false, glow: 0.0, at: Transform::IDENTITY, bones: None }
     }
 }
 
@@ -108,6 +126,24 @@ impl Sculpt {
                 *to = [c.x, c.y, c.z, 1.0];
             }
         }
+        self
+    }
+    /// A face with a part of a picture on it. Its corners go around against the clock from the
+    /// lower left one; `part` is the part's upper left and lower right corner, as shares.
+    pub fn face(&mut self, picture: &Arc<Picture>, corners: [Vec3; 4], part: Rect, tint: Vec3) -> &mut Self {
+        let i = self.shown.iter().position(|s| Arc::ptr_eq(&s.0, picture)).unwrap_or_else(|| {
+            self.shown.push((picture.clone(), Shown::default()));
+            self.shown.len() - 1
+        });
+        let Shown { skin, uv } = &mut self.shown[i].1;
+        let first = skin.positions.len() as u32;
+        let corners = corners.map(|c| self.at.transform_point(c));
+        let n = (corners[1] - corners[0]).cross(corners[3] - corners[0]).normalize_or(Vec3::Z);
+        skin.positions.extend(corners.map(|c| c.to_array()));
+        skin.normals.extend([n.to_array(); 4]);
+        skin.colors.extend([[tint.x, tint.y, tint.z, 1.0]; 4]);
+        uv.extend([[part.min.x, part.max.y], [part.max.x, part.max.y], [part.max.x, part.min.y], [part.min.x, part.min.y]]);
+        skin.indices.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
         self
     }
     /// Bare triangles: places, the way each looks, a color each, and which three belong together.
@@ -221,10 +257,15 @@ impl Sculpt {
         self
     }
 
-    fn meshes(self) -> Vec<(Stuff, Mesh)> {
+    fn meshes(self, pictures: &mut Pictures, images: &mut Assets<Image>) -> Vec<(Stuff, Mesh)> {
         let mut out: Vec<_> = self.solid.into_iter().map(|((layer, metal), (s, skin))| (Some(layer | if metal { METAL_BIT } else { 0 }), skin.mesh(s))).collect();
         if !self.shine.positions.is_empty() {
             out.push((None, self.shine.mesh(Surface::Plain)));
+        }
+        for (picture, shown) in self.shown {
+            let mut mesh = shown.skin.mesh(Surface::Plain);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, shown.uv);
+            out.push((Some(pictures.number(&picture, images) << PICTURE_BIT), mesh));
         }
         if let Some(holders) = self.bones {
             for (_, mesh) in &mut out {
@@ -286,6 +327,8 @@ const METAL_BIT: u32 = 128;
 const VEILS: f32 = 20.0;
 /// Where these stand in the last number of a [`Key`].
 const VEIL_BIT: u32 = 8;
+/// Where the number of a picture stands there; 0 is none.
+const PICTURE_BIT: u32 = 14;
 /// So many steps from black to white.
 const SHADES: f32 = 36.0;
 const WHITE: i16 = SHADES as i16;
@@ -323,6 +366,26 @@ pub fn deep(c: Vec3) -> Vec3 {
 
 fn linear(c: Vec3) -> Color {
     Color::LinearRgba(LinearRgba::rgb(c.x, c.y, c.z))
+}
+
+/// The pictures there are, by number.
+#[derive(Default)]
+struct Pictures(Vec<(Arc<Picture>, Handle<Image>)>);
+
+impl Pictures {
+    /// Its number, counted from 1.
+    fn number(&mut self, picture: &Arc<Picture>, images: &mut Assets<Image>) -> u32 {
+        if let Some(i) = self.0.iter().position(|p| Arc::ptr_eq(&p.0, picture) || p.0 == *picture) {
+            return i as u32 + 1;
+        }
+        let size = Extent3d { width: picture.wide.max(1), height: (picture.pixels.len() as u32 / picture.wide.max(1)).max(1), depth_or_array_layers: 1 };
+        let mut pixels = picture.pixels.clone().into_flattened();
+        pixels.resize((size.width * size.height * 4) as usize, 0);
+        let mut image = Image::new(size, TextureDimension::D2, pixels, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+        image.sampler = bevy::image::ImageSampler::nearest();
+        self.0.push((picture.clone(), images.add(image)));
+        self.0.len() as u32
+    }
 }
 
 // ---- The easel ----------------------------------------------------------------------------
@@ -407,6 +470,7 @@ pub struct Easel {
     clearing: bool,
     materials: HashMap<Key, Handle<StandardMaterial>>,
     grains: HashMap<u32, (Handle<Image>, Handle<Image>)>,
+    pictures: Pictures,
     pub air: Option<Air>,
     skies: HashMap<String, [Handle<Image>; 3]>,
     making: Option<Desk>,
@@ -490,6 +554,8 @@ impl Easel {
             return m.clone();
         }
         let whole = key;
+        let picture = (key.2 >> PICTURE_BIT) as usize;
+        let key = (key.0, key.1, key.2 & ((1 << PICTURE_BIT) - 1));
         let (veil, key) = (key.2 >> VEIL_BIT, (key.0, key.1, key.2 & ((1 << VEIL_BIT) - 1)));
         let c = color_of(key);
         let (metal, key) = (key.2 & METAL_BIT != 0, (key.0, key.1, key.2 & !METAL_BIT));
@@ -513,6 +579,10 @@ impl Easel {
             _ if metal => StandardMaterial { cull_mode: Some(Face::Back), metallic: 0.9, perceptual_roughness: 0.30, ..base },
             _ => StandardMaterial { cull_mode: Some(Face::Back), ..base },
         };
+        if let Some((_, image)) = picture.checked_sub(1).and_then(|i| self.pictures.0.get(i)) {
+            made.base_color_texture = Some(image.clone());
+            made.alpha_mode = AlphaMode::Mask(0.5);
+        }
         if veil > 0 && key.0 != 2 {
             made.base_color.set_alpha(1.0 - veil as f32 / VEILS);
             made.alpha_mode = AlphaMode::Blend;
@@ -530,7 +600,7 @@ fn hang(commands: &mut Commands, easel: &mut Easel, meshes: &mut Assets<Mesh>, m
         }
     }
     for sculpt in std::mem::take(&mut easel.building) {
-        for (surface, mesh) in sculpt.meshes() {
+        for (surface, mesh) in sculpt.meshes(&mut easel.pictures, images) {
             let material = easel.material(Paint::Own.key(surface), materials, images);
             let mut e = commands.spawn((Built, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
             if surface.is_none() {
@@ -539,7 +609,7 @@ fn hang(commands: &mut Commands, easel: &mut Easel, meshes: &mut Assets<Mesh>, m
         }
     }
     for (name, sculpt) in std::mem::take(&mut easel.fresh) {
-        let shapes = sculpt.meshes().into_iter().map(|(s, m)| (s, meshes.add(m))).collect();
+        let shapes = sculpt.meshes(&mut easel.pictures, images).into_iter().map(|(s, m)| (s, meshes.add(m))).collect();
         easel.shapes.insert(name, shapes);
     }
 }
@@ -683,7 +753,7 @@ pub fn still(draw: impl FnOnce(&mut Easel), root: Entity, commands: &mut Command
     let queue = std::mem::take(&mut easel.queue);
     for (name, sculpt) in std::mem::take(&mut easel.fresh) {
         if queue.iter().any(|q| q.0 == name) {
-            let shapes = sculpt.meshes().into_iter().map(|(s, m)| (s, meshes.add(m))).collect();
+            let shapes = sculpt.meshes(&mut easel.pictures, images).into_iter().map(|(s, m)| (s, meshes.add(m))).collect();
             easel.shapes.insert(name, shapes);
         }
     }

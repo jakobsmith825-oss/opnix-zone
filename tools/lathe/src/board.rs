@@ -1,5 +1,7 @@
-//! What lies flat over the picture: labels, bars, plates, pictures and things to choose from.
+//! What lies flat over the picture: where things hang, names of keys in words, and lists to
+//! choose from. The rest is in [`crate::widgets`].
 
+use crate::widgets::{self, Eyes, Hand};
 use oz_arcade::{hud::At, prelude::*};
 use oz_lathe::{
     kinds::Kind,
@@ -29,7 +31,8 @@ pub fn hangs(n: &Node) -> At {
         _ => At::TopLeft,
     }
 }
-fn share(at: At) -> Vec2 {
+/// Where a part of the screen is on it, 0 to 1 each way.
+pub fn share(at: At) -> Vec2 {
     let (x, y) = match at {
         At::TopLeft => (0.0, 0.0),
         At::Top => (0.5, 0.0),
@@ -45,19 +48,10 @@ fn share(at: At) -> Vec2 {
     Vec2::new(x, y)
 }
 
-/// Whether the node is hidden, itself or with something it stands in; or is another player's.
-fn shown(stage: &Stage, l: &Live, me: u8) -> bool {
-    if l.owner.is_some_and(|o| o != me) {
-        return false;
-    }
-    let mut at = Some(l);
-    while let Some(l) = at {
-        if l.node.hidden {
-            return false;
-        }
-        at = stage.lives.get(&l.node.parent);
-    }
-    true
+/// Whether it is there for this player: not hidden, itself or with something it stands in, and
+/// not another player's.
+fn shown(stage: &Stage, id: Id, l: &Live, me: u8) -> bool {
+    l.owner.is_none_or(|o| o == me) && stage.seen(id)
 }
 
 /// The name of a key or a button, by the action it is for.
@@ -97,76 +91,15 @@ fn folded(text: &str, most: usize) -> Vec<String> {
 }
 
 /// Everything flat, for this player.
-pub fn show(stage: &Stage, me: u8, hud: &mut Hud, keys: Keys) {
-    // (Plates first: what is asked for later lies on top.)
+pub fn show(stage: &Stage, me: u8, hand: &Hand, hud: &mut Hud, keys: Keys) {
+    // (Something to choose from hangs low mostly: words that hang there too wait for it.)
     let asked = open(stage, me).is_some();
-    for pass in 0..2 {
-        // (Something to choose from hangs low mostly: words that hang there too wait for it.)
-        for l in stage.lives.values().filter(|l| !(asked && hangs(&l.node) == At::Bottom) && l.node.kind.flat() && (l.node.kind == Kind::Panel) == (pass == 0)) {
-            if shown(stage, l, me) {
-                node(stage, l, hud, keys);
-            }
-        }
-    }
-}
-
-fn node(stage: &Stage, l: &Live, hud: &mut Hud, keys: Keys) {
-    let n = &l.node;
-    let at = hangs(n);
-    let off = n.vec("offset").truncate();
-    // What has a size hangs by the same corner of itself.
-    let corner = |size: Vec2| off - size * share(at);
-    match n.kind {
-        Kind::Label => {
-            // Before the first step nobody has said yet what stands for its variables.
-            if l.shown.is_none() && n.word("text").contains('{') {
-                return;
-            }
-            let text = keyed(l.shown.as_deref().unwrap_or_else(|| n.word("text")), keys);
-            let tall = n.number("tall");
-            for (i, line) in text.lines().enumerate() {
-                hud.write(at, off + Vec2::Y * (i as f32 * tall * 1.25), tall, light(n.vec("color")), n.number("cover"), line, n.on("loud"));
-            }
-        }
-        Kind::Bar => {
-            let full = l.shown.as_ref().and_then(|s| s.parse().ok()).unwrap_or_else(|| n.number("full"));
-            let size = n.vec("measure").truncate();
-            hud.bar(at, corner(size), size, full / n.number("most").max(1e-6), light(n.vec("color")));
-        }
-        Kind::Panel => {
-            let size = n.vec("measure").truncate();
-            hud.plate(at, corner(size), size, light(n.vec("color")), n.number("cover"), n.number("round"));
-        }
-        Kind::Picture => {
-            let Some(s) = stage.project.sprites.get(&n.text("sprite")) else { return };
-            let (w, h) = s.size();
-            let k = n.number("scale");
-            let times = l.shown.as_ref().and_then(|s| s.parse::<f32>().ok()).unwrap_or_else(|| n.text("times").parse().unwrap_or(1.0)).clamp(0.0, 40.0) as usize;
-            let frame = s.frame(&n.text("clip"), l.clock);
-            let each = (w as f32 + 1.0) * k;
-            let from = corner(Vec2::new(each * times as f32, h as f32 * k));
-            for t in 0..times {
-                for y in 0..h {
-                    let mut x = 0;
-                    while x < w {
-                        let ink = s.ink(frame, x, y);
-                        let long = (x..w).take_while(|x| s.ink(frame, *x, y) == ink).count();
-                        if let Some(c) = ink.and_then(|i| s.inks.get(i)) {
-                            // (A hair larger, or the background shows between the rows.)
-                            hud.plate(at, from + Vec2::new(t as f32 * each + x as f32 * k, y as f32 * k), Vec2::new(long as f32 * k, k) + 0.4, light(*c), 1.0, 0.0);
-                        }
-                        x += long;
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
+    widgets::show(stage, Eyes::Player(me), Some(hand), hud, keys, |p| asked && p.at == At::Bottom);
 }
 
 /// A list to choose from that is open for this player: its node and what there is.
 pub fn open(stage: &Stage, me: u8) -> Option<(Id, Vec<String>)> {
-    let (id, l) = stage.lives.iter().find(|(_, l)| l.node.kind == Kind::Choices && l.node.on("open") && shown(stage, l, me))?;
+    let (id, l) = stage.lives.iter().find(|(id, l)| l.node.kind == Kind::Choices && l.node.on("open") && shown(stage, **id, l, me))?;
     Some((*id, l.node.text("items").split('|').map(|s| s.trim().to_string()).collect()))
 }
 

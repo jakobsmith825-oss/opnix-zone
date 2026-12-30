@@ -1,10 +1,11 @@
 //! A whole game out of a project: with the menus, settings, rooms and co-op every game here has.
 
 use crate::{
+    widgets::{Came, Touch},
     session::{Ask, Input, MOST_HERE, News, Session, Shelf, Workshop},
     shapes::mark,
 };
-use bevy::ecs::system::SystemParam;
+use bevy::{ecs::system::SystemParam, input::keyboard::KeyboardInput};
 use oz_arcade::{
     app,
     controls::{Beside, Menu, Shakes},
@@ -274,6 +275,7 @@ struct Kit<'w, 's> {
     play: Res<'w, Play>,
     beside: ResMut<'w, Beside>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
+    typed: MessageReader<'w, 's, KeyboardInput>,
     pads: Query<'w, 's, (Entity, &'static Gamepad)>,
     windows: Query<'w, 's, &'static Window>,
     scale: Res<'w, UiScale>,
@@ -322,7 +324,7 @@ fn round(mut t: ResMut<Table>, mut running: NonSendMut<Running>, mut room: ResMu
         }
         t.others.clear();
         kit.beside.0.clear();
-        shell.free = false;
+        (shell.free, shell.claims) = (false, false);
         back(t, session, &mut kit, dt);
         return;
     }
@@ -368,10 +370,17 @@ fn round(mut t: ResMut<Table>, mut running: NonSendMut<Running>, mut room: ResMu
         let at = kit.windows.single().ok().and_then(Window::cursor_position).map(|p| p / kit.scale.0);
         let moved = at.is_some_and(|p| p.distance(t.pointer) > 0.5);
         t.pointer = at.unwrap_or(t.pointer);
-        if s.choose(&kit.menu, at, moved, kit.mouse.just_pressed(MouseButton::Left), &mut kit.hud, Some(&mut room)) {
-            kit.speaker.play_as(0, 0.7, 1.0);
+        let typed: Vec<_> = kit.typed.read().cloned().collect();
+        let touch = Touch { mouse: at, moved, clicked: kit.mouse.just_pressed(MouseButton::Left), down: kit.mouse.pressed(MouseButton::Left), away: kit.mouse.just_pressed(MouseButton::Right), typed: &typed };
+        match s.choose(&kit.menu, touch, dt, &mut kit.hud, Some(&mut room)) {
+            Came::Nothing => {}
+            Came::Moved => kit.speaker.play_as(0, 0.7, 1.0),
+            Came::Taken => {
+                kit.speaker.play_as(1, 0.7, 1.0);
+                kit.shakes.0.push((0.2, 0.05));
+            }
         }
-        shell.free = s.choosing;
+        (shell.free, shell.claims) = (s.pointing, s.claims);
     }
     if room.time() < 0.0 {
         let left = -room.time() as f32;
