@@ -19,13 +19,13 @@ use crate::{
 };
 use bevy::prelude::*;
 use oz_sim::{
-    objective::{DEFUSE_REACH, LETTERS, NEUTRAL, POINT_RADIUS, SITE_RADIUS, bomb, in_site, kind, stage},
+    objective::{DEFUSE_REACH, LETTERS, NEUTRAL, letter, POINT_RADIUS, SITE_RADIUS, bomb, in_site, kind, stage},
     prelude::*,
 };
 
 /// World markers: up to seven points (Battlefield), or two sites and the bomb.
 const MARKERS: u8 = 7;
-const FLAGS: u8 = 7;
+const FLAGS: u8 = 12;
 const PIPS: u8 = 6;
 const NEUTRAL_COLOR: Color = Color::srgb(0.82, 0.84, 0.86);
 const OFF: Color = Color::srgba(0.10, 0.14, 0.17, 0.75);
@@ -181,7 +181,7 @@ fn wide(point: &oz_sim::objective::Point) -> bool {
 }
 
 fn place(map: &oz_core::worldgen::World, index: usize) -> &'static str {
-    map.war.as_ref().and_then(|w| w.points.get(index)).map_or("", |(name, _)| name)
+    map.points().get(index).map_or("", |(name, _)| name)
 }
 
 /// What the objective looks like from where the local player stands.
@@ -194,7 +194,7 @@ fn marks(map: &oz_core::worldgen::World, state: &MatchState, me: &Player, feet: 
         kind::DOMINATION => {
             for (i, point) in obj.points.iter().enumerate() {
                 let color = if point.contested && blink { ui::WARN } else { team_color(point.owner) };
-                out.push(Mark { at: point.at + Vec3::Y * if wide(point) { 12.5 } else { 3.4 }, letter: LETTERS[i.min(6)].into(), color, line: if wide(point) { format!("{}  {}", place(map, i), distance(point.at)) } else { distance(point.at) } });
+                out.push(Mark { at: point.at + Vec3::Y * if wide(point) { 12.5 } else { 3.4 }, letter: letter(i).into(), color, line: if wide(point) { format!("{}  {}", place(map, i), distance(point.at)) } else { distance(point.at) } });
             }
         }
         kind::BOMB if !obj.points.is_empty() => {
@@ -208,7 +208,7 @@ fn marks(map: &oz_core::worldgen::World, state: &MatchState, me: &Player, feet: 
                 } else {
                     (team_color(me.team), "DEFEND")
                 };
-                out.push(Mark { at: site.at + Vec3::Y * 2.6, letter: LETTERS[i.min(6)].into(), color, line: format!("{word}  {}", distance(site.at)) });
+                out.push(Mark { at: site.at + Vec3::Y * 2.6, letter: letter(i).into(), color, line: format!("{word}  {}", distance(site.at)) });
             }
             // The bomb: attackers always know where it is; everyone sees a planted one.
             let show = match obj.bomb {
@@ -269,7 +269,7 @@ fn panels(
         && obj.kind == kind::DOMINATION
         && let Some((i, point)) = obj.points.iter().enumerate().find(|(_, p)| p.holds(feet))
     {
-        let letter = if wide(point) { format!("{}  {}", LETTERS[i.min(6)], place(&map, i)) } else { LETTERS[i.min(6)].to_string() };
+        let letter = if wide(point) { format!("{}  {}", letter(i), place(&map, i)) } else { letter(i).to_string() };
         if point.contested {
             meter = Some((format!("{letter} CONTESTED"), point.progress, ui::WARN));
         } else if point.taking != NEUTRAL && point.progress > 0.0 {
@@ -363,7 +363,7 @@ fn panels(
     }
     for (part, mut text, mut color) in &mut texts {
         let (wanted, tint) = match *part {
-            Part::FlagLetter(i) => (LETTERS[(i as usize).min(6)].to_string(), Color::WHITE),
+            Part::FlagLetter(i) => (letter(i as usize).to_string(), Color::WHITE),
             Part::Clock => (clock.clone(), clock_color),
             Part::Status => (status.clone(), status_color),
             Part::MeterText => (meter.as_ref().map_or(String::new(), |m| m.0.clone()), ui::TEXT),

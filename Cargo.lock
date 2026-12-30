@@ -3372,6 +3372,7 @@ name = "iron_town"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bincode",
  "oz_client",
  "oz_core",
  "oz_net",

@@ -9,7 +9,7 @@ co-op modes are planned:
 | Mode | Built from | Still needed |
 |------|-----------|--------------|
 | **Outbreak** - round-based undead survival | wave director, stations as wall buys, perks | door / barrier purchases, mystery crate, new enemy set |
-| **Conquest** - large maps, many players | teams, bots, chunked terrain | bigger map layouts, vehicles, squad spawning, interest-managed snapshots |
+| **Conquest** - large maps, many players | teams, bots, chunked terrain | (maps, vehicles and 64 v 64 are in) snapshots that leave out what is far away |
 | **Bastion** - tower defense | structures, turrets, wave director | fixed lanes, path following, tower upgrade trees |
 
 ## Iron Town: open work

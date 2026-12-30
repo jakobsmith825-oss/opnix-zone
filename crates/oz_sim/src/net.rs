@@ -45,7 +45,7 @@ use std::{
     time::Duration,
 };
 
-pub const PROTOCOL: u32 = 41;
+pub const PROTOCOL: u32 = 45;
 /// How long the host remembers someone who dropped, so they can reconnect into the same seat.
 pub const REJOIN_WINDOW: f32 = 600.0;
 /// How far behind the host's clock clients play back remote entities.
@@ -58,6 +58,17 @@ const HOST_TIMEOUT: Duration = Duration::from_secs(10);
 const PING_EVERY: f32 = 1.0;
 const INPUT_RATE: f32 = 1.0 / 30.0;
 const FULL_SNAPSHOT_EVERY: f32 = 1.0;
+/// Seconds between snapshots, and between those of a big battle or to a full house:
+/// interpolation on the client hides the difference.
+const SNAPSHOT_EVERY: f32 = 0.05;
+const SNAPSHOT_EVERY_BUSY: f32 = 0.08;
+const SNAPSHOT_EVERY_SWARM: f32 = 0.1;
+/// From so many guests on the host sends less often.
+const FULL_HOUSE: usize = 32;
+/// From so many players on the table of names and scores, most of every snapshot, comes only so
+/// often (seconds).
+const LONG_ROSTER: usize = 24;
+const ROSTER_EVERY: f32 = 0.25;
 
 /// Stable identity of a replicated entity across machines.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -335,7 +346,9 @@ pub struct EntState {
     pub kind: u8,
     /// Player id, enemy kind, projectile look, structure kind or ore type.
     pub sub: u8,
-    pub pos: [i16; 3],
+    /// Whole steps of [`Quant`], and what they leave over of x and z in sixteenths of a step (four
+    /// bits each): on a map four kilometres across a step is six centimetres, too much to walk in.
+    pub pos: ([i16; 3], u8),
     pub yaw: u8,
     /// Look pitch (players), quantised to i8.
     pub pitch: i8,
@@ -413,6 +426,11 @@ pub struct Private {
     pub form: u8,
 }
 
+/// Has everybody heard of just these vehicles?
+fn told_all(told: &[crate::war::vehicle::Vehicle], now: &[crate::war::vehicle::Vehicle]) -> bool {
+    told.len() == now.len() && told.iter().zip(now).all(|(a, b)| a.id == b.id)
+}
+
 /// Position quantisation derived from the map size (about 1 cm on a 320 m map).
 #[derive(Clone, Copy)]
 struct Quant {
@@ -426,12 +444,20 @@ impl Quant {
         Self { xz: rules.recipe.half_extent / 32_000.0 }
     }
 
-    fn pack(&self, p: Vec3) -> [i16; 3] {
-        [(p.x / self.xz) as i16, (p.y / Self::Y).clamp(-32_000.0, 32_000.0) as i16, (p.z / self.xz) as i16]
+    fn pack(&self, p: Vec3) -> ([i16; 3], u8) {
+        let split = |v: f32| {
+            let steps = v / self.xz;
+            let whole = steps.floor().clamp(-32_768.0, 32_767.0);
+            (whole as i16, ((steps - whole) * 16.0).clamp(0.0, 15.0) as u8)
+        };
+        let ((x, fine_x), (z, fine_z)) = (split(p.x), split(p.z));
+        ([x, (p.y / Self::Y).clamp(-32_000.0, 32_000.0) as i16, z], fine_x << 4 | fine_z)
     }
 
-    fn unpack(&self, p: [i16; 3]) -> Vec3 {
-        Vec3::new(p[0] as f32 * self.xz, p[1] as f32 * Self::Y, p[2] as f32 * self.xz)
+    fn unpack(&self, (p, fine): ([i16; 3], u8)) -> Vec3 {
+        // (The middle of its sixteenth.)
+        let join = |whole: i16, part: u8| (f32::from(whole) + (f32::from(part) + 0.5) / 16.0) * self.xz;
+        Vec3::new(join(p[0], fine >> 4), f32::from(p[1]) * Self::Y, join(p[2], fine & 0x0F))
     }
 }
 
@@ -463,6 +489,10 @@ pub struct HostLink {
     observers: HashMap<PeerId, Seat>,
     observer_targets: HashMap<PeerId, u8>,
     send_timer: f32,
+    /// When the roster is next sent, on the wall clock (see [`LONG_ROSTER`]).
+    roster_at: f32,
+    /// The vehicles as the last full snapshot had them.
+    told: Vec<crate::war::vehicle::Vehicle>,
     full_timer: f32,
     /// The port players connect to.
     pub port: u16,
@@ -709,6 +739,8 @@ pub fn host_setup_with(rules: Rules, player_name: impl Into<String>, addr: &str,
         observers: HashMap::default(),
         observer_targets: HashMap::default(),
         send_timer: 0.0,
+        roster_at: 0.0,
+        told: Vec::new(),
         full_timer: 0.0,
         port: bound.port(),
         beacon: if public { Beacon::bind() } else { None },
@@ -1298,9 +1330,9 @@ pub fn host_send(
     if link.send_timer > 0.0 {
         return;
     }
-    // Big battles halve the rate; interpolation on the client hides it.
-    link.send_timer = if enemies.iter().len() > 400 { 0.1 } else { 0.05 };
-    let full = link.full_timer <= 0.0;
+    link.send_timer = if enemies.iter().len() > 400 { SNAPSHOT_EVERY_SWARM } else if link.peers.len() > FULL_HOUSE { SNAPSHOT_EVERY_BUSY } else { SNAPSHOT_EVERY };
+    // (A vehicle come or gone is news as well.)
+    let full = link.full_timer <= 0.0 || !told_all(&link.told, &state.war.vehicles);
     if full {
         link.full_timer = FULL_SNAPSHOT_EVERY;
     }
@@ -1413,6 +1445,22 @@ pub fn host_send(
     }
     let stamp = time.elapsed_secs();
     let mut state_now = state.clone();
+    // Most vehicles stand about: only what has changed since the last full snapshot goes with
+    // the others.
+    if full {
+        link.told.clone_from(&state_now.war.vehicles);
+    } else {
+        let mut told = link.told.iter();
+        state_now.war.vehicles.retain(|v| told.next().is_none_or(|before| !before.looks_like(v)));
+    }
+    // (An empty roster means: as before.)
+    if state_now.roster.len() > LONG_ROSTER {
+        if full || real.elapsed_secs() >= link.roster_at {
+            link.roster_at = real.elapsed_secs() + ROSTER_EVERY;
+        } else {
+            state_now.roster.clear();
+        }
+    }
     // A forged map is far too much to send twenty times a second: guests get it once, with the
     // rules of the match; until then its name will do.
     if let Some(forged) = state_now.lobby_rules.as_mut().and_then(|rules| rules.forge.as_mut()) {
@@ -1571,9 +1619,23 @@ pub fn client_receive(
             }
             ClientEvent::Message(S2C::Snapshot(snapshot)) => {
                 clock.observe(snapshot.time, local_now);
-                *state = snapshot.state.clone();
+                let mut news = snapshot.state.clone();
+                if news.roster.is_empty() {
+                    news.roster = std::mem::take(&mut state.roster);
+                }
+                if !snapshot.full {
+                    let mut vehicles = std::mem::take(&mut state.war.vehicles);
+                    for v in news.war.vehicles.drain(..) {
+                        match vehicles.iter_mut().find(|old| old.id == v.id) {
+                            Some(old) => *old = v,
+                            None => vehicles.push(v),
+                        }
+                    }
+                    news.war.vehicles = vehicles;
+                }
+                *state = news;
                 // Our own name as the host has it (after a rename, or made unique on joining).
-                if let Some(entry) = snapshot.state.roster.iter().find(|r| r.id == link.player)
+                if let Some(entry) = state.roster.iter().find(|r| r.id == link.player)
                     && entry.name != link.name
                 {
                     link.name = entry.name.clone();
@@ -1615,7 +1677,7 @@ pub fn client_receive(
                         if let Some(mut player) = player {
                             player.team = e.team;
                             player.form = e.form;
-                            if let Some(entry) = snapshot.state.roster.iter().find(|r| r.id == player.id)
+                            if let Some(entry) = state.roster.iter().find(|r| r.id == player.id)
                                 && player.name != entry.name
                             {
                                 player.name = entry.name.clone();
@@ -1631,7 +1693,7 @@ pub fn client_receive(
                     let hp = e.hp as f32 / 255.0;
                     let entity = match e.kind {
                         kind::PLAYER => {
-                            let name = snapshot.state.roster.iter().find(|entry| entry.id == e.sub)
+                            let name = state.roster.iter().find(|entry| entry.id == e.sub)
                                 .map_or_else(|| format!("PLAYER {}", e.sub as u16 + 1), |entry| entry.name.clone());
                             let mut player = Player::new(e.sub, name, 0);
                             e.apply_player(&mut player);
@@ -1971,9 +2033,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_large_map_as_built_takes_next_to_nothing_to_send() {
+        let mut state = MatchState { doors: vec![0; 6000], panes: vec![0; 9000], clutter: vec![255; 5000], ..default() };
+        let bare = bincode::serialize(&MatchState::default()).unwrap().len();
+        let size = |s: &MatchState| bincode::serialize(s).unwrap().len() - bare;
+        assert!(size(&state) < 20);
+        for i in (0..9000).step_by(90) {
+            state.panes[i] = 1;
+        }
+        assert!(size(&state) < 700);
+        assert_eq!(bincode::deserialize::<MatchState>(&bincode::serialize(&state).unwrap()).unwrap(), state);
+    }
+
+    #[test]
+    fn only_a_vehicle_that_does_something_is_news() {
+        use crate::war::vehicle::{Kind, Vehicle};
+        let parked = Vehicle::new(1, Kind::Jeep, 2, Vec3::new(3.0, 0.0, 4.0), 0.5);
+        let mut later = parked.clone();
+        later.idle += 9.0;
+        assert!(parked.looks_like(&later));
+        later.pos.x += 0.1;
+        assert!(!parked.looks_like(&later));
+        assert!(told_all(std::slice::from_ref(&parked), &[later]) && !told_all(&[parked], &[]));
+    }
+
+    #[test]
+    fn places_stay_exact_across_four_kilometres() {
+        let q = Quant { xz: 2000.0 / 32_000.0 };
+        for p in [Vec3::new(1999.0, 3.0, -1999.0), Vec3::new(-0.01, 0.0, 0.03), Vec3::new(812.337, 41.2, -3.911)] {
+            assert!(q.unpack(q.pack(p)).distance(p) < 0.008, "{p}");
+        }
+    }
+
+    #[test]
     fn entity_state_is_compact() {
-        let state = EntState { id: 1, kind: 1, sub: 2, pos: [1, 2, 3], yaw: 4, pitch: -3, hp: 5, aux: 6, flags: 7, limbs: 9, extra: 1, team: 3, form: 1 };
-        assert_eq!(bincode::serialize(&state).unwrap().len(), 21);
+        let state = EntState { id: 1, kind: 1, sub: 2, pos: ([1, 2, 3], 4), yaw: 4, pitch: -3, hp: 5, aux: 6, flags: 7, limbs: 9, extra: 1, team: 3, form: 1 };
+        assert_eq!(bincode::serialize(&state).unwrap().len(), 22);
     }
 
     #[test]

@@ -333,6 +333,24 @@ pub struct Vehicle {
     pub leaving: Vec<u8>,
     #[serde(skip)]
     pub home: Option<(Vec3, f32, u8)>,
+    /// The objective it goes with: whoever holds that has it.
+    #[serde(skip)]
+    pub post: Option<u8>,
+    /// Anybody's while nobody is in it: one parked for no team.
+    #[serde(skip)]
+    pub open: bool,
+    /// Seconds from its end until another stands in its place.
+    #[serde(skip)]
+    pub again: f32,
+}
+
+impl Vehicle {
+    /// Is there nothing about it that others have to be told of, since it was like `self`?
+    pub(crate) fn looks_like(&self, now: &Vehicle) -> bool {
+        let of = |v: &Vehicle| (v.id, v.kind, v.team, v.seats, v.shots, v.roof_shots, v.work, v.aloft);
+        let how = |v: &Vehicle| ([v.pos, v.vel], v.nose, [v.yaw, v.speed, v.turret, v.pitch, v.hp, v.loaded, v.power, v.flares]);
+        of(self) == of(now) && how(self) == how(now)
+    }
 }
 
 pub fn ahead(yaw: f32) -> Vec3 {
@@ -367,6 +385,11 @@ fn ride(map: &GameMap, statics: &StaticWorld, spec: &Spec, p: Vec2, yaw: f32, ne
     ((front + back) * 0.5, (front - back) / (spec.half.z * 1.5))
 }
 
+/// How near its own spot a vehicle still counts as parked at its post (metres).
+const AT_POST: f32 = 12.0;
+/// How much of itself a vehicle standing in lava loses in a second.
+const MELTING: f32 = 0.22;
+
 /// The steepest anything drives up (rise over run).
 const STEEPEST: f32 = 0.85;
 /// ...and the tallest kerb.
@@ -376,8 +399,14 @@ impl Vehicle {
     pub fn new(id: u16, kind: Kind, team: u8, pos: Vec3, yaw: f32) -> Self {
         Self {
             id, kind, team, pos, yaw, speed: 0.0, turret: yaw, pitch: 0.0, hp: kind.spec().hp, seats: [EMPTY; SEATS], shots: 0, roof_shots: 0, work: 0, loaded: 1.0, vel: Vec3::ZERO, nose: Vec2::ZERO, aloft: false, power: 0.0, flares: 0.0, crash: 0.0, rounds: kind.spec().seats[0].gun.magazine().map_or(0, |m| m.0),
-            cooldown: [0.0; SEATS], idle: 0.0, burning: 0.0, calm: 99.0, ramming: 0.0, jam: 0.0, stood: pos, roomy: [Some((pos, yaw)), None], fall: 0.0, hurt_by: EMPTY, leaving: Vec::new(), home: Some((pos, yaw, team)),
+            cooldown: [0.0; SEATS], idle: 0.0, burning: 0.0, calm: 99.0, ramming: 0.0, jam: 0.0, stood: pos, roomy: [Some((pos, yaw)), None], fall: 0.0, hurt_by: EMPTY, leaving: Vec::new(), home: Some((pos, yaw, team)), post: None, open: false, again: kind.spec().replace,
         }
+    }
+
+    /// The same one as new, back where it belongs.
+    fn renewed(&self) -> Option<Self> {
+        let (home, yaw, team) = self.home?;
+        Some(Self { post: self.post, open: self.open, again: self.again, ..Self::new(self.id, self.kind, team, home, yaw) })
     }
 
     pub fn spec(&self) -> &'static Spec {
@@ -452,7 +481,7 @@ impl Vehicle {
         })
     }
 
-    #[cfg(test)]
+    /// Could it stand there?
     pub(super) fn fits(&self, map: &GameMap, statics: &StaticWorld, others: &[Aabb], p: Vec2, yaw: f32, y: f32) -> bool {
         self.footing(map, statics, p, yaw, y) && self.clear(map, statics, others, p, yaw, y, 1.0)
     }
@@ -665,7 +694,7 @@ pub fn drive_vehicles(
     mut commands: Commands,
     mut bodies: Query<(Entity, &mut VehicleBody, &mut Transform, &mut Solid), Without<Player>>,
     mut players: Query<(&mut Player, &Health, &mut Transform, &mut PlayerInput, Option<&mut Mover>, Option<&mut Remote>, Has<LocalPlayer>, Has<crate::bots::Bot>)>,
-    loose: Query<(&Transform, &Solid), (Loose, Without<VehicleBody>, Without<Player>)>,
+    loose: crate::around::Solids<(Loose, Without<VehicleBody>, Without<Player>)>,
 ) {
     let dt = sim_dt(&time);
     let host = *role != NetRole::Client;
@@ -677,7 +706,7 @@ pub fn drive_vehicles(
         let me = &vehicles[i];
         let reach = me.spec().half.z + 4.0;
         let mut out: Vec<Aabb> = vehicles.iter().enumerate().filter(|(k, v)| *k != i && v.hp >= 0.0 && v.pos.distance(me.pos) < reach + v.spec().half.z).map(|(_, v)| v.solid()).collect();
-        out.extend(loose.iter().filter(|(t, _)| t.translation.xz().distance(me.pos.xz()) < reach + 3.0).map(|(t, s)| s.aabb(t)));
+        out.extend(loose.near(me.pos.xz(), reach + 3.0).filter(|b| b.center.xz().distance(me.pos.xz()) < reach + 3.0));
         out
     };
     if host && !state.paused {
@@ -974,13 +1003,30 @@ pub fn wear_vehicles(
                 // Holed: it burns unless somebody sees to it.
                 v.hp -= spec.hp * 0.012 * dt;
             }
+            if v.hp > 0.0 && map.molten(v.pos.xz()).is_some_and(|top| v.pos.y < top) {
+                v.hp -= spec.hp * MELTING * dt;
+                v.calm = 0.0;
+            }
             v.idle = if v.crewed() { 0.0 } else { v.idle + dt };
-            if let Some((home, yaw, team)) = v.home
+            if v.open && !v.crewed() {
+                v.team = crate::objective::NEUTRAL;
+            }
+            // One at a post belongs to whoever holds the post, until it is driven off.
+            if let Some(owner) = v.post.and_then(|p| state.obj.points.get(usize::from(p))).map(|p| p.owner)
+                && let Some((home, yaw, _)) = v.home
+            {
+                v.home = Some((home, yaw, owner));
+                if v.team != owner && !v.crewed() && v.pos.distance(home) < AT_POST {
+                    v.team = owner;
+                }
+            }
+            if let Some((home, ..)) = v.home
+                && let Some(new) = v.renewed()
                 && v.kind.mobile()
                 && v.idle > 90.0
                 && v.pos.distance(home) > 12.0
             {
-                *v = Vehicle::new(v.id, v.kind, team, home, yaw);
+                *v = new;
             }
             if v.hp > 0.0 {
                 continue;
@@ -1001,13 +1047,13 @@ pub fn wear_vehicles(
         }
         if v.hp < 0.0
             && v.kind.mobile()
-            && v.idle > spec.replace
-            && let Some((home, yaw, team)) = v.home
+            && v.idle > v.again
+            && let Some((home, ..)) = v.home
+            && let Some(new) = v.renewed()
         {
             let blocked = state.war.vehicles.iter().any(|o| o.hp >= 0.0 && o.pos.distance(home) < 4.5);
             if !blocked {
-                let v = &mut state.war.vehicles[i];
-                *v = Vehicle::new(v.id, v.kind, team, home, yaw);
+                state.war.vehicles[i] = new;
             }
         }
     }
@@ -1119,7 +1165,7 @@ pub fn fire_guns(
     (mut ids, mut commands): (ResMut<NetIds>, Commands),
     bodies: Query<(&VehicleBody, &Transform), Without<Player>>,
     mut players: Query<(Entity, &mut Player, &mut Health, &Transform, &PlayerInput, Option<&ViewTime>)>,
-    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
+    solids: crate::around::Solids<(crate::combat::Barriers, Without<Player>)>,
     mut noises: ResMut<crate::bots::Noises>,
     (mut traces, mut fx): (MessageWriter<Trace>, MessageWriter<FxEvent>),
 ) {
@@ -1271,12 +1317,12 @@ pub fn fire_guns(
                     let dir = (dir + jitter).normalize();
                     let mut reach = map.raycast(muzzle, dir, 320.0);
                     reach = statics.raycast(muzzle, dir, reach).map_or(reach, |(d, _)| d);
-                    for (t, solid) in &solids {
+                    for solid in solids.along(muzzle, dir, reach) {
                         // (Its own bodywork is under the barrel, not in the way.)
-                        if t.translation == place.translation {
+                        if solid.center.xz() == place.translation.xz() {
                             continue;
                         }
-                        reach = solid.aabb(t).ray(muzzle, dir, reach).map_or(reach, |(d, _)| d);
+                        reach = solid.ray(muzzle, dir, reach).map_or(reach, |(d, _)| d);
                     }
                     let rewind = view.filter(|_| !history.is_empty()).map(|view| history.clamp(now, view.0));
                     let victim = players

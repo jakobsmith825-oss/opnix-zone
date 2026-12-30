@@ -259,6 +259,44 @@ fn map_special(layout: oz_core::worldgen::Layout, weapons: &[WeaponDef]) -> Weap
                 ..carbine.clone()
             }
         }
+        // The knife thrower's act, wound up on a spring: a stream of blades off a calliope drum.
+        Layout::HollowFair => {
+            let smg = &weapons[gun::DRUM_SMG];
+            WeaponDef {
+                name: "CALLIOPE",
+                blurb: "A steam organ that found a better tune. Pipes out bursting notes as fast as you can crank it.",
+                caliber: Caliber::Energy,
+                action: Action::Auto,
+                mag: 50,
+                reserve: 300,
+                damage: 88.0,
+                splash: 1.2,
+                interval: 0.1,
+                reload: 2.3,
+                range: 40.0,
+                mode: FireMode::Projectile { speed: 48.0, gravity: 1.5 },
+                sound: 4,
+                frame: Some(GunFrame { body: Paint::Coral, accent: Paint::Glow, furniture: Paint::Gold, barrel_shape: BarrelShape::Fluted, ..smg.frame.unwrap_or(GunFrame::RIFLE) }),
+                ..smg.clone()
+            }
+        }
+        // An alarm gun off the slopes, loaded with something colder than flares.
+        Layout::WhiteoutLodge => WeaponDef {
+            name: "AVALANCHE GUN",
+            blurb: "They used it to bring the snow down. Lobs a charge of blue cold that bursts across the slope.",
+            caliber: Caliber::Energy,
+            action: Action::Semi,
+            mag: 5,
+            reserve: 40,
+            damage: 640.0,
+            splash: 4.2,
+            interval: 0.65,
+            reload: 2.3,
+            mode: FireMode::Projectile { speed: 34.0, gravity: 9.0 },
+            sound: 4,
+            frame: Some(GunFrame { body: Paint::Red, accent: Paint::Aether, furniture: Paint::Walnut, ..weapons[gun::LAUNCHER].frame.unwrap_or(GunFrame::RIFLE) }),
+            ..weapons[gun::LAUNCHER].clone()
+        },
         // A drowned captain's blunderbuss: a roar of green ghost-shot.
         _ => {
             let double = &weapons[gun::DOUBLE];
@@ -354,6 +392,41 @@ fn wonder(layout: oz_core::worldgen::Layout, weapons: &[WeaponDef]) -> WeaponDef
             mode: FireMode::Projectile { speed: 44.0, gravity: 3.0 },
             frame: Some(GunFrame { body: Paint::Iron, accent: Paint::Green, furniture: Paint::Wood, ..launcher.frame.unwrap_or(GunFrame::RIFLE) }),
             ..launcher.clone()
+        },
+        // The last act: a wheel of fireworks that goes off in the middle of the crowd.
+        Layout::HollowFair => WeaponDef {
+            name: "GRAND FINALE",
+            blurb: "Every firework the fair had left, in one barrel. Each shot is the end of the show for whoever is under it.",
+            caliber: Caliber::Energy,
+            mag: 5,
+            reserve: 40,
+            damage: 1000.0,
+            splash: 6.0,
+            interval: 0.6,
+            reload: 2.5,
+            mode: FireMode::Projectile { speed: 40.0, gravity: 4.0 },
+            frame: Some(GunFrame { body: Paint::Purple, accent: Paint::Glow, furniture: Paint::Gold, ..launcher.frame.unwrap_or(GunFrame::RIFLE) }),
+            ..launcher.clone()
+        },
+        // The heart of a glacier: a beam so cold it goes on through the crowd.
+        Layout::WhiteoutLodge => WeaponDef {
+            name: "WINTER'S HEART",
+            blurb: "A splinter of the glacier, still beating. A pale beam that freezes whatever it touches, and those who stand near.",
+            class: GunClass::Rifle,
+            action: Action::Auto,
+            mode: FireMode::Beam,
+            mag: 110,
+            reserve: 440,
+            damage: 33.0,
+            splash: 2.2,
+            interval: 0.05,
+            reload: 2.3,
+            spread: 0.0,
+            ads_spread: 1.0,
+            range: 40.0,
+            recoil: 0.05,
+            frame: Some(GunFrame { body: Paint::Ice, accent: Paint::Aether, furniture: Paint::Steel, barrel: 0.6, bore: 0.08, barrel_shape: BarrelShape::Fluted, ..frame }),
+            ..lance.clone()
         },
         // The foundry's heart: lobs molten slag that bursts in a sea of fire.
         _ => WeaponDef {
