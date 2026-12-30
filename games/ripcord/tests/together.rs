@@ -9,7 +9,7 @@ use oz_arcade::{
     save::Profile,
 };
 use ripcord::{
-    GAME, battle::Kind, folk::LAST, pages::Pages, pilot::Mind, purse,
+    GAME, battle::{Kind, Who}, party::{self, Point}, folk::LAST, pages::Pages, pilot::Mind, purse,
     town::{self, Say, Town},
 };
 
@@ -97,4 +97,39 @@ fn one_can_give_up() {
     p.guest.resource_mut::<Play>().hold(town::BAG);
     p.until(200, frame, |p| !mine(&p.guest));
     assert!(p.host.resource::<Town>().all.battles.is_empty());
+}
+
+#[test]
+fn friends_see_marks_and_find_each_other() {
+    let mut p = pair();
+    let (host, guest) = (p.host.resource::<Room>().me, p.guest.resource::<Room>().me);
+    say(&mut p.guest, Say::Mark { at: (20.0, -6.0), what: Point::Dish(3) });
+    p.until(200, frame, |p| [&p.host, &p.guest].iter().all(|w| w.resource::<Town>().marks.iter().any(|m| m.from == guest && m.what == Point::Dish(3))));
+    // The host takes the tram, and the guest goes after them.
+    p.host.resource_mut::<Town>().travel(4);
+    let at = p.host.resource::<Town>().me.at;
+    p.until(200, frame, |p| p.guest.resource::<Town>().others.first().is_some_and(|o| o.1.at.distance(at) < 1.0));
+    p.guest.resource_mut::<Town>().go_to(host);
+    assert!(p.guest.resource::<Town>().me.at.distance(at) < 4.0);
+    // While the host plays, going there means watching.
+    say(&mut p.host, Say::Duel { foe: 0, beaten: 0, arena: 0 });
+    p.until(200, frame, |p| p.guest.resource::<Town>().playing(Who::Player(host)));
+    p.guest.resource_mut::<Town>().go_to(host);
+    assert!(p.guest.resource::<Town>().watch.is_some());
+    assert!(party::doing(p.guest.resource::<Town>(), p.guest.resource::<Room>(), host).starts_with("PLAYS"));
+}
+
+#[test]
+fn a_dummy_is_for_nothing_and_brings_one_back() {
+    let mut p = pair();
+    let at = p.guest.resource::<Town>().me.at;
+    let had = p.guest.resource::<Profile>().clone();
+    say(&mut p.guest, Say::Practice { arena: 0, near: (at.x, at.z) });
+    p.until(200, frame, |p| mine(&p.guest));
+    assert!(p.guest.resource::<Town>().me.at.distance(at) > 1.0, "at the dish");
+    p.until(9000, frame, |p| !mine(&p.guest));
+    let now = p.guest.resource::<Profile>();
+    assert!(["coins", "xp", "fights", "wins", "rep"].iter().all(|k| now.get(k) == had.get(k)), "nothing won and nothing lost");
+    assert!(p.guest.resource::<Town>().last.is_none());
+    assert!(p.guest.resource::<Town>().me.at.distance(at) < 3.0, "back where one was");
 }

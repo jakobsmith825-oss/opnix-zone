@@ -11,9 +11,11 @@ pub mod battle;
 pub mod below;
 pub mod board;
 pub mod build;
+pub mod chart;
 pub mod city;
 pub mod doings;
 pub mod extras;
+pub mod fitter;
 pub mod folk;
 pub mod heard;
 pub mod life;
@@ -21,6 +23,7 @@ pub mod kit;
 pub mod models;
 pub mod pages;
 pub mod parts;
+pub mod party;
 pub mod pilot;
 pub mod purse;
 pub mod rules;
@@ -33,6 +36,7 @@ use bevy::{input::gamepad::GamepadButton as G, prelude::*};
 use oz_arcade::{
     app::{self, GameSet, playing},
     game::{Deed, Game},
+    options::switch,
     save::Profile,
     shell::{Page, Shell},
 };
@@ -44,6 +48,7 @@ pub static GAME: Game = Game {
     tagline: "PULL THE CORD. THE LAST TOP SPINNING TAKES A PART",
     port: 27_676,
     version: 1,
+    endless: true,
     most: 8,
     accent: Vec3::new(1.0, 0.42, 0.16),
     deeds: &[
@@ -53,8 +58,18 @@ pub static GAME: Game = Game {
         Deed { id: "power", title: "SPECIAL", about: "WHAT THE CORE OF YOUR TOP DOES, ONCE ITS CHARGE IS FULL. FIGHTING WELL FILLS IT", keys: [Some(Bind::Key(KeyCode::KeyQ)), None], pad: Some(G::West) },
         Deed { id: "trick", title: "TRICK, WAVE", about: "A SMALL MOVE OF YOUR OWN, FOR SOME OF THE CHARGE. IN TOWN: WAVE, OR SAY YES TO A FRIEND", keys: [Some(Bind::Key(KeyCode::KeyF)), None], pad: Some(G::RightTrigger) },
         Deed { id: "bag", title: "THE BAG", about: "YOUR TOPS, PARTS, TALENTS, TRICKS, DISHES AND TASKS", keys: [Some(Bind::Key(KeyCode::KeyB)), None], pad: Some(G::DPadDown) },
+        Deed { id: "map", title: "THE MAP", about: "SEE THE TOWN, MARK THE WAY, AND RIDE THE TRAM TO WHERE YOU HAVE BEEN", keys: [Some(Bind::Key(KeyCode::KeyM)), None], pad: Some(G::DPadLeft) },
+        Deed { id: "party", title: "FRIENDS", about: "WHERE THEY ARE, GO TO THEM, WATCH THEM, TALK TO THEM IN ONE PRESS", keys: [Some(Bind::Key(KeyCode::KeyG)), None], pad: Some(G::DPadRight) },
+        Deed { id: "point", title: "POINT AT IT", about: "A MARK WHERE YOU LOOK, FOR ALL TO SEE", keys: [Some(Bind::Key(KeyCode::KeyC)), Some(Bind::Mouse(MouseButton::Middle))], pad: Some(G::LeftTrigger) },
     ],
-    options: &[],
+    options: &[
+        switch("signs", 0, "SIGNS IN THE STREET", true, "MARKS THAT SHOW THE WAY: THE STORY, A PARCEL, WHAT FRIENDS POINT AT"),
+        switch("map_turns", 0, "THE MAP TURNS WITH YOU", false, "OFF: NORTH STAYS UP"),
+        switch("tap_run", 0, "RUN WITHOUT HOLDING", false, "PRESS ONCE TO RUN, UNTIL YOU STAND STILL"),
+        switch("tap_guard", 0, "GUARD WITHOUT HOLDING", false, "PRESS ONCE TO GUARD, AGAIN TO STOP. ANY OTHER MOVE STOPS IT TOO"),
+        switch("numbers", 0, "NUMBERS THAT FLY OFF", true, "HOW MUCH SPIN A BLOW TOOK"),
+        switch("boast", 0, "TELL FRIENDS WHAT YOU FIND", true, "RARE PARTS, NEW NAMES AND HIDDEN COURTS ARE SAID FOR YOU"),
+    ],
     songs: heard::SONGS,
     sounds: heard::SOUNDS,
     hums: heard::HUMS,
@@ -72,7 +87,7 @@ pub static GAME: Game = Game {
 
 pub fn run() {
     app::run(&GAME, |app| {
-        app.init_resource::<town::Town>().init_resource::<pages::Pages>().init_resource::<scene::Scene>().add_systems(Update, (town::run.run_if(playing), scene::draw, board::show, heard::play).chain().in_set(GameSet));
+        app.init_resource::<town::Town>().init_resource::<pages::Pages>().init_resource::<scene::Scene>().add_systems(Update, (town::run.run_if(playing), pages::look, scene::draw, board::show, heard::play).chain().in_set(GameSet));
         let mut words = oz_arcade::script::Words::default();
         // `bot 0.8`: it plays its battles by itself. `go x z yaw`: stand there. `open 1 2`: a page and
         // its tab. `duel 7`: against somebody at once. `join 0`: at that dish. `rich`: everything.

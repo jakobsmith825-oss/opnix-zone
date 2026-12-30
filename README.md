@@ -1032,8 +1032,8 @@ is so. You get off the last tram with one top and no name. (The plan: [docs/plan
 
 | | Keyboard and mouse | Controller |
 |---|---|---|
-| In a battle | `Space` pull the cord, then dash; `Shift` guard and parry; `E` slam; `Q` special; `F` trick; W A S D steer; hold `B` to give up | A, B, Y, X, RT; left stick; hold D-pad down |
-| In the town | W A S D, mouse to look, `Shift` run, `E` talk and open, `F` wave, `B` the bag | Sticks, B, Y, RT, D-pad down |
+| In a battle | `Space` pull the cord, then dash; `Shift` guard and parry; `E` slam; `Q` special; `F` trick; W A S D steer; hold `B` to give up | A, B, Y, X, RB; left stick; hold D-pad down |
+| In the town | W A S D, mouse to look, `Shift` run, `E` talk and open, `F` wave, `B` the bag, `M` the map, `G` friends, `C` or middle click point at something | Sticks, B, Y, RB, D-pad down, left, right, LB |
 
 * **A battle** is won when their top stops, flies out of a gate, or bursts: every hard hit loosens
   its lock. A dash is beaten by a parry, a guard by a slam, a slam by a dodge. Everything costs wind.
@@ -1053,7 +1053,15 @@ is so. You get off the last tram with one top and no name. (The plan: [docs/plan
   choose on each; twenty people who ask a favour; sixty lost springs; parcels against the clock; and a
   magnet for whatever lies in the canal.
 * **With friends** you share the town: watch each other, play each other, go two against two,
-  give each other parts, and wake THE BIG ONE together. Everything is kept by each player.
+  give each other parts, and wake THE BIG ONE together. Everything is kept by each player. Point at
+  something and all see the mark; FRIENDS shows where everybody is and what they do, takes you to them
+  or to the rim of their dish, says things in one press, and opens the town you are in to others.
+* **Getting about.** Marks in the street show the way. The map takes you by tram to every place you
+  have walked to once, and marks the way to the others. Favours can be followed instead of the story.
+* **Less fiddling.** A top is put together for you if you like (and put back as it was), tried on a
+  dummy that never tires, and changed right before a battle. Parts can be sorted and kept from the
+  melt, packs opened all at once, and a battle played again in one press. Settings have running and
+  guarding without holding a button, a map that turns, and switches for signs and numbers.
 * Coins are only ever earned in the game. Packs show their chances and promise something epic in time.
 
 `cargo test -p ripcord` plays hundreds of battles, checks the town and has two machines meet in it.

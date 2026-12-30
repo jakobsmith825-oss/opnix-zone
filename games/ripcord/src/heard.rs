@@ -312,6 +312,7 @@ pub fn play(r: Res<Town>, p: Res<Pages>, room: Res<Room>, shell: Res<Shell>, sce
             Event::Duet(_) => { speaker.play_as(one(S::MYTHIC), 0.6, 1.2); speaker.play_as(one(S::TOLL), 0.5, 1.5) }
             Event::Promised => speaker.play_as(one(S::ACCEPT), 0.8, 1.2),
             Event::Thanked(_) => { speaker.play_as(one(S::COINS), 0.8, 1.0); speaker.play_as(one(S::WIN), 0.6, 1.1) }
+            Event::Marked(_) => { speaker.play_as(one(S::ASK), 0.8, 1.6); speaker.play_as(one(S::CLINK), 0.35, 1.8) }
             Event::Struck => { speaker.play_as(one(S::CLINK), 0.9, 0.7); speaker.play_as(one(S::PARRY), 0.5, 0.8) }
         }
     }

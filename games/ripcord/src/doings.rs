@@ -437,7 +437,7 @@ pub fn at_water(p: Vec2) -> bool {
 /// So many spare parts of one rarity become one of the next.
 pub const MELTS: usize = 3;
 pub fn spares_of(p: &Profile, rare: Rare) -> i64 {
-    crate::parts::all().filter(|id| id.part().rare == rare).map(|id| (purse::has(p, id) - 1).max(0)).sum()
+    crate::parts::all().filter(|id| id.part().rare == rare).map(|id| purse::spare(p, id)).sum()
 }
 pub fn forge(p: &mut Profile, rare: Rare, rng: &mut Rng) -> Option<(Id, bool)> {
     let next = Rare::ALL.into_iter().find(|r| *r > rare)?;
@@ -446,7 +446,7 @@ pub fn forge(p: &mut Profile, rare: Rare, rng: &mut Rng) -> Option<(Id, bool)> {
     }
     let mut left = MELTS as i64;
     for id in crate::parts::all().filter(|id| id.part().rare == rare) {
-        let k = (purse::has(p, id) - 1).clamp(0, left);
+        let k = purse::spare(p, id).min(left);
         p.set(&format!("part{}", id.0), purse::has(p, id) - k);
         left -= k;
     }

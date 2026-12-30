@@ -93,6 +93,52 @@ pub fn owned(p: &Profile, slot: Slot) -> Vec<Id> {
     all.sort_by_key(|id| (std::cmp::Reverse(id.part().rare), id.0));
     all
 }
+/// How a list of parts is put in order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Order {
+    #[default]
+    Rarest,
+    /// Those not looked at yet first.
+    Newest,
+    Family,
+    /// Built up furthest first.
+    Level,
+}
+impl Order {
+    pub const ALL: [Order; 4] = [Order::Rarest, Order::Newest, Order::Family, Order::Level];
+    pub fn name(self) -> &'static str {
+        ["RAREST FIRST", "NEW ONES FIRST", "BY TRIBE", "BEST BUILT FIRST"][self as usize]
+    }
+}
+pub fn owned_by(p: &Profile, slot: Slot, order: Order) -> Vec<Id> {
+    let mut all = owned(p, slot);
+    // (Stable: within the same, the rarest stay first.)
+    match order {
+        Order::Rarest => {}
+        Order::Newest => all.sort_by_key(|id| !is_new(p, *id)),
+        Order::Family => all.sort_by_key(|id| id.part().tribe as usize),
+        Order::Level => all.sort_by_key(|id| std::cmp::Reverse((part_level(p, *id), stamp(p, *id) > 0))),
+    }
+    all
+}
+/// Whether this player has not looked at it yet.
+pub fn is_new(p: &Profile, id: Id) -> bool {
+    p.get(&format!("new{}", id.0)) > 0
+}
+pub fn seen(p: &mut Profile, id: Id) {
+    p.set(&format!("new{}", id.0), 0);
+}
+/// Whether all of these are kept: never melted or forged, for a friend perhaps.
+pub fn kept(p: &Profile, id: Id) -> bool {
+    p.get(&format!("keep{}", id.0)) > 0
+}
+pub fn keep(p: &mut Profile, id: Id, yes: bool) {
+    p.set(&format!("keep{}", id.0), yes as i64);
+}
+/// How many of these can go: all but one, and none of what is kept.
+pub fn spare(p: &Profile, id: Id) -> i64 {
+    if kept(p, id) { 0 } else { (has(p, id) - 1).max(0) }
+}
 pub fn part_level(p: &Profile, id: Id) -> u8 {
     p.get(&format!("up{}", id.0)).clamp(1, MOST_LEVEL as i64) as u8
 }
@@ -121,11 +167,11 @@ pub fn upgrade(p: &mut Profile, id: Id) -> bool {
 }
 /// What all the spare ones would give.
 pub fn spares(p: &Profile) -> i64 {
-    parts::all().map(|id| (has(p, id) - 1).max(0) * id.part().rare.scrap()).sum()
+    parts::all().map(|id| spare(p, id) * id.part().rare.scrap()).sum()
 }
 pub fn melt(p: &mut Profile) -> i64 {
     let n = spares(p);
-    for id in parts::all().filter(|id| has(p, *id) > 1).collect::<Vec<_>>() {
+    for id in parts::all().filter(|id| spare(p, *id) > 0).collect::<Vec<_>>() {
         p.set(&format!("part{}", id.0), 1);
     }
     p.set("scrap", scrap(p) + n);
@@ -534,6 +580,8 @@ pub fn settle(p: &mut Profile, won: bool, worth: u8, tally: &Tally, fee: f32, pa
     p.set("fights", p.get("fights") + 1);
     p.set("wins", p.get("wins") + won as i64);
     p.set("streak", if won { p.get("streak") + 1 } else { 0 });
+    let row = p.get("streak");
+    p.most("streak_most", row);
     earn(p, out.coins);
     p.set("xp", p.get("xp") + out.xp);
     out.levels = level(p).0 - before;

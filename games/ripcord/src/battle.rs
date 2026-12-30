@@ -81,6 +81,8 @@ pub enum Kind {
     Cup(u8, u8),
     /// On the way down: which floor.
     Deep(u8),
+    /// Against a dummy that never tires, for nothing but to try a top out.
+    Practice,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -519,6 +521,10 @@ impl Battle {
         self.t += H;
         match self.stage {
             Stage::Rip => {
+                // (A dummy keeps nobody waiting.)
+                if self.kind == Kind::Practice && self.t > 0.3 {
+                    self.rip(1, 0.5);
+                }
                 if self.t >= RIP_SECONDS {
                     for i in 0..self.tops.len() {
                         self.rip(i, 0.35);
@@ -530,6 +536,7 @@ impl Battle {
             }
             Stage::Fight => {
                 self.clock += H;
+                self.wind_dummy();
                 self.fight();
                 self.judge();
             }
@@ -542,6 +549,20 @@ impl Battle {
                 }
             }
             Stage::Over(_) => self.fight(),
+        }
+    }
+
+    /// The dummy gets back what it loses, so there is time to try things; only a blow that ends it
+    /// ends it.
+    fn wind_dummy(&mut self) {
+        const BACK_EACH_SECOND: f32 = 7.0;
+        if self.kind != Kind::Practice {
+            return;
+        }
+        let full = self.kits[1].spin;
+        let dummy = &mut self.tops[1];
+        if dummy.up() {
+            dummy.spin = (dummy.spin + BACK_EACH_SECOND * H).min(full);
         }
     }
 

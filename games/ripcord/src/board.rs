@@ -3,15 +3,16 @@
 use crate::{
     battle::{Battle, Kind, Stage, Who},
     city::{self, CITY, Shop},
-    below,
+    below, chart,
     doings::{self, Catch},
-    folk::{self, FOLK, HOMES},
-    pages::{DISTRICT_NAMES, GREEN_NAMES},
+    folk::{self, HOMES},
+    pages::{self, DISTRICT_NAMES, GREEN_NAMES},
+    party,
     parts::Slot,
     purse::{self, Found, PACKS},
     scene::{self, head, side_color},
     story,
-    town::{BAG, LEAVES, DASH, Event, GUARD, NEAR, Near, POWER, SLAM, TRICK, Town, name, stand},
+    town::{BAG, LEAVES, DASH, Event, GUARD, MAP, NEAR, PARTY, POINT, Near, POWER, SLAM, TRICK, Town, name, stand},
 };
 use bevy::math::Vec3Swizzles;
 use oz_arcade::{controls::Menu, prelude::*};
@@ -23,9 +24,6 @@ const LILAC: Vec3 = Vec3::new(0.78, 0.62, 1.0);
 const GREEN: Vec3 = Vec3::new(0.4, 1.0, 0.5);
 const SPRING: Vec3 = scene::SPRING;
 const BLUE: Vec3 = Vec3::new(0.4, 0.75, 1.0);
-/// The map in the corner: how large it is, and how many metres it shows each way.
-const MAP: f32 = 78.0;
-const MAP_SEES: f32 = 62.0;
 
 #[derive(Default)]
 pub struct Memo {
@@ -46,6 +44,9 @@ pub fn show(mut hud: ResMut<Hud>, r: Res<Town>, room: Res<Room>, shell: Res<Shel
     }
     news(&mut hud, &r, &room);
     let hud = &mut *hud;
+    if shell.page() == Some(Page::Game(pages::MAP)) && scene.film.is_empty() {
+        chart::large(hud, &r, &room, &profile, party::places(&profile).get(shell.cursor()).copied());
+    }
     if shell.busy() || !scene.film.is_empty() {
         return;
     }
@@ -97,6 +98,7 @@ fn news(hud: &mut Hud, r: &Town, room: &Room) {
             Event::Duet(n) => hud.toast(format!("A DUET: {}", crate::extras::DUETS[*n].wakes.name), LILAC),
             Event::Promised => hud.toast("PROMISED. IT IS IN YOUR BAG UNDER FAVOURS", LILAC),
             Event::Thanked(n) => hud.toast(format!("THANKS! +{} COINS, AND A BETTER NAME", story::FAVOURS[*n].coins), GOLD),
+            Event::Marked(id) => if *id != room.me && let Some(m) = r.marks.iter().find(|m| m.from == *id) { hud.toast(format!("{}: {}", room.name(*id), if m.what == party::Point::Here { "LOOK HERE".into() } else { m.told() }), room.color(*id)) },
             Event::Cast | Event::Bites | Event::Pull(_) | Event::Lift | Event::Struck => {}
             Event::Rank(k) => hud.toast(format!("NOW THEY CALL YOU {}", purse::RANKS[*k].0), LILAC),
         }
@@ -109,6 +111,8 @@ fn news(hud: &mut Hud, r: &Town, room: &Room) {
 fn town(hud: &mut Hud, easel: &Easel, r: &Town, room: &Room, p: &Profile, settings: &Settings, ask: &dyn Fn(Do) -> String, m: &mut Memo, dt: f32) {
     let me = r.me.at.xz();
     let (level, xp) = purse::level(p);
+    // (A shade behind it all: the evening sky is as bright as the words.)
+    hud.plate(At::TopLeft, Vec2::new(14.0, 14.0), Vec2::new(216.0, 138.0), Vec3::new(0.0, 0.004, 0.012), 0.5, 10.0);
     hud.loud(At::TopLeft, Vec2::new(28.0, 34.0), 26.0, Vec3::ONE, format!("LEVEL {level}"));
     hud.bar(At::TopLeft, Vec2::new(28.0, 54.0), Vec2::new(170.0, 6.0), if level < purse::TOP_LEVEL { xp as f32 / purse::step(level) as f32 } else { 1.0 }, GOLD);
     hud.word(At::TopLeft, Vec2::new(28.0, 76.0), 17.0, GOLD, format!("{} COINS", purse::coins(p)));
@@ -124,10 +128,11 @@ fn town(hud: &mut Hud, easel: &Easel, r: &Town, room: &Room, p: &Profile, settin
         hud.bar(At::TopLeft, Vec2::new(28.0, 141.0), Vec2::new(120.0, 4.0), (rep - from) as f32 / (next.1 - from) as f32, LILAC);
     }
     // The story, in one line.
-    let c = &story::CHAPTERS[story::now(p)];
-    let (have, need) = story::along(p);
-    hud.word(At::TopLeft, Vec2::new(28.0, 172.0), 13.0, GREY, c.name);
-    hud.word(At::TopLeft, Vec2::new(28.0, 191.0), 15.0, Vec3::ONE, if need > 1 { format!("{}  ({} OF {need})", c.todo, have.clamp(0, need)) } else { c.todo.into() });
+    let c = story::trail(p, me);
+    let todo = if c.need > 1 { format!("{}  ({} OF {})", c.todo, c.have, c.need) } else { c.todo.into() };
+    hud.plate(At::TopLeft, Vec2::new(14.0, 158.0), Vec2::new(28.0 + todo.len() as f32 * 8.3, 46.0), Vec3::new(0.0, 0.004, 0.012), 0.5, 10.0);
+    hud.word(At::TopLeft, Vec2::new(28.0, 172.0), 13.0, GREY, c.title);
+    hud.word(At::TopLeft, Vec2::new(28.0, 191.0), 15.0, Vec3::ONE, todo);
     let packs: i64 = (0..PACKS.len()).map(|k| purse::free_packs(p, k)).sum();
     if packs > 0 {
         hud.word(At::TopLeft, Vec2::new(28.0, 218.0), 15.0, GREEN, format!("{packs} PACK{} WAIT{} AT {}", if packs > 1 { "S" } else { "" }, if packs > 1 { "" } else { "S" }, Shop::Packs.name()));
@@ -135,7 +140,11 @@ fn town(hud: &mut Hud, easel: &Easel, r: &Town, room: &Room, p: &Profile, settin
     if purse::points_left(p) > 0 {
         hud.word(At::TopLeft, Vec2::new(28.0, 238.0), 15.0, GREEN, format!("A TALENT TO LEARN: {}", ask(BAG)));
     }
-    map(hud, r, room, p);
+    chart::small(hud, r, room, p, settings.on("map_turns"));
+    friends(hud, r, room);
+    if settings.on("signs") {
+        chart::in_street(hud, &easel.eye, easel.fov, r, room, p);
+    }
     // Where one is, when it changes.
     let place = place_of(me);
     if m.quarter != Some(place) {
@@ -209,10 +218,7 @@ fn town(hud: &mut Hud, easel: &Easel, r: &Town, room: &Room, p: &Profile, settin
         let far = at.distance(me);
         if far < 11.0 && let Some(q) = hud.find(&easel.eye, easel.fov, head(at.extend(0.1).xzy())) {
             said += 1;
-            let wide = words.len() as f32 * 7.6 + 20.0;
-            let a = ((11.0 - far) * 0.5).min(1.0);
-            hud.plate(At::Share(q), Vec2::new(-wide * 0.5, -24.0), Vec2::new(wide, 24.0), Vec3::new(0.86, 0.84, 0.80), a * 0.92, 9.0);
-            hud.write(At::Share(q), Vec2::new(0.0, -12.0), 13.0, Vec3::splat(0.04), a, words, false);
+            bubble(hud, q, 0.0, words, ((11.0 - far) * 0.5).min(1.0));
         }
     }
     if settings.on("show_names") {
@@ -220,6 +226,16 @@ fn town(hud: &mut Hud, easel: &Easel, r: &Town, room: &Room, p: &Profile, settin
             if let Some(q) = hud.find(&easel.eye, easel.fov, head(o.at)) {
                 let far = o.at.distance(r.me.at);
                 hud.write(At::Share(q), Vec2::ZERO, 15.0, room.color(*id), 0.95, if far > 20.0 { format!("{}  {far:.0} M", room.name(*id)) } else { room.name(*id) }, false);
+            }
+        }
+    }
+    // What friends just said, over their heads.
+    if settings.on("show_talk") {
+        for (id, o) in &r.others {
+            let name = room.name(*id);
+            let Some((_, words, ago)) = room.talk.iter().rev().find(|t| t.0 == name).filter(|t| t.2 < BUBBLE_STAYS) else { continue };
+            if o.at.distance(r.me.at) < 26.0 && let Some(q) = hud.find(&easel.eye, easel.fov, head(o.at)) {
+                bubble(hud, q, 22.0, words, (BUBBLE_STAYS - ago).min(1.0));
             }
         }
     }
@@ -270,8 +286,40 @@ fn town(hud: &mut Hud, easel: &Easel, r: &Town, room: &Room, p: &Profile, settin
         hud.word(At::Middle, Vec2::new(0.0, -90.0), 18.0, Vec3::ONE, format!("{}  LET US PLAY     {}  NOT NOW     ({left:.0})", ask(TRICK), ask(POWER)));
     }
     if settings.on("show_tips") && r.near.is_none() {
-        let tip = if p.get("fights") == 0 { "WALK UP TO SOMEBODY AND PLAY. THE NEAREST BEGINNERS ARE IN THE YARD".into() } else if p.get("fights") < 4 { format!("{} OPENS YOUR BAG: CHANGE PARTS, SEE TASKS", ask(BAG)) } else if r.t < 40.0 { format!("{} RUN   {} JUMP   {} BAG", ask(GUARD), ask(DASH), ask(BAG)) } else { String::new() };
+        let tip = if p.get("fights") == 0 && purse::level(p).0 == 1 { "WALK UP TO SOMEBODY AND PLAY. THE NEAREST BEGINNERS ARE IN THE YARD".into() } else if p.get("fights") == 1 { format!("{} OPENS THE MAP. WHERE YOU HAVE BEEN ONCE THE TRAM TAKES YOU", ask(MAP)) } else if room.online() && r.t < 25.0 { format!("{} FRIENDS   {} POINT AT SOMETHING   {} MAP", ask(PARTY), ask(POINT), ask(MAP)) } else if p.get("fights") < 4 { format!("{} OPENS YOUR BAG: CHANGE PARTS, SEE TASKS", ask(BAG)) } else if r.t < 40.0 { format!("{} RUN   {} JUMP   {} BAG", ask(GUARD), ask(DASH), ask(BAG)) } else { String::new() };
         hud.word(At::Bottom, Vec2::new(0.0, -46.0), 17.0, GREY, tip);
+    }
+}
+
+/// How long words hang over a friend's head, in seconds.
+const BUBBLE_STAYS: f32 = 5.0;
+
+/// Somebody's words over their head, so high above it.
+fn bubble(hud: &mut Hud, over: Vec2, high: f32, words: &str, alpha: f32) {
+    let wide = words.len() as f32 * 7.6 + 20.0;
+    // (Whole, also at the side of the screen; not at all for somebody beyond it.)
+    if !(0.0..=1.0).contains(&over.x) {
+        return;
+    }
+    let room = (wide * 0.5 + 8.0) / hud.area.x.max(1.0);
+    let over = Vec2::new(over.x.clamp(room, (1.0 - room).max(room)), over.y);
+    hud.plate(At::Share(over), Vec2::new(-wide * 0.5, -24.0 - high), Vec2::new(wide, 24.0), Vec3::new(0.86, 0.84, 0.80), alpha * 0.92, 9.0);
+    hud.write(At::Share(over), Vec2::new(0.0, -12.0 - high), 13.0, Vec3::splat(0.04), alpha, words, false);
+}
+
+/// Who else is in town, how good they are and what they do, under the map.
+fn friends(hud: &mut Hud, r: &Town, room: &Room) {
+    const FIRST: f32 = 28.0 + chart::SMALL * 2.0 + 44.0;
+    const EACH: f32 = 38.0;
+    for (k, s) in room.seats().iter().filter(|s| s.id != room.me).enumerate() {
+        let y = FIRST + k as f32 * EACH;
+        let level = r.others.iter().find(|o| o.0 == s.id).map_or(1, |o| o.1.level);
+        let does = if s.here { party::doing(r, room, s.id) } else { "LINE BROKEN".into() };
+        let wide = (does.len() as f32 * 6.8).max((s.name.len() + 8) as f32 * 8.4) + 44.0;
+        hud.plate(At::TopRight, Vec2::new(-20.0 - wide, y - 13.0), Vec2::new(wide, EACH - 2.0), Vec3::new(0.0, 0.004, 0.012), 0.5, 8.0);
+        hud.disc(At::TopRight, Vec2::new(-34.0, y), 6.0, room.color(s.id), if s.here { 1.0 } else { 0.35 }, 0.0);
+        hud.word(At::TopRight, Vec2::new(-48.0, y), 15.0, if s.here { Vec3::ONE } else { GREY }, format!("{}   LV {level}", s.name));
+        hud.word(At::TopRight, Vec2::new(-48.0, y + 16.0), 12.0, GREY, does);
     }
 }
 
@@ -281,92 +329,7 @@ const UNDERTOWN: usize = 200;
 /// The square one is at, by its number; or the quarter one walks through.
 fn place_of(me: Vec2) -> u8 {
     let square = (0..city::SITES).find(|k| CITY.dishes[*k].distance(me) < city::room(*k) + 1.0);
-    square.unwrap_or(if below::is(me) { UNDERTOWN } else { city::quarter(me) as usize + 1 }) as u8
-}
-
-fn map(hud: &mut Hud, r: &Town, room: &Room, p: &Profile) {
-    let c = Vec2::new(-28.0 - MAP, 28.0 + MAP);
-    let me = r.me.at.xz();
-    let k = MAP / MAP_SEES;
-    hud.plate(At::TopRight, c - MAP - 3.0, Vec2::splat(MAP * 2.0 + 6.0), Vec3::new(0.0, 0.006, 0.016), 0.62, 12.0);
-    // (North stays up, so the town is learned like a map.)
-    let on = |at: Vec2| (at - me) * k;
-    let inside = |d: Vec2, half: f32| d.abs().max_element() < MAP - half;
-    // Streets and water, piece by piece. (An alley is thin and dim: one has to look for it.)
-    let mut line = |street: &city::Street, ink: Vec3, alpha: f32| {
-        for w in street.points.chunks(3).zip(street.points.chunks(3).skip(1)) {
-            let (a, b) = (on(w.0[0]), on(w.1[0]));
-            let mid = (a + b) * 0.5;
-            if inside(mid, 4.0) {
-                hud.tick(At::TopRight, c + mid, Vec2::new((street.half * 1.7 * k).max(1.6), a.distance(b) + 1.5), ink, alpha, (b - a).to_angle() - std::f32::consts::FRAC_PI_2);
-            }
-        }
-    };
-    line(&CITY.canal, Vec3::new(0.05, 0.22, 0.38), 0.9);
-    for street in &CITY.streets {
-        line(street, Vec3::new(0.24, 0.24, 0.29), if street.half < 2.0 { 0.45 } else { 0.95 });
-    }
-    for (n, at) in CITY.dishes.iter().enumerate() {
-        let d = on(*at);
-        if inside(d, 5.0) && (!(city::HIDDEN..city::TOWN).contains(&n) || purse::court(p, n - city::HIDDEN)) {
-            let busy = r.at(n as u8).is_some();
-            hud.disc(At::TopRight, c + d, if busy { 6.0 } else { 4.5 }, if busy { RED } else { GREY }, 0.9, 2.0);
-        }
-    }
-    for (at, r) in [(below::BELOW, below::HALL), (below::BELOW, 10.0)] {
-        // The hall below, and what lies in its middle.
-        for k in 0..64 {
-            let d = on(at + Vec2::from_angle(k as f32 / 64.0 * std::f32::consts::TAU) * r);
-            if inside(d, 2.0) {
-                hud.disc(At::TopRight, c + d, 1.8, Vec3::new(0.25, 0.75, 0.6), 0.8, 0.0);
-            }
-        }
-    }
-    for lift in [CITY.lift, below::LIFT] {
-        let d = on(lift);
-        if inside(d, 4.0) {
-            hud.plate(At::TopRight, c + d - 4.0, Vec2::splat(8.0), GREEN, 1.0, 2.0);
-        }
-    }
-    for n in 0..FOLK {
-        let d = on(r.folk[n].at);
-        if inside(d, 3.0) {
-            let beaten = purse::beaten(p, n as u8) > 0;
-            hud.disc(At::TopRight, c + d, if folk::champion(n as u8) { 3.6 } else { 2.4 }, if folk::eager(n as u8, r.t) && purse::refusal(p, n as u8).is_none() { GOLD } else if beaten { Vec3::splat(0.35) } else { folk::tribe(n as u8).color() }, 1.0, 0.0);
-        }
-    }
-    // What one looks for stays at the edge of the map.
-    let pin = |d: Vec2| d * ((MAP - 7.0) / d.abs().max_element().max(MAP - 7.0));
-    for (n, shop) in CITY.shops.iter().enumerate() {
-        let d = on(shop.door);
-        if (n < Shop::ALL.len() && !below::is(me)) || inside(d, 5.0) {
-            hud.diamond(At::TopRight, c + pin(d), 5.0, shop.kind.color(), 1.0);
-        }
-    }
-    for (_, at, open) in &r.crates {
-        let d = on(*at);
-        if !open && inside(d, 3.0) {
-            hud.plate(At::TopRight, c + d - 2.5, Vec2::splat(5.0), GOLD, 1.0, 0.0);
-        }
-    }
-    for (id, o) in &r.others {
-        hud.disc(At::TopRight, c + pin(on(o.at.xz())), 5.0, room.color(*id), 1.0, 0.0);
-    }
-    let yaw = r.me.look.x;
-    hud.disc(At::TopRight, c, 4.5, Vec3::ONE, 1.0, 0.0);
-    hud.tick(At::TopRight, c + Vec2::new(-yaw.sin(), -yaw.cos()) * 9.0, Vec2::new(2.5, 9.0), Vec3::ONE, 1.0, -yaw);
-    if let Some(job) = &r.job {
-        hud.diamond(At::TopRight, c + pin(on(job.to)), 7.0, BLUE, 1.0);
-    }
-    // Where the story goes on, as something to walk after.
-    if let Some(goal) = story::place(p, me) {
-        let d = on(goal);
-        hud.diamond(At::TopRight, c + pin(d), 6.5, GOLD, 1.0);
-        let far = goal.distance(me);
-        if far > 12.0 {
-            hud.word(At::TopRight, Vec2::new(-28.0, 28.0 + MAP * 2.0 + 18.0), 13.0, GOLD, format!("{}  {far:.0} M", story::CHAPTERS[story::now(p)].name));
-        }
-    }
+    square.unwrap_or(if below::is(me) { UNDERTOWN } else if me.length() < party::PLAZA_REACH { 0 } else { city::quarter(me) as usize + 1 }) as u8
 }
 
 /// The scale of the magnet: pull while the needle is on the bright part.
@@ -461,6 +424,7 @@ fn battle(hud: &mut Hud, p: &Profile, easel: &Easel, b: &Battle, me: Option<usiz
     let way = match b.kind {
         Kind::Deep(doings::FIRST_FLOOR) => "IT WAS HERE BEFORE THE TOWN".to_string(),
         Kind::Deep(n) => format!("FLOOR {n}     {} TO LOSE", doings::lives(p)),
+        Kind::Practice => "IT NEVER TIRES. TRY THINGS".to_string(),
         Kind::Cup(n, round) => format!("{}     ROUND {} OF {}", doings::TROPHIES[n as usize % doings::TROPHIES.len()].name, round + 1, doings::ROUNDS),
         _ => String::new(),
     };
@@ -492,7 +456,7 @@ fn battle(hud: &mut Hud, p: &Profile, easel: &Easel, b: &Battle, me: Option<usiz
             hud.word(At::Middle, Vec2::new(0.0, 178.0), 18.0, RED, "HOLD TO GIVE UP");
             hud.bar(At::Middle, Vec2::new(-90.0, 194.0), Vec2::new(180.0, 8.0), r.leaving / LEAVES, RED);
         } else if b.clock < 6.0 && b.round == 0 && b.stage == Stage::Fight {
-            hud.word(At::BottomRight, Vec2::new(-32.0, -212.0), 13.0, GREY, format!("GIVE UP: HOLD {}", ask(BAG)));
+            hud.word(At::BottomRight, Vec2::new(-32.0, -212.0), 13.0, GREY, format!("{}: HOLD {}", if b.kind == Kind::Practice { "ENOUGH" } else { "GIVE UP" }, ask(BAG)));
         }
     } else {
         hud.word(At::Bottom, Vec2::new(0.0, -46.0), 17.0, GREY, "YOU ARE WATCHING. WALK TO LEAVE");

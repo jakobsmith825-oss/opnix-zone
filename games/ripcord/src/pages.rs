@@ -3,18 +3,20 @@
 use crate::{
     arenas::{ARENAS, OWNABLE},
     battle::Kind,
-    city::{self, Shop},
+    city::{self, CITY, Shop},
     doings::{self, FIRST_FLOOR, TROPHIES},
     extras::{self, DUETS},
+    fitter::{self, AIMS},
     folk::{self, DISTRICTS, HOMES, Side},
     kit::{Build, MOST_LEVEL, RANKS, TALENT_LIST, TALENTS, TRICKS, grown},
     parts::{self, Id, SLOTS, STAT_NAMES, Slot},
-    purse::{self, BOUNTIES, PACKS, STARTERS, TOP_LEVEL},
+    party,
+    purse::{self, BOUNTIES, Order, PACKS, STARTERS, TOP_LEVEL},
     rules::{Rare, Rule, Tribe},
     story::{self, CHAPTERS, FAVOURS, Fate, Goal, Stands},
     town::{Event, Near, Say, Town, take},
 };
-use oz_arcade::{controls::Menu, prelude::*, shell::TAB_ACT};
+use oz_arcade::{controls::Menu, prelude::*, shell::{EXTRA_ACT, OTHER_ACT, TAB_ACT}};
 use bevy::math::Vec3Swizzles;
 use oz_core::rng::Rng;
 
@@ -37,6 +39,11 @@ pub const FORGE: u8 = 14;
 pub const CUPS: u8 = 15;
 pub const DEEP: u8 = 16;
 pub const FAVOUR: u8 = 17;
+pub const MAP: u8 = 18;
+/// The friends in the room, and what one says to them.
+pub const PARTY: u8 = 19;
+/// All that came out of many packs at once.
+pub const HAUL: u8 = 20;
 
 /// What the entries do. (Those that come in numbers begin at a round one.)
 const STARTER: u16 = 10;
@@ -74,6 +81,23 @@ const WITH: u16 = 200;
 const RAISE: u16 = 300;
 const STAMP: u16 = 301;
 const MOLTEN: u16 = 350;
+const FOLLOW_STORY: u16 = 399;
+const FOLLOW: u16 = 400;
+const FRIEND: u16 = 460;
+const PLACE: u16 = 480;
+const PHRASE: u16 = 520;
+const MAKE: u16 = 521;
+const UNDO: u16 = 522;
+const TRY: u16 = 523;
+const ALL_PACKS: u16 = 524;
+const ALL_NOW: u16 = 525;
+const VISIT: u16 = 526;
+const WAY_TO: u16 = 527;
+const DONE: u16 = 528;
+/// These two are asked about first.
+const MELT_ALL: u16 = 529;
+const QUIT_IT: u16 = 530;
+const YES: u16 = 531;
 const FIT: u16 = 10_000;
 const BETTER: u16 = 20_000;
 const BUY: u16 = 30_000;
@@ -104,6 +128,14 @@ pub struct Pages {
     pub age: f32,
     /// Which pack it was, for the picture.
     pub of: usize,
+    /// How the parts to choose from are put in order.
+    order: Order,
+    /// What a top put together for one should be good at, and what it was before.
+    aim: usize,
+    before: Option<(i64, Build)>,
+    phrase: usize,
+    /// How long the cursor has been on the same part.
+    dwell: (Option<Id>, f32),
 }
 
 impl Pages {
@@ -112,7 +144,22 @@ impl Pages {
     }
     /// The part under the cursor where one is chosen.
     pub fn under(&self, p: &Profile, at: usize) -> Option<Id> {
-        purse::owned(p, Slot::ALL[self.slot]).get(at).copied()
+        purse::owned_by(p, Slot::ALL[self.slot], self.order).get(at).copied()
+    }
+}
+
+/// A part one looked at for a moment is not new any more.
+pub fn look(mut s: ResMut<Pages>, shell: Res<Shell>, mut p: ResMut<Profile>, time: Res<Time<Real>>) {
+    const LOOKED: f32 = 0.8;
+    let on = if shell.page() == Some(Page::Game(PICK)) { s.under(&p, shell.cursor()) } else { None };
+    if s.dwell.0 != on {
+        // (Marked once one goes on, so the list does not change under the cursor.)
+        if let (Some(id), true) = (s.dwell.0, s.dwell.1 > LOOKED) && purse::is_new(&p, id) && s.order != Order::Newest {
+            purse::seen(&mut p, id);
+        }
+        s.dwell = (on, 0.0);
+    } else if on.is_some() {
+        s.dwell.1 += time.delta_secs();
     }
 }
 
@@ -190,7 +237,8 @@ pub fn brief(world: &World) -> Vec<Line> {
             // (Nobody above knows of the two below.)
             let of = if p.get("below") > 0 { folk::PEOPLES } else { DISTRICTS };
             format!("{} OF {of}", (0..of).filter(|d| purse::has_badge(p, *d)).count())
-        }), pair("PEOPLE BEATEN", format!("{} OF {}", purse::people(p), folk::FOLK)), pair("BATTLES WON", format!("{} OF {}", p.get("wins"), p.get("fights")))]);
+        }), pair("BEST ROW OF WINS", p.get("streak_most").to_string()), pair("TIME IN TOWN", format!("{} H {} MIN", p.get("minutes") / 60, p.get("minutes") % 60)), pair("PEOPLE BEATEN", format!("{} OF {}", purse::people(p), folk::FOLK)), pair("BATTLES WON", format!("{} OF {}", p.get("wins"), p.get("fights")))]);
+        out.push(line("EVERYTHING IS SAVED BY ITSELF.").size(14.0).color(GREY));
     } else {
         out.push(line("YOU ARE NEW HERE. YOUR FIRST TOP IS ON THE HOUSE."));
     }
@@ -231,13 +279,19 @@ pub fn page(world: &World, n: u8) -> View<Act> {
             v.sub = slot.about().into();
             v.clear = true;
             let now = purse::build(p);
-            let all = purse::owned(p, slot);
+            let all = purse::owned_by(p, slot, s.order);
+            let menu = world.resource::<Menu>();
+            let kept = all.get(at).is_some_and(|id| purse::kept(p, *id));
+            v.foot = vec![(menu.accept(), "PUT IT IN".into()), (menu.back(), "BACK".into()), (menu.other(), format!("ORDER: {}", s.order.name())), (menu.extra(), if kept { "DO NOT KEEP ALL" } else { "KEEP ALL OF THESE" }.into())];
             v.items = all.iter().map(|id| part_row(p, *id, FIT).mark(now.part(slot) == *id)).collect();
             if let Some(id) = all.get(at) {
                 let mut then = now;
                 (then.parts[s.slot], then.levels[s.slot]) = (*id, purse::part_level(p, *id));
                 then.stamps[s.slot] = purse::stamp(p, *id);
                 v.side = about_mine(p, *id);
+                if kept {
+                    v.side.push(line("KEPT: NONE OF THESE IS EVER MELTED OR FORGED.").size(14.0).color(GOLD));
+                }
                 v.side.push(gap());
                 v.side.extend(numbers(&then, Some(&now)));
                 v.side.push(gap());
@@ -275,7 +329,7 @@ pub fn page(world: &World, n: u8) -> View<Act> {
             v.side = c.told(p).iter().flat_map(|t| [line(*t).size(16.0), gap()]).collect();
             v.side.push(line(c.todo).size(17.0).color(GOLD));
         }
-        RESULT => result(&mut v, p, r, at),
+        RESULT => result(&mut v, world.resource::<Room>(), p, r, at),
         PACK_SHOP => {
             v.title = Shop::Packs.name().into();
             v.sub = money(p);
@@ -283,6 +337,10 @@ pub fn page(world: &World, n: u8) -> View<Act> {
                 let free = purse::free_packs(p, i);
                 own(k.name, PACK + i as u16).value(if free > 0 { format!("YOU HAVE {free}") } else { format!("{} COINS", k.price) }).lock(free == 0 && purse::coins(p) < k.price).mark(free > 0)
             }).collect();
+            let waiting: i64 = (0..PACKS.len()).map(|k| purse::free_packs(p, k)).sum();
+            if waiting > 1 {
+                v.items.push(own("OPEN ALL YOU HAVE", ALL_PACKS).value(waiting.to_string()));
+            }
             v.items.push(own("TRIBE", TRIBE).turns(Tribe::ALL[s.tribe].name()).color(Tribe::ALL[s.tribe].color()));
             let k = &PACKS[if at < PACKS.len() { at } else { 1 }];
             v.side = vec![big(k.name, 22.0, accent), line(k.about), gap()];
@@ -294,6 +352,9 @@ pub fn page(world: &World, n: u8) -> View<Act> {
             v.low = true;
             v.title = PACKS.get(s.of).map_or("OUT OF THE FORGE", |k| k.name).into();
             v.items = vec![own(if s.shown + 1 < s.pack.len() { "NEXT" } else { "DONE" }, NEXT)];
+            if s.shown + 1 < s.pack.len() {
+                v.items.push(own("ALL AT ONCE", ALL_NOW));
+            }
             if let Some((id, new)) = s.pack.get(s.shown).filter(|_| s.age > 1.1) {
                 v.sub = if *new { "NEW! " } else { "ONE MORE OF THESE" }.into();
                 v.side = about(*id, purse::part_level(p, *id));
@@ -378,6 +439,34 @@ pub fn page(world: &World, n: u8) -> View<Act> {
             }).collect();
             v.side = vec![big("THREE INTO ONE", 22.0, accent), line("ONLY SPARES GO IN: YOU KEEP ONE OF EACH. THE LOWEST LEVELS OF LUCK LIVE HERE, AND SO DO THE HIGHEST."), pair("FORGED SO FAR", p.get("forged").to_string())];
         }
+        HAUL => {
+            v.title = "ALL OF IT".into();
+            let new = s.pack.iter().filter(|x| x.1).count();
+            v.sub = format!("{} PARTS, {new} OF THEM NEW", s.pack.len());
+            v.items = vec![own("DONE", DONE)];
+            v.items.extend(s.pack.iter().map(|(id, new)| Item::new(id.part().name, Act::None).color(id.part().rare.color()).value(if *new { format!("NEW   {}", id.part().rare.name()) } else { id.part().rare.name().into() })));
+            if let Some((id, _)) = s.pack.get(at.saturating_sub(1)) {
+                v.side = about(*id, purse::part_level(p, *id));
+            }
+        }
+        MAP => {
+            v.title = "THE MAP".into();
+            v.clear = true;
+            v.sub = if r.job.is_some() { "NO TRAM WITH A PARCEL: THEY WANT IT RUN" } else { "THE TRAM TAKES YOU WHERE YOU HAVE BEEN ONCE" }.into();
+            let menu = world.resource::<Menu>();
+            v.foot = vec![(menu.accept(), "RIDE THERE".into()), (menu.extra(), "MARK THE WAY".into())];
+            if world.resource::<Room>().online() {
+                v.foot.push((menu.other(), "CALL FRIENDS THERE".into()));
+            }
+            v.foot.push((menu.back(), "BACK".into()));
+            v.items = party::places(p).iter().map(|k| {
+                let (been, far) = (party::been(p, *k), CITY.dishes[*k].distance(r.me.at.xz()));
+                let other = crate::below::is(CITY.dishes[*k]) != crate::below::is(r.me.at.xz());
+                let busy = r.at(*k as u8).is_some();
+                own(party::place_name(*k), PLACE + *k as u16).lock(!been || r.job.is_some()).value(if !been { "WALK THERE ONCE".into() } else if busy { "THEY PLAY THERE".into() } else if other { "BY LIFT".into() } else if far < city::room(*k) { "YOU ARE HERE".into() } else { format!("{far:.0} M") })
+            }).collect();
+        }
+        PARTY => friends(&mut v, world, r, s, at),
         CUPS => cups(&mut v, p, r, at),
         DEEP => deep(&mut v, p, s, at),
         FAVOUR => {
@@ -419,6 +508,52 @@ pub fn page(world: &World, n: u8) -> View<Act> {
     v
 }
 
+/// Which of one's tops is in hand, by what is in its core.
+fn top_row(p: &Profile) -> Item<Act> {
+    let core = purse::build(p).part(Slot::Core).part();
+    Item::new("TOP", Act::Own(TOP)).turns(format!("{} OF {}: {}", purse::chosen(p) + 1, purse::TOPS, core.name)).color(core.rare.color())
+}
+
+/// Who else is in town, and what one can say with one press.
+fn friends(v: &mut View<Act>, world: &World, r: &Town, s: &Pages, at: usize) {
+    let room = world.resource::<Room>();
+    let own = |label: &str, n: u16| Item::new(label, Act::Own(n));
+    v.title = "FRIENDS".into();
+    if !room.online() {
+        v.sub = "NOBODY BUT YOU IS IN THIS TOWN".into();
+        v.items = vec![Item::new("OPEN THIS TOWN TO FRIENDS", Act::Open), Item::new("GO TO A FRIEND'S TOWN", Act::Go(Page::Online)), Item::new("NOT NOW", Act::Back)];
+        v.side = vec![big("BETTER TOGETHER", 22.0, v.accent), line("YOU KEEP ALL YOU HAVE: YOUR PARTS, YOUR NAME AND YOUR STORY COME ALONG INTO ANY TOWN."), gap(), line("PLAY EACH OTHER, TWO AGAINST TWO, OR ALL AGAINST THE BIG ONE. GIVE EACH OTHER PARTS. EACH OPENS THEIR OWN CRATES AND TAKES THEIR OWN PRIZE: NOBODY TAKES ANYTHING FROM ANYBODY.")];
+        return;
+    }
+    v.sub = match room.code() {
+        Some(c) => format!("CODE  {c}"),
+        None if room.hosting() => "YOUR TOWN. ITS CODE IS ON THE WAY".into(),
+        None => "A FRIEND'S TOWN".into(),
+    };
+    let others: Vec<_> = room.seats().iter().filter(|s| s.id != room.me).collect();
+    v.items = others.iter().map(|x| own(&x.name, FRIEND + x.id as u16).color(room.color(x.id)).value(party::doing(r, room, x.id)).lock(!x.here)).collect();
+    v.items.push(own("SAY", PHRASE).turns(party::PHRASES[s.phrase % party::PHRASES.len()]));
+    v.items.push(Item::new("SAY SOMETHING ELSE", Act::Go(Page::Typing(oz_arcade::shell::Field::Chat))));
+    if room.code().is_some() {
+        v.items.push(Item::new("COPY THE CODE", Act::Copy));
+    }
+    v.side = match others.get(at) {
+        Some(x) => {
+            let them = r.others.iter().find(|o| o.0 == x.id).map(|o| &o.1);
+            let mut out = vec![big(x.name.clone(), 22.0, room.color(x.id)), pair("LEVEL", them.map_or(1, |o| o.level).to_string()), pair("LINE", if x.here { format!("{} MS", x.ping) } else { "BROKEN. IT MENDS BY ITSELF".into() })];
+            if let Some(o) = them {
+                out.push(pair("WHERE", party::whereabouts(o.at.xz())));
+            }
+            out
+        }
+        None if others.is_empty() => vec![big("NOBODY ELSE YET", 22.0, v.accent), line("SEND THEM THE CODE. THEY CAN COME AT ANY TIME.")],
+        None => vec![big("SAID IN ONE PRESS", 22.0, v.accent), line("LEFT AND RIGHT CHOOSE THE WORDS.")],
+    };
+    let from = room.talk.len().saturating_sub(6);
+    v.side.push(gap());
+    v.side.extend(room.talk[from..].iter().map(|(who, what, _)| line(format!("{who}: {what}")).size(14.0).color(GREY)));
+}
+
 fn spare(p: &Profile) -> Vec<Id> {
     Slot::ALL.into_iter().flat_map(|s| purse::owned(p, s)).filter(|id| purse::has(p, *id) > 1).collect()
 }
@@ -433,7 +568,7 @@ fn bench(p: &Profile) -> Vec<Id> {
 }
 
 fn part_row(p: &Profile, id: Id, act: u16) -> Item<Act> {
-    let new = p.get(&format!("new{}", id.0)) > 0;
+    let new = purse::is_new(p, id);
     let level = purse::part_level(p, id);
     let n = purse::has(p, id);
     let mut value = if new { "NEW   ".to_string() } else { String::new() };
@@ -442,6 +577,9 @@ fn part_row(p: &Profile, id: Id, act: u16) -> Item<Act> {
     }
     if n > 1 {
         value += &format!("X{n}   ");
+    }
+    if purse::kept(p, id) {
+        value += "KEPT   ";
     }
     Item::new(id.part().name, Act::Own(act + id.0)).color(id.part().rare.color()).value(value + id.part().tribe.name())
 }
@@ -463,11 +601,16 @@ fn bag(v: &mut View<Act>, p: &Profile, s: &Pages, at: usize) {
         0 => {
             v.clear = true;
             let b = purse::build(p);
-            v.items = vec![own("TOP", TOP).turns(format!("{} OF {}", purse::chosen(p) + 1, purse::TOPS))];
+            v.items = vec![top_row(p)];
             v.items.extend(Slot::ALL.map(|slot| {
                 let id = b.part(slot);
                 own(slot.name(), SLOT + slot as u16).turns(id.part().name).color(id.part().rare.color())
             }));
+            v.items.push(own("TRY IT ON A DUMMY", TRY));
+            v.items.push(own("PUT ONE TOGETHER FOR ME", MAKE).turns(AIMS[s.aim % AIMS.len()].name));
+            if s.before.as_ref().is_some_and(|x| x.0 == purse::chosen(p)) {
+                v.items.push(own("AS IT WAS BEFORE", UNDO));
+            }
             if (1..=SLOTS).contains(&at) {
                 v.side = about_mine(p, b.parts[at - 1]);
                 v.side.push(gap());
@@ -554,10 +697,12 @@ fn bag(v: &mut View<Act>, p: &Profile, s: &Pages, at: usize) {
             v.side.extend([gap(), line("WHOEVER ASKS FOR A BATTLE LAYS OUT THE DISH. PICK ONE THAT SUITS YOUR TOP.").size(14.0).color(GREY)]);
         }
         7 => {
+            let followed = story::followed(p);
             // Those promised first, then what is known of the rest.
             let mut all: Vec<(usize, Stands)> = (0..FAVOURS.len()).filter_map(|n| story::stands(p, n).map(|s| (n, s))).collect();
             all.sort_by_key(|(_, s)| match s { Stands::Kept => 0, Stands::Promised(..) => 1, Stands::Open => 2, Stands::Thanked => 3 });
-            v.items = all.iter().map(|(n, s)| Item::new(if *s == Stands::Open { folk::person(FAVOURS[*n].who).name } else { FAVOURS[*n].name }, Act::None).value(match s {
+            v.items = all.iter().map(|(n, s)| Item::new(if *s == Stands::Open { folk::person(FAVOURS[*n].who).name } else { FAVOURS[*n].name }, if matches!(s, Stands::Promised(..) | Stands::Kept) { Act::Own(FOLLOW + *n as u16) } else { Act::None }).value(match s {
+                _ if followed == Some(*n) => "YOU FOLLOW THIS".into(),
                 Stands::Open => "WANTS A WORD".into(),
                 Stands::Promised(have, need) => format!("{have} OF {need}"),
                 Stands::Kept => "GO AND TELL THEM".into(),
@@ -569,7 +714,7 @@ fn bag(v: &mut View<Act>, p: &Profile, s: &Pages, at: usize) {
                 v.side.extend(match s {
                     Stands::Open => vec![line("GO AND ASK WHAT IT IS.")],
                     Stands::Thanked => vec![line(f.thanks)],
-                    _ => vec![line(f.asks), line(f.todo).color(GOLD), pair("PAYS", worth(f.coins, f.pack))],
+                    _ => vec![line(f.asks), line(f.todo).color(GOLD), pair("PAYS", worth(f.coins, f.pack)), line("CHOOSE IT, AND THE GOLDEN MARK SHOWS THE WAY.").size(14.0).color(GREY)],
                 });
                 v.side.push(gap());
             }
@@ -580,7 +725,7 @@ fn bag(v: &mut View<Act>, p: &Profile, s: &Pages, at: usize) {
         }
         8 => {
             let now = story::now(p);
-            v.items = (0..=now).rev().map(|n| Item::new(CHAPTERS[n].name, Act::None).value(if n == now { "NOW" } else { "DONE" }).mark(n < now)).collect();
+            v.items = (0..=now).rev().map(|n| Item::new(CHAPTERS[n].name, if n == now { Act::Own(FOLLOW_STORY) } else { Act::None }).value(if n == now && story::followed(p).is_some() { "FOLLOW THIS AGAIN" } else if n == now { "NOW" } else { "DONE" }).mark(n < now)).collect();
             let c = &CHAPTERS[now - at.min(now)];
             v.side = vec![line(story::act(now - at.min(now))).size(14.0).color(GOLD), big(c.name, 22.0, accent), line(folk::person(c.who).name).size(14.0).color(GREY), gap()];
             v.side.extend(c.told(p).iter().map(|t| line(*t).size(15.0)));
@@ -661,7 +806,7 @@ fn talk(v: &mut View<Act>, world: &World, p: &Profile, r: &Town) {
             if let Some((_, how)) = story::favour_of(p, n).filter(|f| f.1 != Stands::Thanked) {
                 v.items.insert(if how == Stands::Kept { 0 } else { 1 }, own(match how { Stands::Kept => "IT IS DONE", Stands::Promised(..) => "WHAT WAS IT YOU WANTED?", _ => "IS SOMETHING THE MATTER?" }, FAVOR));
             }
-            v.items.push(dish);
+            v.items.extend([top_row(p), dish]);
             v.items.push(Item::new("NOT NOW", Act::Back));
             let title: String = if folk::side(n) == Side::Alley { format!("PLAYS IN {}. WINNING COUNTS DOUBLE FOR YOUR NAME", folk::COURTS[city::site_of(n) - city::HIDDEN]) } else if folk::side(n) == Side::Corpo { "OVERWIND. THEY PAY FIVE TIMES WHAT OTHERS DO".into() } else if n == folk::LAST { "THE LAST ONE".into() } else if folk::champion(n) { format!("CHAMPION OF {}", DISTRICT_NAMES[folk::district(n)]) } else { DISTRICT_NAMES[folk::district(n)].into() };
             v.side = vec![big(format!("LEVEL {}", card.level), 22.0, v.accent), line(title).size(15.0)];
@@ -683,16 +828,26 @@ fn talk(v: &mut View<Act>, world: &World, p: &Profile, r: &Town) {
         }
         Some(Near::Friend(id)) => {
             v.title = room.name(id);
-            v.sub = "YOUR FRIEND".into();
-            v.items = vec![own("PLAY AGAINST THEM", PLAY), dish, own("GIVE A SPARE PART", GIVING), Item::new("NOT NOW", Act::Back)];
-            let level = r.others.iter().find(|o| o.0 == id).map_or(1, |o| o.1.level);
+            let them = r.others.iter().find(|o| o.0 == id).map(|o| &o.1);
+            let level = them.map_or(1, |o| o.level);
+            let plays = r.playing(crate::battle::Who::Player(id));
+            // (Nobody goes down before the lift moves for them.)
+            let shut = p.get("below") == 0 && them.is_some_and(|o| crate::below::is(o.at.xz()));
+            v.items = vec![own("PLAY AGAINST THEM", PLAY).lock(plays)];
+            if them.is_some_and(|o| plays || o.at.distance(r.me.at) > 14.0) {
+                // (First what can be done now.)
+                v.items.insert(if plays { 0 } else { 1 }, own(if plays { "WATCH THEM PLAY" } else { "GO TO THEM" }, VISIT).lock(shut || r.job.is_some()).value(if shut { "THE LIFT IS SHUT" } else if r.job.is_some() { "NOT WITH A PARCEL" } else { "" }));
+                v.items.push(own("SHOW ME THE WAY", WAY_TO));
+            }
+            v.items.extend([top_row(p), dish, own("GIVE A SPARE PART", GIVING), Item::new("NOT NOW", Act::Back)]);
+            v.sub = party::doing(r, room, id);
             v.side = vec![big(format!("LEVEL {level}"), 22.0, room.color(id)), line("NOTHING IS AT STAKE BETWEEN FRIENDS, BUT BOTH ARE PAID."), gap(), line("TO PLAY TOGETHER, STAND NEXT TO EACH OTHER AND TALK TO SOMEBODY, OR JOIN AT THE GREAT DISH ON THE PLAZA.").size(14.0).color(GREY)];
         }
         _ => v.items = vec![Item::new("GO ON", Act::Back)],
     }
 }
 
-fn result(v: &mut View<Act>, p: &Profile, r: &Town, at: usize) {
+fn result(v: &mut View<Act>, room: &Room, p: &Profile, r: &Town, at: usize) {
     let own = |label: &str, n: u16| Item::new(label, Act::Own(n));
     v.clear = true;
     v.low = true;
@@ -726,7 +881,12 @@ fn result(v: &mut View<Act>, p: &Profile, r: &Town, at: usize) {
         if (matches!(last.kind, Kind::Cup(..)) && doings::cup(p).is_some()) || (matches!(last.kind, Kind::Deep(_)) && doings::floor(p).is_some()) {
             v.items = vec![own(if last.won { "ON" } else { "ONCE MORE" }, ONWARD)];
         }
-        if !last.won && matches!(last.kind, Kind::Trainer(_)) {
+        // Whoever asks for another one is answered here at once.
+        if let Some((from, ..)) = r.asks.last() {
+            v.items.insert(0, own(&format!("{} WANTS ANOTHER ONE: YES", room.name(*from)), YES).color(room.color(*from)));
+        } else if let Some(id) = last.friend.filter(|_| last.kind == Kind::Friends || matches!(last.kind, Kind::Trainer(_)) && !last.won) {
+            v.items.push(own(&format!("AGAIN, WITH {}", room.name(id)), AGAIN));
+        } else if (!last.won && matches!(last.kind, Kind::Trainer(_))) || last.kind == Kind::Open {
             v.items.push(own("AGAIN", AGAIN));
         }
         v.items.push(own("OPEN THE BAG", NEXT));
@@ -852,6 +1012,19 @@ fn round(n: usize, by: i32, of: usize) -> usize {
     (n as i32 + if by == 0 { 1 } else { by.signum() }).rem_euclid(of as i32) as usize
 }
 
+fn seed_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64)
+}
+/// Everything that came out side by side, the best first.
+fn lay_out(s: &mut Pages, r: &mut Town) {
+    s.pack.sort_by_key(|x| (std::cmp::Reverse(x.0.part().rare), !x.1));
+    // (Told once: what one saw coming out of a single pack was told then.)
+    if s.shown == 0 && s.age == 0.0 {
+        r.boasts.extend(s.pack.iter().filter_map(|x| party::found(x.0)));
+    }
+    (s.shown, s.age) = (0, 0.0);
+}
+
 /// The same page anew, so the cursor starts at its top.
 fn again(shell: &mut Shell, page: u8) {
     shell.back();
@@ -878,6 +1051,115 @@ fn press(shell: &mut Shell, p: &mut Profile, s: &mut Pages, r: &mut Town, room: 
             purse::begin(p, (n - STARTER) as usize);
             shell.back();
         }
+        // (What the two other buttons do depends on the page: `by` is where the cursor is.)
+        OTHER_ACT if page == Some(Page::Game(PICK)) => {
+            s.order = Order::ALL[(s.order as usize + 1) % Order::ALL.len()];
+            again(shell, PICK);
+        }
+        EXTRA_ACT if page == Some(Page::Game(PICK)) => {
+            if let Some(id) = s.under(p, by.max(0) as usize) {
+                let yes = !purse::kept(p, id);
+                purse::keep(p, id, yes);
+            }
+        }
+        EXTRA_ACT | OTHER_ACT => {
+            if let Some(k) = party::places(p).get(by.max(0) as usize) {
+                let at = CITY.dishes[*k];
+                if n == EXTRA_ACT {
+                    r.way = Some(at);
+                    shell.say(format!("THE PINK MARK LEADS TO {}", party::place_name(*k)));
+                } else {
+                    room.say(&Say::Mark { at: at.into(), what: party::Point::Dish(*k as u8) });
+                    room.chat(&format!("COME TO {}!", party::place_name(*k)));
+                    shell.say("THEY SEE IT ON THEIR MAPS");
+                }
+            }
+        }
+        FOLLOW_STORY => {
+            story::follow(p, None);
+            shell.say("THE GOLDEN MARK SHOWS THE WAY OF THE STORY");
+        }
+        FOLLOW..FRIEND => {
+            let k = (n - FOLLOW) as usize;
+            let to = if story::followed(p) == Some(k) { None } else { Some(k) };
+            story::follow(p, to);
+            shell.say(if to.is_some() { "THE GOLDEN MARK SHOWS THE WAY" } else { "BACK TO THE STORY" });
+        }
+        FRIEND..PLACE => {
+            r.talk = Some(Near::Friend((n - FRIEND) as u8));
+            shell.go(Page::Game(TALK));
+        }
+        PLACE..PHRASE => {
+            r.travel((n - PLACE) as usize);
+            shell.close();
+        }
+        PHRASE => {
+            if by == 0 {
+                room.chat(party::PHRASES[s.phrase % party::PHRASES.len()]);
+            } else {
+                s.phrase = round(s.phrase % party::PHRASES.len(), by, party::PHRASES.len());
+            }
+        }
+        MAKE if by != 0 => s.aim = round(s.aim % AIMS.len(), by, AIMS.len()),
+        MAKE => {
+            let was = purse::build(p);
+            let new = fitter::best(p, &AIMS[s.aim % AIMS.len()]);
+            if new.parts == was.parts {
+                shell.say("IT CANNOT BE DONE BETTER WITH WHAT YOU HAVE");
+            } else {
+                s.before = Some((purse::chosen(p), was));
+                new.parts.into_iter().for_each(|id| purse::fit(p, id));
+                r.said.push(Event::Struck);
+                sing(p, r, shell);
+            }
+        }
+        UNDO => {
+            if let Some((_, was)) = s.before.take() {
+                was.parts.into_iter().for_each(|id| purse::fit(p, id));
+            }
+        }
+        TRY => {
+            room.say(&Say::Practice { arena: purse::my_arena(p), near: r.me.at.xz().into() });
+            shell.close();
+        }
+        ALL_PACKS => {
+            s.pack.clear();
+            for k in 0..PACKS.len() {
+                while purse::free_packs(p, k) > 0 {
+                    let Some(out) = purse::open(p, k, Some(Tribe::ALL[s.tribe]), &mut Rng::new(seed_now())) else { break };
+                    s.pack.extend(out);
+                }
+            }
+            lay_out(s, r);
+            r.said.push(Event::Struck);
+            shell.go(Page::Game(HAUL));
+        }
+        ALL_NOW => {
+            lay_out(s, r);
+            again(shell, HAUL);
+        }
+        DONE => {
+            s.pack.clear();
+            shell.back();
+        }
+        VISIT => {
+            if let Some(id) = party::friend(r) {
+                r.go_to(id);
+            }
+            shell.close();
+        }
+        WAY_TO => {
+            if let Some(o) = party::friend(r).and_then(|id| r.others.iter().find(|o| o.0 == id)) {
+                r.way = Some(o.1.at.xz());
+            }
+            shell.close();
+        }
+        YES => {
+            if let Some((from, ..)) = r.asks.pop() {
+                room.say(&Say::Yes(from));
+            }
+            shell.close();
+        }
         TOP => p.set("top", round(purse::chosen(p) as usize, by, purse::TOPS as usize) as i64),
         ALBUM => s.slot = round(s.slot, by, SLOTS),
         FORGET => purse::unlearn(p),
@@ -895,7 +1177,8 @@ fn press(shell: &mut Shell, p: &mut Profile, s: &mut Pages, r: &mut Town, room: 
         }
         DISH => purse::turn_arena(p, if by == 0 { 1 } else { by }),
         TRIBE => s.tribe = round(s.tribe, by, Tribe::ALL.len()),
-        MELT => {
+        MELT => shell.sure("MELT ALL SPARE PARTS?", format!("+{} SCRAP. YOU KEEP ONE OF EACH, AND ALL YOU MARKED TO KEEP", purse::spares(p)), Act::Own(MELT_ALL)),
+        MELT_ALL => {
             let n = purse::melt(p);
             shell.say(format!("{n} SCRAP"));
         }
@@ -917,8 +1200,15 @@ fn press(shell: &mut Shell, p: &mut Profile, s: &mut Pages, r: &mut Town, room: 
         }
         AGAIN => {
             shell.back();
-            if let Some(Kind::Trainer(foe)) = r.last.as_ref().map(|l| l.kind) {
-                room.say(&Say::Duel { foe, beaten: purse::beaten(p, foe).min(99) as u8, arena: purse::my_arena(p) });
+            let arena = purse::my_arena(p);
+            let Some((kind, site, friend)) = r.last.as_ref().map(|l| (l.kind, l.site, l.friend)) else { return };
+            let beaten = |foe: u8| purse::beaten(p, foe).min(99) as u8;
+            match (kind, friend) {
+                (Kind::Trainer(foe), None) => room.say(&Say::Duel { foe, beaten: beaten(foe), arena }),
+                (Kind::Trainer(foe), Some(with)) => room.say(&Say::Pair { foe, beaten: beaten(foe), with, arena }),
+                (Kind::Friends, Some(to)) => room.say(&Say::Ask { to, arena }),
+                (Kind::Open, _) => room.say(&Say::Join { site, arena }),
+                _ => {}
             }
         }
         ON => shell.back(),
@@ -948,12 +1238,13 @@ fn press(shell: &mut Shell, p: &mut Profile, s: &mut Pages, r: &mut Town, room: 
         }
         DOWN => {
             let starts = doings::starts(p);
-            let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+            let seed = seed_now();
             doings::descend(p, starts[s.from % starts.len()], seed);
             again(shell, DEEP);
         }
         FROM => s.from = round(s.from % doings::starts(p).len(), by, doings::starts(p).len()),
-        QUIT => {
+        QUIT => shell.sure(if page == Some(Page::Game(CUPS)) { "LEAVE THE CUP?" } else { "GIVE UP THE WAY DOWN?" }, "IT BEGINS ANEW THE NEXT TIME", Act::Own(QUIT_IT)),
+        QUIT_IT => {
             if page == Some(Page::Game(CUPS)) {
                 doings::cup_round(p, false);
             } else {
@@ -1003,6 +1294,7 @@ fn press(shell: &mut Shell, p: &mut Profile, s: &mut Pages, r: &mut Town, room: 
         PRIZE..ON => {
             if let Some(last) = &mut r.last {
                 take(last, (n - PRIZE) as usize, p);
+                r.boasts.extend(last.taken.and_then(party::found));
             }
         }
         SLOT..TOP => {
@@ -1036,8 +1328,9 @@ fn press(shell: &mut Shell, p: &mut Profile, s: &mut Pages, r: &mut Town, room: 
         }
         PACK..WITH => {
             let k = (n - PACK) as usize;
-            let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+            let seed = seed_now();
             if let Some(out) = purse::open(p, k, Some(Tribe::ALL[s.tribe]), &mut Rng::new(seed)) {
+                r.boasts.extend(out.iter().filter_map(|x| party::found(x.0)));
                 (s.pack, s.shown, s.age, s.of) = (out, 0, 0.0, k);
                 shell.go(Page::Game(REVEAL));
             }
@@ -1063,8 +1356,8 @@ fn press(shell: &mut Shell, p: &mut Profile, s: &mut Pages, r: &mut Town, room: 
                 shell.say(format!("{} IS IN THE METAL", extras::stamp(k).map_or("", |e| e.name)));
             }
         }
-        MOLTEN..FIT => {
-            let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+        MOLTEN..FOLLOW_STORY => {
+            let seed = seed_now();
             if let Some(from) = Rare::ALL.get((n - MOLTEN) as usize) && let Some(out) = doings::forge(p, *from, &mut Rng::new(seed)) {
                 (s.pack, s.shown, s.age, s.of) = (vec![out], 0, 0.0, FORGED);
                 shell.go(Page::Game(REVEAL));
@@ -1073,7 +1366,7 @@ fn press(shell: &mut Shell, p: &mut Profile, s: &mut Pages, r: &mut Town, room: 
         FIT..BETTER => {
             let id = Id(n - FIT);
             purse::fit(p, id);
-            p.set(&format!("new{}", id.0), 0);
+            purse::seen(p, id);
             sing(p, r, shell);
             shell.back();
         }

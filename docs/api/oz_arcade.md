@@ -387,6 +387,8 @@ pub struct Game {
     pub port: u16,
     /// Goes up when old and new games would not understand each other.
     pub version: u16,
+    /// The world goes on for good: there is no round to start again or to end from the pause menu.
+    pub endless: bool,
     /// Players in a room.
     pub most: usize,
     pub accent: Vec3,
@@ -467,6 +469,7 @@ pub struct Hud {
 }
 ```
 
+* `pub fn on_page(&mut self)` - What follows this frame belongs to the page that is open: it is shown with it, and is not made larger or fainter by the settings for the numbers.
 * `pub fn word(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, text: impl Into<String>)`
 * `pub fn loud(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, text: impl Into<String>)`
 * `pub fn write(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, alpha: f32, text: impl Into<String>, loud: bool)`
@@ -479,6 +482,7 @@ pub struct Hud {
 * `pub fn toast(&mut self, text: impl Into<String>, ink: Vec3)` - A line that stays a few seconds in the middle of the screen.
 * `pub fn hush(&mut self)`
 * `pub fn find(&self, eye: &Transform, fov: f32, p: Vec3) -> Option<Vec2>` - Where a point of the world is on the screen, 0..1; none if it is behind.
+* `pub fn toward(&self, eye: &Transform, fov: f32, p: Vec3) -> (Vec2, bool)` - The same for something to walk to: where it is on the screen and true, or where at the rim one has to turn to and false.
 
 ```rust
 pub struct HudPlugin;
@@ -855,6 +859,8 @@ pub enum Page {
     Settings(usize),
     HowTo,
     Pause,
+    /// Asks once more before something that cannot be taken back: see [`Shell::sure`].
+    Sure,
     /// One of the game's own.
     Game(u8),
 }
@@ -893,6 +899,8 @@ pub enum Act {
     Erase,
     Done,
     Quit,
+    /// What the page before asked about: yes.
+    Yes,
     /// One of the game's own, handed to [`crate::game::Game::act`].
     Own(u16),
 }
@@ -915,6 +923,7 @@ pub struct Shell {
 * `pub fn show(&mut self, pages: &[Page])` - These, one behind the other.
 * `pub fn back(&mut self)`
 * `pub fn say(&mut self, note: impl Into<String>)`
+* `pub fn sure(&mut self, question: impl Into<String>, about: impl Into<String>, act: Act)` - Asks before it does something that cannot be taken back: `act` is done after a yes.
 * `pub fn cursor(&self) -> usize` - Which thing on the page is under the cursor, so a page can say more about it.
 * `pub fn told(&self) -> String` - For scripts: where we are and what is on it.
 
@@ -942,6 +951,17 @@ pub const TAB_ACT: u16 = u16::MAX;
 
 A game's page with tabs hears of them as its act 65535: `by` is ±101 for the next or last, or
 the tab's number plus one.
+
+```rust
+pub const EXTRA_ACT: u16 = u16::MAX - 1;
+```
+
+A game's page whose `foot` names [`Menu::extra`] or [`Menu::other`] hears of those buttons as
+these acts; `by` is which thing is under the cursor.
+
+```rust
+pub const OTHER_ACT: u16 = u16::MAX - 2;
+```
 
 
 ## `oz_arcade::sky`

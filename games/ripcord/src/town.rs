@@ -10,6 +10,7 @@ use crate::{
     folk::{self, FOLK, LAST},
     kit::Card,
     pages,
+    party::{self, MARK_STAYS, Mark, Point},
     parts::{Id, SLOTS},
     pilot::Mind,
     purse::{self, Found, Reward},
@@ -28,6 +29,9 @@ pub const SLAM: Do = Do::first(2);
 pub const POWER: Do = Do::first(3);
 pub const TRICK: Do = Do::first(4);
 pub const BAG: Do = Do::first(5);
+pub const MAP: Do = Do::first(6);
+pub const PARTY: Do = Do::first(7);
+pub const POINT: Do = Do::first(8);
 
 /// Battles at once: one for each dish.
 const SITES: usize = city::SITES;
@@ -42,6 +46,8 @@ const SLEEP: f32 = 60.0;
 pub const LEAVES: f32 = 0.9;
 /// Those who watch stand this near.
 pub const NEAR: f32 = 16.0;
+/// So near one has come to the way one marked.
+const ARRIVED: f32 = 7.0;
 /// At most this much is worked out ahead, in seconds.
 const AHEAD: f32 = 0.4;
 
@@ -69,6 +75,10 @@ pub enum Say {
     Press(Press, f32),
     Leave,
     Give { to: u8, part: Id },
+    /// Look there, all of you.
+    Mark { at: (f32, f32), what: Point },
+    /// Against a dummy, near here.
+    Practice { arena: u8, near: (f32, f32) },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,6 +97,7 @@ pub enum News {
         stake: Vec<Id>,
     },
     Gave { from: u8, to: u8, part: Id },
+    Mark { from: u8, at: (f32, f32), what: Point },
 }
 
 /// A dish where somebody waits for others.
@@ -150,6 +161,9 @@ pub enum Near {
 #[derive(Clone, Debug)]
 pub struct Last {
     pub kind: Kind,
+    /// At which dish, and the friend who was in it, at one's side or across.
+    pub site: u8,
+    pub friend: Option<u8>,
     pub won: bool,
     pub reward: Reward,
     pub tally: Tally,
@@ -204,6 +218,8 @@ pub enum Event {
     /// A favour was promised, or thanked for.
     Promised,
     Thanked(usize),
+    /// This one points at something.
+    Marked(u8),
     /// Something was struck, forged or made better.
     Struck,
 }
@@ -256,6 +272,17 @@ pub struct Town {
     pub line: Option<Line>,
     /// What the pages did, for the next frame to show.
     pub said: Vec<Event>,
+    /// What the friends point at, and the way one marked for oneself.
+    pub marks: Vec<Mark>,
+    pub way: Option<Vec2>,
+    /// What the pages want the others to hear.
+    pub boasts: Vec<String>,
+    /// Guarding or running until it is pressed again, for whoever does not like to hold a button.
+    keeps_on: bool,
+    /// Where one stood, and looked, before a dummy was called.
+    stood: Option<(Vec3, Vec2)>,
+    /// Seconds since the last whole minute was written down.
+    minute: f32,
     /// How dark it is while the lift moves, from 1 down.
     pub dark: f32,
 }
@@ -296,7 +323,7 @@ impl Town {
     }
 }
 
-pub fn run(mut r: ResMut<Town>, mut room: ResMut<Room>, play: Res<Play>, mut profile: ResMut<Profile>, mut shakes: Option<ResMut<oz_arcade::controls::Shakes>>, time: Res<Time>, mut shell: Option<ResMut<Shell>>) {
+pub fn run(mut r: ResMut<Town>, mut room: ResMut<Room>, play: Res<Play>, mut profile: ResMut<Profile>, mut shakes: Option<ResMut<oz_arcade::controls::Shakes>>, time: Res<Time>, mut shell: Option<ResMut<Shell>>, settings: Option<Res<Settings>>) {
     let r = &mut *r;
     if r.no != room.round() || r.folk.is_empty() {
         let bot = r.bot.take();
@@ -317,6 +344,15 @@ pub fn run(mut r: ResMut<Town>, mut room: ResMut<Room>, play: Res<Play>, mut pro
     r.word = r.word.filter(|w| w.2 > 0.0);
     r.asks.iter_mut().for_each(|a| a.2 -= dt);
     r.asks.retain(|a| a.2 > 0.0);
+    r.marks.iter_mut().for_each(|m| m.left -= dt);
+    r.marks.retain(|m| m.left > 0.0);
+    r.way = r.way.filter(|w| w.distance(r.me.at.xz()) > ARRIVED);
+    r.minute += dt;
+    if r.minute > 60.0 {
+        r.minute -= 60.0;
+        let so_far = profile.get("minutes");
+        profile.set("minutes", so_far + 1);
+    }
     // Whoever has no top yet chooses one before anything else.
     if !purse::begun(&profile) {
         if let Some(shell) = &mut shell && shell.page() != Some(Page::Game(pages::START)) {
@@ -352,9 +388,17 @@ pub fn run(mut r: ResMut<Town>, mut room: ResMut<Room>, play: Res<Play>, mut pro
         (r.since, r.watch, r.orbit) = (0.0, None, Vec2::ZERO);
         r.events.push(Event::Begins);
         r.asks.clear();
+        r.keeps_on = false;
+        if r.all.battles[b].1.kind == Kind::Practice {
+            r.stood = Some((r.me.at, r.me.look));
+        }
         if let Some(shell) = &mut shell {
             shell.close();
         }
+    }
+    // (From the dummy back to where one was.)
+    if mine.is_none() && let Some((at, look)) = r.stood.take() {
+        (r.me.at, r.me.look, r.me.yaw) = (at, look, look.x);
     }
     let news = room.news::<News>();
     for n in news {
@@ -367,12 +411,14 @@ pub fn run(mut r: ResMut<Town>, mut room: ResMut<Room>, play: Res<Play>, mut pro
         take(last, 0, &mut profile);
     }
     let busy = shell.as_ref().is_some_and(|s| s.busy());
+    let on = |id: &str| settings.as_ref().is_some_and(|s| s.on(id));
+    let guard = guards(r, &play, if mine.is_some() { on("tap_guard") } else { on("tap_run") }, mine.is_some());
     match mine {
-        Some((b, i)) => fight(r, b, i, &mut room, &mut profile, &play, dt),
-        None => walk(r, &mut room, &play, &mut profile, dt, busy, shell.as_deref_mut()),
+        Some((b, i)) => fight(r, b, i, &mut room, &mut profile, &play, guard, dt),
+        None => walk(r, &mut room, &play, &mut profile, guard, dt, busy, shell.as_deref_mut()),
     }
     if mine.is_none() && !busy && purse::begun(&profile) && r.watch.is_none() {
-        look_about(r, &mut room, &mut profile, shell.as_deref_mut());
+        look_about(r, &mut profile, shell.as_deref_mut());
     }
     people(r, dt);
     crates(r, &profile);
@@ -384,9 +430,30 @@ pub fn run(mut r: ResMut<Town>, mut room: ResMut<Room>, play: Res<Play>, mut pro
         }
     });
     room.pose(&r.me.pose(does, purse::level(&profile).0));
+    // What the others may hear of it.
+    let mut told = std::mem::take(&mut r.boasts);
+    told.extend(r.events.iter().filter_map(party::boast));
+    if room.online() && on("boast") {
+        told.iter().for_each(|t| room.chat(t));
+    }
     if let Some(s) = &mut shakes {
         rumble(r, &room, s);
     }
+}
+
+/// Whether one guards, or runs: as long as the button is held, or from one press to the next.
+fn guards(r: &mut Town, play: &Play, tap: bool, fighting: bool) -> bool {
+    if !tap {
+        return play.held(GUARD);
+    }
+    if play.hit(GUARD) {
+        r.keeps_on = !r.keeps_on;
+    }
+    // (Standing still ends a run, and any other move a guard.)
+    if if fighting { play.hit(DASH) || play.hit(SLAM) || play.hit(POWER) } else { play.step.length() < 0.1 } {
+        r.keeps_on = false;
+    }
+    r.keeps_on
 }
 
 /// Everything the hands should feel.
@@ -415,7 +482,8 @@ fn rumble(r: &Town, room: &Room, shakes: &mut oz_arcade::controls::Shakes) {
 
 // ---- What this player does ------------------------------------------------------------------------
 
-fn fight(r: &mut Town, b: usize, i: usize, room: &mut Room, profile: &mut Profile, play: &Play, dt: f32) {
+#[allow(clippy::too_many_arguments)]
+fn fight(r: &mut Town, b: usize, i: usize, room: &mut Room, profile: &mut Profile, play: &Play, guard: bool, dt: f32) {
     let battle = &r.all.battles[b].1;
     let place = stand(battle, i);
     let c = CITY.dishes[battle.site as usize % SITES];
@@ -431,7 +499,7 @@ fn fight(r: &mut Town, b: usize, i: usize, room: &mut Room, profile: &mut Profil
         r.orbit *= (-dt * 0.35).exp();
     }
     let turned = Quat::from_rotation_y(r.me.yaw + r.orbit.x) * Vec3::new(play.step.x, 0.0, -play.step.y);
-    let mut hands = Hands { steer: turned.xz(), guard: play.held(GUARD) };
+    let mut hands = Hands { steer: turned.xz(), guard };
     let mut presses: Vec<Press> = [(DASH, Press::Dash), (SLAM, Press::Slam), (POWER, Press::Power), (TRICK, Press::Trick)].into_iter().filter(|(d, _)| play.hit(*d)).map(|(_, p)| p).collect();
     let needle = battle.needle();
     if let Some(bot) = &mut r.bot {
@@ -488,7 +556,8 @@ fn press(b: &mut Battle, i: usize, p: Press, needle: f32) {
     }
 }
 
-fn walk(r: &mut Town, room: &mut Room, play: &Play, profile: &mut Profile, dt: f32, busy: bool, mut shell: Option<&mut Shell>) {
+#[allow(clippy::too_many_arguments)]
+fn walk(r: &mut Town, room: &mut Room, play: &Play, profile: &mut Profile, run: bool, dt: f32, busy: bool, mut shell: Option<&mut Shell>) {
     if let Some(site) = r.watch {
         // From above: moving leaves.
         r.orbit.x -= play.look.x;
@@ -520,7 +589,7 @@ fn walk(r: &mut Town, room: &mut Room, play: &Play, profile: &mut Profile, dt: f
         r.me.step(Vec2::ZERO, play.look, false, false, dt);
         return;
     }
-    r.me.step(play.step, play.look, play.held(GUARD), play.hit(DASH), dt);
+    r.me.step(play.step, play.look, run, play.hit(DASH), dt);
     r.near = nearest(r, room);
     pick_up(r, profile, dt, busy);
     if busy {
@@ -533,6 +602,16 @@ fn walk(r: &mut Town, room: &mut Room, play: &Play, profile: &mut Profile, dt: f
         match r.asks.pop() {
             Some((from, ..)) => room.say(&Say::Yes(from)),
             None => r.me.wave = 2.0,
+        }
+    }
+    if play.hit(POINT) {
+        let (at, what) = party::look_at(r, &r.me.clone().eye(0.0));
+        room.say(&Say::Mark { at: at.into(), what });
+    }
+    for (button, page) in [(MAP, pages::MAP), (PARTY, pages::PARTY)] {
+        if play.hit(button) && let Some(shell) = &mut shell {
+            shell.go(Page::Game(page));
+            return;
         }
     }
     let mut open = |r: &mut Town, near: Near, page: u8| {
@@ -607,6 +686,30 @@ fn pick_up(r: &mut Town, profile: &mut Profile, dt: f32, busy: bool) {
     }
 }
 
+impl Town {
+    /// With the tram to a place, and down or up with the lift if it is in the other town.
+    pub fn travel(&mut self, site: usize) {
+        party::beside(&mut self.me, site);
+        self.got_off();
+    }
+    /// To a friend; if they play, to the rim of their dish to watch.
+    pub fn go_to(&mut self, id: u8) {
+        if let Some((b, _)) = seat(&self.all, Who::Player(id)) {
+            let site = self.all.battles[b].1.site;
+            party::beside(&mut self.me, site as usize);
+            self.got_off();
+            (self.watch, self.orbit) = (Some(site), Vec2::ZERO);
+        } else if let Some((_, pose)) = self.others.iter().find(|o| o.0 == id) {
+            party::beside_friend(&mut self.me, pose.at.xz());
+            self.got_off();
+        }
+    }
+    fn got_off(&mut self) {
+        (self.dark, self.watch, self.line) = (1.0, None, None);
+        self.said.push(Event::Lift);
+    }
+}
+
 /// Down with the lift, or up again.
 fn ride(r: &mut Town, profile: &mut Profile) {
     let (to, front) = if below::is(r.me.at.xz()) { (CITY.lift, (CITY.dishes[city::TOWER_SITE] - CITY.lift).normalize_or(Vec2::Y)) } else { (below::LIFT, Vec2::Y) };
@@ -625,8 +728,11 @@ fn ride(r: &mut Town, profile: &mut Profile) {
 }
 
 /// What the town has to tell: a court nobody drew, and the next page of the story.
-fn look_about(r: &mut Town, room: &mut Room, profile: &mut Profile, shell: Option<&mut Shell>) {
+fn look_about(r: &mut Town, profile: &mut Profile, shell: Option<&mut Shell>) {
     let me = r.me.at.xz();
+    if party::arrive(profile, me) {
+        profile.save();
+    }
     for k in 0..folk::ALLEYS {
         if !purse::court(profile, k) && CITY.dishes[city::HIDDEN + k].distance(me) < city::room(city::HIDDEN + k) {
             profile.set(&format!("court{k}"), 1);
@@ -644,7 +750,6 @@ fn look_about(r: &mut Town, room: &mut Room, profile: &mut Profile, shell: Optio
         profile.set("chapter_told", 1);
         shell.show(&[Page::Game(pages::TALE)]);
     }
-    let _ = room;
 }
 
 fn nearest(r: &Town, room: &Room) -> Option<Near> {
@@ -715,7 +820,25 @@ fn hear(r: &mut Town, n: News, room: &mut Room, profile: &mut Profile, shell: Op
             profile.save();
             r.events.push(Event::Gave(from, part));
         }
+        News::Mark { from, at, what } => {
+            r.marks.retain(|m| m.from != from);
+            r.marks.push(Mark { from, at: at.into(), what, left: MARK_STAYS });
+            r.events.push(Event::Marked(from));
+        }
+        // (It was for nothing: back to the bag, to change what did not work.)
+        News::Over { kind: Kind::Practice, tops, .. } => {
+            if tops.iter().any(|t| t.0 == Who::Player(room.me)) && let Some(shell) = shell {
+                shell.show(&[Page::Game(pages::BAG)]);
+            }
+        }
         News::Over { site, kind, won, tops, stake } => {
+            // How friends fared elsewhere, in their own words.
+            for (who, team, ..) in &tops {
+                if let Who::Player(id) = who && *id != room.me && let Some(words) = party::news_of(kind, *team == won) {
+                    let name = room.name(*id);
+                    room.talk.push((name, words, 0.0));
+                }
+            }
             let me = tops.iter().find(|t| t.0 == Who::Player(room.me));
             let winners: Vec<String> = tops.iter().filter(|t| t.1 == won).map(|t| name(t.0, kind, room)).collect();
             let worth = |team: u8| tops.iter().filter(|t| t.1 != team).map(|t| t.2).max().unwrap_or(1);
@@ -730,8 +853,9 @@ fn hear(r: &mut Town, n: News, room: &mut Room, profile: &mut Profile, shell: Op
             };
             let win = *team == won;
             let pay = if let Kind::Trainer(foe) = kind { if win { purse::pays(foe, r.eager) } else { 1.0 } } else { 1.0 };
-            let fee = match kind { Kind::Trainer(_) => 1.0, Kind::Friends => 0.8, Kind::Open => 1.1, Kind::Giant(_) => 1.6, Kind::Cup(..) => 1.2, Kind::Deep(_) => 1.0 };
-            let mut last = Last { kind, won: win, reward: purse::settle(profile, win, worth(*team), tally, fee, pay), tally: *tally, prize: Vec::new(), taken: None, badge: None, lost: 0, went: Went::default(), trophy: None };
+            let fee = match kind { Kind::Trainer(_) => 1.0, Kind::Friends => 0.8, Kind::Open => 1.1, Kind::Giant(_) => 1.6, Kind::Cup(..) => 1.2, Kind::Deep(_) => 1.0, Kind::Practice => 0.0 };
+            let friend = tops.iter().find_map(|t| if let Who::Player(id) = t.0 { (id != room.me).then_some(id) } else { None });
+            let mut last = Last { kind, site, friend, won: win, reward: purse::settle(profile, win, worth(*team), tally, fee, pay), tally: *tally, prize: Vec::new(), taken: None, badge: None, lost: 0, went: Went::default(), trophy: None };
             if let Kind::Trainer(foe) = kind {
                 let (rep, up) = purse::fame(profile, foe, win, r.eager);
                 (last.reward.rep, last.reward.rank) = (rep, up.then(|| purse::rank(profile)));
@@ -812,6 +936,7 @@ fn stake(card: &Card, seed: u64) -> Vec<Id> {
 pub fn name(who: Who, kind: Kind, room: &Room) -> String {
     match who {
         Who::Giant if matches!(kind, Kind::Deep(_)) => "THE FIRST TOP".into(),
+        Who::Bot(_) if kind == Kind::Practice => "THE DUMMY".into(),
         Who::Player(id) => room.name(id),
         Who::Trainer(n) | Who::Bot(n) => folk::person(n).name.into(),
         Who::Giant => "THE BIG ONE".into(),
@@ -907,6 +1032,13 @@ fn host(r: &mut Town, room: &mut Room, dt: f32) {
                     room.tell(&News::Busy(id));
                 }
             }
+            Say::Mark { at, what } if at.0.is_finite() && at.1.is_finite() => room.tell(&News::Mark { from: id, at, what }),
+            Say::Practice { arena, near } if playing.is_none() && near.0.is_finite() && near.1.is_finite() => {
+                let foe = Who::Bot((h.next % LAST as u32) as u8);
+                if !begin(h, all, Kind::Practice, vec![(Who::Player(id), 0), (foe, 1)], Place { arena: arena.min(GRAND - 1), near: near.into(), site: None }, 0) {
+                    room.tell(&News::Busy(id));
+                }
+            }
             Say::Give { to, part } if part.real() && here.contains(&to) => room.tell(&News::Gave { from: id, to, part }),
             _ => {}
         }
@@ -995,6 +1127,7 @@ fn begin(h: &mut Host, all: &mut Shared, kind: Kind, who: Vec<(Who, u8)>, place:
     let sites = match kind {
         Kind::Deep(_) => city::TOWN..SITES,
         Kind::Trainer(f) if folk::side(f) == folk::Side::Below => city::TOWN..SITES,
+        Kind::Practice if below::is(place.near) => city::TOWN..SITES,
         _ if hidden => first..city::TOWN,
         _ => first..city::HIDDEN,
     };
@@ -1021,7 +1154,8 @@ fn start(h: &mut Host, all: &mut Shared, site: u8, arena: u8, kind: Kind, player
     h.next += 1;
     let id = h.next;
     for (i, (who, card, _)) in players.iter().enumerate() {
-        if !matches!(who, Who::Player(_)) {
+        // (Nobody holds the cord of a dummy.)
+        if !matches!(who, Who::Player(_)) && kind != Kind::Practice {
             h.minds.insert((id, i), Mind::new(folk::skill(card.level), h.seed + id as u64 * 17 + i as u64));
         }
     }

@@ -100,6 +100,8 @@ pub struct Scene {
     lost: HashMap<(u32, usize), (f32, f32)>,
     /// How long it still rains paper, and where.
     party: (f32, Vec3),
+    /// Whether the numbers that fly off are wanted.
+    numbers: bool,
     /// The view widens for whoever runs.
     hurry: f32,
 }
@@ -146,6 +148,7 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Town>, mut p: ResMut<Pages>, room: Res<
         easel.air = Some(air());
     }
     s.time += dt;
+    s.numbers = settings.on("numbers");
     s.shake = (s.shake - dt * 2.6).max(0.0);
     s.kick *= (-dt * 11.0).exp();
     s.punch *= (-dt * 6.0).exp();
@@ -734,8 +737,10 @@ pub fn gift_color(g: crate::battle::Gift) -> Vec3 {
 pub fn side_color(b: &Battle, i: usize, me: Option<usize>) -> Vec3 {
     const SIDES: [Vec3; 4] = [Vec3::new(1.0, 0.3, 0.2), Vec3::new(0.25, 0.6, 1.0), Vec3::new(0.9, 0.35, 1.0), Vec3::new(0.35, 1.0, 0.5)];
     match me {
+        // (Gold, blue, red: told apart by whoever cannot tell red from green, too.)
         Some(m) if m == i => Vec3::new(1.0, 0.8, 0.25),
-        Some(m) if b.tops[m].team == b.tops[i].team => Vec3::new(0.35, 1.0, 0.6),
+        Some(m) if b.tops[m].team == b.tops[i].team => Vec3::new(0.35, 0.8, 1.0),
+        Some(_) if b.tops.iter().all(|t| t.team < 2) => SIDES[0],
         _ => SIDES[b.tops[i].team as usize % 4],
     }
 }
@@ -761,7 +766,7 @@ fn top(s: &mut Scene, easel: &mut Easel, sparks: &mut Sparks, id: u32, b: &Battl
     if lost.1 > 0.12 {
         let n = std::mem::take(&mut lost.0);
         lost.1 = 0.0;
-        if n >= 2.0 && near {
+        if n >= 2.0 && near && s.numbers {
             let off = sparks.way() * 0.22;
             s.pops.push((on(b, p, 0.42) + off, format!("{n:.0}"), if n > 9.0 { Vec3::new(1.0, 0.35, 0.2) } else { Vec3::new(1.0, 0.85, 0.6) }, 0.25));
         }

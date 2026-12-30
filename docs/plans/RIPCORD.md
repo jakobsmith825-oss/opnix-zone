@@ -58,9 +58,26 @@ room's clock, so every machine sees the same and nothing of it is sent.
 * **The Warm Cup** sells drinks that work for the next battles, and a rumour that puts a hidden court on
   the map.
 
+**Getting about** (`chart.rs`, `party.rs`). `chart::signs` is the one list of what there is to walk to
+(where the story or a followed favour goes on, a parcel, the way one marked, what friends point at); the
+small map, the large one and the marks in the street all draw it. A place is remembered as `been{site}`
+the first time somebody stands in it, and the tram goes only there: the town is walked once before it is
+skipped. Nobody rides with a parcel.
+
 **The Undertown** (`below.rs`) is a cavern of its own, far to the side of the town in the same world, reached
 by the lift before the glass tower once the story has it moving. `below::is(p)` tells where somebody is;
 the air, the song, the map and the crowd change by that.
+
+## Together
+
+`party.rs` holds what friends need. A mark goes to the host as `Say::Mark` and to all as `News::Mark`, with
+what it points at rather than words. How a friend's battle ended is told as if they said it, from the same
+`News::Over` everyone gets. Rare finds go out as plain chat (a setting turns that off). Going to a friend who
+plays means watching them. Nothing one player does in a menu stops another.
+
+`Kind::Practice` is a battle against a dummy: nobody holds its cord, it gets its spin back, `settle` never
+sees it, and whoever tried something is put back where they stood. `fitter.rs` puts a top together by
+exchanging one part at a time until nothing gets better, once from the top in hand and once from each tribe.
 
 ## More to do
 

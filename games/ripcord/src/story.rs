@@ -318,6 +318,37 @@ pub fn place(p: &Profile, from: Vec2) -> Option<Vec2> {
     CHAPTERS[now(p)].goal.place(p, from)
 }
 
+/// What one follows just now: the story, or a favour one chose to do first.
+pub struct Trail {
+    pub title: &'static str,
+    pub todo: &'static str,
+    pub have: i64,
+    pub need: i64,
+    pub at: Option<Vec2>,
+}
+
+/// The favour that is followed instead of the story, as long as it is not thanked for.
+pub fn followed(p: &Profile) -> Option<usize> {
+    let n = usize::try_from(p.get("follow") - 1).ok().filter(|n| *n < FAVOURS.len())?;
+    matches!(stands(p, n), Some(Stands::Promised(..) | Stands::Kept)).then_some(n)
+}
+
+/// Follows this favour, or the story again.
+pub fn follow(p: &mut Profile, favour: Option<usize>) {
+    p.set("follow", favour.map_or(0, |n| n as i64 + 1));
+}
+
+pub fn trail(p: &Profile, from: Vec2) -> Trail {
+    match followed(p).map(|n| (&FAVOURS[n], stands(p, n))) {
+        Some((f, Some(Stands::Promised(have, need)))) => Trail { title: f.name, todo: f.todo, have, need, at: f.goal.place(p, from) },
+        Some((f, _)) => Trail { title: f.name, todo: "DONE. GO AND TELL THEM", have: 0, need: 0, at: Some(city::home(f.who)) },
+        None => {
+            let (c, (have, need)) = (&CHAPTERS[now(p)], along(p));
+            Trail { title: c.name, todo: c.todo, have: have.clamp(0, need.max(0)), need, at: place(p, from) }
+        }
+    }
+}
+
 /// Turns the page if the goal is reached: whether there is something new to be told.
 pub fn turn(p: &mut Profile) -> bool {
     if !purse::begun(p) {
