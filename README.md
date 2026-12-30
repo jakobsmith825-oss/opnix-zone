@@ -370,7 +370,7 @@ learn them:
 * **Medium** (about 145-175 m): *Medium Town* - the same streets at 7 x 7
   lots - Office Tower and Space Station. Up to 5 a side.
 * **Large** (about 224 m, the default): *Random Town* in any theme or a
-  chosen one, and Mountainside. Up to 6 a side.
+  chosen one, Mountainside, and the eight wild maps. Up to 6 a side.
 
 Terrorist hunt puts fewer hostiles on the smaller outdoor maps.
 
@@ -420,6 +420,30 @@ The fixed maps:
   village and chapel in the valley, vineyard walls, an inn and fuel stop on
   the middle terrace where the bases are, chalets higher up, and a lodge,
   radio mast and helipad on the summit.
+
+The wild maps are open country, with no straight street on any of them: high
+and low ground, paths that find their own way over it, woods, undergrowth and
+houses that face the lane they stand on. Each has a sky, a stone and plants of
+its own. The places worth holding have names, and Domination is fought over them.
+
+* **Red Gorge** - a river has cut a red desert plateau in two. A cliff village,
+  bridges from rim to rim, and the river bed under them.
+* **Gull Cove** - a fishing village round a horseshoe bay you can wade, hills
+  behind it and a lighthouse on the islet in the middle.
+* **Old Quarry** - ledges of white marble winding down to a turquoise pool.
+* **Cloud Abbey** - a monastery on a peak in the mist, one long way up round it,
+  bamboo and terraces below.
+* **Frost Hollow** - a research station on a frozen lake in a bowl of snow, pines
+  and cabins on the ridges.
+* **Sunken Temple** - a stepped temple in a flooded jungle, with causeways.
+* **Miller's Downs** - windmills on rolling downs, lavender and wheat between
+  the hedges.
+* **Ember Hollow** - a power works among basalt columns and streams of lava.
+  Lava burns whoever steps in it.
+
+The ground of every map is six kinds of cover at once (turf, bare earth, leaf
+litter, shingle, crag, ice and more, by the map), each running into the next by
+degrees (`oz_core::worldgen::cover`).
 
 ## Modes (Iron Town)
 

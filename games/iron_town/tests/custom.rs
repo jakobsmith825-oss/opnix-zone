@@ -765,3 +765,27 @@ fn a_saved_game_brings_its_map_to_any_lobby() {
         assert!(from.elapsed() < Duration::from_secs(20), "{:?} {:?} {}", state(&app).phase, state(&app).countdown, app.world().resource::<Rules>().forge.is_some());
     }
 }
+
+/// Ember Hollow has lava and no vehicles: what runs there burns all the same.
+#[test]
+fn lava_burns_where_there_are_no_vehicles() {
+    use oz_core::worldgen::{Biome, Weather, WorldRecipe};
+    let mut app = app();
+    let recipe = WorldRecipe::preset(Layout::EmberHollow, Biome::IronShoals, Weather::Clear);
+    let mut rules = deathmatch_rules(0);
+    rules.recipe = recipe;
+    start(&mut app, MatchSetup::offline(rules, "SOMEBODY"));
+    kick_off(&mut app);
+    let hot = {
+        let map = app.world().resource::<Map>();
+        let reach = map.arena as i32;
+        (-reach..reach).flat_map(|z| (-reach..reach).map(move |x| Vec2::new(x as f32, z as f32))).find_map(|p| map.molten(p).filter(|top| map.height(p.x, p.y) < top - 0.2).map(|_| map.ground(p.x, p.y))).expect("no lava")
+    };
+    let mut players = app.world_mut().query::<(&mut Transform, &Health)>();
+    let (mut at, health) = players.iter_mut(app.world_mut()).next().unwrap();
+    at.translation = hot;
+    let before = health.hp;
+    run(&mut app, 0.5);
+    let after = players.iter(app.world()).next().unwrap().1.hp;
+    assert!(after < before - 10.0, "{before} -> {after}");
+}

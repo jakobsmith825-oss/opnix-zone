@@ -183,6 +183,15 @@ fn prop_model(prop: &Prop) -> BlockModel {
     }
 }
 
+/// Lays snow on the boughs of a pine where the map is snowed under.
+fn snow_on(model: &mut BlockModel, layout: oz_core::worldgen::Layout, kind: PropKind) {
+    if layout.floor() != oz_core::worldgen::Floor::Snow || kind != PropKind::Pine {
+        return;
+    }
+    let boughs: Vec<Part> = model.parts.iter().filter(|p| p.shape == Shape::Cone).map(|p| Part { paint: Paint::Frost, pos: p.pos + Vec3::Y * p.size.y * 0.14, size: p.size * Vec3::new(0.78, 0.8, 0.78), ..*p }).collect();
+    model.parts.extend(boughs);
+}
+
 /// Puts a tree or bush in the leaves of its map (see [`oz_core::worldgen::Layout::leaves`]).
 fn in_season(model: &mut BlockModel, layout: oz_core::worldgen::Layout, roll: i32) {
     let [light, dark] = layout.leaves(roll);
@@ -207,7 +216,9 @@ fn hem(chunk: &mut oz_core::worldgen::TerrainChunk, off: f32) {
             if on(a.x, b.x, low.x) || on(a.x, b.x, high.x) || on(a.z, b.z, low.y) || on(a.z, b.z, high.y) {
                 let (c, d) = (a - Vec3::Y * deep, b - Vec3::Y * deep);
                 let (normal, color) = (chunk.normals[i], chunk.colors[i]);
-                for p in [b, a, c, b, c, d] {
+                let (at_a, at_b) = (chunk.covers[i + j], chunk.covers[i + k]);
+                for (p, cover) in [(b, at_b), (a, at_a), (c, at_a), (b, at_b), (c, at_a), (d, at_b)] {
+                    chunk.covers.push(cover);
                     chunk.positions.push(p.to_array());
                     chunk.normals.push(normal);
                     chunk.colors.push(color);
@@ -265,7 +276,7 @@ fn build_scene(
                 .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, chunk.positions)
                 .with_inserted_attribute(crate::art::NORMAL, bevy::render::mesh::VertexAttributeValues::Snorm16x4(chunk.normals.iter().map(crate::art::small_normal).collect()))
                 .with_inserted_attribute(crate::art::COLOR, bevy::render::mesh::VertexAttributeValues::Unorm16x4(chunk.colors.iter().map(crate::art::small_color).collect()))
-                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![crate::surfaces::ground_uv(layout); n]);
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, chunk.covers);
             levels.push((off, mesh, n));
         }
         Some((levels, bounds?, flat))
@@ -309,11 +320,7 @@ fn build_scene(
                 if prop.kind != PropKind::Pine {
                     in_season(&mut model, layout, (prop.yaw * 311.0) as i32);
                 }
-                if layout == oz_core::worldgen::Layout::WhiteRidge && prop.kind == PropKind::Pine {
-                    // Snow lying on the boughs.
-                    let boughs: Vec<Part> = model.parts.iter().filter(|p| p.shape == Shape::Cone).map(|p| Part { paint: Paint::Frost, pos: p.pos + Vec3::Y * p.size.y * 0.14, size: p.size * Vec3::new(0.78, 0.8, 0.78), ..*p }).collect();
-                    model.parts.extend(boughs);
-                }
+                snow_on(&mut model, layout, prop.kind);
                 model
             },
             bushes: std::sync::Arc::new(shapes),
@@ -360,6 +367,7 @@ fn build_scene(
         if matches!(prop.kind, PropKind::Palm | PropKind::Tree) {
             in_season(&mut model, layout, (prop.yaw * 311.0) as i32);
         }
+        snow_on(&mut model, layout, prop.kind);
         for part in oz_core::flush::settled(&model) {
             statics.part(&part, Transform::from_translation(prop.pos).with_rotation(turn));
         }

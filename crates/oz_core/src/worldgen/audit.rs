@@ -139,7 +139,7 @@ impl World {
         // Nothing overlapping anything else.
         for (i, a) in self.clutter.iter().enumerate() {
             for b in &self.clutter[i + 1..] {
-                if (a.pos.y - b.pos.y).abs() < 1.0 && rects_overlap(footprint(a), footprint(b), 0.05) {
+                if (a.pos.y - b.pos.y).abs() < 1.0 && crate::collide::Aabb::new(a.center(), a.half() - 0.025).turned(a.yaw).overlaps(&crate::collide::Aabb::new(b.center(), b.half() - 0.025).turned(b.yaw)) {
                     flag("overlap", Vec2::new(a.pos.x, a.pos.z), format!("a {:?} and a {:?} stand in each other", a.kind, b.kind));
                 }
             }

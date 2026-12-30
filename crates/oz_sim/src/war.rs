@@ -653,6 +653,19 @@ pub fn war_orders(
 /// What standing in lava costs in a second.
 const LAVA_BURN: f32 = 70.0;
 
+/// Authority: nobody stands in lava for long, on whatever map it runs.
+pub fn burn(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut players: Query<(&mut Player, &mut Health, &Transform)>, mut fx: MessageWriter<FxEvent>) {
+    if state.phase == Phase::Lobby {
+        return;
+    }
+    for (mut player, mut health, at) in &mut players {
+        if health.alive() && map.molten(at.translation.xz()).is_some_and(|top| at.translation.y < top) {
+            player.protect = 0.0;
+            crate::player::damage_player(&mut health, &mut player, LAVA_BURN * sim_dt(&time), None, &mut state, &mut fx);
+        }
+    }
+}
+
 /// What a bullet does to a work, against what it does to a person.
 const CHIP: f32 = 0.35;
 
@@ -694,14 +707,6 @@ pub fn run_war(
         // (Supplies are for battles: elsewhere there is nothing to spend them on.)
         if rules.battle && !state.war.funds.iter().any(|(p, _)| *p == player.id) {
             state.war.funds.push((player.id, START_FUNDS));
-        }
-    }
-
-    // Nobody stands in lava for long.
-    for (mut player, mut health, at, ..) in &mut players {
-        if health.alive() && map.molten(at.translation.xz()).is_some_and(|top| at.translation.y < top) {
-            player.protect = 0.0;
-            crate::player::damage_player(&mut health, &mut player, LAVA_BURN * dt, None, state, &mut fx);
         }
     }
 

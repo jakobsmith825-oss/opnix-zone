@@ -154,13 +154,24 @@ impl World {
             let rocks = if steep > 0.5 { 3 } else { usize::from(rng.chance(0.3)) };
             for _ in 0..rocks {
                 let p = edge + along * rng.range(-6.0, 6.0) + out * rng.range(-2.0, 6.0);
-                self.props.push(Prop { kind: PropKind::Rock, pos: self.at(p) - Vec3::Y * 0.25, yaw: rng.range(0.0, TAU), scale: rng.range(0.9, 2.6) });
+                let rock = Prop { kind: PropKind::Rock, pos: self.at(p) - Vec3::Y * 0.25, yaw: rng.range(0.0, TAU), scale: rng.range(0.9, 2.6) };
+                if self.recipe.layout.is_great() || !self.occupied(p, 0.6 * rock.scale) && self.props.iter().rev().take(4000).all(|o| Vec2::new(o.pos.x, o.pos.z).distance(p) > 0.7 * rock.scale + 0.4) {
+                    self.props.push(rock);
+                }
             }
             if steep > 0.25 {
                 continue;
             }
             // The beaches: obstacles at the water's edge, wire behind them.
-            if noise::value(seed ^ 0x58, i as f32 * 0.16, 0.5) > -0.1 {
+            if self.recipe.layout.is_wild() {
+                // (Nobody ever landed here but fishermen.)
+                if i % 6 == 1 && !self.occupied(edge - out * 3.0, 3.0) {
+                    // (Along the beach, where it is level.)
+                    let yaw = f32::atan2(along.x, along.y) + rng.range(-0.3, 0.3);
+                    self.sight(theatre::wild::Sight::Boat, edge - out * 3.0, yaw, rng);
+                    continue;
+                }
+            } else if noise::value(seed ^ 0x58, i as f32 * 0.16, 0.5) > -0.1 {
                 for k in 0..3 {
                     let p = edge + along * ((k as f32 - 1.0) * 3.9 + rng.range(-0.5, 0.5)) - out * if k == 1 { 1.0 } else { 4.2 };
                     if !self.occupied(p, 0.8) {

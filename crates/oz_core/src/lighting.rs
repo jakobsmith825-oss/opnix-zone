@@ -138,14 +138,8 @@ pub fn rig(layout: Layout, daylight: f32, weather: Weather, haze: [f32; 3]) -> R
     // Moonlight is cold and dim, noon a warm low sun; the colours from the black body.
     let moon = Vec3::from(kelvin(9500.0)) * Vec3::new(0.62, 0.72, 1.0);
     // (Low winter sun is white over snow, dull red through smoke.)
-    let noon = Vec3::from(kelvin(match layout {
-        Layout::WhiteRidge => 7600.0,
-        Layout::CoralRing => 5600.0,
-        Layout::DustBasin => 4600.0,
-        Layout::CinderBay => 4000.0,
-        Layout::TwinCities => 3900.0,
-        _ => 4300.0,
-    }));
+    let own = crate::worldgen::battlefield::theatre::sky(layout);
+    let noon = Vec3::from(kelvin(own.map_or(4300.0, |(noon, _)| noon)));
     let sun = mix(moon, noon);
     let sun_lux = if indoors { 0.0 } else { (500.0 + 6000.0 * day) * sun_scale };
     let grey = sun_scale < 1.0;
@@ -156,15 +150,8 @@ pub fn rig(layout: Layout, daylight: f32, weather: Weather, haze: [f32; 3]) -> R
     let haze = Vec3::from(haze);
     // (Over the islands the distance is blue, as it is at sea.)
     let haze = if layout.is_war() { haze.lerp(Vec3::new(0.70, 0.82, 0.93), 0.85) } else { haze };
-    // (Each great battlefield has air of its own.)
-    let haze = match layout {
-        Layout::WhiteRidge => Vec3::new(0.80, 0.87, 0.95),
-        Layout::DustBasin => Vec3::new(0.93, 0.76, 0.55),
-        Layout::CinderBay => Vec3::new(0.50, 0.38, 0.36),
-        Layout::CoralRing => Vec3::new(0.62, 0.86, 0.95),
-        Layout::TwinCities => Vec3::new(0.86, 0.80, 0.70),
-        _ => haze,
-    };
+    // (Each great battlefield and wild map has air of its own.)
+    let haze = own.map_or(haze, |(_, air)| Vec3::from(air));
     let haze = if grey { haze.lerp(Vec3::new(0.52, 0.55, 0.58), 0.7) } else { haze };
     // (A moonlit sea is never quite black.)
     let dark = if layout.is_war() { Vec3::new(0.055, 0.08, 0.135) } else { Vec3::new(0.02, 0.035, 0.07) };
@@ -180,6 +167,11 @@ pub fn rig(layout: Layout, daylight: f32, weather: Weather, haze: [f32; 3]) -> R
     if layout == Layout::BrokenCoast {
         fog_start *= 4.6;
         fog_end *= 4.4;
+    }
+    // The wild maps are looked across from their heights.
+    if layout.is_wild() {
+        fog_start *= 2.2;
+        fog_end *= 2.6;
     }
     // The great battlefields are four kilometres from shore to shore.
     if layout.is_great() {

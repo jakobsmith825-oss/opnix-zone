@@ -7,15 +7,21 @@ use crate::worldgen::{WATER_LEVEL, WorldRecipe};
 /// How light falls on it: from the north-west, and how much of it is lost in the shade.
 const SUN: Vec3 = Vec3::new(-0.55, 0.62, -0.55);
 
-/// `size` by `size` dots (sRGB, row by row from the north) of one of the [`Layout::WAR`] maps.
+fn recipe(layout: Layout) -> WorldRecipe {
+    use crate::worldgen::{Biome, Weather};
+    let of = if layout.is_wild() { WorldRecipe::preset } else { WorldRecipe::war };
+    of(layout, Biome::IronShoals, Weather::Clear)
+}
+
+/// `size` by `size` dots (sRGB, row by row from the north) of one of the [`Layout::WAR`] or [`Layout::WILD`] maps.
 pub fn picture(layout: Layout, size: usize) -> Vec<[u8; 3]> {
-    let recipe = WorldRecipe::war(layout, crate::worldgen::Biome::IronShoals, crate::worldgen::Weather::Clear);
+    let recipe = recipe(layout);
     view(layout, Vec2::ZERO, recipe.half_extent, size)
 }
 
 /// The same of the part of it that lies up to `half` metres from `middle`.
 pub fn view(layout: Layout, middle: Vec2, half: f32, size: usize) -> Vec<[u8; 3]> {
-    let recipe = WorldRecipe::war(layout, crate::worldgen::Biome::IronShoals, crate::worldgen::Weather::Clear);
+    let recipe = recipe(layout);
     let (look, g) = (recipe.biome.look(), land(layout));
     let spot = move |x: usize, z: usize| middle - half + (Vec2::new(x as f32, z as f32) + 0.5) * (2.0 * half / size as f32);
     let step = 2.0 * half / size as f32;
@@ -76,13 +82,13 @@ pub fn view(layout: Layout, middle: Vec2, half: f32, size: usize) -> Vec<[u8; 3]
 mod tests {
     use super::*;
 
-    /// Shrunk to the size of a stamp, no battlefield looks like another.
+    /// Shrunk to the size of a stamp, no country looks like another.
     #[test]
     fn every_map_is_known_by_its_stamp() {
         const STAMP: usize = 24;
-        let stamps: Vec<(Layout, Vec<[u8; 3]>)> = Layout::WAR.into_iter().map(|l| (l, picture(l, STAMP))).collect();
+        let stamps: Vec<(Layout, Vec<[u8; 3]>)> = Layout::WAR.into_iter().chain(Layout::WILD).map(|l| (l, picture(l, STAMP))).collect();
         for (i, (a, one)) in stamps.iter().enumerate() {
-            for (b, other) in &stamps[i + 1..] {
+            for (b, other) in stamps[i + 1..].iter().filter(|(b, _)| b.is_wild() == a.is_wild()) {
                 let apart = one.iter().zip(other).map(|(p, q)| (0..3).map(|k| (f32::from(p[k]) - f32::from(q[k])).powi(2)).sum::<f32>().sqrt()).sum::<f32>() / one.len() as f32;
                 assert!(apart > 38.0, "{a:?} and {b:?} are {apart} apart");
             }

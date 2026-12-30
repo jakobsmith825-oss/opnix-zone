@@ -24,8 +24,6 @@ pub(in super::super) enum Form {
 
 /// How far a front wall stands back from the edge of the road.
 const SET_BACK: (f32, f32) = (2.4, 4.6);
-/// How far apart streets that run side by side are, at the least.
-const APART: f32 = 27.0;
 /// Room between two houses.
 const ALLEY: f32 = 2.6;
 /// How much the ground may fall from one side of a house to the other.
@@ -67,7 +65,7 @@ impl Style {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn grow(town: &Town, square: &Stand, rng: &mut Rng, roads: &mut Vec<Road>, levels: &mut Levels, houses: &mut Vec<House>, natural: &dyn Fn(Vec2) -> f32, solid: &dyn Fn(Vec2) -> bool) {
+pub(super) fn grow(town: &Town, scale: &Scale, square: &Stand, rng: &mut Rng, roads: &mut Vec<Road>, levels: &mut Levels, houses: &mut Vec<House>, natural: &dyn Fn(Vec2) -> f32, solid: &dyn Fn(Vec2) -> bool) {
     let middle = square.at;
     let inside = |p: Vec2| p.distance(middle) < town.reach * (1.0 + 0.3 * noise::fbm(0x70e4, p.x * 0.012, p.y * 0.012, 2));
     // Everything there is of road hereabouts, in short pieces: (from, to, width).
@@ -83,7 +81,7 @@ pub(super) fn grow(town: &Town, square: &Stand, rng: &mut Rng, roads: &mut Vec<R
         let (one, other) = (pick(), pick());
         let (a, b, _) = if one.0.distance(middle) < other.0.distance(middle) { one } else { other };
         let from = a.lerp(b, rng.unit());
-        if !inside(from) || from.distance(middle) < 24.0 {
+        if !inside(from) || from.distance(middle) < scale.apart * 0.9 {
             continue;
         }
         let side = if rng.chance(0.5) { 1.0 } else { -1.0 };
@@ -109,7 +107,7 @@ pub(super) fn grow(town: &Town, square: &Stand, rng: &mut Rng, roads: &mut Vec<R
             let close = near.iter().map(|r| (segment(next, r.0, r.1), *r)).min_by(|p, q| p.0.total_cmp(&q.0));
             if let Some((d, r)) = close
                 && k > 2
-                && d < APART
+                && d < scale.apart
             {
                 let along = (r.1 - r.0).normalize_or(Vec2::X).dot(Vec2::from_angle(turn)).abs();
                 if along > 0.6 {
@@ -126,7 +124,7 @@ pub(super) fn grow(town: &Town, square: &Stand, rng: &mut Rng, roads: &mut Vec<R
             line.push(next);
         }
         // (Its first stretch is beside the road it left; the rest has to be clear of others.)
-        let clear = line.iter().skip(4).rev().skip(usize::from(joined) * 4).all(|p| near.iter().all(|r| segment(*p, r.0, r.1) > APART * 0.8));
+        let clear = line.iter().skip(4).rev().skip(usize::from(joined) * 4).all(|p| near.iter().all(|r| segment(*p, r.0, r.1) > scale.apart * 0.8));
         if line.len() < 5 || !clear {
             continue;
         }

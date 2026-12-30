@@ -15,19 +15,86 @@ use std::f32::consts::PI;
 mod build;
 pub(in crate::worldgen) mod wild;
 mod maps;
+mod places;
+mod small;
 mod routes;
 pub(super) mod settle;
 
-/// Half the width of these maps, and of what is fought over.
-pub const HALF_EXTENT: f32 = 1968.0;
-pub const ARENA: f32 = 1700.0;
-/// The size of a square of their ground.
-pub const CELL: f32 = 1.5;
+/// How far apart things are on a map: a great battlefield is driven across, a small one walked.
+#[derive(Debug)]
+pub struct Scale {
+    /// Half the width of the map, and of what is fought over, in metres.
+    pub half_extent: f32,
+    pub arena: f32,
+    /// The size of a square of its ground.
+    pub cell: f32,
+    /// Fought over with vehicles: motor posts, trenches, craters and beach defences.
+    pub battle: bool,
+    /// The squares roads are looked for in.
+    pub(super) survey: f32,
+    /// How steep a road may be once it is cut and banked, and what grade begins to hurt.
+    pub(super) grade: f32,
+    pub(super) easy: f32,
+    /// How many steps of two metres to either side a road's height is evened out over.
+    pub(super) even: isize,
+    /// How near the sea and a river a road, and a house, may come.
+    pub(super) road_shore: (f32, f32),
+    pub(super) house_shore: (f32, f32),
+    /// The narrowest bridge, how far the road runs straight on to it, and how near another's ends
+    /// its own have to be for the two to be one.
+    pub(super) bridge: f32,
+    pub(super) run_up: f32,
+    pub(super) same: f32,
+    /// How far it is between streets, and from a town's middle to the first of them.
+    pub(super) apart: f32,
+    /// How far it is from one thing to come upon to the next.
+    pub(super) sights: f32,
+}
+
+/// Four kilometres from shore to shore.
+pub static GREAT: Scale = Scale {
+    half_extent: 1968.0,
+    arena: 1700.0,
+    cell: 1.5,
+    battle: true,
+    survey: 12.0,
+    grade: 0.15,
+    easy: 0.07,
+    even: 10,
+    road_shore: (18.0, 11.0),
+    house_shore: (24.0, 22.0),
+    bridge: 8.0,
+    run_up: 9.0,
+    same: 90.0,
+    apart: 27.0,
+    sights: 105.0,
+};
+
+/// A map for a dozen people on foot.
+pub static SMALL: Scale = Scale {
+    half_extent: 165.0,
+    arena: 118.0,
+    cell: 1.5,
+    battle: false,
+    survey: 5.0,
+    grade: 0.34,
+    easy: 0.2,
+    even: 4,
+    road_shore: (7.0, 6.0),
+    house_shore: (11.0, 10.0),
+    bridge: 2.6,
+    run_up: 3.0,
+    same: 12.0,
+    apart: 19.0,
+    sights: 34.0,
+};
 
 /// The lie of one great battlefield and what is on it.
 pub(super) struct Design {
     pub seed: u64,
+    pub scale: &'static Scale,
     pub biome: Biome,
+    pub look: Look,
     pub palette: Palette,
     pub places: &'static [Place],
     pub towns: &'static [Town],
@@ -44,6 +111,8 @@ pub(super) struct Design {
     pub tint: fn(Vec2, f32, f32, Vec3) -> Vec3,
     /// Where nothing grows or lies about: ice, salt, pavement.
     pub open: fn(Vec2) -> bool,
+    /// Where the bare rock lies open whatever the slope, 0 to 1.
+    pub rocky: fn(Vec2) -> f32,
     pub rivers: &'static [Stream],
     /// Molten rock: runs down along its line, at the heights given.
     pub melts: &'static [Stream],
@@ -55,6 +124,35 @@ pub(super) struct Design {
     pub farms: f32,
     /// What there is to come upon between the towns.
     pub sights: &'static [wild::Sight],
+}
+
+/// What a place is made of, wherever that is not in the ground's own colours.
+pub(super) struct Look {
+    pub floor: Floor,
+    /// What loose rocks and crags are made of.
+    pub stone: Paint,
+    /// What walls out in the country are built of.
+    pub wall: Paint,
+    /// What lies on the small roads.
+    pub track: Paint,
+    /// Leaves, light and dark, of the kinds of tree that grow together.
+    pub leaves: &'static [[Paint; 2]],
+    /// The noon sun's warmth in kelvin, and the colour of the air (linear).
+    pub noon: f32,
+    pub air: [f32; 3],
+}
+
+/// What is underfoot in a kind of country, and so what grows there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Floor {
+    Meadow,
+    Snow,
+    Desert,
+    Ash,
+    Jungle,
+    Autumn,
+    /// Bare pale rock with thyme and dry grass in its cracks.
+    Stone,
 }
 
 /// A river or a stream of lava: points (x, z, height of the surface), and how far it reaches
@@ -89,6 +187,19 @@ pub(super) enum Kind {
     Lookout,
     Lighthouse,
     Turbine,
+    /// On the small maps: where a team comes in.
+    Camp(u8),
+    CliffHouses,
+    Quay,
+    StoneWorks,
+    Monastery,
+    Station,
+    Temple,
+    Mill,
+    PowerWorks,
+    Colonnade,
+    Stilts,
+    KeepersHouse,
 }
 
 /// Somewhere on the map: its key for the links, what the players call it if it is an objective,
@@ -181,6 +292,18 @@ impl Kind {
             Kind::Lookout => plain(&[(0.0, 0.0, 6.0, 6.0)], (0.0, 0.0), &[(0.0, -7.0)], &[], 18.0),
             Kind::Lighthouse => plain(&[(0.0, 0.0, 9.0, 9.0)], (0.0, 0.0), &[(0.0, -9.0)], &[], 22.0),
             Kind::Turbine => plain(&[(0.0, 0.0, 3.0, 3.0)], (0.0, 0.0), &[], &[], 14.0),
+            Kind::Camp(_) => plain(&[(0.0, 1.0, 16.0, 11.0)], (0.0, 3.0), &[(4.6, -10.5), (-4.6, -10.5)], &[], 11.0),
+            Kind::CliffHouses => plain(&[(0.0, -1.0, 15.0, 11.0)], (-2.0, -5.0), &[(-1.0, -12.5), (15.5, -6.5), (-15.5, -3.0)], &[], 10.0),
+            Kind::Quay => plain(&[(0.0, 3.6, 16.0, 4.6)], (1.5, 1.0), &[(-3.0, 9.0), (4.4, 9.0)], &[], 7.0),
+            Kind::StoneWorks => plain(&[(0.0, 0.0, 17.0, 11.5)], (2.6, -2.4), &[(0.0, -12.5), (-17.5, 0.0), (17.5, -3.0)], &[], 10.0),
+            Kind::Monastery => plain(&[(0.0, 1.0, 21.0, 16.0)], (0.0, -5.0), &[(0.0, -15.5), (-21.5, 6.6), (21.5, 6.6)], &[], 9.0),
+            Kind::Station => plain(&[(0.0, 0.0, 17.5, 12.0)], (0.0, -3.0), &[(0.0, -13.0), (-18.0, -3.0), (18.0, -2.0)], &[], 10.0),
+            Kind::Temple => plain(&[(0.0, 0.0, 18.5, 18.5)], (0.0, -17.6), &[(0.0, -19.5), (0.0, 19.5), (-19.5, 0.0), (19.5, 0.0)], &[], 9.0),
+            Kind::Mill => plain(&[(0.0, -0.6, 8.0, 7.0)], (1.0, -4.6), &[(0.2, -8.0), (-8.5, 0.0)], &[], 9.0),
+            Kind::PowerWorks => plain(&[(0.0, 0.0, 18.0, 12.0)], (0.0, -3.4), &[(0.0, -13.0), (-18.5, -8.0), (18.5, -3.0)], &[], 10.0),
+            Kind::Colonnade => plain(&[(0.0, 0.0, 8.5, 8.5)], (3.2, 0.0), &[(0.0, -9.0), (0.0, 9.0), (-9.0, 0.0), (9.0, 0.0)], &[], 9.0),
+            Kind::Stilts => plain(&[(0.0, -0.4, 3.0, 3.0)], (0.0, -3.4), &[(0.0, -4.4)], &[], 8.0),
+            Kind::KeepersHouse => plain(&[(3.6, 0.6, 10.4, 6.6)], (3.8, -3.6), &[(3.4, -7.4), (14.6, -2.6)], &[], 9.0),
         }
     }
 }
@@ -325,7 +448,7 @@ pub(super) struct Melt {
 }
 
 impl Melt {
-    fn new(streams: &[Stream]) -> Self {
+    fn new(streams: &[Stream], half: f32) -> Self {
         let (mut lines, mut pieces) = (Vec::new(), Vec::new());
         for s in streams {
             let flat: Vec<(f32, f32)> = s.line.iter().map(|p| (p.0, p.1)).collect();
@@ -341,7 +464,7 @@ impl Melt {
                 pieces.push((height(i), height(i + 1), s.half));
             }
         }
-        Self { near: Near::reaching(HALF_EXTENT, lines, 130.0), pieces }
+        Self { near: Near::reaching(half, lines, 130.0), pieces }
     }
 
     /// How far outside it a spot is (below zero in it), and how high it stands there.
@@ -363,16 +486,17 @@ impl Melt {
     }
 }
 
-/// The five great battlefields.
+/// The great battlefields and the small maps made the same way.
 pub(super) fn design(layout: Layout) -> Option<&'static Design> {
-    maps::ALL.iter().find(|(l, _)| *l == layout).map(|(_, d)| *d)
+    maps::ALL.iter().chain(&small::ALL).find(|(l, _)| *l == layout).map(|(_, d)| *d)
 }
 
-/// Every great battlefield, worked out the first time it is wanted.
+/// Every one of them, worked out the first time it is wanted.
 fn worked(layout: Layout) -> &'static (Ground, Plan4) {
-    static ALL: [OnceLock<(Ground, Plan4)>; maps::ALL.len()] = [const { OnceLock::new() }; maps::ALL.len()];
-    let k = maps::ALL.iter().position(|(l, _)| *l == layout).unwrap_or(0);
-    ALL[k].get_or_init(|| plan(maps::ALL[k].1))
+    const N: usize = maps::ALL.len() + small::ALL.len();
+    static ALL: [OnceLock<(Ground, Plan4)>; N] = [const { OnceLock::new() }; N];
+    let (k, d) = maps::ALL.iter().chain(&small::ALL).enumerate().find(|(_, (l, _))| *l == layout).map_or((0, maps::ALL[0].1), |(k, (_, d))| (k, *d));
+    ALL[k].get_or_init(|| plan(d))
 }
 
 pub(super) fn ground(layout: Layout) -> &'static Ground {
@@ -397,9 +521,30 @@ pub(super) fn roofs(layout: Layout) -> impl Iterator<Item = (Level, Vec3)> {
     }))
 }
 
-/// The biome a great battlefield is in: its sky and its sea.
+/// The biome one of these maps is in: its sky and its sea.
 pub(in crate::worldgen) fn biome(layout: Layout) -> Option<Biome> {
     design(layout).map(|d| d.biome)
+}
+
+/// How large one of these maps is.
+pub(in crate::worldgen) fn scale(layout: Layout) -> Option<&'static Scale> {
+    design(layout).map(|d| d.scale)
+}
+
+/// Its trees, its stone and what is underfoot.
+pub(in crate::worldgen) fn floor(layout: Layout) -> Option<Floor> {
+    design(layout).map(|d| d.look.floor)
+}
+pub(in crate::worldgen) fn stone(layout: Layout) -> Option<Paint> {
+    design(layout).map(|d| d.look.stone)
+}
+pub(in crate::worldgen) fn leaves(layout: Layout, roll: i32) -> Option<[Paint; 2]> {
+    design(layout).map(|d| d.look.leaves[roll.rem_euclid(d.look.leaves.len() as i32) as usize])
+}
+
+/// The noon sun's warmth in kelvin and the colour of the air on one of these maps.
+pub fn sky(layout: Layout) -> Option<(f32, [f32; 3])> {
+    design(layout).map(|d| (d.look.noon, d.look.air))
 }
 
 /// How far a road's bank reaches out into shallows it crosses.
@@ -413,14 +558,14 @@ fn plan(d: &'static Design) -> (Ground, Plan4) {
         let flat: Vec<(f32, f32)> = s.line.iter().map(|p| (p.0, p.1)).collect();
         coast::curve(&flat, 1.0, 8).windows(2).map(|w| (w[0], w[1], s.half)).collect::<Vec<_>>()
     }).collect();
-    let river_near = Near::reaching(HALF_EXTENT, rivers.iter().map(|r| (r.0, r.1)).collect(), 70.0);
+    let river_near = Near::reaching(d.scale.half_extent, rivers.iter().map(|r| (r.0, r.1)).collect(), 70.0);
     let river = move |p: Vec2| river_near.at(p).iter().map(|i| { let r = rivers[*i as usize]; segment(p, r.0, r.1) - r.2 }).fold(f32::MAX, f32::min).max(0.0);
-    let melt = std::sync::Arc::new(Melt::new(d.melts));
+    let melt = std::sync::Arc::new(Melt::new(d.melts, d.scale.half_extent));
 
     // The places, each at the height of its land.
     let natural = |p: Vec2| (d.relief)(p);
     let mut stands: Vec<Stand> = Vec::new();
-    let mut levels = Levels::new(HALF_EXTENT);
+    let mut levels = Levels::new(d.scale.half_extent);
     let set = |stands: &mut Vec<Stand>, levels: &mut Levels, place: &Place, post: Option<u8>| {
         let board = place.kind.board();
         let mut stand = Stand { kind: place.kind, key: place.key, name: place.name, at: Vec2::new(place.at.0, place.at.1), yaw: place.yaw, level: 0.0, post, board };
@@ -439,7 +584,7 @@ fn plan(d: &'static Design) -> (Ground, Plan4) {
     // Beside every objective, on the best ground there is, vehicles for whoever holds it.
     let objectives: Vec<usize> = (0..stands.len()).filter(|i| !stands[*i].name.is_empty()).collect();
     let mut errands: Vec<(usize, usize, f32, bool)> = Vec::new();
-    for (post, i) in objectives.iter().copied().enumerate() {
+    for (post, i) in objectives.iter().copied().enumerate().filter(|_| d.scale.battle) {
         let (at, reach) = (stands[i].at, stands[i].reach());
         let best = (0..48)
             .map(|k| {
@@ -475,7 +620,9 @@ fn plan(d: &'static Design) -> (Ground, Plan4) {
     let bridges = std::mem::take(&mut works.bridges);
     let landings: Vec<Level> = bridges.iter().flat_map(|bridge| {
         let way = (bridge.b - bridge.a).normalize_or(Vec2::X);
-        [(bridge.a, -way), (bridge.b, way)].map(|(end, out)| Level { at: end + out * 5.0, half: Vec2::new(8.0, bridge.width * 0.5 + 1.5), yaw: f32::atan2(-way.y, way.x), height: bridge.deck, margin: 20.0 })
+        // (Where people only walk, the ground need not lie so level before it.)
+        let (on, half, margin) = if d.scale.battle { (5.0, 8.0, 20.0) } else { (0.8, 2.2, 7.0) };
+        [(bridge.a, -way), (bridge.b, way)].map(|(end, out)| Level { at: end + out * on, half: Vec2::new(half, bridge.width * 0.5 + if d.scale.battle { 1.5 } else { 0.3 }), yaw: f32::atan2(-way.y, way.x), height: bridge.deck, margin })
     }).collect();
     landings.iter().for_each(|l| levels.push(*l));
     let mut roads = std::mem::take(&mut works.roads);
@@ -483,20 +630,20 @@ fn plan(d: &'static Design) -> (Ground, Plan4) {
 
     // The towns.
     let mut houses: Vec<House> = Vec::new();
-    let solid = |p: Vec2| (d.shore)(p) > 24.0 && river(p) > 22.0 && melt.at(p).0 > 26.0;
+    let solid = |p: Vec2| (d.shore)(p) > d.scale.house_shore.0 && river(p) > d.scale.house_shore.1 && melt.at(p).0 > d.scale.survey * 2.2;
     for town in d.towns {
         if let Some(i) = key(town.key) {
-            settle::grow(town, &stands[i], &mut rng, &mut roads, &mut levels, &mut houses, &natural, &solid);
+            settle::grow(town, d.scale, &stands[i], &mut rng, &mut roads, &mut levels, &mut houses, &natural, &solid);
         }
     }
-    let mut lanes: Vec<Lane> = roads.iter().map(|r| r.lay(&levels, &natural)).collect();
+    let mut lanes: Vec<Lane> = roads.iter().map(|r| r.lay(d.scale, &levels, &natural)).collect();
     level_junctions(&mut lanes, &bridges);
     let lane_piece: Vec<(u16, u16)> = lanes.iter().enumerate().flat_map(|(k, l)| (0..l.line.len() - 1).map(move |n| (k as u16, n as u16))).collect();
     let spans = || lane_piece.iter().map(|(k, n)| (lanes[*k as usize].line[*n as usize], lanes[*k as usize].line[*n as usize + 1])).collect::<Vec<_>>();
-    let lane_near = Near::new(HALF_EXTENT, spans());
+    let lane_near = Near::new(d.scale.half_extent, spans());
     // Where a road goes over shallows there is land under it.
     let banks: Vec<(Vec2, Vec2)> = lanes.iter().zip(&roads).filter(|(_, r)| r.dry).flat_map(|(l, _)| l.line.windows(2).map(|w| (w[0], w[1]))).collect();
-    let bank_near = Near::reaching(HALF_EXTENT, banks, BANK + 50.0);
+    let bank_near = Near::reaching(d.scale.half_extent, banks, BANK + 50.0);
     let shore = move |p: Vec2| {
         let land = (d.shore)(p);
         if land > 60.0 || bank_near.pieces.is_empty() {
@@ -509,7 +656,7 @@ fn plan(d: &'static Design) -> (Ground, Plan4) {
     let hq = [0u8, 1].map(|t| stands.iter().find(|s| s.kind == Kind::Headquarters(t)).map_or(Vec2::ZERO, |s| s.at));
     let slope = |p: Vec2| (natural(p + Vec2::X * 6.0) - natural(p - Vec2::X * 6.0)).abs().max((natural(p + Vec2::Y * 6.0) - natural(p - Vec2::Y * 6.0)).abs()) / 12.0;
     let mut trenches: Vec<Vec<Vec2>> = Vec::new();
-    for i in &objectives {
+    for i in objectives.iter().filter(|_| d.scale.battle) {
         let s = &stands[*i];
         let far = d.towns.iter().find(|t| t.key == s.key).map_or(s.reach(), |t| t.reach * 0.85) + rng.range(26.0, 44.0);
         for enemy in hq {
@@ -533,10 +680,10 @@ fn plan(d: &'static Design) -> (Ground, Plan4) {
             }
         }
     }
-    let trench_near = Near::along(HALF_EXTENT, &trenches);
+    let trench_near = Near::along(d.scale.half_extent, &trenches);
     // Craters, thick round the objectives.
     let mut craters: Vec<Crater> = Vec::new();
-    for _ in 0..9000 {
+    for _ in 0..if d.scale.battle { 9000 } else { 0 } {
         if craters.len() >= 520 {
             break;
         }
@@ -549,8 +696,9 @@ fn plan(d: &'static Design) -> (Ground, Plan4) {
         craters.push(Crater { at: p, r, depth: r * rng.range(0.26, 0.36) });
     }
     let points: Vec<Vec2> = objectives.iter().map(|i| stands[*i].at).collect();
-    let front = move |p: Vec2| points.iter().map(|q| smooth((210.0 - q.distance(p)) / 130.0)).fold(0.0, f32::max);
-    let mut stacks = shore::stacks(d.seed, &shore, 90, HALF_EXTENT);
+    let battle = d.scale.battle;
+    let front = move |p: Vec2| if !battle { 0.0 } else { points.iter().map(|q| smooth((210.0 - q.distance(p)) / 130.0)).fold(0.0, f32::max) };
+    let mut stacks = shore::stacks(d.seed, &shore, if d.scale.battle { 90 } else { 22 }, d.scale.half_extent);
     // (None where a bridge goes.)
     stacks.retain(|s| bridges.iter().all(|b| segment(s.at, b.a, b.b) > s.wide * 1.25 + b.width));
     let lava = melt.clone();
@@ -564,11 +712,15 @@ fn plan(d: &'static Design) -> (Ground, Plan4) {
         lava: Box::new(move |p| lava.at(p)),
         landings,
         bridges: bridges.clone(),
-        gentle: 1.0,
+        // (On foot a gorge may be a gorge.)
+        gentle: if d.scale.battle { 1.0 } else { 0.0 },
+        banks: if d.scale.battle { RIVER_BANKS } else { BROOK_BANKS },
+        brisk: if d.scale.battle { 1.0 } else { 1.7 },
         palette: d.palette,
         front: Box::new(front),
         tint: d.tint,
         open: d.open,
+        rocky: d.rocky,
         wood: wild::woods(d),
         litter: (d.litter, 0.8),
         plot: wild::plots(d),
@@ -576,7 +728,7 @@ fn plan(d: &'static Design) -> (Ground, Plan4) {
         lanes,
         lane_near,
         lane_piece,
-        ..Ground::laid(HALF_EXTENT, Vec::new(), trenches, craters, Vec::new())
+        ..Ground::laid(d.scale.half_extent, Vec::new(), trenches, craters, Vec::new())
     };
     (ground, Plan4 { stands, houses, bridges })
 }

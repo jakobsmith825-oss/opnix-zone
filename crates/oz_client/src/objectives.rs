@@ -181,7 +181,7 @@ fn wide(point: &oz_sim::objective::Point) -> bool {
 }
 
 fn place(map: &oz_core::worldgen::World, index: usize) -> &'static str {
-    map.war.as_ref().and_then(|w| w.points.get(index)).map_or("", |(name, _)| name)
+    map.points().get(index).map_or("", |(name, _)| name)
 }
 
 /// What the objective looks like from where the local player stands.

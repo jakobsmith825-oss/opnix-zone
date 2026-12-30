@@ -84,7 +84,7 @@ impl Plugin for DevShotsPlugin {
             app.add_systems(Update, (move |mut state: ResMut<MatchState>| state.time_mode = hour).run_if(in_state(MatchPhase::Active)));
         }
         if std::env::var("OPNIX_EYE").is_ok() {
-            app.add_systems(PostUpdate, free_eye.after(crew_view).before(bevy::transform::TransformSystems::Propagate).run_if(in_state(MatchPhase::Active)));
+            app.add_systems(PostUpdate, free_eye.after(crew_view).before(bevy::transform::TransformSystems::Propagate).before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate).run_if(in_state(MatchPhase::Active)));
         }
         if std::env::var("OPNIX_FILM").is_ok() {
             app.init_resource::<Film>()

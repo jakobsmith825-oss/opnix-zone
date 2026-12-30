@@ -5,13 +5,8 @@
 use super::*;
 use std::{cmp::Reverse, collections::BinaryHeap};
 
-/// The size of the squares a road is looked for in.
-const SQUARE: f32 = 12.0;
-/// A grade that begins to hurt, and one no road takes.
-const EASY: f32 = 0.07;
-const STEEPEST: f32 = 0.5;
-/// How steep a road may be once it is cut and banked.
-const GRADE: f32 = 0.15;
+/// A grade no road takes.
+const STEEPEST: f32 = 0.6;
 /// What a metre on an existing road costs, next to one across country; the same over water, on
 /// a bridge that is there or a new one: a second crossing beats a long way round to the first.
 const ON_ROAD: f32 = 0.4;
@@ -20,12 +15,6 @@ const OVER_SHALLOWS: f32 = 2.2;
 
 /// The highest a bridge lies over water: on bluffs its roads are cut down to it (metres).
 const HIGHEST: f32 = 14.0;
-/// How near another's ends a new bridge's have to be to be the same bridge.
-const SAME: f32 = 90.0;
-
-/// The narrowest road over a bridge: two vehicles can pass.
-const NARROWEST: f32 = 8.0;
-
 /// A road as it was found: its line, how wide it is, and whether it brings its own ground.
 pub(super) struct Road {
     pub line: Vec<Vec2>,
@@ -35,26 +24,25 @@ pub(super) struct Road {
 
 impl Road {
     /// Cut and banked into the land.
-    pub fn lay(&self, levels: &Levels, natural: &dyn Fn(Vec2) -> f32) -> Lane {
+    pub fn lay(&self, scale: &Scale, levels: &Levels, natural: &dyn Fn(Vec2) -> f32) -> Lane {
         let line = evenly(&self.line, 2.0);
         let raw: Vec<f32> = line.iter().map(|p| levels.over(*p, natural(*p)).max(1.5)).collect();
         let n = line.len() as isize;
         let mut level = raw.clone();
         for _ in 0..2 {
             let was = level.clone();
-            const EACH_WAY: isize = 10;
             for i in 0..n {
                 // (Less at the ends, which have to meet whatever is there.)
-                let reach = EACH_WAY.min(i).min(n - 1 - i);
+                let reach = scale.even.min(i).min(n - 1 - i);
                 level[i as usize] = (i - reach..=i + reach).map(|k| was[k as usize]).sum::<f32>() / (2 * reach + 1) as f32;
             }
         }
         // No steeper than can be driven: what is too high is cut down to it, from both ends.
         for i in 1..level.len() {
-            level[i] = level[i].min(level[i - 1] + GRADE * line[i].distance(line[i - 1]));
+            level[i] = level[i].min(level[i - 1] + scale.grade * line[i].distance(line[i - 1]));
         }
         for i in (0..level.len() - 1).rev() {
-            level[i] = level[i].min(level[i + 1] + GRADE * line[i].distance(line[i + 1]));
+            level[i] = level[i].min(level[i + 1] + scale.grade * line[i].distance(line[i + 1]));
         }
         Lane { line, level, width: self.width }
     }
@@ -93,6 +81,7 @@ fn eased(line: &[Vec2]) -> Vec<Vec2> {
 
 /// The road builders' map of the land.
 pub(super) struct Works {
+    scale: &'static Scale,
     side: usize,
     height: Vec<f32>,
     /// Water or worse, by square, and whether a road is on it already.
@@ -107,25 +96,25 @@ pub(super) struct Works {
 
 impl Works {
     pub fn new(d: &Design, river: &dyn Fn(Vec2) -> f32, melt: &Melt, levels: &Levels) -> Self {
-        let side = (2.0 * HALF_EXTENT / SQUARE) as usize + 1;
-        let mut w = Self { side, height: Vec::new(), wet: Vec::new(), road: vec![false; side * side], built: Vec::new(), leaps: Vec::new(), roads: Vec::new(), bridges: Vec::new() };
+        let side = (2.0 * d.scale.half_extent / d.scale.survey) as usize + 1;
+        let mut w = Self { scale: d.scale, side, height: Vec::new(), wet: Vec::new(), road: vec![false; side * side], built: Vec::new(), leaps: Vec::new(), roads: Vec::new(), bridges: Vec::new() };
         for i in 0..side * side {
             let p = w.spot(i);
             w.height.push(levels.over(p, (d.relief)(p)));
-            let wet = (d.shore)(p) < 18.0 || river(p) < 11.0 || melt.at(p).0 < 13.0;
-            w.wet.push(wet && levels.outside(p) > 10.0);
-            w.built.push(levels.outside(p) < 7.0);
+            let wet = (d.shore)(p) < d.scale.road_shore.0 || river(p) < d.scale.road_shore.1 || melt.at(p).0 < d.scale.survey * 1.1;
+            w.wet.push(wet && levels.outside(p) > d.scale.survey * 0.8);
+            w.built.push(levels.outside(p) < d.scale.survey * 0.6);
         }
         w.leaps = d.leaps.iter().map(|(a, b)| (w.square(Vec2::new(a.0, a.1)), w.square(Vec2::new(b.0, b.1)))).collect();
         w
     }
 
     fn spot(&self, i: usize) -> Vec2 {
-        Vec2::new((i % self.side) as f32, (i / self.side) as f32) * SQUARE - HALF_EXTENT
+        Vec2::new((i % self.side) as f32, (i / self.side) as f32) * self.scale.survey - self.scale.half_extent
     }
 
     fn square(&self, p: Vec2) -> usize {
-        let at = |v: f32| (((v + HALF_EXTENT) / SQUARE).round().max(0.0) as usize).min(self.side - 1);
+        let at = |v: f32| (((v + self.scale.half_extent) / self.scale.survey).round().max(0.0) as usize).min(self.side - 1);
         at(p.y) * self.side + at(p.x)
     }
 
@@ -165,10 +154,10 @@ impl Works {
             let end = k == 0 || k == last;
             if self.road[*i] && !end {
                 if run.len() > 1 {
-                    run.push(self.nearest(p, 26.0).unwrap_or(p));
+                    run.push(self.nearest(p, self.scale.survey * 2.2).unwrap_or(p));
                     fresh.push(std::mem::take(&mut run));
                 }
-                run = vec![self.nearest(p, 26.0).unwrap_or(p)];
+                run = vec![self.nearest(p, self.scale.survey * 2.2).unwrap_or(p)];
             } else if !end {
                 run.push(p);
             }
@@ -177,7 +166,7 @@ impl Works {
         fresh.push(run);
         for line in fresh {
             let long: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum();
-            if line.len() >= 2 && long > 5.0 {
+            if line.len() >= 2 && long > self.scale.survey * 0.4 {
                 self.build(&line, width, dry);
             }
         }
@@ -186,7 +175,7 @@ impl Works {
     /// Lays a new road along `line`, with a bridge wherever it is over water.
     fn build(&mut self, line: &[Vec2], width: f32, dry: bool) {
         let wet: Vec<bool> = line.iter().map(|p| self.wet[self.square(*p)] && !dry).collect();
-        let leap = |a: Vec2, b: Vec2| a.distance(b) > SQUARE * 4.0;
+        let leap = |a: Vec2, b: Vec2| a.distance(b) > self.scale.survey * 4.0;
         let mut part: Vec<Vec2> = vec![line[0]];
         let mut i = 1;
         while i < line.len() {
@@ -203,20 +192,20 @@ impl Works {
             }
             let (a, b) = (line[i - 1], line[end]);
             // (Not a second one beside one that is there.)
-            let twin = self.bridges.iter().flat_map(|o| [(o.a, o.b), (o.b, o.a)]).find(|(p, q)| p.distance(a) < SAME && q.distance(b) < SAME);
+            let twin = self.bridges.iter().flat_map(|o| [(o.a, o.b), (o.b, o.a)]).find(|(p, q)| p.distance(a) < self.scale.same && q.distance(b) < self.scale.same);
             let (a, b) = twin.unwrap_or((a, b));
             let height = |p: Vec2| self.height[self.square(p)];
             let deck = if wet[i] { DECK.max(height(a).min(height(b)).min(HIGHEST)) } else { (height(a) + height(b)) * 0.5 };
             let way = (b - a).normalize_or(Vec2::X);
             // (The roads run up square to it.)
-            part.push(a - way * 9.0);
+            part.push(a - way * self.scale.run_up);
             part.push(a + way * 1.0);
             self.finish(&mut part, width, dry);
             if twin.is_none() {
-                self.bridges.push(Bridge { a, b, width: width.max(NARROWEST) + 1.0, deck });
+                self.bridges.push(Bridge { a, b, width: width.max(self.scale.bridge) + if self.scale.battle { 1.0 } else { 0.0 }, deck });
                 self.mark(&[a, b]);
             }
-            part = vec![b - way * 1.0, b + way * 9.0];
+            part = vec![b - way * 1.0, b + way * self.scale.run_up];
             i = end + 1;
         }
         self.finish(&mut part, width, dry);
@@ -273,8 +262,8 @@ impl Works {
                     continue;
                 }
                 let j = nz as usize * self.side + nx as usize;
-                let long = SQUARE * ((dx * dx + dz * dz) as f32).sqrt();
-                let near_end = self.spot(j).distance(from) < 30.0 || self.spot(j).distance(to) < 30.0;
+                let long = self.scale.survey * ((dx * dx + dz * dz) as f32).sqrt();
+                let near_end = self.spot(j).distance(from) < self.scale.survey * 2.5 || self.spot(j).distance(to) < self.scale.survey * 2.5;
                 let cost = if self.road[j] && self.road[i] {
                     if !self.wet[j] || !self.wet[i] { ON_ROAD } else if dry { OVER_SHALLOWS } else { OVER_WATER }
                 } else if self.wet[j] || self.wet[i] {
@@ -284,14 +273,14 @@ impl Works {
                     if grade > STEEPEST {
                         continue;
                     }
-                    1.0 + (grade / EASY).powi(2) * 1.4 + if self.built[j] && !near_end { 24.0 } else { 0.0 }
+                    1.0 + (grade / self.scale.easy).powi(2) * 1.4 + if self.built[j] && !near_end { 24.0 } else { 0.0 }
                 };
                 step(j, cost * long, &mut best, &mut back, &mut open);
             }
             for (a, b) in &self.leaps {
                 if i == *a || i == *b {
                     let j = if i == *a { *b } else { *a };
-                    step(j, self.spot(i).distance(self.spot(j)) * 1.5, &mut best, &mut back, &mut open);
+                    step(j, self.spot(i).distance(self.spot(j)) * if self.scale.battle { 1.5 } else { ON_ROAD }, &mut best, &mut back, &mut open);
                 }
             }
         }

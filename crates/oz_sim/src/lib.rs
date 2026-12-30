@@ -217,6 +217,7 @@ impl Plugin for SimPlugin {
             .add_systems(Update, war::crew::crew_bots.in_set(SimSet::Logic).after(bots::drive_bots).after(bots::hazards::evade).before(player::enforce_headroom).run_if(war::motorised))
             .add_systems(Update, war::vehicle::fire_guns.in_set(SimSet::Logic).after(weapons::fire_weapons).before(combat::fly_projectiles).run_if(war::motorised))
             .add_systems(Update, war::crush.in_set(SimSet::Resolve).after(breakables::collect_blasts).before(breakables::break_things).run_if(war::motorised))
+            .add_systems(Update, war::burn.in_set(SimSet::Resolve).after(combat::resolve_hits).before(war::run_war).before(versus::update_roster).run_if(in_state(Active)).run_if(authority))
             .add_systems(Update, (war::vehicle::wear_vehicles, war::run_war, war::vehicle::set_down).chain().in_set(SimSet::Resolve).after(combat::resolve_hits).before(versus::update_roster).run_if(war::motorised))
             .add_systems(OnExit(Active), (replay::archive::close, session::cleanup_match).chain());
         profile::install(app);

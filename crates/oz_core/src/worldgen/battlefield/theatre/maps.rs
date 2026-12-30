@@ -12,40 +12,46 @@ pub(super) const ALL: [(Layout, &Design); 5] = [
     (Layout::TwinCities, &TWIN_CITIES),
 ];
 
-const fn place(key: &'static str, name: &'static str, kind: Kind, at: (f32, f32), yaw: f32) -> Place {
+/// No bare rock but on the slopes.
+pub(super) const NO_ROCK: fn(Vec2) -> f32 = |_| 0.0;
+
+pub(super) const fn place(key: &'static str, name: &'static str, kind: Kind, at: (f32, f32), yaw: f32) -> Place {
     Place { key, name, kind, at, yaw, level: None }
 }
 
-const fn town(key: &'static str, reach: f32, streets: usize, houses: usize, style: Style) -> Town {
+pub(super) const fn town(key: &'static str, reach: f32, streets: usize, houses: usize, style: Style) -> Town {
     Town { key, reach, streets, houses, style }
 }
 
 /// A road over land and bridges; one along a bank through the shallows.
-const fn road(a: &'static str, b: &'static str, width: f32) -> Link {
+pub(super) const fn road(a: &'static str, b: &'static str, width: f32) -> Link {
     Link(a, b, width, false)
 }
-const fn bank(a: &'static str, b: &'static str, width: f32) -> Link {
+pub(super) const fn bank(a: &'static str, b: &'static str, width: f32) -> Link {
     Link(a, b, width, true)
 }
 
+/// The leaves of an autumn wood.
+pub(super) const AUTUMN: [[Paint; 2]; 4] = [[Paint::Amber, Paint::LeafLight], [Paint::Maple, Paint::Amber], [Paint::Maple, Paint::Maple], [Paint::LeafLight, Paint::Moss]];
+
 /// Colours are written as they are seen.
-const fn rgb(r: u8, g: u8, b: u8) -> [f32; 3] {
+pub(super) const fn rgb(r: u8, g: u8, b: u8) -> [f32; 3] {
     [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]
 }
 
 /// 1 at `at`, falling to 0 at `reach` from it.
-fn hill(p: Vec2, at: (f32, f32), reach: f32) -> f32 {
+pub(super) fn hill(p: Vec2, at: (f32, f32), reach: f32) -> f32 {
     smooth(1.0 - p.distance(Vec2::new(at.0, at.1)) / reach)
 }
 
 /// Crests of rock: 0 to 1, sharp at the top.
-fn crests(seed: u64, p: Vec2, size: f32) -> f32 {
+pub(super) fn crests(seed: u64, p: Vec2, size: f32) -> f32 {
     let one = |s: u64, k: f32| 1.0 - (2.2 * noise::fbm(seed ^ s, p.x * k / size, p.y * k / size, 2)).abs().min(1.0);
     0.62 * one(1, 1.0) + 0.27 * one(2, 2.7) + 0.11 * one(3, 7.9)
 }
 
 /// A chain of mountains along a line of (x, z, height, how far its foot is).
-fn chain(p: Vec2, line: &[(f32, f32, f32, f32)]) -> f32 {
+pub(super) fn chain(p: Vec2, line: &[(f32, f32, f32, f32)]) -> f32 {
     line.windows(2).map(|w| {
         let (a, b) = (Vec2::new(w[0].0, w[0].1), Vec2::new(w[1].0, w[1].1));
         let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
@@ -56,21 +62,21 @@ fn chain(p: Vec2, line: &[(f32, f32, f32, f32)]) -> f32 {
 }
 
 /// How far a spot is from a winding line of (x, z).
-fn off(p: Vec2, line: &[(f32, f32)]) -> f32 {
+pub(super) fn off(p: Vec2, line: &[(f32, f32)]) -> f32 {
     line.windows(2).map(|w| segment(p, Vec2::new(w[0].0, w[0].1), Vec2::new(w[1].0, w[1].1))).fold(f32::MAX, f32::min)
 }
 
 /// The land `h`, gentle and `level` high about a place that needs room.
-fn eased(h: f32, p: Vec2, at: (f32, f32), room: f32, level: f32) -> f32 {
+pub(super) fn eased(h: f32, p: Vec2, at: (f32, f32), room: f32, level: f32) -> f32 {
     mix(h, level + (h - level) * 0.12, hill(p, at, room * 1.7).powf(0.6))
 }
 
 /// A coast's raggedness, in metres: great bights and small ones.
-fn ragged(seed: u64, p: Vec2, great: f32, small: f32) -> f32 {
+pub(super) fn ragged(seed: u64, p: Vec2, great: f32, small: f32) -> f32 {
     great * noise::fbm(seed ^ 0xc0, p.x * 0.0036, p.y * 0.0036, 3) + small * noise::fbm(seed ^ 0xc1, p.x * 0.017, p.y * 0.017, 2)
 }
 
-fn open_sea(_: Vec2) -> f32 {
+pub(super) fn open_sea(_: Vec2) -> f32 {
     1.0
 }
 
@@ -104,7 +110,9 @@ fn off_ice(p: Vec2) -> f32 {
 
 const WHITE_RIDGE: Design = Design {
     seed: RIDGE_SEED,
+    scale: &GREAT,
     biome: Biome::FrostbiteStation,
+    look: Look { floor: Floor::Snow, stone: Paint::Rock, wall: Paint::Cobble, track: Paint::Cobble, leaves: &[[Paint::LeafLight, Paint::Leaf]], noon: 7600.0, air: [0.80, 0.87, 0.95] },
     palette: Palette {
         turf: [rgb(214, 232, 255), rgb(182, 206, 238)],
         mud: rgb(128, 128, 136),
@@ -179,6 +187,7 @@ const WHITE_RIDGE: Design = Design {
         if y < 7.0 { c.lerp(ice_colour, ice * smooth((up - 0.95) / 0.04)) } else { c }
     },
     open: |p| off_ice(p) < 5.0,
+    rocky: NO_ROCK,
     rivers: &[],
     melts: &[],
     green: Green { pines: 0.95, palms: 0.0, cactus: 0.0, dead: 0.06, rocks: 520 },
@@ -219,7 +228,9 @@ fn table(p: Vec2) -> f32 {
 
 const DUST_BASIN: Design = Design {
     seed: DUST_SEED,
+    scale: &GREAT,
     biome: Biome::EmberAtoll,
+    look: Look { floor: Floor::Desert, stone: Paint::RedRock, wall: Paint::Adobe, track: Paint::Sand, leaves: &[[Paint::Scrub, Paint::Moss]], noon: 4600.0, air: [0.93, 0.76, 0.55] },
     palette: Palette {
         turf: [rgb(214, 146, 86), rgb(196, 122, 68)],
         mud: rgb(150, 96, 62),
@@ -293,6 +304,7 @@ const DUST_BASIN: Design = Design {
         c.lerp(white, salt * smooth((up - 0.94) / 0.04)).lerp(cliff, smooth((0.88 - up) / 0.1) * smooth((y - 8.0) / 5.0))
     },
     open: |p| p.distance(Vec2::new(PAN.0, PAN.1)) < 400.0,
+    rocky: NO_ROCK,
     rivers: &[Stream { line: &[(-255.0, 318.0, 0.0), (-240.0, 345.0, 0.0), (-205.0, 352.0, 0.0)], half: 17.0 }],
     melts: &[],
     green: Green { pines: 0.0, palms: 0.16, cactus: 0.62, dead: 0.22, rocks: 760 },
@@ -318,7 +330,9 @@ const CINDER_LAND: [(f32, f32, f32); 21] = [
 
 const CINDER_BAY: Design = Design {
     seed: CINDER_SEED,
+    scale: &GREAT,
     biome: Biome::BlackwaterCaldera,
+    look: Look { floor: Floor::Ash, stone: Paint::Basalt, wall: Paint::Cobble, track: Paint::Basalt, leaves: &[[Paint::Scrub, Paint::Moss]], noon: 4000.0, air: [0.50, 0.38, 0.36] },
     palette: Palette {
         turf: [rgb(40, 40, 47), rgb(60, 57, 63)],
         mud: rgb(34, 32, 36),
@@ -387,6 +401,7 @@ const CINDER_BAY: Design = Design {
         c.lerp(Vec3::from(rgb(104, 46, 36)), 0.8 * red).lerp(Vec3::from(rgb(128, 124, 124)), 0.55 * ash).lerp(Vec3::from(rgb(78, 88, 48)), 0.5 * moss)
     },
     open: |_| false,
+    rocky: NO_ROCK,
     rivers: &[],
     melts: &[
         Stream { line: &[(0.0, -850.0, 104.0)], half: 58.0 },
@@ -421,7 +436,9 @@ const CORAL_LAND: [(f32, f32, f32); 34] = [
 
 const CORAL_RING: Design = Design {
     seed: CORAL_SEED,
+    scale: &GREAT,
     biome: Biome::EmberAtoll,
+    look: Look { floor: Floor::Jungle, stone: Paint::Cobble, wall: Paint::Cobble, track: Paint::Sand, leaves: &[[Paint::LeafLight, Paint::Moss]], noon: 5600.0, air: [0.62, 0.86, 0.95] },
     palette: Palette {
         turf: [rgb(74, 148, 62), rgb(128, 176, 78)],
         mud: rgb(140, 116, 78),
@@ -488,6 +505,7 @@ const CORAL_RING: Design = Design {
         c.lerp(Vec3::from(rgb(206, 120, 104)), 0.6 * coral).lerp(Vec3::from(rgb(38, 104, 52)), 0.75 * jungle)
     },
     open: |_| false,
+    rocky: NO_ROCK,
     rivers: &[],
     melts: &[],
     green: Green { pines: 0.0, palms: 0.66, cactus: 0.0, dead: 0.0, rocks: 330 },
@@ -516,7 +534,9 @@ const EYOT: [(f32, f32, f32); 3] = [(50.0, -130.0, 60.0), (30.0, 10.0, 88.0), (-
 
 const TWIN_CITIES: Design = Design {
     seed: TWIN_SEED,
+    scale: &GREAT,
     biome: Biome::IronShoals,
+    look: Look { floor: Floor::Autumn, stone: Paint::Rock, wall: Paint::Cobble, track: Paint::Cobble, leaves: &AUTUMN, noon: 3900.0, air: [0.86, 0.80, 0.70] },
     palette: Palette {
         turf: [rgb(168, 134, 60), rgb(134, 124, 66)],
         mud: rgb(98, 80, 62),
@@ -600,6 +620,7 @@ const TWIN_CITIES: Design = Design {
         c.lerp(Vec3::from(rgb(178, 84, 38)), 0.6 * leaves * (1.0 - city)).lerp(Vec3::from(rgb(134, 134, 132)), 0.8 * city * smooth((up - 0.85) / 0.08))
     },
     open: |_| false,
+    rocky: NO_ROCK,
     rivers: &[],
     melts: &[],
     green: Green { pines: 0.22, palms: 0.0, cactus: 0.0, dead: 0.05, rocks: 420 },

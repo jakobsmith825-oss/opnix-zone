@@ -271,7 +271,7 @@ impl World {
             let b = p + out * (j as f32 * 0.42);
             let lo = a.min(b) - side * width * 0.5;
             let hi = a.max(b) + side * width * 0.5;
-            self.solid(Aabb::span(Vec3::new(lo.x, top - 1.2, lo.y), Vec3::new(hi.x, top, hi.y)), Paint::Concrete);
+            self.solid(Aabb::span(Vec3::new(lo.x, top - 1.8, lo.y), Vec3::new(hi.x, top, hi.y)), Paint::Concrete);
         }
     }
 
@@ -625,7 +625,7 @@ impl World {
         self.round(p, 0.27, g - 0.2, g + 1.0, Paint::Wood, 10);
         self.lathe(p, &[(0.22, g + 1.0), (0.06, g + height * 0.85)], Paint::Wood, 8);
         let mut rng = self.detail_rng(p, 0x91e);
-        let snowed = self.recipe.layout == super::Layout::WhiteRidge;
+        let snowed = self.recipe.layout.floor() == super::Floor::Snow;
         let tiers = 4;
         let span = height - 4.2;
         for i in 0..tiers {

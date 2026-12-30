@@ -126,7 +126,7 @@ fn plain_tree(art: &Art, mesh: &mut MeshBuilder, prop: &Prop, layout: oz_core::w
         return;
     }
     let ring = |k: i32| at + Vec3::Y * s * fat + Quat::from_rotation_y(prop.yaw + k as f32 * std::f32::consts::TAU / sides as f32) * Vec3::Z * s * wide * if k.rem_euclid(sides) % 2 == 0 { 1.08 } else { 0.92 };
-    let snowed = layout == oz_core::worldgen::Layout::WhiteRidge && prop.kind == PropKind::Pine;
+    let snowed = layout.floor() == oz_core::worldgen::Floor::Snow && prop.kind == PropKind::Pine;
     for k in 0..sides {
         let paint = if snowed && k % 2 == 0 { Paint::Frost } else if k % 3 == 0 { light } else { dark };
         art.add_triangle(mesh, [ring(k), ring(k + 1), at + Vec3::Y * s * high], paint);
@@ -196,7 +196,7 @@ enum Growing {
 }
 
 fn grow_floor(mut commands: Commands, art: Res<Art>, map: Res<Map>, settings: Res<Settings>, mut floor: ResMut<Floor>, mut meshes: ResMut<Assets<Mesh>>, cameras: Query<&Transform, With<WorldCamera>>, mut shown: Query<&mut Visibility>) {
-    if !map.recipe.layout.is_war() || settings.undergrowth == 0 {
+    if !map.recipe.layout.is_country() || settings.undergrowth == 0 {
         if !floor.tiles.is_empty() {
             clear_floor(&mut commands, &mut floor);
         }

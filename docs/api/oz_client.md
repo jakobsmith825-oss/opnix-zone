@@ -2814,12 +2814,6 @@ pub fn surface_uv(paint: Paint) -> [f32; 2]
 UV that selects `paint`'s surface for a vertex (see the module docs).
 
 ```rust
-pub fn ground_uv(layout: oz_core::worldgen::Layout) -> [f32; 2]
-```
-
-UV for a terrain vertex: rippled sand in the desert, snow in the north, earth elsewhere.
-
-```rust
 pub struct SurfacesPlugin;
 ```
 

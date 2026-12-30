@@ -7552,6 +7552,18 @@ pub fn war_orders(
 Authority: what players ask for.
 
 ```rust
+pub fn burn(
+    time: Res<Time>,
+    map: Res<Map>,
+    mut state: ResMut<MatchState>,
+    mut players: Query<(&mut Player, &mut Health, &Transform)>,
+    mut fx: MessageWriter<FxEvent>,
+)
+```
+
+Authority: nobody stands in lava for long, on whatever map it runs.
+
+```rust
 pub fn run_war(
     time: Res<Time>,
     (

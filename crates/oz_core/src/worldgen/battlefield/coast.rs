@@ -484,12 +484,7 @@ impl World {
     /// Lays the surface of the winding roads on the ground cut for them.
     pub(super) fn pave_lanes(&mut self) {
         for (k, lane) in land(self.recipe.layout).lanes.iter().enumerate() {
-            let paint = match self.recipe.layout {
-                _ if lane.width >= 6.0 => Paint::Slate,
-                Layout::WhiteRidge | Layout::TwinCities => Paint::Cobble,
-                Layout::CinderBay => Paint::Basalt,
-                _ => Paint::Sand,
-            };
+            let paint = if lane.width >= 6.0 { Paint::Slate } else { theatre::design(self.recipe.layout).map_or(Paint::Sand, |d| d.look.track) };
             // (Each a hair higher than the last, where they meet.)
             let lift = 0.034 + (k % 8) as f32 * 0.0025;
             let n = lane.line.len();
@@ -725,7 +720,7 @@ impl World {
 
     /// Round tanks of fuel behind an earth bank, pipes between them.
     pub(super) fn fuel_depot(&mut self, rng: &mut Rng, c: Vec2) {
-        self.ground_paint(c.x - 24.0, c.x + 24.0, c.y - 17.0, c.y + 17.0, Paint::Concrete);
+        self.ground_worn(c, Vec2::new(25.0, 18.0), Paint::Concrete);
         for (i, (x, z)) in [(-14.0, -7.0), (0.0, -7.0), (14.0, -7.0), (-14.0, 8.0), (0.0, 8.0)].into_iter().enumerate() {
             let p = c + Vec2::new(x, z);
             let g = self.lowest(p, Vec2::splat(5.0)) - 0.2;
@@ -740,7 +735,7 @@ impl World {
         }
         for i in 0..9 {
             let p = c + Vec2::new(14.0 + rng.range(-3.0, 3.0), 8.0 + rng.range(-3.0, 3.0));
-            if !self.occupied(p, 0.5) {
+            if !self.occupied(p, 0.5) && self.clutter.iter().all(|c| Vec2::new(c.pos.x, c.pos.z).distance(p) > 0.75) {
                 self.clutter.push(Clutter { kind: ClutterKind::Barrel, pos: self.at(p), turned: i % 2 == 0, yaw: 0.0 });
             }
         }

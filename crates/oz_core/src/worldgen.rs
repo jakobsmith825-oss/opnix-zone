@@ -16,6 +16,7 @@
 //! `office`, `station` and `mountain` (the big fixed maps).
 
 mod audit;
+pub mod cover;
 pub mod battlefield;
 mod land;
 mod canvas;
@@ -34,6 +35,7 @@ mod turn;
 mod zombie_maps;
 
 pub use audit::Finding;
+pub use battlefield::theatre::Floor;
 pub use land::{Land, Pose, Stroke};
 pub use paving::Lane;
 pub use themes::Theme;
@@ -226,6 +228,22 @@ pub enum Layout {
     OpenSea,
     /// Forge: a flat green meadow, for villages and woods.
     Meadow,
+    /// Wild: a river gorge through a red desert plateau, a cliff village and bridges over it.
+    RedGorge,
+    /// Wild: a fishing village round a horseshoe bay, a lighthouse on the point.
+    GullCove,
+    /// Wild: a marble quarry, stepping down round a turquoise pool.
+    OldQuarry,
+    /// Wild: a monastery on top of a peak in the mist, bamboo and terraces below.
+    CloudAbbey,
+    /// Wild: a research station on a frozen lake in a bowl of snow.
+    FrostHollow,
+    /// Wild: a stepped temple in a flooded jungle.
+    SunkenTemple,
+    /// Wild: windmills on rolling downs, lavender and wheat between hedges.
+    MillersDowns,
+    /// Wild: a power works among basalt columns and streams of lava.
+    EmberHollow,
 }
 
 /// How big a versus map is: the lobby's MAP SIZE setting picks from the maps of one size.
@@ -270,25 +288,32 @@ impl Layout {
 
     /// What loose rocks and crags are made of here.
     pub fn stone(self) -> Paint {
-        match self {
-            Layout::DustBasin => Paint::RedRock,
-            Layout::CinderBay => Paint::Basalt,
-            Layout::CoralRing => Paint::Cobble,
-            _ => Paint::Rock,
-        }
+        battlefield::theatre::stone(self).unwrap_or(Paint::Rock)
     }
 
     /// The leaves of a tree or bush here, light and dark; `roll` (any whole number) picks one of
     /// the kinds that grow together.
     pub fn leaves(self, roll: i32) -> [Paint; 2] {
-        match self {
-            // Autumn.
-            Layout::TwinCities => [[Paint::Mustard, Paint::Thatch], [Paint::Coral, Paint::Rust], [Paint::Brick, Paint::Rust], [Paint::LeafLight, Paint::Moss]][roll.rem_euclid(4) as usize],
-            Layout::CoralRing => [Paint::LeafLight, Paint::Moss],
-            Layout::DustBasin => [Paint::Olive, Paint::Moss],
-            Layout::CinderBay => [Paint::Olive, Paint::Moss],
-            _ => [Paint::LeafLight, Paint::Leaf],
-        }
+        battlefield::theatre::leaves(self, roll).unwrap_or([Paint::LeafLight, Paint::Leaf])
+    }
+
+    /// What is underfoot here, and so what grows.
+    pub fn floor(self) -> Floor {
+        battlefield::theatre::floor(self).unwrap_or(Floor::Meadow)
+    }
+
+    /// The small maps made as open country: organic ground, winding paths, woods and undergrowth.
+    pub const WILD: [Layout; 8] = [Layout::RedGorge, Layout::GullCove, Layout::OldQuarry, Layout::CloudAbbey, Layout::FrostHollow, Layout::SunkenTemple, Layout::MillersDowns, Layout::EmberHollow];
+
+    /// Whether this is one of [`Layout::WILD`].
+    pub fn is_wild(self) -> bool {
+        Self::WILD.contains(&self)
+    }
+
+    /// Whether the map is open country with a coast, roads that wind and things that grow: the
+    /// battlefields and the small wild maps.
+    pub fn is_country(self) -> bool {
+        self.is_war() || self.is_wild()
     }
 
     /// The battlefields four kilometres across.
@@ -307,8 +332,8 @@ impl Layout {
     }
 
     /// Versus map choices: the random town, then the fixed maps, then the smaller random towns.
-    pub const VERSUS: [Layout; 14] =
-        [Layout::Town, Layout::Crossroads, Layout::Dockyard, Layout::OfficeTower, Layout::SpaceStation, Layout::Mountainside, Layout::SmallTown, Layout::MediumTown, Layout::Shipyard, Layout::TrainStation, Layout::ShipyardSmall, Layout::ShipyardLarge, Layout::TrainStationSmall, Layout::TrainStationLarge];
+    pub const VERSUS: [Layout; 22] =
+        [Layout::Town, Layout::Crossroads, Layout::Dockyard, Layout::OfficeTower, Layout::SpaceStation, Layout::Mountainside, Layout::SmallTown, Layout::MediumTown, Layout::Shipyard, Layout::TrainStation, Layout::ShipyardSmall, Layout::ShipyardLarge, Layout::TrainStationSmall, Layout::TrainStationLarge, Layout::RedGorge, Layout::GullCove, Layout::OldQuarry, Layout::CloudAbbey, Layout::FrostHollow, Layout::SunkenTemple, Layout::MillersDowns, Layout::EmberHollow];
 
     pub fn transport_size(self, size: MapSize) -> Option<Self> {
         match self {
@@ -330,9 +355,12 @@ impl Layout {
     /// Which size class the map belongs to.
     pub fn size(self) -> MapSize {
         match self {
+            layout if layout.is_wild() => MapSize::Large,
             Layout::SmallTown | Layout::Crossroads | Layout::Dockyard | Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::ShipyardSmall | Layout::TrainStationSmall | Layout::ProvingField | Layout::Hangar | Layout::OpenSea | Layout::Meadow => MapSize::Small,
             Layout::MediumTown | Layout::OfficeTower | Layout::SpaceStation | Layout::Shipyard | Layout::TrainStation => MapSize::Medium,
             Layout::Town | Layout::Mountainside | Layout::Archipelago | Layout::ShipyardLarge | Layout::TrainStationLarge | Layout::Metropolis | Layout::Battlefield | Layout::BrokenCoast | Layout::WhiteRidge | Layout::DustBasin | Layout::CinderBay | Layout::CoralRing | Layout::TwinCities => MapSize::Large,
+            // (All of them wild, seen to above.)
+            _ => MapSize::Large,
         }
     }
 
@@ -358,6 +386,14 @@ impl Layout {
             Layout::CinderBay => "CINDER BAY",
             Layout::CoralRing => "CORAL RING",
             Layout::TwinCities => "TWIN CITIES",
+            Layout::RedGorge => "RED GORGE",
+            Layout::GullCove => "GULL COVE",
+            Layout::OldQuarry => "OLD QUARRY",
+            Layout::CloudAbbey => "CLOUD ABBEY",
+            Layout::FrostHollow => "FROST HOLLOW",
+            Layout::SunkenTemple => "SUNKEN TEMPLE",
+            Layout::MillersDowns => "MILLER'S DOWNS",
+            Layout::EmberHollow => "EMBER HOLLOW",
             Layout::ProvingField => "PROVING FIELD",
             Layout::Meadow => "GREEN MEADOW",
             Layout::Hangar => "THE HANGAR",
@@ -378,6 +414,14 @@ impl Layout {
             Layout::DustBasin => "4 KM OF DESERT: OIL AND MUD TOWNS ON A SALT PAN RINGED BY TABLE MOUNTAINS.",
             Layout::CinderBay => "4 KM OF BLACK ROCK ROUND A BAY, UNDER A VOLCANO POURING LAVA INTO IT.",
             Layout::CoralRing => "4 KM OF PALM ISLANDS ROUND A LAGOON, A GREEN PEAK IN THE MIDDLE.",
+            Layout::RedGorge => "A RIVER GORGE THROUGH A RED PLATEAU: FIGHT OVER THE BRIDGES OR UNDER THEM.",
+            Layout::GullCove => "A FISHING VILLAGE ROUND A BAY, HILLS BEHIND IT AND A LIGHTHOUSE ON THE POINT.",
+            Layout::OldQuarry => "MARBLE STEPS DOWN TO A TURQUOISE POOL. WHOEVER HOLDS THE RIM SEES IT ALL.",
+            Layout::CloudAbbey => "A MONASTERY ON A PEAK, AND ONE LONG WAY UP ROUND IT THROUGH THE BAMBOO.",
+            Layout::FrostHollow => "A STATION ON A FROZEN LAKE, PINES AND CABINS UP ON THE RIDGES ROUND IT.",
+            Layout::SunkenTemple => "A STEPPED TEMPLE IN A FLOODED JUNGLE, WITH CAUSEWAYS TO WADE BESIDE.",
+            Layout::MillersDowns => "WINDMILLS ON ROLLING DOWNS, LAVENDER AND WHEAT BETWEEN THE HEDGES.",
+            Layout::EmberHollow => "A POWER WORKS AMONG BLACK COLUMNS AND STREAMS OF LAVA.",
             Layout::TwinCities => "TWO CITIES IN AUTUMN WOODS, 4 KM ACROSS, WITH A CHANNEL BETWEEN THEM.",
             _ => "",
         }
@@ -471,7 +515,7 @@ impl WorldRecipe {
             Layout::Archipelago => self.main_radius,
             Layout::Battlefield => battlefield::ARENA,
             Layout::BrokenCoast => battlefield::coast::ARENA,
-            layout if layout.is_great() => battlefield::theatre::ARENA,
+            layout if layout.is_great() || layout.is_wild() => battlefield::theatre::scale(layout).map_or(112.0, |s| s.arena),
             Layout::Crossroads | Layout::Dockyard | Layout::SmallTown => 58.0,
             Layout::MediumTown => 58.0 * MEDIUM_TOWN_SCALE,
             Layout::ProvingField | Layout::OpenSea | Layout::Meadow => 60.0,
@@ -500,7 +544,7 @@ impl WorldRecipe {
             use battlefield::theatre;
             // (Each has a sky and a sea of its own, whatever was asked for.)
             let biome = theatre::biome(layout).unwrap_or(biome);
-            return Self { half_extent: theatre::HALF_EXTENT, main_radius: theatre::ARENA, cell: theatre::CELL, ..Self::preset(layout, biome, weather) };
+            return Self { half_extent: theatre::GREAT.half_extent, main_radius: theatre::GREAT.arena, cell: theatre::GREAT.cell, ..Self::preset(layout, biome, weather) };
         }
         Self::battlefield(biome, weather)
     }
@@ -518,6 +562,11 @@ impl WorldRecipe {
 
     /// A fixed map: the same streets every time (its own seed), in any biome and weather.
     pub fn preset(layout: Layout, biome: Biome, weather: Weather) -> Self {
+        if let Some(scale) = battlefield::theatre::scale(layout).filter(|_| layout.is_wild()) {
+            // (Each has a sky and a sea of its own.)
+            let biome = battlefield::theatre::biome(layout).unwrap_or(biome);
+            return Self { layout, weather, half_extent: scale.half_extent, main_radius: scale.arena, cell: scale.cell, ..Self::town(0x3117_0000, biome) };
+        }
         let seed = match layout {
             Layout::Crossroads => 0xC055_2045,
             Layout::Dockyard => 0xD0C5_1D0C,
@@ -880,6 +929,8 @@ pub struct TerrainChunk {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub colors: Vec<[f32; 4]>,
+    /// What lies on it, and how it goes from one into another (see [`cover::code`]).
+    pub covers: Vec<[f32; 2]>,
 }
 
 /// What an [`Area`] is for.
@@ -964,6 +1015,9 @@ pub struct World {
     /// Places worth going to on the indoor maps - rooms, corridors, upper floors, the roof -
     /// where bots sweep and hostiles hold posts (empty elsewhere: anywhere in the arena will do).
     pub waypoints: Vec<Vec3>,
+    /// What the places worth holding are called and where they are (on the wild maps; the
+    /// battlefields' are in [`WarLayout::points`]).
+    pub places: Vec<(&'static str, Vec2)>,
     /// The random town's theme (`None` on every other layout).
     pub theme: Option<Theme>,
     /// Extraction: where the helicopters set down, in the order they come (the early pickup,
@@ -1118,10 +1172,19 @@ impl World {
         for (town, at, reach) in towns {
             world.annex(town, at, reach);
         }
-        if recipe.layout.is_great() {
+        if recipe.layout.is_great() || recipe.layout.is_wild() {
             for guest in world.theatre_guests() {
                 world.seat(guest);
             }
+        }
+        if recipe.layout.is_wild() {
+            // (Built with a battlefield's tools, but nothing here is one. What lay or grew where
+            // something was then built is taken away.)
+            let built: Vec<Aabb> = world.blocks.iter().filter(|b| b.solid).map(|b| b.aabb).collect();
+            let under = |foot: Vec3, own: Aabb| built.iter().any(|b| b.top() > foot.y + 0.45 && b.overlaps(&own));
+            world.props.retain(|p| p.solid_half().is_none_or(|half| !under(p.pos, Aabb::new(p.pos + Vec3::Y * half.y, half - 0.05))));
+            world.clutter.retain(|c| !under(c.pos, Aabb::new(c.center(), c.half() - 0.05).turned(c.yaw)));
+            world.places = world.war.take().map(|war| war.points).unwrap_or_default();
         }
         world
     }
@@ -1163,6 +1226,7 @@ impl World {
             flags: Vec::new(),
             clutter: Vec::new(),
             waypoints: Vec::new(),
+            places: Vec::new(),
             theme: match recipe.layout {
                 Layout::Town => Some(Theme::from_seed(recipe.seed)),
                 Layout::Metropolis => Some(Theme::Metropolis),
@@ -1335,7 +1399,7 @@ impl World {
         match self.recipe.layout {
             Layout::Town | Layout::Metropolis => return self.themed_height(x, z),
             Layout::Mountainside => return self.mountain_height(x, z),
-            layout if layout.is_war() => return battlefield::height(layout, x, z),
+            layout if layout.is_country() => return battlefield::height(layout, x, z),
             Layout::ProvingField | Layout::Hangar | Layout::Meadow => return self.canvas_height(x, z),
             Layout::OpenSea => return SEABED,
             Layout::OfficeTower | Layout::SpaceStation | Layout::TrainStation | Layout::TrainStationSmall | Layout::TrainStationLarge => return self.square_land(x, z),
@@ -1410,9 +1474,30 @@ impl World {
         self.lanes.iter().any(|l| !l.pavement() && l.covers(p, r, 0.05))
     }
 
+    /// The places worth holding, wherever the map has names for them: what they are called and
+    /// where they are.
+    pub fn points(&self) -> &[(&'static str, Vec2)] {
+        self.war.as_ref().map_or(&self.places, |war| &war.points)
+    }
+
     /// Ground height, interpolated exactly like the rendered triangles.
     pub fn height(&self, x: f32, z: f32) -> f32 {
         self.lerp(&self.heights, x, z)
+    }
+
+    /// Which way the square of ground at this point is cut in two: `false` from its far left to its
+    /// near right, `true` the other way. Along the slope, not over it, or every bank that runs
+    /// aslant would have teeth like a saw. (Squares levelled with their neighbours are cut alike.)
+    fn leans(&self, ix: usize, iz: usize) -> bool {
+        /// How much steeper the usual cut has to be before the other is taken (m).
+        const ENOUGH: f32 = 0.04;
+        let blocks = (self.side - 1) / land::COARSE;
+        let (bx, bz) = (ix / land::COARSE, iz / land::COARSE);
+        if bx < blocks && bz < blocks && self.coarse.get(bz * blocks + bx).is_some_and(|k| *k != 1) {
+            return false;
+        }
+        let h = |dx: usize, dz: usize| self.heights[(iz + dz) * self.side + ix + dx];
+        (h(0, 0) - h(1, 1)).abs() + ENOUGH < (h(1, 0) - h(0, 1)).abs()
     }
 
     /// A value kept at every ground point, at (x, z).
@@ -1424,6 +1509,9 @@ impl World {
         let (u, v) = (gx - ix as f32, gz - iz as f32);
         let at = |dx: usize, dz: usize| values[(iz + dz) * self.side + ix + dx];
         let (a, b, c, d) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
+        if self.leans(ix, iz) {
+            return if v <= u { a + (b - a) * u + (d - b) * v } else { a + (c - a) * v + (d - c) * u };
+        }
         if u + v <= 1.0 { a + (b - a) * u + (c - a) * v } else { d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v) }
     }
 
@@ -1541,7 +1629,7 @@ impl World {
     pub fn surf(&self, x: f32, z: f32) -> f32 {
         let p = Vec2::new(x, z);
         match self.recipe.layout {
-            l if self.war.is_some() => battlefield::surf(l, p),
+            l if l.is_country() => battlefield::surf(l, p),
             // An atoll's lagoon only laps at its beaches.
             Layout::Archipelago => 0.8,
             // Brooks and ponds, and then the sea round the island.
@@ -1643,7 +1731,7 @@ impl World {
             Layout::Mountainside => return self.mountainside(rng),
             Layout::Battlefield => return self.battlefield(rng),
             Layout::BrokenCoast => return self.broken_coast(rng),
-            layout if layout.is_great() => return self.theatre(rng),
+            layout if layout.is_great() || layout.is_wild() => return self.theatre(rng),
             Layout::CinderWorks => return self.cinder_works(rng),
             Layout::Blackfen => return self.blackfen(rng),
             Layout::Necropolis => return self.necropolis(rng),
@@ -2743,7 +2831,7 @@ impl World {
         }
         // (Where turf, sand and rock meet a plainer version shows long before its shape does.)
         let middle = |c: usize| (c * chunk_cells + chunk_cells / 2) as f32 * self.recipe.cell - self.recipe.half_extent;
-        if self.war.is_some() && battlefield::near_shore(self.recipe.layout, Vec2::new(middle(cx), middle(cz))) {
+        if self.recipe.layout.is_country() && battlefield::near_shore(self.recipe.layout, Vec2::new(middle(cx), middle(cz))) {
             off = off.max(0.04 * step as f32);
         }
         (self.chunk_in(cx, cz, chunk_cells, step), off)
@@ -2766,7 +2854,7 @@ impl World {
             let (p, y) = (Vec2::new(ix as f32 * cell - half, iz as f32 * cell - half), h(ix, iz));
             let base = if let Some(land) = &self.land {
                 land.color(self.rock(p), p, y, up, self.water)
-            } else if self.war.is_some() {
+            } else if self.recipe.layout.is_country() {
                 battlefield::color(self.recipe.layout, p, y, up, self.water)
             } else {
                 let ragged = 0.35 * crate::noise::fbm(self.recipe.seed ^ 0xb1e, p.x * 0.11, p.y * 0.11, 2);
@@ -2778,6 +2866,16 @@ impl World {
         };
         let wide = chunk_cells + 1;
         let mut tones: Vec<Option<[f32; 3]>> = vec![None; wide * wide];
+        let kinds = cover::kinds(self.recipe.layout, self.recipe.biome);
+        let mut lies: Vec<Option<cover::Shares>> = vec![None; wide * wide];
+        let lie = |ix: usize, iz: usize| {
+            let last = self.side - 1;
+            let h = |x: usize, z: usize| self.heights[z * self.side + x];
+            let (l, r, n, f) = (ix.saturating_sub(1), (ix + 1).min(last), iz.saturating_sub(1), (iz + 1).min(last));
+            let up = Vec3::new((h(l, iz) - h(r, iz)) / ((r - l) as f32 * self.recipe.cell), 1.0, (h(ix, n) - h(ix, f)) / ((f - n) as f32 * self.recipe.cell)).normalize().y;
+            let p = Vec2::new(ix as f32, iz as f32) * self.recipe.cell - self.recipe.half_extent;
+            self.cover(p, h(ix, iz), up, low, top)
+        };
         let mut out = TerrainChunk::default();
         let mut rng = Rng::new(self.recipe.seed ^ ((cx as u64) << 20) ^ cz as u64);
         let (cell, half) = (self.recipe.cell, self.recipe.half_extent);
@@ -2794,11 +2892,13 @@ impl World {
                 }
                 let p = |dx: usize, dz: usize| { let (dx, dz) = (dx * k, dz * k); Vec3::new((ix + dx) as f32 * cell - half, self.heights[(iz + dz) * self.side + ix + dx], (iz + dz) as f32 * cell - half) };
                 let (a, b, c, d) = (p(0, 0), p(1, 0), p(0, 1), p(1, 1));
-                for [a, b, c] in [[a, c, b], [b, c, d]] {
+                let halves = if k == 1 && self.leans(ix, iz) { [[a, c, d], [a, d, b]] } else { [[a, c, b], [b, c, d]] };
+                for [a, b, c] in halves {
                     let normal = (b - a).cross(c - a).normalize();
                     // (A little off from face to face, for the grain of it.)
                     let shade = 1.0 + rng.range(-0.07, 0.06) / k as f32;
-                    for point in [a, b, c] {
+                    let mut own_covers = [cover::Shares::default(); 3];
+                    for (n, point) in [a, b, c].into_iter().enumerate() {
                         out.positions.push(point.to_array());
                         out.normals.push(normal.to_array());
                         let corner = |v: f32| ((v + half) / cell).round() as usize;
@@ -2806,7 +2906,9 @@ impl World {
                         let own = (pz - cz * chunk_cells) * wide + px - cx * chunk_cells;
                         let [r, g, b] = *tones[own].get_or_insert_with(|| tone(px, pz, k));
                         out.colors.push([r * shade, g * shade, b * shade, 1.0]);
+                        own_covers[n] = *lies[own].get_or_insert_with(|| lie(px, pz));
                     }
+                    out.covers.extend(cover::code(&kinds, &own_covers));
                 }
             }
         }
@@ -3037,7 +3139,7 @@ mod tests {
         let mut cells: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
         let cell = |v: f32| (v / 8.0).floor() as i32;
         for (i, b) in w.blocks.iter().enumerate() {
-            let (lo, hi) = (b.aabb.center - b.aabb.half, b.aabb.center + b.aabb.half);
+            let (lo, hi) = (b.aabb.min(), b.aabb.max());
             for cx in cell(lo.x)..=cell(hi.x) {
                 for cz in cell(lo.z)..=cell(hi.z) {
                     cells.entry((cx, cz)).or_default().push(i);
@@ -3046,7 +3148,8 @@ mod tests {
         }
         let mut found = Vec::new();
         for (i, b) in w.blocks.iter().enumerate() {
-            let (lo, hi) = (b.aabb.center - b.aabb.half, b.aabb.center + b.aabb.half);
+            let (lo, hi) = (b.aabb.min(), b.aabb.max());
+            let near = Aabb { half: b.aabb.half + 0.02, ..b.aabb };
             let ground = [(lo.x, lo.z), (hi.x, lo.z), (lo.x, hi.z), (hi.x, hi.z), (b.aabb.center.x, b.aabb.center.z)].iter().map(|(x, z)| w.height(*x, *z)).fold(f32::MIN, f32::max);
             // Holograms (the station's holo-table map) float on purpose.
             if lo.y <= ground + 0.05 || lo.y <= w.water + 0.05 || (b.paint == Paint::Blue && !b.solid) {
@@ -3056,7 +3159,7 @@ mod tests {
                 cells.get(&key).is_some_and(|list| {
                     list.iter().any(|&j| {
                         let o = &w.blocks[j].aabb;
-                        j != i && (0..3).all(|a| (o.center[a] - b.aabb.center[a]).abs() <= o.half[a] + b.aabb.half[a] + 0.02)
+                        j != i && near.overlaps(o)
                     })
                 })
             });
@@ -3103,17 +3206,17 @@ mod tests {
             // where a prop stands must be lower than the prop's footing allows.
             for prop in &w.props {
                 let Some(half) = prop.solid_half() else { continue };
-                let centre = prop.pos + Vec3::Y * half.y;
+                let own = Aabb::new(prop.pos + Vec3::Y * half.y, half - 0.05);
                 let inside = w.blocks.iter().find(|b| {
-                    b.solid && b.aabb.top() > prop.pos.y + 0.45 && (0..3).all(|a| (b.aabb.center[a] - centre[a]).abs() < b.aabb.half[a] + half[a] - 0.05)
+                    b.solid && b.aabb.top() > prop.pos.y + 0.45 && b.aabb.overlaps(&own)
                 });
-                assert!(inside.is_none(), "{what}: a {:?} at {:?} grows into {:?}", prop.kind, prop.pos, inside.map(|b| b.aabb));
+                assert!(inside.is_none(), "{what}: a {:?} at {:?} grows into {:?}", prop.kind, prop.pos, inside.map(|b| (b.paint, b.aabb)));
             }
             // The same for cars, barrels and crates.
             for item in &w.clutter {
-                let (centre, half) = (item.center(), item.half());
+                let own = Aabb::new(item.center(), item.half() - 0.05).turned(item.yaw);
                 let inside = w.blocks.iter().find(|b| {
-                    b.solid && b.aabb.top() > item.pos.y + 0.45 && (0..3).all(|a| (b.aabb.center[a] - centre[a]).abs() < b.aabb.half[a] + half[a] - 0.05)
+                    b.solid && b.aabb.top() > item.pos.y + 0.45 && b.aabb.overlaps(&own)
                 });
                 assert!(inside.is_none(), "{what}: a {:?} at {:?} sits inside {:?}", item.kind, item.pos, inside.map(|b| b.aabb));
             }
@@ -3121,7 +3224,7 @@ mod tests {
             for ladder in &w.ladders {
                 let behind = ladder.foot - Vec3::new(ladder.out.x, 0.0, ladder.out.y) * 0.5;
                 let landing = w.blocks.iter().any(|b| {
-                    b.solid && (b.aabb.top() - ladder.top).abs() < 0.45 && (b.aabb.center.x - behind.x).abs() <= b.aabb.half.x + 0.3 && (b.aabb.center.z - behind.z).abs() <= b.aabb.half.z + 0.3
+                    b.solid && (b.aabb.top() - ladder.top).abs() < 0.45 && b.aabb.touches(behind.x, behind.z, 0.3)
                 });
                 assert!(landing, "{what}: the ladder at {:?} reaches nothing at {}", ladder.foot, ladder.top);
             }
@@ -3147,9 +3250,14 @@ mod tests {
         }
         let mut found = Vec::new();
         for (i, b) in solids.iter().enumerate() {
-            let (lo, hi) = (b.aabb.min(), b.aabb.max());
+            let lo = b.aabb.min();
             // Thin rails and posts are not walked on; tiny pieces are furniture.
-            if hi.x - lo.x < 0.6 || hi.z - lo.z < 0.6 || lo.y < w.water - 0.5 {
+            let half = b.aabb.half;
+            // (Nor are bridges: their ends hold them.)
+            if half.y < 0.2 && half.x.max(half.z) > 2.5 && half.x.min(half.z) < 2.0 {
+                continue;
+            }
+            if half.x < 0.3 || half.z < 0.3 || lo.y < w.water - 0.5 {
                 continue;
             }
             // A step of a hand's width under an edge (a deck on its pier) still meets it.
@@ -3158,7 +3266,8 @@ mod tests {
             for u in 0..=4 {
                 for v in 0..=4 {
                     if u % 4 == 0 || v % 4 == 0 {
-                        spots.push(Vec2::new(lo.x + inset + (hi.x - lo.x - 2.0 * inset) * u as f32 / 4.0, lo.z + inset + (hi.z - lo.z - 2.0 * inset) * v as f32 / 4.0));
+                        let at = Vec2::new((half.x - inset) * (u as f32 * 0.5 - 1.0), (half.z - inset) * (v as f32 * 0.5 - 1.0));
+                        spots.push(Vec2::new(b.aabb.center.x, b.aabb.center.z) + crate::collide::turned(at, b.aabb.yaw));
                     }
                 }
             }
@@ -3198,7 +3307,8 @@ mod tests {
         }
         let mut total = 0;
         for (what, w) in &maps {
-            let found = hanging_edges(w, 0.35);
+            // (On the wild maps things stand on real slopes: wrecks and stores lie a little uneven.)
+            let found = hanging_edges(w, if w.recipe.layout.is_wild() { 0.6 } else { 0.35 });
             for (b, at) in found.iter().take(8) {
                 eprintln!("{what}: {:?} {:?}..{:?} hangs {:.2} m over the ground at {at:?}", b.paint, b.aabb.min(), b.aabb.max(), at.y - w.height(at.x, at.z));
             }
@@ -3395,7 +3505,7 @@ mod tests {
             over || w.ramps.iter().any(|r| r.touches(x, z, 0.0) && r.height(x, z) > feet + 1.0)
         };
         for (k, d) in w.doors.iter().enumerate() {
-            let (along, across) = if d.along_x { (Vec3::X, Vec3::Z) } else { (Vec3::Z, Vec3::X) };
+            let (along, across) = d.ways();
             for side in [-1.0f32, 1.0] {
                 // Clear floor right in front of the doorway: room for a whole body (0.6 m wide)
                 // square in the opening, and a step further out, somewhere across the opening.

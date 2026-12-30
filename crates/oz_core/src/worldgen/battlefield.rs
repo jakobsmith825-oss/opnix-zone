@@ -12,6 +12,7 @@
 //! The ground is worked out by [`Ground`], everything on it by [`World::battlefield`].
 
 use super::{
+    Floor,
     Area, AreaKind, COVER_HEIGHT, Layout, Clutter, ClutterKind, DOOR_WIDTH, MapLight, Prop, PropKind, World,
     shapes::{Furnish, Plan, Roof},
 };
@@ -194,6 +195,8 @@ struct Ground {
     levels: theatre::Levels,
     /// Where nothing grows at all: ice, salt.
     open: fn(Vec2) -> bool,
+    /// Where the bare rock lies open whatever the slope, 0 to 1.
+    rocky: fn(Vec2) -> f32,
     /// How thick the woods stand, 0 (open) to 1.
     wood: Field,
     /// The colour of the ground under them, and how much of it shows at the thickest.
@@ -207,6 +210,10 @@ struct Ground {
     palette: Palette,
     /// Whether the river's banks lie back where the land is high (1), or are all alike (0).
     gentle: f32,
+    /// How far from the river its banks begin to rise, and how far they take to.
+    banks: (f32, f32),
+    /// How many times faster than on the great islands its beaches rise out of the sea.
+    brisk: f32,
     /// The lie of the land before anything is dug into it.
     base: Field,
     /// How fought-over the turf is, 0 to 1.
@@ -222,6 +229,11 @@ struct Ground {
     /// Which lane each piece in `lane_near` is of, and which stretch of it.
     lane_piece: Vec<(u16, u16)>,
 }
+
+/// The banks of a river boats go on (see [`Ground::banks`]), in metres.
+const RIVER_BANKS: (f32, f32) = (3.5, 9.5);
+/// And of a brook.
+const BROOK_BANKS: (f32, f32) = (0.8, 5.0);
 
 /// A winding road: its middle line, how high it runs at each point of it, and how wide it is.
 struct Lane {
@@ -371,7 +383,7 @@ pub(super) fn offshore(layout: Layout, p: Vec2) -> f32 {
 
 /// The surface of the lava at `p` on this map, if there is any.
 pub(super) fn molten(layout: super::Layout, p: Vec2) -> Option<f32> {
-    if !layout.is_great() {
+    if !layout.is_great() && !layout.is_wild() {
         return None;
     }
     let (outside, top) = (theatre::ground(layout).lava)(p);
@@ -498,12 +510,15 @@ impl Ground {
             bridges: Vec::new(),
             lava: Box::new(|_| (f32::MAX, 0.0)),
             open: |_| false,
+            rocky: |_| 0.0,
             wood: Box::new(|_| 0.0),
             litter: ([0.0; 3], 0.0),
             plot: Box::new(|_| None),
             levels: Default::default(),
             tint: |_, _, _, c| c,
             gentle: 0.0,
+            banks: RIVER_BANKS,
+            brisk: 1.0,
             yard: Box::new(|_| None),
             palette: Palette::MEADOW,
             base: Box::new(|_| 3.0),
@@ -580,8 +595,9 @@ impl Ground {
             // In high country the banks lie back far enough to climb out up (but for where a
             // road comes down to its bridge).
             let open = self.lane(p).map_or(1.0, |(d, _, width)| smooth((d - width * 0.5 - 1.5) / 6.0));
-            let run = 9.5 + ((h + 0.85) * 3.0 - 9.5).clamp(0.0, 17.0) * open * self.gentle;
-            h = mix(-0.85, h, smooth((bank - 3.5) / run));
+            let (foot, wide) = self.banks;
+            let run = wide + ((h + 0.85) * 3.0 - wide).clamp(0.0, 17.0) * open * self.gentle;
+            h = mix(-0.85, h, smooth((bank - foot) / run));
         }
         let (melt, molten) = (self.lava)(p);
         if melt < 30.0 {
@@ -603,13 +619,13 @@ impl Ground {
         }
         // (A bluff does not rise under a road, nor under what stands on level ground.)
         let shore = (self.shore)(p);
-        let bluff = if self.levels.all.is_empty() || shore > shore::BLUFFS {
+        let bluff = if self.levels.all.is_empty() || shore * self.brisk > shore::BLUFFS {
             1.0
         } else {
             let road = self.lane(p).map_or(f32::MAX, |(d, _, width)| d - width * 0.5);
             smooth((road.min(self.levels.outside(p)) - 2.0) / 22.0)
         };
-        let y = shore::fall(self.seed, p, shore, h, (self.deep)(p), &self.stacks, bluff);
+        let y = shore::fall(self.seed, p, shore * self.brisk, h, (self.deep)(p), &self.stacks, bluff);
         let y = self.landings.iter().fold(y, |y, l| {
             let out = l.outside(p);
             if out < l.margin { mix(l.height, y, smooth(out / l.margin)) } else { y }
@@ -652,12 +668,49 @@ pub(super) fn height(layout: Layout, x: f32, z: f32) -> f32 {
 /// See [`World::surf`].
 pub(super) fn surf(layout: Layout, p: Vec2) -> f32 {
     let g = land(layout);
-    if (g.shore)(p) > 6.0 && (g.river)(p) < 20.0 {
+    // (Ponds and lagoons inland of a drawn coast lie still too.)
+    if (g.shore)(p) > 6.0 && ((g.river)(p) < 20.0 || theatre::design(layout).is_some()) {
         0.0
     } else if layout == Layout::BrokenCoast && (g.shore)(p) > 0.0 {
         mix(1.0, 0.6, smooth((coast::out_to_sea(p) - 6.0) / 10.0))
     } else {
         1.0
+    }
+}
+
+/// What lies on a spot of open country, each 0 to 1 (see [`super::cover`]).
+pub(super) struct Underfoot {
+    /// Dug, ploughed, driven or burnt bare.
+    pub worn: f32,
+    /// Under the trees.
+    pub litter: f32,
+    pub beach: f32,
+    pub rock: f32,
+    pub ice: f32,
+    /// Whether what lies in patches here is blown sand, which keeps to level ground.
+    pub dunes: bool,
+}
+
+/// See [`Underfoot`]: `y` over the water, on a slope of normal `up`.
+pub(super) fn underfoot(layout: Layout, p: Vec2, y: f32, up: f32) -> Underfoot {
+    let g = land(layout);
+    let inside = (g.shore)(p) * g.brisk;
+    let ragged = noise::fbm(g.seed ^ 0x54, p.x * 0.09, p.y * 0.09, 2);
+    let plot = (g.plot)(p).map_or(0.0, |plot| 0.85 * smooth((plot.edge - 0.5) / 5.0));
+    let field = if g.in_field(p) { 0.9 } else { 0.0 };
+    let track = 0.8 * (1.0 - smooth((g.track(p) - 1.6) / 1.2));
+    let burnt = 1.0 - smooth((g.lava)(p).0 / 12.0);
+    let yard = (g.yard)(p).map_or(0.0, |(_, much)| much);
+    let bed = smooth((0.7 - y) / 0.6);
+    let floor = layout.floor();
+    let still = floor == Floor::Snow && (g.open)(p);
+    Underfoot {
+        worn: [g.mud(p), plot, field, track, burnt, yard, bed].into_iter().fold(0.0, f32::max),
+        litter: smooth(((g.wood)(p) + 0.3 * ragged - 0.3) / 0.45) * if matches!(floor, Floor::Snow | Floor::Ash) { 0.35 } else { 0.9 },
+        beach: if inside > 0.0 { 1.0 - smooth((inside + 7.0 * ragged - 14.0) / 6.0) } else { 1.0 - smooth((y - 1.5 + ragged) / 0.7) },
+        rock: (smooth((0.86 - up) / 0.12) * smooth((y - 0.2) / 0.8)).max((g.rocky)(p)),
+        ice: if still { smooth((up - 0.9) / 0.06) } else { 0.0 },
+        dunes: floor == Floor::Desert,
     }
 }
 
@@ -707,7 +760,7 @@ pub(super) fn color(layout: Layout, p: Vec2, y: f32, up: f32, water: f32) -> [f3
     if melt < 12.0 {
         c = c.lerp(Vec3::splat(0.07), 1.0 - smooth(melt / 12.0));
     }
-    let inside = (g.shore)(p);
+    let inside = (g.shore)(p) * g.brisk;
     if inside < 40.0 {
         c = shore::color(g.seed, of, p, inside, y - water, up, c);
     }
@@ -1346,7 +1399,7 @@ impl World {
     /// A row of sandbags, `half` long each way, turned `yaw`, `height` high: rests on the ground.
     fn bags(&mut self, p: Vec2, yaw: f32, half: f32, height: f32) {
         let y = self.height(p.x, p.y);
-        self.blocks.push(super::Block { aabb: Aabb::new(Vec3::new(p.x, y + height * 0.5 - 0.15, p.y), Vec3::new(half, height * 0.5 + 0.15, 0.34)).turned(yaw), paint: Paint::Sand, solid: true, hidden: true });
+        self.blocks.push(super::Block { aabb: Aabb::new(Vec3::new(p.x, y + height * 0.5 - 0.35, p.y), Vec3::new(half, height * 0.5 + 0.35, 0.34)).turned(yaw), paint: Paint::Sand, solid: true, hidden: true });
         let turn = Quat::from_rotation_y(yaw);
         let rows = (height / 0.24).round().max(1.0) as usize;
         let mut look = self.detail_rng(p, 0xba6);
@@ -1356,7 +1409,7 @@ impl World {
                 let x = (i as f32 - (n as f32 - 1.0) * 0.5) * 0.62;
                 for z in [-0.17, 0.17] {
                     let o = turn * Vec3::new(x + look.range(-0.03, 0.03), 0.12 + row as f32 * 0.235, z);
-                    self.trim_part(Shape::Cylinder, if look.chance(0.3) { Paint::Tan } else { Paint::Sand }, Vec3::new(p.x, y, p.y) + o, Vec3::new(0.27, 0.64, 0.38), turn * Quat::from_rotation_z(FRAC_PI_2 + look.range(-0.05, 0.05)));
+                    self.trim_part(Shape::Cylinder, if look.chance(0.3) { Paint::Tan } else { Paint::Sand }, Vec3::new(p.x, y, p.y) + o, Vec3::new(0.35, 0.66, 0.44), turn * Quat::from_rotation_z(FRAC_PI_2 + look.range(-0.05, 0.05)));
                 }
             }
         }

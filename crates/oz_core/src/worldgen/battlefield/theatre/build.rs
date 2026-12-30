@@ -51,7 +51,7 @@ impl World {
                 // (Built round the fort's own height, whatever that is here.)
                 let lift = if s.kind == Kind::Fort { s.level - FORT_TOP } else { 0.0 };
                 let mut plot = self.plot_at(Layout::Battlefield, s.at - turned(s.board.from, s.yaw), s.yaw, half, seed, lift);
-                plot.stand(&mut rng, s);
+                plot.stand(&mut rng, s, self.recipe.layout);
                 plot.finish_plot();
                 Guest { plot, at: s.at - turned(s.board.from, s.yaw), yaw: s.yaw, lift }
             }
@@ -67,6 +67,11 @@ impl World {
                 let (at, yaw, half) = ((b.a + b.b) * 0.5, f32::atan2(-way.y, way.x), way.length() * 0.5);
                 let lift = b.deck - DECK;
                 let mut plot = self.plot_at(Layout::Battlefield, at, yaw, half + 9.0, seed, lift);
+                if !self.recipe.layout.is_great() {
+                    plot.walkers_bridge(half + 0.4, b.width, lift, self.recipe.layout.floor());
+                    plot.areas.clear();
+                    return Guest { plot, at, yaw, lift };
+                }
                 plot.war_bridge(Vec2::new(-half - 0.4, 0.0), Vec2::new(half + 0.4, 0.0), b.width);
                 // (High over a gorge it stands on legs.)
                 if lift > 2.0 {
@@ -87,7 +92,8 @@ impl World {
     }
 
     /// Builds one place on its board.
-    fn stand(&mut self, rng: &mut Rng, s: &Stand) {
+    fn stand(&mut self, rng: &mut Rng, s: &Stand, of: Layout) {
+        let (floor, stone) = (of.floor(), of.stone());
         match s.kind {
             Kind::Headquarters(team) => self.great_headquarters(rng, if team == 0 { 1.0 } else { -1.0 }),
             Kind::Farm => self.war_farm(rng),
@@ -111,6 +117,18 @@ impl World {
             }
             Kind::Lighthouse => self.lighthouse(Vec2::ZERO),
             Kind::Turbine => self.wind_turbine(rng, Vec2::ZERO),
+            Kind::Camp(team) => self.camp(rng, team, floor),
+            Kind::CliffHouses => self.cliff_houses(rng),
+            Kind::Quay => self.quay(rng),
+            Kind::StoneWorks => self.stone_works(rng),
+            Kind::Monastery => self.monastery(rng),
+            Kind::Station => self.station(rng),
+            Kind::Temple => self.temple(rng),
+            Kind::Mill => self.mill(rng),
+            Kind::PowerWorks => self.power_works(rng),
+            Kind::Colonnade => self.colonnade(rng, if stone == Paint::Rock { Paint::Marble } else { stone }),
+            Kind::Stilts => self.stilts(),
+            Kind::KeepersHouse => self.keepers_house(rng),
         }
     }
 
@@ -165,7 +183,7 @@ impl World {
 
     /// Three vehicles for whoever holds the objective next to it.
     fn motor_post(&mut self, post: Option<u8>) {
-        self.ground_paint(-14.0, 14.0, -7.0, 7.0, Paint::Slate);
+        self.ground_worn(Vec2::ZERO, Vec2::new(15.0, 7.6), Paint::Slate);
         let n = post.unwrap_or(0);
         let big = [VehicleKind::Tank, VehicleKind::Carrier, VehicleKind::Tank, VehicleKind::Scout][n as usize % 4];
         for (kind, x) in [(VehicleKind::Jeep, -9.5), (big, 0.0), (if n.is_multiple_of(2) { VehicleKind::Jeep } else { VehicleKind::Carrier }, 9.5)] {
@@ -185,7 +203,7 @@ impl World {
 
     /// The square in the middle of a town: a fountain with the flag beside it, stalls and benches.
     fn town_square(&mut self, rng: &mut Rng) {
-        self.ground_paint(-15.0, 15.0, -15.0, 15.0, Paint::Slate);
+        self.ground_worn(Vec2::ZERO, Vec2::splat(15.5), Paint::Cobble);
         self.plaza_at(rng, Vec2::new(7.0, 7.0));
         for (x, z, face) in [(-9.0, 9.5, Vec2::NEG_Y), (-5.0, 9.5, Vec2::NEG_Y), (-10.0, -9.0, Vec2::X), (9.5, -8.0, Vec2::NEG_X)] {
             self.market_stall(Vec2::new(x, z), face, rng);
@@ -410,31 +428,36 @@ impl World {
         } else {
             vec![Vec2::new(stream.line[0].0, stream.line[0].1)]
         };
-        const PATCH: f32 = 6.0;
-        let reach = stream.half + PATCH * 1.5;
+        let small = !self.recipe.layout.is_great();
+        // (A patch of its face, how far it is from light to light, and how much they give.)
+        let (patch, apart, intensity, range) = if small { (1.2, 24.0, 260_000.0, 26.0) } else { (6.0, 64.0, 900_000.0, 60.0) };
+        let reach = stream.half + patch * 1.5;
         let (lo, hi) = line.iter().fold((Vec2::MAX, Vec2::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
-        let (lo, hi) = (((lo - reach) / PATCH).floor(), ((hi + reach) / PATCH).ceil());
+        let (lo, hi) = (((lo - reach) / patch).floor(), ((hi + reach) / patch).ceil());
         let at = |x: i32, z: i32| {
-            let p = Vec2::new(x as f32, z as f32) * PATCH;
+            let p = Vec2::new(x as f32, z as f32) * patch;
             Vec3::new(p.x, (g.lava)(p).1, p.y)
         };
         let mut last = Vec2::INFINITY;
         for z in lo.y as i32..hi.y as i32 {
             for x in lo.x as i32..hi.x as i32 {
-                let middle = Vec2::new(x as f32 + 0.5, z as f32 + 0.5) * PATCH;
-                if !line.iter().any(|q| q.distance(middle) < reach + 30.0) || (g.lava)(middle).0 > PATCH * 0.9 || (g.shore)(middle) < -PATCH {
+                let middle = Vec2::new(x as f32 + 0.5, z as f32 + 0.5) * patch;
+                if !line.iter().any(|q| q.distance(middle) < reach + 5.0 * patch) || (g.lava)(middle).0 > patch * 0.9 || (g.shore)(middle) < -patch {
                     continue;
                 }
                 let (a, b, c, e) = (at(x, z), at(x + 1, z), at(x, z + 1), at(x + 1, z + 1));
                 // Crust drifts on it: darker plates, brighter seams.
                 for (k, t) in [[a, c, b], [b, c, e]].into_iter().enumerate() {
-                    let heat = noise::fbm(0x4ea7, middle.x * 0.045 + k as f32 * 0.1, middle.y * 0.045, 2);
-                    let paint = if heat > 0.12 { Paint::Glow } else if heat > -0.16 { Paint::Ember } else { Paint::Burnt };
+                    // (Seams wander between the plates, wider where it is deep and runs fast.)
+                    let grain = 0.22 / patch;
+                    let seam = noise::fbm(0x4ea7, (middle.x + k as f32 * 0.4) * grain, middle.y * grain, 2).abs();
+                    let fast = (-(g.lava)(middle).0 / stream.half).clamp(0.0, 1.0);
+                    let paint = if seam < 0.02 + 0.05 * fast { Paint::Glow } else if seam < 0.10 + 0.16 * fast { Paint::Ember } else { Paint::Basalt };
                     self.paving.push((paint, t));
                 }
-                if middle.distance(last) > 64.0 && (g.lava)(middle).0 < -2.0 {
+                if middle.distance(last) > apart && (g.lava)(middle).0 < -2.0 {
                     last = middle;
-                    self.lights.push(MapLight { at: at(x, z) + Vec3::Y * 7.0, paint: Paint::Ember, intensity: 900_000.0, range: 60.0, flicker: crate::lighting::Flicker::Fire, ..Default::default() });
+                    self.lights.push(MapLight { at: at(x, z) + Vec3::Y * if small { 2.6 } else { 7.0 }, paint: Paint::Ember, intensity, range, flicker: crate::lighting::Flicker::Fire, ..Default::default() });
                 }
             }
         }
@@ -461,11 +484,11 @@ impl World {
                     self.props.push(Prop { kind: PropKind::Lamp, pos: self.at(edge), yaw: 0.0, scale: 1.0 });
                 } else if r < 0.62 && *style != Style::Alpine {
                     let p = w[0] + side * (lane.width * 0.5 - 1.2);
-                    if g.levels.outside(p) > 1.6 && (self.height(p.x + way.x * 2.0, p.y + way.y * 2.0) - self.height(p.x - way.x * 2.0, p.y - way.y * 2.0)).abs() < 0.45 {
+                    if g.levels.outside(p) > 1.6 && !self.clutter.iter().any(|c| Vec2::new(c.pos.x, c.pos.z).distance(p) < 5.0) && (self.height(p.x + way.x * 2.0, p.y + way.y * 2.0) - self.height(p.x - way.x * 2.0, p.y - way.y * 2.0)).abs() < 0.45 {
                         let yaw = f32::atan2(-way.x, -way.y) + rng.range(-0.07, 0.07);
                         self.clutter.push(Clutter { kind: ClutterKind::Car, pos: self.at(p), turned: false, yaw });
                     }
-                } else if clear(edge, 1.1) {
+                } else if clear(edge, 1.1) && !self.occupied(edge, 0.7) && !self.clutter.iter().any(|c| Vec2::new(c.pos.x, c.pos.z).distance(edge) < 3.0) {
                     let kind = *rng.pick(&[ClutterKind::Bin, ClutterKind::Barrel, ClutterKind::Crates, ClutterKind::Bench, ClutterKind::Bin]).unwrap_or(&ClutterKind::Bin);
                     self.clutter.push(Clutter { kind, pos: self.at(edge), turned: false, yaw: f32::atan2(side.x, side.y) });
                 }
@@ -477,7 +500,7 @@ impl World {
     fn open_country(&mut self, rng: &mut Rng, d: &'static Design) {
         let g = ground(self.recipe.layout);
         let plan = plan_of(self.recipe.layout);
-        let far = HALF_EXTENT * 0.93;
+        let far = d.scale.half_extent * 0.93;
         let any = |rng: &mut Rng| Vec2::new(rng.range(-far, far), rng.range(-far, far));
         // What stands already, by squares, so nothing stands in anything else.
         let mut stand = wild::Taken::new();
@@ -496,7 +519,7 @@ impl World {
         };
         // Wrecks and tank traps round the objectives.
         let points: Vec<Vec2> = plan.stands.iter().filter(|s| !s.name.is_empty()).map(|s| s.at).collect();
-        for p in &points {
+        for p in points.iter().filter(|_| d.scale.battle) {
             for k in 0..14 {
                 let q = *p + Vec2::from_angle(rng.range(0.0, TAU)) * rng.range(45.0, 190.0);
                 if !self.untouched(g, q, 3.6) || up(self, q) < 0.93 || crowded(&stand, q, 4.0) {

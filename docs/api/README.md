@@ -170,6 +170,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::ttf`](oz_core.md#oz_corettf): Writes TrueType fonts, so a game can draw its own lettering in code.
 * [`oz_core::weapon_progression`](oz_core.md#oz_coreweapon_progression): Repeatable weapon upgrades with finite gameplay multipliers.
 * [`oz_core::worldgen`](oz_core.md#oz_coreworldgen): Procedural maps.
+* [`oz_core::worldgen::cover`](oz_core.md#oz_coreworldgencover): What lies on the ground: turf, sand, bare rock, fallen leaves. Every corner of the ground has a share of each, and what is drawn goes from one to the next by degrees, the grass thinning out into the sand and the rock coming up through both.
 * [`oz_core::worldgen::battlefield`](oz_core.md#oz_coreworldgenbattlefield): Iron Valley: the battlefield. One fixed map, an island 600 m across, made for big teams and vehicles.
 * [`oz_core::worldgen::battlefield::coast`](oz_core.md#oz_coreworldgenbattlefieldcoast): The Broken Coast: a battlefield a mile across, six times the size of Iron Valley.
 * [`oz_core::worldgen::battlefield::picture`](oz_core.md#oz_coreworldgenbattlefieldpicture): A battlefield from straight above, for the lobby and for telling the maps apart: drawn from the lie of the land alone, without building anything.

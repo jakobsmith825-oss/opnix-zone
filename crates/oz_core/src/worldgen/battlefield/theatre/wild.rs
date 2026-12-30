@@ -3,7 +3,7 @@
 //! along the roads and small sights to come upon. And, for all battlefields, what grows
 //! underfoot ([`World::undergrowth`]), which is worked out only where somebody is.
 
-use super::{super::{Ground, Lane, land, smooth}, Design, HALF_EXTENT, ground};
+use super::{super::{Ground, Lane, land, smooth}, Design, Floor, design, ground};
 use crate::{
     collide::{Aabb, turned},
     lighting::Flicker,
@@ -34,11 +34,12 @@ fn dice(seed: u64, x: i32, z: i32) -> Rng {
 pub(super) fn woods(d: &'static Design) -> Box<dyn Fn(Vec2) -> f32 + Send + Sync> {
     // (The noise is somewhere about zero, seldom past a half.)
     let least = 0.26 - 0.85 * d.woods;
+    let grain = if d.scale.battle { 0.0062 } else { 0.017 };
     Box::new(move |p| {
         if (d.open)(p) {
             return 0.0;
         }
-        let n = noise::fbm(d.seed ^ 0x77, p.x * 0.0062, p.y * 0.0062, 3) + 0.35 * noise::fbm(d.seed ^ 0x78, p.x * 0.03, p.y * 0.03, 2);
+        let n = noise::fbm(d.seed ^ 0x77, p.x * grain, p.y * grain, 3) + 0.35 * noise::fbm(d.seed ^ 0x78, p.x * 0.03, p.y * 0.03, 2);
         smooth((n - least) / 0.22)
     })
 }
@@ -77,19 +78,19 @@ pub(in crate::worldgen) struct Plot {
 
 /// The fields round the towns: every shape but square, as they were divided up over the years.
 pub(super) fn plots(d: &'static Design) -> Box<dyn Fn(Vec2) -> Option<Plot> + Send + Sync> {
-    /// About how far it is across a field.
-    const ACROSS: f32 = 74.0;
+    // About how far it is across a field.
+    let across = if d.scale.battle { 74.0 } else { 27.0 };
     if d.farms <= 0.0 {
         return Box::new(|_| None);
     }
     let towns: Vec<(Vec2, f32)> = d.towns.iter().filter_map(|t| d.places.iter().find(|p| p.key == t.key).map(|p| (Vec2::new(p.at.0, p.at.1), t.reach))).collect();
-    let middle = move |x: i32, z: i32| (Vec2::new(x as f32, z as f32) + Vec2::new(noise::value(d.seed ^ 0xfa, x as f32 * 7.3, z as f32 * 5.1), noise::value(d.seed ^ 0xfb, x as f32 * 4.7, z as f32 * 8.9)) * 0.45) * ACROSS;
+    let middle = move |x: i32, z: i32| (Vec2::new(x as f32, z as f32) + Vec2::new(noise::value(d.seed ^ 0xfa, x as f32 * 7.3, z as f32 * 5.1), noise::value(d.seed ^ 0xfb, x as f32 * 4.7, z as f32 * 8.9)) * 0.45) * across;
     let farmed = move |c: Vec2| {
         let steep = ((d.relief)(c + Vec2::X * 24.0) - (d.relief)(c - Vec2::X * 24.0)).abs().max(((d.relief)(c + Vec2::Y * 24.0) - (d.relief)(c - Vec2::Y * 24.0)).abs());
-        steep < 5.5 && (d.shore)(c) > 70.0 && towns.iter().any(|(at, reach)| at.distance(c) > reach * 0.75 && at.distance(c) < reach + d.farms)
+        steep < 5.5 && (d.shore)(c) > d.scale.house_shore.0 * 2.9 && towns.iter().any(|(at, reach)| at.distance(c) > reach * 0.75 && at.distance(c) < reach + d.farms)
     };
     // (Worked out once: a field is asked about for every square metre of it.)
-    let far = (HALF_EXTENT / ACROSS) as i32 + 2;
+    let far = (d.scale.half_extent / across) as i32 + 2;
     let side = 2 * far + 1;
     let cells: Vec<(Vec2, Option<Crop>)> = (0..side * side)
         .map(|i| {
@@ -101,7 +102,7 @@ pub(super) fn plots(d: &'static Design) -> Box<dyn Fn(Vec2) -> Option<Plot> + Se
         })
         .collect();
     Box::new(move |p| {
-        let (x, z) = ((p.x / ACROSS).round() as i32, (p.y / ACROSS).round() as i32);
+        let (x, z) = ((p.x / across).round() as i32, (p.y / across).round() as i32);
         let mut near = [(f32::MAX, Vec2::ZERO, None); 2];
         for dz in -1..=1 {
             for dx in -1..=1 {
@@ -116,9 +117,9 @@ pub(super) fn plots(d: &'static Design) -> Box<dyn Fn(Vec2) -> Option<Plot> + Se
             }
         }
         let crop = near[0].2?;
-        let across = near[1].1 - near[0].1;
+        let toward = near[1].1 - near[0].1;
         // The hedge runs half way between the two.
-        let edge = ((near[0].1 + near[1].1) * 0.5 - p).dot(across.normalize_or(Vec2::X));
+        let edge = ((near[0].1 + near[1].1) * 0.5 - p).dot(toward.normalize_or(Vec2::X));
         let turn = noise::value(d.seed ^ 0xfd, near[0].1.x, near[0].1.y) * std::f32::consts::PI;
         Some(Plot { crop, edge, along: Vec2::from_angle(turn) })
     })
@@ -169,10 +170,10 @@ impl World {
         /// One tree at most to a square this wide; one shrub to a square of the second.
         const TREE: f32 = 6.0;
         const SHRUB: f32 = 5.0;
-        /// Room a tree needs beside a road, for what drives there.
-        const VERGE: f32 = 3.2;
+        // Room a tree needs beside a road, for what drives there.
+        let verge = if d.scale.battle { 3.2 } else { 1.3 };
         let g = ground(self.recipe.layout);
-        let half = HALF_EXTENT * 0.93;
+        let half = d.scale.half_extent * 0.93;
         let w = &*self;
         let steep = |p: Vec2| {
             let e = 2.0;
@@ -192,7 +193,7 @@ impl World {
                     Some(_) => 0.3,
                     None => (0.8 * thick).max(0.02 + 0.06 * d.woods),
                 };
-                if !rng.chance(chance) || (d.open)(p) || !w.untouched(g, p, VERGE) || steep(p) < 0.76 || !free(taken, p, 1.5) {
+                if !rng.chance(chance) || (d.open)(p) || !w.untouched(g, p, verge) || steep(p) < 0.76 || !free(taken, p, 1.5) {
                     continue;
                 }
                 let (green, r) = (&d.green, rng.unit());
@@ -250,18 +251,18 @@ impl World {
 
     /// Power lines along the great roads, and something to come upon every so often.
     pub(super) fn wayside(&mut self, rng: &mut Rng, d: &'static Design) {
-        /// About how far it is from one sight to the next, and how much room each needs.
-        const EVERY: f32 = 105.0;
+        /// How much room each needs.
         const ROOM: f32 = 7.5;
+        let every = d.scale.sights;
         let g = ground(self.recipe.layout);
         self.power_lines(&g.lanes);
-        let far = (HALF_EXTENT * 0.9 / EVERY) as i32;
+        let far = (d.scale.half_extent * 0.9 / every) as i32;
         let mut last = 0;
         for z in -far..=far {
             for x in -far..=far {
                 let mut dice = dice(d.seed ^ 0x516, x, z);
                 // Several tries: most of the map has something in it.
-                let spot = (0..6).map(|_| Vec2::new(x as f32 + dice.range(-0.5, 0.5), z as f32 + dice.range(-0.5, 0.5)) * EVERY).find(|p| {
+                let spot = (0..6).map(|_| Vec2::new(x as f32 + dice.range(-0.5, 0.5), z as f32 + dice.range(-0.5, 0.5)) * every).find(|p| {
                     let (lo, hi) = (0..8).map(|k| *p + Vec2::from_angle(k as f32 * TAU / 8.0) * ROOM * 0.7).map(|q| self.height(q.x, q.y)).fold((f32::MAX, f32::MIN), |(l, h), y| (l.min(y), h.max(y)));
                     hi - lo < 2.0 && !(d.open)(*p) && self.untouched(g, *p, ROOM) && (g.plot)(*p).is_none_or(|plot| plot.edge < 6.0)
                 });
@@ -324,7 +325,8 @@ impl World {
         self.trim_rod(foot + turn * a, foot + turn * b, thick, paint);
     }
 
-    fn sight(&mut self, sight: Sight, p: Vec2, yaw: f32, rng: &mut Rng) {
+    pub(in super::super) fn sight(&mut self, sight: Sight, p: Vec2, yaw: f32, rng: &mut Rng) {
+        let floor = self.recipe.layout.floor();
         let stone = match self.recipe.layout.stone() {
             Paint::Rock => Paint::Cobble,
             other => other,
@@ -383,7 +385,7 @@ impl World {
             }
             Sight::Ruin => {
                 let half = Vec2::new(rng.range(2.8, 4.4), rng.range(2.4, 3.6));
-                let wall = if self.recipe.layout == Layout::DustBasin { Paint::Adobe } else { Paint::Cobble };
+                let wall = design(self.recipe.layout).map_or(Paint::Cobble, |d| d.look.wall);
                 for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0f32)] {
                     // Each corner fallen in its own way, stepping down along both walls.
                     let tall = rng.range(0.9, 3.0);
@@ -399,7 +401,7 @@ impl World {
                 self.scree(p, half.x + 1.0, 12, wall);
                 for _ in 0..3 {
                     let q = p + turned(Vec2::new(rng.range(-0.8, 0.8) * half.x, rng.range(-0.8, 0.8) * half.y), yaw);
-                    if self.recipe.layout != Layout::CinderBay {
+                    if floor != Floor::Ash {
                         self.props.push(Prop { kind: PropKind::Bush, pos: self.at(q), yaw: rng.range(0.0, TAU), scale: rng.range(0.7, 1.2) });
                     }
                 }
@@ -420,13 +422,15 @@ impl World {
             Sight::Hide => {
                 for (x, z) in [(-1.1, -1.0), (1.1, -1.0), (1.1, 1.0), (-1.1, 1.0)] {
                     let q = at(self, x, z);
-                    self.beam(q, yaw, Vec3::Y * 1.6, Vec3::new(0.09, 1.9 + (foot.y - q.y) * 0.5, 0.09), Paint::Wood);
+                    // (From under the ground there up to the roof.)
+                    let (low, high) = (-0.5, foot.y - q.y + 3.95);
+                    self.beam(q, yaw, Vec3::Y * (low + high) * 0.5, Vec3::new(0.09, (high - low) * 0.5, 0.09), Paint::Wood);
                 }
                 self.beam(foot, yaw, Vec3::Y * 2.0, Vec3::new(1.3, 0.09, 1.2), Paint::Planks);
                 for (x, z, hx, hz) in [(-1.25, 0.0, 0.06, 1.2), (1.25, 0.0, 0.06, 1.2), (0.0, -1.15, 1.3, 0.06)] {
                     self.beam(foot, yaw, Vec3::new(x, 2.6, z), Vec3::new(hx, 0.52, hz), Paint::Planks);
                 }
-                self.beam(foot, yaw, Vec3::Y * 4.0, Vec3::new(1.55, 0.09, 1.45), if self.recipe.layout == Layout::CoralRing { Paint::Thatch } else { Paint::Planks });
+                self.beam(foot, yaw, Vec3::Y * 4.0, Vec3::new(1.55, 0.09, 1.45), if floor == Floor::Jungle { Paint::Thatch } else { Paint::Planks });
                 // Steps up the open side.
                 for k in 0..6 {
                     self.beam(foot, yaw, Vec3::new(0.0, 0.17 + 0.17 * k as f32, 3.1 - 0.33 * k as f32), Vec3::new(0.45, 0.17 + 0.17 * k as f32 + 0.2, 0.17), Paint::Wood);
@@ -523,7 +527,8 @@ impl World {
             }
             Sight::Boat => {
                 let paint = *rng_pick(rng.unit(), &[Paint::Teal, Paint::Coral, Paint::Mustard, Paint::Cream]);
-                self.beam(foot, yaw, Vec3::Y * 0.28, Vec3::new(0.62, 0.16, 1.9), paint);
+                // (Its keel is in the sand.)
+                self.beam(foot, yaw, Vec3::Y * 0.04, Vec3::new(0.62, 0.4, 1.9), paint);
                 for s in [-1.0, 1.0f32] {
                     self.trim_part(Shape::Cube, paint, foot + turn * Vec3::new(s * 0.78, 0.62, 0.1), Vec3::new(0.08, 0.6, 3.5), turn * Quat::from_rotation_z(-s * 0.3));
                     self.trim_part(Shape::Cube, paint, foot + turn * Vec3::new(s * 0.4, 0.66, -2.15), Vec3::new(0.08, 0.6, 1.3), turn * Quat::from_rotation_y(-s * 0.7));
@@ -567,6 +572,7 @@ impl World {
                 }
                 let c = at(self, 3.2, 1.6);
                 self.beam(c, yaw + 0.4, Vec3::Y * 0.85, Vec3::new(0.85, 0.1, 1.5), Paint::Planks);
+                self.beam(c, yaw + 0.4, Vec3::new(0.0, 0.3, 0.2), Vec3::new(0.12, 0.5, 0.12), Paint::Wood);
                 for s in [-0.95, 0.95] {
                     let hub = c + Quat::from_rotation_y(yaw + 0.4) * Vec3::new(s, 0.55, 0.2);
                     self.trim_part(Shape::Cylinder, Paint::Wood, hub, Vec3::new(1.15, 0.09, 1.15), Quat::from_rotation_y(yaw + 0.4) * Quat::from_rotation_z(TAU / 4.0));
@@ -613,11 +619,11 @@ pub struct Sprout {
 const UNDERFOOT: f32 = 0.78;
 
 impl World {
-    /// What grows underfoot in a square of a battlefield (`corner`, `side` metres across), the
-    /// same every time it is asked. Nothing on the other maps.
+    /// What grows underfoot in a square of open country (`corner`, `side` metres across), the
+    /// same every time it is asked. Nothing on the maps that were not made as country.
     pub fn undergrowth(&self, corner: Vec2, side: f32) -> Vec<Sprout> {
         let layout = self.recipe.layout;
-        if !layout.is_war() {
+        if !layout.is_country() {
             return Vec::new();
         }
         let g = land(layout);
@@ -655,10 +661,10 @@ impl World {
             return None;
         }
         let steep = (self.height(p.x + 0.8, p.y) - y).abs().max((self.height(p.x, p.y + 0.8) - y).abs()) / 0.8;
-        let inland = (g.shore)(p);
+        let inland = (g.shore)(p) * g.brisk;
         let make = |rng: &mut Rng, kind, scale: (f32, f32), paints| Some(Sprout { kind, at: Vec3::new(p.x, y, p.y), yaw: rng.range(0.0, TAU), scale: rng.range(scale.0, scale.1), paints });
         // At the edge of still water.
-        if (g.river)(p) < 26.0 && water < 0.5 && inland > 12.0 {
+        if (g.river)(p) < 26.0 / g.brisk.powi(2) && water < 0.5 && inland > 12.0 {
             return if rng.chance(0.5) { make(rng, SproutKind::Reed, (0.8, 1.4), [Paint::Olive, Paint::Wood]) } else { None };
         }
         if water < 0.12 || steep > 1.0 {
@@ -675,44 +681,53 @@ impl World {
                 _ => None,
             };
         }
+        let floor = layout.floor();
         // The beach.
-        if inland < 24.0 && layout != Layout::WhiteRidge {
+        if inland < 24.0 && floor != Floor::Snow {
             return if rng.chance(0.03) { make(rng, SproutKind::Stone, (0.5, 1.3), [layout.stone(); 2]) } else if inland > 13.0 && rng.chance(0.25 * meadow) { make(rng, SproutKind::Tall, (0.7, 1.1), [Paint::Olive, Paint::Tan]) } else { None };
         }
         let roll = rng.unit();
+        let rock = layout.stone();
         let green = [Paint::Moss, Paint::LeafLight];
-        match layout {
-            Layout::WhiteRidge => match roll {
-                r if r < 0.03 => make(rng, SproutKind::Stone, (0.4, 1.6), [Paint::Rock; 2]),
+        match floor {
+            Floor::Snow => match roll {
+                r if r < 0.03 => make(rng, SproutKind::Stone, (0.4, 1.6), [rock; 2]),
                 r if r < 0.03 + 0.16 * wood => make(rng, SproutKind::Twig, (0.6, 1.4), [Paint::Wood; 2]),
                 r if r < 0.12 + 0.30 * wood * meadow => make(rng, SproutKind::Fern, (0.5, 0.9), [Paint::Leaf, Paint::Frost]),
                 r if r < 0.12 + 0.34 * meadow && (g.wood)(p) < 0.9 && y > self.water + 3.2 => make(rng, SproutKind::Tall, (0.5, 0.95), [Paint::Tan, Paint::Frost]),
                 _ => None,
             },
-            Layout::DustBasin => match roll {
-                r if r < 0.05 => make(rng, SproutKind::Stone, (0.4, 1.7), [Paint::RedRock; 2]),
+            Floor::Desert => match roll {
+                r if r < 0.05 => make(rng, SproutKind::Stone, (0.4, 1.7), [rock; 2]),
                 r if r < 0.07 => make(rng, SproutKind::Twig, (0.6, 1.3), [Paint::Bone; 2]),
                 r if r < 0.06 + 0.22 * meadow * meadow && p.length() > 1.0 && (g.wood)(p) >= 0.0 => make(rng, SproutKind::Tall, (0.5, 0.95), [Paint::Tan, Paint::Mustard]),
                 r if r < 0.12 + 0.3 * wood => make(rng, SproutKind::Fern, (0.5, 0.9), [Paint::Olive, Paint::Moss]),
                 _ => None,
             },
-            Layout::CinderBay => match roll {
-                r if r < 0.13 => make(rng, SproutKind::Stone, (0.4, 1.9), [Paint::Basalt; 2]),
+            Floor::Ash => match roll {
+                r if r < 0.13 => make(rng, SproutKind::Stone, (0.4, 1.9), [rock; 2]),
                 r if r < 0.15 + 0.12 * wood => make(rng, SproutKind::Twig, (0.6, 1.6), [Paint::Burnt; 2]),
                 r if r < 0.16 + 0.5 * (meadow - 0.35).max(0.0) && y < 16.0 => make(rng, SproutKind::Tall, (0.6, 1.0), [Paint::Olive, Paint::Rust]),
                 _ => None,
             },
-            Layout::CoralRing => match roll {
-                r if r < 0.02 => make(rng, SproutKind::Stone, (0.4, 1.2), [Paint::Cobble; 2]),
+            Floor::Jungle => match roll {
+                r if r < 0.02 => make(rng, SproutKind::Stone, (0.4, 1.2), [rock; 2]),
                 r if r < 0.05 => make(rng, SproutKind::Flower, (0.8, 1.4), [Paint::Moss, *rng_pick(roll, &[Paint::Coral, Paint::Mustard, Paint::Purple])]),
                 r if r < 0.08 + 0.5 * wood => make(rng, SproutKind::Fern, (0.8, 1.6), green),
                 r if r < 0.55 + 0.4 * meadow => make(rng, if meadow > 0.62 { SproutKind::Tall } else { SproutKind::Grass }, (0.8, 1.3), green),
                 _ => None,
             },
+            Floor::Stone => match roll {
+                r if r < 0.07 => make(rng, SproutKind::Stone, (0.4, 1.8), [rock; 2]),
+                r if r < 0.10 => make(rng, SproutKind::Flower, (0.6, 1.0), [Paint::Olive, *rng_pick(roll, &[Paint::Purple, Paint::Cream, Paint::Mustard])]),
+                r if r < 0.12 + 0.35 * wood => make(rng, SproutKind::Fern, (0.5, 0.9), [Paint::Olive, Paint::Moss]),
+                r if r < 0.14 + 0.45 * meadow * meadow => make(rng, SproutKind::Tall, (0.5, 0.9), [Paint::Tan, Paint::Olive]),
+                _ => None,
+            },
             _ => {
-                let autumn = layout == Layout::TwinCities;
+                let autumn = floor == Floor::Autumn;
                 match roll {
-                    r if r < 0.015 => make(rng, SproutKind::Stone, (0.4, 1.3), [Paint::Rock; 2]),
+                    r if r < 0.015 => make(rng, SproutKind::Stone, (0.4, 1.3), [rock; 2]),
                     r if r < 0.02 + 0.05 * wood => make(rng, SproutKind::Twig, (0.6, 1.5), [Paint::Wood; 2]),
                     r if r < 0.05 + 0.03 * (1.0 - wood) => make(rng, SproutKind::Flower, (0.7, 1.2), [Paint::Moss, *rng_pick(roll, &[Paint::Cream, Paint::Mustard, Paint::Purple, Paint::Coral])]),
                     r if r < 0.08 + 0.45 * wood => make(rng, SproutKind::Fern, (0.7, 1.3), if autumn { [Paint::Rust, Paint::Mustard] } else { green }),

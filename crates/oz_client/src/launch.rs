@@ -70,7 +70,7 @@ pub fn launch_from_args(mut commands: Commands, modes: Res<Modes>, settings: Res
             rules.recipe = oz_core::worldgen::WorldRecipe::horde(layout);
         }
         // Versus: a map by name (a theme, a fixed map, SMALLTOWN...), or the random town of a size.
-        let squash = |m: &str| m.replace([' ', '-', '_'], "").to_ascii_uppercase();
+        let squash = |m: &str| m.replace([' ', '-', '_', '\''], "").to_ascii_uppercase();
         let choice = value("--map")
             .and_then(|m| (0..versus::MAPS).chain((0..oz_core::worldgen::Layout::WAR.len() as u8).map(|i| versus::BATTLE_MAP + i)).find(|c| squash(versus::map_title(*c)) == squash(&m)))
             .or_else(|| value("--size").and_then(|s| MapSize::ALL.into_iter().find(|size| size.title().eq_ignore_ascii_case(&s))).map(|size| versus::maps_of_size(size)[0]));

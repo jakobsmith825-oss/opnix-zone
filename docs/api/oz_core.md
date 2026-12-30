@@ -2258,12 +2258,20 @@ pub enum Paint {
     RedRock,
     /// Yellow canes.
     Bamboo,
+    /// Dusty green, of a dry country.
+    Scrub,
+    /// Cherry blossom.
+    Blossom,
+    /// Maple in autumn.
+    Maple,
+    /// Birch in autumn.
+    Amber,
 }
 ```
 
 Shared palette. Keeping colours here gives every game the same look by default.
 
-* `pub const ALL: [Paint; 76]`
+* `pub const ALL: [Paint; 80]`
 * `pub fn hex(self) -> u32` - sRGB colour as `0xRRGGBB`.
 * `pub fn rgb(self) -> [f32; 3]`
 * `pub fn contrast(self, other: Paint) -> f32` - How far apart two paints look: distance between their sRGB colours (0..=441).
@@ -3256,12 +3264,20 @@ pub enum Surface {
     RedRock,
     /// Canes side by side, with their joints.
     Bamboo,
+    /// Bare rock of a hillside: slabs and splits, no two alike.
+    Crag,
+    /// Fine sand the sea has washed flat, with shells and wrack in it.
+    Strand,
+    /// Fallen leaves, needles and twigs over dark earth.
+    Litter,
+    /// Loose stones of every size.
+    Scree,
 }
 ```
 
 A kind of finish. Layer 0 ([`Surface::Plain`]) means "no texture".
 
-* `pub const ALL: [Surface; 35]`
+* `pub const ALL: [Surface; 39]`
 * `pub fn layer(self) -> u32` - Its layer in the texture array.
 * `pub fn tile(self) -> f32` - Metres one tile of the texture covers.
 
@@ -3776,6 +3792,22 @@ pub enum Layout {
     OpenSea,
     /// Forge: a flat green meadow, for villages and woods.
     Meadow,
+    /// Wild: a river gorge through a red desert plateau, a cliff village and bridges over it.
+    RedGorge,
+    /// Wild: a fishing village round a horseshoe bay, a lighthouse on the point.
+    GullCove,
+    /// Wild: a marble quarry, stepping down round a turquoise pool.
+    OldQuarry,
+    /// Wild: a monastery on top of a peak in the mist, bamboo and terraces below.
+    CloudAbbey,
+    /// Wild: a research station on a frozen lake in a bowl of snow.
+    FrostHollow,
+    /// Wild: a stepped temple in a flooded jungle.
+    SunkenTemple,
+    /// Wild: windmills on rolling downs, lavender and wheat between hedges.
+    MillersDowns,
+    /// Wild: a power works among basalt columns and streams of lava.
+    EmberHollow,
 }
 ```
 
@@ -3787,10 +3819,14 @@ Which generator builds the map.
 * `pub fn is_war(self) -> bool` - Whether this is one of the Battlefield mode's maps.
 * `pub fn stone(self) -> Paint` - What loose rocks and crags are made of here.
 * `pub fn leaves(self, roll: i32) -> [Paint; 2]` - The leaves of a tree or bush here, light and dark; `roll` (any whole number) picks one of the kinds that grow together.
+* `pub fn floor(self) -> Floor` - What is underfoot here, and so what grows.
+* `pub const WILD: [Layout; 8]` - The small maps made as open country: organic ground, winding paths, woods and undergrowth.
+* `pub fn is_wild(self) -> bool` - Whether this is one of [`Layout::WILD`].
+* `pub fn is_country(self) -> bool` - Whether the map is open country with a coast, roads that wind and things that grow: the battlefields and the small wild maps.
 * `pub fn is_great(self) -> bool` - The battlefields four kilometres across.
 * `pub fn horde_maps() -> impl Iterator<Item = Self>` - Every horde map, or just the one named in `OZ_MAP` (for testing one while working on it).
 * `pub fn is_horde(self) -> bool`
-* `pub const VERSUS: [Layout; 14]` - Versus map choices: the random town, then the fixed maps, then the smaller random towns.
+* `pub const VERSUS: [Layout; 22]` - Versus map choices: the random town, then the fixed maps, then the smaller random towns.
 * `pub fn transport_size(self, size: MapSize) -> Option<Self>`
 * `pub fn is_grid_town(self) -> bool` - The random street-grid towns (a new town every seed, no theme).
 * `pub fn size(self) -> MapSize` - Which size class the map belongs to.
@@ -4046,6 +4082,8 @@ pub struct TerrainChunk {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub colors: Vec<[f32; 4]>,
+    /// What lies on it, and how it goes from one into another (see [`cover::code`]).
+    pub covers: Vec<[f32; 2]>,
 }
 ```
 
@@ -4130,6 +4168,9 @@ pub struct World {
     /// Places worth going to on the indoor maps - rooms, corridors, upper floors, the roof -
     /// where bots sweep and hostiles hold posts (empty elsewhere: anywhere in the arena will do).
     pub waypoints: Vec<Vec3>,
+    /// What the places worth holding are called and where they are (on the wild maps; the
+    /// battlefields' are in [`WarLayout::points`]).
+    pub places: Vec<(&'static str, Vec2)>,
     /// The random town's theme (`None` on every other layout).
     pub theme: Option<Theme>,
     /// Extraction: where the helicopters set down, in the order they come (the early pickup,
@@ -4156,6 +4197,7 @@ pub struct World {
 * `pub fn drawn(&self) -> &[Part]` - Everything of the map as it is drawn: a part per block, in order, then the dressing, with no two faces of different paint in one plane (see [`crate::flush`]). Worked out once; the background loader does it before the map is needed.
 * `pub fn lanes(&self) -> &[Lane]` - Every road, path and pavement laid on the map.
 * `pub fn on_lane(&self, p: Vec2, r: f32) -> bool` - Is a disc at `p` (radius `r`) on a road or path (pavements do not count)?
+* `pub fn points(&self) -> &[(&'static str, Vec2)]` - The places worth holding, wherever the map has names for them: what they are called and where they are.
 * `pub fn height(&self, x: f32, z: f32) -> f32` - Ground height, interpolated exactly like the rendered triangles.
 * `pub fn solids(&self) -> impl Iterator<Item = Aabb> + '_` - Every collision box on the map: solid architecture plus props.
 * `pub fn surfaces(&self) -> impl Iterator<Item = (Aabb, Material)> + '_`
@@ -4250,6 +4292,51 @@ pub fn sky_cubemap(look: &BiomeLook, night: bool, size: u32) -> Vec<u8>
 RGBA8 sRGB pixels for a skybox cubemap, faces in +X, -X, +Y, -Y, +Z, -Z order: a graded
 sky, a glowing sun or a moon and stars, and soft banks of cloud. The faces are painted on a
 thread each.
+
+
+## `oz_core::worldgen::cover`
+
+What lies on the ground: turf, sand, bare rock, fallen leaves. Every corner of the ground has a
+share of each, and what is drawn goes from one to the next by degrees, the grass thinning out
+into the sand and the rock coming up through both.
+
+```rust
+pub const KINDS: usize = 6;
+```
+
+How many kinds of cover a map has.
+
+```rust
+pub type Shares = [f32; KINDS];
+```
+
+How much of each of a map's kinds lies on one spot: what it is mostly, what lies in patches on
+that, what is under the trees, what is on the beach, the rock of its slopes, and ice.
+
+```rust
+pub const CODED: f32 = 1000.0;
+```
+
+A cover's code starts here, so that it is not taken for one texture alone.
+
+```rust
+pub const PER_LAYER: u32 = 64;
+```
+
+A code is this many times the one texture's layer, and the other's.
+
+```rust
+pub fn kinds(layout: Layout, biome: Biome) -> [Surface; KINDS]
+```
+
+The six kinds of cover of a map.
+
+```rust
+pub fn code(kinds: &[Surface; KINDS], corners: &[Shares; 3]) -> [[f32; 2]; 3]
+```
+
+The three corners of a face as the shader reads them: which two kinds it is made of (the same
+at all three), and how much of the second there is.
 
 
 ## `oz_core::worldgen::battlefield`
@@ -4387,7 +4474,7 @@ the lie of the land alone, without building anything.
 pub fn picture(layout: Layout, size: usize) -> Vec<[u8; 3]>
 ```
 
-`size` by `size` dots (sRGB, row by row from the north) of one of the [`Layout::WAR`] maps.
+`size` by `size` dots (sRGB, row by row from the north) of one of the [`Layout::WAR`] or [`Layout::WILD`] maps.
 
 ```rust
 pub fn view(layout: Layout, middle: Vec2, half: f32, size: usize) -> Vec<[u8; 3]>
@@ -4409,18 +4496,38 @@ all built, every house facing its own street (`build`). Nothing stands on a grid
 The maps themselves are in `maps`.
 
 ```rust
-pub const HALF_EXTENT: f32 = 1968.0;
+pub struct Scale {
+    /// Half the width of the map, and of what is fought over, in metres.
+    pub half_extent: f32,
+    pub arena: f32,
+    /// The size of a square of its ground.
+    pub cell: f32,
+    /// Fought over with vehicles: motor posts, trenches, craters and beach defences.
+    pub battle: bool,
+    // and private fields
+}
 ```
 
-Half the width of these maps, and of what is fought over.
+How far apart things are on a map: a great battlefield is driven across, a small one walked.
 
 ```rust
-pub const ARENA: f32 = 1700.0;
+pub enum Floor {
+    Meadow,
+    Snow,
+    Desert,
+    Ash,
+    Jungle,
+    Autumn,
+    /// Bare pale rock with thyme and dry grass in its cracks.
+    Stone,
+}
 ```
+
+What is underfoot in a kind of country, and so what grows there.
 
 ```rust
-pub const CELL: f32 = 1.5;
+pub fn sky(layout: Layout) -> Option<(f32, [f32; 3])>
 ```
 
-The size of a square of their ground.
+The noon sun's warmth in kelvin and the colour of the air on one of these maps.
 
