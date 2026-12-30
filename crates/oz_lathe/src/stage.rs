@@ -702,11 +702,13 @@ impl Stage {
         let p = self.person(person)?;
         let (team, old) = (p.team as f32, p.node);
         let starts: Vec<Id> = self.lives.iter().filter(|(_, l)| l.node.kind == Kind::Start && [0.0, team].contains(&l.node.number("team"))).map(|(id, _)| *id).collect();
-        let start = *starts.get(person as usize % starts.len().max(1))?;
+        // (By how many are there, not by their number: those of bots begin far up.)
+        let turn = self.people.iter().filter(|p| p.id < person).count();
+        let start = *starts.get(turn % starts.len().max(1))?;
         let l = &self.lives[&start];
         let (scene, spot, apart) = (l.node.text("scene"), l.spot, l.node.number("apart"));
         // Beside one another: 0, 1, -1, 2, -2...
-        let n = (person as usize / starts.len()) as f32;
+        let n = (turn / starts.len()) as f32;
         let side = if n % 2.0 == 1.0 { (n + 1.0) * 0.5 } else { -n * 0.5 };
         let at = spot.at + spot.turn * Vec3::X * side * apart;
         if self.lives.contains_key(&old) {

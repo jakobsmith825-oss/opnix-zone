@@ -434,3 +434,33 @@ fn a_question_waits_for_its_answer_and_a_table_is_kept() {
     assert_eq!(var(&e, "Talk", "answer"), "2NO12rope");
     assert!(!e.stage().lives.contains_key(&id), "the question is gone");
 }
+
+#[test]
+fn a_bot_begins_beside_the_others() {
+    let mut e = with(|p, main| {
+        p.scripts.insert("bot".into(), "function start() game.bot(\"B\") end".into());
+        main.add(1, Node::new(Kind::Group, "Go").runs("bot"));
+    });
+    run(&mut e, 10);
+    let s = e.stage();
+    let places: Vec<Vec3> = s.people.iter().map(|p| s.lives[&p.node].spot.at).collect();
+    assert_eq!(places.len(), 2);
+    assert!(places[0].distance(places[1]) < 3.0, "{places:?}");
+}
+
+#[test]
+fn a_walker_finds_the_stairs_to_a_deck() {
+    let mut e = with(|p, main| {
+        p.scripts.insert("climb".into(), "function start() self:go(vec(20, 1.2, 0)) end".into());
+        main.add(1, Node::new(Kind::Solid, "Ground").with("size", [40.0, 1.0, 40.0]).put(20.0, -0.5, 0.0));
+        main.add(1, Node::new(Kind::Solid, "Deck").with("size", [6.0, 1.2, 6.0]).put(20.0, 0.6, 0.0));
+        for i in 0..3 {
+            let high = 0.9 - i as f32 * 0.3;
+            main.add(1, Node::new(Kind::Solid, "Step").with("size", [3.0, high, 0.7]).put(20.0, high * 0.5, 3.35 + i as f32 * 0.7));
+        }
+        main.add(1, Node::new(Kind::Walker, "Climber").runs("climb").with("moves", "script").with("speed", 5.0).put(20.0, 0.1, -8.0));
+    });
+    run(&mut e, 600);
+    let there = at(&e, "Climber");
+    assert!(there.distance(Vec3::new(20.0, 1.2, 0.0)) < 1.0, "it is at {there}");
+}

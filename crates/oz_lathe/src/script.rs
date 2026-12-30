@@ -238,7 +238,7 @@ impl Cx {
     fn trouble(&self, e: &mlua::Error) {
         let mut text = e.to_string();
         if text.contains("attempt to yield") {
-            text = text.replace("attempt to yield across metamethod/C-call boundary", "`wait` cannot be used in tick").replace("attempt to yield from outside a coroutine", "`wait` cannot be used in tick");
+            text = text.replace("attempt to yield across metamethod/C-call boundary", "`wait` cannot be used in tick. Put what takes time into a function and start it with run(name)").replace("attempt to yield from outside a coroutine", "`wait` cannot be used in tick");
         }
         self.say(Said::error(&text));
     }
@@ -405,6 +405,10 @@ impl Cx {
         while let Some(l) = stage.lives.get(&at) {
             if let Some(v) = minds.get(&at).and_then(|m| value_of(&m.env.raw_get::<L>(name).ok()?)) {
                 return Some(v);
+            }
+            // (A node without a script has what was given to it at the desk.)
+            if let Some(v) = l.node.vars.get(name) {
+                return Some(v.clone());
             }
             if at != id && l.node.kind.prop(name).is_some() {
                 return Some(l.node.get(name));
@@ -735,6 +739,8 @@ impl Engine {
         if self.cx.stage.borrow().top != 0 {
             self.cx.born(&self.lua);
             self.greet("joined", id);
+            // What is on their screen is right from the first picture on, not only when time goes.
+            self.cx.labels();
         }
     }
     /// Somebody is gone.

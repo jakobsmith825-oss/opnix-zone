@@ -46,9 +46,8 @@ pub fn find(stage: &Stage, from: Vec3, to: Vec3, wide: f32, step: f32) -> Vec<Ve
                 if next == at || seen.get(&next).is_some_and(|s| s.2 <= more) {
                     continue;
                 }
-                let up = step + 0.35;
-                let Some(ground) = stage.ground(place(next, y + up), up + 1.2) else { continue };
-                if ground - y > up || !stage.room(place(next, ground), wide, 1.2) {
+                let Some(ground) = onward(stage, place(at, y), place(next, y), step) else { continue };
+                if !room(stage, place(next, ground), wide, step) {
                     continue;
                 }
                 seen.insert(next, (ground, at, more));
@@ -75,6 +74,33 @@ pub fn find(stage: &Stage, from: Vec3, to: Vec3, wide: f32, step: f32) -> Vec<Ve
     out
 }
 
+/// How high the ground is one stride on, if one gets up or down there. A slope may rise more than
+/// a step, for it does so bit by bit; a ledge may not.
+fn onward(stage: &Stage, from: Vec3, to: Vec3, step: f32) -> Option<f32> {
+    /// How much more than a step is looked at for a slope, and how far down one may jump, in metres.
+    const SLOPE: f32 = 0.35;
+    const DOWN: f32 = 1.2;
+    let high = from.y + step + SLOPE;
+    let look = |at: Vec3| stage.ground(at.with_y(high), step + SLOPE + DOWN).filter(|y| high - y > 1e-3);
+    // (What starts inside something is a wall, not ground.)
+    let ground = look(to)?;
+    if ground - from.y > step {
+        let half = look((from + to) * 0.5)?;
+        if half - from.y > step || ground - half > step {
+            return None;
+        }
+    }
+    Some(ground)
+}
+
+/// Whether one fits in here. What is no higher than a step does not count: one walks up it, and
+/// on stairs the next step is always in front of the shins.
+fn room(stage: &Stage, feet: Vec3, wide: f32, step: f32) -> bool {
+    /// As tall as whoever walks is taken to be, in metres.
+    const TALL: f32 = 1.2;
+    stage.room(feet + Vec3::Y * step, wide, (TALL - step).max(wide * 2.0))
+}
+
 /// Whether one can walk straight from here to there.
 fn clear(stage: &Stage, from: Vec3, to: Vec3, wide: f32, step: f32) -> bool {
     let along = (to - from).with_y(0.0);
@@ -82,14 +108,14 @@ fn clear(stage: &Stage, from: Vec3, to: Vec3, wide: f32, step: f32) -> bool {
     if many > 60 {
         return false;
     }
-    let mut y = from.y;
+    let (mut y, mut before) = (from.y, from);
     for i in 1..=many {
         let at = from + along * (i as f32 / many as f32);
-        let Some(ground) = stage.ground(at.with_y(y + step + 0.35), step + 1.55) else { return false };
-        if !stage.room(at.with_y(ground), wide, 1.2) {
+        let Some(ground) = onward(stage, before.with_y(y), at, step) else { return false };
+        if !room(stage, at.with_y(ground), wide, step) {
             return false;
         }
-        y = ground;
+        (y, before) = (ground, at);
     }
     (y - to.y).abs() < 1.5
 }

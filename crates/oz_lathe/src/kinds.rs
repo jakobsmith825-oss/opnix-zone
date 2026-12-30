@@ -454,7 +454,8 @@ kinds! {
     /// The eye. One that stands in a player's scene is that player's own.
     Camera in Play, godot "Camera3D + SpringArm3D", sign "C", props [props! {
         /// How it looks: from where it stands; after somebody; from behind, turned by hand;
-        /// out of their eyes; from the side; from above.
+        /// out of their eyes; from the side; from above. What stands in the camera is seen by those
+        /// who look out of their eyes too: a gun, a torch.
         view: Sort::Pick(&["still", "follow", "behind", "eyes", "side", "above"]) => "still",
         /// Whom it looks after. Empty is the player, or all players together.
         after: Sort::Node => "",

@@ -113,6 +113,7 @@ impl Drawer {
         while let Some(id) = todo.pop() {
             let Some(l) = stage.lives.get(&id).filter(|l| !l.node.hidden) else { continue };
             if id == sight.inside {
+                self.held(stage, id, sight, how, easel, sparks);
                 continue;
             }
             todo.extend(&l.kids);
@@ -128,6 +129,21 @@ impl Drawer {
                 }
                 keep
             });
+        }
+    }
+
+    /// What somebody sees of themselves while they look out of their own eyes: what stands in the
+    /// camera, for that goes along with it. A gun, a torch, a pair of hands.
+    fn held(&mut self, stage: &Stage, whose: Id, sight: &Sight, how: How, easel: &mut Easel, sparks: &mut Sparks) {
+        let eye = stage.branch(whose).into_iter().filter_map(|id| stage.lives.get(&id)).find(|l| l.node.kind == Kind::Camera && l.node.on("on"));
+        let base = Spot { at: sight.at, turn: sight.turn, size: Vec3::ONE };
+        let mut todo: Vec<(Id, Spot)> = eye.into_iter().flat_map(|l| l.kids.iter().map(|k| (*k, base))).collect();
+        while let Some((id, up)) = todo.pop() {
+            let Some(l) = stage.lives.get(&id).filter(|l| !l.node.hidden) else { continue };
+            let own = &l.node.place;
+            let spot = Spot { at: up.at + up.turn * (own.at * up.size), turn: up.turn * own.spin(), size: up.size * own.size };
+            todo.extend(l.kids.iter().map(|k| (*k, spot)));
+            self.node(stage, id, l, &spot, sight, how, easel, sparks);
         }
     }
 

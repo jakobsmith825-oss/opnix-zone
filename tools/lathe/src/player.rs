@@ -412,6 +412,18 @@ pub fn run() {
         let mut words = oz_arcade::script::Words::default();
         // `level 2`: what is played.
         words.0.push(("level", |w, n| w.resource_mut::<Table>().level = n.first().map_or(0, |k| *k as u16)));
+        // `stand x y z`: the first player is there.
+        words.0.push(("stand", |w, n| {
+            if let ([x, y, z, ..], Some(mut running)) = (n, w.get_non_send_mut::<Running>())
+                && let Some(s) = &mut running.0
+            {
+                let mut stage = s.engine.stage_mut();
+                let me = stage.me;
+                if let Some(node) = stage.person(me).map(|p| p.node) {
+                    stage.put(node, Some(Vec3::new(*x, *y, *z)), None);
+                }
+            }
+        }));
         app.insert_resource(words);
     });
 }

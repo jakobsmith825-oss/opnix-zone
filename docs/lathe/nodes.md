@@ -384,7 +384,7 @@ The eye. One that stands in a player's scene is that player's own.
 
 | Property | Holds | Usually | |
 |---|---|---|---|
-| `view` | "still" \| "follow" \| "behind" \| "eyes" \| "side" \| "above" | "still" | How it looks: from where it stands; after somebody; from behind, turned by hand;  out of their eyes; from the side; from above. |
+| `view` | "still" \| "follow" \| "behind" \| "eyes" \| "side" \| "above" | "still" | How it looks: from where it stands; after somebody; from behind, turned by hand;  out of their eyes; from the side; from above. What stands in the camera is seen by those  who look out of their eyes too: a gun, a torch. |
 | `after` | name of a node | none | Whom it looks after. Empty is the player, or all players together. |
 | `far` | number, 0 to 200 | 7 | How far away, in metres. |
 | `lift` | number, -20 to 50 | 1.4 | How far above their feet it looks, in metres. |

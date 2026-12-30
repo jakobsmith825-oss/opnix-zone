@@ -99,8 +99,10 @@ fn folded(text: &str, most: usize) -> Vec<String> {
 /// Everything flat, for this player.
 pub fn show(stage: &Stage, me: u8, hud: &mut Hud, keys: Keys) {
     // (Plates first: what is asked for later lies on top.)
+    let asked = open(stage, me).is_some();
     for pass in 0..2 {
-        for l in stage.lives.values().filter(|l| l.node.kind.flat() && (l.node.kind == Kind::Panel) == (pass == 0)) {
+        // (Something to choose from hangs low mostly: words that hang there too wait for it.)
+        for l in stage.lives.values().filter(|l| !(asked && hangs(&l.node) == At::Bottom) && l.node.kind.flat() && (l.node.kind == Kind::Panel) == (pass == 0)) {
             if shown(stage, l, me) {
                 node(stage, l, hud, keys);
             }
@@ -116,6 +118,10 @@ fn node(stage: &Stage, l: &Live, hud: &mut Hud, keys: Keys) {
     let corner = |size: Vec2| off - size * share(at);
     match n.kind {
         Kind::Label => {
+            // Before the first step nobody has said yet what stands for its variables.
+            if l.shown.is_none() && n.word("text").contains('{') {
+                return;
+            }
             let text = keyed(l.shown.as_deref().unwrap_or_else(|| n.word("text")), keys);
             let tall = n.number("tall");
             for (i, line) in text.lines().enumerate() {

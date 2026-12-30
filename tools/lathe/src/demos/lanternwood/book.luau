@@ -31,7 +31,7 @@ QUESTS = {
         ask = "RAIDERS TOOK MY HAMMER. NO HAMMER, NO STEEL. THEIR CAMP IS EAST, BEHIND THE STAKES. THEIR CHIEF WILL NOT GIVE IT BACK FOR ASKING.",
         during = "EAST ALONG THE ROAD. MIND THE ARCHERS.",
         done = "HA! SHE STILL RINGS. FROM NOW ON I MAKE YOU WHAT YOU CAN PAY FOR." },
-    { id = "king", from = "marn", title = "THE HOLLOW KING", after = "hammer", act = "slay", what = "king", many = 1, thing = "THE HOLLOW KING", where = "Crypt gate", gold = 200, xp = 300,
+    { id = "king", from = "marn", title = "THE STOLEN FLAME", after = "hammer", act = "slay", what = "king", many = 1, thing = "THE HOLLOW KING", where = "Crypt gate", gold = 200, xp = 300,
         ask = "NOW THE TRUTH. THE FLAME OF OUR LANTERNS WAS TAKEN BY A KING WHO SHOULD HAVE STAYED DEAD. HE SITS UNDER THE NORTHERN HILL. WILL YOU GO DOWN THERE?",
         during = "NORTH, WHERE THE STONES LEAN. TAKE POTIONS. TAKE A FRIEND.",
         done = "LOOK. ALL OF THEM, BURNING AGAIN." },

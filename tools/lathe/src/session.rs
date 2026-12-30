@@ -412,7 +412,11 @@ impl Session {
             w.gone += dt / THERE;
             let k = 1.0 - (1.0 - w.gone).max(0.0).powi(3);
             let tall = w.tall * (1.0 + 0.7 * (1.0 - w.gone * 7.0).max(0.0)) * (1.0 - ((w.gone - 0.7) / 0.3).clamp(0.0, 1.0));
-            self.drawer.words(easel, &w.words, w.at + Vec3::Y * k * RISE, self.sight.turn, tall, w.color);
+            // Close to the eye they would fill the picture.
+            const NEAR: f32 = 7.0;
+            let at = w.at + Vec3::Y * k * RISE;
+            let tall = tall * (at.distance(self.sight.at) / NEAR).min(1.0);
+            self.drawer.words(easel, &w.words, at, self.sight.turn, tall, w.color);
             w.gone < 1.0
         });
         if let Some((won, words, t)) = &self.over {

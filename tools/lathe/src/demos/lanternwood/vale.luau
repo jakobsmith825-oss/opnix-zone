@@ -1,7 +1,7 @@
 --- The land above: the hours of the day, the lanterns, and what the music does.
 local book = use("book")
 local HOURS = {
-    { look = "day", seconds = 150, sun = 1, high = 40, lamps = 0 },
+    { look = "day", seconds = 150, sun = 1.25, high = 40, lamps = 0 },
     { look = "dusk", seconds = 70, sun = 1, high = 9, lamps = 1 },
     { look = "night", seconds = 110, sun = 1, high = 48, lamps = 1 },
 }
@@ -11,6 +11,7 @@ local function lamps(on)
     for _, l in world.all("lanterns") do
         l:find("Light"):tween("power", on * 260, 2)
         l:find("Flame"):tween("glow", on * 5, 2)
+        l:find("Flame"):tween("color", color(if on > 0 then "#ffd8a0" else "#4a4650"), 2)
     end
 end
 function start()
@@ -56,6 +57,7 @@ function shine()
     for _, l in world.all("lanterns") do
         l:find("Light"):tween("power", 260, 0.6)
         l:find("Flame"):tween("glow", 5, 0.6)
+        l:find("Flame"):tween("color", color("#ffd8a0"), 0.6)
         sound.play("bell", l.at)
         fx.burst(l.at + vec(0, 3, 0), "#ffc47a", 40, 4)
         wait(0.3)

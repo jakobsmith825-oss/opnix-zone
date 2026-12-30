@@ -28,8 +28,8 @@ pub fn order(args: &[String]) -> i32 {
     }
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => run(),
-        ["play", name] => {
-            let project = match demos::find(name) {
+        ["play", name, from @ ..] => {
+            let mut project = match demos::find(name) {
                 Some(d) => (d.make)(),
                 None => match oz_lathe::project::Project::load(&PathBuf::from(name)) {
                     Ok((p, wrong)) => {
@@ -42,6 +42,10 @@ pub fn order(args: &[String]) -> i32 {
                     }
                 },
             };
+            // Straight to one of its scenes, to try that.
+            if let Some(scene) = from.first().filter(|s| project.scenes.contains_key(**s)) {
+                (project.about.start, project.about.levels) = (scene.to_string(), Vec::new());
+            }
             player::hand_over(player::Ticket { project: Arc::new(project), ..Default::default() });
             player::run();
         }
@@ -55,7 +59,7 @@ pub fn order(args: &[String]) -> i32 {
             }
         }
         _ => {
-            eprintln!("lathe                 the desk, to make games at\nlathe play <name>     plays a demo or a project folder\nlathe docs            writes the manual from the code, into docs/lathe\n\ndemos:");
+            eprintln!("lathe                 the desk, to make games at\nlathe play <name>     plays a demo or a project folder; add a scene to begin there\nlathe docs            writes the manual from the code, into docs/lathe\n\ndemos:");
             demos::DEMOS.iter().for_each(|d| eprintln!("  {:<14} {}", d.id, d.kind.to_lowercase()));
             return 2;
         }

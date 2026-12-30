@@ -482,7 +482,7 @@ fn things(p: &mut Project) {
     p.scenes.insert("torch".into(), scene(n(K::Group, "Torch"), |s| {
         s.add(TOP, n(K::Model, "Look").with("model", "torch").with("shadow", false));
         s.add(TOP, n(K::Sparks, "Fire").put(0.0, 0.42, 0.28).with("look", "fire").with("rate", 16.0).with("scale", 0.6).with("spread", 0.1));
-        s.add(TOP, n(K::Lamp, "Glow").put(0.0, 0.7, 0.7).with("color", "#ff9a48").with("power", 240.0).with("reach", 12.0).with("flicker", 0.4));
+        s.add(TOP, n(K::Lamp, "Glow").put(0.0, 0.7, 0.7).with("color", "#ff9a48").with("power", 620.0).with("reach", 16.0).with("flicker", 0.4));
     }));
     p.scenes.insert("flame_free".into(), scene(n(K::Group, "Flame"), |s| {
         s.add(TOP, n(K::Model, "Look").with("model", "fire").turned(90.0, 0.0, 0.0).sized(1.4, 1.4, 1.4));
@@ -510,7 +510,7 @@ impl Dice {
 }
 
 fn vale() -> Scene {
-    let ground = n(K::Land, "Land").with("wide", 250.0).with("high", 13.0).with("apart", 46.0).with("seed", 12.0).with("flat", 20.0).with("water", -2.4).with("low", "#4c7a38").with("top", "#7c8454").with("road_wide", 3.6)
+    let ground = n(K::Land, "Land").with("wide", 250.0).with("high", 13.0).with("apart", 46.0).with("seed", 12.0).with("flat", 20.0).with("water", -2.4).with("low", "#6c9c48").with("top", "#98a062").with("road_wide", 3.6).with("road_color", "#c4a474")
         .with("road", vec![FIELD, VILLAGE, Vec3::new(36.0, 0.5, 4.0), CAMP, Vec3::new(36.0, 0.5, 4.0), VILLAGE, Vec3::new(-34.0, 0.0, 4.0), SHORE, Vec3::new(-34.0, 0.0, 4.0), VILLAGE, WOOD, Vec3::new(10.0, 1.5, -72.0), GATE]);
     let relief = Relief::of(&ground);
     let away = {
@@ -519,7 +519,7 @@ fn vale() -> Scene {
     };
     let mut dice = Dice(7);
     scene(n(K::Group, "Vale").runs("vale"), |s| {
-        s.add(TOP, n(K::Sky, "Sky").with("look", "day").with("song", "vale").with("heat", 0.1).with("sun_height", 40.0).with("sun_turn", 40.0).with("haze", 150.0).with("floor", -30.0));
+        s.add(TOP, n(K::Sky, "Sky").with("look", "day").with("song", "vale").with("heat", 0.1).with("sun_height", 40.0).with("sun_turn", 40.0).with("haze", 190.0).with("fill", 1.35).with("sun", 1.25).with("floor", -30.0));
         s.add(TOP, ground);
         s.add(TOP, n(K::Start, "Start").put(2.0, 0.3, 9.0).with("scene", "hero"));
         s.add(TOP, n(K::Sound, "Wind").with("sound", "wind").with("again", 5.0).with("everywhere", true).with("volume", 0.5));
@@ -683,7 +683,7 @@ fn crypt(p: &mut Project) -> Scene {
         }
     }
     scene(n(K::Group, "Crypt").runs("crypt"), |s| {
-        s.add(TOP, n(K::Sky, "Sky").with("look", "own").with("top", "#05040c").with("rim", "#1a1430").with("song", "crypt").with("heat", 0.35).with("sun", 0.35).with("fill", 0.5).with("sun_height", 62.0).with("haze", 60.0).with("floor", -20.0));
+        s.add(TOP, n(K::Sky, "Sky").with("look", "own").with("top", "#05040c").with("rim", "#1a1430").with("song", "crypt").with("heat", 0.35).with("sun", 0.6).with("fill", 1.3).with("sun_height", 62.0).with("haze", 60.0).with("floor", -20.0));
         s.add(TOP, n(K::Grid, "Walls").with("tiles", "crypt").with("cell", CELL).with("cells", cells));
         for (c, x, z) in stands {
             let mut add = |node: Node| -> Id { let y = node.place.at.y; s.add(TOP, node.put(x, y, z)) };
@@ -721,6 +721,8 @@ fn crypt(p: &mut Project) -> Scene {
         for (x, z, turn) in [(17.0, 33.0, 90.0), (25.0, 29.4, -90.0), (17.0, 29.4, 90.0), (25.0, 33.0, -90.0), (18.0, 19.0, 90.0), (24.0, 23.0, -90.0), (7.0, 16.0, 0.0), (37.0, 16.0, 0.0), (30.0, 25.5, 90.0), (12.0, 7.0, 90.0), (30.0, 7.0, -90.0), (17.0, 2.0, 0.0), (25.0, 2.0, 0.0)] {
             s.add(TOP, put("torch", "Torch").put(x, 2.0, z).turned(0.0, turn, 0.0));
         }
+        // Moonlight through a hole over the throne: the king is seen against it.
+        s.add(TOP, n(K::Lamp, "Moonlight").put(21.0, 5.2, 4.0).with("color", "#7a8cff").with("power", 1500.0).with("reach", 20.0));
         let bar = s.add(TOP, n(K::Group, "Boss bar").var("share", 1.0));
         s.add(bar, n(K::Panel, "Plate").with("anchor", "bottom").with("offset", [0.0, -18.0, 0.0]).with("measure", [660.0, 58.0, 0.0]).with("color", "#0a0814").with("cover", 0.7).with("round", 10.0));
         s.add(bar, n(K::Label, "Name").with("anchor", "bottom").with("offset", [0.0, -60.0, 0.0]).with("text", "THE HOLLOW KING").with("tall", 18.0).with("color", "#c49aff").with("loud", true));
