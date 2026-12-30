@@ -55,7 +55,8 @@ cargo run --release -p coldstart
   ask for it; hold a find up for everybody to see; hand things and rounds over; pick
   each other up; ride in one car; travel to whoever is far off.
 * **Cars and dirt bikes** want an engine, tyres, a battery and fuel, and are driven from the seat
-  or from behind.
+  or from behind. Engines and horns of others are heard from where they are, and the train blows
+  its horn for whoever is ahead of it.
 * **Skills grow by doing**, with perks to choose, and things to read that say what happened here.
 
 ## Getting about

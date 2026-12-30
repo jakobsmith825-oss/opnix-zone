@@ -51,6 +51,13 @@ impl CarKind {
     }
 }
 
+/// Steps between two sounds of a horn that is held down: about as long as one lasts.
+const HONK_STEPS: u64 = 36;
+/// Metres a car's horn carries.
+const HONK_CARRIES: f32 = 120.0;
+/// Metres from which the train warns whoever is ahead of it, and steps from one warning to the next.
+const TRAIN_WARNS: f32 = 130.0;
+const TRAIN_BLOWS: u64 = 60 * 8;
 /// What can be worn out, in the order it is kept.
 pub const PARTS: [&str; 4] = ["ENGINE", "TYRES", "BATTERY", "BODY"];
 const ENGINE: usize = 0;
@@ -448,6 +455,22 @@ impl Game {
         self.cars = cars;
         for id in gone { self.is_lost(id) }
         if self.hero.seat.is_some() { self.ride() }
+    }
+
+    /// The horns of everybody's cars, and of the train to whoever is ahead of it. Every machine hears for itself.
+    pub(super) fn horns_step(&mut self) {
+        let (now, ears) = (self.steps, self.hero.at);
+        self.honked.retain(|_, next| *next > now);
+        for c in self.cars.iter().filter(|c| c.honks && c.seats[0].is_some() && c.at.distance(ears) < HONK_CARRIES) {
+            if self.honked.contains_key(&c.id) { continue }
+            self.honked.insert(c.id, now + HONK_STEPS);
+            self.news.push(if self.hero.seat.is_some_and(|s| s.0 == c.id) { News::Cue(Cue::CarHorn) } else { News::CueAt(Cue::CarHorn, c.at + Vec3::Y) });
+        }
+        if now < self.train_blew { return }
+        if let Some((front, _)) = super::world::train::near(ears, self.clock).next() && front.distance(ears) < TRAIN_WARNS && front.z < ears.z + super::world::train::WAGON.z {
+            self.train_blew = now + TRAIN_BLOWS;
+            self.news.push(News::CueAt(Cue::TrainHorn, front));
+        }
     }
 
     /// What the ice says to that. A bike it bears, for as long as nobody stops.

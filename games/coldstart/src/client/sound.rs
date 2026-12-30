@@ -4,7 +4,7 @@
 use super::{Play, options::{Options, Set}, sky::Eye, ui::Heard as Pressed};
 use crate::{
     data::{foes::Kind, stuff::Element},
-    sim::{Game, foe::{Mood, Side}, game::{News, Phase}, loot::Loot, world::{Land, chunk_of}},
+    sim::{Game, foe::{Mood, Side}, game::{News, Phase}, loot::Loot, world::{Land, chunk_of, train}},
     sound::{cues::{Bed, Cue, Far, Sound}, songs},
 };
 use bevy::{prelude::*, window::PrimaryWindow};
@@ -17,6 +17,14 @@ use std::{collections::HashMap, sync::{Arc, mpsc::Sender}};
 const HEARS: f32 = 38.0;
 /// Seconds between two sounds of the same sort, so that ten at once are not ten times as loud.
 const APART: f32 = 0.035;
+/// Metres within which somebody else's engine is listened to, and the train.
+const ENGINE_CARRIES: f32 = 90.0;
+const TRAIN_CARRIES: f32 = 160.0;
+/// Metres a second sideways before tyres squeal, and seconds from one squeal to the next.
+const SQUEALS: f32 = 2.2;
+const SQUEAL_SECONDS: f32 = 0.65;
+/// Seconds between two gulps of what goes under.
+const GULP_SECONDS: f32 = 1.1;
 /// Seconds a piece plays at least, so that a street corner does not change the music.
 const PLAYS_ON: f32 = 14.0;
 
@@ -30,6 +38,10 @@ struct Ears {
     /// For each of them: metres since a foot came down, seconds until it makes itself heard, and where it was.
     feet: HashMap<u32, (f32, f32, Vec3)>,
     lately: HashMap<Sound, f32>,
+    /// Seconds until a car that sinks is heard again.
+    gulp: f32,
+    /// Whether a world was open the last time.
+    was_on: bool,
     far: f32,
     song: Option<usize>,
     played: f32,
@@ -61,8 +73,14 @@ fn begin(mut commands: Commands, mut live: ResMut<Assets<Live>>) {
         Coin, Quest, Ping, Hammer, WoodHit, WoodBreak, Growl, Servo, FoeStep, Shriek, Crunch, WhooshBig, Siren, Down, Up, Heal, Eat, Shell, Blast, Glass, Craft, Start, CarDoor, Page,
     ].map(Sound::Cue).into();
     first.extend([Sound::Bed(Bed::Wind), Sound::Hit(false), Sound::Hit(true), Sound::Bed(Bed::Room), Sound::Bed(Bed::Heart), Sound::Casing, Sound::Bed(Bed::Fire), Sound::Bed(Bed::Engine), Sound::Chain]);
+    // The first time somebody asks for one that is not made yet it is not heard at all.
+    first.extend([
+        Bell, Phone, Scream, Knock, SirenFar, Horn, TrainHorn, CarHorn, Dig, Crash, Stall, Tyre, Splash, StepMetal, StepSnow, Whistle, Ding, Cheer, Kick, Rocket, Rolls, Vault, Zap, Burn, Hot, Sizzle, Skill, Perk, QuestDone, Storied, Bark, Caw, Beep, Hatch, Lob, Flash, Hush, Heavy, Long,
+        Launcher, Jam, Locked, Ring, Clap,
+    ].map(Sound::Cue));
+    first.push(Sound::Bed(Bed::Train));
     shelf.want(&first);
-    commands.insert_resource(Ears { say, shelf, dice: Dice::new(super::fresh_seed() as u32), levels: None, room: None, feet: HashMap::new(), lately: HashMap::new(), far: 9.0, song: None, played: 0.0, heat: 0.0, chain: (0, 0.0) });
+    commands.insert_resource(Ears { say, shelf, dice: Dice::new(super::fresh_seed() as u32), levels: None, room: None, feet: HashMap::new(), lately: HashMap::new(), gulp: 0.0, was_on: false, far: 9.0, song: None, played: 0.0, heat: 0.0, chain: (0, 0.0) });
 }
 
 /// What is heard while somebody films.
@@ -158,6 +176,23 @@ fn place(land: Land, roofed: bool) -> ([f32; 3], Bed, &'static [Far]) {
     }
 }
 
+/// How fast an engine turns at so many metres a second. It changes up as it goes: the note climbs,
+/// falls back, and climbs again.
+fn revs(pace: f32) -> f32 {
+    let gear = (pace / 8.5).floor().min(3.0);
+    0.8 + ((pace - gear * 8.5) / 8.5).min(1.4) * 0.62 + gear * 0.07
+}
+
+/// How loud an engine is to whoever sits beside it.
+fn roars(pace: f32) -> f32 {
+    0.34 + (pace * 0.006).min(0.2)
+}
+
+/// How loud tyres squeal that slide sideways at so many metres a second over that.
+fn squeal(skids: f32, on: Paint) -> Option<f32> {
+    (skids > SQUEALS && matches!(step(on), Cue::StepHard | Cue::StepMetal)).then(|| 0.16 * skids.min(3.5))
+}
+
 /// Which piece suits what is going on.
 fn song(g: &Game, land: Land, great: bool) -> &'static Piece {
     let h = &g.hero;
@@ -185,8 +220,16 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
         e.tell(Command::Levels { all: if front { all * 1.3 } else { 0.0 }, music: music * 1.6, world: world * 1.4 });
     }
     e.lately.retain(|_, t| { *t -= dt; *t > 0.0 });
+    e.gulp -= dt;
     e.chain.1 -= dt;
     e.played += dt;
+    // Whoever goes back to the title leaves the noise behind, and the echo of the place too.
+    if e.was_on && !play.on {
+        e.tell(Command::StopAll);
+        let (room, ..) = place(Land::Kindling, false);
+        e.tell(Command::Room { seconds: room[0], dull: room[1], wet: room[2] });
+    }
+    e.was_on = play.on;
     let menu = Heard { wet: 0.05, ..NEAR };
     for h in std::mem::take(&mut play.heard) {
         let c = match h { Pressed::Move => Cue::Move, Pressed::Accept => Cue::Accept, Pressed::Back => Cue::Back, Pressed::Deny => Cue::Deny };
@@ -196,6 +239,8 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
     let still = open && play.alone();
     let (mut piece, mut muffled, mut heart, mut heat): (&'static Piece, f32, f32, f32) = (&songs::TITLE, 0.0, 0.0, 0.0);
     let mut beds = [(Bed::Wind, 0.22, 1.0), (Bed::Fire, 0.0, 1.0), (Bed::Engine, 0.0, 1.0)];
+    // What goes by outside: how loud, from which side, and how fast.
+    let (mut other, mut train) = ((0.0, 0.0, 1.0), (0.0, 0.0, 1.0));
     if let Some(g) = play.game.as_ref().filter(|_| play.on) {
         for n in &play.news { happened(e, n, g, &eye) }
         let land = g.places.world.land(chunk_of(g.hero.at));
@@ -247,14 +292,29 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
         if h.fire_near && !still { beds[1].1 = 0.4 }
         if let Some((id, _)) = h.seat && let Some(c) = g.cars.iter().find(|c| c.id == id) && c.runs() && !still {
             let pace = c.pace().abs();
-            // It changes up as it goes: the note climbs, falls back, and climbs again.
-            let gear = (pace / 8.5).floor().min(3.0);
-            beds[2] = (Bed::Engine, 0.34 + (pace * 0.006).min(0.2), 0.8 + ((pace - gear * 8.5) / 8.5).min(1.4) * 0.62 + gear * 0.07);
-            if c.skids > 0.45 && e.dice.unit() < dt * 5.0 { e.play(Sound::Cue(Cue::Tyre), NEAR, 0.4 * c.skids.min(1.2), 1.0, 0.0, Bus::Player) }
+            beds[2] = (Bed::Engine, roars(pace), revs(pace));
+            let tyre = Sound::Cue(Cue::Tyre);
+            if let Some(gain) = squeal(c.skids, g.surface(c.at)).filter(|_| !e.lately.contains_key(&tyre)) {
+                e.play(tyre, NEAR, gain, 1.0, 0.0, Bus::Player);
+                e.lately.insert(tyre, SQUEAL_SECONDS);
+            }
+        }
+        if !still {
+            let own = h.seat.map(|s| s.0);
+            let far = |c: &crate::sim::car::Car| c.at.distance(eye.at);
+            if let Some(c) = g.cars.iter().filter(|c| Some(c.id) != own && c.seats[0].is_some() && c.runs() && far(c) < ENGINE_CARRIES).min_by(|a, b| far(a).total_cmp(&far(b))) {
+                let (s, pace) = (from_here(&eye, g, c.at + Vec3::Y), c.pace().abs());
+                other = (roars(pace) * 1.4 * s.gain, s.pan, revs(pace));
+            }
+            if let Some((at, pace)) = train::near(eye.at, g.clock).filter(|w| w.0.distance(eye.at) < TRAIN_CARRIES).min_by(|a, b| a.0.distance(eye.at).total_cmp(&b.0.distance(eye.at))) {
+                let (s, quick) = (from_here(&eye, g, at), pace / train::FAST);
+                train = (0.9 * s.gain * (0.5 + 0.5 * quick), s.pan, 0.6 + 0.4 * quick);
+            }
         }
         let life = h.life.health / h.most();
         if life < 0.35 { heart = 0.3 + 0.6 * (1.0 - life / 0.35); muffled = 0.35 * (1.0 - life / 0.35) }
         if h.down.is_some() { (heart, muffled) = (0.9, 0.7) }
+        if still { heart = 0.0 }
         if open { muffled = muffled.max(0.35) }
         piece = song(g, land, great);
         if great { heat = 2.0 }
@@ -270,10 +330,11 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
     }
     e.tell(Command::Intensity(e.heat));
     e.tell(Command::World { speed: if play.is_slow() { 0.45 } else { 1.0 }, muffled });
-    let list = beds.into_iter().chain([(Bed::Heart, heart, 1.0 + (heart - 0.3).max(0.0) * 0.6)]);
-    for (slot, (bed, gain, rate)) in list.enumerate() {
+    let list = beds.into_iter().chain([(Bed::Heart, heart, 1.0 + (heart - 0.3).max(0.0) * 0.6)]).map(|(bed, gain, rate)| (bed, gain, 0.0, rate));
+    let list = list.chain([(Bed::Engine, other.0, other.1, other.2), (Bed::Train, train.0, train.1, train.2)]);
+    for (slot, (bed, gain, pan, rate)) in list.enumerate() {
         let sample = if gain > 0.0 { e.shelf.take(Sound::Bed(bed), 0) } else { None };
-        e.tell(Command::Loop { slot, sample, gain, pan: 0.0, rate });
+        e.tell(Command::Loop { slot, sample, gain, pan, rate });
     }
 }
 
@@ -324,6 +385,8 @@ fn happened(e: &mut Ears, n: &News, g: &Game, eye: &Eye) {
         News::Ping { .. } => e.play(Sound::Cue(Cue::Ping), NEAR, 0.6, 1.0, 0.0, Bus::Menu),
         News::Trades | News::Handed { .. } | News::Shown { .. } => e.play(Sound::Cue(Cue::Coin), NEAR, 0.7, 1.0, 0.0, Bus::Player),
         News::Crash(k) => e.play(Sound::Cue(Cue::Crash), NEAR, 0.4 + 0.6 * k.min(1.0), 1.0, 0.0, Bus::Player),
+        News::Ice { at, how } => { let h = from_here(eye, g, *at); e.play(Sound::Cue(Cue::Glass), h, 0.5 + 0.5 * how.min(1.0), 0.6, 0.0, Bus::World) }
+        News::Sinks { at } => if e.gulp <= 0.0 { let h = from_here(eye, g, *at); e.gulp = GULP_SECONDS; e.play(Sound::Cue(Cue::Splash), h, 0.7, 0.6, 0.0, Bus::World) },
         News::Rises { at, .. } => { let h = from_here(eye, g, *at); e.play(Sound::Cue(Cue::Heal), h, 0.8, 0.8, 0.0, Bus::World) }
         News::Through(_) => e.play(Sound::Cue(Cue::Ding), NEAR, 0.8, 1.25, 0.0, Bus::Player),
         News::Target { at, friend, .. } => { let h = from_here(eye, g, *at); e.play(Sound::Cue(if *friend { Cue::Deny } else { Cue::Ding }), Heard { gain: h.gain.max(0.4), ..h }, 0.8, 1.0, 0.0, Bus::World) }
@@ -345,5 +408,17 @@ mod tests {
     #[test]
     fn floors_sound_like_what_they_are() {
         assert_eq!((step(Paint::Planks), step(Paint::Tile), step(Paint::Rust), step(Paint::Mud)), (Cue::StepWood, Cue::StepHard, Cue::StepMetal, Cue::StepSoft));
+    }
+
+    #[test]
+    fn tyres_squeal_on_the_road_and_only_when_they_slide() {
+        assert!(squeal(0.6, Paint::Slate).is_none() && squeal(3.0, Paint::Mud).is_none());
+        assert!(squeal(3.0, Paint::Slate).is_some_and(|gain| (0.2..0.8).contains(&gain)));
+    }
+
+    #[test]
+    fn an_engine_climbs_and_changes_up() {
+        assert!(revs(8.0) > revs(1.0) && revs(8.6) < revs(8.4));
+        assert!((0..60).all(|v| (0.5..2.0).contains(&revs(v as f32))));
     }
 }
