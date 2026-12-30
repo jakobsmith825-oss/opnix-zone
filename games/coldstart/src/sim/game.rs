@@ -116,6 +116,9 @@ pub struct Patch {
     pub what: Stuff,
     pub left: f32,
     pub harm: f32,
+    /// Who threw it. Only whoever keeps the world has to know.
+    #[serde(skip)]
+    pub by: Option<Who>,
 }
 
 /// A hit on its way to whoever keeps count.
@@ -332,6 +335,8 @@ pub struct Pose {
     /// They carry an ember, or run hot: seen from far off.
     pub ember: bool,
     pub hot: bool,
+    /// Any car they sit in lasts longer.
+    pub roadie: bool,
 }
 
 /// Another player.
@@ -468,7 +473,14 @@ pub struct WorldSave {
     pub hoards: Vec<Vec3>,
     pub today: super::pastime::Today,
     pub did: Vec<((i32, i32, u8), u8)>,
+    // At the end since: one written before has nothing of these.
+    /// What lies about, that somebody meant to come back for.
+    pub lying: Vec<Drop>,
+    pub boarded: Boarded,
 }
+
+/// What the boards under the outermost one of a door or window hold, the lowest first: by chunk and gate.
+pub type Boarded = BTreeMap<(i32, i32, u16), Vec<f32>>;
 
 /// What the shops of one world have sold somebody. Kept, so that going out and coming in again fills no
 /// shelf and buys no second lesson.
@@ -550,6 +562,7 @@ pub struct Game {
     pub rolled: Option<(super::pastime::Rolled, f32)>,
     pub today: super::pastime::Today,
     pub did: Vec<((i32, i32, u8), u8)>,
+    pub(super) boarded: Boarded,
     pub ball: super::ball::Ball,
     pub(super) touched: f32,
     pub pings: Vec<Pinged>,
@@ -579,9 +592,13 @@ impl Game {
         let mut places = Places::new(save.seed);
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
-            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: Vec::new(), shots: Vec::new(), patches: Vec::new(), events: Vec::new(), quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
-            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
+            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
+            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
+        // Before anything is held against the most there can be.
+        g.hero.hearth = g.hearth_health();
+        // Whoever left while they were down gets up again.
+        if g.hero.life.health <= 0.0 { g.hero.life.health = g.hero.most() * super::body::GETS_UP_WITH }
         let bed = g.bed();
         g.move_to(bed);
         g.face_the_room();
@@ -638,10 +655,11 @@ impl Game {
 
     pub fn save(&self) -> WorldSave {
         WorldSave {
-            hoards: self.hoards.clone(), today: self.today, did: self.did.clone(),
-            embers: self.embers, first_fell: self.first_fell, best_round: self.best_round, pit_ember: self.pit_ember, trades: self.dealt(), met: self.met,
+            hoards: self.hoards.clone(), today: self.today, did: self.did.clone(), lying: self.drops.iter().filter(|d| d.is_there()).copied().collect(), boarded: self.boarded.clone(),
+            embers: self.embers, // One still on its way down has to come again.
+            first_fell: self.first_fell && !self.owes_ember, best_round: self.best_round, pit_ember: self.pit_ember, trades: self.dealt(), met: self.met,
             seed: self.places.world.seed, clock: self.clock, changed: self.places.changed.iter().filter(|(_, c)| **c != Changed::default()).map(|(c, k)| (*c, k.clone())).collect(), cars: self.cars.iter().filter(|c| c.used).cloned().map(|mut c| { c.seats = [None; 4]; c }).collect(),
-            quests: self.quests.clone(), chapter: self.chapter, stash: self.stash.clone(), friends: self.foes.iter().filter(|f| f.side == Side::Friend && f.alive()).map(|f| (f.name.clone().unwrap_or_default(), f.kind, f.level)).collect(), ids: self.ids, seen: self.seen.iter().copied().collect(), known: self.known.clone(), notes: self.notes.clone(),
+            quests: self.quests.clone(), chapter: self.chapter, stash: self.stash.clone(), friends: self.foes.iter().filter(|f| f.side == Side::Friend).map(|f| (f.name.clone().unwrap_or_default(), f.kind, f.level)).collect(), ids: self.ids, seen: self.seen.iter().copied().collect(), known: self.known.clone(), notes: self.notes.clone(),
         }
     }
 
@@ -1064,7 +1082,7 @@ impl Game {
             }
             ShotKind::Thrown(what) => {
                 let left = match what { Stuff::Flare => 45.0, Stuff::Firebomb => 8.0, _ => 16.0 };
-                self.ask(Ask::Patch(Patch { at, what, left, harm: s.harm }));
+                self.ask(Ask::Patch(Patch { at, what, left, harm: s.harm, by: None }));
                 if what == Stuff::Firebomb { self.burst(at, 2.4, s.harm * 0.7, Element::Fire, 0.6) }
             }
             _ => {}
@@ -1089,7 +1107,7 @@ impl Game {
             Ask::Blow(b) => self.struck(who, &b),
             Ask::Parried { foe } => self.parried(foe),
             Ask::Launch(s) => self.tell_others(who, Tell::Shot(s)),
-            Ask::Patch(p) => self.tell(Tell::Patch(p)),
+            Ask::Patch(p) => self.tell(Tell::Patch(Patch { by: Some(who), ..p })),
             Ask::Noise { at, metres } => self.heard(at, metres),
             Ask::Gate { chunk, gate } => self.swing_gate(chunk, gate),
             Ask::Board { chunk, gate, health } => self.board(who, chunk, gate, health),
@@ -1123,11 +1141,16 @@ impl Game {
             Ask::Accept { mut quest } => {
                 if self.quests.len() >= super::story::MOST_QUESTS || self.quests.iter().any(|q| q.at == quest.at && q.what == quest.what) { return }
                 quest.id = self.new_id();
+                self.turns_over();
+                self.set_today(quest.at, quest.what.mark(), 1);
                 self.quests.push(quest);
                 self.tell_quests();
             }
             Ask::HandIn { quest } => self.hand_in(who, quest),
-            Ask::Drop { quest } => { self.quests.retain(|q| q.id != quest || q.chapter.is_some()); self.tell_quests() }
+            Ask::Drop { quest } => {
+                // Whoever thinks better of it can ask for it again.
+                if let Some((at, mark)) = self.quests.iter().find(|q| q.id == quest && q.chapter.is_none()).map(|q| (q.at, q.what.mark())) { self.set_today(at, mark, 0) }
+                self.quests.retain(|q| q.id != quest || q.chapter.is_some()); self.tell_quests() }
             Ask::Raise { who: down, by, more } => self.tell_one(down, Tell::Raised { by, more }),
             Ask::Ping { at, what } => self.tell(Tell::Ping { who, at, what }),
             Ask::Mark { at } => {
@@ -1218,7 +1241,7 @@ impl Game {
             Tell::Toast(t) => self.toast(t),
             Tell::Speech { at, words } => self.news.push(News::Speech { at, words }),
             Tell::Note(n) => self.page(n),
-            Tell::Raised { by, more } => if self.hero.down.is_some() { self.hero.getting_up += by; if self.hero.getting_up >= 1.0 { self.get_up(if more { 0.7 } else { 0.35 }) } },
+            Tell::Raised { by, more } => if self.hero.down.is_some() { self.hero.getting_up += by; if self.hero.getting_up >= 1.0 { self.get_up(if more { 0.7 } else { super::body::GETS_UP_WITH }) } },
             Tell::Mend(by) => self.mend(by),
             Tell::Feast { at } => {
                 self.news.push(News::Rises { at, good: true });
@@ -1322,7 +1345,7 @@ impl Game {
         };
         Pose {
             at: h.at, vel: h.vel, yaw: emote.map_or(h.yaw, |e| e.yaw), pitch: h.pitch, health: h.life.health / h.most(), down: h.down, crouch: h.crouch, lamp: h.lamp, resting: h.resting, aim: h.arms.aim, doing, t, blow, gun: h.gun().map(|g| g.0.seed), blade: Some(h.blade.seed), seat: h.seat, seen: h.seen, noise: h.noise,
-            stories: h.perk(Perk::Campfire) > 0.0, back_to_back: h.perk(Perk::BackToBack) > 0.0, shares: h.perk(Perk::Quartermaster) > 0.0, ember: self.carries() > 0, hot: h.hot > 0.0,
+            stories: h.perk(Perk::Campfire) > 0.0, back_to_back: h.perk(Perk::BackToBack) > 0.0, shares: h.perk(Perk::Quartermaster) > 0.0, ember: self.carries() > 0, hot: h.hot > 0.0, roadie: h.perk(Perk::Roadie) > 0.0,
         }
     }
     /// How another is, from their own machine.

@@ -153,6 +153,9 @@ pub struct Life {
     pub deaths: u32,
 }
 
+/// Share of their health somebody has who was helped up, or left the world while they were down.
+pub(super) const GETS_UP_WITH: f32 = 0.35;
+
 impl Life {
     pub fn new(name: &str) -> Self {
         let mut bag = Bag::new();
@@ -167,7 +170,7 @@ impl Life {
     }
     /// Nothing in it that would break anything: it may come from a file, or from a stranger.
     pub fn is_whole(&self) -> bool {
-        self.skills.len() == Skill::ALL.len() && self.skills.iter().all(|s| s.0 <= SKILL_MOST && s.1.is_finite()) && self.bag.items.len() < 400 && self.name.len() < 40 && self.level >= 1 && [self.health, self.charge, self.warmth, self.cheer, self.tune, self.learned].iter().all(|v| v.is_finite())
+        self.skills.len() == Skill::ALL.len() && self.skills.iter().all(|s| s.0 <= SKILL_MOST && s.1.is_finite()) && self.bag.items.len() < super::bag::THINGS_EVER && self.name.len() < 40 && self.level >= 1 && [self.health, self.charge, self.warmth, self.cheer, self.tune, self.learned].iter().all(|v| v.is_finite())
             && matches!(self.blade, Item::Blade { .. }) && self.guns.iter().flatten().all(|g| matches!(g, Item::Gun { .. })) && self.plate.is_none_or(|p| matches!(p, Item::Plate { .. })) && self.core.is_none_or(|p| matches!(p, Item::Core { .. }))
     }
 }
@@ -653,12 +656,12 @@ impl Game {
         let snow = self.places.at(self.hero.at).is_some_and(|c| c.land == super::world::Land::Snow);
         let wall_warm = self.home_warmth();
         let resting = self.hero.resting;
+        let insulated = 1.0 / (1.0 + self.hero.perk(Perk::Insulated));
         let h = &mut self.hero;
         let l = &mut h.life;
         let slow = if resting { 0.5 } else { 1.0 };
         l.charge = (l.charge - CHARGE_A_SECOND * dt * slow).max(0.0);
         let coat = h.plate.as_ref().map_or(0.0, |p| p.warm);
-        let insulated = 1.0 / (1.0 + f32::from(u8::from(l.perks.contains(&Perk::Insulated))));
         let warm = h.fire_near;
         if warm {
             l.warmth = (l.warmth + WARM_A_SECOND * dt).min(100.0);
@@ -763,7 +766,7 @@ impl Game {
         h.at.y = h.at.y + (floor - h.at.y) * 0.3;
         h.vel = Vec3::ZERO;
         if h.getting_up >= 1.0 {
-            self.get_up(0.35);
+            self.get_up(GETS_UP_WITH);
             return;
         }
         let Some(left) = &mut self.hero.down else { return };

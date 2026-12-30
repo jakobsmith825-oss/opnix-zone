@@ -40,6 +40,13 @@ pub struct Drop {
     pub rests: bool,
 }
 
+impl Drop {
+    /// It lies there still, and is not on its way into a bag.
+    pub fn is_there(&self) -> bool {
+        self.age < 1.0e6
+    }
+}
+
 /// Days until somebody has put something in it again.
 const FILLS_AGAIN: u32 = 4;
 /// Seconds things lie about.
@@ -183,7 +190,8 @@ impl Game {
                     continue;
                 }
             }
-            if d.rests { continue }
+            // Where the land is not in memory there is no ground: it would fall through the hill.
+            if d.rests || self.places.at(d.at).is_none() { continue }
             d.vel.y -= 13.0 * dt;
             let (at, hit) = self.places.walk(d.at, glam::Vec2::new(d.vel.x, d.vel.z) * dt, 0.12, 0.2, 0.05);
             if hit.is_some() { d.vel.x *= -0.4; d.vel.z *= -0.4 }
