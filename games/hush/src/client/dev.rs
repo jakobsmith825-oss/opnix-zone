@@ -476,6 +476,22 @@ fn pose(g: &mut Game, name: &str, what: &str) {
             }
             (g.body.at, g.body.yaw) = (at, yaw);
         }
+        "found" => {
+            // Everything that can be had, across a room in the dark.
+            g.foes.clear();
+            let (at, way) = (g.body.at, ahead(g.body.yaw));
+            let rows = [Prop::Lever, Prop::Chest { rich: false }, Prop::Key, Prop::Chest { rich: true }, Prop::Leaf(0)];
+            for (i, prop) in rows.into_iter().enumerate() {
+                g.floor.props.push(crate::sim::map::Placed { prop, at: at + way * 5.5 + way.perp() * (i as f32 - 2.0) * 1.3, yaw: g.body.yaw + std::f32::consts::PI, used: false });
+            }
+            for i in 0..4 {
+                let was = g.body.at;
+                g.body.at = at + way * 3.6 + way.perp() * (i as f32 - 1.5) * 1.2;
+                let to = g.body.at;
+                g.drop_find(to, i * 4);
+                g.body.at = was;
+            }
+        }
         "door" => g.open_portal(),
         "stairs" => {
             // `stairs:4:UP`, `stairs:4:DOWN`, `stairs:4:SIDE`: looking at one from its foot.

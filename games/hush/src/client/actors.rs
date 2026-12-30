@@ -45,7 +45,46 @@ struct Sculpting(#[allow(dead_code)] std::sync::Arc<()>);
 
 /// What everyone is made of: it takes the light with a dull, damp sheen.
 #[derive(Resource)]
-pub struct Flesh(pub Handle<StandardMaterial>);
+pub struct Flesh(pub Handle<StandardMaterial>, pub Rims);
+
+/// How wide the line round a thing that can be had is, in metres.
+pub const RIM: f32 = 0.018;
+
+/// The colours of the lines round what can be had, one that takes no light for each.
+pub struct Rims([Handle<StandardMaterial>; 7]);
+
+/// Which of them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rim {
+    /// As rare as it is: 0 to 4.
+    Rare(u8),
+    /// Gold, keys and chests.
+    Gold,
+    /// What the story wants, and what has to be pulled.
+    Wanted,
+}
+
+impl Rims {
+    fn new(materials: &mut Assets<StandardMaterial>) -> Self {
+        const GOLD: [f32; 3] = [1.0, 0.62, 0.12];
+        const WANTED: [f32; 3] = [0.30, 1.0, 0.42];
+        let all = [RARE[0], RARE[1], RARE[2], RARE[3], RARE[4], GOLD, WANTED];
+        // They are wound inside out: only what stands out past the thing itself is seen of them.
+        Self(all.map(|c| materials.add(StandardMaterial { base_color: Color::linear_rgb(c[0], c[1], c[2]), unlit: true, ..default() })))
+    }
+
+    /// Draws the line round something, as a part of `root`.
+    pub fn spawn(&self, commands: &mut Commands, root: Entity, rim: &Handle<Mesh>, which: Rim) -> Entity {
+        let i = match which {
+            Rim::Rare(r) => usize::from(r.min(4)),
+            Rim::Gold => 5,
+            Rim::Wanted => 6,
+        };
+        let e = commands.spawn((Mesh3d(rim.clone()), MeshMaterial3d(self.0[i].clone()), NotShadowCaster, NotShadowReceiver)).id();
+        commands.entity(root).add_child(e);
+        e
+    }
+}
 
 impl Flesh {
     pub fn spawn(&self, commands: &mut Commands, root: Entity, baked: &Baked, art: &Art) {
@@ -82,6 +121,8 @@ pub struct Cast {
     friend: Option<Entity>,
     hides: HashMap<Kind, Hide>,
     baked: HashMap<String, Baked>,
+    /// The line round each of what can be picked up, by the same names.
+    rims: HashMap<String, Option<Handle<Mesh>>>,
     white: Option<Handle<StandardMaterial>>,
 }
 
@@ -97,6 +138,9 @@ pub fn rgb(element: Element) -> [f32; 3] {
 }
 
 const RARE: [[f32; 3]; 5] = [[0.75, 0.72, 0.66], [0.40, 0.85, 0.42], [0.36, 0.62, 1.0], [0.72, 0.42, 1.0], [1.0, 0.68, 0.22]];
+
+/// Metres from which the light on a key can be seen.
+const FOUND_FROM: f32 = 28.0;
 
 #[allow(clippy::too_many_arguments)]
 pub fn act(
@@ -293,9 +337,13 @@ pub fn act(
             }
         } else {
             let (key, model) = looks(&d.loot);
+            let rim = cast.rims.entry(key.clone()).or_insert_with(|| model.rim(RIM, &mut meshes)).clone();
             let baked = cast.baked.entry(key).or_insert_with(|| model.bake(&mut meshes));
             let e = commands.spawn(Transform::from_translation(v3(d.at, 0.4))).id();
             skin.spawn(&mut commands, e, baked, &art);
+            if let Some(rim) = rim {
+                skin.1.spawn(&mut commands, e, &rim, rare.map_or(Rim::Gold, Rim::Rare));
+            }
             cast.drops.insert(d.id, e);
         }
     }
@@ -320,10 +368,14 @@ pub fn act(
         bits.beam(v3(p.at, 0.0), 0.8, [0.80, 0.74, 0.60], 0.07);
         if !cast.left.contains_key(&(floor, n)) {
             let (key, model) = looks(&loot);
+            let rim = cast.rims.entry(key.clone()).or_insert_with(|| model.rim(RIM, &mut meshes)).clone();
             let baked = cast.baked.entry(key).or_insert_with(|| model.bake(&mut meshes));
             // It lies there: nothing about it floats.
             let e = commands.spawn(Transform::from_translation(v3(p.at, if matches!(loot, Loot::Thing(What::Arm(_), ..)) { 0.06 } else { 0.24 })).with_rotation(Quat::from_rotation_y(p.yaw + n as f32) * Quat::from_rotation_z(if matches!(loot, Loot::Thing(What::Arm(_), ..)) { 1.4 } else { 0.0 }))).id();
             skin.spawn(&mut commands, e, baked, &art);
+            if let Some(rim) = rim {
+                skin.1.spawn(&mut commands, e, &rim, rarity(&loot).map_or(Rim::Gold, Rim::Rare));
+            }
             cast.left.insert((floor, n), e);
         }
     }
@@ -397,6 +449,14 @@ pub fn act(
         }
     }
     super::hall::lit(&mut bits, &mut shines, game, now, dt, eye.at);
+    // What has to be found stands in a light of its own, to be seen from the door.
+    for p in game.floor.props.iter().filter(|p| !p.used && p.at.distance(hero) < FOUND_FROM) {
+        match p.prop {
+            crate::sim::map::Prop::Key => bits.beam(v3(p.at, 0.0), 2.4, [1.0, 0.66, 0.20], 0.12),
+            crate::sim::map::Prop::Quest(_) => bits.beam(v3(p.at, 0.0), 3.0, [0.36, 1.0, 0.46], 0.14),
+            _ => {}
+        }
+    }
 
     // Places that burn, or worse.
     for (i, f) in game.fields.iter().enumerate() {
@@ -844,7 +904,8 @@ pub struct BitMesh(bool);
 
 pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     commands.insert_resource(Sculpting(beings::begin()));
-    commands.insert_resource(Flesh(materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.62, reflectance: 0.28, ..default() })));
+    let flesh = materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.62, reflectance: 0.28, ..default() });
+    commands.insert_resource(Flesh(flesh, Rims::new(&mut materials)));
     for light in [false, true] {
         let material = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, alpha_mode: if light { AlphaMode::Add } else { AlphaMode::Opaque }, cull_mode: None, double_sided: true, ..default() });
         commands.spawn((BitMesh(light), super::lod::AsItIs, Mesh3d(meshes.add(MeshBuilder::default().build())), MeshMaterial3d(material), Transform::IDENTITY, NoFrustumCulling, NotShadowCaster, NotShadowReceiver));

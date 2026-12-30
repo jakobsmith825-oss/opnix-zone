@@ -25,6 +25,7 @@ pub const HELP: [Topic; 21] = [
         ("{walk}: WALK.   {look}: LOOK.", Do),
         ("{act}: USE, OPEN, SPEAK, PICK UP.", Do),
         ("{light}: STRIKE.   {block}: BLOCK.   {dodge}: DODGE.", Do),
+        ("WHAT YOU CAN PICK UP, OPEN OR PULL HAS A BRIGHT LINE ROUND IT. A KEY STANDS IN A LIGHT OF ITS OWN.", Good),
         ("{pack}: YOUR PACK.   {map}: THE MAP.   {pause}: PAUSE.", Do),
         ("THE LINE AT THE TOP LEFT SAYS WHAT TO DO NEXT, AND WHICH WAY IT IS.", Good),
         ("DYING IS NOT THE END. SOMEBODY CARRIES YOU UP. YOU KEEP YOUR THINGS AND LOSE HALF YOUR GOLD.", Good),

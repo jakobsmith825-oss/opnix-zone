@@ -753,6 +753,7 @@ pub struct Shape {
 Something finished: what takes the light, and what gives it.
 
 * `pub fn bake(&self, meshes: &mut Assets<Mesh>) -> Baked`
+* `pub fn rim(&self, thick: f32, meshes: &mut Assets<Mesh>) -> Option<Handle<Mesh>>` - An outline for it, `thick` metres wide, to be drawn in one bright colour that takes no light.
 * `pub fn join(&mut self, other: &Shape, by: Transform)`
 * `pub fn carried(&self) -> Shape` - The same, marked as something carried rather than grown.
 * `pub fn moved(&self, by: Transform) -> Shape`

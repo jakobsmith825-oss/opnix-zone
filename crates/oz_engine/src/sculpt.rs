@@ -89,6 +89,20 @@ impl Skin {
             self.index.extend(other.index.iter().map(|i| i + from));
         }
     }
+    /// A shell round all of it, `thick` metres out and wound the other way: drawn in one bright colour
+    /// it is an outline, for whatever has to be seen from across a dark room.
+    fn rim(&self, thick: f32) -> Option<Mesh> {
+        /// Corners nearer to one another than this, in a metre, are one: the shell has no gaps.
+        const SAME: f32 = 2000.0;
+        let key = |p: &[f32; 3]| p.map(|x| (x * SAME).round() as i32);
+        let mut out: std::collections::HashMap<[i32; 3], Vec3> = std::collections::HashMap::new();
+        for (p, n) in self.at.iter().zip(&self.normal) {
+            *out.entry(key(p)).or_default() += Vec3::from(*n);
+        }
+        let at: Vec<[f32; 3]> = self.at.iter().map(|p| (Vec3::from(*p) + out[&key(p)].normalize_or_zero() * thick).to_array()).collect();
+        let index = self.index.as_chunks::<3>().0.iter().flat_map(|t| [t[0], t[2], t[1]]).collect();
+        (!at.is_empty()).then(|| Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all()).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normal.clone()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at).with_inserted_indices(Indices::U32(index)))
+    }
     fn mesh(&self) -> Option<Mesh> {
         (!self.at.is_empty()).then(|| {
             Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all())
@@ -124,6 +138,11 @@ pub struct Fall {
 impl Shape {
     pub fn bake(&self, meshes: &mut Assets<Mesh>) -> Baked {
         Baked { lit: self.lit.mesh().map(|m| meshes.add(m)), unlit: self.glow.mesh().map(|m| meshes.add(m)), ..Baked::default() }
+    }
+
+    /// An outline for it, `thick` metres wide, to be drawn in one bright colour that takes no light.
+    pub fn rim(&self, thick: f32, meshes: &mut Assets<Mesh>) -> Option<Handle<Mesh>> {
+        self.lit.rim(thick).map(|m| meshes.add(m))
     }
 
     pub fn join(&mut self, other: &Shape, by: Transform) {

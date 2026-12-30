@@ -611,14 +611,15 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
     }
 
     if o.on(Set::Compass) {
-        small_map(s, game, now);
+        small_map(s, game, &super::options::name_buttons("{map}", o, d), now);
     }
     let c = &mut s.c;
     let gold = format!("{} GOLD", game.save.gold);
-    c.bold(w - 12 - width(&gold), 84, 1, AMBER, &gold);
+    let under = if o.on(Set::Compass) { 12 + SMALL_MAP * 2 + 8 } else { 12 };
+    c.bold(w - 12 - width(&gold), under, 1, AMBER, &gold);
     if game.keys > 0 {
         let keys = format!("{} KEY{}", game.keys, if game.keys > 1 { "S" } else { "" });
-        c.bold(w - 12 - width(&keys), 95, 1, PALE, &keys);
+        c.bold(w - 12 - width(&keys), under + 11, 1, PALE, &keys);
     }
     // The streak: larger for a moment each time it goes up, and what is left of it under it.
     let glory = game.glory;
@@ -817,6 +818,20 @@ fn tile_ink(floor: &Floor, c: IVec2) -> Option<Ink> {
     })
 }
 
+/// Everything worth a mark on a map that has been seen, at its place: the small map and the large
+/// one show the same.
+fn on_the_map(game: &Game, mut put: impl FnMut(Vec2, Ink, char)) {
+    let seen = |at: Vec2| game.floor.index(Floor::cell(at)).is_some_and(|i| game.seen.get(i).copied().unwrap_or(false));
+    for p in game.floor.props.iter().filter(|p| seen(p.at)) {
+        if let Some((ink, c)) = prop_ink(p.prop, p.used) {
+            put(p.at, ink, c);
+        }
+    }
+    for d in game.drops.iter().filter(|d| d.whose == game.me) {
+        put(d.at, AMBER, '*');
+    }
+}
+
 /// Props worth a mark on a map.
 fn prop_ink(p: Prop, used: bool) -> Option<(Ink, char)> {
     Some(match p {
@@ -845,9 +860,14 @@ fn prop_ink(p: Prop, used: bool) -> Option<(Ink, char)> {
     })
 }
 
-fn small_map(s: &mut Sheet, game: &Game, now: f32) {
+/// The line of a wall on a map.
+const WALL: Ink = [150, 138, 128, 255];
+/// Sheet pixels from the middle of the small map to its edge.
+const SMALL_MAP: i32 = 46;
+
+fn small_map(s: &mut Sheet, game: &Game, large: &str, now: f32) {
     let c = &mut s.c;
-    let (r, cell) = (34, 3);
+    let (r, cell) = (SMALL_MAP, 4);
     let (cx, cy) = (c.w - 12 - r, 12 + r);
     c.disc(cx, cy, r + 1, SHADE);
     let here = game.body.at / crate::sim::map::CELL;
@@ -859,12 +879,16 @@ fn small_map(s: &mut Sheet, game: &Game, now: f32) {
             if !game.seen.get(i).copied().unwrap_or(false) {
                 continue;
             }
-            let Some(ink) = tile_ink(&game.floor, at) else { continue };
+            let ink = tile_ink(&game.floor, at);
             let p = (at.as_vec2() - here) * cell as f32;
+            // The line of a wall is on the side of it that somebody has seen.
+            let open = |x: i32, y: i32| ink.is_none() && game.floor.index(at + IVec2::new(x, y)).is_some_and(|i| game.seen[i]) && tile_ink(&game.floor, at + IVec2::new(x, y)).is_some();
+            let (east, west, south, north) = (open(1, 0), open(-1, 0), open(0, 1), open(0, -1));
             for j in 0..cell {
                 for i in 0..cell {
                     let (px, py) = (cx + p.x.floor() as i32 + i, cy + p.y.floor() as i32 + j);
-                    if inside(px, py) {
+                    let wall = east && i == cell - 1 || west && i == 0 || south && j == cell - 1 || north && j == 0;
+                    if inside(px, py) && let Some(ink) = ink.or(wall.then_some(WALL)) {
                         c.dot(px, py, ink);
                     }
                 }
@@ -881,12 +905,13 @@ fn small_map(s: &mut Sheet, game: &Game, now: f32) {
             c.rect(x - size / 2, y - size / 2, size, size, ink);
         }
     };
-    for p in &game.floor.props {
-        let seen = game.floor.index(Floor::cell(p.at)).is_some_and(|i| game.seen.get(i).copied().unwrap_or(false));
-        if seen && let Some((ink, _)) = prop_ink(p.prop, p.used) {
-            dot(c, p.at, ink, 2, false);
+    let place = |at: Vec2| { let p = (at / crate::sim::map::CELL - here) * cell as f32; (cx + p.x.round() as i32, cy + p.y.round() as i32) };
+    on_the_map(game, |at, ink, letter| {
+        let (x, y) = place(at);
+        if (x - cx).pow(2) + (y - cy).pow(2) < (r - 4).pow(2) {
+            c.bold(x - 2, y - 3, 1, ink, &letter.to_string());
         }
-    }
+    });
     for f in &game.foes {
         if f.awake() && f.shows() && f.at.distance(game.body.at) < 20.0 {
             dot(c, f.at, RED, 2, false);
@@ -909,6 +934,8 @@ fn small_map(s: &mut Sheet, game: &Game, now: f32) {
     c.rect(cx - 1, cy - 1, 3, 3, PALE);
     c.ring(cx as f32, cy as f32, r as f32 + 0.5, 1.2, LINE);
     c.bold(cx - 2, cy - r - 4, 1, DIM, "N");
+    // And how to see all of it.
+    c.bold(cx - width(large) / 2, cy + r - 4, 1, DIM, large);
 }
 
 // ---- pages -------------------------------------------------------------------------------
@@ -1391,7 +1418,7 @@ fn big_map(s: &mut Sheet, game: &Game, now: f32) {
                     for (dx, dy, x, y, w, h) in [(0, 1, 0, cell - 1, cell, 1), (0, -1, 0, 0, cell, 1), (1, 0, cell - 1, 0, 1, cell), (-1, 0, 0, 0, 1, cell)] {
                         let n = c + IVec2::new(dx, dy);
                         if seen(n) && tile_ink(f, n).is_some() {
-                            s.c.rect(p.x + x, p.y + y, w, h, [150, 138, 128, 255]);
+                            s.c.rect(p.x + x, p.y + y, w, h, WALL);
                         }
                     }
                 }
@@ -1399,13 +1426,10 @@ fn big_map(s: &mut Sheet, game: &Game, now: f32) {
         }
     }
     let spot = |p: Vec2| (from.as_vec2() + (p / crate::sim::map::CELL - low.as_vec2()) * cell as f32).as_ivec2();
-    for p in &f.props {
-        let seen = f.index(Floor::cell(p.at)).is_some_and(|i| game.seen[i]);
-        if seen && let Some((ink, c)) = prop_ink(p.prop, p.used) {
-            let q = spot(p.at);
-            s.c.bold(q.x - 2, q.y - 3, 1, ink, &c.to_string());
-        }
-    }
+    on_the_map(game, |at, ink, c| {
+        let q = spot(at);
+        s.c.bold(q.x - 2, q.y - 3, 1, ink, &c.to_string());
+    });
     if let Some(to) = game.beacon() {
         let q = spot(to);
         s.c.ring(q.x as f32, q.y as f32, 7.0 + (now * 4.0).sin(), 1.3, AMBER);
@@ -1436,7 +1460,7 @@ fn big_map(s: &mut Sheet, game: &Game, now: f32) {
     s.c.text(x, top + 14, 1, AMBER, &if game.in_town() { "LOWMARCH".to_string() } else if let Some(level) = game.vigil_level() { if game.is_gathering() { "THE FIRST CAMP".into() } else if game.in_camp() { "A CAMP".into() } else { format!("LEVEL {level}") } } else { format!("FLOOR {}", f.number) });
     let mut y = s.c.block(x, top + 28, w - 26 - x, DIM, if game.in_town() { "ABOVE THE STAIR" } else { REGIONS[f.region].name }) + 8;
     let key: &[(char, Ink, &str)] = if game.in_town() { &[('@', GREEN, "SOMEONE"), ('>', PALE, "THE WELL"), ('O', BLUE, "OPEN DOOR")] } else {
-        &[('>', PALE, "DOWN"), ('<', PALE, "UP"), ('O', BLUE, "OPEN DOOR"), ('C', AMBER, "CHEST"), ('L', GREEN, "LEVER"), ('K', AMBER, "KEY"), ('S', BLUE, "SPRING"), ('T', DIM, "STONE"), ('?', VIOLET, "STRANGE"), ('M', VIOLET, "MOUTH"), ('v', PALE, "HAND"), ('!', GREEN, "ERRAND"), ('B', AMBER, "BELL")]
+        &[('>', PALE, "DOWN"), ('<', PALE, "UP"), ('O', BLUE, "OPEN DOOR"), ('C', AMBER, "CHEST"), ('L', GREEN, "LEVER"), ('K', AMBER, "KEY"), ('S', BLUE, "SPRING"), ('T', DIM, "STONE"), ('?', VIOLET, "STRANGE"), ('M', VIOLET, "MOUTH"), ('v', PALE, "HAND"), ('!', GREEN, "ERRAND"), ('B', AMBER, "BELL"), ('*', AMBER, "LYING THERE")]
     };
     for (c, ink, name) in key {
         s.c.text(x, y, 1, *ink, &c.to_string());

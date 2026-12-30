@@ -49,7 +49,7 @@ use bevy::{
 use options::{RUN_ONCE, RUN_ONCE_ON_PAD, Do, Options, Panel, Said, Set};
 use oz_engine::{clipboard, present::PresentPlugin, start::{EnginePlugin, present_mode, window_mode}};
 use oz_net::rendezvous::Boards;
-use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, Rumble, nav::Repeat, shape};
+use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, Rumble, map::Slot, nav::Repeat, shape};
 
 /// The evening, or the title before it.
 #[derive(Resource)]
@@ -412,11 +412,15 @@ struct Flick {
     letters: Repeat,
     /// Until the lock may be swept to the next one again.
     swept: f32,
+    /// Seconds the button of the pack has been down, if it began over no page.
+    asks: Option<f32>,
     /// The window was the one in front, and seconds since it came back.
     front: bool,
     back: f32,
 }
 
+/// Seconds the button of the pack is held for the map.
+const MAP_HELD: f32 = 0.25;
 /// Seconds after the window comes back in which a click is only that.
 const COMES_BACK: f32 = 0.25;
 /// Seconds between one sweep of the lock and the next.
@@ -553,6 +557,20 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     };
 
     let mut new = to_body(&d, &o);
+    // On a pad the button of the pack is that of the map too, for whoever holds it down: so the
+    // pack waits to be let go of.
+    if o.binds.get(Do::Map, Slot::Pad).is_none() && d.is_pad() && !game.paused() {
+        let down = o.binds.down(&d, Do::Pack);
+        let was = flick.asks;
+        flick.asks = match (was, down) {
+            (_, false) => None,
+            (None, true) if new.pack => Some(0.0),
+            (None, true) => None,
+            (Some(t), true) => Some(t + dt),
+        };
+        new.pack = !down && was.is_some_and(|t| t < MAP_HELD);
+        new.journal |= down && was.is_some_and(|t| t < MAP_HELD) && flick.asks.is_some_and(|t| t >= MAP_HELD);
+    }
     if o.n(Set::RunHolds) == RUN_ONCE || o.n(Set::RunHolds) == RUN_ONCE_ON_PAD && d.is_pad() {
         flick.run = (flick.run != o.binds.hit(&d, Do::Sprint)) && new.walk.length() > 0.3;
         new.sprint = flick.run;

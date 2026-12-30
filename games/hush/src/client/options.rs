@@ -192,7 +192,7 @@ pub fn name_buttons(text: &str, o: &Options, d: &Devices) -> String {
             // There is no button for these on a pad: they are had another way.
             let none = pad && o.binds.get(*a, Slot::Pad).is_none();
             if none && *a == Do::Map {
-                name = format!("{}, THEN THE MAP,", o.binds.prompt(d, Do::Pack));
+                name = format!("HOLD {}", o.binds.prompt(d, Do::Pack));
             } else if none && *a == Do::Say {
                 name = format!("{0} {0}", o.binds.prompt(d, Do::Act));
             } else if none && *a == Do::Art {
