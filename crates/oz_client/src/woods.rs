@@ -196,7 +196,7 @@ enum Growing {
 }
 
 fn grow_floor(mut commands: Commands, art: Res<Art>, map: Res<Map>, settings: Res<Settings>, mut floor: ResMut<Floor>, mut meshes: ResMut<Assets<Mesh>>, cameras: Query<&Transform, With<WorldCamera>>, mut shown: Query<&mut Visibility>) {
-    if !map.recipe.layout.is_country() || settings.undergrowth == 0 {
+    if !(map.recipe.layout.is_country() || map.soil().is_some()) || settings.undergrowth == 0 {
         if !floor.tiles.is_empty() {
             clear_floor(&mut commands, &mut floor);
         }

@@ -32,6 +32,7 @@ mod street;
 mod themes;
 mod transport;
 mod turn;
+mod yards;
 mod zombie_maps;
 
 pub use audit::Finding;
@@ -1025,6 +1026,8 @@ pub struct World {
     pub water: f32,
     pub islands: Vec<Island>,
     pub props: Vec<Prop>,
+    /// Which of the props are the thickets of [`World::plant_yards`].
+    thickets: std::ops::Range<usize>,
     pub blocks: Vec<Block>,
     /// Sloped roofs and round caps, drawn smooth over the hidden stair steps that carry
     /// their collision (render only; each just covers its steps' outer corners).
@@ -1206,6 +1209,7 @@ impl World {
             world.check_access();
             world.clear_pads();
             world.glaze_cars();
+            world.plant_yards();
         }
         if world.recipe.layout.is_horde() {
             for lamp in world.props.iter().filter(|prop| prop.kind == PropKind::Lamp) {
@@ -1229,6 +1233,9 @@ impl World {
         world.settle_lights(&mut rng.fork());
         for (town, at, reach) in towns {
             world.annex(town, at, reach);
+        }
+        if matches!(recipe.layout, Layout::Battlefield | Layout::BrokenCoast) {
+            world.motor_pools();
         }
         if recipe.layout.is_great() || recipe.layout.is_wild() {
             for guest in world.theatre_guests() {
@@ -1279,6 +1286,7 @@ impl World {
             horde: None,
             war: None,
             grass: Vec::new(),
+            thickets: 0..0,
             fountain: None,
             flames: Vec::new(),
             flags: Vec::new(),
@@ -1541,7 +1549,7 @@ impl World {
 
     /// Ground height, interpolated exactly like the rendered triangles.
     pub fn height(&self, x: f32, z: f32) -> f32 {
-        self.lerp(&self.heights, x, z)
+        self.lerp(&self.heights, x, z, |ix, iz| self.leans(ix, iz))
     }
 
     /// Which way the square of ground at this point is cut in two: `false` from its far left to its
@@ -1559,8 +1567,9 @@ impl World {
         (h(0, 0) - h(1, 1)).abs() + ENOUGH < (h(1, 0) - h(0, 1)).abs()
     }
 
-    /// A value kept at every ground point, at (x, z).
-    fn lerp(&self, values: &[f32], x: f32, z: f32) -> f32 {
+    /// A value kept at every ground point, at (x, z); `leans` says how a square is cut in two
+    /// (see [`World::leans`]).
+    fn lerp(&self, values: &[f32], x: f32, z: f32, leans: impl Fn(usize, usize) -> bool) -> f32 {
         let (cell, half) = (self.recipe.cell, self.recipe.half_extent);
         let max = (self.side - 2) as f32;
         let (gx, gz) = (((x + half) / cell).clamp(0.0, max + 0.9999), ((z + half) / cell).clamp(0.0, max + 0.9999));
@@ -1568,7 +1577,7 @@ impl World {
         let (u, v) = (gx - ix as f32, gz - iz as f32);
         let at = |dx: usize, dz: usize| values[(iz + dz) * self.side + ix + dx];
         let (a, b, c, d) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
-        if self.leans(ix, iz) {
+        if leans(ix, iz) {
             return if v <= u { a + (b - a) * u + (d - b) * v } else { a + (c - a) * v + (d - c) * u };
         }
         if u + v <= 1.0 { a + (b - a) * u + (c - a) * v } else { d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v) }
@@ -2919,6 +2928,11 @@ impl World {
                 battlefield::color(self.recipe.layout, p, y, up, self.water)
             } else {
                 let ragged = 0.35 * crate::noise::fbm(self.recipe.seed ^ 0xb1e, p.x * 0.11, p.y * 0.11, 2);
+                // The green is not one green: parched here, lush there, trodden bare in places.
+                let field = |salt: u64, scale: f32| crate::noise::fbm(self.recipe.seed ^ salt, p.x * scale, p.y * scale, 3);
+                let grass = mix(grass, (Vec3::from(grass) * Vec3::new(0.72, 0.86, 0.70)).to_array(), soft(field(0x1a5, 0.03) * 2.2 + 0.1));
+                let grass = mix(grass, (Vec3::from(grass) * Vec3::new(1.22, 1.06, 0.82)).to_array(), soft(field(0xd21, 0.05) * 2.4 - 0.1) * 0.8);
+                let grass = mix(grass, sand, soft((field(0x73d, 0.075) - 0.2) * 5.0) * 0.6);
                 let c = mix(sand, grass, soft((y - low + ragged) / 0.7 + 0.5));
                 mix(c, high, soft((y - top + ragged * 2.0) / 1.6 + 0.5).max(soft((0.86 - up) / 0.09)))
             };

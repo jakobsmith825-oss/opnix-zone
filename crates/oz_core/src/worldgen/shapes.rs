@@ -470,7 +470,7 @@ impl World {
 
     /// A shipping container (`levels` high), with corrugation ribs.
     pub(crate) fn container(&mut self, rng: &mut Rng, at: Vec2, along_x: bool, levels: u32) {
-        let colours = [Paint::Rust, Paint::Teal, Paint::Coral, Paint::Gold, Paint::Steel, Paint::Blue];
+        let colours = [Paint::Rust, Paint::Teal, Paint::Coral, Paint::Mustard, Paint::Steel, Paint::Navy];
         let half = if along_x { Vec3::new(3.05, 1.3, 1.22) } else { Vec3::new(1.22, 1.3, 3.05) };
         let g = self.height(at.x, at.y);
         // On a slope, a concrete pad under it down to the lowest ground.

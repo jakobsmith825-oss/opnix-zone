@@ -152,6 +152,14 @@ The sky and the sea are one shader, `oz_client/src/sky.wesl`, fed by `sky.rs`: c
 through in slices at a height of their own, so they hold up from an aircraft, and sea and sky
 end in the same haze.
 
+The great battlefields, the wild maps and Extraction's open country are each a `Design` under
+`worldgen/battlefield/theatre` - a coast, hills, roads, places (`Kind`) and what grows - which
+`build.rs` and `settle.rs` turn into a world. Buildings that stand at an angle are built square on
+a plot of their own and turned as they are set down (`turn.rs`). What lies on the ground is
+`cover.rs`. `World::undergrowth` answers what grows underfoot in a square, the same every time, so
+the client grows it round the camera and keeps none of it; `yards.rs` does so for towns and
+horde maps, and plants the thickets there.
+
 Buildings come from `worldgen` as a list of `Block`s - walls cut around doors
 and windows, floor slabs with stairwells, stairs, railings, furniture, roofs
 and decorative trims. The same list drives rendering and collision.

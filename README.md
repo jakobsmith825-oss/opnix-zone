@@ -421,6 +421,11 @@ The fixed maps:
   the middle terrace where the bases are, chalets higher up, and a lodge,
   radio mast and helipad on the summit.
 
+Every map with ground under it is overgrown where nobody built: thickets of trees and
+shrubs on what is left over, grass that stands longer along the walls, beds of
+flowers, dead branches and stones, and ground that is lush here and parched there.
+(GRASS AND FERNS in the settings says how much is drawn.)
+
 The wild maps are open country, with no straight street on any of them: high
 and low ground, paths that find their own way over it, woods, undergrowth and
 houses that face the lane they stand on. Each has a sky, a stone and plants of
@@ -630,9 +635,8 @@ degrees (`oz_core::worldgen::cover`).
     into it: keep out of it), **Coral Ring** (a wreath of palm islands round a
     lagoon) and **Twin Cities** (two cities in autumn woods with a channel between).
   * **From 4 to 64 a side** (TEAMS in the lobby); bots fill what is free.
-  * **Vehicles wait** in the motor pools of both headquarters and, on the great
-    battlefields, at motor posts all over the map: one beside a point is for
-    whoever holds that point.
+  * **Vehicles wait** in the motor pools of both headquarters and at motor posts
+    out on the map: one beside a point is for whoever holds that point.
   * **Deploy** from headquarters, any point your team holds, a garrison
     somebody built or a troop carrier.
   * **Supplies** come in with time, faster the more points you hold, and for
@@ -692,7 +696,7 @@ the game's maps, or open a map you saved. You are a small flying drone; with
 | Walk as your robot, or fly again | V | Y |
 | Map menu | Esc | Start |
 
-There are 239 props on twelve shelves: blocks, floors, walls, cover, nature, undergrowth,
+There are 246 props on twelve shelves: blocks, floors, walls, cover, nature, undergrowth,
 industry, town, sci-fi, lights, vehicles and gameplay. Each has settings (paint, size, tilt, side, light,
 gun). The gameplay shelf makes a map play: spawn points, flag stands, hills, core
 stands, race gates, bomb sites, weapon and power pads, jump pads, cannons, lifts,

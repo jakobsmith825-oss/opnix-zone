@@ -420,7 +420,8 @@ fn wild_driving_again() {
 fn drive_wildly(seed: u64) {
     let mut f = Field::new();
     let mut rng = Rng::new(std::env::var("WILD").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) * 100 + seed);
-    let vehicles: Vec<u16> = f.war().vehicles.iter().filter(|v| !v.kind.flies()).map(|v| v.id).collect();
+    // (Those at an objective are nobody's yet.)
+    let vehicles: Vec<u16> = f.war().vehicles.iter().filter(|v| !v.kind.flies() && v.post.is_none()).map(|v| v.id).collect();
     for (k, id) in vehicles.iter().enumerate() {
         let who = 60 + k as u8;
         f.add(who, f.v(*id).team);
@@ -456,7 +457,9 @@ fn drive_wildly(seed: u64) {
         for (k, id) in vehicles.iter().enumerate() {
             travelled += f.v(*id).pos.distance(before[k]);
             // Stuck fast: a minute of every which way without getting two metres off.
-            if f.v(*id).pos.distance(stuck[k].1) > 2.0 {
+            // (One that was wrecked and replaced stands there with nobody in it.)
+            let empty = f.v(*id).seats.iter().all(|s| *s == u8::MAX);
+            if empty || f.v(*id).pos.distance(stuck[k].1) > 2.0 {
                 stuck[k] = (0.0, f.v(*id).pos);
             } else {
                 stuck[k].0 += 1.0;

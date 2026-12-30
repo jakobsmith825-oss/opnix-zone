@@ -3740,7 +3740,7 @@ Clients spawn the same components the host has (`Enemy`, `Structure`,
 ...), so the presentation layer does not know or care which side it is on.
 
 ```rust
-pub const PROTOCOL: u32 = 43;
+pub const PROTOCOL: u32 = 45;
 ```
 
 ```rust

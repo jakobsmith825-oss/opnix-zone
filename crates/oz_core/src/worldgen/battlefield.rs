@@ -17,8 +17,8 @@ use super::{
     shapes::{Furnish, Plan, Roof},
 };
 use crate::{collide::Aabb, model::{Hull, Paint, Shape}, noise, rng::Rng};
-use glam::{Quat, Vec2, Vec3};
-use std::{f32::consts::{FRAC_PI_2, TAU}, sync::OnceLock};
+use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
+use std::{f32::consts::{FRAC_PI_2, PI, TAU}, sync::OnceLock};
 
 pub mod coast;
 pub mod picture;
@@ -876,6 +876,57 @@ impl World {
         for (x, z) in [(236.0, 14.0), (236.0, -13.0), (236.0, 21.5), (236.0, -21.0)] {
             let q = p(x, z);
             self.ground_paint(q.x - 4.6, q.x + 4.6, q.y - 2.9, q.y + 2.9, Paint::Concrete);
+        }
+    }
+
+    /// Beside every objective, on the nearest level ground there is room on: vehicles for
+    /// whoever holds it.
+    pub(super) fn motor_pools(&mut self) {
+        /// The ground one takes, from its middle, and what is kept clear round it to drive off.
+        const HALF: Vec2 = Vec2::new(9.6, 6.0);
+        const ROUND: f32 = 2.6;
+        /// How far from the flag to look, and how uneven it may be, in metres.
+        const NEAR: f32 = 20.0;
+        const FAR: f32 = 240.0;
+        const LOOKS: usize = 3600;
+        const UNEVEN: f32 = 0.9;
+        /// Where the vehicles stand, from the middle, and how big a slab each stands on.
+        const BAY: f32 = 4.8;
+        const SLAB: f32 = 3.6;
+        let points = self.war.as_ref().map(|w| w.points.clone()).unwrap_or_default();
+        for (i, (_, flag)) in points.into_iter().enumerate() {
+            let near: Vec<Aabb> = self.solids().filter(|b| b.center.xz().distance(flag) < FAR + 60.0).collect();
+            let free = |c: Vec2| {
+                let own = Aabb::new(Vec3::new(c.x, 0.0, c.y), Vec3::new(HALF.x + ROUND, 500.0, HALF.y + ROUND));
+                let spots = (0..35).map(|k| c + Vec2::new((k % 7) as f32 / 3.0 - 1.0, (k / 7) as f32 / 2.0 - 1.0) * (HALF + ROUND));
+                let (mut low, mut high) = (f32::MAX, f32::MIN);
+                for p in spots {
+                    let y = self.height(p.x, p.y);
+                    (low, high) = (low.min(y), high.max(y));
+                    if self.in_area(p, 0.0) || self.lanes().iter().any(|l| l.covers(p, 0.5, 0.0)) {
+                        return false;
+                    }
+                }
+                high - low < UNEVEN && low > self.water + 0.8 && !near.iter().any(|b| b.overlaps(&own))
+            };
+            // Round the flag and outward, from the side away from the middle of the map, so both
+            // armies find theirs alike.
+            let first = if flag.x.abs() > 20.0 { flag.y.atan2(flag.x) } else { FRAC_PI_2 };
+            let spot = (0..LOOKS).map(|k| flag + Vec2::from_angle(first + k as f32 * 2.4) * (NEAR + (FAR - NEAR) * (k as f32 / LOOKS as f32).sqrt())).find(|c| free(*c));
+            let Some(c) = spot else { continue };
+            self.props.retain(|p| ((p.pos.xz() - c).abs() - HALF - 1.0).max_element() > 0.0);
+            self.grass.retain(|p| ((p.xz() - c).abs() - HALF).max_element() > 0.0);
+            self.ground_worn(c, HALF, Paint::Slate);
+            let big = if i % 2 == 0 { VehicleKind::Carrier } else { VehicleKind::Tank };
+            for (kind, x) in [(VehicleKind::Jeep, -BAY), (big, BAY)] {
+                let at = c + Vec2::X * x;
+                self.ground_paint(at.x - SLAB, at.x + SLAB, at.y - SLAB, at.y + SLAB, Paint::Concrete);
+                self.war.as_mut().expect("the battlefield has one").pads.push(VehiclePad { kind, at, yaw: if c.y > flag.y { 0.0 } else { PI }, team: 0, post: Some(i as u8) });
+            }
+            let foot = Vec3::new(c.x, self.height(c.x, c.y), c.y);
+            self.pole(foot, 5.0, Paint::Metal);
+            self.flags.push(foot + Vec3::Y * 5.0);
+            self.areas.push(Area { lo: c - HALF, hi: c + HALF, kind: AreaKind::Base });
         }
     }
 
@@ -1848,6 +1899,26 @@ impl World {
                 continue;
             }
             self.grass.push(Vec3::new(p.x, h, p.y));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worldgen::{Biome, Weather, WorldRecipe};
+
+    /// Whoever takes an objective has something to drive off in, on the older two as well.
+    #[test]
+    fn every_objective_has_a_motor_pool() {
+        for layout in [Layout::Battlefield, Layout::BrokenCoast] {
+            let w = World::generate(WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear));
+            let war = w.war.as_ref().unwrap();
+            for (i, (name, flag)) in war.points.iter().enumerate() {
+                let near: Vec<_> = war.pads.iter().filter(|p| p.post == Some(i as u8)).map(|p| p.at.distance(*flag)).collect();
+                println!("{layout:?} {name}: {near:.0?}");
+                assert_eq!(near.len(), 2, "{layout:?}: no motor pool at {name}");
+            }
         }
     }
 }

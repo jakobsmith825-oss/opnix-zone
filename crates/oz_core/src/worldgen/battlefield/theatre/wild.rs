@@ -4,6 +4,7 @@
 //! underfoot ([`World::undergrowth`]), which is worked out only where somebody is.
 
 use super::{super::{Ground, Lane, land, smooth}, Design, Floor, design, ground};
+use crate::worldgen::yards::Built;
 use crate::{
     collide::{Aabb, turned},
     lighting::Flicker,
@@ -26,7 +27,7 @@ fn free(taken: &Taken, p: Vec2, r: f32) -> bool {
 }
 
 /// Random numbers of its own for a square of the map.
-fn dice(seed: u64, x: i32, z: i32) -> Rng {
+pub(in crate::worldgen) fn dice(seed: u64, x: i32, z: i32) -> Rng {
     Rng::new(seed ^ (x as i64 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (z as i64 as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f))
 }
 
@@ -679,21 +680,22 @@ const UNDERFOOT: f32 = 0.78;
 
 impl World {
     /// What grows underfoot in a square of open country (`corner`, `side` metres across), the
-    /// same every time it is asked. Nothing on the maps that were not made as country.
+    /// same every time it is asked. (In towns and on the horde's maps, see `yards`.)
     pub fn undergrowth(&self, corner: Vec2, side: f32) -> Vec<Sprout> {
         let layout = self.recipe.layout;
         if !layout.is_country() {
-            return Vec::new();
+            return self.weeds(corner, side);
         }
         let g = land(layout);
         let (from, n) = ((corner / UNDERFOOT).floor(), (side / UNDERFOOT).ceil() as i32);
+        let built = Built::near(self, corner, corner + side);
         let mut out = Vec::new();
         for z in 0..n {
             for x in 0..n {
                 let (x, z) = (from.x as i32 + x, from.y as i32 + z);
                 let mut rng = dice(g.seed ^ 0x9a5, x, z);
                 let p = Vec2::new(x as f32 + rng.unit(), z as f32 + rng.unit()) * UNDERFOOT;
-                if let Some(sprout) = self.sprout(g, layout, p, &mut rng) {
+                if let Some(sprout) = self.sprout(g, layout, p, &mut rng).filter(|_| built.bare(p)) {
                     out.push(sprout);
                 }
             }
@@ -806,6 +808,6 @@ impl World {
 }
 
 /// One of `all`, by the last digits of a number already rolled.
-fn rng_pick(roll: f32, all: &[Paint]) -> &Paint {
+pub(in crate::worldgen) fn rng_pick(roll: f32, all: &[Paint]) -> &Paint {
     &all[(roll * 9973.0) as usize % all.len()]
 }

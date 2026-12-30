@@ -535,6 +535,8 @@ impl World {
             let builders: Vec<_> = recipes.map(|r| scope.spawn(move || World::generate(r))).into_iter().collect();
             builders.into_iter().map(|b| b.join().expect("a town builder")).collect()
         });
+        // (Tanks come through these.)
+        towns.iter_mut().for_each(World::fell_yards);
         // Ladders up the quay, for whoever ends up in the water.
         for x in [-52.0, 12.0, 66.0] {
             let top = towns[2].height(0.0, 0.0);
