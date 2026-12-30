@@ -148,7 +148,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
         let [all, music, dark] = levels.map(|n| (n as f32 / 100.0).powf(1.6));
         e.tell(Command::Levels { all: all * 1.3, music: music * 1.7, world: dark * 1.4 });
     }
-    let Play { game, behind, fx, later, panel, .. } = play;
+    let Play { game, behind, fx, later, panel, guide, .. } = play;
     let floor = game.as_ref().map_or(&*behind, |g| &g.floor);
     for l in bits.landed.drain(..) {
         let h = from_here(&eye, Some(floor), Vec2::new(l.at.x, l.at.z));
@@ -245,7 +245,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
                         e.play(Cue::Snd(*s), &NEAR, 0.75, (0.18 / slow).powf(0.45).clamp(0.7, 1.35), if *s == Snd::BigSwing { 0.05 } else { 0.0 }, Bus::Player);
                     }
                     Snd::LowBell | Snd::MidBell | Snd::HighBell => e.play(Cue::Snd(Snd::Bell), &h, 1.0, match s { Snd::LowBell => 0.55, Snd::MidBell => 0.92, _ => 1.55 }, 0.0, Bus::Player),
-                    Snd::Move | Snd::Accept | Snd::Back | Snd::Deny | Snd::Buy | Snd::Talk | Snd::Learn => e.play(Cue::Snd(*s), &Heard { wet: 0.05, ..NEAR }, 0.8, 1.0, 0.0, Bus::Menu),
+                    Snd::Move | Snd::Accept | Snd::Back | Snd::Deny | Snd::Buy | Snd::Talk | Snd::Learn | Snd::Page => e.play(Cue::Snd(*s), &Heard { wet: 0.05, ..NEAR }, 0.8, 1.0, 0.0, Bus::Menu),
                     _ => {
                         match s {
                             Snd::Perfect | Snd::Clean => e.tell(Command::Duck(0.75)),
@@ -283,7 +283,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
         e.play(Cue::Far(what), &Heard { gain: h.gain.max(0.5), wet: 0.35, ..h }, 0.9, 1.0, 0.0, Bus::World);
     }
 
-    let open = panel.open || game.as_ref().is_some_and(|g| g.paused());
+    let open = panel.open || guide.open || game.as_ref().is_some_and(|g| g.paused());
     let (mut heat, mut slow, mut dull, mut heart) = (0.0f32, 1.0f32, 0.0f32, 0.0f32);
     let mut song: Option<&'static Piece> = Some(&score::TITLE);
     if let Some(g) = game.as_ref() {

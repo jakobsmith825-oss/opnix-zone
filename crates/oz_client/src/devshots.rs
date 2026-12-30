@@ -36,6 +36,7 @@
 //! * `OPNIX_FILM=dir`: (offline host, Battlefield) films somebody getting into and out of every
 //!   seat of every vehicle, and from seat to seat, as `dir/<vehicle><seat>/<frame>.ppm` at 30 frames a
 //!   second (however long each takes to draw), then quits. (`OPNIX_FILM_ONLY=Tank0,Jeep0-2`)
+//! * `OPNIX_REEL=shots.txt` films a trailer by a list of shots, with sound: see [`crate::reel`].
 //! * `OPNIX_BOARD=0.5`: whoever starts in a vehicle climbs in and out of it over and over, at this
 //!   speed.
 

@@ -16,6 +16,7 @@ mod hall;
 mod heads;
 mod lessons;
 mod lod;
+mod magazine;
 pub mod icons;
 mod manner;
 mod models;
@@ -58,6 +59,8 @@ pub struct Play {
     pub game: Option<Game>,
     pub front: Front,
     pub panel: Panel,
+    /// The magazine with everything in it, to be read at the front or in the middle of a game.
+    pub guide: magazine::Guide,
     slot: usize,
     /// On a vigil: who they are in the story, to whom nothing happens meanwhile.
     own: Option<Save>,
@@ -99,6 +102,11 @@ impl Play {
 }
 
 impl Play {
+    /// Whether something is read or set that is not part of the evening.
+    pub fn aside(&self) -> bool {
+        self.panel.open || self.guide.open
+    }
+
     pub fn floor(&self) -> Option<&Floor> {
         Some(self.game.as_ref().map_or(&self.behind, |g| &g.floor))
     }
@@ -107,7 +115,7 @@ impl Play {
         let dir = options::home();
         let slots = std::array::from_fn(|i| Save::read(&dir, i));
         Self {
-            game: None, front: Front::new(slots), panel: Panel::default(), slot: 0, own: None, door: None, visit: None, near: Near::default(), behind: town::build(&Save::new("", 0, 0, 1)), owed: 0.0, steps: 0, between: 0.0, fx: Vec::new(), lessons: lessons::Lessons::default(), later: Vec::new(),
+            game: None, front: Front::new(slots), panel: Panel::default(), guide: magazine::Guide::default(), slot: 0, own: None, door: None, visit: None, near: Near::default(), behind: town::build(&Save::new("", 0, 0, 1)), owed: 0.0, steps: 0, between: 0.0, fx: Vec::new(), lessons: lessons::Lessons::default(), later: Vec::new(),
             look: (0.0, 0.0), ask: Input::default(), black: 1.0, quit: false, kept: 0.0, still: false, photo: dev::photo(), seen_enough: false,
         }
     }
@@ -166,7 +174,8 @@ impl Play {
             game.gather_up();
         }
         self.keep();
-        (self.game, self.own, self.door, self.visit, self.panel.open) = (None, None, None, None, false);
+        (self.game, self.own, self.door, self.visit) = (None, None, None, None);
+        (self.panel.open, self.guide.open) = (false, false);
         let dir = options::home();
         let old = std::mem::replace(&mut self.front, Front::new(std::array::from_fn::<_, SLOTS, _>(|i| Save::read(&dir, i))));
         (self.front.slot, self.front.last, self.front.code) = (old.slot, old.last, old.code);
@@ -474,15 +483,24 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
         } else if (m.accept || m.back) && !waited {
             play.fx.push(Fx::Sound(if m.back { Snd::Back } else { Snd::Accept }, None));
         }
-        if play.game.is_some() {
-            play.steps = 1;
-            // Friends do not stand still because one of them is looking at the settings.
-            if play.door.is_some() || play.visit.is_some() {
-                go_on(play, dt, Input { yaw: play.look.0, pitch: play.look.1, ..Input::default() }, &mut false);
-                play.between = play.owed / STEP;
-                afterwards(play, &o, &mut rumble, dt);
-            }
+        meanwhile(play, &o, &mut rumble, dt);
+        return;
+    }
+    if play.guide.open {
+        let mut m = to_page(&d, &o, &sheet, letters, cursor, moved, 1);
+        // The wheel turns pages; up and down are for what stands on them.
+        let wheel = if d.nav.step.is_none() && letters.is_none() && d.scroll != 0.0 { d.scroll.signum() as i32 } else { 0 };
+        if wheel != 0 {
+            m.step = None;
         }
+        // The other button goes back, but over the picture, which it takes hold of.
+        let over = |at: [i32; 4]| cursor.is_some_and(|c| { let p = (c / sheet.size.max(1) as f32).as_ivec2(); p.x >= at[0] && p.y >= at[1] && p.x < at[0] + at[2] && p.y < at[1] + at[3] });
+        m.back |= d.hit(Bind::Mouse(MouseButton::Right)) && !sheet.figure.as_ref().is_some_and(|f| over(f.at));
+        m.click &= !comes_back;
+        if let Some(sound) = play.guide.step(&m, wheel, sheet.wide_and_tall(), &|t| options::name_buttons(t, &o, &d), if play.still { 0.0 } else { dt }) {
+            play.fx.push(Fx::Sound(sound, None));
+        }
+        meanwhile(play, &o, &mut rumble, dt);
         return;
     }
 
@@ -552,6 +570,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
                 }
             }
             Some(FrontDoes::Settings) => play.panel.show(),
+            Some(FrontDoes::Guide) => play.guide.show(),
             Some(FrontDoes::Quit) => play.quit = true,
             None => {}
         }
@@ -656,7 +675,25 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
         game.settings = false;
         play.panel.show();
     }
+    if game.guide {
+        game.guide = false;
+        play.guide.show();
+    }
     afterwards(play, &o, &mut rumble, dt);
+}
+
+/// What goes on behind the settings and the guide.
+fn meanwhile(play: &mut Play, o: &Options, rumble: &mut Rumble, dt: f32) {
+    if play.game.is_none() {
+        return;
+    }
+    play.steps = 1;
+    // Friends do not stand still because one of them is reading.
+    if play.door.is_some() || play.visit.is_some() {
+        go_on(play, dt, Input { yaw: play.look.0, pitch: play.look.1, ..Input::default() }, &mut false);
+        play.between = play.owed / STEP;
+        afterwards(play, o, rumble, dt);
+    }
 }
 
 /// What follows from the steps that were just made: what is felt in the hand, what is
@@ -738,7 +775,7 @@ fn go_on(play: &mut Play, dt: f32, mut ask: Input, page: &mut bool) -> Input {
 /// The mouse belongs to the eyes in play, and to the page when there is one.
 fn window(play: Res<Play>, o: Res<Options>, d: Res<Devices>, mut windows: Query<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>) {
     let Ok((mut w, mut cursor)) = windows.single_mut() else { return };
-    let playing = play.game.as_ref().is_some_and(|g| !g.paused()) && !play.panel.open && w.focused;
+    let playing = play.game.as_ref().is_some_and(|g| !g.paused()) && !play.aside() && w.focused;
     let grab = if playing { if cfg!(target_os = "linux") || cfg!(target_os = "macos") { CursorGrabMode::Locked } else { CursorGrabMode::Confined } } else { CursorGrabMode::None };
     let shown = !playing && !d.is_pad();
     if cursor.grab_mode != grab {

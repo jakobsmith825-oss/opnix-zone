@@ -21,6 +21,7 @@
 //! * [`war`] - the battlefield: vehicles, field works, building and deploying.
 //! * [`retro`] - the ordered-dither post-process.
 //! * [`audio`] - procedural sound playback.
+//! * [`reel`] - a film camera for trailers: shots from a list, frame by frame, with their sound.
 // `Interaction` and `Button`: Bevy means to replace them with `Hovered`/`Pressed` in a later
 // version. They work as ever in this one; every menu leans on them, so that is its own job.
 #![allow(deprecated)]
@@ -71,6 +72,8 @@ pub mod predict;
 pub mod qol;
 pub mod props;
 pub mod punch;
+#[cfg(feature = "audio")]
+pub mod reel;
 pub mod reconnect;
 pub mod retro;
 pub mod scene;
@@ -172,7 +175,7 @@ impl Plugin for ClientPlugin {
         app.add_plugins((killcam::KillCamPlugin, bushes::BushesPlugin, woods::WoodsPlugin, career::CareerPlugin, qol::QolPlugin, naming::NamingPlugin, objectives::ObjectivesPlugin, punch::PunchPlugin));
         app.add_plugins((dizzy::DizzyPlugin, help::HelpPlugin, war::WarPlugin, forge::ForgePlugin, custom_ui::CustomUiPlugin, share_ui::ShareUiPlugin, custom_hud::CustomHudPlugin));
         #[cfg(feature = "audio")]
-        app.add_plugins((audio::AudioFxPlugin, announcer::AnnouncerPlugin));
+        app.add_plugins((audio::AudioFxPlugin, announcer::AnnouncerPlugin, reel::ReelPlugin));
     }
 }
 
