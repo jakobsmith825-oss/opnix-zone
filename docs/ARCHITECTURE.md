@@ -384,4 +384,5 @@ OPNIX_AUTOSTART=1 OPNIX_REEL=shots.txt OPNIX_REEL_DIR=/tmp/film OPNIX_SIZE=1920x
 
 Try a list with `OPNIX_REEL_DRAFT=10` first. The same list with the same seed gives the same fight, so
 what is not wanted can then be marked `skip=1` or `only=40-90` and the rest drawn in full. What a shot
-stages: whoever is followed cannot fall, and `wreck=` blows a vehicle up on time.
+stages: whoever is followed cannot fall, `wreck=` blows a vehicle up on time, and
+`build=` lets a Forge map go up piece by piece.

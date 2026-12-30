@@ -2140,7 +2140,9 @@ fight 40 4 fight 0:14:22 60:10:14 slow=0.5 wreck=1.5
 * `fov=` degrees; `slow=0.5` half speed; `wreck=1.5`: the vehicle filmed blows up after that many
   seconds; `team=0`: only somebody of that side; `shake=0` a camera on a rail; `near=x:z`: only
   within 150 m of there; `skip=1`: not drawn, only the time it takes goes by, so that the shots
-  after it come out as they did with it; `only=40-90`: draws only those of its pictures.
+  after it come out as they did with it; `only=40-90`: draws only those of its pictures;
+* `build=1.5`: in Forge, the map is taken away before the shot and set down again piece by piece,
+  the middle first, within so many seconds.
 
 `$OPNIX_REEL_DIR/<shot>/<frame>.ppm` are the pictures, [`FPS`] a second, and `<shot>.wav` beside
 them what is heard; `OPNIX_SIZE=1920x1080` is how large they are, and

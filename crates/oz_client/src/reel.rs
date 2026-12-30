@@ -22,7 +22,9 @@
 //! * `fov=` degrees; `slow=0.5` half speed; `wreck=1.5`: the vehicle filmed blows up after that many
 //!   seconds; `team=0`: only somebody of that side; `shake=0` a camera on a rail; `near=x:z`: only
 //!   within 150 m of there; `skip=1`: not drawn, only the time it takes goes by, so that the shots
-//!   after it come out as they did with it; `only=40-90`: draws only those of its pictures.
+//!   after it come out as they did with it; `only=40-90`: draws only those of its pictures;
+//! * `build=1.5`: in Forge, the map is taken away before the shot and set down again piece by piece,
+//!   the middle first, within so many seconds.
 //!
 //! `$OPNIX_REEL_DIR/<shot>/<frame>.ppm` are the pictures, [`FPS`] a second, and `<shot>.wav` beside
 //! them what is heard; `OPNIX_SIZE=1920x1080` is how large they are, and
@@ -32,8 +34,10 @@
 
 use crate::{fx::PlaySfx, view::WorldCamera};
 use bevy::{platform::collections::HashMap, prelude::*, render::view::screenshot::Screenshot, time::TimeUpdateStrategy};
+use oz_core::forge::ForgeObject;
 use oz_core::synth::{self, Sfx, Space};
 use oz_sim::{
+    forge::{Forged, ForgeOrder},
     prelude::*,
     war::vehicle::{EMPTY, Kind, SEATS, VehicleBody},
 };
@@ -72,6 +76,7 @@ impl Plugin for ReelPlugin {
         app.insert_resource(Reel { shots: read(&text), draft, round, ..default() })
             .add_systems(Startup, widen)
             .add_systems(Update, guard.in_set(crate::ClientSet::Input).before(act).run_if(in_state(MatchPhase::Active)))
+            .add_systems(Update, build.after(act).run_if(resource_exists::<Forged>))
             .add_systems(Update, act.in_set(crate::ClientSet::Input).run_if(in_state(MatchPhase::Active)))
             .add_systems(
                 PostUpdate,
@@ -114,6 +119,8 @@ struct Shot {
     fov: f32,
     slow: f32,
     wreck: Option<f32>,
+    /// Within how many seconds Forge's map is set down.
+    build: Option<f32>,
     team: Option<u8>,
     shake: f32,
     near: Option<Vec2>,
@@ -171,6 +178,7 @@ fn read_shot(line: &str) -> Option<Shot> {
         fov: number("fov").unwrap_or(58.0),
         slow: number("slow").unwrap_or(1.0).clamp(0.05, 1.0),
         wreck: number("wreck"),
+        build: number("build"),
         team: number("team").map(|t| t as u8),
         shake: number("shake").unwrap_or(1.0),
         near: option("near").and_then(|v| v.split_once(':')).and_then(|(x, z)| Some(Vec2::new(x.parse().ok()?, z.parse().ok()?))),
@@ -361,7 +369,33 @@ fn act(
     }
 }
 
-/// Who or what is best to look at now.
+/// Forge's map comes to be, piece by piece, by the orders a builder gives.
+fn build(reel: Res<Reel>, mut forged: ResMut<Forged>, mut heap: Local<Vec<ForgeObject>>, mut of: Local<usize>, mut fx: MessageWriter<FxEvent>) {
+    let Some((shot, seconds)) = reel.shots.get(reel.now).and_then(|s| Some((s, s.build?))) else { return };
+    if reel.subject.is_none() {
+        return;
+    }
+    if !reel.rolling() && heap.is_empty() {
+        *heap = forged.map.objects.clone();
+        // (The last one goes down first.)
+        heap.sort_by(|a, b| b.position().length().total_cmp(&a.position().length()));
+        *of = heap.len();
+        let _ = forged.order(0, ForgeOrder::Clear);
+    }
+    if !reel.rolling() {
+        return;
+    }
+    let done = (reel.frame as f32 * shot.slow / FPS as f32 / seconds).min(1.0);
+    let left = *of - (*of as f32 * done) as usize;
+    if left < heap.len() {
+        let pieces: Vec<_> = heap.drain(left..).rev().collect();
+        let at = pieces[0].position();
+        let _ = forged.order(0, ForgeOrder::Place(pieces));
+        fx.write(FxEvent::Sound { sfx: Sfx::Build, at: Some(at) });
+    }
+}
+
+/// Somebody, or something, for the shot to follow.
 fn pick(reel: &Reel, shot: &Shot, state: &MatchState, fighters: &Fighters, mob: &Mob, map: &Map, statics: &Statics) -> Option<Subject> {
     let wanted = |team: u8, at: Vec3| shot.team.is_none_or(|t| t == team) && shot.near.is_none_or(|n| n.distance(at.xz()) < NEAR);
     // Is there room for the camera, from there and all the way?
