@@ -251,6 +251,10 @@ the middle of a line, whatever called what, while the desk goes on drawing. `oz_
 
 ## What it can carry
 
+The games it comes with are weighed one by one with `cargo run --release -p lathe --example weigh`:
+how long until one can play, a step, and saying what is to be drawn (`WHEN=1` names the slowest
+moments).
+
 Measured with `cargo run --release -p oz_lathe --example weigh`, in milliseconds for one step of
 1/60 s (there are 16.7 of them) on one core of a rented server. This is the game itself: physics,
 scripts, finding the way. The picture comes on top, and has only been seen without a real
