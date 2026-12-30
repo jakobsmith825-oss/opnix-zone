@@ -4,6 +4,7 @@
 //! building it with friends.
 
 mod code;
+mod debug;
 mod game;
 pub mod gizmo;
 mod help;
@@ -16,6 +17,7 @@ mod pad;
 mod song;
 mod sound;
 mod sprite;
+mod text;
 pub mod theme;
 mod tiles;
 mod tree;
@@ -115,6 +117,7 @@ pub struct Desk {
     tree: tree::Tree,
     view: view::View,
     code: code::Code,
+    bug: debug::Bug,
     model: model::Bench,
     sprite: sprite::Bench,
     sound: sound::Bench,
@@ -143,7 +146,7 @@ impl Desk {
         Self {
             project: Arc::new(Project::fresh("MY GAME")), folder: None, history: History::default(), queue: Vec::new(), unsaved: None, space: Space::Scene, scene: "main".into(), chosen: Vec::new(), open: BTreeMap::new(), stage: None,
             drawer: Drawer::default(), orbit: Orbit::default(), gizmo: Gizmo { step: 0.5, ..Gizmo::default() }, pane: egui::Rect::NOTHING, window: egui::Vec2::ONE, boxed: false, session: None, halted: false, held: false, log: Vec::new(), note: None, hear: Vec::new(), tune: None,
-            leave: None, clipboard: Vec::new(), tree: Default::default(), view: Default::default(), code: Default::default(), model: Default::default(), sprite: Default::default(), sound: Default::default(), song: Default::default(), tiles: Default::default(),
+            leave: None, clipboard: Vec::new(), tree: Default::default(), view: Default::default(), code: Default::default(), bug: Default::default(), model: Default::default(), sprite: Default::default(), sound: Default::default(), song: Default::default(), tiles: Default::default(),
             game: Default::default(), help: Default::default(), home: Default::default(), pad: Default::default(), clock: 0.0, dressed: false, output: false,
         }
     }
@@ -167,6 +170,7 @@ impl Desk {
                     }
                 }
                 self.look_at_start();
+                self.recall();
             }
             Err(e) => self.say(format!("COULD NOT OPEN IT: {e}"), true),
         }
@@ -379,17 +383,23 @@ impl Desk {
         self.save();
         let scene = if this_scene { self.scene.clone() } else { self.project.about.levels.first().unwrap_or(&self.project.about.start).clone() };
         self.log.clear();
-        let mut s = Session::new(self.project.clone(), &scene, self.clock.to_bits() as u64, player::load(&self.project), 0, false);
+        self.stop();
+        let mut s = Session::watched(self.project.clone(), &scene, self.clock.to_bits() as u64, player::load(&self.project), &self.bug.stops, self.bug.at_errors());
         s.seat(0, "YOU", player::COLORS[0]);
         self.session = Some(s);
-        self.space = Space::Scene;
+        // Who writes a script stays with it: the game is beside it then.
+        if self.space != Space::Bench(Shelf::Scripts) {
+            self.space = Space::Scene;
+        }
         (self.halted, self.held) = (false, true);
+        self.bug.begin();
         self.tune = None;
         self.hear.push(Hear::Click(1));
     }
     fn stop(&mut self) {
         if self.session.take().is_some() {
             self.held = false;
+            self.bug.begin();
             self.drawer.fresh();
             self.hear.push(Hear::Click(2));
         }
@@ -561,7 +571,7 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
     // The picture is only where the view is.
     let whole = |v: f32, w: f32| (v / w.max(1.0)).clamp(0.0, 1.0);
     let p = d.pane;
-    let seen = p.is_positive() && d.folder.is_some() && matches!(d.space, Space::Scene | Space::Bench(Shelf::Models));
+    let seen = p.is_positive() && d.folder.is_some() && (matches!(d.space, Space::Scene | Space::Bench(Shelf::Models)) || d.session.is_some() && d.space == Space::Bench(Shelf::Scripts));
     let frame = Rect { min: Vec2::new(whole(p.min.x, d.window.x), whole(p.min.y, d.window.y)), max: Vec2::new(whole(p.max.x, d.window.x), whole(p.max.y, d.window.y)) };
     kit.easel.frame = seen.then_some(frame);
     kit.hud.frame = seen.then_some(frame);
@@ -585,7 +595,7 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
         let mouse = kit.windows.single().ok().and_then(Window::cursor_position).map(|c| c / scale);
         s.choose(&kit.menu, mouse, kit.motion.delta != Vec2::ZERO, kit.mouse.just_pressed(MouseButton::Left), &mut kit.hud, None);
         let new = std::mem::take(&mut s.log);
-        if new.iter().any(|l| l.wrong) {
+        if new.iter().any(|l| l.wrong) && s.engine.halted().is_none() {
             d.output = true;
         }
         d.log.extend(new);
@@ -597,6 +607,7 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
         if s.over.as_ref().is_some_and(|o| o.2 > 3.0) {
             d.stop();
         }
+        d.notice(dt);
         return;
     }
     kit.shell.free = false;
@@ -679,6 +690,9 @@ fn face(mut contexts: EguiContexts, mut desk: NonSendMut<Desk>, menu: Res<Menu>,
     d.pad.draw(&ctx, &menu);
     let more = ctx.input(|i| i.pointer.any_down()) || ctx.text_edit_focused();
     d.settle(more);
+    if !more {
+        d.remember();
+    }
     if let Some(since) = &mut d.unsaved {
         *since += dt;
         if *since > CALM && !ctx.input(|i| i.pointer.any_down()) {
@@ -689,6 +703,7 @@ fn face(mut contexts: EguiContexts, mut desk: NonSendMut<Desk>, menu: Res<Menu>,
 
 impl Desk {
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        self.debug_keys(ctx);
         let hit = |m: M, k: K| ctx.input_mut(|i| i.consume_key(m, k));
         if hit(M::NONE, K::F5) {
             self.play(false);
@@ -702,7 +717,9 @@ impl Desk {
         if hit(M::NONE, K::F7) && self.session.is_some() {
             self.halted = !self.halted;
         }
-        if hit(M::NONE, K::F1) {
+        // (Who writes a script asks what the word at the cursor means.)
+        let writes = self.space == Space::Bench(Shelf::Scripts) && ctx.text_edit_focused();
+        if !writes && hit(M::NONE, K::F1) {
             self.space = Space::Help;
         }
         // Out of the game that runs, and back into it with a click.
@@ -711,6 +728,10 @@ impl Desk {
                 self.held = false;
             }
             return;
+        }
+        // (From a page one was led to by a word, back to the word.)
+        if self.space == Space::Help && self.opened(Shelf::Scripts).is_some() && hit(M::ALT, K::ArrowLeft) {
+            self.space = Space::Bench(Shelf::Scripts);
         }
         if hit(M::COMMAND, K::S) {
             self.save_now();
@@ -775,6 +796,12 @@ impl Desk {
                 if self.session.is_some() {
                     if theme::press(ui, Icon::Stop, "STOP", Press::Bad).on_hover_text("F8").clicked() {
                         self.stop();
+                    }
+                    if self.halt().is_some() {
+                        if theme::press(ui, Icon::Play, "GO ON", Press::Go).on_hover_text("Runs on from the line it stands on (F5)").clicked() {
+                            self.go_on(oz_lathe::debug::Go::On);
+                        }
+                        return;
                     }
                     let (icon, word) = if self.halted { (Icon::Play, "GO ON") } else { (Icon::Halt, "HALT") };
                     if theme::press(ui, icon, word, Press::Plain).on_hover_text("Stops time, to look around in the tree (F7)").clicked() {

@@ -33,7 +33,7 @@ impl Desk {
             return format!("PLAYING. {} GIVES THE POINTER BACK", if pad { menu.family.label(oz_arcade::prelude::GamepadButton::Start) } else { "ESC" });
         }
         if self.session.is_some() {
-            return "CLICK INTO THE VIEW TO GO ON PLAYING".into();
+            return if self.halt().is_some() { "F5 GO ON   F10 OVER   F11 INTO   SHIFT+F11 OUT   F8 STOP PLAYING" } else { "CLICK INTO THE VIEW TO GO ON PLAYING" }.into();
         }
         if pad {
             let l = |b| menu.family.label(b);
@@ -42,7 +42,7 @@ impl Desk {
         }
         match self.space {
             Space::Scene => "RIGHT MOUSE + WASD FLY   MIDDLE TURN   WHEEL ZOOM   F FIND   Q W E R TOOLS   SHIFT+A ADD".into(),
-            Space::Bench(Shelf::Scripts) => "CTRL+SPACE COMPLETE   F1 WHAT IS THIS   F5 PLAY".into(),
+            Space::Bench(Shelf::Scripts) => "CTRL+P GO TO   CTRL+F FIND   F12 WHERE IT IS MADE   F9 STOP HERE   F5 PLAY   RIGHT CLICK FOR MORE".into(),
             Space::Bench(Shelf::Models) => "SHIFT+A ADD A PIECE   Q W E R TOOLS   F FIND   DEL REMOVE   CTRL+D DOUBLE".into(),
             _ => String::new(),
         }

@@ -126,7 +126,8 @@ pub(super) fn steer(mut desk: NonSendMut<Desk>, mut inputs: Query<&mut EguiInput
     }
     if hit(G::South) {
         // (What it wants is only known after the click.)
-        d.pad.wants = true;
+        // Letters never come up for a click into a menu.
+        d.pad.wants = !d.boxed;
     }
     if hit(G::East) {
         press(out, K::Escape);

@@ -1041,6 +1041,8 @@ them in the inspector, press **F5** and play. What you make has menus, settings,
 controller prompts, saving, music and rooms with a join code before you write a line; friends who
 join are sent the game. Scripts are [Luau](docs/lathe/scripts.md). Hovering anything or pressing
 **F1** says what it does, and [the same manual](docs/lathe/README.md) is generated from the code.
+The script editor completes, warns and finds its way; the debugger stops on any line, steps, and
+shows and changes what everything is.
 **MAKE A PROGRAM OF IT** gives you your game as one file to pass on.
 
 ```bash

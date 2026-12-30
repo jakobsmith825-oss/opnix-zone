@@ -210,7 +210,7 @@ impl Desk {
 
 /// Words for scripts that take pictures: `demo 0` opens a copy of one, `space 3` a workspace,
 /// `choose 5` a node, `run`, `halt`; `program` makes the game one file of its own.
-pub const WORDS: [(&str, fn(&mut World, &[f32])); 7] = [
+pub const WORDS: [(&str, fn(&mut World, &[f32])); 10] = [
     ("demo", |w, n| {
         let p = (DEMOS[n.first().map_or(0, |k| *k as usize).min(DEMOS.len() - 1)].make)();
         w.non_send_mut::<Desk>().found(&p);
@@ -229,6 +229,25 @@ pub const WORDS: [(&str, fn(&mut World, &[f32])); 7] = [
         let d = w.non_send::<Desk>();
         let made = crate::export::export(&d.project, &d.project.about.title);
         println!("{made:?}");
+    }),
+    // `stopat 12` stops the open script at that line, `go 0..3` goes on, over, into and out, and
+    // `line 12` puts the cursor there.
+    ("stopat", |w, n| {
+        let mut d = w.non_send_mut::<Desk>();
+        if let Some(name) = d.opened(Shelf::Scripts) {
+            n.iter().for_each(|l| d.toggle_stop(&name, *l as u32));
+        }
+    }),
+    ("go", |w, n| {
+        use oz_lathe::debug::Go;
+        let how = [Go::On, Go::Over, Go::Into, Go::Out][n.first().map_or(0, |k| *k as usize).min(3)];
+        w.non_send_mut::<Desk>().go_on(how);
+    }),
+    ("line", |w, n| {
+        let mut d = w.non_send_mut::<Desk>();
+        if let (Some(name), Some(l)) = (d.opened(Shelf::Scripts), n.first()) {
+            d.go_to(&name, *l as usize);
+        }
     }),
     ("halt", |w, _| w.non_send_mut::<Desk>().stop()),
     ("open", |w, n| {

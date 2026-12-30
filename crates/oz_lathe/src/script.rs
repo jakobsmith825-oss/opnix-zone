@@ -7,6 +7,7 @@
 
 use crate::{
     api::{self, V},
+    debug::{self, Go, Halt, Runner, Seen, Stops, Watch},
     doc::{Shelf, Sort},
     edit::Edit,
     project::Project,
@@ -57,7 +58,7 @@ end
 "##;
 
 /// So long may one call take before it is stopped.
-const PATIENCE: Duration = Duration::from_millis(250);
+pub(crate) const PATIENCE: Duration = Duration::from_millis(250);
 /// The most memory scripts can use together, in bytes.
 const MOST_MEMORY: usize = 192 << 20;
 /// More than this is not kept of what scripts say.
@@ -83,7 +84,8 @@ impl Said {
     }
     /// Something wrong. Its place is read from the words of the engine: `name:12: ...`.
     pub fn error(text: &str) -> Self {
-        let text = text.trim_start_matches("runtime error: ").trim_start_matches("syntax error: ");
+        // (What scripts hold of a node has a name of its own only in here.)
+        let text = &text.trim_start_matches("runtime error: ").trim_start_matches("syntax error: ").replace(" of Handle", " of a node");
         let first = text.lines().next().unwrap_or("").to_string();
         let place = text.lines().find_map(|line| {
             let line = line.trim();
@@ -126,6 +128,8 @@ struct Mind {
     script: String,
     env: Table,
     tick: Option<Function>,
+    /// The script as it was read, to put stops into.
+    whole: Option<Function>,
     /// What its variables were right after it was read, to tell what has been changed since.
     first: HashMap<String, Value>,
 }
@@ -156,6 +160,9 @@ pub struct Cx {
     clock: Cell<f32>,
     deep: Cell<u32>,
     until: Cell<Option<Instant>>,
+    books: RefCell<HashMap<String, Function>>,
+    /// For whoever stops it and looks around.
+    pub(crate) watch: Watch,
 }
 
 /// The one that belongs to an engine.
@@ -223,11 +230,28 @@ impl Cx {
         self.face(lua, id).map(|f| f.0)
     }
 
+    /// What was given to a player.
+    pub(crate) fn face_vars(&self, lua: &Lua, id: u8) -> mlua::Result<Table> {
+        self.face(lua, id).map(|f| f.1)
+    }
+    /// Whether this is a script of the project.
+    pub(crate) fn knows(&self, script: &str) -> bool {
+        self.codes.borrow().contains_key(script)
+    }
+    /// Whether a script runs now.
+    pub(crate) fn runs(&self) -> bool {
+        self.deep.get() > 0
+    }
+    /// Whatever runs has so long from now on.
+    pub(crate) fn patient(&self, time: Duration) {
+        self.until.set(Some(Instant::now() + time));
+    }
+
     /// Runs something as a node, with an end to patience.
-    fn within<T>(&self, who: Id, f: impl FnOnce() -> T) -> T {
+    pub(crate) fn within<T>(&self, who: Id, f: impl FnOnce() -> T) -> T {
         let (was, deep) = (self.now.replace(who), self.deep.get());
         if deep == 0 {
-            self.until.set(Some(Instant::now() + PATIENCE));
+            self.patient(PATIENCE);
         }
         self.deep.set(deep + 1);
         let out = f();
@@ -236,6 +260,9 @@ impl Cx {
         out
     }
     fn trouble(&self, e: &mlua::Error) {
+        if self.watch.over.get() {
+            return;
+        }
         let mut text = e.to_string();
         if text.contains("attempt to yield") {
             text = text.replace("attempt to yield across metamethod/C-call boundary", "`wait` cannot be used in tick. Put what takes time into a function and start it with run(name)").replace("attempt to yield from outside a coroutine", "`wait` cannot be used in tick");
@@ -245,7 +272,17 @@ impl Cx {
 
     /// Runs a function beside everything else: it may wait. Gives its results if it is done.
     pub fn launch(&self, lua: &Lua, who: Id, what: Function, args: MultiValue) -> Option<MultiValue> {
-        let thread = match lua.create_thread(what) {
+        if self.watch.over.get() {
+            return None;
+        }
+        let mut args = args;
+        let made = if self.watch.on.get() {
+            args.push_front(L::Function(what.clone()));
+            self.watch.thread(lua, &what)
+        } else {
+            lua.create_thread(what)
+        };
+        let thread = match made {
             Ok(t) => t,
             Err(e) => {
                 self.trouble(&e);
@@ -255,7 +292,7 @@ impl Cx {
         self.go_on(who, thread, args)
     }
     fn go_on(&self, who: Id, thread: Thread, args: MultiValue) -> Option<MultiValue> {
-        match self.within(who, || thread.resume::<MultiValue>(args)) {
+        match self.within(who, || if self.watch.on.get() { self.watch.along(who, &thread, || thread.resume::<MultiValue>(args)) } else { thread.resume::<MultiValue>(args) }) {
             Ok(out) if thread.status() == ThreadStatus::Resumable => {
                 let pause = out.front().and_then(value_of).map_or(0.0, |v| v.number());
                 self.sleepers.borrow_mut().push(Sleeper { thread, who, due: self.clock.get() + pause.max(0.0) });
@@ -267,6 +304,14 @@ impl Cx {
                 None
             }
         }
+    }
+    /// Calls a function that may not wait.
+    fn at_once(&self, lua: &Lua, who: Id, what: &Function, args: impl mlua::IntoLuaMulti) -> mlua::Result<()> {
+        if self.watch.over.get() {
+            return Ok(());
+        }
+        let args = args.into_lua_multi(lua)?;
+        self.within(who, || if self.watch.on.get() { self.watch.call(lua, who, what, args).map(|_| ()) } else { what.call::<()>(args) })
     }
     /// Does something later: takes the node away, or calls a function, again and again if a time is given.
     pub fn later(&self, seconds: f32, who: Id, remove: bool, what: Option<(Function, f32)>) {
@@ -287,7 +332,12 @@ impl Cx {
         let code = self.codes.borrow().get(name).cloned().ok_or_else(|| mlua::Error::runtime(format!("there is no script {name:?} that works")))?;
         let env = self.env(lua)?;
         self.shared.borrow_mut().insert(name.into(), env.clone());
-        lua.load(code).set_name(format!("={name}")).set_mode(ChunkMode::Binary).set_environment(env.clone()).exec()?;
+        let whole = lua.load(code).set_name(format!("={name}")).set_mode(ChunkMode::Binary).set_environment(env.clone()).into_function()?;
+        if self.watch.on.get() {
+            self.watch.mark(lua, name, &whole);
+            self.books.borrow_mut().insert(name.into(), whole.clone());
+        }
+        self.at_once(lua, self.now.get(), &whole, ())?;
         Ok(env)
     }
     fn env(&self, lua: &Lua) -> mlua::Result<Table> {
@@ -298,12 +348,12 @@ impl Cx {
         Ok(env)
     }
     /// The variables of a node, made if it has none yet.
-    fn vars(&self, lua: &Lua, id: Id) -> mlua::Result<Table> {
+    pub(crate) fn vars(&self, lua: &Lua, id: Id) -> mlua::Result<Table> {
         if let Some(m) = self.minds.borrow().get(&id) {
             return Ok(m.env.clone());
         }
         let env = self.env(lua)?;
-        self.minds.borrow_mut().insert(id, Mind { script: String::new(), env: env.clone(), tick: None, first: HashMap::new() });
+        self.minds.borrow_mut().insert(id, Mind { script: String::new(), env: env.clone(), tick: None, whole: None, first: HashMap::new() });
         Ok(env)
     }
 
@@ -321,9 +371,13 @@ impl Cx {
             let env = self.env(lua)?;
             env.raw_set("self", self.handle(lua, id)?)?;
             // (There already while it is read, for `export` and whoever it calls.)
-            self.minds.borrow_mut().insert(id, Mind { script: script.clone(), env: env.clone(), tick: None, first: HashMap::new() });
-            let chunk = lua.load(code).set_name(format!("={script}")).set_mode(ChunkMode::Binary).set_environment(env.clone());
-            self.within(id, || chunk.exec())?;
+            let whole = lua.load(code).set_name(format!("={script}")).set_mode(ChunkMode::Binary).set_environment(env.clone()).into_function()?;
+            let kept = self.watch.on.get().then(|| whole.clone());
+            if kept.is_some() {
+                self.watch.mark(lua, &script, &whole);
+            }
+            self.minds.borrow_mut().insert(id, Mind { script: script.clone(), env: env.clone(), tick: None, whole: kept.clone(), first: HashMap::new() });
+            self.at_once(lua, id, &whole, ())?;
             let first = env.pairs::<String, L>().flatten().filter_map(|(k, v)| Some((k, value_of(&v)?))).collect();
             if let Some(old) = keep {
                 for (k, v) in old.env.pairs::<String, L>().flatten() {
@@ -335,7 +389,7 @@ impl Cx {
                 }
             }
             let tick = env.raw_get::<Option<Function>>("tick").ok().flatten();
-            self.minds.borrow_mut().insert(id, Mind { script: script.clone(), env, tick, first });
+            self.minds.borrow_mut().insert(id, Mind { script: script.clone(), env, tick, whole: kept, first });
             Ok::<_, mlua::Error>(())
         })();
         if let Err(e) = made {
@@ -555,26 +609,185 @@ fn ease(how: &str, k: f32) -> f32 {
 
 /// A game with its scripts: open a scene and step.
 pub struct Engine {
-    lua: Lua,
-    cx: Rc<Cx>,
+    heart: Heart,
+    /// The stack it runs on while somebody watches.
+    runner: Option<Runner>,
+}
+
+/// The engine itself, without the stack it runs on.
+#[derive(Clone)]
+pub(crate) struct Heart {
+    pub lua: Lua,
+    pub cx: Rc<Cx>,
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        debug::finish(&self.heart, &mut self.runner);
+    }
 }
 
 impl Engine {
     /// One for a project. `saves` is what the game kept before.
     pub fn new(project: Arc<Project>, seed: u64, saves: BTreeMap<String, Value>) -> Self {
+        Self { heart: Heart::new(project, seed, saves, false), runner: None }
+    }
+    /// One that can be stopped and looked into: at these lines, and where something goes wrong. It
+    /// is a little slower.
+    pub fn watched(project: Arc<Project>, seed: u64, saves: BTreeMap<String, Value>, stops: &Stops) -> Self {
+        let engine = Self { heart: Heart::new(project, seed, saves, true), runner: None };
+        engine.set_stops(stops);
+        engine
+    }
+    /// Does something with it; while it stands still, only when it goes on again.
+    fn perform(&mut self, job: impl FnOnce(&Heart) + 'static) {
+        debug::perform(&self.heart, &mut self.runner, Box::new(job));
+    }
+
+    /// What it stands still at, if it does. Then nothing goes on until [`Self::go`]; what is asked
+    /// of it meanwhile is done after that, and steps are left out.
+    pub fn halted(&self) -> Option<Rc<Halt>> {
+        self.heart.cx.watch.halted()
+    }
+    /// Goes on from there.
+    pub fn go(&mut self, how: Go) {
+        debug::go(&self.heart, &mut self.runner, how);
+    }
+    /// Stops at the next line of any script.
+    pub fn halt_next(&self) {
+        self.heart.cx.watch.ask(&self.heart.lua);
+    }
+    /// Where it stops from now on.
+    pub fn set_stops(&self, stops: &Stops) {
+        let cx = &self.heart.cx;
+        let mut wholes: Vec<(String, Function)> = cx.minds.borrow().values().filter_map(|m| Some((m.script.clone(), m.whole.clone()?))).collect();
+        wholes.extend(cx.books.borrow().iter().map(|(n, f)| (n.clone(), f.clone())));
+        cx.watch.stops(&self.heart.lua, stops, &wholes);
+    }
+    /// Whether it stops where something goes wrong. It does unless told otherwise.
+    pub fn stop_at_errors(&self, on: bool) {
+        self.heart.cx.watch.at_errors(on);
+    }
+    /// The variables of one of the frames it stands still in: those of the function, those around
+    /// it, then the node's.
+    pub fn seen(&self, frame: usize) -> Vec<Seen> {
+        let Some(h) = self.halted() else { return Vec::new() };
+        h.frames.get(frame).map_or_else(Vec::new, |f| debug::variables(&self.heart.lua, &self.heart.cx, f))
+    }
+    /// What is inside one of these.
+    pub fn inside(&self, of: &Seen) -> Vec<Seen> {
+        debug::inside(&self.heart.lua, &self.heart.cx, of)
+    }
+    /// What some words of Luau are in one of the frames, as if they stood there. `hp = 5` changes
+    /// it.
+    pub fn answer(&self, frame: usize, words: &str) -> Result<Seen, String> {
+        let h = self.halted().ok_or("the game does not stand still")?;
+        let f = h.frames.get(frame).ok_or("there is no such function")?;
+        debug::answer(&self.heart.lua, &self.heart.cx, f, words)
+    }
+
+    /// The game itself. Not to be held while the engine steps.
+    pub fn stage(&self) -> std::cell::Ref<'_, Stage> {
+        self.heart.cx.stage.borrow()
+    }
+    /// The same, to be changed.
+    pub fn stage_mut(&self) -> std::cell::RefMut<'_, Stage> {
+        self.heart.cx.stage.borrow_mut()
+    }
+    /// What scripts said since the last time.
+    pub fn said(&self) -> Vec<Said> {
+        std::mem::take(&mut *self.heart.cx.said.borrow_mut())
+    }
+    /// What is to be kept, if it has changed.
+    pub fn to_save(&self) -> Option<BTreeMap<String, Value>> {
+        let mut saves = self.heart.cx.saves.borrow_mut();
+        std::mem::take(&mut saves.1).then(|| saves.0.clone())
+    }
+
+    /// Begins a scene.
+    pub fn open(&mut self, scene: &str) {
+        let scene = scene.to_string();
+        self.perform(move |h| h.open(&scene));
+    }
+    /// Somebody plays from now on.
+    pub fn join(&mut self, person: Person) {
+        self.perform(move |h| h.join(person));
+    }
+    /// Somebody is gone.
+    pub fn leave(&mut self, person: u8) {
+        self.perform(move |h| h.leave(person));
+    }
+    /// What somebody's hands do from now on.
+    pub fn hands(&mut self, person: u8, mut hands: crate::stage::Hands) {
+        // (They may come from another machine, and with them anything.)
+        let whole = |v: f32| if v.is_finite() { v } else { 0.0 };
+        hands.step = glam::Vec2::new(whole(hands.step.x), whole(hands.step.y)).clamp_length_max(1.0);
+        (hands.yaw, hands.pitch) = (whole(hands.yaw), whole(hands.pitch).clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2));
+        if let Some(p) = self.stage_mut().person_mut(person) {
+            p.hands = hands;
+        }
+    }
+    /// Somebody chose something from a node with `Choices`.
+    pub fn choose(&mut self, node: Id, index: usize, person: u8) {
+        self.perform(move |h| h.choose(node, index, person));
+    }
+    /// One step of the game, for the host. None is made while it stands still.
+    pub fn step(&mut self) {
+        if self.halted().is_none() {
+            self.perform(Heart::step);
+        }
+    }
+    /// The project has been changed while it runs: scripts are read again and keep their
+    /// variables, properties change at once. New nodes come with the next start.
+    pub fn renew(&mut self, project: Arc<Project>, edits: &[Edit]) {
+        let edits = edits.to_vec();
+        self.perform(move |h| h.renew(project, &edits));
+    }
+
+    /// The variables of a node, for whoever looks on.
+    pub fn variables(&self, id: Id) -> Vec<(String, String)> {
+        let minds = self.heart.cx.minds.borrow();
+        let Some(m) = minds.get(&id) else { return Vec::new() };
+        let mut all: Vec<(String, String)> = m.env.pairs::<String, L>().flatten().filter(|(k, v)| k != "self" && !v.is_function()).map(|(k, v)| (k, match value_of(&v) {
+            Some(Value::Vec(v)) => format!("{:.2}, {:.2}, {:.2}", v.x, v.y, v.z),
+            Some(Value::Number(n)) => crate::value::tidy(n),
+            _ => v.to_string().unwrap_or_default(),
+        })).collect();
+        all.sort();
+        all
+    }
+
+    /// Runs a line in the game as it is, as if it stood in the script of a node: to try things out.
+    pub fn run(&mut self, node: Id, line: &str) -> Result<String, String> {
+        let out = Rc::new(RefCell::new(Err("it stands still; that is done when it goes on".to_string())));
+        let (put, line) = (out.clone(), line.to_string());
+        self.perform(move |h| {
+            let done = h.run(node, &line);
+            *put.borrow_mut() = done;
+        });
+        out.replace(Ok(String::new()))
+    }
+}
+
+impl Heart {
+    fn new(project: Arc<Project>, seed: u64, saves: BTreeMap<String, Value>, watched: bool) -> Self {
         let lua = Lua::new();
         let cx = Rc::new(Cx {
             stage: RefCell::new(Stage::new(project, seed)), now: Cell::new(0), hears: RefCell::default(), saves: RefCell::new((saves, false)), said: RefCell::default(), codes: RefCell::default(), shared: RefCell::default(),
             minds: RefCell::default(), handles: RefCell::default(), faces: RefCell::default(), methods: RefCell::default(), sleepers: RefCell::default(), laters: RefCell::default(), glides: RefCell::default(),
-            broken: RefCell::default(), seen: Cell::new(0), clock: Cell::new(0.0), deep: Cell::new(0), until: Cell::new(None),
+            broken: RefCell::default(), seen: Cell::new(0), clock: Cell::new(0.0), deep: Cell::new(0), until: Cell::new(None), books: RefCell::default(), watch: Watch::default(),
         });
         lua.set_app_data(cx.clone());
         if let Err(e) = Self::furnish(&lua, &cx) {
             cx.trouble(&e);
         }
-        let engine = Self { lua, cx };
-        engine.compile(|_| true);
-        engine
+        if watched && let Err(e) = debug::equip(&lua, &cx.watch) {
+            cx.watch.on.set(false);
+            cx.trouble(&e);
+        }
+        let heart = Self { lua, cx };
+        heart.compile(|_| true);
+        heart
     }
 
     /// Puts in everything scripts can use.
@@ -670,7 +883,7 @@ impl Engine {
     }
 
     fn compile(&self, which: impl Fn(&str) -> bool) {
-        let compiler = Compiler::new().set_optimization_level(1).set_debug_level(1).set_mutable_globals(["self"]);
+        let compiler = if self.cx.watch.on.get() { debug::compiler() } else { Compiler::new().set_optimization_level(1).set_debug_level(1).set_mutable_globals(["self"]) };
         let project = self.cx.stage.borrow().project.clone();
         self.cx.codes.borrow_mut().retain(|name, _| project.scripts.contains_key(name));
         for (name, text) in project.scripts.iter().filter(|(n, _)| which(n)) {
@@ -689,26 +902,8 @@ impl Engine {
         }
     }
 
-    /// The game itself. Not to be held while the engine steps.
-    pub fn stage(&self) -> std::cell::Ref<'_, Stage> {
-        self.cx.stage.borrow()
-    }
-    /// The same, to be changed.
-    pub fn stage_mut(&self) -> std::cell::RefMut<'_, Stage> {
-        self.cx.stage.borrow_mut()
-    }
-    /// What scripts said since the last time.
-    pub fn said(&self) -> Vec<Said> {
-        std::mem::take(&mut *self.cx.said.borrow_mut())
-    }
-    /// What is to be kept, if it has changed.
-    pub fn to_save(&self) -> Option<BTreeMap<String, Value>> {
-        let mut saves = self.cx.saves.borrow_mut();
-        std::mem::take(&mut saves.1).then(|| saves.0.clone())
-    }
-
     /// Begins a scene.
-    pub fn open(&mut self, scene: &str) {
+    fn open(&self, scene: &str) {
         let cx = &self.cx;
         for list in [&cx.minds as &dyn Clear, &cx.handles, &cx.hears, &cx.sleepers, &cx.laters, &cx.glides, &cx.broken] {
             list.clear();
@@ -733,7 +928,7 @@ impl Engine {
         }
     }
     /// Somebody plays from now on.
-    pub fn join(&mut self, person: Person) {
+    fn join(&self, person: Person) {
         let id = person.id;
         self.cx.stage.borrow_mut().join(person);
         if self.cx.stage.borrow().top != 0 {
@@ -744,23 +939,13 @@ impl Engine {
         }
     }
     /// Somebody is gone.
-    pub fn leave(&mut self, person: u8) {
+    fn leave(&self, person: u8) {
         self.greet("left", person);
         self.cx.stage.borrow_mut().leave(person);
         self.cx.faces.borrow_mut().remove(&person);
     }
-    /// What somebody's hands do from now on.
-    pub fn hands(&mut self, person: u8, mut hands: crate::stage::Hands) {
-        // (They may come from another machine, and with them anything.)
-        let whole = |v: f32| if v.is_finite() { v } else { 0.0 };
-        hands.step = glam::Vec2::new(whole(hands.step.x), whole(hands.step.y)).clamp_length_max(1.0);
-        (hands.yaw, hands.pitch) = (whole(hands.yaw), whole(hands.pitch).clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2));
-        if let Some(p) = self.cx.stage.borrow_mut().person_mut(person) {
-            p.hands = hands;
-        }
-    }
     /// Somebody chose something from a node with `Choices`.
-    pub fn choose(&mut self, node: Id, index: usize, person: u8) {
+    fn choose(&self, node: Id, index: usize, person: u8) {
         let mut stage = self.cx.stage.borrow_mut();
         let Some(l) = stage.lives.get(&node).filter(|l| l.node.on("open")) else { return };
         let items = l.node.text("items");
@@ -772,7 +957,7 @@ impl Engine {
     }
 
     /// One step of the game, for the host.
-    pub fn step(&mut self) {
+    fn step(&self) {
         let (cx, lua) = (&self.cx, &self.lua);
         let (held, pace) = {
             let s = cx.stage.borrow();
@@ -788,7 +973,7 @@ impl Engine {
                 if !cx.stage.borrow().lives.contains_key(&id) {
                     continue;
                 }
-                if let Err(e) = cx.within(id, || tick.call::<()>(dt)) {
+                if let Err(e) = cx.at_once(lua, id, &tick, dt) {
                     cx.trouble(&e);
                     cx.broken.borrow_mut().insert(id);
                 }
@@ -881,7 +1066,7 @@ impl Engine {
 
     /// The project has been changed while it runs: scripts are read again and keep their
     /// variables, properties change at once. New nodes come with the next start.
-    pub fn renew(&mut self, project: Arc<Project>, edits: &[Edit]) {
+    fn renew(&self, project: Arc<Project>, edits: &[Edit]) {
         let was = std::mem::replace(&mut self.cx.stage.borrow_mut().project, project.clone());
         for e in edits {
             let Edit::Node { scene, node, .. } = e else { continue };
@@ -917,6 +1102,11 @@ impl Engine {
         if changed.is_empty() {
             return;
         }
+        // (What still runs of the old ones has other lines.)
+        let old: Vec<(String, Function)> = self.cx.minds.borrow().values().filter(|m| changed.contains(&m.script)).filter_map(|m| Some((m.script.clone(), m.whole.clone()?))).collect();
+        old.iter().for_each(|(name, f)| self.cx.watch.unmark(&self.lua, name, f));
+        self.cx.watch.forget(&changed);
+        self.cx.books.borrow_mut().retain(|n, _| !changed.contains(n));
         self.compile(|n| changed.contains(n));
         let minds: Vec<Id> = self.cx.stage.borrow().lives.iter().filter(|(_, l)| changed.contains(&l.node.script)).map(|(id, _)| *id).collect();
         for id in minds {
@@ -932,21 +1122,8 @@ impl Engine {
         }
     }
 
-    /// The variables of a node, for whoever looks on.
-    pub fn variables(&self, id: Id) -> Vec<(String, String)> {
-        let minds = self.cx.minds.borrow();
-        let Some(m) = minds.get(&id) else { return Vec::new() };
-        let mut all: Vec<(String, String)> = m.env.pairs::<String, L>().flatten().filter(|(k, v)| k != "self" && !v.is_function()).map(|(k, v)| (k, match value_of(&v) {
-            Some(Value::Vec(v)) => format!("{:.2}, {:.2}, {:.2}", v.x, v.y, v.z),
-            Some(Value::Number(n)) => crate::value::tidy(n),
-            _ => v.to_string().unwrap_or_default(),
-        })).collect();
-        all.sort();
-        all
-    }
-
     /// Runs a line in the game as it is, as if it stood in the script of a node: to try things out.
-    pub fn run(&mut self, node: Id, line: &str) -> Result<String, String> {
+    fn run(&self, node: Id, line: &str) -> Result<String, String> {
         let cx = &self.cx;
         let id = if node == 0 { cx.stage.borrow().top } else { node };
         let out = (|| {
@@ -986,6 +1163,22 @@ impl<K> Clear for RefCell<Vec<K>> {
     fn clear(&self) {
         self.borrow_mut().clear();
     }
+}
+
+/// Every name a script can use without making it first: functions, libraries, what Luau brings.
+pub fn globals() -> &'static std::collections::BTreeSet<String> {
+    static ALL: std::sync::OnceLock<std::collections::BTreeSet<String>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let heart = Heart::new(Arc::new(Project::default()), 0, BTreeMap::new(), false);
+        let mut out: std::collections::BTreeSet<String> = ["self".to_string()].into();
+        // (Behind the sandbox the engine's own are one table further back.)
+        let mut at = Some(heart.lua.globals());
+        while let Some(t) = at {
+            out.extend(t.pairs::<L, L>().flatten().filter_map(|(k, _)| k.as_string().map(|s| s.to_string_lossy())));
+            at = t.metatable().and_then(|m| m.raw_get::<Option<Table>>("__index").ok().flatten());
+        }
+        out
+    })
 }
 
 /// What is wrong with how a script is written, if anything: the first thing, with its line.

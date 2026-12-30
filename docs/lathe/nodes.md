@@ -392,6 +392,7 @@ The eye. One that stands in a player's scene is that player's own.
 | `flat` | boolean | false | Nothing gets smaller with distance, as on a drawing. Good from the side and above. |
 | `soft` | number, 0 to 2 | 0.12 | How softly it comes after. 0 is stuck to them. |
 | `ahead` | number, 0 to 20 | 0 | How far it looks ahead of someone who runs, in metres. |
+| `through` | boolean | true | What stands between it and whom it looks after turns see-through: trees, posts, roofs.  Walls that can be walked into still push it nearer from behind. |
 | `on` | boolean | true | Used now. The first that is on is taken. |
 
 ## Timer

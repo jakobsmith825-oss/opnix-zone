@@ -9,12 +9,14 @@
 //!   finding the way over it.
 //! * [`eye`] - what each player sees it from.
 //! * [`api`], [`script`] - what scripts can call, and the engine that runs them.
+//! * [`debug`] - stopping a game in the middle of a line, and looking around in it.
 //! * [`net`] - what goes between the host and guests.
 //! * [`book`] - the manual, made from all of the above.
 
 pub mod api;
 pub mod assets;
 pub mod book;
+pub mod debug;
 pub mod doc;
 pub mod edit;
 pub mod eye;

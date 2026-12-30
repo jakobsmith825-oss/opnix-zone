@@ -83,6 +83,12 @@ pub enum Icon {
     Back,
     /// By chance.
     Dice,
+    /// To the next line.
+    Over,
+    /// Into what a line calls.
+    Into,
+    /// Out of a function.
+    Out,
 }
 
 const EYE: S = Loop(&[(1.5, 8.0), (4.5, 4.6), (8.0, 3.6), (11.5, 4.6), (14.5, 8.0), (11.5, 11.4), (8.0, 12.4), (4.5, 11.4)]);
@@ -152,6 +158,9 @@ fn strokes(icon: Icon) -> &'static [S] {
         Icon::Folder => strokes(Icon::Kind(Kind::Group)),
         Icon::Leave => &[Line(&[(9.0, 2.4), (2.6, 2.4), (2.6, 13.6), (9.0, 13.6)]), Line(&[(6.4, 8.0), (14.0, 8.0)]), Line(&[(11.0, 5.0), (14.0, 8.0), (11.0, 11.0)])],
         Icon::Back => &[Line(&[(7.2, 3.4), (2.6, 8.0), (7.2, 12.6)]), Line(&[(2.8, 8.0), (13.4, 8.0)])],
+        Icon::Over => &[Line(&[(2.0, 9.0), (3.6, 5.4), (8.0, 3.6), (12.0, 5.4), (13.6, 8.6)]), Line(&[(10.2, 7.6), (13.7, 8.8), (15.0, 5.4)]), Dot(8.0, 12.0, 1.8)],
+        Icon::Into => &[Line(&[(8.0, 1.6), (8.0, 8.8)]), Line(&[(4.8, 5.8), (8.0, 9.0), (11.2, 5.8)]), Dot(8.0, 13.0, 1.8)],
+        Icon::Out => &[Line(&[(8.0, 9.4), (8.0, 2.2)]), Line(&[(4.8, 5.2), (8.0, 2.0), (11.2, 5.2)]), Dot(8.0, 13.0, 1.8)],
         Icon::Dice => &[Loop(&[(2.4, 2.4), (13.6, 2.4), (13.6, 13.6), (2.4, 13.6)]), Dot(5.4, 5.4, 1.2), Dot(10.6, 5.4, 1.2), Dot(8.0, 8.0, 1.2), Dot(5.4, 10.6, 1.2), Dot(10.6, 10.6, 1.2)],
     }
 }
@@ -190,7 +199,7 @@ mod tests {
 
     #[test]
     fn everything_has_a_picture_that_stays_on_its_sheet() {
-        let own = [Icon::Game, Icon::Help, Icon::Play, Icon::Stop, Icon::Halt, Icon::Whole, Icon::Undo, Icon::Redo, Icon::Plus, Icon::Cross, Icon::Eye, Icon::Shut, Icon::Up, Icon::Down, Icon::Right, Icon::Left, Icon::Flip, Icon::Find, Icon::Pick, Icon::Move, Icon::Turn, Icon::Size, Icon::Folder, Icon::Leave, Icon::Back, Icon::Dice];
+        let own = [Icon::Game, Icon::Help, Icon::Play, Icon::Stop, Icon::Halt, Icon::Whole, Icon::Undo, Icon::Redo, Icon::Plus, Icon::Cross, Icon::Eye, Icon::Shut, Icon::Up, Icon::Down, Icon::Right, Icon::Left, Icon::Flip, Icon::Find, Icon::Pick, Icon::Move, Icon::Turn, Icon::Size, Icon::Folder, Icon::Leave, Icon::Back, Icon::Dice, Icon::Over, Icon::Into, Icon::Out];
         for icon in Kind::ALL.iter().map(|k| Icon::Kind(*k)).chain(Shelf::ALL.map(Icon::Shelf)).chain(own) {
             assert!(!strokes(icon).is_empty(), "{icon:?}");
             let on = |v: f32| (0.0..=SHEET).contains(&v);

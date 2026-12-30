@@ -315,7 +315,8 @@ fn a_camera_looks_through_trunks_and_stops_at_walls() {
             let c = hero.nodes.iter_mut().find(|n| n.kind == Kind::Camera).unwrap();
             c.set("view", "behind");
             c.set("far", 7.0);
-            m.add(1, Node::new(Kind::Solid, "Tree").with("size", size).put(0.0, 2.5, 3.0));
+            // (They start six metres before the middle.)
+            m.add(1, Node::new(Kind::Solid, "Tree").with("size", size).put(0.0, 2.5, 9.0));
         });
         run(&mut e, 60);
         let me = at(&e, "Hero");

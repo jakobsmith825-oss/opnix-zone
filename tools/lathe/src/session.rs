@@ -5,6 +5,7 @@
 use crate::{board, draw::{Drawer, How}, tune};
 use oz_arcade::{controls::{Do, Menu, Shakes}, prelude::*};
 use oz_lathe::{
+    debug::Stops,
     eye::{Eye as Follower, View as Sight},
     kinds::Kind,
     net::{self, Mirror, Report, Sent},
@@ -150,7 +151,16 @@ struct Rising {
 impl Session {
     /// Begins at this scene. `me` is the seat of whoever sits here.
     pub fn new(project: Arc<Project>, scene: &str, seed: u64, saves: BTreeMap<String, Value>, me: u8, guest: bool) -> Self {
-        let mut engine = Engine::new(project.clone(), seed, saves);
+        let engine = Engine::new(project.clone(), seed, saves);
+        Self::with(engine, project, scene, me, guest)
+    }
+    /// One that can be stopped in the middle of a line, and looked into.
+    pub fn watched(project: Arc<Project>, scene: &str, seed: u64, saves: BTreeMap<String, Value>, stops: &Stops, at_errors: bool) -> Self {
+        let engine = Engine::watched(project.clone(), seed, saves, stops);
+        engine.stop_at_errors(at_errors);
+        Self::with(engine, project, scene, 0, false)
+    }
+    fn with(mut engine: Engine, project: Arc<Project>, scene: &str, me: u8, guest: bool) -> Self {
         {
             let mut s = engine.stage_mut();
             (s.me, s.mirror) = (me, guest);
@@ -259,6 +269,11 @@ impl Session {
         }
         self.left = (self.left + if self.paused { 0.0 } else { dt }).min(DT * MOST_STEPS as f32);
         while self.left >= DT {
+            if self.engine.halted().is_some() {
+                // In the middle of a step: it is finished before another begins.
+                self.left = DT;
+                break;
+            }
             self.left -= DT;
             self.once(guest, room.as_deref());
         }
@@ -413,7 +428,7 @@ impl Session {
         }
         speaker.song = self.project.songs.keys().position(|s| *s == self.song).map_or(NO_SONG, |i| shelf.songs + i);
         speaker.drive = self.heat;
-        let still = self.paused || stage.waiting;
+        let still = self.paused || stage.waiting || self.engine.halted().is_some();
         self.drawer.draw(&stage, &self.sight, How { k, dt: if still { 0.0 } else { dt } }, easel, sparks);
         // What shakes is only the eye.
         self.shake = (self.shake - dt * (0.5 + self.shake * 3.0)).max(0.0);

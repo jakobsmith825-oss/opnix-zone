@@ -277,6 +277,9 @@ pub struct Easel {
     /// So many metres from top to bottom and nothing smaller with distance, as on a drawing.
     /// None sees as eyes do.
     pub flat: Option<f32>,
+    /// How much is seen through what is put from now on, until this is set again: 0 is solid, 1 is
+    /// not there. For what stands in the way. Its shadow stays.
+    pub sheer: f32,
     // and private fields
 }
 ```

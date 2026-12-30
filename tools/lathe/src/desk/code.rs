@@ -1,36 +1,101 @@
 //! Where scripts are written: colors, what fits while typing, what a word means when one points
-//! at it, and what is wrong before it runs.
+//! at it, what is wrong before it runs, and finding one's way in many scripts. What is done to the
+//! words themselves is in [`super::text`]; what a game that stands still shows is in
+//! [`super::debug`].
 
-use super::{Desk, Space, help, theme};
-use bevy_egui::egui::{self, Align2, Color32, Key as K, Modifiers as M, RichText, Stroke, TextBuffer, text::{CCursor, CCursorRange, LayoutJob, TextFormat}, vec2};
+use super::{Desk, Space, debug::{STOP, TELL}, help, icons::{self, Icon}, text::{self, Mark, Piece, Sort, Unknown}, theme::{self, Press}};
+use bevy_egui::egui::{self, Align2, Color32, Event, Key as K, Modifiers as M, Rect, RichText, Shape, Stroke, TextBuffer, pos2, text::{CCursor, CCursorRange, LayoutJob, TextFormat}, text_edit::TextEditState, vec2};
 use oz_lathe::{
     book::{self, What},
     doc::Shelf,
     edit::Edit,
-    script::{Said, check, facts},
+    script::{Facts, Said, check, facts, globals},
 };
-use theme::{BAD, DIM, GO, HOT, INK};
+use std::{collections::BTreeSet, ops::Range, sync::Arc};
+use text::{KEYWORDS, byte, letter, line_of, start_of, word_at, word_before};
+use theme::{BAD, DIM, GO, HOT, INK, SOFT};
+
+/// How large letters are at first, how high a line is against that, and how small and large they
+/// can be made, in points.
+const SIZE: f32 = 14.0;
+const HIGH: f32 = 19.0 / 14.0;
+const SMALL: f32 = 9.0;
+const LARGE: f32 = 28.0;
+/// The room for the numbers of lines and for stops, in points.
+const GUTTER: f32 = 58.0;
+/// The most tabs.
+const MOST_TABS: usize = 12;
+/// What could be meant otherwise, but is not wrong for sure.
+const DOUBT: Color32 = Color32::from_rgb(255, 206, 92);
 
 /// The editor's state.
-#[derive(Default)]
 pub struct Code {
-    /// The script that was last checked, and what is wrong with it.
-    checked: Option<(String, Option<Said>)>,
-    /// A line to go to.
+    /// The scripts that are open.
+    pub tabs: Vec<String>,
+    /// What is known of the one in front.
+    read: Option<Read>,
+    /// A line to go to with the cursor, and one only to be seen.
     line: Option<usize>,
+    see: Option<usize>,
     /// What fits, and which is lit.
     offers: Vec<Offer>,
     at: usize,
     /// It was sent away until something else is typed.
     away: bool,
-    find: String,
+    find: Find,
+    seek: Option<Seek>,
+    /// How large letters are.
+    size: f32,
+    /// Where one was before, and where one went back from.
+    back: Vec<(String, usize)>,
+    ahead: Vec<(String, usize)>,
+    /// Asked for in a menu: done with the next picture.
+    todo: Option<Deed>,
+    /// Names known in this project; kept for as long as it stays the same.
+    known: Option<(usize, Arc<BTreeSet<String>>)>,
+    /// The word under the pointer, and for how long.
+    over: Option<(Range<usize>, f32)>,
+    /// Where the right button was pressed.
+    asked: usize,
+    /// The line of the cursor.
+    asked_line: usize,
+    /// Something was typed just now, and how long the text was and where the cursor stood before.
+    typed: bool,
+    last: (usize, usize),
+    /// The cursor has been moved: it has to be in sight.
+    follow: bool,
+    /// The place the stop box belongs to.
+    stop_at: egui::Pos2,
+}
+
+impl Default for Code {
+    fn default() -> Self {
+        Self {
+            tabs: Vec::new(), read: None, line: None, see: None, offers: Vec::new(), at: 0, away: false, find: Find::default(), seek: None, size: SIZE, back: Vec::new(), ahead: Vec::new(), todo: None, known: None, over: None, asked: 0, asked_line: 1, follow: false, typed: false, last: (0, 0),
+            stop_at: egui::Pos2::ZERO,
+        }
+    }
 }
 
 impl Code {
-    /// Shows a line, counted from 1.
+    /// Shows a line, counted from 1, and puts the cursor there.
     pub fn go(&mut self, line: usize) {
         self.line = Some(line);
     }
+    /// Shows a line and leaves the cursor where it is.
+    pub fn show_line(&mut self, line: usize) {
+        self.see = Some(line);
+    }
+}
+
+/// A script that has been looked through.
+struct Read {
+    name: String,
+    text: String,
+    all: Vec<Piece>,
+    facts: Facts,
+    wrong: Option<Said>,
+    unknown: Vec<Unknown>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -40,140 +105,176 @@ struct Offer {
     about: String,
 }
 
-const KEYWORDS: &[&str] = &["and", "break", "continue", "do", "else", "elseif", "end", "for", "function", "if", "in", "local", "not", "or", "repeat", "return", "then", "until", "while"];
-const SIZE: f32 = 14.0;
-
-/// The pieces of a line of Luau, each with its color.
-fn pieces(text: &str) -> Vec<(std::ops::Range<usize>, Color32)> {
-    let (word, note, string, number, own) = (Color32::from_rgb(255, 122, 140), Color32::from_rgb(118, 134, 120), Color32::from_rgb(170, 220, 120), Color32::from_rgb(255, 200, 110), Color32::from_rgb(110, 196, 255));
-    let b = text.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        let from = i;
-        let c = b[i];
-        let color = if text[i..].starts_with("--") {
-            let doc = text[i..].starts_with("---");
-            if text[i..].starts_with("--[[") {
-                i = text[i..].find("]]").map_or(b.len(), |e| i + e + 2);
-            } else {
-                i = text[i..].find('\n').map_or(b.len(), |e| i + e);
-            }
-            if doc { Color32::from_rgb(140, 190, 150) } else { note }
-        } else if c == b'"' || c == b'\'' || c == b'`' {
-            i += 1;
-            while i < b.len() && b[i] != c && b[i] != b'\n' {
-                i += if b[i] == b'\\' { 2 } else { 1 };
-            }
-            i = (i + 1).min(b.len());
-            while !text.is_char_boundary(i) {
-                i += 1;
-            }
-            string
-        } else if c.is_ascii_digit() {
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.') {
-                i += 1;
-            }
-            number
-        } else if c.is_ascii_alphabetic() || c == b'_' {
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
-                i += 1;
-            }
-            let w = &text[from..i];
-            if KEYWORDS.contains(&w) {
-                word
-            } else if matches!(w, "true" | "false" | "nil") {
-                number
-            } else if w == "self" {
-                HOT
-            } else if b.get(i) == Some(&b'(') {
-                own
-            } else {
-                INK
-            }
-        } else {
-            i += text[i..].chars().next().map_or(1, char::len_utf8);
-            Color32::from_rgb(168, 178, 196)
-        };
-        out.push((from..i, color));
-    }
-    out
+/// Looking for words, and putting others there.
+#[derive(Default)]
+struct Find {
+    open: bool,
+    words: String,
+    with: String,
+    /// Large and small letters are not the same.
+    exact: bool,
+    /// In all scripts.
+    all: bool,
+    focus: bool,
+    now: usize,
 }
 
-fn colored(text: &str) -> LayoutJob {
+/// The box one goes anywhere with.
+#[derive(Default)]
+struct Seek {
+    words: String,
+    at: usize,
+}
+
+/// What can be done to a script by key and by menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Deed {
+    In,
+    Out,
+    Remark,
+    Up,
+    Down,
+    Double,
+    Strike,
+    Find,
+    Swap,
+    FindAll,
+    Next,
+    Last,
+    Seek,
+    Made,
+    Back,
+    Ahead,
+    Stop,
+    StopIf,
+    Help,
+    Bigger,
+    Smaller,
+    Usual,
+    Tab,
+}
+
+/// All of them: what they are called, their keys, and those as words. With SHIFT comes before
+/// without, or it would never be seen.
+const DEEDS: &[(Deed, &str, M, K, &str)] = &[
+    (Deed::Seek, "GO TO...", M::COMMAND, K::P, "Ctrl+P"),
+    (Deed::Made, "GO TO WHERE IT IS MADE", M::NONE, K::F12, "F12"),
+    (Deed::Back, "BACK TO WHERE I WAS", M::ALT, K::ArrowLeft, "Alt+Left"),
+    (Deed::Ahead, "", M::ALT, K::ArrowRight, ""),
+    (Deed::FindAll, "FIND IN ALL SCRIPTS", M::COMMAND.plus(M::SHIFT), K::F, "Ctrl+Shift+F"),
+    (Deed::Find, "FIND", M::COMMAND, K::F, "Ctrl+F"),
+    (Deed::Swap, "FIND AND CHANGE", M::COMMAND, K::H, "Ctrl+H"),
+    (Deed::Last, "", M::SHIFT, K::F3, ""),
+    (Deed::Next, "FIND THE NEXT", M::NONE, K::F3, "F3"),
+    (Deed::Remark, "REMARK, OR NOT", M::COMMAND, K::Slash, "Ctrl+/"),
+    (Deed::Out, "FURTHER OUT", M::SHIFT, K::Tab, "Shift+Tab"),
+    (Deed::In, "FURTHER IN", M::NONE, K::Tab, "Tab"),
+    (Deed::Up, "LINE UP", M::ALT, K::ArrowUp, "Alt+Up"),
+    (Deed::Down, "LINE DOWN", M::ALT, K::ArrowDown, "Alt+Down"),
+    (Deed::Double, "LINE ONCE MORE", M::COMMAND, K::D, "Ctrl+D"),
+    (Deed::Strike, "LINE AWAY", M::COMMAND.plus(M::SHIFT), K::K, "Ctrl+Shift+K"),
+    (Deed::StopIf, "STOP HERE ONLY IF...", M::SHIFT, K::F9, "Shift+F9"),
+    (Deed::Stop, "STOP HERE", M::NONE, K::F9, "F9"),
+    (Deed::Help, "WHAT IS THIS?", M::NONE, K::F1, "F1"),
+    (Deed::Bigger, "BIGGER LETTERS", M::COMMAND, K::Plus, "Ctrl++"),
+    (Deed::Bigger, "", M::COMMAND, K::Equals, ""),
+    (Deed::Smaller, "SMALLER LETTERS", M::COMMAND, K::Minus, "Ctrl+-"),
+    (Deed::Usual, "", M::COMMAND, K::Num0, ""),
+    (Deed::Tab, "", M::CTRL, K::Tab, ""),
+];
+
+/// The menu, in its order; None is a line between.
+const MENU: &[Option<Deed>] = &[
+    Some(Deed::Find), Some(Deed::Swap), Some(Deed::FindAll), Some(Deed::Next), None,
+    Some(Deed::Seek), Some(Deed::Made), Some(Deed::Back), Some(Deed::Help), None,
+    Some(Deed::Remark), Some(Deed::In), Some(Deed::Out), Some(Deed::Up), Some(Deed::Down), Some(Deed::Double), Some(Deed::Strike), None,
+    Some(Deed::Stop), Some(Deed::StopIf), None,
+    Some(Deed::Bigger), Some(Deed::Smaller),
+];
+
+fn color_of(sort: Sort) -> Color32 {
+    match sort {
+        Sort::Note => Color32::from_rgb(118, 134, 120),
+        Sort::About => Color32::from_rgb(140, 190, 150),
+        Sort::Text => Color32::from_rgb(170, 220, 120),
+        Sort::Number => Color32::from_rgb(255, 200, 110),
+        Sort::Word => Color32::from_rgb(255, 122, 140),
+        Sort::Own => HOT,
+        Sort::Call => Color32::from_rgb(110, 196, 255),
+        Sort::Name => INK,
+        Sort::Sign => Color32::from_rgb(168, 178, 196),
+    }
+}
+
+fn colored(text: &str, size: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
-    for (r, c) in pieces(text) {
-        job.append(&text[r], 0.0, TextFormat { font_id: theme::code(SIZE), color: c, line_height: Some(19.0), ..Default::default() });
+    let format = |color| TextFormat { font_id: theme::code(size), color, line_height: Some(high(size)), ..Default::default() };
+    for (r, sort) in text::pieces(text) {
+        job.append(&text[r], 0.0, format(color_of(sort)));
     }
     if text.is_empty() {
-        job.append("", 0.0, TextFormat { font_id: theme::code(SIZE), ..Default::default() });
+        job.append("", 0.0, format(INK));
     }
     job.wrap.max_width = f32::INFINITY;
     job
 }
-
-/// Whether what follows this line stands further in.
-fn opens(line: &str) -> bool {
-    let end = line.trim();
-    end.ends_with("then") || end.ends_with(" do") || end == "do" || end.ends_with("else") || end.ends_with('{') || end.starts_with("function ") && !end.ends_with(" end") || end.contains("function(") && end.ends_with(')') || end.starts_with("local function")
+/// How high a line is with letters of that size.
+fn high(size: f32) -> f32 {
+    (size * HIGH).round()
 }
 
-/// Whether this line closes what stands above it.
-fn closes(line: &str) -> bool {
-    let line = line.trim_start();
-    let word = line.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("");
-    matches!(word, "end" | "else" | "elseif" | "until") || line.starts_with('}')
-}
-
-/// Enter was pressed after this text: how many letters its last line has to go back, when it
-/// closes a block, and what the new line begins with.
-fn lead(before: &str) -> (usize, String) {
-    const STEP: usize = 4;
-    let pad = |l: &str| l.chars().take_while(|c| *c == ' ' || *c == '\t').count();
-    let mut lines = before.rsplit('\n');
-    let last = lines.next().unwrap_or("");
-    let above = lines.find(|l| !l.trim().is_empty());
-    let mut gone = 0;
-    if closes(last) && let Some(above) = above {
-        let want = if opens(above) { pad(above) } else { pad(above).saturating_sub(STEP) };
-        gone = pad(last).saturating_sub(want);
+/// What a function is given, one by one, from the line that says it: `hop(high: number, by: Node)`.
+fn arguments(line: &str) -> Option<(&str, Vec<&str>, &str)> {
+    let from = line.find('(')?;
+    let (mut deep, mut out, mut at) = (0, Vec::new(), from + 1);
+    for (i, c) in line.char_indices().skip_while(|c| c.0 <= from) {
+        match c {
+            '(' | '{' | '[' | '<' => deep += 1,
+            ')' if deep == 0 => {
+                if i > at {
+                    out.push(line[at..i].trim());
+                }
+                return Some((&line[..from], out, &line[i + 1..]));
+            }
+            // (`->` closes nothing.)
+            '>' if line[..i].ends_with('-') => {}
+            ')' | '}' | ']' | '>' => deep -= 1,
+            ',' if deep == 0 => {
+                out.push(line[at..i].trim());
+                at = i + 1;
+            }
+            _ => {}
+        }
     }
-    let stays: String = last.chars().take(pad(last)).skip(gone).collect();
-    (gone, if opens(last) { stays + &" ".repeat(STEP) } else { stays })
+    None
 }
 
-/// Puts the line before `at` and the new one that begins there in their places. Returns where the
-/// new line stops now, and how many letters the cursor moves.
-fn enter(text: &mut String, at: usize) -> (usize, isize) {
-    let (gone, deeper) = lead(&text[..at - 1]);
-    let start = text[..at - 1].rfind('\n').map_or(0, |i| i + 1);
-    text.insert_str(at, &deeper);
-    text.replace_range(start..start + gone, "");
-    (at - gone + deeper.len(), deeper.len() as isize - gone as isize)
-}
-
-fn byte(text: &str, chars: usize) -> usize {
-    text.char_indices().nth(chars).map_or(text.len(), |c| c.0)
-}
-/// The word up to a place, with what stands before its dot.
-fn word_before(text: &str) -> &str {
-    let from = text.char_indices().rev().find(|(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':'))).map_or(0, |(i, c)| i + c.len_utf8());
-    &text[from..]
-}
-/// The whole word around a place, with its home.
-fn word_at(text: &str, at: usize) -> &str {
-    let to = text[at..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(text.len(), |e| at + e);
-    word_before(&text[..to])
-}
-/// Whether a place lies in words or in a remark.
-fn quiet(before: &str) -> bool {
-    let line = before.rsplit('\n').next().unwrap_or("");
-    line.contains("--") || line.matches('"').count() % 2 == 1
+/// Where one can go: how it is called, what it is, the script and the line.
+fn places(all: &[(&String, Facts)], words: &str) -> Vec<(String, String, String, usize)> {
+    const MOST: usize = 40;
+    let low = words.trim().to_lowercase();
+    let mut out = Vec::new();
+    for (script, facts) in all {
+        out.push((script.to_string(), "script".to_string(), script.to_string(), 1));
+        out.extend(facts.functions.iter().map(|(f, args, _, line)| (format!("{f}({args})"), format!("{script}:{line}"), script.to_string(), *line)));
+    }
+    let worth = |name: &str, home: &str| {
+        let n = name.to_lowercase();
+        if n.starts_with(&low) { Some(0) } else if n.contains(&low) { Some(1) } else if format!("{home} {n}").contains(&low) { Some(2) } else {
+            // The letters in this order somewhere: `sthu` is `start_hurt`.
+            let mut left = low.chars().peekable();
+            n.chars().for_each(|c| { left.next_if_eq(&c); });
+            left.peek().is_none().then_some(3)
+        }
+    };
+    let mut out: Vec<_> = out.into_iter().filter_map(|p| Some((worth(&p.0, &p.2)?, p))).collect();
+    out.sort_by_key(|a| (a.0, a.1.1 != "script"));
+    out.into_iter().map(|p| p.1).take(MOST).collect()
 }
 
 impl Desk {
     /// Everything that could stand here.
-    fn offers(&self, text: &str, word: &str) -> Vec<Offer> {
+    fn offers(&self, words_of: &str, word: &str) -> Vec<Offer> {
         let mut out: Vec<Offer> = Vec::new();
         let mut put = |word: &str, line: &str, about: &str| {
             if !out.iter().any(|o| o.word == word) {
@@ -225,7 +326,7 @@ impl Desk {
                     put(&e.name, &e.line, &e.about);
                 }
                 // Words of this script.
-                let mut words: Vec<&str> = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| w.len() > 2 && fits(w) && !w.starts_with(|c: char| c.is_ascii_digit())).collect();
+                let mut words: Vec<&str> = words_of.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| w.len() > 2 && fits(w) && !w.starts_with(|c: char| c.is_ascii_digit())).collect();
                 words.sort();
                 words.dedup();
                 for w in words {
@@ -250,56 +351,635 @@ impl Desk {
         out
     }
 
+    /// Opens a script at a line, and remembers where one was.
+    pub(super) fn go_to(&mut self, script: &str, line: usize) {
+        if let Some(here) = self.here() {
+            self.code.back.push(here);
+            self.code.ahead.clear();
+        }
+        self.show(Shelf::Scripts, script);
+        self.code.go(line);
+    }
+    /// The script in front, and the line of its cursor.
+    fn here(&self) -> Option<(String, usize)> {
+        let r = self.code.read.as_ref()?;
+        Some((r.name.clone(), self.code.asked_line.max(1)))
+    }
+
+    /// Names everybody knows in this project: the engine's, and what nodes are given by others.
+    fn known(&mut self) -> Arc<BTreeSet<String>> {
+        let mark = Arc::as_ptr(&self.project) as usize;
+        if let Some((m, known)) = &self.code.known && *m == mark {
+            return known.clone();
+        }
+        let mut all = globals().clone();
+        all.extend(self.project.scripts.values().flat_map(|s| text::given(s)));
+        all.extend(self.project.scenes.values().flat_map(|s| &s.nodes).flat_map(|n| n.vars.keys().cloned()));
+        let all = Arc::new(all);
+        self.code.known = Some((mark, all.clone()));
+        all
+    }
+
+    /// Looks a script through, if it has changed.
+    fn read(&mut self, name: &str, words: &str) {
+        if self.code.read.as_ref().is_some_and(|r| r.name == name && r.text == words) {
+            return;
+        }
+        let known = self.known();
+        let all = text::pieces(words);
+        let wrong = check(name, words);
+        let unknown = if wrong.is_some() { Vec::new() } else { text::unknown(words, &all, &known) };
+        self.code.read = Some(Read { name: name.into(), text: words.into(), facts: facts(words), all, wrong, unknown });
+    }
+
+    /// What a name is: its line, and what is said about it.
+    fn about(&self, word: &str) -> Option<(String, String)> {
+        let last = word.rsplit(['.', ':']).next().unwrap_or(word);
+        let r = self.code.read.as_ref()?;
+        let of = |f: &Facts, script: &str| {
+            let own = |line: String, about: &str| (line, if script == r.name { about.to_string() } else { format!("{about}\nIn {script}.").trim().to_string() });
+            f.functions.iter().find(|f| f.0 == last).map(|(n, args, about, _)| own(format!("{n}({args})"), about)).or_else(|| f.exports.iter().find(|e| e.name == last).map(|e| own(format!("{}: {}", e.name, e.sort.word()), &e.about)))
+        };
+        let dotted = word.len() > last.len();
+        let library = || (!dotted && book::libraries().contains(&word)).then(|| {
+            let all: Vec<&str> = book::entries().iter().filter(|e| e.home == word).map(|e| e.name.as_str()).collect();
+            (word.to_string(), format!("Has {}.", all.join(", ")))
+        });
+        let engine = || book::find(word).into_iter().find(|e| broad(e, word)).map(|e| (e.line.clone(), e.about.clone())).or_else(library);
+        let own = || of(&r.facts, &r.name);
+        let others = || self.project.scripts.iter().filter(|s| *s.0 != r.name && s.1.contains(last)).find_map(|(n, s)| of(&facts(s), n));
+        if dotted { engine().or_else(own).or_else(others) } else { own().or_else(engine) }
+    }
+
+    /// Goes to where a name is made: here, or in another script if it belongs to somebody.
+    fn go_made(&mut self, word: &str) {
+        let last = word.rsplit(['.', ':']).next().unwrap_or(word).to_string();
+        let Some(r) = &self.code.read else { return };
+        let (name, words) = (r.name.clone(), r.text.clone());
+        let is_function = |s: &str| s.lines().position(|l| l.trim_start().strip_prefix("function ").is_some_and(|l| l.split('(').next().is_some_and(|n| n.trim() == last))).map(|l| l + 1);
+        let other = || self.project.scripts.iter().filter(|s| *s.0 != name).find_map(|(n, s)| Some((n.clone(), is_function(s)?)));
+        let found = if last.is_empty() || KEYWORDS.contains(&last.as_str()) {
+            None
+        } else if word.contains(':') && !word.starts_with("self:") {
+            other().or_else(|| is_function(&words).map(|l| (name.clone(), l)))
+        } else {
+            text::made_at(&words, &last).filter(|_| self.project.scripts.contains_key(&name)).map(|l| (name.clone(), l)).or_else(other)
+        };
+        // A script or a scene in quotes can be opened too.
+        match found {
+            _ if !book::find(word).is_empty() && !words.contains(&format!("function {last}")) => {
+                self.help.open(word);
+                self.space = Space::Help;
+            }
+            Some((script, line)) => self.go_to(&script, line),
+            None => self.say("THAT IS MADE NOWHERE", true),
+        }
+    }
+
     pub(super) fn code_space(&mut self, ui: &mut egui::Ui) {
         let Some(name) = self.opened(Shelf::Scripts) else {
             egui::CentralPanel::default().show(ui, |ui| super::empty(ui, "NO SCRIPT IS OPEN. + NEW MAKES ONE."));
             return;
         };
+        self.code.tabs.retain(|t| self.project.scripts.contains_key(t));
+        if !self.code.tabs.contains(&name) {
+            self.code.tabs.push(name.clone());
+            if self.code.tabs.len() > MOST_TABS {
+                self.code.tabs.remove(0);
+            }
+        }
         let was = self.project.scripts.get(&name).cloned().unwrap_or_default();
         let mut text = was.clone();
-        if self.code.checked.as_ref().is_none_or(|c| c.0 != text) {
-            self.code.checked = Some((text.clone(), check(&name, &text)));
+        let id = egui::Id::new(("code", &name));
+        self.read(&name, &text);
+        self.tabs(ui, &name);
+        self.code_bar(ui, &name);
+        if self.code.find.open {
+            self.find_bar(ui, id, &name, &mut text);
         }
-        let wrong = self.code.checked.as_ref().and_then(|c| c.1.clone());
-        let facts = facts(&text);
-        // Its functions, to jump to; and what was found wrong.
-        egui::Panel::top("codebar").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                theme::head(ui, &format!("{name}.luau"));
-                let users = self.runners(&name);
-                ui.label(theme::dim(if users.is_empty() { "NO NODE RUNS IT YET".into() } else { format!("RUNS ON: {}", users.join(", ")) }));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let find = ui.add(egui::TextEdit::singleline(&mut self.code.find).hint_text("FIND").desired_width(110.0));
-                    if find.lost_focus() && ui.input(|i| i.key_pressed(K::Enter)) && !self.code.find.is_empty() {
-                        self.code.line = text.lines().position(|l| l.to_lowercase().contains(&self.code.find.to_lowercase())).map(|l| l + 1);
-                    }
-                    ui.menu_button("FUNCTIONS", |ui| {
-                        for (f, args, about, line) in &facts.functions {
-                            if ui.button(format!("{f}({args})")).on_hover_text(about).clicked() {
-                                self.code.line = Some(*line);
-                            }
+        if self.session.is_some() {
+            /// How wide the game and what is in it are beside the script, at first and at most.
+            const BESIDE: (f32, f32) = (372.0, 900.0);
+            egui::Panel::right("debugger").default_size(BESIDE.0).size_range(260.0..=BESIDE.1).frame(egui::Frame::NONE).show(ui, |ui| self.debug_panel(ui));
+        }
+        self.meaning(ui);
+        if self.code.find.open && self.code.find.all {
+            self.everywhere(ui);
+        }
+        self.keys(ui, id, &name, &mut text);
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::WELL)).show(ui, |ui| self.sheet_of_code(ui, id, &name, &mut text));
+        self.seeker(ui.ctx());
+        let at = self.code.stop_at;
+        self.stop_box(ui.ctx(), at);
+        if text != was {
+            self.carry_stops(&name, &was, &text);
+            self.edit(vec![Edit::Thing { shelf: Shelf::Scripts, name, text: Some(text) }]);
+        }
+    }
+
+    // ---- Around the text ----
+
+    fn tabs(&mut self, ui: &mut egui::Ui, name: &str) {
+        const TALL: f32 = 25.0;
+        egui::Panel::top("tabs").exact_size(TALL).frame(egui::Frame::new().fill(theme::BASE)).show(ui, |ui| {
+            egui::ScrollArea::horizontal().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 1.0;
+                    let halted = self.halt().and_then(|h| h.frames.first().map(|f| f.script.clone()));
+                    for t in self.code.tabs.clone() {
+                        let on = t == name;
+                        let words = ui.painter().layout_no_wrap(t.clone(), theme::code(12.0), Color32::PLACEHOLDER);
+                        let (rect, r) = ui.allocate_exact_size(vec2(words.size().x + 40.0, TALL), egui::Sense::click());
+                        let r = r.on_hover_text("Middle click closes it. Ctrl+Tab goes to the next.");
+                        if on || r.hovered() {
+                            ui.painter().rect_filled(rect, 0.0, if on { theme::WELL } else { theme::PANEL });
                         }
-                    });
+                        if on {
+                            ui.painter().hline(rect.x_range(), rect.top() + 1.0, Stroke::new(2.0, HOT));
+                        }
+                        ui.painter().galley(pos2(rect.left() + 13.0, rect.center().y - words.size().y * 0.5), words, if on { INK } else { DIM });
+                        if halted.as_ref() == Some(&t) {
+                            ui.painter().circle_filled(pos2(rect.left() + 7.0, rect.center().y), 2.5, HOT);
+                        }
+                        let cross = Rect::from_center_size(pos2(rect.right() - 12.0, rect.center().y), vec2(16.0, 16.0));
+                        let over = r.hover_pos().is_some_and(|p| cross.contains(p));
+                        if on || r.hovered() {
+                            if over {
+                                ui.painter().rect_filled(cross, 4.0, theme::OVER);
+                            }
+                            icons::draw(ui.painter(), Icon::Cross, cross.center(), 8.0, if over { INK } else { DIM });
+                        }
+                        if r.middle_clicked() || r.clicked() && over {
+                            self.close_tab(&t);
+                        } else if r.clicked() {
+                            self.show(Shelf::Scripts, &t);
+                        }
+                    }
                 });
             });
         });
-        egui::Panel::bottom("meaning").resizable(false).exact_size(74.0).frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(8, 5))).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                if let Some(w) = &wrong {
+    }
+    fn close_tab(&mut self, name: &str) {
+        let Some(i) = self.code.tabs.iter().position(|t| t == name) else { return };
+        // (The last one stays: something has to be open.)
+        if self.code.tabs.len() > 1 {
+            self.code.tabs.remove(i);
+            if self.opened(Shelf::Scripts).as_deref() == Some(name) {
+                let next = self.code.tabs[i.min(self.code.tabs.len() - 1)].clone();
+                self.show(Shelf::Scripts, &next);
+            }
+        }
+    }
+
+    fn code_bar(&mut self, ui: &mut egui::Ui, name: &str) {
+        egui::Panel::top("codebar").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let functions = self.code.read.as_ref().map(|r| r.facts.functions.clone()).unwrap_or_default();
+                theme::menu(ui, Icon::Shelf(Shelf::Scripts), "FUNCTIONS", |ui| {
+                    if functions.is_empty() {
+                        ui.label(theme::dim("There is none yet."));
+                    }
+                    for (f, args, about, line) in &functions {
+                        if ui.button(RichText::new(format!("{f}({args})")).font(theme::code(12.0))).on_hover_text(about).clicked() {
+                            self.go_to(name, *line);
+                        }
+                    }
+                });
+                theme::menu(ui, Icon::Down, "EDIT", |ui| {
+                    ui.set_min_width(260.0);
+                    for place in MENU {
+                        let Some((deed, words, _, _, keys)) = place.and_then(|p| DEEDS.iter().find(|d| d.0 == p)) else {
+                            ui.separator();
+                            continue;
+                        };
+                        if ui.add(egui::Button::new(*words).shortcut_text(*keys)).clicked() {
+                            self.code.todo = Some(*deed);
+                            ui.close();
+                        }
+                    }
+                });
+                let many = self.bug.stops.values().map(Vec::len).sum::<usize>();
+                theme::menu(ui, Icon::Halt, &if many > 0 { format!("STOPS ({many})") } else { "STOPS".into() }, |ui| self.stops_menu(ui));
+                if theme::press(ui, Icon::Find, "FIND", if self.code.find.open { Press::On } else { Press::Plain }).on_hover_text("In this script (Ctrl+F) or in all of them (Ctrl+Shift+F)").clicked() {
+                    self.code.find.open = !self.code.find.open;
+                    self.code.find.focus = self.code.find.open;
+                }
+                if theme::press(ui, Icon::Right, "GO TO", Press::Plain).on_hover_text("Any script and any function by its name, or a line (Ctrl+P)").clicked() {
+                    self.code.seek = Some(Seek::default());
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let users = self.runners(name);
+                    let words = if users.is_empty() { "NO NODE RUNS IT YET".into() } else { format!("RUNS ON: {}", users.join(", ")) };
+                    ui.add(egui::Label::new(theme::dim(words)).truncate());
+                });
+            });
+        });
+    }
+
+    /// What the word at the cursor means, and what is wrong.
+    fn meaning(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::bottom("meaning").resizable(false).exact_size(66.0).frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(8, 5))).show(ui, |ui| {
+            egui::ScrollArea::vertical().min_scrolled_height(0.0).auto_shrink(false).show(ui, |ui| {
+                let mut go = None;
+                let Some(r) = &self.code.read else { return };
+                if let Some(w) = &r.wrong {
                     let at = w.place.as_ref().map_or(String::new(), |p| format!("LINE {}: ", p.1));
                     if ui.link(RichText::new(format!("{at}{}", w.text)).color(BAD).font(theme::code(12.0))).clicked() {
-                        self.code.line = w.place.as_ref().map(|p| p.1 as usize);
+                        go = w.place.as_ref().map(|p| p.1 as usize);
                     }
                 }
                 let word: Option<String> = ui.data(|d| d.get_temp("word".into()));
-                if let Some(e) = word.as_deref().and_then(|w| book::find(w).into_iter().next()) {
+                let w = word.as_deref().filter(|w| !w.is_empty());
+                let made = w.and_then(|w| text::made_at(&r.text, w));
+                if let Some(e) = w.filter(|_| made.is_none()).and_then(|w| book::find(w).into_iter().find(|e| broad(e, w))) {
                     help::entry(ui, e);
-                } else if wrong.is_none() {
-                    ui.label(theme::dim("Put the cursor on a word to see what it does. F1 opens its page."));
+                } else if let Some((line, about)) = w.and_then(|w| self.about(w)) {
+                    ui.label(RichText::new(line).font(theme::code(12.5)).color(HOT));
+                    ui.label(about);
+                } else if let (Some(w), Some(l)) = (w, made) {
+                    ui.label(RichText::new(w).font(theme::code(12.5)).color(HOT));
+                    if ui.link(theme::dim(format!("MADE IN LINE {l}"))).clicked() {
+                        go = Some(l);
+                    }
+                } else if let Some(e) = w.and_then(|w| book::find(w).into_iter().next()) {
+                    help::entry(ui, e);
+                } else if let Some(u) = r.unknown.first() {
+                    let line = line_of(&r.text, u.at.start);
+                    if ui.link(RichText::new(format!("LINE {line}: {}", doubt(u))).color(DOUBT).font(theme::code(12.0))).clicked() {
+                        go = Some(line);
+                    }
+                } else if r.wrong.is_none() {
+                    ui.label(theme::dim("Put the cursor on a word to see what it does. Right click for everything else."));
+                }
+                if go.is_some() {
+                    self.code.line = go;
                 }
             });
         });
-        let id = egui::Id::new(("code", &name));
+    }
+
+    fn find_bar(&mut self, ui: &mut egui::Ui, id: egui::Id, name: &str, words: &mut String) {
+        let finds = text::finds(words, &self.code.find.words, self.code.find.exact);
+        let many = finds.len();
+        self.code.find.now = self.code.find.now.min(many.saturating_sub(1));
+        let (mut step, mut one, mut all, mut shut) = (0i32, false, false, false);
+        egui::Panel::top("find").frame(egui::Frame::new().fill(theme::STRIP).inner_margin(egui::Margin::symmetric(6, 4))).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let f = &mut self.code.find;
+                let field = egui::Id::new("find words");
+                let r = ui.add(theme::line(&mut f.words, "FIND").font(theme::code(12.5)).id(field).desired_width(170.0));
+                if std::mem::take(&mut f.focus) {
+                    r.request_focus();
+                    let mut s = TextEditState::load(ui.ctx(), field).unwrap_or_default();
+                    s.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(f.words.chars().count()))));
+                    s.store(ui.ctx(), field);
+                }
+                if r.changed() {
+                    f.now = 0;
+                    step = i32::from(!f.words.is_empty()) * 2;
+                }
+                if r.lost_focus() && ui.input(|i| i.key_pressed(K::Enter)) {
+                    step = if ui.input(|i| i.modifiers.shift) { -1 } else { 1 };
+                    r.request_focus();
+                }
+                shut = ui.input(|i| i.key_pressed(K::Escape)) && !ui.memory(|m| m.has_focus(id));
+                let (rect, _) = ui.allocate_exact_size(vec2(58.0, 24.0), egui::Sense::hover());
+                ui.painter().text(rect.center(), Align2::CENTER_CENTER, if f.words.is_empty() { String::new() } else if many == 0 { "NOTHING".into() } else { format!("{} OF {many}", f.now + 1) }, egui::FontId::proportional(11.5), if many == 0 { BAD } else { SOFT });
+                if theme::sign(ui, Icon::Up, "The one before (Shift+F3)").clicked() {
+                    step = -1;
+                }
+                if theme::sign(ui, Icon::Down, "The next (F3)").clicked() {
+                    step = 1;
+                }
+                if theme::tool(ui, f.exact, None, "Aa").on_hover_text("Large and small letters are not the same").clicked() {
+                    f.exact = !f.exact;
+                }
+                if theme::tool(ui, f.all, None, "ALL SCRIPTS").on_hover_text("Lists every place in every script (Ctrl+Shift+F)").clicked() {
+                    f.all = !f.all;
+                }
+                ui.separator();
+                ui.add(theme::line(&mut f.with, "PUT THIS THERE").font(theme::code(12.5)).id(egui::Id::new("find with")).desired_width(150.0));
+                one = ui.add_enabled_ui(many > 0, |ui| theme::press(ui, None, "THIS ONE", Press::Plain)).inner.clicked();
+                all = ui.add_enabled_ui(!f.words.is_empty(), |ui| theme::press(ui, None, if f.all { "IN ALL SCRIPTS" } else { "ALL OF THEM" }, Press::Plain)).inner.on_hover_text("Ctrl+Z takes it back").clicked();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| shut |= theme::sign(ui, Icon::Cross, "Esc").clicked());
+            });
+        });
+        if shut {
+            self.code.find.open = false;
+            ui.memory_mut(|m| m.request_focus(id));
+            return;
+        }
+        if one && let Some(r) = finds.get(self.code.find.now) {
+            words.replace_range(r.clone(), &self.code.find.with);
+            step = 2;
+        }
+        if all {
+            let (from, with, exact) = (self.code.find.words.clone(), self.code.find.with.clone(), self.code.find.exact);
+            let put = |t: &str| {
+                let mut out = t.to_string();
+                text::finds(t, &from, exact).into_iter().rev().for_each(|r| out.replace_range(r, &with));
+                out
+            };
+            let mut many = many;
+            if self.code.find.all {
+                let others: Vec<(String, String)> = self.project.scripts.iter().filter(|s| s.0 != name).map(|(n, t)| (n.clone(), put(t))).filter(|(n, t)| self.project.scripts[n] != *t).collect();
+                many += others.iter().map(|(n, _)| text::finds(&self.project.scripts[n], &self.code.find.words, self.code.find.exact).len()).sum::<usize>();
+                self.edit(others.into_iter().map(|(name, t)| Edit::Thing { shelf: Shelf::Scripts, name, text: Some(t) }).collect());
+            }
+            *words = put(words);
+            self.say(format!("CHANGED {many}"), false);
+            return;
+        }
+        if step != 0 {
+            self.step_find(ui.ctx(), id, words, step);
+        }
+    }
+    /// To the next place, the one before, or (2) the one that is at the count.
+    fn step_find(&mut self, ctx: &egui::Context, id: egui::Id, words: &str, step: i32) {
+        let finds = text::finds(words, &self.code.find.words, self.code.find.exact);
+        if finds.is_empty() {
+            return;
+        }
+        let many = finds.len() as i32;
+        let by = if step == 2 { 0 } else { step };
+        self.code.find.now = (self.code.find.now as i32 + by).rem_euclid(many) as usize;
+        let r = &finds[self.code.find.now];
+        put_mark(ctx, id, words, (r.start, r.end));
+        self.code.see = Some(line_of(words, r.start));
+    }
+
+    /// Every place in every script.
+    fn everywhere(&mut self, ui: &mut egui::Ui) {
+        const MOST: usize = 300;
+        let f = &self.code.find;
+        let mut all: Vec<(String, usize, String)> = Vec::new();
+        if !f.words.is_empty() {
+            for (name, t) in &self.project.scripts {
+                let mut last = 0;
+                for r in text::finds(t, &f.words, f.exact) {
+                    let line = line_of(t, r.start);
+                    if line != last && all.len() < MOST {
+                        all.push((name.clone(), line, t.lines().nth(line - 1).unwrap_or("").trim().to_string()));
+                        last = line;
+                    }
+                }
+            }
+        }
+        let mut go = None;
+        egui::Panel::bottom("found").resizable(true).default_size(150.0).size_range(60.0..=420.0).frame(egui::Frame::new().fill(theme::WELL).inner_margin(6)).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                if all.is_empty() {
+                    ui.label(theme::dim(if f.words.is_empty() { "WRITE ABOVE WHAT TO LOOK FOR" } else { "IT IS NOWHERE" }));
+                }
+                for (i, (script, line, words)) in all.iter().enumerate() {
+                    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 19.0), egui::Sense::click());
+                    if r.hovered() {
+                        ui.painter().rect_filled(rect, 3.0, theme::PLATE);
+                    }
+                    let p = ui.painter().with_clip_rect(rect);
+                    let end = p.text(rect.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, format!("{script}:{line}"), theme::code(12.0), HOT).right();
+                    let mut job = colored(words, 12.0);
+                    job.wrap.max_width = f32::INFINITY;
+                    let galley = ui.painter().layout_job(job);
+                    p.galley(pos2(end.max(rect.left() + 130.0) + 10.0, rect.center().y - galley.size().y * 0.5), galley, INK);
+                    if r.clicked() {
+                        go = Some(i);
+                    }
+                }
+            });
+        });
+        if let Some(i) = go {
+            let (script, line, _) = all.swap_remove(i);
+            self.go_to(&script, line);
+        }
+    }
+
+    /// The box one goes anywhere with.
+    fn seeker(&mut self, ctx: &egui::Context) {
+        const WIDE: f32 = 460.0;
+        const SEEN: usize = 12;
+        let Some(mut seek) = self.code.seek.take() else { return };
+        let all: Vec<(&String, Facts)> = self.project.scripts.iter().map(|(n, s)| (n, facts(s))).collect();
+        let line = seek.words.trim().trim_start_matches(':').parse::<usize>().ok();
+        let list = match (line, self.opened(Shelf::Scripts)) {
+            (Some(l), Some(here)) => vec![(format!("LINE {l}"), here.clone(), here, l)],
+            _ => places(&all, &seek.words),
+        };
+        let hit = |k| ctx.input_mut(|i| i.consume_key(M::NONE, k));
+        let many = list.len().max(1);
+        if hit(K::ArrowDown) {
+            seek.at = (seek.at + 1) % many;
+        }
+        if hit(K::ArrowUp) {
+            seek.at = (seek.at + many - 1) % many;
+        }
+        seek.at = seek.at.min(many - 1);
+        let mut take = hit(K::Enter).then_some(seek.at);
+        let mut shut = hit(K::Escape);
+        let r = egui::Area::new("seek".into()).order(egui::Order::Foreground).anchor(Align2::CENTER_TOP, [0.0, 90.0]).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).inner_margin(8).show(ui, |ui| {
+                ui.set_width(WIDE);
+                let was = seek.words.clone();
+                ui.add(theme::line(&mut seek.words, "A SCRIPT, A FUNCTION OR A LINE").font(theme::code(14.0))).request_focus();
+                if seek.words != was {
+                    seek.at = 0;
+                }
+                ui.add_space(4.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let from = seek.at.saturating_sub(SEEN - 1);
+                for (i, (name, home, ..)) in list.iter().enumerate().skip(from).take(SEEN) {
+                    let (rect, r) = ui.allocate_exact_size(vec2(WIDE, 22.0), egui::Sense::click());
+                    if i == seek.at || r.hovered() {
+                        ui.painter().rect_filled(rect, 4.0, if i == seek.at { theme::LIT } else { theme::OVER });
+                    }
+                    ui.painter().text(rect.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, name, theme::code(13.0), if i == seek.at { HOT } else { INK });
+                    ui.painter().text(rect.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, home, egui::FontId::proportional(11.5), DIM);
+                    if r.clicked() {
+                        take = Some(i);
+                    }
+                }
+                if list.is_empty() {
+                    ui.label(theme::dim("NOTHING IS CALLED THAT"));
+                }
+            });
+        });
+        shut |= ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !r.response.rect.contains(p)));
+        if let Some((_, _, script, line)) = take.and_then(|i| list.get(i).cloned()) {
+            self.go_to(&script, line);
+        } else if !shut {
+            self.code.seek = Some(seek);
+        }
+    }
+
+    // ---- The text ----
+
+    /// What is typed that does more than one letter, before the text itself sees it.
+    fn keys(&mut self, ui: &egui::Ui, id: egui::Id, name: &str, words: &mut String) {
+        let ctx = ui.ctx();
+        let focus = ctx.memory(|m| m.has_focus(id));
+        let mut deed = self.code.todo.take();
+        let taken = !self.code.offers.is_empty();
+        if self.held && focus {
+            // The game has the keys.
+            ctx.memory_mut(|m| m.surrender_focus(id));
+            return;
+        }
+        if !self.held && self.code.seek.is_none() {
+            // (Those that need a cursor only while there is one.)
+            let anywhere = |d: Deed| matches!(d, Deed::Find | Deed::FindAll | Deed::Swap | Deed::Seek | Deed::Next | Deed::Last | Deed::Back | Deed::Ahead | Deed::Tab | Deed::Bigger | Deed::Smaller | Deed::Usual);
+            for (d, _, m, k, _) in DEEDS {
+                if (focus || anywhere(*d)) && !(taken && *k == K::Tab && *m == M::NONE) && ctx.input_mut(|i| i.consume_key(*m, *k)) {
+                    deed = Some(*d);
+                    break;
+                }
+            }
+            let zoom = ctx.input(|i| i.zoom_delta());
+            if zoom != 1.0 && self.code.over.is_some() {
+                self.code.size = (self.code.size * zoom).clamp(SMALL, LARGE);
+            }
+        }
+        let mut mark = mark_of(ctx, id, words);
+        let before = (mark, words.len());
+        if focus && deed.is_none() {
+            // Everything that was typed, in its order, until something that the field does itself.
+            let mut kept = Vec::new();
+            let mut events = ctx.input_mut(|i| std::mem::take(&mut i.events)).into_iter();
+            for e in events.by_ref() {
+                match &e {
+                    Event::Text(t) if !t.contains('\n') => {
+                        for c in t.chars() {
+                            if !text::typed(words, &mut mark, c) {
+                                text::put(words, &mut mark, c.encode_utf8(&mut [0; 4]));
+                            }
+                        }
+                        if words[..mark.1].ends_with("end") {
+                            text::settle_end(words, mark.1);
+                        }
+                    }
+                    Event::Key { key: K::Enter, pressed: true, modifiers, .. } if modifiers.is_none() && !taken => {
+                        keep_undo(ctx, id, words);
+                        text::put(words, &mut mark, "\n");
+                        let at = text::enter(words, mark.1);
+                        mark = (at, at);
+                    }
+                    Event::Key { key: K::Backspace, pressed: true, modifiers, .. } if modifiers.is_none() => {
+                        if !text::erase(words, &mut mark) {
+                            if mark.0 == mark.1 {
+                                mark.0 = words[..mark.1].char_indices().next_back().map_or(0, |c| c.0);
+                            }
+                            text::put(words, &mut mark, "");
+                        }
+                    }
+                    // (Which key a letter was is of no interest: the letter comes by itself.)
+                    Event::Key { pressed: true, key, modifiers, .. } if modifiers.command || modifiers.alt || key.name().chars().count() > 1 => {
+                        kept.push(e);
+                        break;
+                    }
+                    Event::Paste(_) | Event::Cut => {
+                        kept.push(e);
+                        break;
+                    }
+                    _ => {
+                        kept.push(e);
+                        continue;
+                    }
+                }
+                self.code.away = false;
+            }
+            kept.extend(events);
+            ctx.input_mut(|i| i.events = kept);
+        }
+        let shape: Option<fn(&mut String, Mark) -> Mark> = match deed {
+            Some(Deed::In) => Some(|t, m| text::indent(t, m, false)),
+            Some(Deed::Out) => Some(|t, m| text::indent(t, m, true)),
+            Some(Deed::Remark) => Some(text::comment),
+            Some(Deed::Up) => Some(|t, m| text::shift(t, m, true)),
+            Some(Deed::Down) => Some(|t, m| text::shift(t, m, false)),
+            Some(Deed::Double) => Some(text::double),
+            Some(Deed::Strike) => Some(text::strike),
+            _ => None,
+        };
+        if let Some(f) = shape {
+            keep_undo(ctx, id, words);
+            mark = f(words, mark);
+            ctx.memory_mut(|m| m.request_focus(id));
+        } else if let Some(d) = deed {
+            self.other_deed(ctx, id, name, words, mark, d);
+        }
+        if (mark, words.len()) != before {
+            self.code.typed = true;
+            put_mark(ctx, id, words, mark);
+            self.code.follow = true;
+        }
+    }
+
+    fn other_deed(&mut self, ctx: &egui::Context, id: egui::Id, name: &str, words: &str, mark: Mark, deed: Deed) {
+        let line = line_of(words, mark.1) as u32;
+        let marked = &words[mark.0.min(mark.1)..mark.0.max(mark.1)];
+        let word = if marked.is_empty() || marked.contains('\n') { word_at(words, mark.1).rsplit(['.', ':']).next().unwrap_or("").to_string() } else { marked.to_string() };
+        match deed {
+            Deed::Find | Deed::Swap | Deed::FindAll => {
+                let f = &mut self.code.find;
+                (f.open, f.focus, f.all) = (true, true, f.all && deed != Deed::Find || deed == Deed::FindAll);
+                if !word.is_empty() && ctx.memory(|m| m.has_focus(id)) {
+                    f.words = word;
+                    f.now = text::finds(words, &f.words, f.exact).iter().position(|r| r.end >= mark.1).unwrap_or(0);
+                }
+            }
+            Deed::Next | Deed::Last => {
+                if self.code.find.words.is_empty() {
+                    self.code.find.words = word;
+                }
+                self.step_find(ctx, id, words, if deed == Deed::Next { 1 } else { -1 });
+            }
+            Deed::Seek => self.code.seek = Some(Seek::default()),
+            Deed::Made => self.go_made(&word_at(words, mark.1).to_string()),
+            Deed::Back | Deed::Ahead => {
+                let here = self.here();
+                let (from, to) = if deed == Deed::Back { (&mut self.code.back, &mut self.code.ahead) } else { (&mut self.code.ahead, &mut self.code.back) };
+                if let Some((script, line)) = from.pop() {
+                    to.extend(here);
+                    self.show(Shelf::Scripts, &script);
+                    self.code.go(line);
+                }
+            }
+            Deed::Stop => self.toggle_stop(name, line),
+            Deed::StopIf => self.set_stop(name, line),
+            Deed::Help => {
+                self.help.open(word_at(words, mark.1));
+                self.space = Space::Help;
+            }
+            Deed::Bigger => self.code.size = (self.code.size + 1.0).min(LARGE),
+            Deed::Smaller => self.code.size = (self.code.size - 1.0).max(SMALL),
+            Deed::Usual => self.code.size = SIZE,
+            Deed::Tab => {
+                let i = self.code.tabs.iter().position(|t| t == name).unwrap_or(0);
+                let next = self.code.tabs[(i + 1) % self.code.tabs.len()].clone();
+                self.show(Shelf::Scripts, &next);
+            }
+            _ => {}
+        }
+    }
+    /// Asks when a line is to be stopped at. Puts a stop there if there is none.
+    fn set_stop(&mut self, name: &str, line: u32) {
+        let has = |d: &Self, l: u32| d.bug.stops.get(name).is_some_and(|s| s.iter().any(|s| s.line == l));
+        let mut line = line;
+        if !has(self, line) {
+            self.toggle_stop(name, line);
+            // (It may have landed further down.)
+            line = (line..).take(200).find(|l| has(self, *l)).unwrap_or(line);
+        }
+        self.bug.set = Some((name.to_string(), line));
+        self.bug.fresh = true;
+    }
+
+    /// The sheet one writes on, and all that is drawn around the words.
+    fn sheet_of_code(&mut self, ui: &mut egui::Ui, id: egui::Id, name: &str, words: &mut String) {
+        let size = self.code.size;
+        let tall = high(size);
         // What is offered takes these keys before the text sees them.
         let mut take = None;
         if !self.code.offers.is_empty() && ui.ctx().memory(|m| m.has_focus(id)) {
@@ -322,108 +1002,441 @@ impl Desk {
         if ui.input_mut(|i| i.consume_key(M::COMMAND, K::Space)) {
             self.code.away = false;
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::WELL)).show(ui, |ui| {
-            let go = self.code.line.take();
-            let mut area = egui::ScrollArea::both().auto_shrink(false).id_salt(&name);
-            if let Some(l) = go {
-                area = area.vertical_scroll_offset((l as f32 * 19.0 - 160.0).max(0.0));
+        let go = self.code.line.take();
+        let see = go.or(self.code.see.take());
+        let clip = ui.available_rect_before_wrap();
+        let mut area = egui::ScrollArea::both().auto_shrink(false).id_salt(name);
+        let shown = egui::Id::new(("shown lines", name));
+        if let Some(l) = see {
+            // Only if it is not in sight already.
+            let now: Option<(usize, usize)> = ui.data(|d| d.get_temp(shown));
+            if now.is_none_or(|(a, b)| l < a + 2 || l + 3 > b) {
+                area = area.vertical_scroll_offset((l as f32 * tall - clip.height() * 0.35).max(0.0));
             }
-            let clip = ui.available_rect_before_wrap();
-            area.show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    const GUTTER: f32 = 46.0;
-                    let (gutter, _) = ui.allocate_exact_size(vec2(GUTTER, 19.0), egui::Sense::hover());
-                    let mut layout = |ui: &egui::Ui, t: &dyn TextBuffer, _: f32| ui.fonts_mut(|f| f.layout_job(colored(t.as_str())));
-                    let out = egui::TextEdit::multiline(&mut text).id(id).code_editor().frame(egui::Frame::NONE).margin(egui::Margin::symmetric(4, 6)).desired_width(f32::INFINITY).desired_rows(((clip.height() - 20.0) / 19.0) as usize).layouter(&mut layout).show(ui);
-                    let r = &out.response.response;
-                    if let Some(l) = go {
-                        let at: usize = text.lines().take(l.saturating_sub(1)).map(|l| l.chars().count() + 1).sum();
-                        let mut s = out.state.clone();
-                        s.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
-                        s.store(ui.ctx(), id);
-                        r.request_focus();
+        } else if std::mem::take(&mut self.code.follow) {
+            let l = line_of(words, mark_of(ui.ctx(), id, words).1);
+            let now: Option<(usize, usize)> = ui.data(|d| d.get_temp(shown));
+            if let Some((a, b)) = now && (l < a + 1 || l + 1 > b) {
+                area = area.vertical_scroll_offset(((l as f32 - if l < a + 1 { 2.0 } else { (b - a) as f32 - 2.0 }) * tall).max(0.0));
+            }
+        }
+        area.show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let (gutter, _) = ui.allocate_exact_size(vec2(GUTTER, tall), egui::Sense::hover());
+                // (Drawn first, so that it lies under the words; what it is comes after them.)
+                let under = ui.painter().add(Shape::Noop);
+                let mut layout = |ui: &egui::Ui, t: &dyn TextBuffer, _: f32| ui.fonts_mut(|f| f.layout_job(colored(t.as_str(), size)));
+                let before = words.clone();
+                let rows = ((clip.height() - 20.0) / tall) as usize;
+                let out = egui::TextEdit::multiline(words).id(id).code_editor().frame(egui::Frame::NONE).margin(egui::Margin::symmetric(4, 6)).desired_width(f32::INFINITY).desired_rows(rows).layouter(&mut layout).show(ui);
+                let r = out.response.response.clone();
+                if let Some(l) = go {
+                    let at = start_of(words, l);
+                    let to = at + words[at..].find(|c: char| c != ' ').unwrap_or(0);
+                    put_mark(ui.ctx(), id, words, (to, to));
+                    r.request_focus();
+                }
+                let paper = Paper { origin: out.galley_pos, tall, wide: ui.fonts_mut(|f| f.glyph_width(&theme::code(size), '0')), clip, gutter: gutter.left() };
+                // What came with this picture's keys.
+                let cursor = out.cursor_range.map(|c| byte(words, c.primary.index.into()));
+                let mut at = cursor.unwrap_or(0);
+                let changed = *words != before;
+                // Nothing is offered to who only looks around.
+                if !changed && !std::mem::take(&mut self.code.typed) && cursor.is_some() && self.code.last != (words.len(), at) {
+                    self.code.away = true;
+                }
+                self.code.last = (words.len(), at);
+                if changed && take.is_none() && words.len() == before.len() + 1 {
+                    if words[..at].ends_with('\n') {
+                        at = text::enter(words, at);
+                        put_mark(ui.ctx(), id, words, (at, at));
+                    } else if words[..at].ends_with("end") {
+                        text::settle_end(words, at);
                     }
-                    // Numbers, and the line that is wrong.
-                    let top = out.galley_pos.y;
-                    let bad = wrong.as_ref().and_then(|w| w.place.as_ref()).map(|p| p.1 as usize);
-                    let failed: Vec<usize> = self.log.iter().filter(|l| l.wrong).filter_map(|l| l.place.as_ref()).filter(|p| p.0 == name).map(|p| p.1 as usize).collect();
-                    let cursor = out.cursor_range.map(|c| c.primary.index);
-                    let now = cursor.map(|c| text.chars().take(c.into()).filter(|c| *c == '\n').count() + 1);
-                    let painter = ui.painter();
-                    for l in 1..=text.lines().count().max(1) + text.ends_with('\n') as usize {
-                        let y = top + (l as f32 - 0.5) * 19.0;
-                        if y < clip.top() - 20.0 || y > clip.bottom() + 20.0 {
-                            continue;
-                        }
-                        let wrong = bad == Some(l) || failed.contains(&l);
-                        if wrong {
-                            painter.rect_filled(egui::Rect::from_min_size(egui::pos2(clip.left(), y - 9.5), vec2(clip.width(), 19.0)), 0.0, BAD.gamma_multiply(0.14));
-                        }
-                        painter.text(egui::pos2(gutter.right() - 10.0, y), Align2::RIGHT_CENTER, l, theme::code(11.5), if wrong { BAD } else if now == Some(l) { HOT } else { Color32::from_rgb(78, 86, 102) });
-                    }
-                    let Some(c) = cursor else { return };
-                    let mut at = byte(&text, c.into());
-                    ui.data_mut(|d| d.insert_temp("word".into(), word_at(&text, at).to_string()));
-                    if ui.input_mut(|i| i.consume_key(M::NONE, K::F1)) {
-                        self.help.open(word_at(&text, at));
-                        self.space = Space::Help;
-                    }
-                    // A new line begins where the last one did, and further in after what opens a block.
-                    if text != was && text.len() == was.len() + 1 && text[..at].ends_with('\n') && take.is_none() {
-                        let step;
-                        (at, step) = enter(&mut text, at);
-                        let mut s = out.state.clone();
-                        s.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(usize::from(c).saturating_add_signed(step)))));
-                        s.store(ui.ctx(), id);
-                    }
-                    if text != was {
-                        self.code.away = false;
-                    }
-                    let before = text[..at].to_string();
-                    let word = word_before(&before);
-                    if let Some(o) = take {
-                        let start = word.rfind(['.', ':']).map_or(word, |i| &word[i + 1..]);
-                        let hook = o.line.starts_with("function ");
-                        let (mut put, mut back) = (o.word.clone(), 0);
-                        if hook {
-                            put.push_str("\n    \nend");
-                            back = 4;
-                        } else if o.line.contains('(') {
-                            put.push_str("()");
-                            back = usize::from(!o.line.contains("()"));
-                        }
-                        text.replace_range(at - start.len()..at, &put);
-                        let mut s = out.state.clone();
-                        s.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(usize::from(c) - start.chars().count() + put.chars().count() - back))));
-                        s.store(ui.ctx(), id);
-                        self.code.offers.clear();
-                        self.code.away = true;
-                        return;
-                    }
-                    let in_line = before.rsplit('\n').next().unwrap_or("");
-                    let offers = if self.code.away || !r.has_focus() || quiet(&before) || out.cursor_range.is_some_and(|c| !c.is_empty()) {
-                        Vec::new()
-                    } else if let Some(start) = in_line.strip_prefix("function ") {
-                        self.hooks(&name, start)
-                    } else {
-                        self.offers(&text, word)
-                    };
-                    if offers != self.code.offers {
-                        self.code.at = 0;
-                        self.code.offers = offers;
-                    }
-                    if self.code.offers.is_empty() {
-                        return;
-                    }
-                    let spot = out.galley.pos_from_cursor(CCursor::new(c)).translate(out.galley_pos.to_vec2());
+                }
+                if changed {
+                    self.code.away = false;
+                }
+                if let Some(o) = take {
+                    keep_undo(ui.ctx(), id, words);
+                    at = accept(words, at, &o);
+                    put_mark(ui.ctx(), id, words, (at, at));
+                    self.code.offers.clear();
+                    self.code.away = true;
+                    return;
+                }
+                let first = (((clip.top() - paper.origin.y) / tall).floor().max(0.0) as usize) + 1;
+                let last = first + (clip.height() / tall) as usize;
+                ui.data_mut(|d| d.insert_temp(shown, (first, last)));
+                self.read(name, words);
+                self.gutter(ui, &paper, name, words, first..=last + 1, at, cursor.is_some());
+                let shapes = self.underlay(ui, &paper, name, words, first..=last + 1, at, cursor.is_some() && out.cursor_range.is_some_and(|c| c.is_empty()));
+                ui.painter().set(under, Shape::Vec(shapes));
+                self.overlay(ui, &paper, name, words, first..=last + 1);
+                self.pointed(ui, &r, &paper, name, words, id);
+                if cursor.is_none() {
+                    self.code.offers.clear();
+                    return;
+                }
+                self.code.asked_line = line_of(words, at);
+                ui.data_mut(|d| d.insert_temp("word".into(), word_at(words, at).to_string()));
+                let before = &words[..at];
+                let plain = r.has_focus() && !text::quiet(before) && out.cursor_range.is_some_and(|c| c.is_empty());
+                let in_line = before.rsplit('\n').next().unwrap_or("");
+                let offers = if self.code.away || !plain {
+                    Vec::new()
+                } else if let Some(start) = in_line.strip_prefix("function ") {
+                    self.hooks(name, start)
+                } else {
+                    self.offers(words, word_before(before))
+                };
+                if offers != self.code.offers {
+                    self.code.at = 0;
+                    self.code.offers = offers;
+                }
+                let spot = paper.rect(words, at..at);
+                if r.has_focus() && self.code.seek.is_none() && !r.context_menu_opened() {
+                    self.given(ui.ctx(), spot, words, at);
+                }
+                if !self.code.offers.is_empty() {
                     self.offered(ui.ctx(), spot, clip);
-                });
+                }
             });
         });
-        if text != was {
-            self.edit(vec![Edit::Thing { shelf: Shelf::Scripts, name, text: Some(text) }]);
+    }
+
+    /// The numbers of the lines, and the stops beside them.
+    #[allow(clippy::too_many_arguments)]
+    fn gutter(&mut self, ui: &mut egui::Ui, paper: &Paper, name: &str, words: &str, lines: std::ops::RangeInclusive<usize>, at: usize, focus: bool) {
+        let many = words.matches('\n').count() + 1;
+        let now = line_of(words, at);
+        let halt = self.halt();
+        let frame = halt.as_ref().and_then(|h| h.frames.get(self.bug.frame)).filter(|f| f.script == name).map(|f| f.line as usize);
+        let (mut toggle, mut set) = (None, None);
+        let strip = Rect::from_min_max(pos2(paper.gutter, paper.clip.top()), pos2(paper.gutter + GUTTER - 6.0, paper.clip.bottom()));
+        let r = ui.interact(strip, ui.id().with(("gutter", name)), egui::Sense::click());
+        let over = r.hover_pos().map(|p| paper.line(p.y)).filter(|l| (1..=many).contains(l));
+        let wrong = self.code.read.as_ref().and_then(|r| r.wrong.as_ref()?.place.as_ref().map(|p| p.1 as usize));
+        let p = ui.painter().with_clip_rect(paper.clip);
+        for l in lines.filter(|l| *l <= many) {
+            let y = paper.y(l);
+            let stop = self.bug.stops.get(name).and_then(|s| s.iter().find(|s| s.line as usize == l));
+            let dot = pos2(paper.gutter + 11.0, y);
+            let round = (paper.tall * 0.27).min(6.5);
+            if let Some(s) = stop {
+                let ink = if s.tell.is_empty() { STOP } else { TELL };
+                if s.off {
+                    p.circle_stroke(dot, round - 0.5, Stroke::new(1.5, ink.gamma_multiply(0.7)));
+                } else {
+                    p.circle_filled(dot, round, ink);
+                }
+                if !s.when.is_empty() && !s.off {
+                    p.hline(dot.x - round * 0.5..=dot.x + round * 0.5, y - 1.5, Stroke::new(1.3, theme::WELL));
+                    p.hline(dot.x - round * 0.5..=dot.x + round * 0.5, y + 1.5, Stroke::new(1.3, theme::WELL));
+                }
+            } else if over == Some(l) {
+                p.circle_filled(dot, round, STOP.gamma_multiply(0.35));
+            }
+            if frame == Some(l) {
+                let x = paper.gutter + 10.0;
+                let k = paper.tall * 0.3;
+                p.add(Shape::convex_polygon(vec![pos2(x - k * 0.6, y - k), pos2(x + k * 1.1, y), pos2(x - k * 0.6, y + k)], if self.bug.frame == 0 { HOT } else { GO }, Stroke::new(1.0, theme::WELL)));
+            }
+            let ink = if wrong == Some(l) { BAD } else if focus && now == l { HOT } else { Color32::from_rgb(78, 86, 102) };
+            p.text(pos2(paper.gutter + GUTTER - 12.0, y), Align2::RIGHT_CENTER, l, theme::code(self.code.size * 0.82), ink);
         }
+        if let Some(l) = over {
+            if r.clicked() {
+                toggle = Some(l);
+            }
+            if r.secondary_clicked() {
+                set = Some(l);
+            }
+        }
+        r.on_hover_text_at_pointer("Stops the game here (F9). Right click: only if something is so.");
+        if let Some(l) = toggle {
+            self.toggle_stop(name, l as u32);
+        }
+        if let Some(l) = set {
+            self.code.stop_at = pos2(paper.gutter + GUTTER, paper.y(l) + paper.tall * 0.5);
+            self.set_stop(name, l as u32);
+        }
+    }
+
+    /// What lies under the words: the line one is on, the one the game stands on, what is wrong, what
+    /// was looked for, and what belongs to the cursor.
+    #[allow(clippy::too_many_arguments)]
+    fn underlay(&self, ui: &egui::Ui, paper: &Paper, name: &str, words: &str, lines: std::ops::RangeInclusive<usize>, at: usize, plain: bool) -> Vec<Shape> {
+        let mut out = Vec::new();
+        let Some(read) = &self.code.read else { return out };
+        let band = |l: usize, c: Color32| Shape::rect_filled(Rect::from_min_size(pos2(paper.gutter + GUTTER - 6.0, paper.y(l) - paper.tall * 0.5), vec2(paper.clip.right() - paper.gutter - GUTTER + 6.0, paper.tall)), 0.0, c);
+        let seen = start_of(words, *lines.start())..start_of(words, *lines.end() + 1).max(1);
+        let inside = |r: &Range<usize>| r.start < seen.end && r.end > seen.start || r.start == seen.start;
+        if plain {
+            out.push(band(line_of(words, at), Color32::from_rgb(23, 26, 34)));
+        }
+        // Every step further in has a line, down to where it ends.
+        let ink = Stroke::new(1.0, Color32::from_rgb(35, 40, 51));
+        let all: Vec<&str> = words[seen.start.min(words.len())..seen.end.min(words.len())].split('\n').collect();
+        for (i, l) in all.iter().enumerate() {
+            let pad = |l: &str| l.len() - l.trim_start_matches(' ').len();
+            let deep = if l.trim().is_empty() { all[i..].iter().find(|l| !l.trim().is_empty()).map_or(0, |l| pad(l)) } else { pad(l) };
+            for k in (text::STEP..deep).step_by(text::STEP) {
+                let x = paper.origin.x + k as f32 * paper.wide;
+                let y = paper.y(lines.start() + i);
+                out.push(Shape::vline(x, y - paper.tall * 0.5..=y + paper.tall * 0.5, ink));
+            }
+        }
+        if let Some(l) = read.wrong.as_ref().and_then(|w| w.place.as_ref()) {
+            out.push(band(l.1 as usize, BAD.gamma_multiply(0.13)));
+        }
+        if self.session.is_some() || !self.log.is_empty() {
+            let failed: BTreeSet<usize> = self.log.iter().filter(|l| l.wrong).filter_map(|l| l.place.as_ref()).filter(|p| p.0 == name).map(|p| p.1 as usize).collect();
+            out.extend(failed.into_iter().map(|l| band(l, BAD.gamma_multiply(0.10))));
+        }
+        if let Some(h) = self.halt() {
+            for (i, f) in h.frames.iter().enumerate().filter(|f| f.1.script == name) {
+                if i == self.bug.frame {
+                    let ink = if i == 0 { HOT } else { GO };
+                    out.push(band(f.line as usize, ink.gamma_multiply(0.20)));
+                }
+            }
+        }
+        if self.code.find.open {
+            for (i, r) in text::finds(words, &self.code.find.words, self.code.find.exact).into_iter().enumerate().filter(|r| inside(&r.1)) {
+                out.push(Shape::rect_filled(paper.rect(words, r).expand(1.0), 2.0, if i == self.code.find.now { DOUBT.gamma_multiply(0.45) } else { DOUBT.gamma_multiply(0.2) }));
+            }
+        }
+        if plain && ui.memory(|m| m.focused().is_some()) {
+            let both = text::partners(words, &read.all, at);
+            for r in both.iter().filter(|r| inside(r)) {
+                out.push(Shape::rect_filled(paper.rect(words, r.clone()).expand2(vec2(1.0, 0.0)), 3.0, Color32::from_rgb(56, 64, 84)));
+            }
+            let word = word_at(words, at).rsplit(['.', ':']).next().unwrap_or("");
+            if both.is_empty() && word.len() > 1 {
+                for (r, _) in read.all.iter().filter(|(r, s)| matches!(s, Sort::Name | Sort::Call) && words[r.clone()] == *word && inside(r)) {
+                    out.push(Shape::rect_filled(paper.rect(words, r.clone()).expand2(vec2(1.0, 0.0)), 3.0, Color32::from_rgb(40, 48, 66)));
+                }
+            }
+        }
+        out
+    }
+
+    /// What lies over them: what is wrong and what is doubtful, what everything is where the game
+    /// stands, and where in the whole script all of that is.
+    fn overlay(&self, ui: &egui::Ui, paper: &Paper, name: &str, words: &str, lines: std::ops::RangeInclusive<usize>) {
+        let Some(read) = &self.code.read else { return };
+        let p = ui.painter().with_clip_rect(paper.clip);
+        let end = |l: usize| {
+            let from = start_of(words, l);
+            let line = words[from..].split('\n').next().unwrap_or("");
+            pos2(paper.origin.x + (line.chars().count() as f32 + 2.0) * paper.wide, paper.y(l))
+        };
+        let small = theme::code(self.code.size * 0.86);
+        let wrong = read.wrong.as_ref().and_then(|w| Some((w.place.as_ref()?.1 as usize, w)));
+        if let Some((l, w)) = wrong.as_ref().filter(|w| lines.contains(&w.0)) {
+            let from = start_of(words, *l);
+            let line = words[from..].split('\n').next().unwrap_or("");
+            let start = from + line.len() - line.trim_start().len();
+            wave(&p, paper.rect(words, start..from + line.len().max(1)), BAD);
+            p.text(end(*l), Align2::LEFT_CENTER, &w.text, small.clone(), BAD.gamma_multiply(0.9));
+        }
+        for u in &read.unknown {
+            let l = line_of(words, u.at.start);
+            if lines.contains(&l) {
+                wave(&p, paper.rect(words, u.at.clone()), DOUBT);
+                p.text(end(l), Align2::LEFT_CENTER, doubt(u), small.clone(), DOUBT.gamma_multiply(0.75));
+            }
+        }
+        // What everything on a line is, beside it: from the beginning of the function to here.
+        let halt = self.halt();
+        let frame = halt.as_ref().and_then(|h| h.frames.get(self.bug.frame)).filter(|f| f.script == name);
+        if let Some(f) = frame {
+            const ROOM: usize = 44;
+            for l in (f.from.max(1) as usize..=f.line as usize).filter(|l| lines.contains(l) && wrong.as_ref().is_none_or(|w| w.0 != *l)) {
+                let (from, to) = (start_of(words, l), start_of(words, l + 1));
+                let mut told: Vec<&str> = Vec::new();
+                let mut say = String::new();
+                for (r, _) in read.all.iter().filter(|(r, s)| *s == Sort::Name && r.start >= from && r.end <= to) {
+                    let n = &words[r.clone()];
+                    let part = words[..r.start].ends_with(['.', ':']) && !words[..r.start].ends_with("..");
+                    if !part && !told.contains(&n) && let Some(v) = self.bug.near.get(n) {
+                        told.push(n);
+                        let brief: String = v.chars().take(ROOM).collect();
+                        say.push_str(&format!("{}{n} = {brief}{}", if say.is_empty() { "" } else { "   " }, if v.chars().count() > ROOM { "…" } else { "" }));
+                    }
+                }
+                if !say.is_empty() {
+                    p.text(end(l), Align2::LEFT_CENTER, say, small.clone(), Color32::from_rgb(120, 150, 196));
+                }
+            }
+        }
+        // The whole of it, small, at the right edge.
+        let many = words.matches('\n').count() + 1;
+        if many as f32 * paper.tall > paper.clip.height() {
+            let tick = |l: usize, c: Color32| {
+                let y = paper.clip.top() + (l as f32 - 0.5) / many as f32 * paper.clip.height();
+                p.rect_filled(Rect::from_center_size(pos2(paper.clip.right() - 11.0, y), vec2(5.0, 3.0)), 1.0, c);
+            };
+            if self.code.find.open {
+                text::finds(words, &self.code.find.words, self.code.find.exact).iter().for_each(|r| tick(line_of(words, r.start), DOUBT.gamma_multiply(0.7)));
+            }
+            self.bug.stops.get(name).into_iter().flatten().for_each(|s| tick(s.line as usize, STOP));
+            read.unknown.iter().for_each(|u| tick(line_of(words, u.at.start), DOUBT));
+            wrong.iter().for_each(|w| tick(w.0, BAD));
+            frame.iter().for_each(|f| tick(f.line as usize, HOT));
+        }
+    }
+
+    /// The pointer over a word: what it is, what it means, and where it comes from.
+    #[allow(clippy::too_many_arguments)]
+    fn pointed(&mut self, ui: &egui::Ui, r: &egui::Response, paper: &Paper, name: &str, words: &str, id: egui::Id) {
+        /// So long the pointer has to rest, in seconds.
+        const REST: f32 = 0.32;
+        // (While a button is down nothing counts as hovered.)
+        let hand = if r.secondary_clicked() { ui.input(|i| i.pointer.interact_pos()) } else { r.hover_pos() };
+        let place = hand.filter(|p| paper.clip.contains(*p)).and_then(|p| paper.place(words, p));
+        let Some(read) = &self.code.read else { return };
+        let piece = place.and_then(|at| read.all.iter().find(|(p, s)| p.contains(&at) && matches!(s, Sort::Name | Sort::Call | Sort::Own)));
+        let Some((piece, _)) = piece.cloned() else {
+            // (Over nothing, but over the text: letters can be made larger here.)
+            self.code.over = r.hovered().then_some((0..0, 0.0));
+            if r.secondary_clicked() && let Some(at) = place {
+                self.code.asked = at;
+            }
+            return self.menu_of(r, name, words, id);
+        };
+        let dt = ui.input(|i| if i.pointer.is_still() { i.stable_dt } else { 0.0 });
+        let time = self.code.over.as_ref().filter(|o| o.0 == piece).map_or(0.0, |o| o.1) + dt;
+        self.code.over = Some((piece.clone(), time));
+        let word = word_at(words, piece.start + 1).to_string();
+        if r.secondary_clicked() {
+            self.code.asked = piece.start;
+        }
+        if ui.input(|i| i.modifiers.command) {
+            let rect = paper.rect(words, piece.clone());
+            ui.painter().hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, HOT));
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if r.clicked() {
+                self.go_made(&word);
+                return;
+            }
+        }
+        self.menu_of(r, name, words, id);
+        if time < REST || r.context_menu_opened() || !self.code.offers.is_empty() {
+            return;
+        }
+        let value = self.worth(&word);
+        let about = self.about(&word);
+        if value.is_none() && about.is_none() {
+            return;
+        }
+        let rect = paper.rect(words, piece);
+        egui::Area::new("pointed".into()).order(egui::Order::Tooltip).interactable(false).pivot(Align2::LEFT_BOTTOM).fixed_pos(rect.left_top() - vec2(4.0, 4.0)).constrain(true).show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).inner_margin(8).show(ui, |ui| {
+                ui.set_max_width(440.0);
+                if let Some(v) = value {
+                    ui.add(egui::Label::new(RichText::new(format!("{word} = {v}")).font(theme::code(13.0)).color(DOUBT)).wrap());
+                }
+                if let Some((line, about)) = about {
+                    ui.add(egui::Label::new(RichText::new(line).font(theme::code(12.0)).color(GO)).wrap());
+                    if !about.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(about).size(12.0)).wrap());
+                    }
+                }
+            });
+        });
+    }
+    /// What a word is where the game stands.
+    fn worth(&self, word: &str) -> Option<String> {
+        self.halt()?;
+        let first = word.split(['.', ':']).next()?;
+        self.bug.near.get(first).filter(|_| first == word).cloned().or_else(|| {
+            // (Never a call: that would do something.)
+            (word.contains('.') && !word.contains(':') && self.bug.near.contains_key(first)).then(|| self.session.as_ref()?.engine.answer(self.bug.frame, word).ok().map(|s| s.text)).flatten()
+        })
+    }
+
+    fn menu_of(&mut self, r: &egui::Response, name: &str, words: &str, id: egui::Id) {
+        let at = self.code.asked.min(words.len());
+        if !words.is_char_boundary(at) {
+            return;
+        }
+        let word = if at < words.len() { word_at(words, at + words[at..].chars().next().map_or(0, char::len_utf8)) } else { "" };
+        // (Just behind a word is still on it.)
+        let word = if word.is_empty() { word_at(words, at) } else { word }.to_string();
+        let mut deed = None;
+        let mut watch = false;
+        r.context_menu(|ui| {
+            ui.set_min_width(230.0);
+            let mut entry = |ui: &mut egui::Ui, d: Deed, words: String| {
+                let keys = DEEDS.iter().find(|e| e.0 == d).map_or("", |e| e.4);
+                if ui.add(egui::Button::new(words).shortcut_text(keys)).clicked() {
+                    deed = Some(d);
+                    ui.close();
+                }
+            };
+            if !word.is_empty() {
+                entry(ui, Deed::Made, format!("GO TO WHERE {word} IS MADE"));
+                entry(ui, Deed::FindAll, format!("FIND {word} IN ALL SCRIPTS"));
+                entry(ui, Deed::Help, format!("WHAT IS {word}?"));
+                if ui.button(format!("WATCH {word}")).on_hover_text("Shows what it is each time the game stops").clicked() {
+                    watch = true;
+                    ui.close();
+                }
+                ui.separator();
+            }
+            entry(ui, Deed::Stop, "STOP HERE, OR NOT".into());
+            entry(ui, Deed::StopIf, "STOP HERE ONLY IF...".into());
+            ui.separator();
+            entry(ui, Deed::Remark, "REMARK, OR NOT".into());
+            entry(ui, Deed::In, "FURTHER IN".into());
+            entry(ui, Deed::Out, "FURTHER OUT".into());
+            entry(ui, Deed::Double, "LINE ONCE MORE".into());
+            entry(ui, Deed::Strike, "LINE AWAY".into());
+        });
+        if watch {
+            self.watch(&r.ctx, word);
+        }
+        if let Some(d) = deed {
+            // It is about where the menu was opened, unless that is marked already.
+            let mark = mark_of(&r.ctx, id, words);
+            if !(mark.0.min(mark.1)..=mark.0.max(mark.1)).contains(&at) || mark.0 == mark.1 {
+                put_mark(&r.ctx, id, words, (at, at));
+            }
+            r.ctx.memory_mut(|m| m.request_focus(id));
+            self.code.stop_at = r.interact_pointer_pos().unwrap_or(r.rect.center());
+            let _ = name;
+            self.code.todo = Some(d);
+        }
+    }
+
+    /// What the function one is writing the arguments of wants, and which one it is now.
+    fn given(&self, ctx: &egui::Context, spot: Rect, words: &str, at: usize) {
+        let Some((word, which)) = text::call_at(words, at) else { return };
+        let Some((line, about)) = self.about(&word) else { return };
+        let Some((name, all, after)) = arguments(&line) else { return };
+        egui::Area::new("given".into()).order(egui::Order::Foreground).interactable(false).pivot(Align2::LEFT_BOTTOM).fixed_pos(spot.left_top() - vec2(0.0, 5.0)).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
+                ui.set_max_width(520.0);
+                let mut job = LayoutJob::default();
+                let put = |job: &mut LayoutJob, t: &str, c: Color32| job.append(t, 0.0, TextFormat { font_id: theme::code(12.5), color: c, ..Default::default() });
+                put(&mut job, name, SOFT);
+                put(&mut job, "(", DIM);
+                for (i, a) in all.iter().enumerate() {
+                    let on = i == which || i + 1 == all.len() && which > i && a.contains("...");
+                    put(&mut job, a, if on { HOT } else { SOFT });
+                    put(&mut job, if i + 1 < all.len() { ", " } else { "" }, DIM);
+                }
+                put(&mut job, ")", DIM);
+                put(&mut job, after, DIM);
+                ui.label(job);
+                if let Some(first) = about.lines().next().filter(|l| !l.is_empty()) {
+                    ui.label(theme::dim(first));
+                }
+            });
+        });
     }
 
     /// The list of what fits, and what the lit one does.
@@ -461,42 +1474,147 @@ impl Desk {
     }
 }
 
+/// Where things are on the sheet: all letters are equally wide, and all lines equally high.
+struct Paper {
+    origin: egui::Pos2,
+    tall: f32,
+    wide: f32,
+    clip: Rect,
+    gutter: f32,
+}
+
+impl Paper {
+    /// The middle of a line, counted from 1.
+    fn y(&self, line: usize) -> f32 {
+        self.origin.y + (line as f32 - 0.5) * self.tall
+    }
+    fn line(&self, y: f32) -> usize {
+        ((y - self.origin.y) / self.tall).floor().max(0.0) as usize + 1
+    }
+    /// Around some letters of one line.
+    fn rect(&self, text: &str, r: Range<usize>) -> Rect {
+        let from = text[..r.start].rfind('\n').map_or(0, |i| i + 1);
+        let x = |at: usize| self.origin.x + text[from..at.clamp(from, text.len())].chars().count() as f32 * self.wide;
+        let y = self.y(line_of(text, r.start));
+        Rect::from_min_max(pos2(x(r.start), y - self.tall * 0.5), pos2(x(r.end), y + self.tall * 0.5))
+    }
+    /// The letter under a point, if there is one.
+    fn place(&self, text: &str, p: egui::Pos2) -> Option<usize> {
+        let line = self.line(p.y);
+        if p.x < self.origin.x || line > text.matches('\n').count() + 1 {
+            return None;
+        }
+        let from = start_of(text, line);
+        let words = text[from..].split('\n').next().unwrap_or("");
+        let n = ((p.x - self.origin.x) / self.wide) as usize;
+        words.char_indices().nth(n).map(|c| from + c.0)
+    }
+}
+
+/// What is marked in a field, in bytes.
+fn mark_of(ctx: &egui::Context, id: egui::Id, text: &str) -> Mark {
+    TextEditState::load(ctx, id).and_then(|s| s.cursor.char_range()).map_or((0, 0), |r| (byte(text, r.secondary.index.into()), byte(text, r.primary.index.into())))
+}
+pub(super) fn put_mark(ctx: &egui::Context, id: egui::Id, text: &str, mark: Mark) {
+    let mut s = TextEditState::load(ctx, id).unwrap_or_default();
+    s.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(letter(text, mark.0)), CCursor::new(letter(text, mark.1)))));
+    s.store(ctx, id);
+}
+
+/// What Ctrl+Z goes back to: how it was before something larger was done.
+fn keep_undo(ctx: &egui::Context, id: egui::Id, text: &str) {
+    let mut s = TextEditState::load(ctx, id).unwrap_or_default();
+    let mut undo = s.undoer();
+    undo.add_undo(&(s.cursor.char_range().unwrap_or_default(), text.to_string()));
+    s.set_undoer(undo);
+    s.store(ctx, id);
+}
+
+/// Puts in what was offered, in place of what is written of it. Gives where the cursor is then.
+fn accept(text: &mut String, at: usize, o: &Offer) -> usize {
+    let word = word_before(&text[..at]);
+    let start = word.rfind(['.', ':']).map_or(word, |i| &word[i + 1..]).len();
+    let (mut put, mut back) = (o.word.clone(), 0);
+    if o.line.starts_with("function ") {
+        put.push_str("\n    \nend");
+        back = "\nend".len();
+    } else if o.line.contains('(') && !text[at..].starts_with('(') {
+        put.push_str("()");
+        back = usize::from(!o.line.contains("()"));
+    }
+    text.replace_range(at - start..at, &put);
+    at - start + put.len() - back
+}
+
+/// Whether a word written like that means this for sure: `far` alone may be anything, `world.near`
+/// and `tick` are not.
+fn broad(e: &book::Entry, word: &str) -> bool {
+    word.contains(['.', ':']) || e.home.is_empty() || matches!(e.what, What::Hook | What::Signal)
+}
+
+fn doubt(u: &Unknown) -> String {
+    match &u.like {
+        Some(l) => format!("{} is made nowhere. Did you mean {l}?", u.name),
+        None => format!("{} is made nowhere: it is nil", u.name),
+    }
+}
+
+/// A wavy line under something.
+fn wave(p: &egui::Painter, r: Rect, color: Color32) {
+    const STEP: f32 = 3.0;
+    let many = (r.width().max(8.0) / STEP) as usize;
+    let y = r.bottom() - 2.5;
+    p.add(Shape::line((0..=many).map(|i| pos2(r.left() + i as f32 * STEP, y + if i % 2 == 0 { 1.2 } else { -1.2 })).collect(), Stroke::new(1.2, color)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// What stands there when somebody types this, line for line.
-    fn typed(lines: &[&str]) -> String {
-        let mut text = String::new();
-        for l in lines {
-            text.push_str(l);
-            text.push('\n');
-            let at = text.len();
-            let (now, step) = enter(&mut text, at);
-            assert_eq!((now, at.saturating_add_signed(step)), (text.len(), text.len()), "the cursor is at the end again");
+    #[test]
+    fn what_a_function_is_given_is_read_from_its_line() {
+        assert_eq!(arguments("vec(x: number, y: number?): vector"), Some(("vec", vec!["x: number", "y: number?"], ": vector")));
+        assert_eq!(arguments("ask(title: string, choices: {string, number}?, f: (a, b) -> c)").map(|a| a.1.len()), Some(3));
+        assert_eq!(arguments("now()"), Some(("now", vec![], "")));
+        assert_eq!(arguments("speed"), None);
+    }
+
+    #[test]
+    fn what_is_offered_is_put_in_whole() {
+        let put = |text: &str, word: &str, line: &str| {
+            let at = text.find('|').unwrap();
+            let mut t = text.replace('|', "");
+            let at = accept(&mut t, at, &Offer { word: word.into(), line: line.into(), about: String::new() });
+            t.insert(at, '|');
+            t
+        };
+        assert_eq!(put("world.sp|", "spawn", "world.spawn(what: string)"), "world.spawn(|)");
+        assert_eq!(put("x = self:ju|(3)", "jump", "node:jump(high)"), "x = self:jump|(3)");
+        assert_eq!(put("function ti|", "tick(dt: number)", "function tick(dt: number)"), "function tick(dt: number)\n    |\nend");
+    }
+
+    #[test]
+    fn one_gets_anywhere_by_name() {
+        let (a, b) = ("door".to_string(), "hero".to_string());
+        let all = vec![(&a, facts("function open() end\nfunction shut() end")), (&b, facts("function hurt(by) end\nfunction open_all() end"))];
+        let names = |w: &str| places(&all, w).into_iter().map(|p| p.0).collect::<Vec<_>>();
+        assert_eq!(names("open"), ["open()", "open_all()"]);
+        assert_eq!(names("hero")[0], "hero");
+        assert_eq!(names("hrt"), ["hurt(by)"]);
+        assert_eq!(names("zzz"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_demos_use_no_name_that_nobody_made() {
+        for demo in crate::demos::DEMOS {
+            let mut d = Desk::new();
+            d.project = Arc::new((demo.make)());
+            for (name, script) in d.project.scripts.clone() {
+                d.read(&name, &script);
+                let r = d.code.read.as_ref().unwrap();
+                assert_eq!(r.wrong, None, "{name}");
+                assert_eq!(r.unknown.iter().map(doubt).collect::<Vec<_>>(), Vec::<String>::new(), "{} {name}", d.project.about.title);
+            }
         }
-        text
-    }
-
-    #[test]
-    fn lines_find_their_own_place() {
-        let t = typed(&["function start()", "for i = 1, 3 do", "if i > 2 then", "hop()", "else", "ending = 1", "end", "end", "local t = {", "a = 1", "}", "end"]);
-        assert_eq!(t, "function start()\n    for i = 1, 3 do\n        if i > 2 then\n            hop()\n        else\n            ending = 1\n        end\n    end\n    local t = {\n        a = 1\n    }\nend\n");
-        assert_eq!(typed(&["while true do", "end"]), "while true do\nend\n");
-    }
-
-    #[test]
-    fn colors_lose_no_letter() {
-        for t in ["local x = \"ö…\" -- ü\nif a then b() end", "\"open", "--[[ a\nb ]] x", "'\\", "x = `a{b}`"] {
-            let all: String = pieces(t).into_iter().map(|(r, _)| &t[r]).collect();
-            assert_eq!(all, t);
-        }
-    }
-
-    #[test]
-    fn the_word_is_found_with_its_home() {
-        assert_eq!(word_before("local a = world.sp"), "world.sp");
-        assert_eq!(word_at("self:push(1)", 7), "self:push");
-        assert!(quiet("x = \"ab") && !quiet("x = \"ab\" + "));
     }
 }

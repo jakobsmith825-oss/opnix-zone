@@ -15,6 +15,7 @@ scripts and co-op, without a screen. The design is in `docs/LATHE.md`.
   finding the way over it.
 * [`eye`] - what each player sees it from.
 * [`api`], [`script`] - what scripts can call, and the engine that runs them.
+* [`debug`] - stopping a game in the middle of a line, and looking around in it.
 * [`net`] - what goes between the host and guests.
 * [`book`] - the manual, made from all of the above.
 
@@ -190,6 +191,7 @@ pub struct Part {
 
 One piece of a model.
 
+* `pub fn meets(&self, from: Vec3, to: Vec3) -> bool` - Whether a line from one place to another goes through it. Rings are holes with an edge, and are looked through.
 * `pub fn new(form: Form, at: [f32; 3], size: [f32; 3], paint: &str) -> Self` - A piece as it comes.
 * `pub fn turned(mut self, x: f32, y: f32, z: f32) -> Self` - Turned by these degrees.
 * `pub fn of(mut self, surface: &str) -> Self` - Made of this.
@@ -273,6 +275,7 @@ A thing in 3D: pieces, limbs and movements.
 * `pub fn clip(mut self, name: &str, seconds: f32, again: bool, keys: &[(f32, &str, [f32; 3])]) -> Self` - With a movement; its keys are (when, limb, degrees).
 * `pub fn soft(mut self, soft: f32) -> Self` - Melting together.
 * `pub fn bounds(&self) -> (Vec3, Vec3)` - The lowest and the highest corner of the box around it.
+* `pub fn meets(&self, from: Vec3, to: Vec3) -> bool` - Whether a line from one place to another, both seen from the model, goes through any of its parts as they stand at rest.
 * `pub fn pose(&self, clip: Option<&Clip>, at: f32) -> Vec<(String, Quat, Vec3)>` - How each limb stands at a moment of a movement: its name, how it is turned and where it is, seen from the model. The body, which has no name, comes first.
 
 ```rust
@@ -559,6 +562,140 @@ pub fn types() -> String
 The same as types: for luau-lsp and other editors.
 
 
+## `oz_lathe::debug`
+
+Stopping a game in the middle of a line and looking around in it: where to stop, going on line
+by line, who called whom, and what everything is right there.
+
+The engine runs on a stack of its own while somebody watches. When a line is reached that is to
+be stopped at, that stack is left as it is and whoever asked for the step goes on: the picture,
+the desk, friends. Later it is entered again, right where it was left.
+
+```rust
+pub struct Stop {
+    /// Its number, counted from 1.
+    pub line: u32,
+    /// Only when this is true there. Empty is always.
+    pub when: String,
+    /// Says what this is there, and goes on instead of stopping. Empty stops.
+    pub tell: String,
+    /// Not used now.
+    pub off: bool,
+}
+```
+
+A line where the game stops.
+
+* `pub fn at(line: u32) -> Self` - One that always stops.
+
+```rust
+pub type Stops = BTreeMap<String, Vec<Stop>>;
+```
+
+Where to stop: for each script its lines.
+
+```rust
+pub enum Why {
+    /// A line with a [`Stop`] was reached.
+    Stop,
+    /// It was told to go so far.
+    Step,
+    /// Somebody wanted it to stop at the next line that runs.
+    Asked,
+    /// Something went wrong here. This function ends when it goes on.
+    Wrong(String),
+}
+```
+
+Why it stands still.
+
+```rust
+pub enum Go {
+    /// Until something stops it.
+    On,
+    /// To the next line, and into what this one calls.
+    Into,
+    /// To the next line of this function.
+    Over,
+    /// Until this function is done.
+    Out,
+}
+```
+
+How to go on.
+
+```rust
+pub struct Frame {
+    /// The script.
+    pub script: String,
+    /// The line it is on.
+    pub line: u32,
+    /// The line it begins on.
+    pub from: u32,
+    /// Its name; empty is one without, `*` the script itself as it is read.
+    pub function: String,
+    /// The node it runs for.
+    pub who: Id,
+    // and private fields
+}
+```
+
+One function that has begun and is not done.
+
+```rust
+pub struct Halt {
+    /// Why.
+    pub why: Why,
+    /// Who called whom; the one that runs is first.
+    pub frames: Vec<Frame>,
+    /// How often it has stopped. Another number is another stop.
+    pub count: u32,
+}
+```
+
+A game that stands still in the middle of a line.
+
+```rust
+pub enum From {
+    /// Of this function.
+    Here,
+    /// Local, but of the function or script around.
+    Around,
+    /// The node's own; others see it too.
+    Node,
+    /// It is in something else.
+    Inside,
+}
+```
+
+Where a variable comes from.
+
+```rust
+pub struct Seen {
+    /// Its name.
+    pub name: String,
+    /// What it is, on one line.
+    pub text: String,
+    /// What kind of thing it is: `number`, `text`, `node` and so on.
+    pub sort: &'static str,
+    /// Whether something is inside.
+    pub deep: bool,
+    /// Where it comes from.
+    pub from: From,
+    // and private fields
+}
+```
+
+A value to be shown, and opened if there is more in it.
+
+```rust
+pub fn stop_line(text: &str, line: u32) -> Option<u32>
+```
+
+The first line from this one on where the game can stop: remarks and empty lines do nothing.
+None if there is none, or the script cannot be read.
+
+
 ## `oz_lathe::doc`
 
 What a documented thing is. Nothing a maker of games can use exists without its line of
@@ -759,6 +896,9 @@ pub struct View {
     pub steered: bool,
     /// Whose eyes these are: they do not see themselves.
     pub inside: Id,
+    /// What must be seen: whatever stands between the eye and this place is to be drawn
+    /// see-through.
+    pub clear: Option<Vec3>,
 }
 ```
 
@@ -1252,6 +1392,15 @@ pub struct Engine { /* private fields */ }
 A game with its scripts: open a scene and step.
 
 * `pub fn new(project: Arc<Project>, seed: u64, saves: BTreeMap<String, Value>) -> Self` - One for a project. `saves` is what the game kept before.
+* `pub fn watched(project: Arc<Project>, seed: u64, saves: BTreeMap<String, Value>, stops: &Stops) -> Self` - One that can be stopped and looked into: at these lines, and where something goes wrong. It is a little slower.
+* `pub fn halted(&self) -> Option<Rc<Halt>>` - What it stands still at, if it does. Then nothing goes on until [`Self::go`]; what is asked of it meanwhile is done after that, and steps are left out.
+* `pub fn go(&mut self, how: Go)` - Goes on from there.
+* `pub fn halt_next(&self)` - Stops at the next line of any script.
+* `pub fn set_stops(&self, stops: &Stops)` - Where it stops from now on.
+* `pub fn stop_at_errors(&self, on: bool)` - Whether it stops where something goes wrong. It does unless told otherwise.
+* `pub fn seen(&self, frame: usize) -> Vec<Seen>` - The variables of one of the frames it stands still in: those of the function, those around it, then the node's.
+* `pub fn inside(&self, of: &Seen) -> Vec<Seen>` - What is inside one of these.
+* `pub fn answer(&self, frame: usize, words: &str) -> Result<Seen, String>` - What some words of Luau are in one of the frames, as if they stood there. `hp = 5` changes it.
 * `pub fn stage(&self) -> std::cell::Ref<'_, Stage>` - The game itself. Not to be held while the engine steps.
 * `pub fn stage_mut(&self) -> std::cell::RefMut<'_, Stage>` - The same, to be changed.
 * `pub fn said(&self) -> Vec<Said>` - What scripts said since the last time.
@@ -1261,10 +1410,16 @@ A game with its scripts: open a scene and step.
 * `pub fn leave(&mut self, person: u8)` - Somebody is gone.
 * `pub fn hands(&mut self, person: u8, mut hands: crate::stage::Hands)` - What somebody's hands do from now on.
 * `pub fn choose(&mut self, node: Id, index: usize, person: u8)` - Somebody chose something from a node with `Choices`.
-* `pub fn step(&mut self)` - One step of the game, for the host.
+* `pub fn step(&mut self)` - One step of the game, for the host. None is made while it stands still.
 * `pub fn renew(&mut self, project: Arc<Project>, edits: &[Edit])` - The project has been changed while it runs: scripts are read again and keep their variables, properties change at once. New nodes come with the next start.
 * `pub fn variables(&self, id: Id) -> Vec<(String, String)>` - The variables of a node, for whoever looks on.
 * `pub fn run(&mut self, node: Id, line: &str) -> Result<String, String>` - Runs a line in the game as it is, as if it stood in the script of a node: to try things out.
+
+```rust
+pub fn globals() -> &'static std::collections::BTreeSet<String>
+```
+
+Every name a script can use without making it first: functions, libraries, what Luau brings.
 
 ```rust
 pub fn check(name: &str, text: &str) -> Option<Said>

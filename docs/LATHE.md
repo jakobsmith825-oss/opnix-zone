@@ -58,11 +58,12 @@ crates/oz_lathe   no Bevy
   stage     a game that runs: nodes, physics, players, timers
   api       every function a script can call;  script - the engine that runs them
   net       what goes between host and guests
+  debug     stops in the middle of a line, steps, and what everything is there
   book      the manual, made from all of the above
 tools/lathe       the program
   draw      a stage or a scene, drawn with oz_arcade's easel
   player    a project as an oz_arcade game: menus, rooms, settings
-  desk      where games are made: tree, inspector, view, script, model, sprite, sound, song, help
+  desk      where games are made (code and text are the script editor, debug the debugger): tree, inspector, view, script, model, sprite, sound, song, help
   session   who plays, hears and sees what;  shapes, look, tune - models, light and sound of it
   shelf     how it stands among all games
   demos     the games it comes with, each to show a different side of it
@@ -105,10 +106,53 @@ the tests, all but two of them until it is won.
   through the node that stands there. A function of another node (`door:open()`) runs on its own,
   so it may wait and does not hold up who called it.
 * What stands in a `Camera` with `view: eyes` goes along with the eye: a rifle, a lamp, a cockpit.
+* A `Camera` with `view: behind` stops at walls, but looks through what is thin, such as a trunk,
+  and draws it see-through. `through: false` turns that off.
 * `save.put` takes tables, so a whole bag or a map of quests is one line. `ask` puts a question
   with choices to one player and waits for the answer.
 * A model in a walker plays its own `idle`, `run`, `walk` and `jump` when they exist; clips melt
   into each other. `Land` draws a road along points and flattens the ground under it.
+
+## Writing scripts
+
+The SCRIPT workspace colors, completes (while typing, or Ctrl+Space), closes brackets and blocks,
+shows what a function wants while its brackets are open, and says at the end of a line what is wrong
+with it. A name that is made nowhere gets a yellow wave and the name that was probably meant.
+Everything is in the EDIT menu and in the menu of the right button too.
+
+| Keys | |
+|---|---|
+| Ctrl+P | goes to any script, function or line by name |
+| F12, or Ctrl+click | where a name is made; Alt+Left goes back |
+| F1 | what a word means |
+| Ctrl+F, Ctrl+H, Ctrl+Shift+F | find, change, find in all scripts; F3 the next |
+| Ctrl+/, Tab, Shift+Tab | a remark or not, further in, further out |
+| Alt+Up, Alt+Down, Ctrl+D, Ctrl+Shift+K | moves, doubles and removes lines |
+| Ctrl+Tab | the next open script |
+| Ctrl+wheel, Ctrl++, Ctrl+- | larger and smaller letters |
+
+## Finding out what is wrong
+
+PLAY in the SCRIPT workspace shows the game beside its script. Click beside the number of a line (or
+press F9) and the game stops there, in the middle of a step, with everything as it is at that moment:
+
+* **What everything is** stands at the end of each line, in the panel, and under the pointer. What
+  has changed since the last stop is lit. Click a value to change it.
+* **F10** goes to the next line, **F11** into what this line calls, **Shift+F11** out of the function,
+  **F5** on. While it runs, F10 stops at the next line there is.
+* **Who called whom** is listed, across scripts; click one to see what was what there.
+* **WATCHED** shows anything you write, each time it stops. **TRY A LINE** runs one right there.
+* The right button beside a line's number makes a stop count **only if** something is so, or makes it
+  only **say** something and not stop.
+* A script error stops the game where it happens too, before anything is lost. STOPS turns that off.
+
+Stops stay with their lines while you write, and are kept with watches and open scripts in
+`desk.json` in the game's folder. A changed script counts at once, also while the game runs; if the
+game stands still, as soon as it goes on. Only games played in the desk can be stopped. In our
+measurements that made a step of the heaviest demo no slower than 0.01 ms, and `coin_dash` by 0.08 ms.
+
+How it is done: a watched game runs on a stack of its own (`corosensei`), so that it can be left in
+the middle of a line, whatever called what, while the desk goes on drawing. `oz_lathe::debug` has it.
 
 ## What it can carry
 
@@ -134,6 +178,8 @@ the few that have something to do.
 The desk is dense, as such programs are, so a controller drives a pointer: the left stick moves
 it, South clicks, East goes back or opens a menu, the bumpers change the workspace, the right
 stick scrolls or turns the view, and a keyboard comes up on the screen where text is wanted.
+West is the right mouse button: over a script it opens the menu with everything that can be done
+there, over the number of a line what a stop depends on. Stepping is on buttons beside the script.
 Holding the right stick down is SHIFT: a click with it held chooses one more thing.
 
 ## Keeping what people made

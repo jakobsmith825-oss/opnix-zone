@@ -199,10 +199,14 @@ pub fn sign(ui: &mut Ui, icon: Icon, about: &str) -> Response {
 }
 /// Part of a panel under a heading that opens and closes it.
 pub fn section(ui: &mut Ui, title: &str, open: bool, add: impl FnOnce(&mut Ui)) {
+    section_as(ui, title, title, open, add);
+}
+/// One whose heading changes: `key` is what it stays.
+pub fn section_as(ui: &mut Ui, key: &str, title: &str, open: bool, add: impl FnOnce(&mut Ui)) {
     /// The height of a heading, in points.
     const TALL: f32 = 24.0;
     // (The same for all nodes: what one has closed stays closed.)
-    let id = egui::Id::new(("section", title));
+    let id = egui::Id::new(("section", key));
     let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, open);
     ui.add_space(3.0);
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), TALL), Sense::click());
