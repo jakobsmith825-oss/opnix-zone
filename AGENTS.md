@@ -29,6 +29,8 @@ These hold without being asked for. A game, mode or screen that lacks one is not
 - The shooters' lights are in `oz_core::lighting` and `oz_client::lighting`; for physically
   based materials and a sky that lights the scene see `slipstone::look` and
   `slipstone::stage`.
+- A texture stays on what it is on. With `oz_engine::surfaces`, what moves is drawn with
+  `Surfaces::moving`, what stands still with `Surfaces::material`.
 
 **Sound for everything, and music.**
 - Every action, hit, pickup, menu step and success is heard; sounds vary, come from where they
@@ -106,7 +108,9 @@ dropped), and keeps its files in a folder of its own under
    DISPLAY=:7 WAYLAND_DISPLAY= cargo run -p opnix_zone -- slipstone
    ```
 
-   Take pictures of what changed and look at them: is it lit, readable, inside its box? Read
+   Begin at the title and play from there, as a player does, not only in a scene set up by a
+   script: what is wrong between two screens shows nowhere else. Take pictures of what changed
+   and look at them: is it lit, readable, inside its box? Read
    the log for `ERROR`. Slipstone plays scripts (`SLIPSTONE_SCRIPT`, see `shots.rs`), the
    shooters take pictures with the variables in `oz_client::devshots`.
 3. Go through it once with only a controller in mind and once with only a mouse.

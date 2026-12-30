@@ -1040,6 +1040,9 @@ geometry in world space from all three axes and blends by the normal, so boxes, 
 and terrain need no unwrapping. The paint stays the colour, the texture adds the
 brickwork, the rust and the relief. Layer 0 is plain: no texture.
 
+What moves is drawn with [`Surfaces::moving`] instead: the same, laid on in the thing's own
+space. With the other one the texture stays where it is while the thing goes through it.
+
 ```rust
 pub type Textured = ExtendedMaterial<StandardMaterial, SurfaceMaps>;
 ```
@@ -1053,16 +1056,23 @@ pub struct SurfaceMaps {
     /// x: how strongly the colour detail shows (0..1), y: relief strength, z: how far (m)
     /// the detail stays at full strength before fading toward the plain paint.
     pub strength: Vec4,
+    /// x: 1 if the texture goes with the thing it is on, 0 if it is laid on in the world.
+    pub moves: Vec4,
 }
 ```
 
 ```rust
 pub struct Surfaces {
+    /// For what stands still: the texture is laid on in the world, without a seam between pieces.
     pub material: Handle<Textured>,
+    /// For what moves: the texture is laid on the thing and goes with it.
+    pub moving: Handle<Textured>,
 }
 ```
 
-The world material, for anything static built from painted parts.
+The textured materials, for anything built from painted parts.
+
+* `pub fn both(&self) -> [&Handle<Textured>; 2]` - Both, for a game that changes how they look.
 
 ```rust
 pub fn surface_uv(paint: Paint) -> [f32; 2]

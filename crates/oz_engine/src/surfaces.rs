@@ -7,6 +7,9 @@
 //! geometry in world space from all three axes and blends by the normal, so boxes, hulls
 //! and terrain need no unwrapping. The paint stays the colour, the texture adds the
 //! brickwork, the rust and the relief. Layer 0 is plain: no texture.
+//!
+//! What moves is drawn with [`Surfaces::moving`] instead: the same, laid on in the thing's own
+//! space. With the other one the texture stays where it is while the thing goes through it.
 
 #![allow(dead_code)] // The `AsBindGroup` derive emits helpers that are never called.
 
@@ -38,6 +41,9 @@ pub struct SurfaceMaps {
     /// the detail stays at full strength before fading toward the plain paint.
     #[uniform(104)]
     pub strength: Vec4,
+    /// x: 1 if the texture goes with the thing it is on, 0 if it is laid on in the world.
+    #[uniform(105)]
+    pub moves: Vec4,
 }
 
 impl MaterialExtension for SurfaceMaps {
@@ -46,10 +52,20 @@ impl MaterialExtension for SurfaceMaps {
     }
 }
 
-/// The world material, for anything static built from painted parts.
+/// The textured materials, for anything built from painted parts.
 #[derive(Resource)]
 pub struct Surfaces {
+    /// For what stands still: the texture is laid on in the world, without a seam between pieces.
     pub material: Handle<Textured>,
+    /// For what moves: the texture is laid on the thing and goes with it.
+    pub moving: Handle<Textured>,
+}
+
+impl Surfaces {
+    /// Both, for a game that changes how they look.
+    pub fn both(&self) -> [&Handle<Textured>; 2] {
+        [&self.material, &self.moving]
+    }
 }
 
 /// UV that selects `paint`'s surface for a vertex (see the module docs).
@@ -120,9 +136,11 @@ fn setup_surfaces(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut
         detail.push(maps.detail);
         normal.push(maps.normal);
     }
-    let maps = SurfaceMaps { detail: images.add(array_image(&detail, false)), normal: images.add(array_image(&normal, true)), strength: Vec4::new(1.0, 1.0, 60.0, 0.0) };
-    let material = materials.add(Textured { base: StandardMaterial { perceptual_roughness: 0.92, ..default() }, extension: maps });
-    commands.insert_resource(Surfaces { material });
+    let maps = SurfaceMaps { detail: images.add(array_image(&detail, false)), normal: images.add(array_image(&normal, true)), strength: Vec4::new(1.0, 1.0, 60.0, 0.0), moves: Vec4::ZERO };
+    let base = StandardMaterial { perceptual_roughness: 0.92, ..default() };
+    let moving = materials.add(Textured { base: base.clone(), extension: SurfaceMaps { moves: Vec4::X, ..maps.clone() } });
+    let material = materials.add(Textured { base, extension: maps });
+    commands.insert_resource(Surfaces { material, moving });
 }
 
 #[cfg(test)]

@@ -79,7 +79,7 @@ pub fn hang(mut commands: Commands, mut easel: ResMut<Easel>, stage: Res<Stage>,
         for (i, m) in skins.iter().enumerate() {
             let Some(m) = m else { continue };
             let mut c = commands.spawn((Mesh3d(m.clone()), ChildOf(root), AtMost(2)));
-            if i == 0 { c.insert(MeshMaterial3d(surfaces.material.clone())); } else { c.insert((MeshMaterial3d(stage.glow.clone()), AsItIs)); }
+            if i == 0 { c.insert(MeshMaterial3d(surfaces.moving.clone())); } else { c.insert((MeshMaterial3d(stage.glow.clone()), AsItIs)); }
             if a.whole { c.insert(AsItIs); }
             if i == 1 || !a.shadow { c.insert(NotShadowCaster); }
         }

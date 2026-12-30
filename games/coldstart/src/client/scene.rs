@@ -198,10 +198,12 @@ pub fn age(mut done: Local<bool>, surfaces: Res<Surfaces>, art: Res<Art>, mut ma
         return;
     }
     let _ = &art;
-    let Some(mut m) = materials.get_mut(&surfaces.material) else { return };
-    *done = true;
-    m.extension.strength = Vec4::new(0.95, 0.55, 46.0, 0.35);
-    m.base.base_color = Color::srgb(0.86, 0.85, 0.86);
+    for it in surfaces.both() {
+        let Some(mut m) = materials.get_mut(it) else { return };
+        *done = true;
+        m.extension.strength = Vec4::new(0.95, 0.55, 46.0, 0.35);
+        m.base.base_color = Color::srgb(0.86, 0.85, 0.86);
+    }
 }
 
 /// Fires that are part of the land near a chunk, and whether they are large ones.

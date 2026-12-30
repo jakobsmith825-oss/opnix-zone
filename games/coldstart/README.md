@@ -98,6 +98,12 @@ time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n
 `COLDSTART_KEYS=DOWN,PAD_SOUTH,RIGHT` goes through a page as a hand would (try it with `smith`, `trade` or
 `gear`), `aimed:x,z,yaw,pitch,sight,charm,paint,0 or 1` puts a rifle in hand, `COLDSTART_DETAIL=0` to `2` sets the detail, and `OPNIX_BENCH=60` times it instead.
 
+To play it from the start as anybody does, use `COLDSTART_SHOW=title` with keys, for instance
+`COLDSTART_KEYS='WAIT*8,ENTER,WAIT*8,ENTER,WAIT*8,UP,WAIT*4,ENTER,WAIT*50,LOOK*25,W*70,E'`. `*` holds a key for
+that many frames, `LOOK` and `BACK` turn right and left, and `COLDSTART_SEED=44` picks the new world.
+`tests/loose.rs` plays too: it runs into everything in many worlds, and nobody may get stuck or end up
+inside a wall, and what is seen must be hard.
+
 What hangs on a gun is in `src/data/fits.rs`, moving it about in `src/sim/smith.rs`; `tests/smith.rs` holds
 that no part is lost, won, or worth more off a gun than on it.
 
