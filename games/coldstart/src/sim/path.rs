@@ -23,6 +23,11 @@ pub struct Way {
 
 /// Looks for a way. One that does not get all the way ends where it came nearest.
 pub fn find(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks: bool) -> Way {
+    find_within(places, from, to, wide, tall, breaks, MOST)
+}
+
+/// The same with more patience: `most` places are looked at. Up a whole tower it takes thousands.
+pub fn find_within(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks: bool, most: usize) -> Way {
     let wide = wide.min(0.42);
     let tall = tall.min(1.9);
     let key = |p: Vec3| IVec3::new(p.x.round() as i32, (p.y * 1.25).round() as i32, p.z.round() as i32);
@@ -50,7 +55,7 @@ pub fn find(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks:
             break;
         }
         looked += 1;
-        if looked > MOST {
+        if looked > most {
             break;
         }
         // Doors are seldom where the steps fall: from near one, straight to its middle and out behind it.
@@ -144,7 +149,7 @@ pub fn find(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks:
         let Some(from) = s.from else { break };
         k = from;
         steps += 1;
-        if steps > MOST {
+        if steps > most {
             break;
         }
     }
