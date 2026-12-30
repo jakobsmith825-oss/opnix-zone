@@ -47,8 +47,50 @@ fn recipe(look: &str, own: (Vec3, Vec3)) -> Recipe {
     }
 }
 
+/// How high the sun is at that hour, -1 to 1.
+fn risen(hour: f32) -> f32 {
+    ((hour - 6.0) / 12.0 * std::f32::consts::PI).sin()
+}
+/// By day the sun, by night the moon: where it stands at that hour.
+fn wanderer(hour: f32, turn: f32) -> Vec3 {
+    let a = (hour - 6.0).rem_euclid(12.0) / 12.0 * std::f32::consts::PI;
+    Quat::from_rotation_y(turn.to_radians()) * Vec3::new(a.cos(), a.sin(), 0.42).normalize()
+}
+
+/// The sky at an hour: night, day, and red in between.
+fn hours(hour: f32) -> Recipe {
+    let v = Vec3::new;
+    let high = risen(hour);
+    let day = step(-0.12, 0.30, high);
+    let red = (-(high / 0.20).powi(2)).exp();
+    let mix = |night: Vec3, noon: Vec3, dusk: Vec3, k: f32| night.lerp(noon, day).lerp(dusk, red * k);
+    // The sun is gone before the moon comes: no light jumps from one side to the other.
+    let sun = high > 0.0;
+    let strong = step(0.0, 0.16, high.abs());
+    Recipe {
+        high: mix(v(0.005, 0.009, 0.036), v(0.06, 0.24, 0.66), v(0.10, 0.10, 0.32), 0.7), rim: mix(v(0.035, 0.050, 0.125), v(0.52, 0.74, 0.95), v(1.0, 0.36, 0.15), 0.85), below: mix(v(0.015, 0.020, 0.045), v(0.36, 0.48, 0.60), v(0.30, 0.16, 0.18), 0.7),
+        clouds: 0.62, cloud: mix(v(0.03, 0.04, 0.08), Vec3::ONE, v(1.0, 0.42, 0.30), 0.8), stars: 0.035 * (1.0 - day), sun: if sun { v(1.0, 0.95, 0.84).lerp(v(1.0, 0.46, 0.20), step(0.45, 0.0, high)) } else { v(0.50, 0.64, 1.0) },
+        lux: strong * if sun { 9_000.0 } else { 1_500.0 }, disc: 0.0, fill: 5.0 + (0.85 - 5.0) * step(-0.2, 0.25, high), haze: mix(v(0.022, 0.030, 0.075), v(0.50, 0.66, 0.84), v(0.62, 0.27, 0.18), 0.75),
+    }
+}
+
+/// The sun or the moon as one sees it at its hour: where, and its light. None if the sky has its own.
+pub fn disc(sky: &Node) -> Option<(Vec3, f32, Vec3)> {
+    if !sky.is("look", "hours") {
+        return None;
+    }
+    let hour = sky.number("hour");
+    let high = risen(hour);
+    let r = hours(hour);
+    // (How large it is, as a share of how far away.)
+    Some((wanderer(hour, sky.number("sun_turn")), if high > 0.0 { 0.034 } else { 0.026 }, if high > 0.0 { r.sun * 14.0 } else { Vec3::new(0.95, 1.05, 1.30) * 1.6 }))
+}
+
 /// Where the sun of that node stands.
 pub fn sun_from(sky: &Node) -> Vec3 {
+    if sky.is("look", "hours") {
+        return wanderer(sky.number("hour"), sky.number("sun_turn"));
+    }
     let (high, around) = (sky.number("sun_height").to_radians(), sky.number("sun_turn").to_radians());
     Vec3::new(around.sin() * high.cos(), high.sin(), around.cos() * high.cos())
 }
@@ -59,11 +101,14 @@ pub fn air(sky: Option<&Node>) -> Air {
     let n = sky.unwrap_or(&usual);
     let look = n.text("look");
     let own = (light(n.vec("top")), light(n.vec("rim")));
-    let r = recipe(&look, own);
+    /// So many pictures of the sky there are for each hour.
+    const FINE: f32 = 5.0;
+    let hour = sky.map_or(12.0, |n| n.number("hour"));
+    let r = if look == "hours" { hours(hour) } else { recipe(&look, own) };
     let from = sun_from(n);
     let (sun, fill, haze) = (r.sun * n.number("sun"), r.fill * n.number("fill"), n.number("haze"));
     // The sky's picture only depends on these.
-    let name = format!("{look} {:.0} {:.0} {}", n.number("sun_height"), n.number("sun_turn"), if look == "own" { format!("{:?}", own) } else { String::new() });
+    let name = if look == "hours" { format!("hours {:.0}", hour * FINE) } else { format!("{look} {:.0} {:.0} {}", n.number("sun_height"), n.number("sun_turn"), if look == "own" { format!("{:?}", own) } else { String::new() }) };
     let (lux, fog) = (r.lux, r.haze);
     Air { name, sky: Arc::new(move |d| paint(&r, from, d)), sun_from: from, sun, lux, fill, fog, fog_far: haze, shadow_far: haze.clamp(40.0, 90.0) }
 }

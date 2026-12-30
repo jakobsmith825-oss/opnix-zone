@@ -522,7 +522,7 @@ impl Desk {
 
     /// The tiles, and what the hand does with them.
     fn palette(&mut self, ui: &mut egui::Ui, g: &Node) {
-        let set = self.project.tiles_of(&g.text("tiles"));
+        let set = self.project.tiles_of(&g.text("tiles")).clone();
         egui::Area::new("palette".into()).fixed_pos(self.pane.left_top() + vec2(8.0, 8.0)).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_max_width(196.0);

@@ -750,3 +750,144 @@ fn a_menu_stops_the_game_tells_its_script_and_goes_on() {
     run(&mut e, 2);
     assert_eq!(e.stage().scene, "next");
 }
+
+/// A grid that is lit, with a sea in it, and a script on its side.
+fn world_of_cells(text: &str) -> Engine {
+    with(|p, m| {
+        let water = p.tiles.entry("sea".into()).or_default().tiles.iter_mut().find(|t| t.name == "water").unwrap();
+        *water = water.clone().wet();
+        p.scripts.insert("own".into(), text.into());
+        m.add(1, Node::new(Kind::Grid, "World").put(100.0, 0.0, 100.0).with("cell", 1.0).with("tiles", "sea").with("lit", true));
+        m.add(1, Node { script: "own".into(), ..Node::new(Kind::Group, "Own") });
+    })
+}
+
+#[test]
+fn a_script_raises_a_world_asks_it_and_keeps_it() {
+    let mut e = world_of_cells(
+        r#"
+        local w = world.find("World")
+        out = ""
+        local function say(...) for _, v in { ... } do out ..= tostring(v) .. " " end out ..= "| " end
+        function start()
+            say(w:fill(vec(0, 0, 0), vec(19, 9, 19), "stone"), w:top(3, 3))
+            say(w:vein(vec(0, 0, 0), vec(19, 9, 19), "brick", { over = "stone", above = 0.6, large = 4 }) > 0, #w:all("brick") > 0)
+            -- A room deep down, with a light in it.
+            w:fill(vec(5, 3, 5), vec(9, 5, 9))
+            w:put(vec(7, 3, 7), "light")
+            wait(0.3)
+            local lamps, sky = w:light(vec(5, 5, 5))
+            say(lamps > 0, sky)
+            w:mark()
+            w:take(vec(7, 9, 7))
+            w:put(vec(1, 10, 1), "wood", 3)
+            w:put(vec(18, 10, 18), "wood")
+            local hit = w:ray(w.at + vec(1.5, 14, 1.5), vec(0, -1, 0), 9)
+            say(hit.tile, hit.cell, hit.before, hit.far)
+            say(#w:all("wood"), w:all("wood", vec(19, 10, 19), 40)[1], #w:all("wood", vec(0, 10, 0), 5))
+            local kept = w:pack()
+            w:fill(vec(0, 0, 0), vec(19, 10, 19))
+            say(w:tile(vec(3, 3, 3)) == nil)
+            w:fill(vec(0, 0, 0), vec(19, 9, 19), "stone")
+            say(w:unpack(kept), w:tile(vec(1, 10, 1)), w:turns(vec(1, 10, 1)), w:tile(vec(7, 9, 7)) == nil, w:unpack("what is this"))
+        end
+        "#,
+    );
+    run(&mut e, 60);
+    assert_eq!(e.said(), vec![]);
+    assert_eq!(var(&e, "Own", "out").trim(), "4000 9 | true true | true 0 | wood 1, 10, 1 1, 11, 1 3 | 2 18, 10, 18 1 | true | true wood 3 true false |");
+}
+
+#[test]
+fn walkers_swim_where_it_is_wet() {
+    let mut e = world_of_cells(
+        r#"
+        local w = world.find("World")
+        function start()
+            w:fill(vec(0, 0, 0), vec(9, 0, 9), "stone")
+            w:fill(vec(0, 1, 0), vec(9, 6, 9), "water")
+            wait(0.2)
+            local hero = players()[1].node
+            hero.at = w.at + vec(5, 1.1, 5)
+            wait(0.3)
+            swam, low = hero.swims, hero.at.y
+            players()[1]:aim(hero.at + vec(9, 0, 0))
+        end
+        "#,
+    );
+    run(&mut e, 20);
+    // (Up is where the button for jumping goes.)
+    e.hands(0, Hands { held: 1, ..Hands::default() });
+    run(&mut e, 180);
+    assert_eq!(e.said(), vec![]);
+    assert_eq!(var(&e, "Own", "swam"), "true");
+    assert!(at(&e, "Hero").y > 4.0, "one comes up again: {}", at(&e, "Hero"));
+    let s = e.stage();
+    let led = s.person(0).unwrap().led;
+    assert!(led.0 == 1 && (led.1 + std::f32::consts::FRAC_PI_2).abs() < 1e-3, "a script turns their eyes: {led:?}");
+}
+
+#[test]
+fn a_guest_hears_of_a_whole_world() {
+    let mut e = world_of_cells("function start() world.find('World'):fill(vec(0, 0, 0), vec(39, 19, 39), 'stone') end");
+    e.join(Person::new(1, "BOB", Vec3::X));
+    let grid = e.stage().find(0, "World").unwrap();
+    let mut guest = Stage::new(e.stage().project.clone(), 1);
+    guest.me = 1;
+    let mut mirror = Mirror::default();
+    mirror.hear(&mut guest, 1, 0.0, net::report(&e.stage(), 1, vec![]));
+    mirror.show(&mut guest, 1, 1.0);
+    run(&mut e, 5);
+    for c in std::mem::take(&mut e.stage_mut().cues) {
+        match c.what {
+            Show::Pieces(id, pieces) => guest.replace(id, pieces),
+            Show::Lay(..) => panic!("so much is not told cell by cell"),
+            _ => {}
+        }
+    }
+    assert_eq!(guest.lives[&grid].laid.as_ref().map(|l| l.len()), Some(32_000));
+}
+
+#[test]
+fn quick_slots_are_chosen_while_one_plays() {
+    let mut e = with(|p, m| {
+        p.scripts.insert("bar".into(), "got = '' function start() self.at = 2 got = 'at ' .. self.at end function choose(i, item) got ..= ' choose ' .. i .. ' ' .. tostring(item) end function look(i, item) got ..= ' look ' .. i .. ' ' .. tostring(item) end".into());
+        m.add(1, Node { script: "bar".into(), ..Node::new(Kind::Slots, "Bar").with("items", "coin*3 | key | gem").with("many", 3.0).with("quick", true) });
+    });
+    let bar = e.stage().find(0, "Bar").unwrap();
+    run(&mut e, 2);
+    e.handle(bar, 3.0.into(), 0);
+    run(&mut e, 2);
+    e.handle(bar, (-1.0).into(), 0);
+    run(&mut e, 2);
+    assert_eq!(e.said(), vec![]);
+    assert_eq!(var(&e, "Bar", "got").trim(), "at 2 choose 3 gem look 1 coin");
+}
+
+#[test]
+fn the_ground_gives_way_where_it_is_dug_and_holds_where_it_is_laid() {
+    let mut e = world_of_cells(
+        r#"
+        local w = world.find("World")
+        local function height() return math.round((players()[1].node.at.y - w.at.y) * 10) / 10 end
+        function start()
+            w:fill(vec(0, 0, 0), vec(20, 3, 20), "stone")
+            wait(0.2)
+            local hero = players()[1].node
+            hero.at = w.at + vec(8.5, 4.1, 8.5)
+            wait(0.4)
+            out = height() .. " "
+            for x = 7, 9 do for z = 7, 9 do w:take(vec(x, 3, z)) end end
+            wait(0.6)
+            out ..= height() .. " "
+            hero.at += vec(0, 3, 0)
+            for x = 7, 9 do for z = 7, 9 do w:put(vec(x, 3, z), "wood") end end
+            wait(0.8)
+            out ..= height()
+        end
+        "#,
+    );
+    run(&mut e, 150);
+    assert_eq!(e.said(), vec![]);
+    assert_eq!(var(&e, "Own", "out").trim(), "4 3 4");
+}

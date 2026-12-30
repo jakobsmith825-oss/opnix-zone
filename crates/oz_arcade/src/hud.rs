@@ -2,7 +2,8 @@
 //! costs nothing. Laid out for 1280 by 720, and grows with the window.
 
 use crate::{face::Faces, save::Settings, shell::Shell, sky::color, ui::Overlay};
-use bevy::prelude::*;
+use bevy::{asset::RenderAssetUsages, image::ImageSampler, prelude::*, render::render_resource::{Extent3d, TextureDimension, TextureFormat}};
+use std::collections::HashMap;
 
 /// Where a thing hangs; its offset goes right and down from there.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -58,7 +59,20 @@ struct Plate {
     turn: f32,
     ring: f32,
     layer: i32,
+    /// A picture instead of a color, by its key.
+    picture: Option<u64>,
 }
+
+/// Pixels of a picture, a row after another, from the top down.
+pub struct Pixels {
+    /// How many are side by side, and how many rows there are.
+    pub size: UVec2,
+    /// Red, green, blue and how much each covers, as on the screen.
+    pub all: Vec<[u8; 4]>,
+}
+
+/// More pictures than that are not kept.
+const PICTURES: usize = 1_000;
 
 #[derive(Resource, Default)]
 pub struct Hud {
@@ -75,6 +89,8 @@ pub struct Hud {
     /// Fades by itself.
     flash: (Vec3, f32),
     toasts: Vec<(String, Vec3, f32)>,
+    pictures: HashMap<u64, Handle<Image>>,
+    coming: Vec<(u64, Pixels)>,
 }
 
 impl Hud {
@@ -120,7 +136,19 @@ impl Hud {
     }
     /// A filled shape by its top left corner.
     pub fn plate(&mut self, at: At, off: Vec2, size: Vec2, ink: Vec3, alpha: f32, round: f32) {
-        self.plates.push(Plate { at: self.place(at, off), size: size * self.grow, color: [ink.x, ink.y, ink.z, alpha * self.clear], round: round * self.grow, turn: 0.0, ring: 0.0, layer: self.layer });
+        self.plates.push(Plate { at: self.place(at, off), size: size * self.grow, color: [ink.x, ink.y, ink.z, alpha * self.clear], round: round * self.grow, turn: 0.0, ring: 0.0, layer: self.layer, picture: None });
+    }
+    /// A picture of pixels by its top left corner. It is made only the first time its key is seen,
+    /// so what is different needs another key: a hash of what is on it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn picture(&mut self, at: At, off: Vec2, size: Vec2, alpha: f32, key: u64, paint: impl FnOnce() -> Pixels) {
+        if !self.pictures.contains_key(&key) && !self.coming.iter().any(|c| c.0 == key) {
+            self.coming.push((key, paint()));
+        }
+        self.plate(at, off, size, Vec3::ONE, alpha, 0.0);
+        if let Some(p) = self.plates.last_mut() {
+            p.picture = Some(key);
+        }
     }
     /// The edge of a shape by its top left corner, this thick.
     #[allow(clippy::too_many_arguments)]
@@ -137,7 +165,7 @@ impl Hud {
     /// A circle by its middle: filled, or a ring this thick.
     pub fn disc(&mut self, at: At, off: Vec2, radius: f32, ink: Vec3, alpha: f32, ring: f32) {
         let r = radius * self.grow;
-        self.plates.push(Plate { at: self.place(at, off) - r, size: Vec2::splat(r * 2.0), color: [ink.x, ink.y, ink.z, alpha * self.clear], round: r, turn: 0.0, ring: ring * self.grow, layer: self.layer });
+        self.plates.push(Plate { at: self.place(at, off) - r, size: Vec2::splat(r * 2.0), color: [ink.x, ink.y, ink.z, alpha * self.clear], round: r, turn: 0.0, ring: ring * self.grow, layer: self.layer, picture: None });
     }
     /// A square standing on its corner, by its middle.
     pub fn diamond(&mut self, at: At, off: Vec2, radius: f32, ink: Vec3, alpha: f32) {
@@ -146,7 +174,7 @@ impl Hud {
     /// A bar by its middle, turned.
     pub fn tick(&mut self, at: At, off: Vec2, size: Vec2, ink: Vec3, alpha: f32, turn: f32) {
         let s = size * self.grow;
-        self.plates.push(Plate { at: self.place(at, off) - s * 0.5, size: s, color: [ink.x, ink.y, ink.z, alpha * self.clear], round: 1.0, turn, ring: 0.0, layer: self.layer });
+        self.plates.push(Plate { at: self.place(at, off) - s * 0.5, size: s, color: [ink.x, ink.y, ink.z, alpha * self.clear], round: 1.0, turn, ring: 0.0, layer: self.layer, picture: None });
     }
     pub fn bar(&mut self, at: At, off: Vec2, size: Vec2, k: f32, ink: Vec3) {
         self.plate(at, off - 2.0, size + 4.0, Vec3::splat(0.01), 0.6, 5.0);
@@ -215,6 +243,7 @@ fn wipe(mut hud: ResMut<Hud>, settings: Res<Settings>, windows: Query<&Window>, 
 fn show(
     mut commands: Commands,
     mut hud: ResMut<Hud>,
+    mut images: ResMut<Assets<Image>>,
     faces: Res<Faces>,
     settings: Res<Settings>,
     shell: Res<Shell>,
@@ -223,7 +252,7 @@ fn show(
     root: Query<Entity, With<Root>>,
     mut slots: Query<(&Slot, &mut Node, &Children, &mut Visibility, &mut ZIndex), Without<Shade>>,
     mut texts: Query<(&mut Text, &mut TextFont, &mut TextColor, &mut TextShadow)>,
-    mut shades: Query<(&Shade, &mut Node, &mut BackgroundColor, &mut BorderColor, &mut UiTransform, &mut Visibility, &mut ZIndex), Without<Slot>>,
+    mut shades: Query<(&Shade, &mut Node, &mut BackgroundColor, &mut BorderColor, &mut UiTransform, &mut ImageNode, &mut Visibility, &mut ZIndex), Without<Slot>>,
     mut had: Local<(Vec<Word>, Vec<Plate>)>,
 ) {
     let dt = time.delta_secs();
@@ -236,7 +265,7 @@ fn show(
         let (ink, k) = h.flash;
         h.flash.1 = (k - dt * 2.2).max(0.0);
         let (area, corner) = (h.area, h.corner);
-        h.plates.insert(0, Plate { at: corner, size: area, color: [ink.x, ink.y, ink.z, (k * settings.get("flash")).min(0.8)], round: 0.0, turn: 0.0, ring: 0.0, layer: 0 });
+        h.plates.insert(0, Plate { at: corner, size: area, color: [ink.x, ink.y, ink.z, (k * settings.get("flash")).min(0.8)], round: 0.0, turn: 0.0, ring: 0.0, layer: 0, picture: None });
     }
     h.rise();
     for (i, (text, ink, left)) in h.toasts.clone().into_iter().enumerate() {
@@ -253,9 +282,20 @@ fn show(
         return;
     };
     let ink = |c: [f32; 4]| color(Vec3::new(c[0], c[1], c[2])).with_alpha(c[3]);
+    if h.pictures.len() > PICTURES {
+        h.pictures.clear();
+        had.1.clear();
+    }
+    for (key, p) in h.coming.drain(..) {
+        let mut pixels: Vec<u8> = p.all.into_iter().flatten().collect();
+        pixels.resize((p.size.x * p.size.y * 4) as usize, 0);
+        let mut image = Image::new(Extent3d { width: p.size.x.max(1), height: p.size.y.max(1), depth_or_array_layers: 1 }, TextureDimension::D2, pixels, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
+        image.sampler = ImageSampler::nearest();
+        h.pictures.insert(key, images.add(image));
+    }
     let (words, plates) = (&h.words, &h.plates);
     for i in shades.iter().count()..plates.len() {
-        commands.spawn((Shade(i), ZIndex(i as i32), Node { position_type: PositionType::Absolute, ..default() }, BackgroundColor(Color::NONE), BorderColor::all(Color::NONE), Visibility::Hidden, ChildOf(root)));
+        commands.spawn((Shade(i), ZIndex(i as i32), Node { position_type: PositionType::Absolute, ..default() }, BackgroundColor(Color::NONE), BorderColor::all(Color::NONE), ImageNode::default().with_color(Color::NONE), Visibility::Hidden, ChildOf(root)));
     }
     for i in slots.iter().count()..words.len() {
         commands.spawn((Slot(i), ZIndex(1000), Node { position_type: PositionType::Absolute, width: Val::Px(0.0), ..default() }, Visibility::Hidden, ChildOf(root))).with_child((Text::default(), TextFont::default(), TextColor::default(), TextShadow { offset: Vec2::splat(1.5), color: Color::BLACK.with_alpha(0.8) }, TextLayout::no_wrap(), Node { flex_shrink: 0.0, ..default() }));
@@ -286,7 +326,7 @@ fn show(
             shadow.color = Color::BLACK.with_alpha(if bright { 0.8 * w.color[3] } else { 0.0 });
         }
     }
-    for (shade, mut node, mut fill, mut edge, mut at, mut seen, mut over) in &mut shades {
+    for (shade, mut node, mut fill, mut edge, mut at, mut picture, mut seen, mut over) in &mut shades {
         let Some(p) = plates.get(shade.0) else {
             seen.set_if_neq(Visibility::Hidden);
             continue;
@@ -298,6 +338,15 @@ fn show(
         over.set_if_neq(ZIndex(p.layer * LAYER + shade.0 as i32));
         (node.left, node.top, node.width, node.height) = (Val::Px(p.at.x), Val::Px(p.at.y), Val::Px(p.size.x.max(0.0)), Val::Px(p.size.y.max(0.0)));
         node.border = UiRect::all(Val::Px(p.ring));
+        match p.picture.and_then(|key| h.pictures.get(&key)) {
+            Some(image) => {
+                *picture = ImageNode::new(image.clone()).with_mode(NodeImageMode::Stretch).with_color(ink(p.color));
+                (fill.0, *edge) = (Color::NONE, BorderColor::all(Color::NONE));
+                at.rotation = Rot2::IDENTITY;
+                continue;
+            }
+            None => picture.color = Color::NONE,
+        }
         (fill.0, *edge) = if p.ring > 0.0 { (Color::NONE, BorderColor::all(ink(p.color))) } else { (ink(p.color), BorderColor::all(Color::NONE)) };
         node.border_radius = BorderRadius::all(Val::Px(p.round));
         at.rotation = Rot2::radians(p.turn);

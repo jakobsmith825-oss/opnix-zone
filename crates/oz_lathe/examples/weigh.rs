@@ -72,4 +72,8 @@ fn main() {
             s.add(z, Node::new(Kind::Model, "M").with("model", "coin"));
         }
     }));
+    run("400000 lit cells, one dug and one laid a step", &|| project(|p, s| {
+        p.scripts.insert("dig".into(), "local far = 128\nfunction start() self:fill(vec(0, 0, 0), vec(far - 1, 24, far - 1), 'stone') self:vein(vec(0, 0, 0), vec(far - 1, 24, far - 1), nil, { above = 0.62 }) end\nfunction tick(dt)\n  local c = vec(random(far) - 1, 24, random(far) - 1)\n  if self:tile(c) then self:take(c) else self:put(c, 'light') end\nend".into());
+        s.add(1, Node::new(Kind::Grid, "World").put(-64.0, -40.0, -64.0).with("cell", 1.0).with("lit", true).runs("dig"));
+    }));
 }

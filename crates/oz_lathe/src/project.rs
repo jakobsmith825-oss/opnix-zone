@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeMap, fs, io, path::Path};
 
 /// Goes up when files of before, or players with the last version, would not be understood.
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 /// The most buttons a game can have of its own.
 pub const MOST_ACTIONS: usize = 16;
 
@@ -312,8 +312,9 @@ impl Project {
     }
 
     /// The tiles of a grid.
-    pub fn tiles_of(&self, name: &str) -> Tiles {
-        self.tiles.get(name).cloned().unwrap_or_default()
+    pub fn tiles_of(&self, name: &str) -> &Tiles {
+        static USUAL: std::sync::LazyLock<Tiles> = std::sync::LazyLock::new(Tiles::default);
+        self.tiles.get(name).unwrap_or(&USUAL)
     }
 }
 

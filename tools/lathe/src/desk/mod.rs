@@ -546,6 +546,7 @@ struct Kit<'w, 's> {
     menu: Res<'w, Menu>,
     keys: Res<'w, ButtonInput<KeyCode>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
+    wheel: Res<'w, bevy::input::mouse::AccumulatedMouseScroll>,
     typed: MessageReader<'w, 's, bevy::input::keyboard::KeyboardInput>,
     motion: Res<'w, bevy::input::mouse::AccumulatedMouseMotion>,
     pads: Query<'w, 's, &'static Gamepad>,
@@ -627,7 +628,7 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
         let typed: Vec<_> = kit.typed.read().cloned().collect();
         let idle = Menu::default();
         let plays = d.held && !d.halted;
-        let touch = if !plays { Touch::default() } else { Touch { mouse, moved: kit.motion.delta != Vec2::ZERO, clicked: kit.mouse.just_pressed(MouseButton::Left), down: kit.mouse.pressed(MouseButton::Left), away: kit.mouse.just_pressed(MouseButton::Right), typed: &typed } };
+        let touch = if !plays { Touch::default() } else { Touch { mouse, moved: kit.motion.delta != Vec2::ZERO, clicked: kit.mouse.just_pressed(MouseButton::Left), down: kit.mouse.pressed(MouseButton::Left), away: kit.mouse.just_pressed(MouseButton::Right), wheel: kit.wheel.delta.y, typed: &typed } };
         match s.choose(if plays { &kit.menu } else { &idle }, touch, dt, &mut kit.hud, None) {
             Came::Nothing => {}
             Came::Moved => kit.speaker.play_as(0, 0.7, 1.0),

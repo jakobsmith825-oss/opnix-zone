@@ -80,6 +80,8 @@ struct Head {
     held: u16,
     step: Vec2,
     node: Id,
+    /// How often a script has turned these eyes.
+    led: u8,
 }
 
 struct Flare {
@@ -124,7 +126,7 @@ pub struct Session {
     flares: Vec<Flare>,
     cues: Vec<Cue>,
     /// Cells laid on the grids of a scene that is not shown yet, by its number.
-    unlaid: Vec<(u32, Id, Vec<(oz_lathe::value::Cell, bool)>)>,
+    unlaid: Vec<(u32, Show)>,
     /// Which entry of an open list is lit.
     cursor: usize,
     /// Where the hand is in a menu that is open.
@@ -257,6 +259,9 @@ impl Session {
                 let off = (l.walk.facing.to_radians() - head.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                 head.yaw += off * (1.0 - (-3.0 * dt).exp());
             }
+            if let Some((count, yaw, pitch)) = stage.person(who).filter(|p| !p.bot).map(|p| p.led).filter(|led| led.0 != head.led) {
+                (head.led, head.yaw, head.pitch) = (count, yaw, pitch.clamp(-NECK, NECK));
+            }
             // A script may move whoever sits here, as in films: the eye goes along.
             if let Some(p) = stage.person(who).filter(|p| p.bot) {
                 /// How quickly it comes round to where they look, a second.
@@ -346,7 +351,7 @@ impl Session {
             self.drawer.fresh();
             self.over = None;
             // (Laid in the scene before.)
-            self.cues.retain(|c| !matches!(c.what, Show::Lay(..)));
+            self.cues.retain(|c| !matches!(c.what, Show::Lay(..) | Show::Pieces(..)));
         }
         self.step += 1;
     }
@@ -366,8 +371,12 @@ impl Session {
             let shown = self.mirror.act;
             self.unlaid.retain(|(act, ..)| *act >= shown);
             let ripe: Vec<_> = self.unlaid.extract_if(.., |(act, ..)| *act == shown).collect();
-            for (_, id, cells) in ripe {
-                cells.into_iter().for_each(|(cell, there)| stage.lay(id, cell.place(), there.then_some((cell.tile, cell.turn))));
+            for (_, what) in ripe {
+                match what {
+                    Show::Lay(id, cells) => cells.into_iter().for_each(|(cell, there)| stage.lay(id, cell.place(), there.then_some((cell.tile, cell.turn)))),
+                    Show::Pieces(id, pieces) => stage.replace(id, pieces),
+                    _ => {}
+                }
             }
             stage.cues.clear();
             drop(stage);
@@ -408,7 +417,7 @@ impl Session {
             let News::Cues(act, cues) = news else { continue };
             for cue in cues {
                 match cue.what {
-                    Show::Lay(id, cells) if self.guest() => self.unlaid.push((act, id, cells)),
+                    what @ (Show::Lay(..) | Show::Pieces(..)) if self.guest() => self.unlaid.push((act, what)),
                     Show::Play(id, clip, limb, pace) => if let Some(l) = self.engine.stage_mut().lives.get_mut(&id) { l.acting.play(&clip, &limb, pace) },
                     Show::Halt(id, clip) => if let Some(l) = self.engine.stage_mut().lives.get_mut(&id) { l.acting.halt(&clip) },
                     _ => self.cues.push(cue),
@@ -554,7 +563,7 @@ impl Session {
             Show::Heat(k) => self.heat = k,
             // (The host's grids have them, and a guest's get them in `listen`.)
             Show::Play(..) | Show::Halt(..) => {}
-            Show::Lay(..) => {}
+            Show::Lay(..) | Show::Pieces(..) => {}
             Show::End(won, words) => self.over = Some((won, words, 0.0)),
         }
     }

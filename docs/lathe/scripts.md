@@ -306,14 +306,51 @@ Takes away what is in a cell.
 **`grid:tile(cell: vector): string?`**  
 The name of the tile in a cell, if there is one.
 
+**`grid:turns(cell: vector): number`**  
+The quarter turns of the tile in a cell.
+
+**`grid:fill(from: vector, to: vector, tile: string?, over: string?): number`**  
+Lays every cell between two corners; without a tile it takes them. With `over` only those that hold  
+ that tile; `""` is those that are empty. Gives how many are different now. For whole worlds: what is  
+ filled in is solid and lit a moment after the last of it.  
+ `grid:fill(vec(0, 0, 0), vec(63, 10, 63), "stone")`
+
+**`grid:vein(from: vector, to: vector, tile: string?, how: table?): number`**  
+The same where a soft hilly number is higher than `above`, 0 to 1: caves, veins of ore. Hills are  
+ `large` cells wide; with another `seed` they lie elsewhere. `flat` makes them so many times lower than wide.  
+ `grid:vein(low, high, "coal", { over = "stone", above = 0.8, large = 5, seed = 3 })`
+
+**`grid:top(x: number, z: number): number?`**  
+How high the highest solid cell of a column is; its `y`. Nothing if there is none.
+
+**`grid:light(cell: vector): (number, number)`**  
+How bright it is in a cell of a grid that is `lit`, 0 to 1: from lamps and what else shines, and from the sky.  
+ (By night the sky is as open as by day; ask it what time it is.)  
+ `local lamps, sky = grid:light(cell)`
+
+**`grid:ray(from: vector, way: vector, far: number?): table?`**  
+The first cell a straight line meets, water aside: `{cell, before, tile, far, at}`, or nothing. `before` is the empty one  
+ in front of it, where something can be laid.  
+ `local hit = grid:ray(eye, player.look, 5)`
+
+**`grid:mark()`**  
+Remembers all of it as it is now. `pack` then only writes down what has changed since.
+
+**`grid:pack(): string`**  
+What is different since `mark`, or since the game was made, in letters: to be kept with `save.set`.
+
+**`grid:unpack(words: string): boolean`**  
+Puts back what `pack` has given. False if that is damaged.
+
 **`grid:cell(at: vector): vector`**  
 The cell a place of the world is in.
 
 **`grid:middle(cell: vector): vector`**  
 The middle of a cell, in the world.
 
-**`grid:all(tile: string): {vector}`**  
-All cells of a tile.
+**`grid:all(tile: string, near: vector?, far: number?): {vector}`**  
+All cells of a tile. With a cell and how far: only those around it, the nearest first.  
+ `local ore = grid:all("iron", grid:cell(self.at), 12)[1]`
 
 
 ## Player
@@ -349,7 +386,7 @@ For bots: which way they push, in the world.
 For bots: presses a button; with `down` it stays down until `down` is false.
 
 **`player:aim(at: vector)`**  
-For bots: looks at a place.
+Turns somebody's eyes to a place, once: a bot, or a player who has just been put somewhere.
 
 * `player.name: string` - What they call themselves.
 * `player.number: number` - 1 for whoever hosts, 2 for the next...

@@ -90,6 +90,7 @@ the tests, all but two of them until it is won.
 
 | Game | Kind | Shows |
 |---|---|---|
+| `brightholm` | block world | an island of 288,000 cells to dig and build in, light in caves, day and night, water, a bag, making things, chests, creatures of the dark, a goal, building freely, saving |
 | `coin_dash` | 3D platformer | players, zones, movers, co-op |
 | `lanternwood` | open world role-playing game | quests, talking, shops, a bag, levels, spells, a crypt, a boss, saving |
 | `emberhop` | pixel side-scroller | sprites, a flat world, tiles |
@@ -144,10 +145,19 @@ TILES says what a tile is: a form and a color, or a sprite (`picture`), which ge
 it. Choose a `Grid` to lay them: LAY, BOX, FILL, TAKE, PICK, and STAMP, which lifts a piece of a map
 and sets it down elsewhere; R turns what is in hand. LAYER BEHIND adds a grid to look at only.
 
+**Whole worlds.** Turn on `lit`, and a grid is drawn piece by piece on threads of their own, with nothing made that
+nobody can see, and with light of its own: a tile that `casts` lights the cells around it, the sky shines down
+shafts, and caves are dark. It then holds hundreds of thousands of cells, and digging one costs next to nothing. A tile
+can have another picture on `top` and `under`, be `sheer` like glass, or `wet` to swim in. A script raises such a world with
+`fill` and `vein`, looks for things in it with `ray`, `top`, `light` and `all`, and keeps only what players
+changed with `mark` and `pack`. A `Sky` whose look is `hours` goes from morning to night with its `hour`.
+`brightholm` shows all of it.
+
 ## Menus and what is on the screen
 
 SCREEN in the scene's bar lays them out on the picture of the game itself. READY MADE has a main menu,
-options, a pause menu, a bag, a shop, a talk, bars and counters, to be changed like anything else. They are made of `Menu`,
+options, a pause menu, a bag, a shop, a talk, bars and counters, to be changed like anything else. A `Slots` that is
+`quick` is a hotbar: number keys, the wheel and the shoulder buttons move along it while one plays. They are made of `Menu`,
 `Stack`, `Button`, `Switch`, `Slider`, `Field`, `Tabs`, `Slots`, `Dial`, `Radar`, `Bar`, `Label` and `Picture`, all
 listed in [nodes](lathe/nodes.md). `{coins}` in a text is the variable of the script around it. Every menu
 works with a controller, keys and mouse by itself.
@@ -223,6 +233,7 @@ graphics card so far.
 | 1000 boxes apart, at rest | 0.5 |
 | 300 walkers hunting a player by script | 2.7 (3.5 when they have all reached them) |
 | 2000 coins, each turned by its own script | 7.7 |
+| a lit world of 400,000 cells, one dug or laid every step | 0.2 (raising it: 80 once) |
 
 What makes it so: blocks that stand still cost next to nothing, bodies fall
 asleep, a walker who stands still does not feel around, and no step goes over all nodes to find

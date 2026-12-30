@@ -45,4 +45,4 @@ Eight bars of eighth notes: `1` to `7`, `a` to `g` an octave up, `-` holds, `.` 
 
 ## Tiles
 
-Forms: full, half, plate, ramp, post, fence.
+Forms: full, half, plate, ramp, post, fence, cross.

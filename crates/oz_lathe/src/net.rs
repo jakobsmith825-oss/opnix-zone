@@ -10,7 +10,8 @@ use crate::{
     kinds::Kind,
     scene::{Id, Node, Place, spin},
     stage::{Cue, Hands, Person, Show, Stage},
-    value::{Cell, Value},
+    laid::Laid,
+    value::Value,
 };
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
@@ -105,10 +106,11 @@ pub fn laid(stage: &Stage) -> Vec<Cue> {
     let mut out = Vec::new();
     for (id, l) in stage.lives.iter().filter(|(_, l)| l.look > 0) {
         let Some(laid) = &l.laid else { continue };
-        let made = l.node.get("cells");
-        let mut cells: Vec<(Cell, bool)> = laid.iter().map(|(at, (tile, turn))| (Cell { at: *at, tile: *tile, turn: *turn }, true)).collect();
-        cells.extend(made.cells().iter().filter(|c| !laid.contains_key(&c.at)).map(|c| (*c, false)));
-        out.push(Cue { only: None, what: Show::Lay(*id, cells) });
+        let made: Laid = l.node.get("cells").cells().iter().map(|c| (c.at, (c.tile, c.turn))).collect();
+        let pieces: Vec<_> = laid.unlike(&made).map(|p| (p, laid.pack(p))).collect();
+        if !pieces.is_empty() {
+            out.push(Cue { only: None, what: Show::Pieces(*id, pieces) });
+        }
     }
     out
 }

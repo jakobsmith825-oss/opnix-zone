@@ -93,7 +93,18 @@ impl Desk {
                     t.model = m;
                 }
             });
-            if t.form == Lay::Full && t.model.is_empty() {
+            theme::head(ui, "IN A GRID THAT IS LIT");
+            for (word, about, which) in [("top", "Another picture for its upper side.", &mut t.top), ("under", "And one for its lower side.", &mut t.under)] {
+                row(ui, word, about, !which.is_empty(), |ui| {
+                    if let Some(m) = name_of(ui, &self.project, word, Shelf::Sprites, which) {
+                        *which = m;
+                    }
+                });
+            }
+            row(ui, "sheer", "How much is seen through it: water, glass. What a sprite leaves empty is seen through anyway.", t.sheer > 0.0, |ui| { ui.add(egui::DragValue::new(&mut t.sheer).range(0.0..=1.0).speed(0.01)); });
+            row(ui, "casts", "How many cells far its light reaches.", t.casts > 0.0, |ui| { ui.add(egui::DragValue::new(&mut t.casts).range(0.0..=15.0).speed(0.1)); });
+            row(ui, "wet", "One swims in it.", t.wet, |ui| { theme::tick(ui, &mut t.wet); });
+            if matches!(t.form, Lay::Full | Lay::Cross) && t.model.is_empty() {
                 row(ui, "sprite", "A picture on its sides instead of the plain color.", !t.sprite.is_empty(), |ui| {
                     if let Some(m) = name_of(ui, &self.project, "tile sprite", Shelf::Sprites, &t.sprite) {
                         t.sprite = m;

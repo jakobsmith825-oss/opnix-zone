@@ -51,6 +51,81 @@ pub fn run(game: &'static Game, plugin: impl FnOnce(&mut App))
 ```
 
 
+## `oz_arcade::bricks`
+
+Walls of blocks: big shapes whose faces each show one of many small pictures, and that carry
+their own light. What lamps give is worked out beforehand, corner by corner, and so is how much
+of the sky gets there: a cave is dark although the sun shines above it. The sun and the lamps of
+the [`Easel`](crate::easel::Easel) come on top, as everywhere.
+
+```rust
+pub struct Sheets {
+    /// Pixels along each side; a power of two.
+    pub side: usize,
+    /// Each from its upper left corner, as on the screen; what is not opaque is not there.
+    pub sheets: Vec<Vec<[u8; 4]>>,
+}
+```
+
+Small pictures of one size, by number. Number 0 stands for a plain color, see [`Bricks::plain`].
+
+```rust
+pub enum Through {
+    /// Not at all.
+    Solid,
+    /// Where its pictures have holes.
+    Holes,
+    /// All of it, a little: water, glass.
+    Sheer,
+}
+```
+
+How a wall is seen through.
+
+* `pub const ALL: [Through; 3]` - All of them.
+
+```rust
+pub struct Bricks { /* private fields */ }
+```
+
+The faces of a wall.
+
+* `pub fn is_empty(&self) -> bool` - Whether there is nothing.
+* `pub fn triangles(&self) -> usize` - How many triangles there are.
+* `pub fn plain(color: Vec3) -> Vec2` - Where on picture 0 a plain color is.
+* `pub fn face(&mut self, sheet: usize, normal: Vec3, corners: [Corner; 4])` - A face with four corners, against the clock, that looks this way.
+* `pub fn triangle(&mut self, sheet: usize, normal: Vec3, corners: [Corner; 3])` - Three corners.
+
+```rust
+pub struct Corner {
+    /// Where it is.
+    pub at: Vec3,
+    /// Where it is on the picture, from its upper left corner.
+    pub uv: Vec2,
+    /// How dark it is for sitting in a corner, 1 is not at all; above 1 it shines by itself.
+    pub shade: f32,
+    /// What lamps give it.
+    pub lamps: Vec3,
+    /// How much of the sky gets there, 0 to 1.
+    pub sky: f32,
+}
+```
+
+One corner of a face.
+
+```rust
+pub type BrickMaterial = ExtendedMaterial<StandardMaterial, BrickSheets>;
+```
+
+What walls are made of.
+
+```rust
+pub struct BrickSheets { /* private fields */ }
+```
+
+The pictures of a wall.
+
+
 ## `oz_arcade::clipboard`
 
 Copy and paste, for share codes and invites.
@@ -204,6 +279,8 @@ A shape put together from simple ones, each with a color, a surface, or its own 
 * `pub fn plain(&mut self) -> &mut Self` - What follows is plain and does not shine.
 * `pub fn skin(&mut self, mesh: Mesh, at: Transform) -> &mut Self` - Something with colors of its own, a triangle at a time.
 * `pub fn face(&mut self, picture: &Arc<Picture>, corners: [Vec3; 4], part: Rect, tint: Vec3) -> &mut Self` - A face with a part of a picture on it. Its corners go around against the clock from the lower left one; `part` is the part's upper left and lower right corner, as shares.
+* `pub fn wall(&mut self, sheets: &Arc<Sheets>, through: Through, bricks: Bricks) -> &mut Self` - A wall that shows these pictures and carries its own light.
+* `pub fn faces_of_walls(&self) -> usize` - How many triangles its walls have, two and two.
 * `pub fn net(&mut self, places: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, colors: Vec<[f32; 4]>, triangles: Vec<u32>) -> &mut Self` - Bare triangles: places, the way each looks, a color each, and which three belong together.
 * `pub fn add(&mut self, mesh: Mesh, at: Transform, tint: Vec3) -> &mut Self`
 * `pub fn block(&mut self, centre: Vec3, size: Vec3, tint: Vec3) -> &mut Self`
@@ -254,7 +331,8 @@ What is seen in a direction: how much of each light comes from there.
 
 ```rust
 pub struct Air {
-    /// Two skies with the same name are the same; they are kept by it.
+    /// Two skies with the same name are the same; they are kept by it. Those whose first word is the
+    /// same are one that goes on changing: it is not waited for.
     pub name: String,
     pub sky: Sky,
     pub sun_from: Vec3,
@@ -300,6 +378,11 @@ pub struct Easel {
     /// How much is seen through what is put from now on, until this is set again: 0 is solid, 1 is
     /// not there. For what stands in the way. Its shadow stays.
     pub sheer: f32,
+    /// How much is missing of the light on what is put from now on, until this is set again: 0 is
+    /// nothing, 1 is all of it. For what stands in a cave. What shines by itself still does.
+    pub gloom: f32,
+    /// What is put down from now on throws no shadow: what somebody holds before their own eyes.
+    pub airy: bool,
     // and private fields
 }
 ```
@@ -488,6 +571,17 @@ pub enum At {
 Where a thing hangs; its offset goes right and down from there.
 
 ```rust
+pub struct Pixels {
+    /// How many are side by side, and how many rows there are.
+    pub size: UVec2,
+    /// Red, green, blue and how much each covers, as on the screen.
+    pub all: Vec<[u8; 4]>,
+}
+```
+
+Pixels of a picture, a row after another, from the top down.
+
+```rust
 pub struct Hud {
     /// Size of the area in the units everything is given in.
     pub area: Vec2,
@@ -505,6 +599,7 @@ pub struct Hud {
 * `pub fn write(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, alpha: f32, text: impl Into<String>, loud: bool)`
 * `pub fn lean(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, alpha: f32, text: impl Into<String>, loud: bool, lean: f32)` - The same, but leaning as asked: 0 grows to the right, 0.5 both ways, 1 to the left.
 * `pub fn plate(&mut self, at: At, off: Vec2, size: Vec2, ink: Vec3, alpha: f32, round: f32)` - A filled shape by its top left corner.
+* `pub fn picture(&mut self, at: At, off: Vec2, size: Vec2, alpha: f32, key: u64, paint: impl FnOnce() -> Pixels)` - A picture of pixels by its top left corner. It is made only the first time its key is seen, so what is different needs another key: a hash of what is on it.
 * `pub fn rim(&mut self, at: At, off: Vec2, size: Vec2, ink: Vec3, alpha: f32, round: f32, thick: f32)` - The edge of a shape by its top left corner, this thick.
 * `pub fn rise(&mut self)` - What is asked for from now on lies over everything so far, words too.
 * `pub fn disc(&mut self, at: At, off: Vec2, radius: f32, ink: Vec3, alpha: f32, ring: f32)` - A circle by its middle: filled, or a ring this thick.

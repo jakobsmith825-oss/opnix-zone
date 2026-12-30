@@ -8,7 +8,7 @@ use crate::{
     props,
     scene::{Id, Place, degrees, spin},
     script::{Cx, Said, cx, told_of, value_of},
-    stage::{Person, Show, Told},
+    stage::{Person, Show, Stage, Told, cell_at},
     value::{Value, color},
 };
 use glam::{IVec3, Quat, Vec2, Vec3};
@@ -187,6 +187,7 @@ pub const READ_ONLY: &[(&str, &str, &str)] = &[
     ("alive", "boolean", "Whether it is still there. Nothing else can be asked of one that is gone."),
     ("player", "Player?", "Whose it is, for everything in a player's scene."),
     ("grounded", "boolean", "For walkers: it stands on something."),
+    ("swims", "boolean", "For walkers: it is in water, or in another tile that is `wet`."),
     ("ahead", "vector", "The way it looks, 1 long."),
     ("scene", "string", "The scene it was made from."),
     ("clock", "number", "Seconds since its movement or its time began."),
@@ -603,8 +604,8 @@ pub fn all() -> Vec<Made> {
             fn put(grid: NodeRef, cell: V, tile: String, turns: Option<f32>) -> () {
                 let mut s = cx.stage.borrow_mut();
                 let Some(l) = s.lives.get(&grid.0) else { return Ok(()) };
-                let Some(i) = s.project.tiles_of(&l.node.text("tiles")).tiles.iter().position(|t| t.name == tile) else { return wrong(format!("there is no tile {tile:?} in this grid's set")) };
-                s.lay(grid.0, whole(cell.0), Some((i as u8, turns.unwrap_or(0.0) as i32 as u8 & 3)));
+                let i = tile_of(&s, l, &tile)?;
+                s.lay(grid.0, whole(cell.0), Some((i, turns.unwrap_or(0.0) as i32 as u8 & 3)));
                 Ok(())
             }
             /// Takes away what is in a cell.
@@ -613,18 +614,96 @@ pub fn all() -> Vec<Made> {
             fn tile(grid: NodeRef, cell: V) -> Option<String> {
                 let s = cx.stage.borrow();
                 let at = whole(cell.0);
-                Ok(s.lives.get(&grid.0).and_then(|l| { let t = l.laid.as_ref()?.get(&[at.x as i16, at.y as i16, at.z as i16])?; s.project.tiles_of(&l.node.text("tiles")).tiles.get(t.0 as usize).map(|t| t.name.clone()) }))
+                Ok(s.lives.get(&grid.0).and_then(|l| { let t = l.laid.as_ref()?.get(cell_at(at)?)?; s.project.tiles_of(&l.node.text("tiles")).tiles.get(t.0 as usize).map(|t| t.name.clone()) }))
+            }
+            /// The quarter turns of the tile in a cell.
+            fn turns(grid: NodeRef, cell: V) -> f32 { of(&cx, grid, |l| cell_at(whole(cell.0)).and_then(|c| l.laid.as_ref()?.get(c)).map_or(0.0, |t| t.1 as f32)) }
+            /// Lays every cell between two corners; without a tile it takes them. With `over` only those that hold
+            /// that tile; `""` is those that are empty. Gives how many are different now. For whole worlds: what is
+            /// filled in is solid and lit a moment after the last of it.
+            /// `grid:fill(vec(0, 0, 0), vec(63, 10, 63), "stone")`
+            fn fill(grid: NodeRef, from: V, to: V, tile: Option<String>, over: Option<String>) -> f32 {
+                let mut s = cx.stage.borrow_mut();
+                let Some(l) = s.lives.get(&grid.0) else { return Ok(0.0) };
+                let tile = tile.map(|t| tile_of(&s, l, &t)).transpose()?.map(|t| (t, 0));
+                let over = over.map(|t| if t.is_empty() { Ok(None) } else { tile_of(&s, l, &t).map(Some) }).transpose()?;
+                Ok(s.fill_cells(grid.0, whole(from.0), whole(to.0), tile, |_, there| over.is_none_or(|o| there.map(|t| t.0) == o)) as f32)
+            }
+            /// The same where a soft hilly number is higher than `above`, 0 to 1: caves, veins of ore. Hills are
+            /// `large` cells wide; with another `seed` they lie elsewhere. `flat` makes them so many times lower than wide.
+            /// `grid:vein(low, high, "coal", { over = "stone", above = 0.8, large = 5, seed = 3 })`
+            fn vein(grid: NodeRef, from: V, to: V, tile: Option<String>, how: Option<mlua::Table>) -> f32 {
+                let ask = |name: &str| how.as_ref().map(|h| h.get::<Option<f32>>(name)).transpose().map(Option::flatten);
+                let (above, large, seed, flat) = (ask("above")?.unwrap_or(0.7), ask("large")?.unwrap_or(8.0).max(0.5), ask("seed")?.unwrap_or(0.0), ask("flat")?.unwrap_or(1.0).max(0.01));
+                let over = how.as_ref().map(|h| h.get::<Option<String>>("over")).transpose()?.flatten();
+                let mut s = cx.stage.borrow_mut();
+                let Some(l) = s.lives.get(&grid.0) else { return Ok(0.0) };
+                let tile = tile.map(|t| tile_of(&s, l, &t)).transpose()?.map(|t| (t, 0));
+                let over = over.map(|t| if t.is_empty() { Ok(None) } else { tile_of(&s, l, &t).map(Some) }).transpose()?;
+                // (Far apart, so that two seeds have nothing in common.)
+                let off = Vec3::new(seed * 131.7, seed * 57.3, seed * 211.9);
+                Ok(s.fill_cells(grid.0, whole(from.0), whole(to.0), tile, |at, there| over.is_none_or(|o| there.map(|t| t.0) == o) && {
+                    let p = at.as_vec3() * Vec3::new(1.0, flat, 1.0) / large + off;
+                    oz_core::noise::value3(p) * 0.35 + oz_core::noise::value3(p * 2.1 + 17.0) * 0.15 + 0.5 > above
+                }) as f32)
+            }
+            /// How high the highest solid cell of a column is; its `y`. Nothing if there is none.
+            fn top(grid: NodeRef, x: f32, z: f32) -> Option<f32> {
+                let s = cx.stage.borrow();
+                let Some(l) = s.lives.get(&grid.0) else { return Ok(None) };
+                let set = s.project.tiles_of(l.node.word("tiles"));
+                Ok(cell_at(whole(Vec3::new(x, 0.0, z))).and_then(|c| l.laid.as_ref()?.top(c[0], c[2], |t| set.tiles.get(t as usize).is_some_and(|t| t.solid))).map(|y| y as f32))
+            }
+            /// How bright it is in a cell of a grid that is `lit`, 0 to 1: from lamps and what else shines, and from the sky.
+            /// (By night the sky is as open as by day; ask it what time it is.)
+            /// `local lamps, sky = grid:light(cell)`
+            fn light(grid: NodeRef, cell: V) -> (f32, f32) { of(&cx, grid, |l| cell_at(whole(cell.0)).zip(l.light.as_ref()).map_or((0.0, 1.0), |(c, light)| { let (lamps, sky) = light.seen(c); (lamps.max_element(), sky) })) }
+            /// The first cell a straight line meets, water aside: `{cell, before, tile, far, at}`, or nothing. `before` is the empty one
+            /// in front of it, where something can be laid.
+            /// `local hit = grid:ray(eye, player.look, 5)`
+            fn ray(grid: NodeRef, from: V, way: V, far: Option<f32>) -> Option<mlua::Table> {
+                let s = cx.stage.borrow();
+                let Some((cell, before, far)) = s.cell_ray(grid.0, from.0, way.0, far.unwrap_or(100.0).min(1000.0)) else { return Ok(None) };
+                let l = &s.lives[&grid.0];
+                let t = lua.create_table()?;
+                t.set("cell", V(cell.as_vec3()))?;
+                t.set("before", V(before.as_vec3()))?;
+                t.set("far", far)?;
+                t.set("at", V(from.0 + way.0.normalize_or_zero() * far))?;
+                t.set("tile", cell_at(cell).and_then(|c| l.laid.as_ref()?.get(c)).and_then(|c| s.project.tiles_of(l.node.word("tiles")).tiles.get(c.0 as usize).map(|t| t.name.clone())))?;
+                Ok(Some(t))
+            }
+            /// Remembers all of it as it is now. `pack` then only writes down what has changed since.
+            fn mark(grid: NodeRef) -> () { if let Some(l) = cx.stage.borrow_mut().lives.get_mut(&grid.0) { l.base = l.laid.clone().unwrap_or_default() } Ok(()) }
+            /// What is different since `mark`, or since the game was made, in letters: to be kept with `save.set`.
+            fn pack(grid: NodeRef) -> String { of(&cx, grid, |l| l.laid.as_ref().map_or(String::new(), |now| crate::laid::write(now, now.unlike(&l.base)))) }
+            /// Puts back what `pack` has given. False if that is damaged.
+            fn unpack(grid: NodeRef, words: String) -> bool {
+                let Some(pieces) = crate::laid::parse(&words) else { return Ok(false) };
+                cx.stage.borrow_mut().replace(grid.0, pieces);
+                Ok(true)
             }
             /// The cell a place of the world is in.
             fn cell(grid: NodeRef, at: V) -> V { of(&cx, grid, |l| V((l.spot.inward(at.0) / l.node.number("cell")).floor())) }
             /// The middle of a cell, in the world.
             fn middle(grid: NodeRef, cell: V) -> V { of(&cx, grid, |l| V(l.spot.point((cell.0 + 0.5) * l.node.number("cell")))) }
-            /// All cells of a tile.
-            fn all(grid: NodeRef, tile: String) -> Vec<V> {
+            /// All cells of a tile. With a cell and how far: only those around it, the nearest first.
+            /// `local ore = grid:all("iron", grid:cell(self.at), 12)[1]`
+            fn all(grid: NodeRef, tile: String, near: Option<V>, far: Option<f32>) -> Vec<V> {
                 let s = cx.stage.borrow();
                 let Some(l) = s.lives.get(&grid.0) else { return Ok(Vec::new()) };
                 let i = s.project.tiles_of(&l.node.text("tiles")).tiles.iter().position(|t| t.name == tile);
-                Ok(l.laid.iter().flatten().filter(|(_, t)| Some(t.0 as usize) == i).map(|(at, _)| V(Vec3::new(at[0] as f32, at[1] as f32, at[2] as f32))).collect())
+                let Some(laid) = &l.laid else { return Ok(Vec::new()) };
+                let place = |at: crate::laid::At| Vec3::from(at.map(f32::from));
+                let far = far.unwrap_or(f32::MAX);
+                // (Half a piece from corner to corner: whole pieces are passed over.)
+                let half = crate::laid::PIECE as f32 * 0.5;
+                let pieces = laid.pieces().filter(|p| near.is_none_or(|n| ((place(*p) * 2.0 + 1.0) * half - n.0).length() < far + half * 1.8));
+                let mut all: Vec<Vec3> = pieces.flat_map(|p| laid.of(p)).filter(|(_, t)| Some(t.0 as usize) == i).map(|(at, _)| place(at)).filter(|c| near.is_none_or(|n| c.distance(n.0) <= far)).collect();
+                if let Some(n) = near {
+                    all.sort_by(|a, b| a.distance_squared(n.0).total_cmp(&b.distance_squared(n.0)));
+                }
+                Ok(all.into_iter().map(V).collect())
             }
         }
         "Player" true {
@@ -663,12 +742,19 @@ pub fn all() -> Vec<Made> {
                 }
                 Ok(())
             }
-            /// For bots: looks at a place.
+            /// Turns somebody's eyes to a place, once: a bot, or a player who has just been put somewhere.
             fn aim(player: PlayerRef, at: V) -> () {
                 let mut s = cx.stage.borrow_mut();
-                let from = s.person(player.0).and_then(|p| s.lives.get(&p.node)).map_or(Vec3::ZERO, |l| s.middle(l));
+                let node = s.person(player.0).map_or(0, |p| p.node);
+                // (From their eyes, if they look out of them.)
+                let eyes = s.of(crate::kinds::Kind::Camera).iter().filter_map(|c| s.lives.get(c)).find(|c| c.owner == Some(player.0) && c.node.is("view", "eyes")).map(|c| c.node.number("lift"));
+                let from = s.lives.get(&node).map_or(Vec3::ZERO, |l| eyes.map_or_else(|| s.middle(l), |up| l.spot.at + Vec3::Y * up));
                 let w = at.0 - from;
-                if let Some(p) = s.person_mut(player.0).filter(|p| p.bot) { (p.hands.yaw, p.hands.pitch) = ((-w.x).atan2(-w.z), w.y.atan2(w.with_y(0.0).length())); }
+                if let Some(p) = s.person_mut(player.0) {
+                    let (yaw, pitch) = ((-w.x).atan2(-w.z), w.y.atan2(w.with_y(0.0).length()));
+                    (p.hands.yaw, p.hands.pitch) = (yaw, pitch);
+                    p.led = (p.led.0.wrapping_add(1), yaw, pitch);
+                }
                 Ok(())
             }
         }
@@ -695,6 +781,12 @@ pub fn all() -> Vec<Made> {
     }
 }
 
+/// The number of a tile in the set of a grid.
+fn tile_of(s: &Stage, l: &crate::stage::Live, tile: &str) -> mlua::Result<u8> {
+    let set = s.project.tiles_of(l.node.word("tiles"));
+    set.tiles.iter().position(|t| t.name == tile).map(|i| i as u8).ok_or_else(|| mlua::Error::runtime(format!("there is no tile {tile:?} in this grid's set")))
+}
+
 fn whole(v: Vec3) -> IVec3 {
     v.floor().as_ivec3()
 }
@@ -716,6 +808,8 @@ pub fn field(lua: &Lua, cx: &Cx, id: Id, name: &str) -> mlua::Result<Option<L>> 
     let Some(l) = s.lives.get(&id) else { return wrong(format!("this node is gone, so it has no {name} (ask node.alive first)")) };
     let v = |v: Vec3| V(v).into_lua(lua).map(Some);
     match name {
+        // (What lies on the screen has no place in the world; its `at` is which one of it is chosen.)
+        "at" if l.node.kind.prop("at").is_some() => Ok(None),
         "at" => v(l.spot.at),
         "turn" => v(degrees(l.spot.turn)),
         "scale" => v(l.node.place.size),
@@ -726,6 +820,7 @@ pub fn field(lua: &Lua, cx: &Cx, id: Id, name: &str) -> mlua::Result<Option<L>> 
         "name" => l.node.name.as_str().into_lua(lua).map(Some),
         "kind" => l.node.kind.facts().name.into_lua(lua).map(Some),
         "grounded" => Ok(Some(L::Boolean(l.walk.grounded))),
+        "swims" => Ok(Some(L::Boolean(l.walk.swims))),
         "ahead" => {
             let eyes = l.owner.and_then(|o| s.person(o)).filter(|_| l.node.is("moves", "look"));
             v(eyes.map_or(l.spot.ahead(), |p| Quat::from_rotation_y(p.hands.yaw) * Quat::from_rotation_x(p.hands.pitch) * Vec3::NEG_Z))
@@ -753,7 +848,10 @@ pub fn set_field(lua: &Lua, cx: &Cx, id: Id, name: &str, value: &L) -> mlua::Res
         _ => V::from_lua(value.clone(), lua).map(|v| v.0),
     };
     let mut s = cx.stage.borrow_mut();
-    let Some(place) = s.lives.get(&id).map(|l| l.node.place) else { return wrong(format!("this node is gone, so its {name} cannot be changed")) };
+    let Some((place, own)) = s.lives.get(&id).map(|l| (l.node.place, l.node.kind.prop(name).is_some())) else { return wrong(format!("this node is gone, so its {name} cannot be changed")) };
+    if own {
+        return Ok(false);
+    }
     match name {
         "at" => s.put(id, Some(vector()?), None),
         "turn" => s.put(id, None, Some(spin(vector()?))),

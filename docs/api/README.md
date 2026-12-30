@@ -9,6 +9,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 `oz_arcade` - everything a small game needs around its rules.
 
 * [`oz_arcade::app`](oz_arcade.md#oz_arcadeapp): Puts a game together and runs it.
+* [`oz_arcade::bricks`](oz_arcade.md#oz_arcadebricks): Walls of blocks: big shapes whose faces each show one of many small pictures, and that carry their own light. What lamps give is worked out beforehand, corner by corner, and so is how much of the sky gets there: a cave is dark although the sun shines above it. The sun and the lamps of the [`Easel`](crate::easel::Easel) come on top, as everywhere.
 * [`oz_arcade::clipboard`](oz_arcade.md#oz_arcadeclipboard): Copy and paste, for share codes and invites.
 * [`oz_arcade::controls`](oz_arcade.md#oz_arcadecontrols): This frame's hands. Every game walks, looks, pauses and talks the same way; the rest are the game's own [`crate::game::Deed`]s, numbered on from [`Do::first`].
 * [`oz_arcade::easel`](oz_arcade.md#oz_arcadeeasel): Drawing by asking. Games build shapes once ([`Sculpt`]), then say each frame what stands where ([`Easel::put`]) and what shines ([`Easel::lamp`]); entities are reused behind it. What does not move is built into the scene once ([`Easel::build`]). The one camera is [`Eye`], and [`Easel::air`] says what sky, sun and haze it looks through.
@@ -238,6 +239,7 @@ scripts and co-op, without a screen. The design is in `docs/LATHE.md`.
 * [`oz_lathe::act`](oz_lathe.md#oz_latheact): How a model stands at a moment of a game: the movement it makes, others played over it on some of its limbs, and limbs that are held by scripts.
 * [`oz_lathe::model`](oz_lathe.md#oz_lathemodel): Models, as data: pieces of simple form that are shaped, repeated, painted and cut into one another, hung on limbs, and moved along a line of time.
 * [`oz_lathe::kit`](oz_lathe.md#oz_lathekit): What models are put together from besides plain forms: stuffs to make a piece of, ready parts such as eyes, legs, wheels and windows, and whole models to begin with. All of it is made of ordinary pieces and limbs, and can be changed like anything else.
+* [`oz_lathe::laid`](oz_lathe.md#oz_lathelaid): What a grid is laid with: cells in pieces of 16 to a side, so that a world of a million of them can change in one place without anybody looking at the rest. And the light in it, which falls from the sky and from what shines, around corners and into caves, and gets less with every cell.
 * [`oz_lathe::moves`](oz_lathe.md#oz_lathemoves): Movements that make themselves: a model's limbs are known by their names, so it can be made to walk, fly or strike without a single key set by hand. What comes out are keys like any others.
 * [`oz_lathe::net`](oz_lathe.md#oz_lathenet): What goes between the host and guests: a guest's hands one way, and the other way a report of everything that is no longer as the scene was made. A guest opens the same scene, so what never moved is never sent.
 * [`oz_lathe::project`](oz_lathe.md#oz_latheproject): A whole game as data, and the folder it is kept in: one readable file for each scene, model, sound and script, so that other editors and version control get on with it.

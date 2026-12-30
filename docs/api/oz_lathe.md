@@ -179,6 +179,7 @@ Pictures made of pixels.
 * `pub fn inks(mut self, inks: &[&str]) -> Self` - With other colors.
 * `pub fn reel(mut self, name: &str, from: usize, to: usize, fps: f32) -> Self` - With a movement.
 * `pub fn pieces(&self) -> Vec<(Sprite, (usize, usize))>` - What stands by itself in its first picture, each as a sprite of its own with the place of its upper left pixel: a head, an arm, a leg drawn beside one another are three pieces. From the top down. All pictures are cut in the same places.
+* `pub fn holed(&self) -> bool` - Whether something is seen through its first picture.
 * `pub fn size(&self) -> (usize, usize)` - How many pixels wide and high.
 * `pub fn ink(&self, frame: usize, x: usize, y: usize) -> Option<usize>` - The number of the ink of one pixel; none where there is nothing.
 * `pub fn frame(&self, clip: &str, seconds: f32) -> usize` - Which picture is shown so many seconds into a movement.
@@ -305,8 +306,19 @@ pub struct Tile {
     pub glow: f32,
     /// A model shown instead, one cell large.
     pub model: String,
-    /// A sprite on its sides instead of the plain color. Only for full tiles.
+    /// A sprite on its sides instead of the plain color. Only for full tiles, unless the grid is `lit`.
     pub sprite: String,
+    /// In a grid that is `lit`: another sprite for its upper side. Empty is the same as all around.
+    pub top: String,
+    /// And one for its lower side.
+    pub under: String,
+    /// In a grid that is `lit`: how much is seen through it, 0 to 1. For water and glass. (What a sprite
+    /// leaves empty is seen through too: leaves, a window.)
+    pub sheer: f32,
+    /// In a grid that is `lit`: how many cells far its light reaches, up to 15. It has the tile's color.
+    pub casts: f32,
+    /// Walkers swim in it: they sink slowly, and rise as long as the jump is held.
+    pub wet: bool,
     /// It grows together with others that do: where none stands beside it, it gets an edge. A sprite
     /// with 16 pictures says itself what each looks like: 1 for one to the right, 2 left, 4 above, 8 below, added up.
     pub joins: bool,
@@ -320,6 +332,12 @@ What fills a cell.
 * `pub fn new(name: &str, form: Lay, paint: &str, surface: &str) -> Self` - One of this form and color.
 * `pub fn lit(mut self, glow: f32) -> Self` - Shining so much.
 * `pub fn drawn(mut self, sprite: &str) -> Self` - With this sprite on its sides, and edges where it ends.
+* `pub fn faced(mut self, sprite: &str) -> Self` - With this sprite on all of its sides, as it is.
+* `pub fn capped(mut self, top: &str, under: &str) -> Self` - With other sprites above and below.
+* `pub fn sheer(mut self, much: f32) -> Self` - So much is seen through it.
+* `pub fn casts(mut self, cells: f32) -> Self` - Its light reaches so many cells.
+* `pub fn shaped(mut self, model: &str) -> Self` - Shown as this model.
+* `pub fn wet(mut self) -> Self` - One swims in it.
 * `pub fn air(mut self) -> Self` - Nobody bumps into it.
 
 ```rust
@@ -336,12 +354,14 @@ pub enum Lay {
     Post,
     /// A thin wall in the middle.
     Fence,
+    /// Two pictures crossed, for what grows. Needs a sprite, and a grid that is `lit`.
+    Cross,
 }
 ```
 
 The forms of tiles.
 
-* `pub const ALL: [Lay; 6]` - All of them.
+* `pub const ALL: [Lay; 7]` - All of them.
 * `pub fn fills(self) -> (Vec3, Vec3)` - The middle and the size of what it fills, in cells.
 
 ```rust
@@ -1374,6 +1394,115 @@ pub fn place(
 The same, turned any way. Gives the numbers of the new pieces.
 
 
+## `oz_lathe::laid`
+
+What a grid is laid with: cells in pieces of 16 to a side, so that a world of a million of
+them can change in one place without anybody looking at the rest. And the light in it, which
+falls from the sky and from what shines, around corners and into caves, and gets less with
+every cell.
+
+```rust
+pub const PIECE: i32 = 16;
+```
+
+Cells along each side of a piece.
+
+```rust
+pub const BRIGHT: u8 = 15;
+```
+
+The brightest there is; light gets one less with every cell.
+
+```rust
+pub type At = [i16; 3];
+```
+
+Where a cell is, or a piece, counted in whole ones.
+
+```rust
+pub fn piece(at: At) -> At
+```
+
+The piece a cell is in.
+
+```rust
+pub fn touched(at: At) -> impl Iterator<Item = At>
+```
+
+All pieces that can see a cell: its own, and those it touches.
+
+```rust
+pub type Runs = Vec<(u16, u16)>;
+```
+
+A piece as runs of the same: how many, and of what.
+
+```rust
+pub struct Laid { /* private fields */ }
+```
+
+Every cell that is laid. Cheap to copy: pieces are shared until one of them changes.
+
+* `pub fn get(&self, at: At) -> Option<(u8, u8)>` - What is in a cell: the number of its tile and its quarter turns.
+* `pub fn set(&mut self, at: At, cell: Option<(u8, u8)>) -> Option<(u8, u8)>` - Lays a cell or takes it. Gives what was there.
+* `pub fn len(&self) -> usize` - How many cells are laid.
+* `pub fn is_empty(&self) -> bool` - Whether nothing is.
+* `pub fn pieces(&self) -> impl Iterator<Item = At> + '_` - The pieces there are, in order. One that was emptied is still there.
+* `pub fn of(&self, key: At) -> impl Iterator<Item = (At, (u8, u8))> + '_` - All cells of a piece.
+* `pub fn iter(&self) -> impl Iterator<Item = (At, (u8, u8))> + '_` - All cells.
+* `pub fn top(&self, x: i16, z: i16, wanted: impl Fn(u8) -> bool) -> Option<i16>` - The highest cell of a column that has something `wanted` in it.
+* `pub fn pack(&self, key: At) -> Runs` - A piece in few numbers.
+* `pub fn unpack(&mut self, key: At, runs: &[(u16, u16)])` - Puts a whole piece in place of what is there.
+* `pub fn unlike<'a>(&'a self, other: &'a Laid) -> impl Iterator<Item = At> + 'a` - The pieces that are not as they are in another.
+
+```rust
+pub struct Nature {
+    /// Light does not get through, and what is behind it is not seen.
+    pub dense: bool,
+    /// So much light is lost in it, besides what every cell takes.
+    pub dims: u8,
+    /// The light it gives: red, green and blue, each up to [`BRIGHT`].
+    pub gives: [u8; 3],
+    /// One swims in it.
+    pub wet: bool,
+}
+```
+
+How a tile stands to light and to whoever goes through it.
+
+```rust
+pub fn natures<'a>(
+    set: &Tiles,
+    sprite: impl Fn(&str) -> Option<&'a Sprite>,
+) -> Arc<[Nature]>
+```
+
+The natures of a set of tiles.
+
+```rust
+pub struct Light { /* private fields */ }
+```
+
+How bright it is in every cell of a grid.
+
+* `pub fn at(&self, at: At) -> [u8; 4]` - Red, green, blue, and how much of the sky's: each up to [`BRIGHT`].
+* `pub fn of(laid: &Laid, natures: &[Nature]) -> Self` - All of it, worked out from nothing.
+* `pub fn mend(&mut self, laid: &Laid, natures: &[Nature], at: At) -> Vec<At>` - One cell has become another. Gives the cells where the light is different now.
+* `pub fn seen(&self, at: At) -> (Vec3, f32)` - As one sees it: the color of what lamps give, and the share of the sky, 0 to 1.
+
+```rust
+pub fn write(laid: &Laid, pieces: impl Iterator<Item = At>) -> String
+```
+
+Some pieces as letters, for a file.
+
+```rust
+pub fn parse(words: &str) -> Option<Vec<(At, Runs)>>
+```
+
+And back. None if it is not whole.
+
+
 ## `oz_lathe::moves`
 
 Movements that make themselves: a model's limbs are known by their names, so it can be made to
@@ -1506,7 +1635,7 @@ A whole game as data, and the folder it is kept in: one readable file for each s
 sound and script, so that other editors and version control get on with it.
 
 ```rust
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 ```
 
 Goes up when files of before, or players with the last version, would not be understood.
@@ -1598,7 +1727,7 @@ Everything a game consists of.
 * `pub fn save(&self, folder: &Path) -> io::Result<()>` - Writes a project's folder: only the files that are different, each replaced whole.
 * `pub fn pack(&self) -> Vec<u8>` - All of it in one short piece: for a friend, or for a file.
 * `pub fn unpack(bytes: &[u8]) -> Option<Self>` - And back; nothing if that is not one. It may come from anybody.
-* `pub fn tiles_of(&self, name: &str) -> Tiles` - The tiles of a grid.
+* `pub fn tiles_of(&self, name: &str) -> &Tiles` - The tiles of a grid.
 
 ```rust
 pub fn clean(name: &str) -> String
@@ -1935,6 +2064,12 @@ pub const MOST_NODES: usize = 12_000;
 More nodes than this are not made: something puts them in without end.
 
 ```rust
+pub fn cell_at(at: IVec3) -> Option<At>
+```
+
+A cell as grids count them, if it is not beyond the end of the world.
+
+```rust
 pub struct Hands {
     /// Right and forward, at most 1 long.
     pub step: Vec2,
@@ -1969,6 +2104,8 @@ pub struct Person {
     pub hands: Hands,
     /// The hands of the step before.
     pub before: Hands,
+    /// Where a script last turned their eyes: how often it did so, around and up, in radians.
+    pub led: (u8, f32, f32),
 }
 ```
 
@@ -2049,6 +2186,8 @@ pub enum Show {
     Halt(Id, String),
     /// Cells of a grid are laid, or taken.
     Lay(Id, Vec<(Cell, bool)>),
+    /// Whole pieces of a grid are different.
+    Pieces(Id, Vec<(At, Runs)>),
     /// It is over: whether it was won, and words about it.
     End(bool, String),
 }
@@ -2064,6 +2203,8 @@ pub struct Walk {
     pub airborne: f32,
     /// Jumps it has made since then.
     pub jumped: u32,
+    /// Is in something one swims in.
+    pub swims: bool,
     /// The way a script wants it to go, at most 1 long.
     pub push: Vec3,
     /// Where it is going by itself.
@@ -2103,7 +2244,15 @@ pub struct Live {
     /// Labels and bars: what their variables make of them.
     pub shown: Option<String>,
     /// Grids: every cell that is laid now.
-    pub laid: Option<BTreeMap<[i16; 3], (u8, u8)>>,
+    pub laid: Option<Laid>,
+    /// Grids that are lit: how bright it is where.
+    pub light: Option<Light>,
+    /// Grids: goes up for each piece that looks different now.
+    pub marks: BTreeMap<At, u32>,
+    /// Grids: how their tiles stand to light and water.
+    pub natures: Arc<[Nature]>,
+    /// Grids: as they were when a script asked to remember them.
+    pub base: Laid,
     /// Goes up when what it looks like has to be made anew.
     pub look: u32,
     // and private fields
@@ -2194,6 +2343,10 @@ A game that runs.
 * `pub fn place(&mut self, id: Id, place: Place)` - Puts a node somewhere else, seen from what it stands in.
 * `pub fn set(&mut self, id: Id, name: &str, value: Value) -> bool` - Changes a property. False if there is none like that.
 * `pub fn lay(&mut self, id: Id, at: IVec3, tile: Option<(u8, u8)>)` - Lays a cell of a grid, or takes it. `None` takes.
+* `pub fn fill_cells(&mut self, id: Id, a: IVec3, b: IVec3, tile: Option<(u8, u8)>, pick: impl Fn(IVec3, Option<(u8, u8)>) -> bool) -> usize` - Lays all cells between two corners, both included, or takes them with `None`; `only` those that `pick` says, which is asked with the cell and what is in it. Gives how many are different now. What is filled in like this is solid and lit when no more has come for a moment.
+* `pub fn replace(&mut self, id: Id, pieces: Vec<(At, Runs)>)` - Puts whole pieces of a grid in place of what is there.
+* `pub fn cell_ray(&self, id: Id, from: Vec3, way: Vec3, far: f32) -> Option<(IVec3, IVec3, f32)>` - The first cell a line meets that is laid and not water: the cell, the one before it, and how far that is in metres.
+* `pub fn wet(&self, at: Vec3) -> bool` - Whether that place is in something one swims in.
 * `pub fn settle(&mut self, id: Id, on: Spot)` - Works out where a branch is in the world.
 * `pub fn bring(&mut self, person: u8) -> Option<Id>` - Puts a player into the world at a start, or back there. Gives the node.
 * `pub fn join(&mut self, person: Person) -> Option<Id>` - Somebody comes in while it runs, or is there from the start.

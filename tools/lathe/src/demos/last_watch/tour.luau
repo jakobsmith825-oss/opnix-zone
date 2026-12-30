@@ -7,7 +7,7 @@ function start()
         me.health = 100
         local foe = world.near(me.at, 60, "foes")[1]
         if foe then
-            b:aim(foe.at + vec(0, if foe.name == "Eye" then 0.35 - 0.7 else 1.1 - 0.7, 0))
+            b:aim(foe.at + vec(0, if foe.name == "Eye" then 0.35 else 1.1, 0))
             b:press("fire", true)
             b:push(vec(math.sin(world.time() * 0.7), 0, math.cos(world.time() * 0.9)) * 0.7)
         else

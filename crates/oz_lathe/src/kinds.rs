@@ -82,6 +82,11 @@ const DRESS: &[Prop] = props! {
     surface: Sort::Pick(crate::assets::SURFACES) => "plain",
     /// How brightly it shines by itself. 0 is not at all; above 1 it burns.
     glow: Sort::Number(0.0, 12.0, 0.1) => 0.0,
+    /// It is only light in the air: one sees through it, and it throws no shadow. For beams, ghosts
+    /// and force fields.
+    airy: Sort::Flag => false,
+    /// It throws a shadow.
+    shadow: Sort::Flag => true,
 };
 
 /// What anything that is touched is like.
@@ -150,8 +155,10 @@ kinds! {
 
     /// Air, light and sound of the place, and the rules of its world. One to a scene.
     Sky in Order, godot "WorldEnvironment", props [props! {
-        /// What is seen overhead, and the light that comes from it. `own` takes the colors below.
-        look: Sort::Pick(&["day", "dusk", "night", "space", "storm", "toxic", "candy", "snow", "own"]) => "day",
+        /// What is seen overhead, and the light that comes from it. `own` takes the colors below; `hours` goes by `hour`, from day to night.
+        look: Sort::Pick(&["day", "dusk", "night", "space", "storm", "toxic", "candy", "snow", "own", "hours"]) => "day",
+        /// With `hours`: the time of day. The sun rises at 6, stands highest at 12 and sets at 18; then the moon comes. Scripts let it pass.
+        hour: Sort::Number(0.0, 24.0, 0.1) => 9.0,
         /// With `own`: the color straight up.
         top: Sort::Color => "#2a5ab0",
         /// With `own`: the color where the sky meets the ground. The haze has it too.
@@ -186,6 +193,8 @@ kinds! {
         color: Sort::Color => "white",
         /// How brightly it shines by itself.
         glow: Sort::Number(0.0, 12.0, 0.1) => 0.0,
+        /// It is only light in the air: one sees through it, and it throws no shadow. For beams and ghosts.
+        airy: Sort::Flag => false,
         /// The movement it makes, from the model's own list.
         clip: Sort::Text => "",
         /// How fast it makes it.
@@ -432,6 +441,11 @@ kinds! {
         cells: Sort::Cells => Vec::<crate::value::Cell>::new(),
         /// Is only seen: nobody bumps into it. For what lies behind or in front.
         ghost: Sort::Flag => false,
+        /// Light falls into it from above, and shines from tiles that cast it, but not through what is dense: caves
+        /// are dark. For worlds of blocks; these may be very large, too. Tiles can be seen through here, and be crossed pictures.
+        lit: Sort::Flag => false,
+        /// When it is `lit`: what is further away than this is not drawn, in metres. 0 draws all of it.
+        far: Sort::Number(0.0, 2000.0, 1.0) => 0.0,
         /// What its colors are multiplied by. Darker is farther away.
         color: Sort::Color => "white",
     }], signals [];
@@ -710,7 +724,7 @@ kinds! {
 
     /// Rows of places with things in them: a bag, a hotbar, a shop. In a `Menu` they can be chosen.
     Slots in Screen, godot "GridContainer of TextureButtons", props [HANG, FACE, props! {
-        /// What is in them, parted by `|`: names of sprites, with how many. `sword | potion*3 | | key`. `{bag}` shows a variable.
+        /// What is in them, parted by `|`: names of sprites, with how many. `sword | potion*3 | | key`. With a minus in front it is faint. `{bag}` shows a variable.
         items: Sort::Text => "",
         /// How many places there are.
         many: Sort::Number(1.0, 100.0, 1.0) => 8.0,
@@ -722,9 +736,14 @@ kinds! {
         gap: Sort::Number(0.0, 60.0, 1.0) => 6.0,
         /// The place that is lit, counted from 1; 0 for none. For a hotbar.
         at: Sort::Number(0.0, 100.0, 1.0) => 0.0,
+        /// Not in a `Menu`: while one plays, `at` is moved with the number keys, the wheel and the
+        /// shoulder buttons of a controller. `choose` tells of it.
+        quick: Sort::Flag => false,
     }], signals [
         /// Somebody chose one: which place, what is in it, and who.
-        choose(index: "number", item: "string", player: "Player")
+        choose(index: "number", item: "string", player: "Player"),
+        /// The light went to a place in a `Menu`: which, what is in it, and whose it is. For words about it.
+        look(index: "number", item: "string", player: "Player")
     ];
 
     /// A ring that is more or less full: a clock, a charge, what is left until it can be used again.

@@ -142,7 +142,7 @@ macro_rules! word {
     ($($t:ty => $w:literal),* $(,)?) => { $(impl Word for $t { fn word() -> String { $w.into() } })* };
 }
 
-word!(() => "", bool => "boolean", f32 => "number", f64 => "number", i32 => "number", u32 => "number", usize => "number", String => "string", mlua::Function => "function", mlua::Table => "table", mlua::Value => "any", mlua::MultiValue => "...any");
+word!(() => "", (f32, f32) => "(number, number)", bool => "boolean", f32 => "number", f64 => "number", i32 => "number", u32 => "number", usize => "number", String => "string", mlua::Function => "function", mlua::Table => "table", mlua::Value => "any", mlua::MultiValue => "...any");
 
 impl<T: Word> Word for Option<T> {
     fn word() -> String {

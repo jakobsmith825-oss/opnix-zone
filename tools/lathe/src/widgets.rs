@@ -3,7 +3,7 @@
 
 use crate::board::{Keys, hangs, keyed, share};
 use bevy::input::keyboard::{Key, KeyboardInput};
-use oz_arcade::{controls::Menu, face::long, hud::At, prelude::*};
+use oz_arcade::{controls::Menu, face::long, hud::{At, Pixels}, prelude::*};
 use oz_lathe::{
     kinds::Kind,
     scene::{Id, Node},
@@ -193,6 +193,8 @@ impl Layer<'_> {
     }
 }
 
+/// How much is seen of what cannot be had, in `Slots`.
+const FAINT: f32 = 0.28;
 /// Between the tabs and their page.
 const PAGE_GAP: f32 = 12.0;
 
@@ -314,6 +316,8 @@ pub struct Touch<'a> {
     pub down: bool,
     /// Its right button went down.
     pub away: bool,
+    /// How many notches the wheel was turned: up is above 0.
+    pub wheel: f32,
     /// What was typed.
     pub typed: &'a [KeyboardInput],
 }
@@ -343,6 +347,8 @@ pub struct Hand {
     pulls: Option<Id>,
     /// For how long each menu has been open.
     ages: BTreeMap<Id, f32>,
+    /// The place of `Slots` that was last told of as lit.
+    told: Option<(Id, usize)>,
     /// Where the light is on its way to what is lit.
     glide: Option<(Vec2, Vec2)>,
 }
@@ -431,8 +437,9 @@ impl Hand {
         let front = laid.iter().filter(|p| p.kind == Kind::Menu).min_by(|a, b| self.ages[&a.id].total_cmp(&self.ages[&b.id])).map(|p| (p.id, p.at));
         let mut out = Vec::new();
         let Some((menu, at)) = front else {
-            (self.menu, self.focus, self.typing, self.pulls, self.glide) = (None, None, None, None, None);
-            return (out, Came::Nothing);
+            (self.menu, self.focus, self.typing, self.pulls, self.glide, self.told) = (None, None, None, None, None, None);
+            let came = quick(stage, &laid, keys, t, &mut out);
+            return (out, came);
         };
         let fresh = self.menu != Some(menu);
         if fresh {
@@ -525,11 +532,39 @@ impl Hand {
             let k = 1.0 - (-dt * 26.0).exp();
             self.glide = Some((from.lerp(p.from, k), size.lerp(p.size, k)));
         }
+        // The game hears where the light goes, for words about it.
+        if self.focus != self.told && !out.iter().any(|o| Some(o.0) == self.focus.map(|f| f.0)) {
+            self.told = self.focus;
+            if let Some(p) = find(self.focus).filter(|p| p.kind == Kind::Slots) {
+                out.push((p.key.0, (-(p.key.1 as f32 + 1.0)).into()));
+            }
+        }
         if came == Came::Nothing && self.focus != was && was.is_some() {
             came = Came::Moved;
         }
         (out, came)
     }
+}
+
+/// Places that are chosen while one plays: a number, the wheel, the shoulders of a controller.
+fn quick(stage: &Stage, laid: &[Laid], keys: &Menu, t: Touch, out: &mut Vec<(Id, Value)>) -> Came {
+    let Some((id, n)) = laid.iter().filter(|p| p.kind == Kind::Slots).filter_map(|p| Some((p.id, &stage.lives.get(&p.id)?.node))).find(|(_, n)| n.on("quick")) else { return Came::Nothing };
+    let many = n.number("many").max(1.0);
+    let at = n.number("at");
+    let digit = t.typed.iter().filter(|k| k.state.is_pressed() && !k.repeat).find_map(|k| match &k.logical_key {
+        Key::Character(s) => s.parse::<f32>().ok().filter(|d| *d >= 1.0 && *d <= many),
+        _ => None,
+    });
+    let mut turn = -t.wheel.round().clamp(-1.0, 1.0);
+    if keys.device.is_pad() {
+        turn += keys.nav.tab_next as i32 as f32 - keys.nav.tab_prev as i32 as f32;
+    }
+    let to = digit.unwrap_or_else(|| (at - 1.0 + turn).rem_euclid(many) + 1.0);
+    if to == at || (turn == 0.0 && digit.is_none()) {
+        return Came::Nothing;
+    }
+    out.push((id, to.into()));
+    Came::Moved
 }
 
 enum Wrote {
@@ -638,18 +673,11 @@ impl Pen<'_> {
         let Some(s) = self.stage.project.sprites.get(name) else { return };
         let (w, h) = s.size();
         let frame = s.frame(clip, clock);
-        for y in 0..h {
-            let mut x = 0;
-            while x < w {
-                let ink = s.ink(frame, x, y);
-                let wide = (x..w).take_while(|x| s.ink(frame, *x, y) == ink).count();
-                if let Some(c) = ink.and_then(|i| s.inks.get(i)) {
-                    // (A hair larger, or the background shows between the rows.)
-                    hud.plate(at, from + Vec2::new(x as f32 * k, y as f32 * k), Vec2::new(wide as f32 * k, k) + 0.4, light(*c), a, 0.0);
-                }
-                x += wide;
-            }
-        }
+        let key = crate::shapes::mark(&(&s.inks, s.frames.get(frame)));
+        hud.picture(at, from, Vec2::new(w as f32, h as f32) * k, a, key, || Pixels {
+            size: UVec2::new(w as u32, h as u32),
+            all: (0..w * h).map(|i| s.ink(frame, i % w, i / w).and_then(|i| s.inks.get(i)).map_or([0; 4], |c| [(c.x * 255.0) as u8, (c.y * 255.0) as u8, (c.z * 255.0) as u8, 255])).collect(),
+        });
     }
 
     fn one(&self, p: &Laid, l: &Live, a: f32, hud: &mut Hud) {
@@ -760,6 +788,9 @@ impl Pen<'_> {
                     hud.plate(at, from + off, Vec2::splat(each), light(n.vec("color")), a * 0.85, n.number("round"));
                     hud.rim(at, from + off, Vec2::splat(each), Vec3::splat(0.5), a * 0.22, n.number("round"), 1.5);
                     if let Some(item) = items.get(i).filter(|s| !s.is_empty()) {
+                        // (What has a minus in front is there, but faint.)
+                        let (item, a) = item.strip_prefix('-').map_or((*item, a), |s| (s.trim(), a * FAINT));
+                        let item = &item;
                         let (name, many) = item.split_once('*').map_or((*item, ""), |(a, b)| (a.trim(), b.trim()));
                         if self.stage.project.sprites.contains_key(name) {
                             self.sprite(name, "", l.clock, at, from + off + each * 0.5, each * 0.72, a, hud);

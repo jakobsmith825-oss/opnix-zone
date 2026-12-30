@@ -982,7 +982,8 @@ impl Heart {
             }
             at = Some(l.node.parent);
         }
-        let Some(n) = stage.lives.get(&node).filter(|_| menu.is_some()).map(|l| l.node.clone()) else { return };
+        let quick = |l: &crate::stage::Live| l.node.kind == Kind::Slots && l.node.on("quick");
+        let Some(n) = stage.lives.get(&node).filter(|l| menu.is_some() || quick(l)).map(|l| l.node.clone()) else { return };
         let who = Told::Person(person);
         let entry = |items: &str, i: usize| items.split('|').nth(i.wrapping_sub(1)).map(|s| s.trim().to_string());
         match n.kind {
@@ -1032,14 +1033,18 @@ impl Heart {
                 stage.signal(node, "choose", vec![Told::Value((i as f32).into()), Told::Value(item.into()), who]);
             }
             Kind::Slots => {
-                let i = value.number().max(0.0) as usize;
+                // (Below nothing: it is only looked at.)
+                let i = value.number().abs() as usize;
                 if i == 0 || i > n.number("many") as usize {
                     return;
                 }
+                if menu.is_none() {
+                    stage.set(node, "at", (i as f32).into());
+                }
                 let items = stage.lives.get(&node).and_then(|l| l.shown.clone()).unwrap_or_else(|| n.text("items"));
                 let item = entry(&items, i).unwrap_or_default();
-                let item = item.split('*').next().unwrap_or_default().trim().to_string();
-                stage.signal(node, "choose", vec![Told::Value((i as f32).into()), Told::Value(item.into()), who]);
+                let item = item.split('*').next().unwrap_or_default().trim().trim_start_matches('-').trim().to_string();
+                stage.signal(node, if value.number() < 0.0 { "look" } else { "choose" }, vec![Told::Value((i as f32).into()), Told::Value(item.into()), who]);
             }
             _ => return,
         }

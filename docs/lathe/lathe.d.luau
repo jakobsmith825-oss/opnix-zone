@@ -39,7 +39,7 @@ declare class Player
     push: (self: Player, way: vector) -> ()
     --- For bots: presses a button; with `down` it stays down until `down` is false.
     press: (self: Player, button: string, down: boolean?) -> ()
-    --- For bots: looks at a place.
+    --- Turns somebody's eyes to a place, once: a bot, or a player who has just been put somewhere.
     aim: (self: Player, at: vector) -> ()
     [string]: any
 end
@@ -73,6 +73,8 @@ declare class Node
     player: Player?
     --- For walkers: it stands on something. Can only be read.
     grounded: boolean
+    --- For walkers: it is in water, or in another tile that is `wet`. Can only be read.
+    swims: boolean
     --- The way it looks, 1 long. Can only be read.
     ahead: vector
     --- The scene it was made from. Can only be read.
@@ -127,12 +129,40 @@ declare class Node
     take: (self: Node, cell: vector) -> ()
     --- The name of the tile in a cell, if there is one.
     tile: (self: Node, cell: vector) -> string?
+    --- The quarter turns of the tile in a cell.
+    turns: (self: Node, cell: vector) -> number
+    --- Lays every cell between two corners; without a tile it takes them. With `over` only those that hold
+    --- that tile; `""` is those that are empty. Gives how many are different now. For whole worlds: what is
+    --- filled in is solid and lit a moment after the last of it.
+    --- `grid:fill(vec(0, 0, 0), vec(63, 10, 63), "stone")`
+    fill: (self: Node, from: vector, to: vector, tile: string?, over: string?) -> number
+    --- The same where a soft hilly number is higher than `above`, 0 to 1: caves, veins of ore. Hills are
+    --- `large` cells wide; with another `seed` they lie elsewhere. `flat` makes them so many times lower than wide.
+    --- `grid:vein(low, high, "coal", { over = "stone", above = 0.8, large = 5, seed = 3 })`
+    vein: (self: Node, from: vector, to: vector, tile: string?, how: { [any]: any }?) -> number
+    --- How high the highest solid cell of a column is; its `y`. Nothing if there is none.
+    top: (self: Node, x: number, z: number) -> number?
+    --- How bright it is in a cell of a grid that is `lit`, 0 to 1: from lamps and what else shines, and from the sky.
+    --- (By night the sky is as open as by day; ask it what time it is.)
+    --- `local lamps, sky = grid:light(cell)`
+    light: (self: Node, cell: vector): (number, number) -> ()
+    --- The first cell a straight line meets, water aside: `{cell, before, tile, far, at}`, or nothing. `before` is the empty one
+    --- in front of it, where something can be laid.
+    --- `local hit = grid:ray(eye, player.look, 5)`
+    ray: (self: Node, from: vector, way: vector, far: number?) -> { [any]: any }?
+    --- Remembers all of it as it is now. `pack` then only writes down what has changed since.
+    mark: (self: Node) -> ()
+    --- What is different since `mark`, or since the game was made, in letters: to be kept with `save.set`.
+    pack: (self: Node) -> string
+    --- Puts back what `pack` has given. False if that is damaged.
+    unpack: (self: Node, words: string) -> boolean
     --- The cell a place of the world is in.
     cell: (self: Node, at: vector) -> vector
     --- The middle of a cell, in the world.
     middle: (self: Node, cell: vector) -> vector
-    --- All cells of a tile.
-    all: (self: Node, tile: string) -> { vector }
+    --- All cells of a tile. With a cell and how far: only those around it, the nearest first.
+    --- `local ore = grid:all("iron", grid:cell(self.at), 12)[1]`
+    all: (self: Node, tile: string, near: vector?, far: number?) -> { vector }
     [string]: any
 end
 

@@ -19,7 +19,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::{Arc, Mutex}};
 /// The network port of everything made with LATHE.
 pub const PORT: u16 = 27_675;
 /// Goes up when old and new programs would not understand each other.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 /// Under this name its settings are kept and rooms on the local network are found.
 pub const ID: &str = "lathe";
 /// How long the words at the end stand before the page comes, in seconds.
@@ -277,6 +277,7 @@ struct Kit<'w, 's> {
     play: Res<'w, Play>,
     beside: ResMut<'w, Beside>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
+    wheel: Res<'w, bevy::input::mouse::AccumulatedMouseScroll>,
     typed: MessageReader<'w, 's, KeyboardInput>,
     pads: Query<'w, 's, (Entity, &'static Gamepad)>,
     windows: Query<'w, 's, &'static Window>,
@@ -378,7 +379,7 @@ fn round(mut t: ResMut<Table>, mut running: NonSendMut<Running>, mut room: ResMu
         let moved = at.is_some_and(|p| p.distance(t.pointer) > 0.5);
         t.pointer = at.unwrap_or(t.pointer);
         let typed: Vec<_> = kit.typed.read().cloned().collect();
-        let touch = Touch { mouse: at, moved, clicked: kit.mouse.just_pressed(MouseButton::Left), down: kit.mouse.pressed(MouseButton::Left), away: kit.mouse.just_pressed(MouseButton::Right), typed: &typed };
+        let touch = Touch { mouse: at, moved, clicked: kit.mouse.just_pressed(MouseButton::Left), down: kit.mouse.pressed(MouseButton::Left), away: kit.mouse.just_pressed(MouseButton::Right), wheel: kit.wheel.delta.y, typed: &typed };
         match s.choose(&kit.menu, touch, dt, &mut kit.hud, Some(&mut room)) {
             Came::Nothing => {}
             Came::Moved => kit.speaker.play_as(0, 0.7, 1.0),

@@ -1,7 +1,7 @@
 //! Shows a [`Stage`]: every frame it is asked what stands where, and the easel is told. The desk
 //! and the running game are drawn by this same code, so what is built is what is played.
 
-use crate::{look, shapes};
+use crate::{blocks::Kit, look, shapes};
 use oz_arcade::{
     easel::Surface,
     prelude::*,
@@ -12,12 +12,13 @@ use oz_lathe::{
     assets::{Form, Model},
     eye::View as Sight,
     kinds::Kind,
+    laid::{At, PIECE},
     project::Project,
     scene::{Id, Spot},
     stage::{Live, Stage},
     value::light,
 };
-use std::{collections::HashMap, f32::consts::TAU, sync::Arc};
+use std::{collections::{BTreeMap, HashMap}, f32::consts::TAU, sync::Arc};
 
 /// The width of view the setting starts out with; what a player adds to it is added to any camera.
 const USUAL_WIDE: f32 = 85.0;
@@ -58,7 +59,30 @@ pub struct Drawer {
     sheer: HashMap<Id, f32>,
     /// How far each model reaches from where it stands.
     reach: HashMap<String, f32>,
+    /// Grids that are lit, as far as they are drawn.
+    walls: HashMap<Id, Walls>,
+    /// Shapes of walls that are gone.
+    fallen: Vec<String>,
+    /// How much of the light gets to where each stands, eased.
+    gloom: HashMap<Id, f32>,
 }
+
+/// A grid that is lit, as it is drawn.
+#[derive(Default)]
+struct Walls {
+    kit: Option<Arc<Kit>>,
+    /// What the kit is for: the set and the size of a cell.
+    of: (String, f32),
+    /// By piece: its mark when it was made, its shape, if there is anything to see, and what shines in it.
+    pieces: HashMap<At, (u32, Option<String>, Vec<(At, u8)>)>,
+    made: u64,
+}
+/// So much light is on everything in the deepest dark, as a share of the usual.
+const DARKEST: f32 = 0.05;
+/// How quickly it changes for somebody who goes into the dark: shares of the way a second.
+const DIMS: f32 = 6.0;
+/// Lamps of a grid further away than this give no light of their own, in metres; it is painted on.
+const LAMPS_NEAR: f32 = 16.0;
 
 /// How much is seen through what stands between the eye and whom it looks after.
 const SHEER: f32 = 0.82;
@@ -91,6 +115,8 @@ impl Drawer {
         self.grids.clear();
         self.poses.clear();
         self.sheer.clear();
+        self.gloom.clear();
+        self.tear_down();
     }
     /// The project is another, or has changed.
     pub fn follow(&mut self, project: &Arc<Project>) {
@@ -101,6 +127,32 @@ impl Drawer {
         self.marks.clear();
         self.grids.clear();
         self.reach.clear();
+        self.tear_down();
+    }
+    /// The walls are not needed any more.
+    fn tear_down(&mut self) {
+        for (_, w) in self.walls.drain() {
+            self.fallen.extend(w.pieces.into_values().filter_map(|p| p.1));
+        }
+    }
+    /// How much is missing of the light where that is: in a cave nearly all, beside a torch little.
+    fn gloom(&mut self, stage: &Stage, id: Id, at: Vec3, dt: f32) -> f32 {
+        let mut best: Option<f32> = None;
+        for g in stage.of(Kind::Grid) {
+            let Some(l) = stage.lives.get(g) else { continue };
+            let Some(light) = &l.light else { continue };
+            let cell = (l.spot.inward(at) / l.node.number("cell")).floor().as_ivec3();
+            let Some(cell) = oz_lathe::stage::cell_at(cell) else { continue };
+            let (lamps, sky) = light.seen(cell);
+            let here = (sky * sky * (3.0 - 2.0 * sky)).max(lamps.max_element().powi(2)).max(DARKEST);
+            best = Some(best.map_or(here, |b| b.min(here)));
+        }
+        let Some(want) = best else { return 0.0 };
+        let now = self.gloom.entry(id).or_insert(want);
+        *now += (want - *now) * (1.0 - (-DIMS * dt).exp());
+        // (In steps, or there would be a material for every shade.)
+        const STEPS: f32 = 12.0;
+        1.0 - (*now * STEPS).round() / STEPS
     }
     fn mark<T: std::fmt::Debug>(&mut self, shelf: &str, name: &str, of: &T) -> u64 {
         *self.marks.entry(format!("{shelf}{name}")).or_insert_with(|| shapes::mark(of))
@@ -121,9 +173,15 @@ impl Drawer {
         }
         let sky = stage.lives.values().find(|l| l.node.kind == Kind::Sky).map(|l| &l.node);
         easel.air = Some(look::air(sky));
+        if let Some((way, wide, color)) = sky.and_then(look::disc) {
+            /// Far enough to stand behind everything, in metres.
+            const AWAY: f32 = 1_900.0;
+            easel.put_light("ball", Transform::from_translation(sight.at + way * AWAY).with_scale(Vec3::splat(AWAY * wide)), Paint::Light(color));
+        }
         easel.eye = Transform::from_translation(sight.at).with_rotation(sight.turn);
         easel.wider = sight.wide - USUAL_WIDE;
         easel.flat = sight.flat;
+        self.fallen.drain(..).for_each(|name| easel.forget(&name));
         // From the top down: what stands in something hidden is hidden too.
         let mut todo = vec![stage.top];
         while let Some(id) = todo.pop() {
@@ -135,9 +193,10 @@ impl Drawer {
             todo.extend(&l.kids);
             let spot = l.was.toward(&l.spot, how.k);
             easel.sheer = self.veil(stage, id, l, &spot, sight, how.dt);
+            easel.gloom = if matches!(l.node.kind, Kind::Model | Kind::Robot | Kind::Body | Kind::Solid | Kind::Sprite | Kind::Mover) { self.gloom(stage, id, spot.at + Vec3::Y * 0.5, how.dt) } else { 0.0 };
             self.node(stage, id, l, &spot, sight, how, easel, sparks);
         }
-        easel.sheer = 0.0;
+        (easel.sheer, easel.gloom) = (0.0, 0.0);
         if self.clock as u32 != (self.clock - how.dt) as u32 {
             let now = self.clock;
             self.used.retain(|name, at| {
@@ -239,8 +298,11 @@ impl Drawer {
             let own = &l.node.place;
             let spot = Spot { at: up.at + up.turn * (own.at * up.size), turn: up.turn * own.spin(), size: up.size * own.size };
             todo.extend(l.kids.iter().map(|k| (*k, spot)));
+            easel.gloom = self.gloom(stage, id, sight.at, how.dt);
+            easel.airy = true;
             self.node(stage, id, l, &spot, sight, how, easel, sparks);
         }
+        easel.airy = false;
     }
 
     fn node(&mut self, stage: &Stage, id: Id, l: &Live, spot: &Spot, sight: &Sight, how: How, easel: &mut Easel, sparks: &mut Sparks) {
@@ -251,7 +313,7 @@ impl Drawer {
                 let model = n.text("model");
                 if let Some(m) = stage.project.models.get(&model) {
                     // (A model stands in the middle of a body as it was made: its feet at the node.)
-                    return self.model(easel, &model, m, None, 0.0, at, tint(light(n.vec("color")), n.number("glow")), true);
+                    return self.model(easel, &model, m, None, 0.0, at, skin(n), n.on("shadow"));
                 }
                 let whole = *self.first.entry(id).or_insert(spot.size) * n.vec("size");
                 let form = n.text("shape");
@@ -260,12 +322,13 @@ impl Drawer {
                 self.need(easel, &name, || solid(&form, &stuff, whole));
                 let scale = spot.size * n.vec("size") / whole.map(|v| if v.abs() < 1e-6 { 1.0 } else { v });
                 let (color, glow) = (light(n.vec("color")), n.number("glow"));
-                easel.put(&name, Transform { scale, ..at }, if glow > 0.0 { Paint::Light(color * glow) } else { Paint::Tint(color) });
+                let (at, paint) = (Transform { scale, ..at }, if n.on("airy") { Paint::Haze(color * (1.0 + glow)) } else if glow > 0.0 { Paint::Light(color * glow) } else { Paint::Tint(color) });
+                if n.on("shadow") { easel.put(&name, at, paint) } else { easel.put_light(&name, at, paint) }
             }
             Kind::Model => {
                 let name = n.text("model");
                 let Some(m) = stage.project.models.get(&name) else { return };
-                let paint = tint(light(n.vec("color")), n.number("glow"));
+                let paint = skin(n);
                 // In the hand of what it stands in.
                 let mut at = at;
                 let limb = n.word("limb");
@@ -349,6 +412,7 @@ impl Drawer {
                     easel.put_light(&name, at * Transform::from_xyz(0.0, water + (self.clock * 0.7).sin() * 0.03, 0.0), Paint::Metal(Vec3::ONE));
                 }
             }
+            Kind::Grid if l.light.is_some() => self.walls(stage, id, l, at, sight, easel),
             Kind::Grid => self.grid(stage, id, l, at, easel),
             Kind::Robot => {
                 let own = light(n.vec("color"));
@@ -433,6 +497,77 @@ impl Drawer {
         }
     }
 
+    /// A grid that is lit, piece by piece.
+    fn walls(&mut self, stage: &Stage, id: Id, l: &Live, at: Transform, sight: &Sight, easel: &mut Easel) {
+        /// So long pieces are made for in one frame, in seconds; the first few in any case.
+        const PATIENCE: f32 = 0.007;
+        let (Some(laid), Some(light)) = (&l.laid, &l.light) else { return };
+        let cell = l.node.number("cell");
+        let of = (l.node.text("tiles"), cell);
+        let w = self.walls.entry(id).or_default();
+        if w.kit.is_none() || w.of != of {
+            self.fallen.extend(w.pieces.drain().filter_map(|p| p.1.1));
+            w.kit = Some(Arc::new(Kit::of(&stage.project, stage.project.tiles_of(&of.0), l.natures.clone(), cell)));
+            w.of = of;
+        }
+        let Some(kit) = w.kit.clone() else { return };
+        let eye = l.spot.inward(sight.at) / cell;
+        let middle = |p: At| (Vec3::from(p.map(f32::from)) + 0.5) * PIECE as f32;
+        let far = match l.node.number("far") / (cell * l.spot.size.max_element().max(1e-3)) {
+            f if f <= 0.0 => f32::INFINITY,
+            f => f + PIECE as f32 * 0.5,
+        };
+        let near = |p: At| (middle(p) - eye).with_y(0.0).length();
+        let mark = |p: At| l.marks.get(&p).copied().unwrap_or(0);
+        let mut todo: Vec<At> = laid.pieces().filter(|p| near(*p) <= far && w.pieces.get(p).is_none_or(|m| m.0 != mark(*p))).collect();
+        todo.sort_by(|a, b| middle(*a).distance_squared(eye).total_cmp(&middle(*b).distance_squared(eye)));
+        let hands = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 8);
+        let began = std::time::Instant::now();
+        for some in todo.chunks(hands) {
+            let made: Vec<_> = if some.len() == 1 { vec![kit.build(laid, light, some[0])] } else {
+                std::thread::scope(|s| {
+                    let all: Vec<_> = some.iter().map(|p| { let kit = &kit; s.spawn(move || kit.build(laid, light, *p)) }).collect();
+                    all.into_iter().map(|t| t.join().unwrap_or_default()).collect()
+                })
+            };
+            for (p, (sculpt, lamps)) in some.iter().zip(made) {
+                w.made += 1;
+                let name = (sculpt.faces_of_walls() > 0).then(|| format!("wall {id} {} {:?}", w.made, p));
+                if let Some(name) = &name {
+                    easel.shape(name, sculpt);
+                }
+                if let Some((_, Some(old), _)) = w.pieces.insert(*p, (mark(*p), name, lamps)) {
+                    self.fallen.push(old);
+                }
+            }
+            if began.elapsed().as_secs_f32() > PATIENCE {
+                break;
+            }
+        }
+        // What is far away is let go of, so that a large world does not fill the memory.
+        w.pieces.retain(|p, m| {
+            let keep = near(*p) <= far + PIECE as f32 * 2.0;
+            if !keep {
+                self.fallen.extend(m.1.take());
+            }
+            keep
+        });
+        let paint = tint(oz_lathe::value::light(l.node.vec("color")), 0.0);
+        let flicker = |n: f32| 1.0 - 0.14 * (0.5 + 0.5 * ((self.clock * 9.0 + n).sin() * 0.6 + (self.clock * 23.0 + n * 1.7).sin() * 0.4));
+        for (p, (_, name, lamps)) in &w.pieces {
+            if let Some(name) = name.as_ref().filter(|_| near(*p) <= far) {
+                easel.put(name, at, paint);
+            }
+            for (c, tile) in lamps.iter().filter(|_| near(*p) < LAMPS_NEAR + PIECE as f32) {
+                let place = l.spot.point((Vec3::from(c.map(f32::from)) + 0.5) * cell);
+                let Some((color, reach)) = kit.lamp(*tile).filter(|_| place.distance(sight.at) < LAMPS_NEAR) else { continue };
+                /// How strong they are for each metre they reach.
+                const POWER: f32 = 9.0;
+                easel.lamp(place + Vec3::Y * 0.2 * cell, color, reach * POWER * flicker(c[0] as f32 * 1.3 + c[2] as f32), reach * 0.8);
+            }
+        }
+    }
+
     fn grid(&mut self, stage: &Stage, id: Id, l: &Live, at: Transform, easel: &mut Easel) {
         let Some(laid) = &l.laid else { return };
         if self.grids.get(&id).is_none_or(|g| g.0 != l.look) {
@@ -441,13 +576,15 @@ impl Drawer {
             // (A sprite that is drawn anew changes the tiles that show it.)
             let drawn: Vec<_> = set.tiles.iter().map(|t| stage.project.sprites.get(&t.sprite)).collect();
             let which = shapes::mark(&(&set, cell, drawn));
-            let atlas = shapes::Atlas::of(&set, |s| stage.project.sprites.get(s));
+            let laid: BTreeMap<_, _> = laid.iter().collect();
+            let laid = &laid;
+            let atlas = shapes::Atlas::of(set, |s| stage.project.sprites.get(s));
             let mut names = Vec::new();
             for (chunk, cells) in shapes::chunks(laid) {
                 // What stands beside it counts too: it hides sides.
                 let edge: Vec<_> = cells.iter().filter(|c| c.0.iter().any(|v| matches!((*v as i32).rem_euclid(shapes::CHUNK), 0 | 15))).flat_map(|(at, _)| [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map(|d: [i16; 3]| laid.get(&[at[0] + d[0], at[1] + d[1], at[2] + d[2]]).map(|c| c.0))).collect();
                 let name = format!("grid {:x}", shapes::mark(&(which, &cells, edge)));
-                self.need(easel, &name, || shapes::tiles(&cells, laid, &set, cell, |m| stage.project.models.get(m), &atlas));
+                self.need(easel, &name, || shapes::tiles(&cells, laid, set, cell, |m| stage.project.models.get(m), &atlas));
                 names.push((name, Vec3::from(chunk.map(|c| c as f32))));
             }
             self.grids.insert(id, (l.look, names));
@@ -457,6 +594,12 @@ impl Drawer {
             easel.put(name, at, tint(light(l.node.vec("color")), 0.0));
         }
     }
+}
+
+/// How a model is painted that a node shows.
+fn skin(n: &oz_lathe::scene::Node) -> Paint {
+    let (color, glow) = (light(n.vec("color")), n.number("glow"));
+    if n.on("airy") { Paint::Haze(color * (1.0 + glow)) } else { tint(color, glow) }
 }
 
 fn tint(color: Vec3, glow: f32) -> Paint {

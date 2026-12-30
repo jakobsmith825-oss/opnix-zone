@@ -7,6 +7,7 @@
 use crate::{
     kinds::Kind,
     model::Model,
+    laid::{self, At, Laid, Light, Nature, Runs},
     land::Relief,
     project::Project,
     scene::{Id, Node, Place, Spot, degrees, spin},
@@ -17,12 +18,12 @@ use glam::{IVec3, Quat, Vec2, Vec3};
 use oz_core::rng::Rng;
 use rapier3d::{
     prelude::{
-        Collider, ColliderBuilder, FixedJointBuilder, GenericJoint, ImpulseJointHandle, PhysicsWorld, Pose, PrismaticJointBuilder, QueryFilter, Ray, RevoluteJointBuilder, RigidBodyBuilder, RigidBodyHandle,
+        Collider, ColliderBuilder, ColliderHandle, FixedJointBuilder, GenericJoint, ImpulseJointHandle, PhysicsWorld, Pose, PrismaticJointBuilder, QueryFilter, Ray, RevoluteJointBuilder, RigidBodyBuilder, RigidBodyHandle,
         RigidBodyType, RopeJointBuilder, Rotation, SharedShape, SphericalJointBuilder, SpringJointBuilder, TriMeshFlags, Vector,
     },
 };
 use serde::{Deserialize, Serialize};
-use std::{cell::RefCell, collections::{BTreeMap, HashMap, VecDeque}, sync::Arc};
+use std::{cell::RefCell, collections::{BTreeMap, BTreeSet, HashMap, VecDeque}, sync::Arc};
 
 /// Seconds one step takes.
 pub const DT: f32 = 1.0 / 60.0;
@@ -46,6 +47,12 @@ fn pose(at: Vec3, turn: Quat) -> Pose {
 }
 fn turn_of(r: &Rotation) -> Quat {
     Quat::from_xyzw(r.x, r.y, r.z, r.w)
+}
+
+/// A cell as grids count them, if it is not beyond the end of the world.
+pub fn cell_at(at: IVec3) -> Option<At> {
+    let [x, y, z] = at.to_array().map(|v| i16::try_from(v).ok());
+    Some([x?, y?, z?])
 }
 
 /// Puts a number into an ordered list, or takes it out.
@@ -99,12 +106,14 @@ pub struct Person {
     pub hands: Hands,
     /// The hands of the step before.
     pub before: Hands,
+    /// Where a script last turned their eyes: how often it did so, around and up, in radians.
+    pub led: (u8, f32, f32),
 }
 
 impl Person {
     /// Somebody new.
     pub fn new(id: u8, name: &str, color: Vec3) -> Self {
-        Self { id, name: name.into(), color, team: 0, node: 0, bot: false, hands: Hands::default(), before: Hands::default() }
+        Self { id, name: name.into(), color, team: 0, node: 0, bot: false, hands: Hands::default(), before: Hands::default(), led: (0, 0.0, 0.0) }
     }
 }
 
@@ -176,6 +185,8 @@ pub enum Show {
     Halt(Id, String),
     /// Cells of a grid are laid, or taken.
     Lay(Id, Vec<(Cell, bool)>),
+    /// Whole pieces of a grid are different.
+    Pieces(Id, Vec<(At, Runs)>),
     /// It is over: whether it was won, and words about it.
     End(bool, String),
 }
@@ -202,6 +213,10 @@ pub struct Walk {
     asked: f32,
     /// Rising from a jump whose button is still down.
     rising: bool,
+    /// Is in something one swims in.
+    pub swims: bool,
+    /// Something is in its way.
+    blocked: bool,
     /// The way a script wants it to go, at most 1 long.
     pub push: Vec3,
     /// Where it is going by itself.
@@ -243,6 +258,24 @@ struct Crowd {
 /// How wide a cell of the crowd is, in metres.
 const CROWD: f32 = 6.0;
 
+/// What of a grid is solid, piece by piece, and what is still to be done about it.
+#[derive(Clone, Debug, Default)]
+struct Ground {
+    /// What each piece was made into.
+    hard: BTreeMap<At, Vec<ColliderHandle>>,
+    /// Pieces where a cell has changed.
+    rough: BTreeSet<At>,
+    /// Cells that were or are whole blocks now: those are changed in what is there, for a piece made
+    /// anew costs as much as a whole frame has.
+    loose: BTreeSet<At>,
+    /// Pieces where many have, at once. They are seen to when that is over.
+    filled: BTreeSet<At>,
+    /// So many steps until then.
+    calm: u8,
+}
+/// So many steps without anything being filled in, and it is over.
+const CALM: u8 = 2;
+
 /// A node that is in play.
 #[derive(Clone, Debug)]
 pub struct Live {
@@ -274,7 +307,16 @@ pub struct Live {
     /// Labels and bars: what their variables make of them.
     pub shown: Option<String>,
     /// Grids: every cell that is laid now.
-    pub laid: Option<BTreeMap<[i16; 3], (u8, u8)>>,
+    pub laid: Option<Laid>,
+    /// Grids that are lit: how bright it is where.
+    pub light: Option<Light>,
+    /// Grids: goes up for each piece that looks different now.
+    pub marks: BTreeMap<At, u32>,
+    /// Grids: how their tiles stand to light and water.
+    pub natures: Arc<[Nature]>,
+    /// Grids: as they were when a script asked to remember them.
+    pub base: Laid,
+    ground: Ground,
     /// Goes up when what it looks like has to be made anew.
     pub look: u32,
     inside: Vec<Id>,
@@ -376,7 +418,7 @@ impl Stage {
         self.world = PhysicsWorld::new();
         self.events.clear();
         // (What was laid was laid on the grids of the scene before.)
-        self.cues.retain(|c| !matches!(c.what, Show::Lay(..)));
+        self.cues.retain(|c| !matches!(c.what, Show::Lay(..) | Show::Pieces(..)));
         (self.time, self.pace, self.waiting, self.scene, self.go_to, self.ended) = (0.0, 1.0, false, scene.into(), None, None);
         self.top = self.grow(scene, Place::default(), 0, None, 0).unwrap_or(0);
         self.built = self.next;
@@ -484,7 +526,8 @@ impl Stage {
         (node.id, node.parent) = (id, parent);
         let on = self.lives.get(&parent).map_or(Spot::default(), |p| p.spot);
         let spot = node.place.upon(&on);
-        let laid = (node.kind == Kind::Grid).then(|| node.get("cells").cells().iter().map(|c| (c.at, (c.tile, c.turn))).collect());
+        let laid: Option<Laid> = (node.kind == Kind::Grid).then(|| node.get("cells").cells().iter().map(|c| (c.at, (c.tile, c.turn))).collect());
+        let base = laid.clone().unwrap_or_default();
         let walk = Walk { facing: degrees(spot.turn).y, asked: 9.0, airborne: 0.0, ..Walk::default() };
         if let Some(p) = self.lives.get_mut(&parent) {
             p.kids.push(id);
@@ -498,7 +541,7 @@ impl Stage {
         }
         self.crowd.get_mut().fresh = false;
         self.lives.insert(id, Live {
-            node, kids: Vec::new(), spot, placed: None, was: spot, from, owner, velocity: Vec3::ZERO, clock: 0.0, walk, count: 0.0, trip: Trip::default(), acting: Default::default(), shown: None, laid, look: 0, inside: Vec::new(), body: None, joint: None, grip: None, shape: None,
+            node, kids: Vec::new(), spot, placed: None, was: spot, from, owner, velocity: Vec3::ZERO, clock: 0.0, walk, count: 0.0, trip: Trip::default(), acting: Default::default(), shown: None, laid, light: None, marks: BTreeMap::new(), natures: Arc::new([]), base, ground: Ground::default(), look: 0, inside: Vec::new(), body: None, joint: None, grip: None, shape: None,
             spawned: Vec::new(), stale: true,
         });
     }
@@ -679,9 +722,14 @@ impl Stage {
             (Kind::Grid | Kind::Land, _) => {
                 if name == "cells" {
                     l.laid = Some(l.node.get("cells").cells().iter().map(|c| (c.at, (c.tile, c.turn))).collect());
+                    l.marks.values_mut().for_each(|m| *m += 1);
                 }
                 l.look += 1;
-                l.stale = true;
+                // (How it looks is no reason to make it solid anew.)
+                l.stale |= !matches!(name, "color" | "far" | "lit");
+                if name == "lit" && !l.stale {
+                    self.brighten(id);
+                }
             }
             (Kind::Joint, _) => {
                 let tied = l.joint.take();
@@ -698,17 +746,31 @@ impl Stage {
 
     /// Lays a cell of a grid, or takes it. `None` takes.
     pub fn lay(&mut self, id: Id, at: IVec3, tile: Option<(u8, u8)>) {
+        let project = self.project.clone();
         let Some(l) = self.lives.get_mut(&id) else { return };
         let Some(laid) = &mut l.laid else { return };
-        let Ok(at) = at.to_array().map(i16::try_from).into_iter().collect::<Result<Vec<_>, _>>() else { return };
-        let at = [at[0], at[1], at[2]];
-        let was = match tile {
-            Some(t) => laid.insert(at, t),
-            None => laid.remove(&at),
-        };
+        let Some(at) = cell_at(at) else { return };
+        let was = laid.set(at, tile);
         if was != tile {
             l.look += 1;
-            l.stale = true;
+            if !l.stale {
+                let set = project.tiles_of(l.node.word("tiles"));
+                let whole = |c: Option<(u8, u8)>| c.and_then(|c| set.tiles.get(c.0 as usize)).is_none_or(|t| !t.solid || t.form == crate::assets::Lay::Full);
+                if whole(was) && whole(tile) { l.ground.loose.insert(at) } else { l.ground.rough.insert(laid::piece(at)) };
+            }
+            for p in laid::touched(at) {
+                *l.marks.entry(p).or_default() += 1;
+            }
+            // (While much is being filled in, the light is worked out at the end of it.)
+            if let Some(light) = l.light.as_mut().filter(|_| l.ground.calm == 0) {
+                let (natures, mut seen) = (l.natures.clone(), BTreeSet::new());
+                for at in light.mend(laid, &natures, at) {
+                    seen.extend(laid::touched(at));
+                }
+                for p in seen {
+                    *l.marks.entry(p).or_default() += 1;
+                }
+            }
             let (t, turn) = tile.unwrap_or((0, 0));
             let cell = (Cell { at, tile: t, turn }, tile.is_some());
             // (Every one of them counts for those who play along, so none is left out for being many.)
@@ -717,6 +779,116 @@ impl Stage {
                 _ => self.cues.push(Cue { only: None, what: Show::Lay(id, vec![cell]) }),
             }
         }
+    }
+
+    /// Lays all cells between two corners, both included, or takes them with `None`; `only` those
+    /// that `pick` says, which is asked with the cell and what is in it. Gives how many are
+    /// different now. What is filled in like this is solid and lit when no more has come for a moment.
+    pub fn fill_cells(&mut self, id: Id, a: IVec3, b: IVec3, tile: Option<(u8, u8)>, pick: impl Fn(IVec3, Option<(u8, u8)>) -> bool) -> usize {
+        let Some(l) = self.lives.get_mut(&id) else { return 0 };
+        let Some(laid) = &mut l.laid else { return 0 };
+        let ends = |v: IVec3| v.clamp(IVec3::splat(i16::MIN as i32), IVec3::splat(i16::MAX as i32));
+        let (lo, hi) = (ends(a.min(b)), ends(a.max(b)));
+        let mut many = 0;
+        for y in lo.y..=hi.y {
+            for z in lo.z..=hi.z {
+                for x in lo.x..=hi.x {
+                    let at = [x as i16, y as i16, z as i16];
+                    let there = laid.get(at);
+                    if there != tile && pick(IVec3::new(x, y, z), there) {
+                        laid.set(at, tile);
+                        l.ground.filled.insert(laid::piece(at));
+                        many += 1;
+                    }
+                }
+            }
+        }
+        if many > 0 {
+            l.ground.calm = CALM;
+        }
+        many
+    }
+    /// Puts whole pieces of a grid in place of what is there.
+    pub fn replace(&mut self, id: Id, pieces: Vec<(At, Runs)>) {
+        let Some(l) = self.lives.get_mut(&id) else { return };
+        let Some(laid) = &mut l.laid else { return };
+        for (at, runs) in pieces {
+            laid.unpack(at, &runs);
+            l.ground.filled.insert(at);
+            l.ground.calm = CALM;
+        }
+    }
+    /// Sees to grids where much was filled in, once it is over or at once with `now`.
+    fn finish_filling(&mut self, now: bool) {
+        for id in self.of(Kind::Grid).to_vec() {
+            let Some(l) = self.lives.get_mut(&id).filter(|l| l.ground.calm > 0) else { continue };
+            l.ground.calm = if now { 0 } else { l.ground.calm - 1 };
+            if l.ground.calm > 0 {
+                continue;
+            }
+            let filled = std::mem::take(&mut l.ground.filled);
+            l.look += 1;
+            for p in &filled {
+                *l.marks.entry(*p).or_default() += 1;
+            }
+            let Some(laid) = &l.laid else { continue };
+            let pieces = filled.iter().map(|p| (*p, laid.pack(*p))).collect();
+            l.ground.rough.extend(filled);
+            self.brighten(id);
+            // (Not left out for being many: those who play along need every one.)
+            self.cues.push(Cue { only: None, what: Show::Pieces(id, pieces) });
+        }
+    }
+    /// Works out the light of a grid anew, if it has any.
+    fn brighten(&mut self, id: Id) {
+        let project = self.project.clone();
+        let Some(l) = self.lives.get_mut(&id) else { return };
+        let Some(laid) = &l.laid else { return };
+        l.natures = laid::natures(project.tiles_of(l.node.word("tiles")), |s| project.sprites.get(s));
+        l.light = l.node.on("lit").then(|| Light::of(laid, &l.natures));
+        // Everything may look different now, and what it has beside it too.
+        let around: BTreeSet<At> = laid.pieces().flat_map(|p| [[0; 3], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map(|d| std::array::from_fn(|i| p[i].saturating_add(d[i])))).collect();
+        for p in around {
+            *l.marks.entry(p).or_default() += 1;
+        }
+    }
+    /// The first cell a line meets that is laid and not water: the cell, the one before it, and how
+    /// far that is in metres.
+    pub fn cell_ray(&self, id: Id, from: Vec3, way: Vec3, far: f32) -> Option<(IVec3, IVec3, f32)> {
+        let l = self.lives.get(&id)?;
+        let (laid, cell) = (l.laid.as_ref()?, l.node.number("cell"));
+        let start = l.spot.inward(from) / cell;
+        let way = (l.spot.inward(from + way.normalize_or_zero()) / cell - start).normalize_or_zero();
+        if way == Vec3::ZERO || !start.is_finite() || !far.is_finite() {
+            return None;
+        }
+        let far = far / (cell * l.spot.size.max_element());
+        let mut at = start.floor().as_ivec3();
+        let mut before = at;
+        let by = way.signum().as_ivec3();
+        // How far it is to the next side each way, and from one to the one after.
+        let gap = way.abs().max(Vec3::splat(1e-6)).recip();
+        let mut next = (Vec3::select(way.cmpgt(Vec3::ZERO), start.floor() + 1.0 - start, start - start.floor())) * gap;
+        let mut gone = 0.0;
+        while gone <= far {
+            let there = cell_at(at).and_then(|c| laid.get(c)).filter(|c| !l.natures.get(c.0 as usize).is_some_and(|n| n.wet));
+            if there.is_some() {
+                return Some((at, before, gone * cell * l.spot.size.max_element()));
+            }
+            before = at;
+            let i = if next.x <= next.y && next.x <= next.z { 0 } else if next.y <= next.z { 1 } else { 2 };
+            gone = next[i];
+            at[i] += by[i];
+            next[i] += gap[i];
+        }
+        None
+    }
+
+    /// Whether that place is in something one swims in.
+    pub fn wet(&self, at: Vec3) -> bool {
+        self.of(Kind::Grid).iter().filter_map(|id| self.lives.get(id)).any(|l| {
+            l.natures.iter().any(|n| n.wet) && cell_at((l.spot.inward(at) / l.node.number("cell")).floor().as_ivec3()).and_then(|c| l.laid.as_ref()?.get(c)).and_then(|c| l.natures.get(c.0 as usize)).is_some_and(|n| n.wet)
+        })
     }
 
     /// Works out where a branch is in the world.
@@ -822,26 +994,26 @@ impl Stage {
         })
     }
 
-    /// Everything of a grid that is solid.
-    fn tiles(&self, l: &Live) -> Vec<Collider> {
-        let (set, size) = (self.project.tiles_of(&l.node.text("tiles")), l.node.number("cell") * l.spot.size);
-        let laid = l.laid.iter().flatten();
+    /// Everything solid in a piece of a grid.
+    fn tiles(&self, l: &Live, piece: At) -> Vec<Collider> {
+        let (set, size) = (self.project.tiles_of(l.node.word("tiles")), l.node.number("cell") * l.spot.size);
+        let laid = l.laid.iter().flat_map(|laid| laid.of(piece));
         let middle = |at: &[i16; 3]| (Vec3::new(at[0] as f32, at[1] as f32, at[2] as f32) + 0.5) * size;
         let (mut full, mut out) = (Vec::new(), Vec::new());
         for (at, (tile, turn)) in laid {
-            let Some(t) = set.tiles.get(*tile as usize).filter(|t| t.solid) else { continue };
-            let quarter = Quat::from_rotation_y(*turn as f32 * std::f32::consts::FRAC_PI_2);
+            let Some(t) = set.tiles.get(tile as usize).filter(|t| t.solid) else { continue };
+            let quarter = Quat::from_rotation_y(turn as f32 * std::f32::consts::FRAC_PI_2);
             match t.form {
                 crate::assets::Lay::Full => full.push(rapier3d::math::IVector::new(at[0] as i32, at[1] as i32, at[2] as i32)),
                 crate::assets::Lay::Ramp => {
                     let h = size * 0.5;
                     let corners = [[-h.x, -h.y, -h.z], [h.x, -h.y, -h.z], [-h.x, -h.y, h.z], [h.x, -h.y, h.z], [-h.x, h.y, -h.z], [h.x, h.y, -h.z]].map(|c| v(c.into()));
-                    out.extend(ColliderBuilder::convex_hull(&corners).map(|c| c.position(pose(middle(at), quarter)).build()));
+                    out.extend(ColliderBuilder::convex_hull(&corners).map(|c| c.position(pose(middle(&at), quarter)).build()));
                 }
                 form => {
                     let (mid, fills) = form.fills();
                     let h = fills * size * 0.5;
-                    out.push(ColliderBuilder::cuboid(h.x, h.y, h.z).position(pose(middle(at) + quarter * (mid * size), quarter)).build());
+                    out.push(ColliderBuilder::cuboid(h.x, h.y, h.z).position(pose(middle(&at) + quarter * (mid * size), quarter)).build());
                 }
             }
         }
@@ -849,6 +1021,42 @@ impl Stage {
             out.push(ColliderBuilder::voxels(v(size), &full).build());
         }
         out
+    }
+
+    /// Makes the pieces of a grid solid anew where something has changed.
+    fn mend(&mut self, id: Id) {
+        let Some(l) = self.lives.get_mut(&id) else { return };
+        let (mut rough, Some(body)) = (std::mem::take(&mut l.ground.rough), l.body) else { return };
+        for at in std::mem::take(&mut l.ground.loose) {
+            let piece = laid::piece(at);
+            if rough.contains(&piece) {
+                continue;
+            }
+            let there = l.laid.as_ref().and_then(|laid| laid.get(at)).and_then(|c| self.project.tiles_of(l.node.word("tiles")).tiles.get(c.0 as usize)).is_some_and(|t| t.solid) && !l.node.on("ghost");
+            let hard = l.ground.hard.get(&piece).into_iter().flatten().copied().find(|c| self.world.colliders.get(*c).is_some_and(|c| c.shape().as_voxels().is_some()));
+            match hard.and_then(|c| self.world.colliders.get_mut(c)?.shape_mut().as_voxels_mut()) {
+                Some(cells) => { cells.set_voxel(rapier3d::math::IVector::new(at[0] as i32, at[1] as i32, at[2] as i32), there); }
+                None if there => { rough.insert(piece); }
+                None => {}
+            }
+        }
+        for piece in rough {
+            let l = &self.lives[&id];
+            let parts = if l.node.on("ghost") { Vec::new() } else { self.tiles(l, piece) };
+            let old = self.lives.get_mut(&id).and_then(|l| l.ground.hard.remove(&piece));
+            for c in old.into_iter().flatten() {
+                self.world.remove_collider(c);
+            }
+            let new: Vec<ColliderHandle> = parts.into_iter().map(|mut c| {
+                c.user_data = id as u128;
+                // (It never moves. With a weight, the whole world would be weighed anew for every cell.)
+                c.set_density(0.0);
+                self.world.insert_collider(c, Some(body))
+            }).collect();
+            if let Some(l) = self.lives.get_mut(&id).filter(|_| !new.is_empty()) {
+                l.ground.hard.insert(piece, new);
+            }
+        }
     }
 
     /// Makes what is solid about a node anew.
@@ -917,7 +1125,12 @@ impl Stage {
                 return;
             }
             Kind::Grid => {
-                parts = if n.on("ghost") { Vec::new() } else { self.tiles(l) };
+                self.brighten(id);
+                if let Some(l) = self.lives.get_mut(&id) {
+                    l.ground.hard.clear();
+                    l.ground.loose.clear();
+                    l.ground.rough = l.laid.iter().flat_map(Laid::pieces).collect();
+                }
                 RigidBodyBuilder::fixed()
             }
             Kind::Land => {
@@ -935,6 +1148,9 @@ impl Stage {
         }
         if let Some(l) = self.lives.get_mut(&id) {
             (l.body, l.shape) = (Some(body), shape);
+        }
+        if kind == Kind::Grid {
+            self.mend(id);
         }
     }
 
@@ -1138,13 +1354,16 @@ impl Stage {
     fn harden_all(&mut self) -> bool {
         let stale: Vec<Id> = self.lives.iter().filter(|(_, l)| l.stale).map(|(id, _)| *id).collect();
         stale.iter().for_each(|id| self.harden(*id));
-        !stale.is_empty()
+        let rough: Vec<Id> = self.of(Kind::Grid).iter().filter(|id| self.lives.get(id).is_some_and(|l| !l.ground.rough.is_empty() || !l.ground.loose.is_empty())).copied().collect();
+        rough.iter().for_each(|id| self.mend(*id));
+        !stale.is_empty() || !rough.is_empty()
     }
     /// Makes what is new solid at once, so that it can be asked for before the next step, or in a
     /// scene that is only looked at and never runs.
     pub fn solidify(&mut self) {
         /// So little that nothing moves.
         const NOTHING: f32 = 1e-5;
+        self.finish_filling(true);
         if self.harden_all() {
             self.world.integration_parameters.dt = NOTHING;
             self.world.step();
@@ -1200,6 +1419,7 @@ impl Stage {
         }
         self.clocks(dt);
         self.settle_all();
+        self.finish_filling(false);
         self.harden_all();
         // What is moved by hand carries its solid along; and it becomes one that can push.
         for l in self.lives.values() {
@@ -1568,6 +1788,10 @@ impl Stage {
         };
         let want = self.will(id, dt);
         let gravity = self.gravity;
+        /// So much of somebody has to be under water before they swim, from the feet up.
+        const WADES: f32 = 0.45;
+        let l = &self.lives[&id];
+        let swims = self.wet(l.spot.at + Vec3::Y * l.node.number("tall") * l.spot.size.y * WADES);
         let Some(l) = self.lives.get_mut(&id) else { return };
         l.walk.facing += swung;
         l.node.place.turn.y += swung;
@@ -1577,8 +1801,28 @@ impl Stage {
         l.walk.asked = if hit { 0.0 } else { l.walk.asked + dt };
         let weight = n.number("weight");
         let drops = gravity * weight;
+        let swam = std::mem::replace(&mut l.walk.swims, swims);
         if flies {
             l.velocity += (want - l.velocity) * hold;
+        } else if swims {
+            /// How much of the usual speed is left in water; how fast one rises and sinks there, in
+            /// metres a second; and how quickly one gets to that.
+            const SLOW: f32 = 0.62;
+            const RISES: f32 = 3.4;
+            const SINKS: f32 = 1.3;
+            const DRAG: f32 = 5.0;
+            let up = if held { RISES } else { -SINKS } * weight.signum();
+            let k = 1.0 - (-DRAG * dt).exp();
+            l.velocity += ((want.with_y(0.0) * SLOW).with_y(up) - l.velocity) * k;
+            // At a bank one climbs out.
+            if held && l.walk.blocked {
+                l.velocity.y = l.velocity.y.max(RISES * 1.6);
+            }
+            (l.walk.jumped, l.walk.rising) = (0, false);
+        } else if swam && held && l.walk.blocked {
+            /// High enough for a bank of one cell, in metres.
+            const BANK: f32 = 1.2;
+            l.velocity = want.with_y((2.0 * drops.abs() * BANK).sqrt());
         } else {
             let flat = l.velocity.with_y(0.0);
             l.velocity = (flat + (want.with_y(0.0) - flat) * hold).with_y(l.velocity.y - drops * dt);
@@ -1588,7 +1832,7 @@ impl Stage {
             }
         }
         let (asked, jumps) = (l.walk.asked < FORGIVING, n.number("jump") > 0.0 && !flies && !n.is("moves", "drive"));
-        if asked && jumps && mine {
+        if asked && jumps && mine && !swims {
             self.jump(id, None, false);
         }
         let flat_world = self.flat;
@@ -1660,9 +1904,11 @@ impl Stage {
             }
             l.walk.grounded = grounded;
             // Running into a wall takes the speed.
+            l.walk.blocked = false;
             for a in [0, 2] {
                 if wanted[a].abs() > 1e-4 && (moved[a] / wanted[a]) < 0.25 {
                     l.velocity[a] *= 0.5;
+                    l.walk.blocked = true;
                 }
             }
             moved

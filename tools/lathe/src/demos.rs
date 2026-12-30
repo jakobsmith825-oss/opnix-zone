@@ -1,6 +1,7 @@
 //! Whole small games made with LATHE, each a different kind. They are here to be opened, changed
 //! and learnt from, and a test plays every one of them.
 
+pub mod brightholm;
 pub mod coin_dash;
 pub mod dust_rally;
 pub mod emberhop;
@@ -32,6 +33,7 @@ pub struct Demo {
 
 /// All of them.
 pub const DEMOS: &[Demo] = &[
+    Demo { id: "brightholm", kind: "BLOCK WORLD", teaches: "A WORLD OF CELLS THAT CHANGES, LIGHT IN CAVES, DAY AND NIGHT, A BAG, MAKING THINGS, BUILDING, SAVING", make: brightholm::make },
     Demo { id: "coin_dash", kind: "3D PLATFORMER", teaches: "PLAYERS, COINS, ENEMIES, MOVING PLATFORMS, CO-OP", make: coin_dash::make },
     Demo { id: "lanternwood", kind: "OPEN WORLD RPG", teaches: "QUESTS, TALKING, SHOPS, A BAG, LEVELS, SPELLS, A DUNGEON, A BOSS, SAVING", make: lanternwood::make },
     Demo { id: "wyrmgate", kind: "BOSS FIGHT", teaches: "MODELS WITH BONES, MOVEMENTS FROM CODE, HANDS THAT TAKE HOLD, A DRAGON THAT LOOKS AT YOU", make: wyrmgate::make },
@@ -182,6 +184,11 @@ mod tests {
     }
 
     #[test]
+    fn a_bot_lights_the_tower_of_brightholm() {
+        play("brightholm", include_str!("demos/brightholm/tour.luau"), 400, 0);
+    }
+
+    #[test]
     fn emberhop_can_be_won() {
         play("emberhop", include_str!("demos/emberhop/tour.luau"), 240, 0);
     }
@@ -208,6 +215,36 @@ mod tests {
     #[test]
     fn dust_rally_can_be_won() {
         play("dust_rally", include_str!("demos/dust_rally/tour.luau"), 300, 0);
+    }
+
+    /// It rises, is lit, and what is dug and laid on it is there again after it was kept.
+    #[test]
+    fn an_island_of_blocks_rises_and_is_kept() {
+        let p = Arc::new(brightholm::make().sane());
+        let play = |kept: BTreeMap<String, oz_lathe::value::Value>, menu: &str, more: &str| {
+            let mut p = (*p).clone();
+            p.scripts.insert("hands".into(), format!("function start() wait(0.2) local isle = world.find('Isle') isle:find('{menu}'):send('press', players()[1]) while not isle.ready do wait(0.1) end\n{more}\nend"));
+            p.scenes.get_mut("isle").unwrap().add(TOP, n(Kind::Group, "Hands").runs("hands"));
+            let mut e = Engine::new(Arc::new(p), 1, kept);
+            e.join(Person::new(0, "ANN", glam::Vec3::ONE));
+            e.open("isle");
+            let began = std::time::Instant::now();
+            (0..60 * 22).for_each(|_| e.step());
+            println!("{menu}: {:?} for {} cells", began.elapsed(), e.stage().lives.values().find_map(|l| l.laid.as_ref()).map_or(0, |l| l.len()));
+            assert_eq!(e.said().into_iter().map(|s| (s.text, s.place)).collect::<Vec<_>>(), vec![]);
+            e
+        };
+        let e = play(BTreeMap::new(), "New", "local c = isle:find('Ground'):cell(isle.spawn) isle:lay(c, 'brick') isle:dig(c - vec(0, 1, 0), true)\nisle:touched()");
+        let kept = e.to_save().expect("it is kept by itself");
+        assert!(e.stage().lives.values().any(|l| l.node.name == "Hog"), "hogs graze there");
+        let bricks = |e: &Engine| { let s = e.stage(); let l = s.lives.values().find(|l| l.laid.is_some()).unwrap(); l.laid.as_ref().unwrap().iter().filter(|c| c.1.0 == 11).count() };
+        assert_eq!(bricks(&e), 1);
+        // A friend who comes gets all of it in one message, and one can only be so large.
+        let told = bincode::serialize(&oz_lathe::net::laid(&e.stage())).unwrap().len();
+        println!("to a guest: {} KB", told / 1024);
+        assert!((1_000..2_000_000).contains(&told), "{told}");
+        let e = play(kept, "Continue", "");
+        assert_eq!(bricks(&e), 1, "what was built is there again");
     }
 
     #[test]

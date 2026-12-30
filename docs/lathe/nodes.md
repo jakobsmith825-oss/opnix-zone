@@ -22,6 +22,7 @@ A scene is a tree of these. Scripts read and change every property by its name: 
 | `alive` | boolean | Whether it is still there. Nothing else can be asked of one that is gone. Can only be read. |
 | `player` | Player? | Whose it is, for everything in a player's scene. Can only be read. |
 | `grounded` | boolean | For walkers: it stands on something. Can only be read. |
+| `swims` | boolean | For walkers: it is in water, or in another tile that is `wet`. Can only be read. |
 | `ahead` | vector | The way it looks, 1 long. Can only be read. |
 | `scene` | string | The scene it was made from. Can only be read. |
 | `clock` | number | Seconds since its movement or its time began. Can only be read. |
@@ -50,7 +51,8 @@ Air, light and sound of the place, and the rules of its world. One to a scene.
 
 | Property | Holds | Usually | |
 |---|---|---|---|
-| `look` | "day" \| "dusk" \| "night" \| "space" \| "storm" \| "toxic" \| "candy" \| "snow" \| "own" | "day" | What is seen overhead, and the light that comes from it. `own` takes the colors below. |
+| `look` | "day" \| "dusk" \| "night" \| "space" \| "storm" \| "toxic" \| "candy" \| "snow" \| "own" \| "hours" | "day" | What is seen overhead, and the light that comes from it. `own` takes the colors below; `hours` goes by `hour`, from day to night. |
+| `hour` | number, 0 to 24 | 9 | With `hours`: the time of day. The sun rises at 6, stands highest at 12 and sets at 18; then the moon comes. Scripts let it pass. |
 | `top` | color | `#2a5ab0` | With `own`: the color straight up. |
 | `rim` | color | `#c8dcf0` | With `own`: the color where the sky meets the ground. The haze has it too. |
 | `sun` | number, 0 to 3 | 1 | How bright the sun or moon is, against what is usual for this look. |
@@ -75,6 +77,7 @@ Shows a model, and plays its movements.
 | `model` | name of a model | none | Which model. |
 | `color` | color | `#ffffff` | What its colors are multiplied by. |
 | `glow` | number, 0 to 12 | 0 | How brightly it shines by itself. |
+| `airy` | boolean | false | It is only light in the air: one sees through it, and it throws no shadow. For beams and ghosts. |
 | `clip` | string | none | The movement it makes, from the model's own list. |
 | `pace` | number, 0 to 8 | 1 | How fast it makes it. |
 | `shadow` | boolean | true | Whether it throws a shadow. |
@@ -196,6 +199,8 @@ A wall, a floor, a crate that does not move. A script may move it, and then it c
 | `color` | color | `#ffffff` | Its color, or what its model's colors are multiplied by. |
 | `surface` | "plain" \| "brick" \| "concrete" \| "corroded" \| "sheet" \| "tread" \| "panel" \| "grime" \| "planks" \| "ground" \| "plaster" \| "chipped" \| "tiles" \| "fabric" \| "foliage" \| "stone" \| "sandstone" \| "glyphs" \| "asphalt" \| "sand" \| "lino" \| "grain" \| "enamel" \| "paper" | "plain" | What it is made of, as far as one can see. |
 | `glow` | number, 0 to 12 | 0 | How brightly it shines by itself. 0 is not at all; above 1 it burns. |
+| `airy` | boolean | false | It is only light in the air: one sees through it, and it throws no shadow. For beams, ghosts  and force fields. |
+| `shadow` | boolean | true | It throws a shadow. |
 | `grip` | number, 0 to 2 | 0.7 | How much it holds on to what slides over it. 0 is ice. |
 | `bounce` | number, 0 to 1.5 | 0 | How much it throws back what hits it. 1 gives back everything. |
 | `one_way` | boolean | false | Can be jumped through from below, and stood on. |
@@ -218,6 +223,8 @@ A solid that moves along its path by itself: a lift, a platform, a saw.
 | `color` | color | `#ffffff` | Its color, or what its model's colors are multiplied by. |
 | `surface` | "plain" \| "brick" \| "concrete" \| "corroded" \| "sheet" \| "tread" \| "panel" \| "grime" \| "planks" \| "ground" \| "plaster" \| "chipped" \| "tiles" \| "fabric" \| "foliage" \| "stone" \| "sandstone" \| "glyphs" \| "asphalt" \| "sand" \| "lino" \| "grain" \| "enamel" \| "paper" | "plain" | What it is made of, as far as one can see. |
 | `glow` | number, 0 to 12 | 0 | How brightly it shines by itself. 0 is not at all; above 1 it burns. |
+| `airy` | boolean | false | It is only light in the air: one sees through it, and it throws no shadow. For beams, ghosts  and force fields. |
+| `shadow` | boolean | true | It throws a shadow. |
 | `grip` | number, 0 to 2 | 0.7 | How much it holds on to what slides over it. 0 is ice. |
 | `bounce` | number, 0 to 1.5 | 0 | How much it throws back what hits it. 1 gives back everything. |
 | `path` | {vector} | none | The places it goes to, counted from where it stands. |
@@ -248,6 +255,8 @@ Falls, rolls, tips over and is pushed about.
 | `color` | color | `#ffffff` | Its color, or what its model's colors are multiplied by. |
 | `surface` | "plain" \| "brick" \| "concrete" \| "corroded" \| "sheet" \| "tread" \| "panel" \| "grime" \| "planks" \| "ground" \| "plaster" \| "chipped" \| "tiles" \| "fabric" \| "foliage" \| "stone" \| "sandstone" \| "glyphs" \| "asphalt" \| "sand" \| "lino" \| "grain" \| "enamel" \| "paper" | "plain" | What it is made of, as far as one can see. |
 | `glow` | number, 0 to 12 | 0 | How brightly it shines by itself. 0 is not at all; above 1 it burns. |
+| `airy` | boolean | false | It is only light in the air: one sees through it, and it throws no shadow. For beams, ghosts  and force fields. |
+| `shadow` | boolean | true | It throws a shadow. |
 | `grip` | number, 0 to 2 | 0.7 | How much it holds on to what slides over it. 0 is ice. |
 | `bounce` | number, 0 to 1.5 | 0 | How much it throws back what hits it. 1 gives back everything. |
 | `mass` | number, 0.01 to 10000 | 10 | How heavy it is, in kilograms. |
@@ -322,6 +331,8 @@ A world of cells, painted with tiles: levels from the side, houses, whole block 
 | `cell` | number, 0.1 to 16 | 1 | How large one cell is, in metres. |
 | `cells` | cells | none | What is laid. Paint it in the view. |
 | `ghost` | boolean | false | Is only seen: nobody bumps into it. For what lies behind or in front. |
+| `lit` | boolean | false | Light falls into it from above, and shines from tiles that cast it, but not through what is dense: caves  are dark. For worlds of blocks; these may be very large, too. Tiles can be seen through here, and be crossed pictures. |
+| `far` | number, 0 to 2000 | 0 | When it is `lit`: what is further away than this is not drawn, in metres. 0 draws all of it. |
 | `color` | color | `#ffffff` | What its colors are multiplied by. Darker is farther away. |
 
 ## Joint
@@ -683,16 +694,18 @@ Rows of places with things in them: a bag, a hotbar, a shop. In a `Menu` they ca
 | `color` | color | `#1c2434` | Its color. |
 | `ink` | color | `#ffffff` | The color of its words. |
 | `round` | number, 0 to 100 | 8 | How round its corners are. |
-| `items` | string | none | What is in them, parted by `\|`: names of sprites, with how many. `sword \| potion*3 \| \| key`. `{bag}` shows a variable. |
+| `items` | string | none | What is in them, parted by `\|`: names of sprites, with how many. `sword \| potion*3 \| \| key`. With a minus in front it is faint. `{bag}` shows a variable. |
 | `many` | number, 1 to 100 | 8 | How many places there are. |
 | `columns` | number, 1 to 20 | 4 | How many stand side by side. |
 | `large` | number, 16 to 200 | 56 | How large each is. |
 | `gap` | number, 0 to 60 | 6 | How far they are from each other. |
 | `at` | number, 0 to 100 | 0 | The place that is lit, counted from 1; 0 for none. For a hotbar. |
+| `quick` | boolean | false | Not in a `Menu`: while one plays, `at` is moved with the number keys, the wheel and the  shoulder buttons of a controller. `choose` tells of it. |
 
 A function of one of these names in its script is called when it happens; others listen with `node:on("name", function)`.
 
 * `choose(index: number, item: string, player: Player)` - Somebody chose one: which place, what is in it, and who.
+* `look(index: number, item: string, player: Player)` - The light went to a place in a `Menu`: which, what is in it, and whose it is. For words about it.
 
 ## Dial
 

@@ -196,7 +196,7 @@ impl Desk {
         let h = &mut self.home;
         h.clock += dt;
         let (stage, drawer) = h.back.get_or_insert_with(|| {
-            let p = Arc::new((DEMOS[0].make)());
+            let p = Arc::new((crate::demos::find("coin_dash").unwrap_or(&DEMOS[0]).make)());
             let mut s = Stage::new(p.clone(), 1);
             s.open(&p.about.start);
             (s, Drawer::default())

@@ -25,6 +25,7 @@ pub mod land;
 pub mod act;
 pub mod model;
 pub mod kit;
+pub mod laid;
 pub mod moves;
 pub mod net;
 pub mod project;

@@ -3,6 +3,7 @@
 //! What a game *is* lives in [`oz_lathe`]. Here it gets a picture ([`draw`]), a voice ([`tune`]),
 //! menus and friends ([`player`]), and the [`desk`] it is made at.
 
+pub mod blocks;
 pub mod board;
 pub mod demos;
 pub mod desk;

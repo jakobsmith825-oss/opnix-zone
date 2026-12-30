@@ -120,6 +120,11 @@ impl Sprite {
         }
         out
     }
+    /// Whether something is seen through its first picture.
+    pub fn holed(&self) -> bool {
+        let (w, h) = self.size();
+        (0..w * h).any(|i| self.ink(0, i % w, i / w).is_none())
+    }
     /// How many pixels wide and high.
     pub fn size(&self) -> (usize, usize) {
         self.frames.first().map_or((1, 1), |f| (f.iter().map(|r| r.len()).max().unwrap_or(1).max(1), f.len().max(1)))
@@ -374,9 +379,25 @@ pub struct Tile {
     /// A model shown instead, one cell large.
     #[serde(default)]
     pub model: String,
-    /// A sprite on its sides instead of the plain color. Only for full tiles.
+    /// A sprite on its sides instead of the plain color. Only for full tiles, unless the grid is `lit`.
     #[serde(default)]
     pub sprite: String,
+    /// In a grid that is `lit`: another sprite for its upper side. Empty is the same as all around.
+    #[serde(default)]
+    pub top: String,
+    /// And one for its lower side.
+    #[serde(default)]
+    pub under: String,
+    /// In a grid that is `lit`: how much is seen through it, 0 to 1. For water and glass. (What a sprite
+    /// leaves empty is seen through too: leaves, a window.)
+    #[serde(default)]
+    pub sheer: f32,
+    /// In a grid that is `lit`: how many cells far its light reaches, up to 15. It has the tile's color.
+    #[serde(default)]
+    pub casts: f32,
+    /// Walkers swim in it: they sink slowly, and rise as long as the jump is held.
+    #[serde(default)]
+    pub wet: bool,
     /// It grows together with others that do: where none stands beside it, it gets an edge. A sprite
     /// with 16 pictures says itself what each looks like: 1 for one to the right, 2 left, 4 above, 8 below, added up.
     #[serde(default)]
@@ -400,15 +421,17 @@ pub enum Lay {
     Post,
     /// A thin wall in the middle.
     Fence,
+    /// Two pictures crossed, for what grows. Needs a sprite, and a grid that is `lit`.
+    Cross,
 }
 
 impl Lay {
     /// All of them.
-    pub const ALL: [Lay; 6] = [Lay::Full, Lay::Half, Lay::Plate, Lay::Ramp, Lay::Post, Lay::Fence];
+    pub const ALL: [Lay; 7] = [Lay::Full, Lay::Half, Lay::Plate, Lay::Ramp, Lay::Post, Lay::Fence, Lay::Cross];
     /// The middle and the size of what it fills, in cells.
     pub fn fills(self) -> (Vec3, Vec3) {
         match self {
-            Lay::Full | Lay::Ramp => (Vec3::ZERO, Vec3::ONE),
+            Lay::Full | Lay::Ramp | Lay::Cross => (Vec3::ZERO, Vec3::ONE),
             Lay::Half => (Vec3::new(0.0, -0.25, 0.0), Vec3::new(1.0, 0.5, 1.0)),
             Lay::Plate => (Vec3::new(0.0, -0.45, 0.0), Vec3::new(1.0, 0.1, 1.0)),
             Lay::Post => (Vec3::ZERO, Vec3::new(0.3, 1.0, 0.3)),
@@ -427,7 +450,7 @@ pub struct Tiles {
 impl Tile {
     /// One of this form and color.
     pub fn new(name: &str, form: Lay, paint: &str, surface: &str) -> Self {
-        Self { name: name.into(), form, color: color(paint).unwrap_or(Vec3::ONE), surface: surface.into(), glow: 0.0, model: String::new(), sprite: String::new(), joins: false, solid: true }
+        Self { name: name.into(), form, color: color(paint).unwrap_or(Vec3::ONE), surface: surface.into(), glow: 0.0, model: String::new(), sprite: String::new(), top: String::new(), under: String::new(), sheer: 0.0, casts: 0.0, wet: false, joins: false, solid: true }
     }
     /// Shining so much.
     pub fn lit(mut self, glow: f32) -> Self {
@@ -437,6 +460,36 @@ impl Tile {
     /// With this sprite on its sides, and edges where it ends.
     pub fn drawn(mut self, sprite: &str) -> Self {
         (self.sprite, self.joins) = (sprite.into(), true);
+        self
+    }
+    /// With this sprite on all of its sides, as it is.
+    pub fn faced(mut self, sprite: &str) -> Self {
+        self.sprite = sprite.into();
+        self
+    }
+    /// With other sprites above and below.
+    pub fn capped(mut self, top: &str, under: &str) -> Self {
+        (self.top, self.under) = (top.into(), under.into());
+        self
+    }
+    /// So much is seen through it.
+    pub fn sheer(mut self, much: f32) -> Self {
+        self.sheer = much;
+        self
+    }
+    /// Its light reaches so many cells.
+    pub fn casts(mut self, cells: f32) -> Self {
+        self.casts = cells;
+        self
+    }
+    /// Shown as this model.
+    pub fn shaped(mut self, model: &str) -> Self {
+        self.model = model.into();
+        self
+    }
+    /// One swims in it.
+    pub fn wet(mut self) -> Self {
+        (self.wet, self.solid) = (true, false);
         self
     }
     /// Nobody bumps into it.
@@ -453,7 +506,7 @@ impl Default for Tiles {
             Tile::new("grass", Lay::Full, "#5a9a44", "ground"), Tile::new("earth", Lay::Full, "#7a5a40", "ground"), Tile::new("stone", Lay::Full, "#8a8e98", "stone"), Tile::new("brick", Lay::Full, "#a85a44", "brick"),
             Tile::new("wood", Lay::Full, "#a87a4a", "planks"), Tile::new("metal", Lay::Full, "#7a8494", "panel"), Tile::new("sand", Lay::Full, "#d8bc84", "sand"), Tile::new("snow", Lay::Full, "#e8f0fa", "plaster"),
             Tile::new("step", Lay::Half, "#8a8e98", "stone"), Tile::new("ramp", Lay::Ramp, "#8a8e98", "stone"), Tile::new("plank", Lay::Plate, "#a87a4a", "planks"), Tile::new("post", Lay::Post, "#7a5a40", "grain"),
-            Tile::new("fence", Lay::Fence, "#7a5a40", "planks"), Tile::new("light", Lay::Full, "#ffd890", "plain").lit(2.5), Tile::new("lava", Lay::Full, "#ff5a1a", "plain").lit(2.2).air(), Tile::new("water", Lay::Full, "#3a7ac8", "enamel").air(),
+            Tile::new("fence", Lay::Fence, "#7a5a40", "planks"), Tile::new("light", Lay::Full, "#ffd890", "plain").lit(2.5).casts(14.0), Tile::new("lava", Lay::Full, "#ff5a1a", "plain").lit(2.2).casts(12.0).air(), Tile::new("water", Lay::Full, "#3a7ac8", "enamel").air(),
         ] }
     }
 }
