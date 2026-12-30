@@ -213,6 +213,11 @@ impl Car {
         })
     }
 
+    /// Whether it can stand there: nothing sticks into it.
+    pub fn fits(&self, places: &Places) -> bool {
+        self.meets(places, Vec2::ZERO).is_none()
+    }
+
     /// Where the eyes of whoever sits there are, as the car sees it.
     pub fn eyes(&self, seat: u8) -> Vec3 {
         let f = self.kind.facts();

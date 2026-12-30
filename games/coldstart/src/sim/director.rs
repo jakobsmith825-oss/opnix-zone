@@ -31,13 +31,15 @@ pub const MOST_FOES: usize = 44;
 const PARADE_FROM: i32 = 70;
 /// Squares of land to all sides whose cars are there: as far as anybody sees.
 const CARS_FROM: i32 = 2;
+/// How often a place for a car is looked for.
+const CAR_TRIES: usize = 60;
 /// How often a place for something to happen is looked for.
 const EVENT_TRIES: usize = 20;
 /// How near a chunk has to be for whoever lives in it to be there, and how far off they are let go.
 const WAKES: f32 = 62.0;
 const LETS_GO: f32 = 150.0;
-/// Seconds between one thing happening on the road and the next, about.
-const HAPPENS_EVERY: f32 = 85.0;
+/// How often one of the [`HAPPENINGS`] is drawn again when it was here lately.
+const DRAWS: usize = 14;
 /// Steps between one thing falling from the sky and the next.
 const RAIN_EVERY: u64 = 40;
 /// How many of the falling stars have a piece of the sun in them.
@@ -57,7 +59,6 @@ pub struct Director {
     /// Who sits at the top of a tower: nobody, when they were let go alive and have to come back.
     thrones: HashMap<IVec2, Option<u32>>,
     cars: HashMap<IVec2, bool>,
-    next_event: f32,
     next_wave: f32,
     /// Called by a scream: where, and how many.
     pub owed: Vec<(Vec3, usize)>,
@@ -116,6 +117,7 @@ impl Event {
 impl Game {
     pub(super) fn direct(&mut self, dt: f32) {
         self.events_step(dt);
+        self.encounters_step(dt);
         if !self.steps.is_multiple_of(20) { return }
         let dt = dt * 20.0;
         if self.director.day != Some(self.day()) {
@@ -127,11 +129,7 @@ impl Game {
         self.let_go();
         for (at, many) in std::mem::take(&mut self.director.owed) { self.wave(at, many, 26.0, 40.0) }
         self.night(dt);
-        self.director.next_event -= dt;
-        if self.director.next_event <= 0.0 {
-            self.director.next_event = self.rng.range(0.6, 1.4) * HAPPENS_EVERY;
-            self.happen();
-        }
+        self.pace_step(dt);
     }
 
     /// Those who live in the places near enough.
@@ -243,7 +241,7 @@ impl Game {
     pub fn wave(&mut self, to: Vec3, many: usize, near: f32, far: f32) {
         let level = level_at(xz(to));
         for _ in 0..many {
-            if self.foes.len() >= MOST_FOES { return }
+            if self.foes.len() >= MOST_FOES && !self.makes_room() { return }
             let Some(at) = self.out_of_sight(to, near, far) else { continue };
             let chance = self.rng.unit();
             let kind = who_walks(level, true, chance);
@@ -259,8 +257,21 @@ impl Game {
         }
     }
 
+    /// Whoever sleeps furthest from everybody goes, for those who are coming. False when nobody can be spared.
+    fn makes_room(&mut self) -> bool {
+        /// Nearer than this (m) nobody disappears.
+        const MISSED: f32 = 34.0;
+        let all: Vec<Vec3> = self.everybody().collect();
+        let far = |f: &Foe| all.iter().map(|a| a.distance(f.at)).fold(f32::MAX, f32::min);
+        let mut can: Vec<(f32, u32)> = self.foes.iter().filter(|f| f.alive() && f.side == Side::Wild && !f.awake() && !f.mind.calm && !f.mind.pit && !f.mind.hunter && f.quest.is_none() && f.name.is_none() && !f.kind.facts().great).map(|f| (far(f), f.id)).filter(|f| f.0 > MISSED).collect();
+        can.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let Some((_, id)) = can.into_iter().find(|(_, id)| self.foes.iter().find(|f| f.id == *id).is_some_and(|f| !self.witnessed(f.at))) else { return false };
+        self.foes.retain(|f| f.id != id);
+        true
+    }
+
     /// Somewhere nobody is looking, if there is such a place.
-    fn out_of_sight(&mut self, to: Vec3, near: f32, far: f32) -> Option<Vec3> {
+    pub(super) fn out_of_sight(&mut self, to: Vec3, near: f32, far: f32) -> Option<Vec3> {
         let mut seen = None;
         for _ in 0..14 {
             let (a, r) = (self.rng.range(0.0, TAU), self.rng.range(near, far));
@@ -358,10 +369,34 @@ impl Game {
 
     // ---- What happens ----
 
-    fn happen(&mut self) {
-        if self.events.iter().filter(|e| e.waits()).count() > self.players() { return }
-        let who: Vec<(Vec3, Vec3)> = std::iter::once((self.hero.at, self.hero.vel)).chain(self.mates.iter().map(|m| (m.at, m.pose.vel))).filter(|p| !Self::in_sanctuary(p.0)).collect();
-        let Some((at, vel)) = self.rng.pick(&who).copied() else { return };
+    /// Whether something can stand out there: not in a house, a wall, a car or a sanctuary.
+    fn has_room(&self, at: Vec3) -> bool {
+        const ASIDE: f32 = 4.0;
+        !Self::in_sanctuary(at) && self.places.blocked(at + Vec3::Y * 0.4, 0.8, 1.6).is_none() && self.places.at(at).is_some_and(|k| k.home(at + Vec3::Y * 0.5).is_none()) && self.cars.iter().all(|c| c.at.distance(at) > ASIDE)
+    }
+    /// Whether one can get out of there toward somewhere, and is not shut in behind a wall.
+    fn can_walk(&self, from: Vec3, to: Vec3) -> bool {
+        const PART: f32 = 14.0;
+        const NEAR: f32 = 2.5;
+        let d = xz(to - from);
+        let p = xz(from) + d.clamp_length_max(PART);
+        let to = if d.length() > PART { Vec3::new(p.x, self.places.ground(p.x, p.y), p.y) } else { to };
+        // Whatever stands just there: round it is as good.
+        let got = |to: Vec3| { let way = super::path::find_far(&self.places, from, to, 0.35, super::body::TALL, false, super::path::Looks { most: 700, windows: false }); way.points.last().is_some_and(|p| xz(*p - to).length() < NEAR) };
+        let side = Vec2::new(-d.y, d.x).normalize_or_zero() * 5.0;
+        got(to) || [side, -side].into_iter().any(|s| { let q = xz(to) + s; got(Vec3::new(q.x, self.places.ground(q.x, q.y), q.y)) })
+    }
+
+    /// One of the [`HAPPENINGS`] that `fits`, near somebody who goes this way: which, if there was room.
+    pub(super) fn happen(&mut self, at: Vec3, vel: Vec3, fits: impl Fn(usize) -> bool) -> Option<usize> {
+        let (spot, road) = self.event_spot(at, vel)?;
+        let what = (0..DRAWS).map(|_| pick(road, self.rng.unit())).find(|w| fits(*w))?;
+        self.begin_event(what, spot, None);
+        Some(what)
+    }
+
+    /// Where something could happen now, near somebody who goes this way and seen by nobody, and whether that is on a road.
+    pub fn event_spot(&mut self, at: Vec3, vel: Vec3) -> Option<(Vec3, bool)> {
         // Ahead of where they are going, if they are going anywhere.
         let ahead = xz(vel);
         let fast = ahead.length();
@@ -377,12 +412,10 @@ impl Game {
             let road = self.places.world.roads_near(p).iter().any(|d| *d < 9.0);
             let y = self.places.ground(p.x, p.y);
             let spot = Vec3::new(p.x, y, p.y);
-            if self.places.at(spot).is_none() || self.places.at(spot).is_some_and(|k| k.home(spot + Vec3::Y * 0.5).is_some() || k.people.len() > 3) || self.places.blocked(spot + Vec3::Y * 0.4, 0.8, 1.6).is_some() || Self::in_sanctuary(spot) { continue }
-            if self.witnessed(spot) { continue }
-            let chance = self.rng.unit();
-            self.begin_event(pick(road, chance), spot, None);
-            return;
+            if self.places.at(spot).is_none_or(|k| k.people.len() > 3) || !self.has_room(spot) || self.witnessed(spot) || !self.can_walk(spot, at) { continue }
+            return Some((spot, road));
         }
+        None
     }
 
     /// Puts one of them somewhere.
@@ -392,6 +425,7 @@ impl Game {
         let turn = turn.unwrap_or_else(|| f.turns[self.rng.below(f.turns.len())]);
         let e = Event { id, what: what as u8, turn, call: self.rng.below(f.calls.len()) as u8, at, yaw: self.rng.range(0.0, TAU), stage: Stage::Waits, goal: at };
         self.events.push(e);
+        self.worth_telling(at);
         self.tell(Tell::Speech { at: at + Vec3::Y * 1.9, words: e.calls().into() });
         self.tell(Tell::Cue { cue: e.cue(), at });
         self.tell_events();
@@ -464,10 +498,17 @@ impl Game {
     }
 
     /// One thing out of the sky, beside where it was asked for.
-    fn rains(&mut self, at: Vec3) {
+    pub(super) fn rains(&mut self, at: Vec3) {
         let mut rng = self.rng.fork();
-        let (a, r) = (rng.range(0.0, TAU), rng.range(1.5, 7.0));
-        let from = at + Vec3::new(a.cos() * r, 11.0, a.sin() * r);
+        // Not onto a roof: nobody gets it from there.
+        let mut from = at + Vec3::Y * 11.0;
+        for _ in 0..12 {
+            let (a, r) = (rng.range(0.0, TAU), rng.range(1.5, 7.0));
+            let p = at + Vec3::new(a.cos() * r, 0.6, a.sin() * r);
+            if self.places.roofed(p) || self.places.blocked(p, 0.3, 11.0).is_some() || !self.places.sees(at + Vec3::Y, p) { continue }
+            from = p + Vec3::Y * 10.4;
+            break;
+        }
         if rng.chance(0.2) {
             let item = super::loot::thing(&mut rng, level_at(xz(at)).max(1), 1.6, Rare::Plain, None);
             self.throw(Loot::Item(item), from, 0.6);
@@ -480,8 +521,22 @@ impl Game {
     /// A row of them on their way to somewhere, past here. They mind nobody.
     fn parade(&mut self, at: Vec3) {
         const LONG: f32 = 62.0;
-        let a = self.rng.range(0.0, TAU);
-        let way = Vec2::from_angle(a);
+        const PACE: i32 = 3;
+        // The way on which they have the most room: a street, mostly.
+        let begins = self.rng.range(0.0, TAU);
+        let free = |a: f32| {
+            let way = Vec2::from_angle(a);
+            let line = xz(at) + Vec2::new(-way.y, way.x) * 4.5;
+            let room = |m: i32| {
+                const STEEP: f32 = 1.8;
+                let (p, q) = (line + way * (m * PACE) as f32, line + way * ((m + 1) * PACE) as f32);
+                let y = self.places.ground(p.x, p.y);
+                (self.places.ground(q.x, q.y) - y).abs() < STEEP && self.places.blocked(Vec3::new(p.x, y + 0.5, p.y), 0.6, 1.6).is_none()
+            };
+            // From them outward, for as far as nothing is in the way.
+            [1, -1].into_iter().map(|s| (0..LONG as i32 / PACE).take_while(|m| room(m * s)).count()).min().unwrap_or(0)
+        };
+        let way = Vec2::from_angle((0..24).map(|n| begins + n as f32 * TAU / 24.0).max_by_key(|a| free(*a)).unwrap_or(begins));
         let side = Vec2::new(-way.y, way.x) * 4.5;
         let on = |g: &Self, along: f32, off: f32| { let p = xz(at) + side * (1.0 + off) + way * along; Vec3::new(p.x, g.places.ground(p.x, p.y) + 0.05, p.y) };
         let level = level_at(xz(at)).max(1);
@@ -493,7 +548,7 @@ impl Game {
             // Two by two, and somebody tall in front.
             let kind = if i == 0 && level >= 3 { Kind::Lineman } else { kind };
             let p = on(self, -begins - (i / 2) as f32 * 1.9, (i % 2) as f32 * 0.32);
-            if self.places.blocked(p + Vec3::Y * 0.1, 0.35, 1.6).is_some() { continue }
+            let Some(p) = self.places.free_near(p, 0.35, 1.6, 4.5) else { continue };
             let to = on(self, LONG, (i % 2) as f32 * 0.32);
             let f = self.comes_in(kind, level, p);
             (f.mood, f.yaw) = (Mood::Walk, toward(way));
@@ -501,7 +556,7 @@ impl Game {
         }
     }
 
-    fn thank(&mut self, at: Vec3, learned: f32) {
+    pub(super) fn thank(&mut self, at: Vec3, learned: f32) {
         let level = f32::from(level_at(xz(at)));
         self.tell(Tell::Paid { tokens: 0, learned: learned * (1.0 + 0.15 * level), words: String::new() });
     }
@@ -525,6 +580,7 @@ impl Game {
             if let Some(h) = e.facts().asks { self.tell_one(who, Tell::Refund(vec![h])) }
             return;
         }
+        self.worth_telling(e.at);
         let level = level_at(xz(e.at));
         let words = turned(e.turn);
         let mut words = words[self.rng.below(words.len())].to_string();
@@ -586,7 +642,7 @@ impl Game {
                     let p = at + Vec3::new(a.cos(), 0.0, a.sin()) * far;
                     self.places.chunk(chunk_of(p));
                     goal = Vec3::new(p.x, self.places.ground(p.x, p.z), p.z);
-                    if self.places.blocked(goal + Vec3::Y * 0.4, 0.6, 1.5).is_none() && self.places.at(goal).is_some_and(|k| k.home(goal + Vec3::Y).is_none()) { break }
+                    if self.has_room(goal) && self.can_walk(goal, at) { break }
                 }
                 self.events[n].goal = goal;
                 stage = Stage::Race(34.0);
@@ -623,7 +679,7 @@ impl Game {
                     let p = at + Vec3::new(a.cos(), 0.0, a.sin()) * r;
                     self.places.chunk(chunk_of(p));
                     spot = Vec3::new(p.x, self.places.ground(p.x, p.z) + 0.1, p.z);
-                    if !Self::in_sanctuary(spot) && self.places.blocked(spot, 0.9, 2.2).is_none() && self.places.at(spot).is_some_and(|k| k.home(spot + Vec3::Y).is_none()) { break }
+                    if self.has_room(spot) && self.places.blocked(spot, 0.9, 2.2).is_none() && self.can_walk(spot, at) { break }
                 }
                 let f = kind.facts();
                 let pays = (30.0 + 9.0 * f.threat * (1.0 + 0.15 * f32::from(level))) as u16;
@@ -633,11 +689,18 @@ impl Game {
             }
             Turn::Wheels => {
                 let kind = if e.facts().name.contains("BIKE") { CarKind::Bike } else { [CarKind::Hatch, CarKind::Pickup, CarKind::Bike, CarKind::Van][self.rng.below(4)] };
-                let near = [Vec3::new(3.5, 0.0, 0.0), Vec3::new(-3.5, 0.0, 0.0), Vec3::new(0.0, 0.0, 3.5), Vec3::new(0.0, 0.0, -3.5)];
-                let spot = near.into_iter().map(|d| at + d).find(|p| self.places.blocked(*p + Vec3::Y * 0.5, 1.3, 1.0).is_none()).unwrap_or(at + near[0]);
                 let id = self.new_id();
-                let yaw = self.rng.range(0.0, TAU);
-                let mut car = Car::new(id, kind, Vec3::new(spot.x, self.places.ground(spot.x, spot.z) + 0.2, spot.z), yaw, 0.9);
+                // Where all of it has room, and one can get in.
+                let mut car = Car::new(id, kind, at, 0.0, 0.9);
+                for n in 0..CAR_TRIES {
+                    let p = xz(at) + Vec2::from_angle(self.rng.range(0.0, TAU)) * (3.5 + 6.0 * n as f32 / CAR_TRIES as f32);
+                    car = Car::new(id, kind, Vec3::new(p.x, self.places.ground(p.x, p.y) + 0.2, p.y), self.rng.range(0.0, TAU), 0.9);
+                    let half = car.half();
+                    let clear = self.everybody().chain(self.cars.iter().map(|c| c.at)).chain(self.foes.iter().map(|f| f.at)).all(|o| o.distance(car.at) > half.z + 1.0);
+                    let door = car.out(Vec3::new(-half.x - 0.7, 0.3, 0.0));
+                    if clear && car.fits(&self.places) && self.places.blocked(door, 0.35, 1.5).is_none() && self.can_walk(door, at) { break }
+                }
+                let spot = car.at;
                 (car.fuel, car.used, car.lamps) = (car.kind.facts().tank * 0.7, true, true);
                 self.cars.push(car);
                 self.show_car(id);

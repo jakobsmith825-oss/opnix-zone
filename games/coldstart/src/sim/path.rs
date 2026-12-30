@@ -23,6 +23,20 @@ pub struct Way {
 
 /// Looks for a way. One that does not get all the way ends where it came nearest.
 pub fn find(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks: bool) -> Way {
+    find_far(places, from, to, wide, tall, breaks, Looks { most: MOST, windows: true })
+}
+
+/// How hard somebody looks for a way.
+#[derive(Clone, Copy, Debug)]
+pub struct Looks {
+    /// At how many places at the most.
+    pub most: usize,
+    /// Whether windows are ways: they are for whoever comes in at them, and not for whoever only walks.
+    pub windows: bool,
+}
+
+/// The same, for whoever wants to know better and has the time, or does not climb.
+pub fn find_far(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks: bool, looks: Looks) -> Way {
     let wide = wide.min(0.42);
     let tall = tall.min(1.9);
     let key = |p: Vec3| IVec3::new(p.x.round() as i32, (p.y * 1.25).round() as i32, p.z.round() as i32);
@@ -50,12 +64,13 @@ pub fn find(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks:
             break;
         }
         looked += 1;
-        if looked > MOST {
+        if looked > looks.most {
             break;
         }
         // Doors are seldom where the steps fall: from near one, straight to its middle and out behind it.
         let here = super::world::chunk_of(at);
         for (n, g) in places.made.get(&here).iter().flat_map(|k| k.gates.iter().enumerate()) {
+            if !g.door && !looks.windows { continue }
             let foot = g.mid.y - g.half.y;
             let off = Vec2::new(at.x - g.mid.x, at.z - g.mid.z);
             if off.length() > 1.9 || at.y > foot + 0.5 || at.y < foot - if g.door { 0.5 } else { 1.4 } { continue }
@@ -92,7 +107,7 @@ pub fn find(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks:
             let short = Vec2::new(p.x, p.z).distance(want) > 0.3;
             if short {
                 match hit {
-                    Some(What::Gate(c, n)) if breaks => {
+                    Some(What::Gate(c, n)) if breaks && (looks.windows || places.made.get(&c).is_none_or(|k| k.gates[usize::from(n)].door)) => {
                         let s = places.shut(c, n);
                         more += DOOR + BOARD * f32::from(s.boards);
                         through = hit;
@@ -144,7 +159,7 @@ pub fn find(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks:
         let Some(from) = s.from else { break };
         k = from;
         steps += 1;
-        if steps > MOST {
+        if steps > looks.most {
             break;
         }
     }
