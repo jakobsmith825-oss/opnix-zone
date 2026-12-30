@@ -799,7 +799,11 @@ A view of the world.
 * `pub fn yaw(&self) -> f32` - Radians to the left it looks.
 
 ```rust
-pub struct Eye { /* private fields */ }
+pub struct Eye {
+    /// The mouse is a pointer in what it saw last, not a head that turns.
+    pub points: bool,
+    // and private fields
+}
 ```
 
 One player's eye, which remembers where it was.
@@ -1658,7 +1662,7 @@ pub struct Action {
     pub about: String,
     /// Up to two keys or mouse buttons, by the names in the settings: `SPACE`, `MOUSE_LEFT`.
     pub keys: Vec<String>,
-    /// The controller's button: `south`, `right_trigger`...
+    /// The controller's button: `south`, `right_trigger`... Empty: none.
     pub pad: String,
 }
 ```
@@ -2083,10 +2087,14 @@ pub struct Hands {
     pub held: u16,
     /// How often each has been pressed, going round at 256: none is lost on the way.
     pub taps: [u8; crate::project::MOST_ACTIONS],
+    /// The line under their mouse pointer, where a camera has one: from where, and which way, 1 long.
+    pub mouse: Option<(Vec3, Vec3)>,
 }
 ```
 
 What somebody's hands do.
+
+* `pub fn over(&self, height: f32) -> Option<Vec3>` - The place under the mouse pointer at that height.
 
 ```rust
 pub struct Person {

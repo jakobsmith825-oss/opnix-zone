@@ -23,7 +23,7 @@ pub struct Action {
     pub about: String,
     /// Up to two keys or mouse buttons, by the names in the settings: `SPACE`, `MOUSE_LEFT`.
     pub keys: Vec<String>,
-    /// The controller's button: `south`, `right_trigger`...
+    /// The controller's button: `south`, `right_trigger`... Empty: none.
     pub pad: String,
 }
 

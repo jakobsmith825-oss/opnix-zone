@@ -532,6 +532,9 @@ kinds! {
         /// What stands between it and whom it looks after turns see-through: trees, posts, roofs.
         /// Walls that can be walked into still push it nearer from behind.
         through: Sort::Flag => true,
+        /// The mouse is a pointer while one plays, for games of building and choosing: `player:over` says
+        /// what it points at, and buttons and quick `Slots` on the screen can be clicked without a menu.
+        points: Sort::Flag => false,
         /// Used now. The first that is on is taken.
         on: Sort::Flag => true,
     }], signals [];

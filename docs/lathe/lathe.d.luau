@@ -33,6 +33,10 @@ declare class Player
     rumble: (self: Player, hard: number, seconds: number?) -> ()
     --- This player's screen lights up for a moment.
     flash: (self: Player, color: (vector | string)?, strong: number?) -> ()
+    --- The place under this player's mouse pointer, at that height; for a `Camera` that `points`. Nothing
+    --- while a controller is in hand, or the pointer is on a button or a plate of the screen.
+    --- `local at = player:over(0)`
+    over: (self: Player, height: number?) -> vector?
     --- Puts them back to their start; brings them back in if they are gone.
     bring: (self: Player) -> Node?
     --- For bots: which way they push, in the world.

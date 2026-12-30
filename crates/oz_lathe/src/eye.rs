@@ -47,6 +47,8 @@ pub struct Eye {
     camera: Id,
     focus: Option<Vec3>,
     far: f32,
+    /// The mouse is a pointer in what it saw last, not a head that turns.
+    pub points: bool,
 }
 
 /// How near a wall the eye may come.
@@ -69,12 +71,13 @@ impl Eye {
     /// What somebody sees now, with their hands turned this way. `k` is how far between the last
     /// step and this one it is shown.
     pub fn see(&mut self, stage: &Stage, person: u8, yaw: f32, pitch: f32, k: f32, dt: f32) -> View {
+        self.points = false;
         let node = stage.person(person).map_or(0, |p| p.node);
         let usable = |l: &crate::stage::Live| l.node.kind == Kind::Camera && l.node.on("on") && !l.node.hidden;
         let mine = stage.lives.iter().find(|(_, l)| usable(l) && l.owner == Some(person));
         let Some((id, l)) = mine.or_else(|| stage.lives.iter().find(|(_, l)| usable(l) && l.owner.is_none())) else { return View::default() };
         if *id != self.camera {
-            *self = Self { camera: *id, focus: None, far: l.node.number("far") };
+            *self = Self { camera: *id, focus: None, far: l.node.number("far"), points: false };
         }
         let n = &l.node;
         let spot = l.was.toward(&l.spot, k);
@@ -112,6 +115,7 @@ impl Eye {
         let far = n.number("far") + spread * 1.5;
         let flat = n.on("flat").then(|| 2.0 * far * (wide.to_radians() * 0.5).tan() * 9.0 / 16.0);
         let through = n.on("through");
+        self.points = n.on("points");
         let base = View { wide, flat, clear: (through && somebody).then_some(focus), ..View::default() };
         let hand = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
         match view.as_str() {

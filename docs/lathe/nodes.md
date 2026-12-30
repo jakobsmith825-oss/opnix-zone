@@ -408,6 +408,7 @@ The eye. One that stands in a player's scene is that player's own.
 | `soft` | number, 0 to 2 | 0.12 | How softly it comes after. 0 is stuck to them. |
 | `ahead` | number, 0 to 20 | 0 | How far it looks ahead of someone who runs, in metres. |
 | `through` | boolean | true | What stands between it and whom it looks after turns see-through: trees, posts, roofs.  Walls that can be walked into still push it nearer from behind. |
+| `points` | boolean | false | The mouse is a pointer while one plays, for games of building and choosing: `player:over` says  what it points at, and buttons and quick `Slots` on the screen can be clicked without a menu. |
 | `on` | boolean | true | Used now. The first that is on is taken. |
 
 ## Timer

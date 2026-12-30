@@ -5,6 +5,7 @@ pub mod brightholm;
 pub mod coin_dash;
 pub mod dust_rally;
 pub mod emberhop;
+pub mod hearthroad;
 pub mod lanternwood;
 pub mod last_watch;
 pub mod moonboxes;
@@ -34,6 +35,7 @@ pub struct Demo {
 /// All of them.
 pub const DEMOS: &[Demo] = &[
     Demo { id: "brightholm", kind: "Block world", teaches: "A world of cells that changes, light in caves, day and night, a bag, making things, building, saving", make: brightholm::make },
+    Demo { id: "hearthroad", kind: "Tower defence", teaches: "Building with a pointer or a pad, towers that grow, waves, hundreds from one script, stars, a menu of its own", make: hearthroad::make },
     Demo { id: "coin_dash", kind: "3D platformer", teaches: "Players, coins, enemies, moving platforms, co-op", make: coin_dash::make },
     Demo { id: "lanternwood", kind: "Open world RPG", teaches: "Quests, talking, shops, a bag, levels, spells, a dungeon, a boss, saving", make: lanternwood::make },
     Demo { id: "wyrmgate", kind: "Boss fight", teaches: "Models with bones, movements from code, hands that take hold, a dragon that looks at you", make: wyrmgate::make },
@@ -217,6 +219,121 @@ mod tests {
         play("dust_rally", include_str!("demos/dust_rally/tour.luau"), 300, 0);
     }
 
+    /// What a variable of a node's script holds, as it is written.
+    fn holds(e: &Engine, node: &str, name: &str) -> String {
+        let id = e.stage().find(0, node).unwrap_or(0);
+        e.variables(id).iter().find(|v| v.0 == name).map_or(String::new(), |v| v.1.trim_matches('"').to_string())
+    }
+
+    /// Plays HEARTHROAD with a bot until it is over: whether it won, and how many waves came.
+    fn hold_the_road(how: &str, builds: bool) -> (bool, usize) {
+        /// Three times as fast, all waves are over in so many seconds.
+        const LONG: usize = 60 * 420;
+        let mut p = hearthroad::make();
+        p.scripts.insert("tour".into(), include_str!("demos/hearthroad/tour.luau").into());
+        p.scenes.get_mut("valley").unwrap().add(TOP, n(Kind::Group, "Tour").runs("tour").var("how", how).var("builds", builds));
+        let mut e = Engine::new(Arc::new(p.sane()), 1, BTreeMap::new());
+        e.join(Person::new(0, "ANN", glam::Vec3::ONE));
+        e.open("valley");
+        let began = std::time::Instant::now();
+        let mut slowest = 0.0f32;
+        for step in 0..LONG {
+            let one = std::time::Instant::now();
+            e.step();
+            slowest = slowest.max(one.elapsed().as_secs_f32());
+            let said = e.said();
+            said.iter().for_each(|s| println!("{}", s.text));
+            assert!(!said.iter().any(|s| s.wrong), "after {} seconds", step / 60);
+            if step % 60 == 0 && holds(&e, "Tour", "done") == "true" {
+                println!("{} seconds played in {:?}, the slowest step {:.1} ms", step / 60, began.elapsed(), slowest * 1000.0);
+                return (holds(&e, "Tour", "won") == "true", holds(&e, "Keep", "wave").parse().unwrap_or(0));
+            }
+        }
+        panic!("it has no end");
+    }
+
+    #[test]
+    fn the_hearth_is_held_with_towers_and_lost_without() {
+        assert_eq!(hold_the_road("normal", true), (true, 15), "sensible towers win");
+        assert_eq!(hold_the_road("hard", true), (true, 15), "even when it is hard");
+        let (won, waves) = hold_the_road("easy", false);
+        assert!(!won && waves < 6, "nothing built is lost soon, even when it is easy: {waves}");
+    }
+
+    /// Everything is built, made stronger and sold with a stick, with keys and with a pointer.
+    #[test]
+    fn towers_are_built_by_stick_by_keys_and_by_pointer() {
+        let p = Arc::new(hearthroad::make().sane());
+        let mut e = Engine::new(p.clone(), 1, BTreeMap::new());
+        e.join(Person::new(0, "ANN", glam::Vec3::ONE));
+        e.join(Person::new(1, "BOB", glam::Vec3::X));
+        e.open("valley");
+        let mut hands = [oz_lathe::stage::Hands::default(), oz_lathe::stage::Hands::default()];
+        fn run(e: &mut Engine, hands: &[oz_lathe::stage::Hands; 2], steps: usize) {
+            for _ in 0..steps {
+                (0..2).for_each(|who| e.hands(who, hands[who as usize]));
+                e.step();
+            }
+            assert_eq!(e.said().into_iter().filter(|s| s.wrong).collect::<Vec<_>>(), vec![]);
+        }
+        let press = |e: &mut Engine, hands: &mut [oz_lathe::stage::Hands; 2], who: usize, id: &str| {
+            let i = p.about.actions.iter().position(|a| a.id == id).unwrap_or_else(|| panic!("no action {id}"));
+            hands[who].taps[i] = hands[who].taps[i].wrapping_add(1);
+            hands[who].held |= 1 << i;
+            run(e, hands, 2);
+            hands[who].held = 0;
+            run(e, hands, 2);
+        };
+        let coins = |e: &Engine| holds(e, "Keep", "coins").parse::<i32>().unwrap();
+        run(&mut e, &hands, 30);
+        // The menu of its own begins it.
+        let normal = e.stage().find(0, "Normal").unwrap();
+        e.handle(normal, oz_lathe::value::Value::Flag(true), 0);
+        run(&mut e, &hands, 30);
+        assert_eq!(holds(&e, "Keep", "playing"), "true");
+        assert_eq!(coins(&e), 180);
+        // A bow where the hand begins, then the hand goes one place on for a stick held shortly.
+        press(&mut e, &mut hands, 0, "build");
+        assert_eq!((holds(&e, "Keep", "built").as_str(), coins(&e)), ("1", 130));
+        let cell = |e: &Engine| holds(e, "Hand", "cell").parse::<i32>().unwrap();
+        let was = cell(&e);
+        hands[0].step.x = 1.0;
+        run(&mut e, &hands, 6);
+        hands[0].step.x = 0.0;
+        run(&mut e, &hands, 2);
+        assert_eq!(cell(&e), was + 1, "one push, one place");
+        press(&mut e, &mut hands, 0, "tower_3");
+        press(&mut e, &mut hands, 0, "build");
+        assert_eq!((holds(&e, "Keep", "built").as_str(), coins(&e)), ("2", 60));
+        // The other one points at the bow with a mouse and makes it stronger, then sells it.
+        let first = glam::Vec3::new((8.0 - 10.5) * 2.0, 0.0, (2.0 - 5.0) * 2.0);
+        let eye = glam::Vec3::new(0.0, 30.0, 25.0);
+        hands[1].mouse = Some((eye, (first - eye).normalize()));
+        run(&mut e, &hands, 4);
+        press(&mut e, &mut hands, 1, "point");
+        assert_eq!(coins(&e), 60, "a tower that is there is chosen, not built over");
+        press(&mut e, &mut hands, 1, "upgrade");
+        assert_eq!(coins(&e), 15);
+        press(&mut e, &mut hands, 1, "sell");
+        assert_eq!(coins(&e), 15, "asked once more");
+        press(&mut e, &mut hands, 1, "sell");
+        assert_eq!(coins(&e), 15 + 66);
+        // And builds one where it points.
+        hands[1].mouse = Some((eye, (first - glam::Vec3::X * 4.0 - eye).normalize()));
+        run(&mut e, &hands, 4);
+        press(&mut e, &mut hands, 1, "point");
+        press(&mut e, &mut hands, 1, "point");
+        assert_eq!((holds(&e, "Keep", "built").as_str(), coins(&e)), ("3", 31));
+        // Time stands still, goes on, and they come.
+        press(&mut e, &mut hands, 0, "hold");
+        assert_eq!(holds(&e, "Keep", "held"), "true");
+        press(&mut e, &mut hands, 0, "hold");
+        press(&mut e, &mut hands, 0, "next");
+        run(&mut e, &hands, 120);
+        assert_eq!(holds(&e, "Keep", "wave"), "1");
+        assert!(e.stage().lives.values().any(|l| l.node.name == "shade" && !l.node.hidden), "somebody comes");
+    }
+
     /// It rises, is lit, and what is dug and laid on it is there again after it was kept.
     #[test]
     fn an_island_of_blocks_rises_and_is_kept() {
@@ -283,7 +400,7 @@ mod tests {
         for p in DEMOS.iter().map(|d| (d.make)()).chain([Project::fresh("NEW")]) {
             for a in &p.about.actions {
                 assert!(a.keys.iter().all(|k| oz_input::bind::Bind::parse(k).is_some()), "{} {}: {:?}", p.about.title, a.id, a.keys);
-                assert!(oz_input::pad::button_named(&a.pad).is_some(), "{} {}: {}", p.about.title, a.id, a.pad);
+                assert!(a.pad.is_empty() || oz_input::pad::button_named(&a.pad).is_some(), "{} {}: {}", p.about.title, a.id, a.pad);
             }
         }
     }

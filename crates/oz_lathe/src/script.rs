@@ -729,6 +729,7 @@ impl Engine {
         let whole = |v: f32| if v.is_finite() { v } else { 0.0 };
         hands.step = glam::Vec2::new(whole(hands.step.x), whole(hands.step.y)).clamp_length_max(1.0);
         (hands.yaw, hands.pitch) = (whole(hands.yaw), whole(hands.pitch).clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2));
+        hands.mouse = hands.mouse.filter(|(from, way)| from.is_finite() && way.is_finite());
         if let Some(p) = self.stage_mut().person_mut(person) {
             p.hands = hands;
         }
@@ -976,7 +977,7 @@ impl Heart {
     fn handle(&self, node: Id, value: &Value, person: u8) {
         use crate::kinds::Kind;
         let mut stage = self.cx.stage.borrow_mut();
-        // Only what is in a menu that is open, and not another player's.
+        // Only what is in a menu that is open, or lies on the screen by itself to be clicked, and not another player's.
         let mut at = Some(node);
         let mut menu = None;
         while let Some(l) = at.and_then(|a| stage.lives.get(&a)) {
@@ -988,8 +989,10 @@ impl Heart {
             }
             at = Some(l.node.parent);
         }
-        let quick = |l: &crate::stage::Live| l.node.kind == Kind::Slots && l.node.on("quick");
-        let Some(n) = stage.lives.get(&node).filter(|l| menu.is_some() || quick(l)).map(|l| l.node.clone()) else { return };
+        let mut up = stage.lives.get(&node).map(|l| l.node.parent);
+        let shut = std::iter::from_fn(|| { let l = stage.lives.get(&up?)?; up = Some(l.node.parent); Some(l) }).any(|l| l.node.kind == Kind::Menu && !l.node.on("open"));
+        let alone = |l: &crate::stage::Live| !shut && (l.node.kind == Kind::Button || l.node.kind == Kind::Slots && l.node.on("quick"));
+        let Some(n) = stage.lives.get(&node).filter(|l| menu.is_some() || alone(l)).map(|l| l.node.clone()) else { return };
         let who = Told::Person(person);
         let entry = |items: &str, i: usize| items.split('|').nth(i.wrapping_sub(1)).map(|s| s.trim().to_string());
         match n.kind {
@@ -1044,7 +1047,7 @@ impl Heart {
                 if i == 0 || i > n.number("many") as usize {
                     return;
                 }
-                if menu.is_none() {
+                if menu.is_none() && value.number() > 0.0 {
                     stage.set(node, "at", (i as f32).into());
                 }
                 let items = stage.lives.get(&node).and_then(|l| l.shown.clone()).unwrap_or_else(|| n.text("items"));

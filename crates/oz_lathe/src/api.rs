@@ -721,6 +721,10 @@ pub fn all() -> Vec<Made> {
             fn rumble(player: PlayerRef, hard: f32, seconds: Option<f32>) -> () { cx.stage.borrow_mut().tell(Some(player.0), Show::Rumble(hard.clamp(0.0, 1.0), seconds.unwrap_or(0.2).clamp(0.0, 3.0))); Ok(()) }
             /// This player's screen lights up for a moment.
             fn flash(player: PlayerRef, color: Option<Ink>, strong: Option<f32>) -> () { cx.stage.borrow_mut().tell(Some(player.0), Show::Flash(color.map_or(Vec3::ONE, |c| c.0), strong.unwrap_or(0.4).clamp(0.0, 0.8))); Ok(()) }
+            /// The place under this player's mouse pointer, at that height; for a `Camera` that `points`. Nothing
+            /// while a controller is in hand, or the pointer is on a button or a plate of the screen.
+            /// `local at = player:over(0)`
+            fn over(player: PlayerRef, height: Option<f32>) -> Option<V> { Ok(cx.stage.borrow().person(player.0).and_then(|p| p.hands.over(height.unwrap_or(0.0))).map(V)) }
             /// Puts them back to their start; brings them back in if they are gone.
             fn bring(player: PlayerRef) -> Option<NodeRef> { let n = cx.stage.borrow_mut().bring(player.0); cx.born(lua); Ok(n.map(NodeRef)) }
             /// For bots: which way they push, in the world.

@@ -592,6 +592,7 @@ pub struct Hud {
 }
 ```
 
+* `pub fn blank(area: Vec2) -> Self` - An empty one for a window of this size, as it is before anything is drawn: for tests.
 * `pub fn grow(&self) -> f32` - How much larger everything is drawn than it is asked for. Things hung from an [`At::Share`] are not, so whoever hangs them multiplies by this.
 * `pub fn inward(&self, at: At, point: Vec2) -> Vec2` - Where a point of the window is, counted from where things hang that hang there.
 * `pub fn over(&self, at: At, off: Vec2, size: Vec2, point: Vec2) -> bool` - Is this point of the window over that area? In the units of [`Hud::area`].

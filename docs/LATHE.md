@@ -81,7 +81,7 @@ tools/lathe       the program
 | Physics toy, racing, bowling | `Body`, `Joint`, `body:push` |
 | Puzzle, board, cards | nodes moved by `node:tween`, `Choices`, `wait` |
 | Building, voxels | `Grid`, `grid:put`, `grid:take` |
-| Tower defence, survival | `Spawner`, `walker:go` (finds its way), groups |
+| Tower defence, survival | `Spawner`, `walker:go` (finds its way), groups; a `Camera` that `points` and `player:over` to build with the mouse |
 
 ## The games it comes with
 
@@ -97,6 +97,7 @@ the tests, all but two of them until it is won.
 | `papertrail` | paper side-scroller | flat models with limbs, puppets of sprites, tile layers, a main menu, a talk and a book of widgets |
 | `wyrmgate` | action role-playing game | models with bones, movements of a hero and a dragon, a castle, a story |
 | `last_watch` | first-person shooter | `view: eyes`, a rifle, waves, enemies that find their way |
+| `hearthroad` | tower defence | a camera whose mouse is a pointer (`points`, `player:over`), a hand that goes from place to place with a pad, towers that grow, waves, everything in one script with nodes used again |
 | `swarm` | hundreds against you | crowds, one script for many, choosing what grows |
 | `topple` | physics toy | bodies, towers, a cannon |
 | `moonboxes` | puzzle | a board of cells, taking back, no physics |

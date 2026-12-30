@@ -249,7 +249,8 @@ fn listen(mut commands: Commands, mut speaker: ResMut<Speaker>, time: Res<Time<R
         *waited += time.delta_secs().min(0.1);
         if *waited > PATIENCE {
             speaker.lost = true;
-            dumb.iter().for_each(|e| commands.entity(e).despawn());
+            // (Some of them may be going already, in this very frame.)
+            dumb.iter().for_each(|e| commands.entity(e).try_despawn());
         }
     }
 }

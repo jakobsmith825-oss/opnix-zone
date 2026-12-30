@@ -87,6 +87,17 @@ pub struct Hands {
     pub held: u16,
     /// How often each has been pressed, going round at 256: none is lost on the way.
     pub taps: [u8; crate::project::MOST_ACTIONS],
+    /// The line under their mouse pointer, where a camera has one: from where, and which way, 1 long.
+    pub mouse: Option<(Vec3, Vec3)>,
+}
+
+impl Hands {
+    /// The place under the mouse pointer at that height.
+    pub fn over(&self, height: f32) -> Option<Vec3> {
+        let (from, way) = self.mouse?;
+        let far = (height - from.y) / way.y;
+        (far.is_finite() && far > 0.0).then(|| (from + way * far).with_y(height))
+    }
 }
 
 /// Somebody who plays, or a bot.

@@ -94,6 +94,11 @@ pub struct Hud {
 }
 
 impl Hud {
+    /// An empty one for a window of this size, as it is before anything is drawn: for tests.
+    pub fn blank(area: Vec2) -> Self {
+        Self { area, grow: (area.y / 720.0).min(area.x / 1280.0), clear: 1.0, ..Self::default() }
+    }
+
     fn place(&self, at: At, off: Vec2) -> Vec2 {
         self.corner + at.share() * self.area + off * if matches!(at, At::Share(_)) { 1.0 } else { self.grow }
     }

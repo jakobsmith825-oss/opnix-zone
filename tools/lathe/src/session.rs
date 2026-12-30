@@ -3,7 +3,7 @@
 //! nothing else.
 
 use crate::{board, draw::{Drawer, How}, tune, widgets::{Came, Hand, Touch}};
-use oz_arcade::{controls::{Do, Menu, Shakes}, prelude::*};
+use oz_arcade::{controls::{Do, Menu, Shakes}, hud::At, prelude::*};
 use oz_lathe::{
     debug::Stops,
     eye::{Eye as Follower, View as Sight},
@@ -82,6 +82,8 @@ struct Head {
     node: Id,
     /// How often a script has turned these eyes.
     led: u8,
+    /// The line under the mouse pointer, where there is one.
+    mouse: Option<(Vec3, Vec3)>,
 }
 
 struct Flare {
@@ -122,6 +124,8 @@ pub struct Session {
     pub log: Vec<Said>,
     /// What is seen of it.
     pub sight: Sight,
+    /// How much is seen from top to bottom, in radians.
+    lens: f32,
     shake: f32,
     flares: Vec<Flare>,
     cues: Vec<Cue>,
@@ -180,7 +184,7 @@ impl Session {
         }
         let act = engine.stage().opened;
         Self {
-            engine, project, left: 0.0, act, heads: Vec::new(), drawer: Drawer::default(), mirror: Mirror::default(), step: 0, steps: Vec::new(), seats: Vec::new(), log: Vec::new(), sight: Sight::default(),
+            engine, project, left: 0.0, act, heads: Vec::new(), drawer: Drawer::default(), mirror: Mirror::default(), step: 0, steps: Vec::new(), seats: Vec::new(), log: Vec::new(), sight: Sight::default(), lens: 1.0,
             shake: 0.0, flares: Vec::new(), cues: Vec::new(), unlaid: Vec::new(), cursor: 0, hand: Hand::default(), choosing: false, pointing: false, claims: false, paused: false, over: None, kept: None, song: String::new(), heat: 0.0, clock: 0.0, words: Vec::new(),
         }
     }
@@ -312,7 +316,7 @@ impl Session {
     fn hands(&self, k: usize) -> Hands {
         let head = &self.heads[k];
         let yaw = if self.sight.steered { head.yaw } else { self.sight.yaw() };
-        Hands { step: head.step.clamp_length_max(1.0), yaw, pitch: head.pitch, held: head.held, taps: head.taps }
+        Hands { step: head.step.clamp_length_max(1.0), yaw, pitch: head.pitch, held: head.held, taps: head.taps, mouse: head.mouse }
     }
 
     /// One step.
@@ -448,6 +452,7 @@ impl Session {
         }
         speaker.song = self.project.songs.keys().position(|s| *s == self.song).map_or(NO_SONG, |i| shelf.songs + i);
         speaker.drive = self.heat;
+        self.lens = easel.fov;
         let still = self.paused || stage.waiting || self.engine.halted().is_some();
         self.drawer.draw(&stage, &self.sight, How { k, dt: if still { 0.0 } else { dt } }, easel, sparks);
         // What shakes is only the eye.
@@ -465,7 +470,11 @@ impl Session {
             f.left > 0.0
         });
         let actions = &self.project.about.actions;
-        let keys = |word: &str| actions.iter().position(|a| a.id == word).map(|i| menu.prompt(settings, Do::first(i as u8)));
+        let keys = |word: &str| actions.iter().position(|a| a.id == word).map(|i| {
+            // (What has no button on a controller is not named on it.)
+            let word = menu.prompt(settings, Do::first(i as u8));
+            if word == "-" { String::new() } else { word }
+        });
         board::show(&stage, me, &self.hand, hud, &keys);
         // Words that rise: quick at first, then they hang and fade.
         self.words.retain_mut(|w| {
@@ -612,10 +621,15 @@ impl Session {
         let me = self.me();
         let (deeds, came) = {
             let stage = self.engine.stage();
+            self.hand.points = self.heads.first().is_some_and(|h| h.eye.points);
             let done = self.hand.handle(&stage, me, menu, touch, hud, dt);
-            (self.choosing, self.pointing, self.claims) = (self.hand.stops(&stage), self.hand.menu.is_some(), self.hand.claims(&stage));
+            (self.choosing, self.pointing, self.claims) = (self.hand.stops(&stage), self.hand.menu.is_some() || self.hand.points, self.hand.claims(&stage));
             done
         };
+        let mouse = touch.mouse.filter(|_| self.hand.points && !self.choosing && !self.hand.covered && !menu.device.is_pad());
+        if let Some(head) = self.heads.first_mut() {
+            head.mouse = mouse.and_then(|m| line(&self.sight, self.lens, hud, m));
+        }
         for (id, value) in deeds {
             if !self.guest() {
                 self.engine.handle(id, value, me);
@@ -625,6 +639,20 @@ impl Session {
         }
         came
     }
+}
+
+/// The line into the world under a point of the window: from where, and which way.
+fn line(sight: &Sight, lens: f32, hud: &Hud, mouse: Vec2) -> Option<(Vec3, Vec3)> {
+    let share = hud.inward(At::TopLeft, mouse) * hud.grow() / hud.area.max(Vec2::ONE);
+    if share.min_element() < 0.0 || share.max_element() > 1.0 {
+        return None;
+    }
+    // Right and up from the middle, in halves of the picture's height.
+    let off = Vec2::new((share.x * 2.0 - 1.0) * hud.area.x / hud.area.y.max(1.0), 1.0 - share.y * 2.0);
+    Some(match sight.flat {
+        Some(tall) => (sight.at + sight.turn * (off * tall * 0.5).extend(0.0), sight.turn * Vec3::NEG_Z),
+        None => (sight.at, (sight.turn * (off * (lens * 0.5).tan()).extend(-1.0)).normalize()),
+    })
 }
 
 /// A color of light as it is written: `#rrggbb`.

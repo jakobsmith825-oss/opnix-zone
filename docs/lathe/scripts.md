@@ -381,6 +381,11 @@ This player's controller shakes, 0 to 1, for so many seconds.
 **`player:flash(color: color?, strong: number?)`**  
 This player's screen lights up for a moment.
 
+**`player:over(height: number?): vector?`**  
+The place under this player's mouse pointer, at that height; for a `Camera` that `points`. Nothing  
+ while a controller is in hand, or the pointer is on a button or a plate of the screen.  
+ `local at = player:over(0)`
+
 **`player:bring(): Node?`**  
 Puts them back to their start; brings them back in if they are gone.
 

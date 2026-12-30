@@ -52,6 +52,10 @@ impl Laid {
     pub fn on(&self, screen: Vec2) -> Vec2 {
         share(self.at) * screen + self.from
     }
+    /// Whether the mouse is on it.
+    fn under(&self, hud: &Hud, mouse: Option<Vec2>) -> bool {
+        mouse.is_some_and(|m| hud.over(self.at, self.from, self.size, m))
+    }
 }
 
 /// Who looks at the screen.
@@ -351,6 +355,10 @@ pub struct Hand {
     told: Option<(Id, usize)>,
     /// Where the light is on its way to what is lit.
     glide: Option<(Vec2, Vec2)>,
+    /// Whether the pointer is on something of the screen, so that it does not point into the world.
+    pub covered: bool,
+    /// Whether there is a pointer while one plays.
+    pub points: bool,
 }
 
 /// One thing that can be lit.
@@ -433,17 +441,23 @@ impl Hand {
         for p in laid.iter().filter(|p| p.kind == Kind::Menu) {
             *self.ages.entry(p.id).or_insert(0.0) += dt;
         }
+        let pointer = t.mouse.filter(|_| self.points && !keys.device.is_pad());
+        let covers = |p: &Laid| (p.kind.handled() || matches!(p.kind, Kind::Panel | Kind::Stack | Kind::Menu)) && p.under(hud, pointer);
+        self.covered = laid.iter().any(covers);
         // The one in front is the one that came last.
         let front = laid.iter().filter(|p| p.kind == Kind::Menu).min_by(|a, b| self.ages[&a.id].total_cmp(&self.ages[&b.id])).map(|p| (p.id, p.at));
         let mut out = Vec::new();
         let Some((menu, at)) = front else {
-            (self.menu, self.focus, self.typing, self.pulls, self.glide, self.told) = (None, None, None, None, None, None);
-            let came = quick(stage, &laid, keys, t, &mut out);
+            (self.menu, self.focus, self.typing, self.pulls, self.glide) = (None, None, None, None, None);
+            let mut came = quick(stage, &laid, keys, t, &mut out);
+            if came == Came::Nothing {
+                came = self.point(stage, &laid, keys, t, hud, &mut out);
+            }
             return (out, came);
         };
         let fresh = self.menu != Some(menu);
         if fresh {
-            (self.menu, self.focus, self.typing, self.pulls, self.glide) = (Some(menu), None, None, None, None);
+            (self.menu, self.focus, self.typing, self.pulls, self.glide, self.told) = (Some(menu), None, None, None, None, None);
         }
         let all = places(stage, &laid, menu);
         let find = |key: Option<(Id, usize)>| all.iter().find(|p| Some(p.key) == key).copied();
@@ -543,6 +557,37 @@ impl Hand {
             came = Came::Moved;
         }
         (out, came)
+    }
+}
+
+impl Hand {
+    /// Without a menu: what lies on the screen by itself and can be clicked, buttons and quick `Slots`.
+    fn point(&mut self, stage: &Stage, laid: &[Laid], keys: &Menu, t: Touch, hud: &Hud, out: &mut Vec<(Id, Value)>) -> Came {
+        let Some(mouse) = t.mouse.filter(|_| self.points && !keys.device.is_pad()) else {
+            self.told = None;
+            return Came::Nothing;
+        };
+        let found = laid.iter().rev().filter(|p| p.kind == Kind::Button || p.kind == Kind::Slots && stage.lives[&p.id].node.on("quick")).find_map(|p| {
+            let n = &stage.lives[&p.id].node;
+            match p.kind {
+                Kind::Slots => slot_places(n).find(|(_, from)| hud.over(p.at, p.from + *from, Vec2::splat(n.number("large")), mouse)).map(|(i, _)| (p.id, i, Kind::Slots)),
+                _ => (n.on("on") && p.under(hud, Some(mouse))).then_some((p.id, 0, Kind::Button)),
+            }
+        });
+        let was = std::mem::replace(&mut self.told, found.map(|f| (f.0, f.1)));
+        self.focus = self.told;
+        let Some((id, part, kind)) = found else { return Came::Nothing };
+        if t.clicked {
+            out.push((id, if kind == Kind::Slots { (part as f32 + 1.0).into() } else { true.into() }));
+            return Came::Taken;
+        }
+        if was == self.told {
+            return Came::Nothing;
+        }
+        if kind == Kind::Slots {
+            out.push((id, (-(part as f32 + 1.0)).into()));
+        }
+        Came::Moved
     }
 }
 
@@ -913,6 +958,37 @@ mod tests {
                 assert!((a.from + a.size).cmple(b.from).any() || (b.from + b.size).cmple(a.from).any(), "{a:?} {b:?}");
             }
         }
+    }
+
+    /// A game of building: a hotbar and a button on the screen, no menu.
+    #[test]
+    fn a_pointer_clicks_what_lies_on_the_screen_by_itself() {
+        let mut s = Scene::new(Node::new(Kind::Group, "Top"));
+        s.add(1, Node::new(Kind::Slots, "Bar").with("quick", true).with("many", 4.0).with("columns", 4.0).with("large", 50.0).with("gap", 0.0).with("offset", [0.0; 3]));
+        s.add(1, Node::new(Kind::Button, "Go").with("offset", [0.0, 100.0, 0.0]));
+        let mut p = Project::fresh("TRY");
+        p.scripts.insert("top".into(), "looked, chose, went = 0, 0, 0\nfunction start() local b = self:find('Bar') b:on('look', function(i) looked = i end) b:on('choose', function(i) chose = i end) self:find('Go'):on('press', function() went += 1 end) end".into());
+        s.nodes[0].script = "top".into();
+        p.scenes.insert("menu".into(), s);
+        let mut e = Engine::new(Arc::new(p), 1, BTreeMap::new());
+        e.open("menu");
+        let hud = Hud::blank(Vec2::new(1280.0, 720.0));
+        let mut h = Hand { points: true, ..Hand::default() };
+        let mut go = |h: &mut Hand, x: f32, y: f32, clicked: bool| {
+            let done = h.handle(&e.stage(), 0, &Menu::default(), Touch { mouse: Some(Vec2::new(x, y)), clicked, ..Touch::default() }, &hud, 0.02);
+            done.0.into_iter().for_each(|(id, v)| e.handle(id, v, 0));
+            e.step();
+            let all = e.variables(1);
+            ["looked", "chose", "went"].map(|n| all.iter().find(|v| v.0 == n).map_or(String::new(), |v| v.1.clone())).join(" ")
+        };
+        assert_eq!(go(&mut h, 125.0, 25.0, false), "3 0 0");
+        assert!(h.covered);
+        assert_eq!(go(&mut h, 125.0, 25.0, true), "3 3 0");
+        assert_eq!(go(&mut h, 60.0, 115.0, true), "3 3 1");
+        assert_eq!(go(&mut h, 600.0, 500.0, true), "3 3 1");
+        assert!(!h.covered, "there it points into the world");
+        h.points = false;
+        assert_eq!(go(&mut h, 60.0, 115.0, true), "3 3 1", "a head that is turned with the mouse clicks nothing");
     }
 
     #[test]

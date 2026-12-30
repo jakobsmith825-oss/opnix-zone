@@ -712,7 +712,7 @@ fn paint(
     skins: Query<&Bones>,
     mut bones: Query<&mut Transform, With<Bone>>,
     mut rests: ResMut<Assets<SkinnedMeshInverseBindposes>>,
-    mut lamps: Query<(&mut PointLight, &mut Transform), (With<Lamp>, Without<Eye>, Without<Bone>)>,
+    mut lamps: Query<(&mut PointLight, &mut Transform, &mut Visibility), (With<Lamp>, Without<Eye>, Without<Bone>)>,
     mut eyes: Query<&mut Transform, (With<Eye>, Without<Bone>)>,
 ) {
     hang(&mut commands, &mut easel, &mut meshes, &mut materials, &mut images, &old);
@@ -807,14 +807,15 @@ fn paint(
     let worth = |l: &Lit| l.power * l.color.max_element() / (4.0 + l.at.distance_squared(eye.translation + eye.forward() * 4.0));
     lit.sort_by(|a, b| worth(b).total_cmp(&worth(a)));
     let mut lit = lit.into_iter();
-    for (mut light, mut at) in &mut lamps {
+    for (mut light, mut at, mut seen) in &mut lamps {
         match lit.next() {
             Some(l) => {
+                seen.set_if_neq(Visibility::Inherited);
                 at.translation = l.at;
                 (light.color, light.intensity, light.range) = (linear(l.color), l.power * 1000.0, l.reach);
             }
-            None if light.intensity > 0.0 => light.intensity = 0.0,
-            None => {}
+            // (Out is not enough: a dark lamp is still reckoned with on all it could reach.)
+            None => { seen.set_if_neq(Visibility::Hidden); }
         }
     }
 }
@@ -881,7 +882,7 @@ fn set_up(mut commands: Commands, mut easel: ResMut<Easel>) {
     ));
     commands.spawn((Sun, DirectionalLight { shadow_depth_bias: 0.03, shadow_normal_bias: 1.4, illuminance: 0.0, ..default() }, Transform::default()));
     for _ in 0..LAMPS {
-        commands.spawn((Lamp, PointLight { intensity: 0.0, radius: 0.1, ..default() }, Transform::default()));
+        commands.spawn((Lamp, PointLight { intensity: 0.0, radius: 0.1, ..default() }, Transform::default(), Visibility::Hidden));
     }
 }
 

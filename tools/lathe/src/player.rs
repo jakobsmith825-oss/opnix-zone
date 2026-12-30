@@ -19,7 +19,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::{Arc, Mutex}};
 /// The network port of everything made with LATHE.
 pub const PORT: u16 = 27_675;
 /// Goes up when old and new programs would not understand each other.
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 /// Under this name its settings are kept and rooms on the local network are found.
 pub const ID: &str = "lathe";
 /// How long the words at the end stand before the page comes, in seconds.

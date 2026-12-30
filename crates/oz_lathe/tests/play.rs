@@ -955,3 +955,20 @@ fn long_work_takes_as_many_steps_as_it_needs() {
     assert_eq!(var(&e, "Own", "done"), "true");
     assert!(var(&e, "Own", "steps").parse::<f32>().unwrap() > 5.0, "and not all of it is in one step");
 }
+
+#[test]
+fn a_script_knows_what_the_mouse_points_at() {
+    let mut e = scripted("function tick() local at = players()[1]:over(1) seen = at and `{at.x} {at.y} {at.z}` or 'nothing' end");
+    let mut aim = |mouse| {
+        e.hands(0, Hands { mouse, ..Hands::default() });
+        run(&mut e, 2);
+        assert_eq!(e.said(), vec![]);
+        var(&e, "Own", "seen").trim_matches('"').to_string()
+    };
+    assert_eq!(aim(None), "nothing", "a controller points at nothing");
+    let eye = Vec3::new(2.0, 11.0, 5.0);
+    assert_eq!(aim(Some((eye, Vec3::NEG_Y))), "2 1 5");
+    assert_eq!(aim(Some((eye, Vec3::Y))), "nothing", "up in the sky is no ground");
+    // Whatever comes over the wire is made harmless.
+    assert_eq!(aim(Some((Vec3::splat(f32::NAN), Vec3::ZERO))), "nothing");
+}
