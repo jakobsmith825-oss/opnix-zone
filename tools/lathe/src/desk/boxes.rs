@@ -94,11 +94,11 @@ impl Boxes {
     }
     /// A whole model to begin with.
     pub fn starter(&mut self, ui: &mut egui::Ui, name: &str, make: fn() -> Model, on: bool) -> Response {
-        let t = self.picture(ui.ctx(), &format!("whole {name}"), None, SIDE * 2, || snap::small(&make(), SIDE * 2, snap::best()));
+        let t = self.picture(ui.ctx(), &format!("whole {name}"), None, SIDE * 2, || { let m = make(); snap::small(&m, SIDE * 2, snap::nicest(&m)) });
         Self::plate(ui, WHOLE, on, t, name)
     }
     /// One of the project's own models, as it is now.
     pub fn model(&mut self, ctx: &egui::Context, name: &str, m: &Model) -> Option<TextureId> {
-        self.picture(ctx, &format!("model {name}"), Some(m), SIDE, || snap::small(m, SIDE, snap::best()))
+        self.picture(ctx, &format!("model {name}"), Some(m), SIDE, || snap::small(m, SIDE, snap::nicest(m)))
     }
 }

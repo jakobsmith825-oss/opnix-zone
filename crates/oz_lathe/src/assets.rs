@@ -84,6 +84,42 @@ impl Sprite {
         self.reels.push(Reel { name: name.into(), from, to, fps });
         self
     }
+    /// What stands by itself in its first picture, each as a sprite of its own with the place of
+    /// its upper left pixel: a head, an arm, a leg drawn beside one another are three pieces.
+    /// From the top down. All pictures are cut in the same places.
+    pub fn pieces(&self) -> Vec<(Sprite, (usize, usize))> {
+        /// Crumbs of fewer pixels are left out.
+        const CRUMB: usize = 3;
+        let (w, h) = self.size();
+        let mut seen = vec![false; w * h];
+        let mut out = Vec::new();
+        for start in 0..w * h {
+            let mut todo = vec![start];
+            let mut mine = Vec::new();
+            while let Some(i) = todo.pop() {
+                let (x, y) = (i % w, i / w);
+                if seen[i] || self.ink(0, x, y).is_none() {
+                    continue;
+                }
+                seen[i] = true;
+                mine.push((x, y));
+                for (nx, ny) in (y.saturating_sub(1)..(y + 2).min(h)).flat_map(|ny| (x.saturating_sub(1)..(x + 2).min(w)).map(move |nx| (nx, ny))) {
+                    todo.push(ny * w + nx);
+                }
+            }
+            if mine.len() < CRUMB {
+                continue;
+            }
+            let (x0, x1) = mine.iter().fold((w, 0), |b, p| (b.0.min(p.0), b.1.max(p.0)));
+            let (y0, y1) = mine.iter().fold((h, 0), |b, p| (b.0.min(p.1), b.1.max(p.1)));
+            let own: std::collections::HashSet<_> = mine.into_iter().collect();
+            let frames = (0..self.frames.len()).map(|f| {
+                (y0..=y1).map(|y| (x0..=x1).map(|x| self.ink(f, x, y).filter(|_| f > 0 || own.contains(&(x, y))).map_or('.', |i| INKS.as_bytes()[i] as char)).collect()).collect()
+            }).collect();
+            out.push((Sprite { inks: self.inks.clone(), frames, reels: self.reels.clone() }, (x0, y0)));
+        }
+        out
+    }
     /// How many pixels wide and high.
     pub fn size(&self) -> (usize, usize) {
         self.frames.first().map_or((1, 1), |f| (f.iter().map(|r| r.len()).max().unwrap_or(1).max(1), f.len().max(1)))
@@ -425,6 +461,14 @@ impl Default for Tiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_drawn_apart_becomes_pieces() {
+        let s = Sprite::draw(&[&["00..1", "00..1", "....1", "2...."]]);
+        let all = s.pieces();
+        assert_eq!(all.iter().map(|p| (p.0.size(), p.1)).collect::<Vec<_>>(), [((2, 2), (0, 0)), ((1, 3), (4, 0))], "a single pixel is a crumb");
+        assert_eq!(all[1].0.frames[0], ["1", "1", "1"]);
+    }
 
     #[test]
     fn surfaces_are_those_of_the_core() {

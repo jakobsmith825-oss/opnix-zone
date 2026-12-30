@@ -127,6 +127,11 @@ impl Acting {
         (done, cues)
     }
 
+    /// Which picture the sheets on a limb show, if a movement says so; what is played over it first.
+    pub fn picture(&self, m: &Model, clip: &str, clock: f32, limb: &str) -> Option<u32> {
+        let named = |n: &str| m.clips.iter().find(|c| c.name == n);
+        self.acts.iter().rev().filter(|a| a.off.is_none()).find_map(|a| named(&a.clip)?.picture(limb, a.clock)).or_else(|| named(clip)?.picture(limb, clock))
+    }
     /// How the model stands, that is `clock` into the movement `clip` and is itself at `spot`.
     pub fn pose(&self, m: &Model, clip: &str, clock: f32, spot: &Spot) -> Pose {
         let base = m.clips.iter().find(|c| c.name == clip);

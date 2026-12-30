@@ -548,7 +548,12 @@ fn get_any(lua: &Lua, cx: &Cx, id: Id, name: &str) -> mlua::Result<L> {
         Some(v) if !v.is_nil() => Ok(v),
         _ => {
             let v = cx.stage.borrow().lives.get(&id).and_then(|l| l.node.vars.get(name).cloned());
-            v.map_or(Ok(L::Nil), |v| told_of(lua, v))
+            // (What a model can do can be asked of whatever has one in it, too.)
+            let of_model = || cx.methods.borrow().get("Model")?.get(name).cloned().filter(|_| cx.stage.borrow().model_in(id).is_some());
+            match v {
+                Some(v) => told_of(lua, v),
+                None => Ok(of_model().map_or(L::Nil, L::Function)),
+            }
         }
     }
 }

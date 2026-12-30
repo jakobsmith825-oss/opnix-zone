@@ -1,12 +1,13 @@
 //! The view in which models are built: pieces are dropped onto one another and slide over each
 //! other's surfaces, tubes are drawn and paint is put on by hand, and limbs are pulled into place.
 
-use super::{Desk, Hear, gizmo::{self, Lens, Pull, Tool, edges, hits, meets}, icons::Icon, model::{Bench, Carry, Hand, MIDDLE, Mark, START, round}, theme};
+use super::{Desk, Hear, gizmo::{self, Lens, Pull, Tool, edges, hits, meets}, icons::Icon, model::{ASIDE, Bench, Carry, Hand, MIDDLE, Mark, START, round}, theme};
 use bevy_egui::egui::{self, Align2, Color32, Key as K, Modifiers as M, PointerButton as B, Pos2, Sense, Stroke, StrokeKind, vec2};
 use glam::{Quat, Vec3};
 use oz_engine::net;
 use oz_lathe::{
     assets::{Form, Model, Part},
+    doc::Shelf,
     kit::{self, STUFFS},
     model,
     moves::{Role, role},
@@ -72,11 +73,16 @@ fn shift(p: &mut Part, by: Vec3, all: bool) {
 }
 
 impl Desk {
-    /// What is under the hand, or the nearest hole it points into.
-    pub(super) fn touch(&mut self, m: &Model, ray: (Vec3, Vec3), but: &[usize], holes: bool) -> Option<Touch> {
+    /// Keeps the pieces to point at and to count as the model is now.
+    fn model_known(&mut self, m: &Model) {
         if self.model.slide.is_none() && self.model.solid.0.as_ref() != Some(m) {
             self.model.solid = (Some(m.clone()), Arc::new(crate::shapes::solids(m)));
         }
+    }
+
+    /// What is under the hand, or the nearest hole it points into.
+    pub(super) fn touch(&mut self, m: &Model, ray: (Vec3, Vec3), but: &[usize], holes: bool) -> Option<Touch> {
+        self.model_known(m);
         let all = self.model.solid.1.clone();
         let pose = self.pose_now(m);
         let spot = |limb: &str| { let (_, turn, at) = pose.iter().find(|p| p.0 == limb).cloned().unwrap_or_default(); Spot { at, turn, size: Vec3::ONE } };
@@ -120,12 +126,24 @@ impl Desk {
                     if theme::tool(ui, self.gizmo.snap, None, "STEPS").on_hover_text("The handles go in even steps (or hold Ctrl)").clicked() {
                         self.gizmo.snap = !self.gizmo.snap;
                     }
-                    if theme::tool(ui, self.model.lean, None, "LEAN").on_hover_text("What is put on something lies flat on it").clicked() {
+                    if !m.flat && theme::tool(ui, self.model.lean, None, "LEAN").on_hover_text("What is put on something lies flat on it").clicked() {
                         self.model.lean = !self.model.lean;
                     }
                     ui.separator();
                 }
-                if theme::tool(ui, self.model.both, Icon::Both, "BOTH SIDES").on_hover_text("What is put on, drawn or painted is there on the other side too (M)").clicked() {
+                if theme::tool(ui, m.flat, Icon::Shelf(Shelf::Sprites), "PAPER").on_hover_text("A 2D puppet: worked on from the side, flat pieces one in front of another. It walks, fights and turns around like any other model").clicked() {
+                    m.flat = !m.flat;
+                    let o = self.model.orbit.get_or_insert(START);
+                    if m.flat { o.look(ASIDE, 0.0, true) } else { o.look(START.yaw, START.pitch, false) }
+                }
+                if m.flat {
+                    for (nearer, icon, about) in [(true, Icon::Up, "One layer nearer ( ] )"), (false, Icon::Down, "One layer farther away ( [ )")] {
+                        if ui.add_enabled_ui(!self.model.parts.is_empty(), |ui| theme::tool(ui, false, icon, "")).inner.on_hover_text(about).clicked() {
+                            self.layer(m, nearer);
+                        }
+                    }
+                }
+                if theme::tool(ui, self.model.both, Icon::Both, "BOTH").on_hover_text("What is put on, drawn or painted is there on the other side too (M)").clicked() {
                     self.model.both = !self.model.both;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -150,7 +168,18 @@ impl Desk {
                         if theme::press(ui, Icon::Plus, "READY PARTS", if self.model.kit { Press::On } else { Press::Hot }).on_hover_text("Eyes, arms, wheels, windows, swords... to put on (Shift+A)").clicked() {
                             self.model.kit = !self.model.kit;
                         }
-                        for f in Form::ALL {
+                        if !self.project.sprites.is_empty() {
+                            theme::menu(ui, Icon::Shelf(Shelf::Sprites), "SPRITE", |ui| {
+                                ui.label(theme::dim("A sheet cut out along its pixels, to hang on a limb like any piece"));
+                                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| for name in self.project.sprites.keys().cloned().collect::<Vec<_>>() {
+                                    if ui.button(&name).clicked() {
+                                        self.add_sheet(m, &name);
+                                        ui.close();
+                                    }
+                                });
+                            });
+                        }
+                        for f in Form::ALL.into_iter().filter(|f| *f != Form::Sheet) {
                             let part = self.fresh(f, 1.0);
                             let r = self.model.boxes.form(ui, f, || Model::of(vec![part]));
                             if r.drag_started() {
@@ -195,20 +224,13 @@ impl Desk {
         let r = ui.interact(rect, "model view".into(), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         let mut orbit = self.model.orbit.unwrap_or(START);
-        // What is looked at stays as large when the line of time takes room or gives it back.
-        let tall = std::mem::replace(&mut self.model.tall, rect.height());
-        if tall > 1.0 && (tall - rect.height()).abs() > 0.5 {
-            let k = rect.height() / tall;
-            orbit.far *= k;
-            orbit.aim = orbit.aim.map(|a| (a.0, a.1, a.2, a.3 * k));
-        }
         std::mem::swap(&mut orbit, &mut self.orbit);
         let (by, wheel, mods) = ui.input(|i| (i.pointer.delta(), i.smooth_scroll_delta.y, i.modifiers));
         let by = glam::Vec2::new(by.x, by.y);
         if r.dragged_by(B::Secondary) || r.dragged_by(B::Middle) || mods.alt && r.dragged_by(B::Primary) {
             if mods.shift { self.orbit.slide(by / rect.height()); } else { self.orbit.spin(by * 0.0055); }
         }
-        if r.hovered() {
+        if r.hovered() && wheel != 0.0 {
             self.orbit.zoom(wheel * 0.0035);
         }
         let lens = self.lens();
@@ -235,7 +257,8 @@ impl Desk {
     }
 
     /// How large what is chosen is, in the corner.
-    fn measures(&self, painter: &egui::Painter, m: &Model) {
+    fn measures(&mut self, painter: &egui::Painter, m: &Model) {
+        self.model_known(m);
         let some: Vec<Part> = self.model.parts.iter().filter_map(|i| m.parts.get(*i)).map(|p| Part { carve: false, ..p.clone() }).collect();
         let (lo, hi) = if some.is_empty() { m.bounds() } else { Model::of(some).bounds() };
         let v = (hi - lo).max(Vec3::ZERO);
@@ -260,7 +283,7 @@ impl Desk {
             return;
         };
         let ray = lens.ray(p);
-        let touch = self.touch(m, ray, &[], false);
+        let touch = self.touch(m, ray, &[], false).filter(|_| !m.flat);
         let (lo, hi) = m.bounds();
         // (What is put on something is not larger than it.)
         let under = touch.as_ref().map_or(f32::MAX, |t| m.parts[t.part].size.max_element());
@@ -273,6 +296,10 @@ impl Desk {
         if self.model.both && !both {
             (at.x, normal) = (0.0, (normal * Vec3::new(0.0, 1.0, 1.0)).normalize_or(Vec3::Y));
         }
+        if m.flat && let Some(on) = meets(ray, Vec3::ZERO, Vec3::X) {
+            let (x, two) = self.front(m);
+            (at, normal, both) = (on.with_x(x), Vec3::ZERO, two);
+        }
         let stance = self.stance(m, &limb);
         let (own_at, own_turn) = (stance.inward(at), stance.turn.inverse());
         let first = m.parts.len();
@@ -281,8 +308,8 @@ impl Desk {
             Carry::Form(f) => {
                 let size = Self::usual(m);
                 let mut part = self.fresh(f, size);
-                let turn = if self.model.lean { on_face(normal) } else { Quat::IDENTITY };
-                let high = if self.model.lean { part.size.y } else { (part.size * normal).abs().element_sum() } * 0.5;
+                let turn = if m.flat { spin(part.turn) } else if self.model.lean { on_face(normal) } else { Quat::IDENTITY };
+                let high = if m.flat { 0.0 } else if self.model.lean { part.size.y } else { (part.size * normal).abs().element_sum() } * 0.5;
                 (part.at, part.turn) = (round(own_at + own_turn * normal * high), round(degrees(own_turn * turn)));
                 (part.limb, part.mirror) = (limb, both);
                 next.parts.push(part);
@@ -758,6 +785,10 @@ impl Desk {
         }
         for (k, by) in [(K::OpenBracket, 0.8), (K::CloseBracket, 1.25)] {
             if hit(M::NONE, k) {
+                if m.flat && self.model.hand == Hand::Shape {
+                    self.layer(m, k == K::CloseBracket);
+                    continue;
+                }
                 self.model.wide = (self.model.wide * by).clamp(0.005, 0.4);
             }
         }

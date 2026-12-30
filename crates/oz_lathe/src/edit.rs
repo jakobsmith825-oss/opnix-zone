@@ -120,6 +120,7 @@ impl Project {
     /// Makes all of these, and gives those that take them back, in the order to be made.
     pub fn change_all(&mut self, edits: &[Edit]) -> Vec<Edit> {
         let mut back: Vec<Vec<Edit>> = edits.iter().map(|e| self.change(e)).collect();
+        self.dress();
         back.reverse();
         back.into_iter().flatten().collect()
     }

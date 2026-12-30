@@ -96,8 +96,8 @@ impl Desk {
         self.model.running = false;
         let at = grid(self.model.time);
         self.model.time = at;
-        let ease = c.keys.iter().find(|k| k.limb == limb && same(k.at, at)).map_or(Ease::Soft, |k| k.ease);
-        lay(c, vec![Key { at, limb: limb.into(), turn, shift, ease }]);
+        let ease = c.keys.iter().find(|k| k.limb == limb && same(k.at, at)).map_or((Ease::Soft, None), |k| (k.ease, k.picture));
+        lay(c, vec![Key { at, limb: limb.into(), turn, shift, ease: ease.0, picture: ease.1 }]);
     }
     fn is_chosen(&self, k: &Key) -> bool {
         self.model.times.chosen.iter().any(|c| c.0 == k.limb && same(c.1, k.at))
@@ -131,7 +131,7 @@ impl Desk {
     }
     /// How all limbs stand now, as keys at the beginning.
     fn stand_now(&self, m: &Model) -> Vec<Key> {
-        let of = |limb: &str| { let (turn, shift) = self.key_now(m, limb); Key { at: 0.0, limb: limb.into(), turn, shift, ease: Ease::Soft } };
+        let of = |limb: &str| { let (turn, shift) = self.key_now(m, limb); Key { at: 0.0, limb: limb.into(), turn, shift, ease: Ease::Soft, picture: None } };
         std::iter::once(of("")).chain(m.limbs.iter().map(|l| of(&l.name))).collect()
     }
 
@@ -258,6 +258,16 @@ impl Desk {
                         c.keys.iter_mut().filter(|k| chosen.iter().any(|h| h.0 == k.limb && same(h.1, k.at))).for_each(|k| k.ease = e);
                     }
                 }).response.on_hover_text("How it goes on from the chosen keys to the next");
+                // Another picture on the sheets of their limb, from there on.
+                let of = |k: &Key| self.is_chosen(k) && k.limb == self.model.times.chosen[0].0;
+                let many = m.parts.iter().filter(|p| p.limb == self.model.times.chosen[0].0).filter_map(|p| p.look.as_ref()).map(|s| s.frames.len()).max().unwrap_or(1);
+                if many > 1 && let Some(now) = c.keys.iter().find(|k| of(k)).map(|k| k.picture) {
+                    egui::ComboBox::from_id_salt("picture").selected_text(now.map_or("PICTURE".into(), |p| format!("PICTURE {p}"))).width(84.0).show_ui(ui, |ui| for p in std::iter::once(None).chain((0..many as u32).map(Some)) {
+                        if ui.selectable_label(now == p, p.map_or("AS BEFORE".into(), |p| format!("PICTURE {p}"))).clicked() {
+                            c.keys.iter_mut().filter(|k| of(k)).for_each(|k| k.picture = p);
+                        }
+                    }).response.on_hover_text("Which picture of their sprite the sheets on this limb show from this key on: a mouth that opens, eyes that close");
+                }
             }
             if let Some(cue) = self.model.times.cue.and_then(|i| c.cues.get_mut(i)) {
                 ui.add(egui::TextEdit::singleline(&mut cue.name).desired_width(56.0)).on_hover_text("What scripts are told");
@@ -434,7 +444,7 @@ mod tests {
     use super::*;
 
     fn key(at: f32, limb: &str, x: f32) -> Key {
-        Key { at, limb: limb.into(), turn: Vec3::new(x, 10.0, 0.0), shift: Vec3::X, ease: Ease::Soft }
+        Key { at, limb: limb.into(), turn: Vec3::new(x, 10.0, 0.0), shift: Vec3::X, ease: Ease::Soft, picture: None }
     }
 
     #[test]

@@ -53,7 +53,7 @@ pub fn make(m: &Model, name: &str) -> Clip {
     let (seconds, again) = MOVES.iter().find(|k| k.0 == name).map_or((1.0, true), |k| (k.1, k.2));
     let mut keys = Vec::new();
     // (When, of 1; degrees; metres.)
-    let mut set = |limb: &str, all: &[(f32, [f32; 3], [f32; 3])]| keys.extend(all.iter().map(|(t, turn, shift)| Key { at: t * seconds, limb: limb.into(), turn: Vec3::from(*turn), shift: Vec3::from(*shift), ease: Ease::Soft }));
+    let mut set = |limb: &str, all: &[(f32, [f32; 3], [f32; 3])]| keys.extend(all.iter().map(|(t, turn, shift)| Key { at: t * seconds, limb: limb.into(), turn: Vec3::from(*turn), shift: Vec3::from(*shift), ease: Ease::Soft, picture: None }));
     const HERE: [f32; 3] = [0.0; 3];
     let tall = { let (lo, hi) = m.bounds(); (hi.y - lo.y).clamp(0.2, 6.0) };
     let fours = m.limbs.iter().any(|l| l.name.starts_with("fore"));

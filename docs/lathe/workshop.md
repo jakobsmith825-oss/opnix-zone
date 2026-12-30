@@ -6,7 +6,7 @@ What is made besides nodes. Each is one readable file in the project's folder: `
 
 ## Models
 
-Pieces: block, ball, rod, cone, gem, ring, wedge, tower, spun, outline, tube. Made of: `plain`, `brick`, `concrete`, `corroded`, `sheet`, `tread`, `panel`, `grime`, `planks`, `ground`, `plaster`, `chipped`, `tiles`, `fabric`, `foliage`, `stone`, `sandstone`, `glyphs`, `asphalt`, `sand`, `lino`, `grain`, `enamel`, `paper`.
+Pieces: block, ball, rod, cone, gem, ring, wedge, tower, spun, outline, tube, sheet. Made of: `plain`, `brick`, `concrete`, `corroded`, `sheet`, `tread`, `panel`, `grime`, `planks`, `ground`, `plaster`, `chipped`, `tiles`, `fabric`, `foliage`, `stone`, `sandstone`, `glyphs`, `asphalt`, `sand`, `lino`, `grain`, `enamel`, `paper`.
 
 ## Sprites
 

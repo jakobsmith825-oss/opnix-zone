@@ -94,7 +94,44 @@ fn made(p: &Part) -> Net {
         Form::Spun => Net::spun(&line(p).iter().map(|v| v.truncate()).collect::<Vec<_>>(), sides).scaled(size),
         Form::Outline => Net::pushed(&line(p).iter().map(|v| v.truncate()).collect::<Vec<_>>(), size.z, rounding(p, size.z)),
         Form::Tube => Net::tube(&tube(p), 14),
+        Form::Sheet => sheet(p),
     }
+}
+
+/// Where a picture has the same color, as boxes of pixels: x, y, how wide, how high, the ink.
+fn patches(sprite: &Sprite, frame: usize) -> Vec<([usize; 4], usize)> {
+    let (w, h) = sprite.size();
+    let mut done = vec![false; w * h];
+    let mut out = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            let Some(ink) = sprite.ink(frame, x, y).filter(|_| !done[y * w + x]) else { continue };
+            // As wide as it goes, then as high.
+            let same = |x: usize, y: usize, done: &[bool]| !done[y * w + x] && sprite.ink(frame, x, y) == Some(ink);
+            let wide = (x..w).take_while(|x| same(*x, y, &done)).count();
+            let high = (y..h).take_while(|y| (x..x + wide).all(|x| same(x, *y, &done))).count();
+            for row in y..y + high {
+                done[row * w + x..row * w + x + wide].fill(true);
+            }
+            out.push(([x, y, wide, high], ink));
+        }
+    }
+    out
+}
+/// A sprite on a sheet, cut out along its pixels.
+fn sheet(p: &Part) -> Net {
+    let Some(sprite) = &p.look else { return Net::block(p.size, 0.0) };
+    let (w, h) = sprite.size();
+    let pixel = Vec3::new(p.size.x / w as f32, p.size.y / h as f32, 1.0);
+    let mut out = Net::default();
+    for ([x, y, wide, high], ink) in patches(sprite, (p.picture as usize).min(sprite.frames.len().saturating_sub(1))) {
+        let size = Vec3::new(wide as f32, high as f32, p.size.z.max(1e-3));
+        let at = Vec3::new(x as f32 + (size.x - w as f32) * 0.5, h as f32 * 0.5 - y as f32 - size.y * 0.5, 0.0);
+        let mut one = Net::block(size * pixel, 0.0).moved(Quat::IDENTITY, at * pixel);
+        one.color.fill(light(sprite.inks.get(ink).copied().unwrap_or(Vec3::ONE)));
+        out.join(&one);
+    }
+    out
 }
 
 /// A piece as it stands in its model, with its colors.
@@ -108,7 +145,9 @@ pub fn stand(p: &Part) -> Net {
     }
     let (foot, top) = (light(p.color), light(p.fade.unwrap_or(p.color)));
     for (c, at) in net.color.iter_mut().zip(&net.at) {
-        *c = foot.lerp(top, (at.y / p.size.y.max(1e-3) + 0.5).clamp(0.0, 1.0));
+        // (What is on a sheet has colors of its own.)
+        let own = if p.form == Form::Sheet { *c } else { Vec3::ONE };
+        *c = own * foot.lerp(top, (at.y / p.size.y.max(1e-3) + 0.5).clamp(0.0, 1.0));
     }
     if p.is_shaped() {
         net = net.shaped(|v| p.shaped(v));
@@ -294,7 +333,7 @@ fn felt(p: &Part) -> impl Fn(Vec3) -> f32 + Send + Sync + use<> {
         let v = turn * (v - p.at);
         let v = if shaped { back(v, &p) } else { v };
         let d = match p.form {
-            Form::Block | Form::Tower => slab(v, round),
+            Form::Block | Form::Tower | Form::Sheet => slab(v, round),
             Form::Ball => { let (a, b) = ((v / half).length(), (v / (half * half)).length()); if b < 1e-6 { -half.min_element() } else { a * (a - 1.0) / b } }
             Form::Gem => ((v / half).abs().element_sum() - 1.0) * half.min_element() * 0.6,
             Form::Rod | Form::Cone | Form::Spun => {
@@ -424,11 +463,11 @@ pub fn skin(model: &Model) -> Sculpt {
 }
 /// What shines is put on as it is.
 fn is_clay(p: &Part) -> bool {
-    p.glow <= 0.0 && !p.carve && !p.hard
+    p.glow <= 0.0 && !p.carve && !p.hard && p.form != Form::Sheet
 }
 /// Neither clay nor a hole.
 fn is_set_on(p: &Part) -> bool {
-    (p.glow > 0.0 || p.hard) && !p.carve
+    !is_clay(p) && !p.carve
 }
 
 /// One limb of a model; the body has no name.
@@ -494,21 +533,10 @@ pub fn picture(sprite: &Sprite, frame: usize, thick: f32, glow: f32) -> Sculpt {
     if glow > 0.0 { out.glow(glow) } else { out.plain() };
     let (w, h) = sprite.size();
     let deep = thick.max(0.02);
-    let mut done = vec![false; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let Some(ink) = sprite.ink(frame, x, y).filter(|_| !done[y * w + x]) else { continue };
-            // As wide as it goes, then as high.
-            let same = |x: usize, y: usize, done: &[bool]| !done[y * w + x] && sprite.ink(frame, x, y) == Some(ink);
-            let wide = (x..w).take_while(|x| same(*x, y, &done)).count();
-            let high = (y..h).take_while(|y| (x..x + wide).all(|x| same(x, *y, &done))).count();
-            for row in y..y + high {
-                done[row * w + x..row * w + x + wide].fill(true);
-            }
-            let size = Vec3::new(wide as f32, high as f32, deep);
-            let at = Vec3::new(x as f32 + size.x * 0.5 - w as f32 * 0.5, (h - y) as f32 - size.y * 0.5, 0.0);
-            out.block(at, size, light(sprite.inks.get(ink).copied().unwrap_or(Vec3::ONE)));
-        }
+    for ([x, y, wide, high], ink) in patches(sprite, frame) {
+        let size = Vec3::new(wide as f32, high as f32, deep);
+        let at = Vec3::new(x as f32 + size.x * 0.5 - w as f32 * 0.5, (h - y) as f32 - size.y * 0.5, 0.0);
+        out.block(at, size, light(sprite.inks.get(ink).copied().unwrap_or(Vec3::ONE)));
     }
     out
 }

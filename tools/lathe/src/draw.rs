@@ -282,6 +282,7 @@ impl Drawer {
                 let (clip, t) = stage.clip_of(id).unwrap_or_default();
                 let spot = oz_lathe::scene::Spot { at: at.translation, turn: at.rotation, size: at.scale };
                 let mut pose = l.acting.pose(m, &clip, t, &spot);
+                let shown = clip.clone();
                 // One movement becomes the other; it does not jump there.
                 let p = self.poses.entry(id).or_default();
                 if p.clip != clip {
@@ -297,7 +298,7 @@ impl Drawer {
                     }
                 }
                 p.now.clone_from(&pose);
-                self.posed(easel, &name, m, pose, at, paint, n.on("shadow"));
+                self.posed(easel, &name, m, pose, &|limb| l.acting.picture(m, &shown, t, limb), at, paint, n.on("shadow"));
             }
             Kind::Sprite => {
                 let name = n.text("sprite");
@@ -406,7 +407,7 @@ impl Drawer {
     #[allow(clippy::too_many_arguments)]
     pub fn model(&mut self, easel: &mut Easel, name: &str, m: &Model, clip: Option<&str>, t: f32, at: Transform, paint: Paint, shadow: bool) {
         let clip = clip.and_then(|c| m.clips.iter().find(|k| k.name == c));
-        self.posed(easel, name, m, m.pose(clip, t), at, paint, shadow);
+        self.posed(easel, name, m, m.pose(clip, t), &|limb| clip?.picture(limb, t), at, paint, shadow);
     }
     /// Words that look at the eye, turned like this.
     pub fn words(&mut self, easel: &mut Easel, text: &str, at: Vec3, turn: Quat, tall: f32, color: Vec3) {
@@ -415,12 +416,13 @@ impl Drawer {
         easel.put_light(&name, Transform { translation: at, rotation: turn, scale: Vec3::splat(tall) }, Paint::Light(color));
     }
     #[allow(clippy::too_many_arguments)]
-    fn posed(&mut self, easel: &mut Easel, name: &str, m: &Model, pose: Pose, at: Transform, paint: Paint, shadow: bool) {
+    fn posed(&mut self, easel: &mut Easel, name: &str, m: &Model, pose: Pose, pictures: &dyn Fn(&str) -> Option<u32>, at: Transform, paint: Paint, shadow: bool) {
         let mark = self.mark("m", name, m);
         let bones: Vec<Transform> = if shapes::is_skin(m) { pose.iter().map(|(_, turn, shift)| Transform::from_translation(*shift).with_rotation(*turn)).collect() } else { Vec::new() };
         for (limb, turn, shift) in pose {
-            let shape = format!("model {mark:x} {limb}");
-            self.need(easel, &shape, || shapes::limb(m, &limb));
+            let picture = pictures(&limb);
+            let shape = picture.map_or_else(|| format!("model {mark:x} {limb}"), |p| format!("model {mark:x} {limb} {p}"));
+            self.need(easel, &shape, || picture.map_or_else(|| shapes::limb(m, &limb), |p| shapes::limb(&m.showing(&limb, p), &limb)));
             let at = at * Transform::from_translation(shift).with_rotation(turn);
             if shadow { easel.put(&shape, at, paint) } else { easel.put_light(&shape, at, paint) };
         }

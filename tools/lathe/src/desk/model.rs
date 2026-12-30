@@ -10,7 +10,7 @@ use oz_lathe::{
     assets::{Form, Limb, Model, Part, SURFACES, across},
     doc::Shelf,
     kit::{self, STUFFS},
-    model::MOST_COPIES,
+    model::{MOST_COPIES, PAPER},
     moves,
     scene::Spot,
 };
@@ -80,12 +80,15 @@ pub struct Bench {
     /// The place of a tube that is moved.
     pub(super) point: Option<usize>,
     /// The pieces as they can be pointed at, and the model they are of.
+    /// The sprite to go to when all else is done.
+    go: Option<String>,
+    /// It is a puppet of paper that is worked on.
+    pub(super) flat: bool,
     pub(super) solid: (Option<Model>, Arc<Vec<crate::shapes::Solid>>),
     pub(super) boxes: Boxes,
     pub(super) board: board::Board,
     pub(super) times: super::moves::Times,
     /// How high the view was.
-    pub(super) tall: f32,
     /// A box of ready parts is open.
     pub(super) kit: bool,
     pub(super) spare: Vec<Part>,
@@ -95,14 +98,16 @@ impl Default for Bench {
     fn default() -> Self {
         Self {
             parts: Vec::new(), limb: None, clip: None, time: 0.0, running: false, held: None, seen: String::new(), orbit: None, drawer: default(), hand: Hand::Shape, both: true, lean: true, carry: None, ghost: None,
-            wide: 0.06, soft: 0.4, thin: 0.3, ink: Vec3::new(0.2, 0.55, 0.95), cuts: false, trace: Vec::new(), slide: None, frame: None, point: None, solid: default(), boxes: default(),
-            board: default(), times: default(), tall: 0.0, kit: false, spare: Vec::new(),
+            wide: 0.06, soft: 0.4, thin: 0.3, ink: Vec3::new(0.2, 0.55, 0.95), cuts: false, trace: Vec::new(), slide: None, frame: None, point: None, go: None, flat: false, solid: default(), boxes: default(),
+            board: default(), times: default(), kit: false, spare: Vec::new(),
         }
     }
 }
 
 /// It begins looking at its face: models look along -z.
 pub(super) const START: gizmo::Orbit = gizmo::Orbit { yaw: std::f32::consts::PI - 0.6, ..gizmo::Orbit::NEAR };
+/// From where paper is looked at: its right, so that it faces to the right.
+pub(super) const ASIDE: f32 = std::f32::consts::FRAC_PI_2;
 /// Nearer to the middle than this share of the whole, something stands in the middle.
 pub(super) const MIDDLE: f32 = 0.03;
 
@@ -167,11 +172,14 @@ impl Desk {
         if self.model.seen != name {
             let b = std::mem::take(&mut self.model);
             // (How one works stays; what was chosen does not.)
-            self.model = Bench { seen: name.clone(), orbit: b.orbit, boxes: b.boxes, both: b.both, lean: b.lean, wide: b.wide, ink: b.ink, tall: b.tall, kit: b.kit, spare: b.spare, ..Bench::default() };
+            self.model = Bench { seen: name.clone(), orbit: b.orbit, boxes: b.boxes, both: b.both, lean: b.lean, wide: b.wide, ink: b.ink, kit: b.kit, spare: b.spare, ..Bench::default() };
             let (a, b) = was.bounds();
-            self.model.orbit.get_or_insert(START).go((a + b) * 0.5, (b - a).length().max(0.6) * super::build::CLOSE);
+            let o = self.model.orbit.get_or_insert(START);
+            if was.flat { o.look(ASIDE, 0.0, true) } else if o.flat { o.look(START.yaw, START.pitch, false) }
+            o.go((a + b) * 0.5, (b - a).length().max(0.6) * super::build::CLOSE);
         }
         let mut m = was.clone();
+        self.model.flat = m.flat;
         self.model.parts.retain(|i| *i < m.parts.len());
         egui::Panel::right("model").default_size(272.0).size_range(210.0..=520.0).show(ui, |ui| self.model_side(ui, &mut m));
         // (Two heights: with nothing to show it is only a line of words.)
@@ -180,6 +188,9 @@ impl Desk {
         self.model_view(ui, &mut m);
         if m != was {
             self.put(Shelf::Models, &name, &m);
+        }
+        if let Some(sprite) = self.model.go.take() {
+            self.show(Shelf::Sprites, &sprite);
         }
     }
 
@@ -224,9 +235,12 @@ impl Desk {
         let at = like.as_ref().map_or(Vec3::Y * (m.bounds().1.y.max(0.0) + size * 0.5), |p| Vec3::new(p.at.x, p.bounds().1.y + size * 0.5, p.at.z));
         let mut p = self.fresh(form, size);
         p.at = at;
+        if m.flat {
+            (p.at.x, p.mirror) = self.front(m);
+        }
         if let Some(l) = like {
             (p.color, p.surface, p.metal, p.limb) = (l.color, l.surface.clone(), l.metal, l.limb.clone());
-            p.mirror = l.mirror;
+            p.mirror |= l.mirror;
         }
         m.parts.push(p);
         self.model.parts = vec![m.parts.len() - 1];
@@ -242,6 +256,10 @@ impl Desk {
         };
         let mut p = Part::new(form, [0.0; 3], (flat * size).to_array(), "#d8dce6");
         p.thick = size * 0.3;
+        if self.model.flat && form != Form::Tube {
+            // (A plate that looks to the side.)
+            (p.size, p.turn) = ((p.size.max(Vec3::splat(size))).with_z(PAPER), Vec3::Y * 90.0);
+        }
         if form == Form::Tower {
             p.taper = 0.6;
         }
@@ -249,6 +267,40 @@ impl Desk {
             p.taper = 0.4;
         }
         p
+    }
+    /// How far to the side the next layer of paper lies, and whether it is on both sides.
+    pub(super) fn front(&self, m: &Model) -> (f32, bool) {
+        let first = m.parts.is_empty();
+        (if first { 0.0 } else { (m.bounds().1.x + PAPER * 0.5).max(0.0) }, !first && self.model.both)
+    }
+    /// What is chosen lies one layer nearer or farther than what it covers.
+    pub(super) fn layer(&mut self, m: &mut Model, nearer: bool) {
+        for i in self.model.parts.clone() {
+            let Some(p) = m.parts.get_mut(i) else { continue };
+            let to = p.at.x.abs() + if nearer { PAPER } else { -PAPER };
+            p.at.x = to.max(0.0) * if p.at.x < 0.0 { -1.0 } else { 1.0 };
+        }
+        self.hear.push(Hear::Click(0));
+    }
+    /// A sheet with a sprite on it, in front of all others.
+    pub(super) fn add_sheet(&mut self, m: &mut Model, name: &str) {
+        /// How large a pixel is on the first one, in metres.
+        const PIXEL: f32 = 0.05;
+        let Some(s) = self.project.sprites.get(name) else { return };
+        let pixel = m.parts.iter().find_map(|p| Some(p.size.y / p.look.as_ref()?.size().1 as f32)).unwrap_or(PIXEL);
+        let (lo, hi) = m.bounds();
+        let y = if m.parts.is_empty() { s.size().1 as f32 * pixel * 0.5 } else { (lo.y + hi.y) * 0.5 };
+        let mut p = Part::sheet(name, s, [0.0, y, 0.0], pixel);
+        (p.at.x, p.mirror) = self.front(m);
+        p.name = name.into();
+        if !m.flat {
+            // (In a model of a body it stands before it, and looks where that looks.)
+            (p.at, p.turn, p.mirror) = (Vec3::new(0.0, y, lo.z.min(0.0) - PAPER), Vec3::Y * 180.0, false);
+        }
+        m.parts.push(p);
+        self.model.parts = vec![m.parts.len() - 1];
+        self.model.limb = None;
+        self.hear.push(Hear::Click(1));
     }
     /// Takes away what is chosen.
     pub(super) fn cut_part(&mut self, m: &mut Model) {
@@ -319,6 +371,7 @@ impl Desk {
             Some(Role::Wheel | Role::Rotor) => mid,
             Some(Role::Jaw) => Vec3::new(mid.x, hi.y, hi.z),
             Some(Role::Tail) => Vec3::new(mid.x, mid.y, lo.z),
+            Some(Role::Wing) if m.flat => Vec3::new(mid.x, hi.y.min(mid.y + (hi.y - lo.y) * 0.4), lo.z + (hi.z - lo.z) * 0.15),
             Some(Role::Wing) => Vec3::new(if mid.x > 0.0 { lo.x } else { hi.x }, mid.y, mid.z),
             _ => Vec3::new(mid.x, hi.y - (hi.x - lo.x).min(hi.z - lo.z).min(hi.y - lo.y) * 0.4, mid.z),
         };
@@ -566,6 +619,33 @@ impl Desk {
                         self.model.board.open = !self.model.board.open;
                     }
                 });
+            }
+            if p.form == Form::Sheet {
+                row(ui, "sprite", "What is on it.", false, |ui| {
+                    let mut to = p.sprite.clone();
+                    egui::ComboBox::from_id_salt("sprite").selected_text(if to.is_empty() { "none" } else { &to }).width(ui.available_width() - 8.0).show_ui(ui, |ui| self.project.sprites.keys().for_each(|s| { ui.selectable_value(&mut to, s.clone(), s); }));
+                    if to != p.sprite {
+                        // (Its pixels stay as large as they were.)
+                        let tall = |p: &Part| p.look.as_ref().map_or(16, |s| s.size().1) as f32;
+                        let pixel = p.size.y / tall(&p);
+                        p.look = self.project.sprites.get(&to).cloned().map(Arc::new);
+                        if let Some(s) = &p.look {
+                            p.size = Vec3::new(s.size().0 as f32 * pixel, s.size().1 as f32 * pixel, p.size.z);
+                        }
+                        p.sprite = to;
+                    }
+                });
+                let many = p.look.as_ref().map_or(1, |s| s.frames.len());
+                if many > 1 {
+                    row(ui, "picture", "Which of its pictures. A key of a movement can show another.", p.picture > 0, |ui| { ui.add(egui::DragValue::new(&mut p.picture).range(0..=many as u32 - 1).speed(0.05)); });
+                }
+                if theme::press(ui, Icon::Pen, if p.sprite.is_empty() { "DRAW IT" } else { "OPEN ITS SPRITE" }, Press::Plain).on_hover_text("Pixels for this sheet, in the place for sprites").clicked() {
+                    if p.sprite.is_empty() {
+                        p.sprite = self.project.free_name(Shelf::Sprites, if p.name.is_empty() { "sheet" } else { &p.name });
+                        self.put(Shelf::Sprites, &p.sprite.clone(), &oz_lathe::assets::Sprite::default());
+                    }
+                    self.model.go = Some(p.sprite.clone());
+                }
             }
             if p.form.lined() {
                 row(ui, "curved", "The line runs softly from point to point, not in corners.", false, |ui| { theme::tick(ui, &mut p.curved); });

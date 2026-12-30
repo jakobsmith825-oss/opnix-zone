@@ -227,7 +227,18 @@ impl Project {
         self.sprites = self.sprites.into_iter().map(|(n, s)| (n, s.sane())).collect();
         self.about.actions.truncate(MOST_ACTIONS);
         self.about.most = self.about.most.clamp(1, 8);
+        self.dress();
         self
+    }
+
+    /// Gives every sheet of a model the sprite it names.
+    pub fn dress(&mut self) {
+        for p in self.models.values_mut().flat_map(|m| &mut m.parts).filter(|p| !p.sprite.is_empty()) {
+            let sprite = self.sprites.get(&p.sprite);
+            if p.look.as_deref() != sprite {
+                p.look = sprite.cloned().map(std::sync::Arc::new);
+            }
+        }
     }
 
     /// Reads a project's folder. What cannot be read is left out and said.

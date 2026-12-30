@@ -2,7 +2,7 @@
 //! such as eyes, legs, wheels and windows, and whole models to begin with. All of it is made of
 //! ordinary pieces and limbs, and can be changed like anything else.
 
-use crate::{model::{Form, Model, Part}, moves};
+use crate::{model::{Form, Model, PAPER, Part}, moves};
 use Form::{Ball, Block, Cone, Gem, Outline, Ring, Rod, Spun};
 
 /// Something to make a piece of.
@@ -484,7 +484,7 @@ fn chest() -> Model {
 // ---- Whole models -----------------------------------------------------------------------------
 
 /// Models to begin with.
-pub const STARTERS: &[(&str, fn() -> Model)] = &[("block", block), ("hero", hero), ("robot", robot), ("fox", fox), ("dragon", dragon), ("car", car), ("spaceship", ship), ("house", house), ("tree", tree)];
+pub const STARTERS: &[(&str, fn() -> Model)] = &[("block", block), ("hero", hero), ("robot", robot), ("fox", fox), ("dragon", dragon), ("car", car), ("spaceship", ship), ("house", house), ("tree", tree), ("paper hero", paper_hero), ("paper bird", paper_bird)];
 
 fn block() -> Model {
     Model::of(vec![Part::new(Block, [0.0, 0.5, 0.0], [1.0, 1.0, 1.0], "#ff8a30")])
@@ -558,6 +558,61 @@ fn hero() -> Model {
     put(&mut m, arm(), [0.235, 1.0, 0.0], [0.0; 3], 0.95, "", true);
     put(&mut m, leg(), [0.105, 0.50, 0.0], [0.0; 3], 1.0, "", true);
     alive(m, &WALKER)
+}
+
+/// Pieces cut out of paper, one in front of another, each with a white edge around it as if it had
+/// been cut out with scissors.
+struct Scissors(Model);
+impl Scissors {
+    /// A piece along this line: `at` is (how far in front, how high), its box is (long, high).
+    fn cut(&mut self, name: &str, limb: &str, layer: f32, at: (f32, f32), size: (f32, f32), line: &[(f32, f32)], ink: &str) {
+        /// How wide the white edge is, in metres, and how thick paper is against its colors.
+        const EDGE: f32 = 0.035;
+        const UNDER: f32 = 0.6;
+        let one = |size: (f32, f32), thick: f32, ink: &str| {
+            let p = Part::new(Outline, [layer * PAPER, at.1, -at.0], [size.0, size.1, thick], ink).lined(line, true).turned(0.0, 90.0, 0.0).on(limb).named(name);
+            if layer > 0.0 { p.both() } else { p }
+        };
+        self.0.parts.push(one((size.0 + EDGE, size.1 + EDGE), PAPER * UNDER, "#f4f0e6"));
+        self.0.parts.push(one(size, PAPER, ink));
+    }
+    /// The same without an edge, for eyes and buttons on another piece.
+    fn on(&mut self, name: &str, limb: &str, layer: f32, at: (f32, f32), size: (f32, f32), line: &[(f32, f32)], ink: &str) {
+        self.0.parts.push(Part::new(Outline, [layer * PAPER, at.1, -at.0], [size.0, size.1, PAPER], ink).lined(line, true).turned(0.0, 90.0, 0.0).both().on(limb).named(name));
+    }
+}
+/// An egg; and the same narrower at one end, for arms and legs.
+const EGG: &[(f32, f32)] = &[(0.0, -0.5), (0.36, -0.36), (0.5, 0.0), (0.36, 0.36), (0.0, 0.5), (-0.36, 0.36), (-0.5, 0.0), (-0.36, -0.36)];
+const CLUB: &[(f32, f32)] = &[(0.0, -0.5), (0.42, -0.4), (0.48, -0.2), (0.34, 0.3), (0.0, 0.5), (-0.34, 0.3), (-0.48, -0.2), (-0.42, -0.4)];
+
+fn paper_hero() -> Model {
+    let mut s = Scissors(Model { flat: true, ..Model::default() }.limb("head", "", [0.0, 0.98, 0.0]).limb("arm_right", "", [0.06, 0.88, 0.02]).limb("arm_left", "", [-0.06, 0.88, 0.02]).limb("leg_right", "", [0.02, 0.46, 0.0]).limb("leg_left", "", [-0.02, 0.46, 0.0]));
+    s.cut("scarf end", "", 0.0, (-0.30, 0.90), (0.40, 0.16), &[(0.5, 0.3), (0.1, 0.5), (-0.5, 0.2), (-0.3, 0.0), (-0.5, -0.4), (0.0, -0.3), (0.5, -0.4)], "#e0503c");
+    s.cut("leg", "leg_right", 1.0, (0.02, 0.24), (0.17, 0.46), CLUB, "#2a3a6a");
+    s.cut("boot", "leg_right", 2.0, (0.05, 0.07), (0.27, 0.15), &[(-0.5, -0.5), (0.4, -0.5), (0.5, -0.2), (0.2, 0.1), (0.0, 0.5), (-0.5, 0.5)], "#6a4228");
+    s.cut("tunic", "", 3.0, (0.0, 0.70), (0.48, 0.58), &[(-0.5, -0.5), (0.0, -0.44), (0.5, -0.5), (0.42, 0.1), (0.24, 0.5), (-0.24, 0.5), (-0.42, 0.1)], "#3a9a6a");
+    s.on("belt", "", 3.6, (0.0, 0.62), (0.46, 0.07), &[(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)], "#6a4228");
+    s.cut("head", "head", 4.0, (0.02, 1.26), (0.56, 0.52), EGG, "#f0c09a");
+    s.cut("hair", "head", 5.0, (-0.03, 1.42), (0.62, 0.32), &[(-0.5, -0.5), (-0.24, -0.36), (0.0, -0.1), (0.24, -0.06), (0.5, -0.2), (0.4, 0.3), (0.0, 0.5), (-0.4, 0.3)], "#8a4a22");
+    s.on("eye", "head", 6.0, (0.14, 1.25), (0.07, 0.14), EGG, "#241a24");
+    s.on("cheek", "head", 5.0, (0.10, 1.13), (0.11, 0.07), EGG, "#e88a7a");
+    s.on("scarf", "", 6.0, (0.0, 0.98), (0.36, 0.13), EGG, "#e0503c");
+    s.cut("arm", "arm_right", 7.0, (-0.02, 0.72), (0.16, 0.38), CLUB, "#4cc07a");
+    s.cut("hand", "arm_right", 8.0, (-0.02, 0.53), (0.15, 0.15), EGG, "#f0c09a");
+    alive(s.0, &["idle", "walk", "run", "jump", "attack", "hurt"])
+}
+fn paper_bird() -> Model {
+    let mut s = Scissors(Model { flat: true, ..Model::default() }.limb("head", "", [0.0, 0.62, -0.16]).limb("jaw", "head", [0.0, 0.66, -0.34]).limb("tail", "", [0.0, 0.48, 0.28]).limb("wing_right", "", [0.08, 0.56, -0.02]).limb("wing_left", "", [-0.08, 0.56, -0.02]));
+    s.cut("tail", "tail", 0.0, (-0.42, 0.50), (0.38, 0.26), &[(0.5, 0.0), (-0.3, 0.5), (-0.2, 0.12), (-0.5, 0.0), (-0.2, -0.12), (-0.3, -0.5)], "#2a62c8");
+    s.cut("body", "", 1.0, (0.0, 0.46), (0.64, 0.46), EGG, "#3a8ae8");
+    s.on("belly", "", 1.6, (0.06, 0.37), (0.38, 0.24), EGG, "#f4e8c8");
+    s.cut("lower beak", "jaw", 1.0, (0.42, 0.64), (0.16, 0.08), &[(-0.5, 0.5), (0.5, 0.4), (0.0, -0.4), (-0.5, -0.5)], "#e08a1a");
+    s.cut("beak", "head", 2.0, (0.44, 0.70), (0.22, 0.12), &[(-0.5, -0.5), (0.5, -0.3), (0.1, 0.4), (-0.5, 0.5)], "#ffb02a");
+    s.cut("head", "head", 3.0, (0.20, 0.74), (0.38, 0.36), EGG, "#4a9af4");
+    s.on("eye", "head", 4.0, (0.27, 0.78), (0.10, 0.12), EGG, "#ffffff");
+    s.on("pupil", "head", 5.0, (0.29, 0.78), (0.05, 0.07), EGG, "#141420");
+    s.cut("wing", "wing_right", 5.0, (-0.10, 0.46), (0.42, 0.26), &[(0.5, 0.4), (0.0, 0.5), (-0.5, 0.0), (-0.3, -0.1), (-0.4, -0.4), (0.0, -0.4), (0.3, -0.2)], "#2a62c8");
+    alive(s.0, &["idle", "fly", "walk"])
 }
 fn robot() -> Model {
     let mut m = Model::of(vec![

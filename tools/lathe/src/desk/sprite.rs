@@ -3,7 +3,7 @@
 use super::{Desk, theme};
 use crate::snap::{self, Drawn, Seen};
 use bevy_egui::egui::{self, Color32, Key as K, Modifiers as M, PointerButton as B, Rect, Sense, Stroke, vec2};
-use oz_lathe::{assets::{INKS, Reel, Sprite}, doc::Shelf};
+use oz_lathe::{assets::{INKS, Reel, Sprite}, doc::Shelf, edit::Edit};
 use theme::{DIM, HOT};
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -49,6 +49,8 @@ pub struct Bench {
     kept: Option<Grid>,
     /// The box that draws a sprite after a model.
     after: Option<(String, Drawn)>,
+    /// It is to be cut into the pieces of a puppet.
+    puppet: bool,
     /// The next picture is seen faintly as well.
     ahead: bool,
     /// The cells this stroke has shaded already.
@@ -203,7 +205,39 @@ pub fn show(painter: &egui::Painter, s: &Sprite, frame: usize, at: Rect) {
     }
 }
 
+/// How tall a puppet made of a sprite is, in metres.
+const TALL: f32 = 1.6;
+
 impl Desk {
+    /// A model of paper out of a sprite: each piece of it that stands by itself is a sheet.
+    fn puppet(&mut self, name: &str, s: &Sprite) {
+        let mut edits = Vec::new();
+        let mut m = oz_lathe::assets::Model { flat: true, ..Default::default() };
+        let (w, h) = s.size();
+        let pixel = TALL / h as f32;
+        let pieces = s.pieces();
+        for (i, (one, (x, y))) in pieces.iter().enumerate() {
+            let own = if pieces.len() == 1 { name.to_string() } else { self.project.free_name(Shelf::Sprites, &format!("{name}_{}", i + 1)) };
+            let (pw, ph) = one.size();
+            let ahead = (*x as f32 + (pw as f32 - w as f32) * 0.5) * pixel;
+            let mut p = oz_lathe::assets::Part::sheet(&own, one, [0.0, (h as f32 - *y as f32 - ph as f32 * 0.5) * pixel, -ahead], pixel);
+            p.name.clone_from(&own);
+            m.parts.push(p);
+            if own != name {
+                edits.push(Edit::Thing { shelf: Shelf::Sprites, name: own, text: serde_json::to_string_pretty(one).ok() });
+            }
+        }
+        if m.parts.is_empty() {
+            return self.say("DRAW SOMETHING FIRST", true);
+        }
+        let model = self.project.free_name(Shelf::Models, name);
+        edits.push(Edit::Thing { shelf: Shelf::Models, name: model.clone(), text: serde_json::to_string_pretty(&m).ok() });
+        self.edit(edits);
+        self.settle(false);
+        self.show(Shelf::Models, &model);
+        self.say("DRAG THE PIECES TOGETHER, THEN HANG THEM ON LIMBS", false);
+    }
+
     pub(super) fn sprite_space(&mut self, ui: &mut egui::Ui) {
         let Some((name, was)) = self.opened(Shelf::Sprites).and_then(|n| Some((n.clone(), self.project.sprites.get(&n)?.clone()))) else {
             egui::CentralPanel::default().show(ui, |ui| super::empty(ui, "NO SPRITE IS OPEN. + NEW MAKES ONE."));
@@ -426,6 +460,9 @@ impl Desk {
                 whole(ui, None, "OUTLINE", "A line of the chosen color around all that is there", &|g| outlined(g, ink));
                 whole(ui, None, "CLEAR", "Rubs out this picture", &|g| g.iter().map(|r| vec!['.'; r.len()]).collect());
                 ui.separator();
+                if theme::press(ui, Some(I::Both), "PUPPET", theme::Press::Plain).on_hover_text("Makes a model you can rig and move out of it: what stands by itself in the picture - a head, an arm, a leg - becomes a piece of its own").clicked() {
+                    b.puppet = true;
+                }
                 if theme::press(ui, Some(I::Shelf(Shelf::Models)), "FROM A MODEL", theme::Press::Plain).on_hover_text("Draws this sprite after one of your models, with all of its movements").clicked() {
                     b.after = self.project.models.keys().next().map(|m| (m.clone(), Drawn::default()));
                 }
@@ -620,6 +657,9 @@ impl Desk {
         });
         if s != was {
             self.put(Shelf::Sprites, &name, &s);
+        }
+        if std::mem::take(&mut self.sprite.puppet) {
+            self.puppet(&name, &s);
         }
     }
 

@@ -643,6 +643,10 @@ fn scripts_play_hold_and_hear_the_limbs_of_a_model() {
         let mut hero = (oz_lathe::kit::STARTERS.iter().find(|s| s.0 == "hero").unwrap().1)();
         hero.clips = ["idle", "walk", "attack"].map(|n| oz_lathe::moves::make(&hero, n)).to_vec();
         p.models.insert("hero".into(), hero);
+        // (Asked of what the model is in, too.)
+        let box_ = m.add(1, Node::new(Kind::Group, "Box").runs("box"));
+        m.add(box_, Node::new(Kind::Model, "In it").with("model", "hero").with("clip", "walk"));
+        p.scripts.insert("box".into(), "function start() self:play(\"attack\") end".into());
         m.add(1, Node::new(Kind::Model, "Doll").put(4.0, 0.0, 0.0).with("model", "hero").with("clip", "walk").runs("doll"));
         p.scripts.insert("doll".into(), r#"
 steps, hits, done, far = 0, 0, "", 9

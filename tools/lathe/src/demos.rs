@@ -7,6 +7,7 @@ pub mod emberhop;
 pub mod lanternwood;
 pub mod last_watch;
 pub mod moonboxes;
+pub mod papertrail;
 pub mod swarm;
 pub mod topple;
 pub mod wyrmgate;
@@ -35,6 +36,7 @@ pub const DEMOS: &[Demo] = &[
     Demo { id: "lanternwood", kind: "OPEN WORLD RPG", teaches: "QUESTS, TALKING, SHOPS, A BAG, LEVELS, SPELLS, A DUNGEON, A BOSS, SAVING", make: lanternwood::make },
     Demo { id: "wyrmgate", kind: "BOSS FIGHT", teaches: "MODELS WITH BONES, MOVEMENTS FROM CODE, HANDS THAT TAKE HOLD, A DRAGON THAT LOOKS AT YOU", make: wyrmgate::make },
     Demo { id: "emberhop", kind: "PIXEL SIDE-SCROLLER", teaches: "SPRITES, A FLAT WORLD, LEVELS OF TILES, STOMPING", make: emberhop::make },
+    Demo { id: "papertrail", kind: "PAPER PUPPETS", teaches: "2D MODELS WITH LIMBS, SPRITES ON THEM, TILE LAYERS, A MAIN MENU, A TALK, A BOOK", make: papertrail::make },
     Demo { id: "last_watch", kind: "FIRST-PERSON SHOOTER", teaches: "THEIR OWN EYES, A RIFLE, WAVES, ENEMIES THAT FIND THEIR WAY", make: last_watch::make },
     Demo { id: "swarm", kind: "HUNDREDS AGAINST YOU", teaches: "CROWDS, ONE SCRIPT FOR MANY, CHOOSING WHAT GROWS", make: swarm::make },
     Demo { id: "topple", kind: "PHYSICS TOY", teaches: "BODIES, TOWERS, A CANNON, AIMING", make: topple::make },
@@ -182,6 +184,10 @@ mod tests {
     #[test]
     fn emberhop_can_be_won() {
         play("emberhop", include_str!("demos/emberhop/tour.luau"), 240, 0);
+    }
+    #[test]
+    fn papertrail_can_be_won() {
+        play("papertrail", include_str!("demos/papertrail/tour.luau"), 240, 0);
     }
     #[test]
     fn last_watch_can_be_won() {

@@ -87,6 +87,11 @@ pub fn best() -> Quat {
     Quat::from_euler(EulerRot::YXZ, std::f32::consts::PI - FRAC_PI_4 * 0.8, -0.38, 0.0)
 }
 
+/// From where this one looks best: paper from the side it was cut for.
+pub fn nicest(model: &Model) -> Quat {
+    if model.flat { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) } else { best() }
+}
+
 /// The same for what is made to be put on a wall: its upper side is +z.
 pub fn on_a_wall() -> Quat {
     Quat::from_euler(EulerRot::YXZ, std::f32::consts::PI - 0.35, -1.12, 0.0)

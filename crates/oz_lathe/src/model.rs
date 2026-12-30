@@ -30,11 +30,13 @@ pub enum Form {
     Outline,
     /// A tube through any places: horns, tails, vines, pipes.
     Tube,
+    /// A thin sheet with a sprite on it, cut out along its pixels: paper puppets, signs, leaves.
+    Sheet,
 }
 
 impl Form {
     /// All of them.
-    pub const ALL: [Form; 11] = [Form::Block, Form::Ball, Form::Rod, Form::Cone, Form::Gem, Form::Ring, Form::Wedge, Form::Tower, Form::Spun, Form::Outline, Form::Tube];
+    pub const ALL: [Form; 12] = [Form::Block, Form::Ball, Form::Rod, Form::Cone, Form::Gem, Form::Ring, Form::Wedge, Form::Tower, Form::Spun, Form::Outline, Form::Tube, Form::Sheet];
     /// Whether it is made from a line of its own.
     pub fn lined(self) -> bool {
         matches!(self, Form::Spun | Form::Outline | Form::Tube)
@@ -235,8 +237,19 @@ pub struct Part {
     /// Those with the same number are chosen together; 0 is alone.
     #[serde(default, skip_serializing_if = "alone")]
     pub group: u32,
+    /// Sheets: the sprite that is on them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sprite: String,
+    /// Sheets: which of its pictures, from 0. A key of a movement may show another.
+    #[serde(default, skip_serializing_if = "alone")]
+    pub picture: u32,
+    /// That sprite itself; [`crate::project::Project::dress`] finds it.
+    #[serde(skip)]
+    pub look: Option<std::sync::Arc<crate::assets::Sprite>>,
 }
 
+/// How thick paper is, in metres; and how far one layer of it lies from the next.
+pub const PAPER: f32 = 0.012;
 /// The most there can be of one piece.
 pub const MOST_COPIES: u32 = 64;
 
@@ -282,7 +295,7 @@ impl Part {
         Self {
             form, at: at.into(), turn: Vec3::ZERO, size: size.into(), color: color(paint).unwrap_or(Vec3::ONE), surface: plain(), glow: 0.0, taper: 1.0, limb: String::new(), mirror: false,
             name: String::new(), line: form.line(), curved: matches!(form, Form::Spun | Form::Tube), thick: THIN, round: 0.0, twist: 0.0, bend: 0.0, many: 1, step: Vec3::ZERO, swing: Vec3::ZERO, hub: Vec3::ZERO,
-            grow: 1.0, carve: false, hard: false, metal: false, fade: None, group: 0,
+            grow: 1.0, carve: false, hard: false, metal: false, fade: None, group: 0, sprite: String::new(), picture: 0, look: None,
         }
     }
     /// A tube through these places, in metres.
@@ -290,6 +303,12 @@ impl Part {
         let mut p = Self { thick, taper, line: places.iter().map(|p| (*p).into()).collect(), ..Self::new(Form::Tube, [0.0; 3], [1.0; 3], paint) };
         p.fit();
         p
+    }
+    /// A sheet with this sprite on it, seen from the side its model faces along: the right of the
+    /// sprite is in front. So large is one of its pixels, in metres.
+    pub fn sheet(name: &str, sprite: &crate::assets::Sprite, at: [f32; 3], pixel: f32) -> Self {
+        let (w, h) = sprite.size();
+        Self { sprite: name.into(), look: Some(std::sync::Arc::new(sprite.clone())), turn: Vec3::Y * 90.0, ..Self::new(Form::Sheet, at, [w as f32 * pixel, h as f32 * pixel, PAPER], "#ffffff") }
     }
     /// Turned on a lathe from this line, or cut out along it: in a box one metre wide.
     pub fn lined(mut self, line: &[(f32, f32)], curved: bool) -> Self {
@@ -458,6 +477,10 @@ impl Part {
         let mut p = self.clone();
         p.at.x = -p.at.x;
         p.turn *= Vec3::new(1.0, -1.0, -1.0);
+        if p.form == Form::Sheet {
+            // (Paper is seen from behind there, so that what is on it looks the same way.)
+            p.turn = degrees(spin(p.turn) * Quat::from_rotation_y(std::f32::consts::PI));
+        }
         p.limb = across(&p.limb);
         p.mirror = false;
         // What is not the same on both of its own sides is turned over too.
@@ -540,6 +563,9 @@ pub struct Key {
     /// How it goes on from here to the next one.
     #[serde(default, skip_serializing_if = "Ease::is_soft")]
     pub ease: Ease,
+    /// Which picture the sheets on this limb show from here on: another mouth, closed eyes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<u32>,
 }
 
 /// How a limb goes from one key to the next.
@@ -613,6 +639,14 @@ impl Clip {
         let round = |t: f32| if self.again { (t / long).floor() } else { 0.0 };
         (round(was) as i32..=round(now) as i32).flat_map(|n| self.cues.iter().filter(move |c| { let at = c.at + n as f32 * long; at > was && at <= now })).map(|c| c.name.clone()).collect()
     }
+    /// Which picture the sheets on a limb show at a moment, if its keys say so.
+    pub fn picture(&self, limb: &str, at: f32) -> Option<u32> {
+        let at = if self.again { at.rem_euclid(self.seconds.max(0.01)) } else { at };
+        let said = |k: &&Key| k.limb == limb && k.picture.is_some();
+        let latest = |all: &mut dyn Iterator<Item = &Key>| all.max_by(|a, b| a.at.total_cmp(&b.at)).and_then(|k| k.picture);
+        // (Before the first of them the last one still holds, if it goes round.)
+        latest(&mut self.keys.iter().filter(said).filter(|k| k.at <= at)).or_else(|| latest(&mut self.keys.iter().filter(said)).filter(|_| self.again))
+    }
     /// How a limb is turned and shifted at a moment. Eased, so that nothing jerks.
     pub fn pose(&self, limb: &str, at: f32) -> (Quat, Vec3) {
         let at = if self.again { at.rem_euclid(self.seconds.max(0.01)) } else { at.clamp(0.0, self.seconds.max(0.0)) };
@@ -656,11 +690,14 @@ pub struct Model {
     /// What was painted on, one stroke over another.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paint: Vec<Stroke>,
+    /// A puppet of paper: worked on from the side, one flat piece in front of another.
+    #[serde(default, skip_serializing_if = "off")]
+    pub flat: bool,
 }
 
 impl Default for Model {
     fn default() -> Self {
-        Self { parts: Vec::new(), limbs: Vec::new(), clips: Vec::new(), soft: 0.0, skin: false, fine: 1.0, paint: Vec::new() }
+        Self { parts: Vec::new(), limbs: Vec::new(), clips: Vec::new(), soft: 0.0, skin: false, fine: 1.0, paint: Vec::new(), flat: false }
     }
 }
 
@@ -700,6 +737,12 @@ impl Model {
         }
         false
     }
+    /// The same with other pictures on the sheets of one limb.
+    pub fn showing(&self, limb: &str, picture: u32) -> Model {
+        let mut m = self.clone();
+        m.parts.iter_mut().filter(|p| p.form == Form::Sheet && p.limb == limb).for_each(|p| p.picture = picture);
+        m
+    }
     /// Of these pieces.
     pub fn of(parts: Vec<Part>) -> Self {
         Self { parts, ..Self::default() }
@@ -715,7 +758,7 @@ impl Model {
     }
     /// With a movement; its keys are (when, limb, degrees).
     pub fn clip(mut self, name: &str, seconds: f32, again: bool, keys: &[(f32, &str, [f32; 3])]) -> Self {
-        let keys = keys.iter().map(|(at, limb, turn)| Key { at: *at, limb: (*limb).into(), turn: (*turn).into(), shift: Vec3::ZERO, ease: Ease::Soft }).collect();
+        let keys = keys.iter().map(|(at, limb, turn)| Key { at: *at, limb: (*limb).into(), turn: (*turn).into(), shift: Vec3::ZERO, ease: Ease::Soft, picture: None }).collect();
         self.clips.push(Clip { name: name.into(), seconds, again, keys, cues: Vec::new() });
         self
     }
@@ -840,6 +883,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keys_say_which_picture_is_seen_from_then_on() {
+        let key = |at: f32, picture| Key { at, limb: "head".into(), turn: Vec3::ZERO, shift: Vec3::ZERO, ease: Ease::Soft, picture };
+        let c = Clip { name: "blink".into(), seconds: 2.0, again: true, keys: vec![key(0.5, Some(1)), key(0.7, Some(0)), key(1.0, None)], cues: Vec::new() };
+        assert_eq!([0.6, 0.8, 1.5, 0.1].map(|t| c.picture("head", t)), [Some(1), Some(0), Some(0), Some(0)]);
+        assert_eq!(c.picture("arm", 0.6), None);
+    }
+
+    #[test]
+    fn a_sheet_looks_ahead_on_both_sides() {
+        let s = crate::assets::Sprite::draw(&[&["01"]]);
+        let p = Part::sheet("s", &s, [0.1, 0.5, 0.0], 0.1).both();
+        let ahead = |p: &Part| spin(p.turn) * Vec3::X;
+        assert!(ahead(&p).distance(Vec3::NEG_Z) < 1e-4, "the right of the picture is in front");
+        assert!(ahead(&p.other_side()).distance(Vec3::NEG_Z) < 1e-4, "and on the other side too");
+    }
+
+    #[test]
     fn a_line_goes_through_a_crown_but_not_beside_it() {
         let tree = Model::of(vec![Part::new(Form::Cone, [0.0, 3.0, 0.0], [3.0, 2.0, 3.0], "#1f4a36"), Part::new(Form::Ring, [0.0, 0.5, 0.0], [4.0, 0.2, 4.0], "#ffffff")]);
         let meets = |a: [f32; 3], b: [f32; 3]| tree.meets(a.into(), b.into());
@@ -852,7 +912,7 @@ mod tests {
 
     #[test]
     fn a_movement_goes_from_key_to_key_and_round() {
-        let c = Clip { name: "n".into(), seconds: 2.0, again: true, keys: vec![Key { at: 0.0, limb: "a".into(), turn: Vec3::ZERO, shift: Vec3::ZERO, ease: Ease::Soft }, Key { at: 1.0, limb: "a".into(), turn: Vec3::new(90.0, 0.0, 0.0), shift: Vec3::Y, ease: Ease::Soft }], cues: Vec::new() };
+        let c = Clip { name: "n".into(), seconds: 2.0, again: true, keys: vec![Key { at: 0.0, limb: "a".into(), turn: Vec3::ZERO, shift: Vec3::ZERO, ease: Ease::Soft, picture: None }, Key { at: 1.0, limb: "a".into(), turn: Vec3::new(90.0, 0.0, 0.0), shift: Vec3::Y, ease: Ease::Soft, picture: Some(2) }], cues: Vec::new() };
         assert!((c.pose("a", 0.5).1.y - 0.5).abs() < 1e-3);
         assert!((c.pose("a", 1.5).1.y - 0.5).abs() < 1e-3, "on the way back");
         assert!((c.pose("a", 3.0).1.y - 1.0).abs() < 1e-3, "round");

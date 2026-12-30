@@ -62,7 +62,9 @@ impl Orbit {
     }
     /// Goes there softly: a point, and how much of it should be in the view.
     pub fn go(&mut self, at: Vec3, wide: f32) {
-        self.aim = Some((at, self.yaw, self.pitch, (wide * 1.3).clamp(0.5, 400.0)));
+        // (If it is just turning somewhere, that goes on.)
+        let (yaw, pitch) = self.aim.map_or((self.yaw, self.pitch), |a| (a.1, a.2));
+        self.aim = Some((at, yaw, pitch, (wide * 1.3).clamp(0.5, 400.0)));
     }
     /// Looks along one of the axes, flat, or from a corner.
     pub fn look(&mut self, yaw: f32, pitch: f32, flat: bool) {

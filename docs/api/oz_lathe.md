@@ -178,6 +178,7 @@ Pictures made of pixels.
 * `pub fn draw(frames: &[&[&str]]) -> Self` - From rows of letters, one picture after another. (For sprites written in Rust.)
 * `pub fn inks(mut self, inks: &[&str]) -> Self` - With other colors.
 * `pub fn reel(mut self, name: &str, from: usize, to: usize, fps: f32) -> Self` - With a movement.
+* `pub fn pieces(&self) -> Vec<(Sprite, (usize, usize))>` - What stands by itself in its first picture, each as a sprite of its own with the place of its upper left pixel: a head, an arm, a leg drawn beside one another are three pieces. From the top down. All pictures are cut in the same places.
 * `pub fn size(&self) -> (usize, usize)` - How many pixels wide and high.
 * `pub fn ink(&self, frame: usize, x: usize, y: usize) -> Option<usize>` - The number of the ink of one pixel; none where there is nothing.
 * `pub fn frame(&self, clip: &str, seconds: f32) -> usize` - Which picture is shown so many seconds into a movement.
@@ -933,6 +934,7 @@ All of it for one model in play.
 * `pub fn play(&mut self, clip: &str, limb: &str, pace: f32)` - Plays a movement over the others. The same once more begins anew.
 * `pub fn halt(&mut self, clip: &str)` - Calls it off; all of them, if none is named.
 * `pub fn step(&mut self, m: &Model, pose: &str, dt: f32) -> (Vec<String>, Vec<(String, String)>)` - Time passes. Gives the movements that came to their end, and the cues that were passed.
+* `pub fn picture(&self, m: &Model, clip: &str, clock: f32, limb: &str) -> Option<u32>` - Which picture the sheets on a limb show, if a movement says so; what is played over it first.
 * `pub fn pose(&self, m: &Model, clip: &str, clock: f32, spot: &Spot) -> Pose` - How the model stands, that is `clock` into the movement `clip` and is itself at `spot`.
 
 
@@ -965,12 +967,14 @@ pub enum Form {
     Outline,
     /// A tube through any places: horns, tails, vines, pipes.
     Tube,
+    /// A thin sheet with a sprite on it, cut out along its pixels: paper puppets, signs, leaves.
+    Sheet,
 }
 ```
 
 The simple forms models are put together from.
 
-* `pub const ALL: [Form; 11]` - All of them.
+* `pub const ALL: [Form; 12]` - All of them.
 * `pub fn lined(self) -> bool` - Whether it is made from a line of its own.
 * `pub fn edged(self) -> bool` - Whether its edges can be rounded.
 * `pub fn line(self) -> Vec<Vec3>` - The line it begins with, inside a box one metre wide. For what is spun the first number is how far from the middle, the second how high.
@@ -1057,6 +1061,12 @@ pub struct Part {
     pub fade: Option<Vec3>,
     /// Those with the same number are chosen together; 0 is alone.
     pub group: u32,
+    /// Sheets: the sprite that is on them.
+    pub sprite: String,
+    /// Sheets: which of its pictures, from 0. A key of a movement may show another.
+    pub picture: u32,
+    /// That sprite itself; [`crate::project::Project::dress`] finds it.
+    pub look: Option<std::sync::Arc<crate::assets::Sprite>>,
 }
 ```
 
@@ -1065,6 +1075,7 @@ One piece of a model.
 * `pub fn meets(&self, from: Vec3, to: Vec3) -> bool` - Whether a line from one place to another goes through it. Rings are holes with an edge, and are looked through.
 * `pub fn new(form: Form, at: [f32; 3], size: [f32; 3], paint: &str) -> Self` - A piece as it comes.
 * `pub fn tube(places: &[[f32; 3]], thick: f32, taper: f32, paint: &str) -> Self` - A tube through these places, in metres.
+* `pub fn sheet(name: &str, sprite: &crate::assets::Sprite, at: [f32; 3], pixel: f32) -> Self` - A sheet with this sprite on it, seen from the side its model faces along: the right of the sprite is in front. So large is one of its pixels, in metres.
 * `pub fn lined(mut self, line: &[(f32, f32)], curved: bool) -> Self` - Turned on a lathe from this line, or cut out along it: in a box one metre wide.
 * `pub fn like(mut self, name: &str) -> Self` - The line of the preset with this name, for what is spun or an outline.
 * `pub fn named(mut self, name: &str) -> Self` - Called this.
@@ -1088,6 +1099,12 @@ One piece of a model.
 * `pub fn both(mut self) -> Self` - On both sides.
 * `pub fn bounds(&self) -> (Vec3, Vec3)` - The lowest and the highest corner of the box around it, those there are many of left out.
 * `pub fn other_side(&self) -> Part` - The same on the other side.
+
+```rust
+pub const PAPER: f32 = 0.012;
+```
+
+How thick paper is, in metres; and how far one layer of it lies from the next.
 
 ```rust
 pub const MOST_COPIES: u32 = 64;
@@ -1148,6 +1165,8 @@ pub struct Key {
     pub shift: Vec3,
     /// How it goes on from here to the next one.
     pub ease: Ease,
+    /// Which picture the sheets on this limb show from here on: another mouth, closed eyes.
+    pub picture: Option<u32>,
 }
 ```
 
@@ -1204,6 +1223,7 @@ pub struct Clip {
 A movement.
 
 * `pub fn passed(&self, was: f32, now: f32) -> Vec<String>` - The cues between two moments of a clock that runs on, which goes round if the movement does.
+* `pub fn picture(&self, limb: &str, at: f32) -> Option<u32>` - Which picture the sheets on a limb show at a moment, if its keys say so.
 * `pub fn pose(&self, limb: &str, at: f32) -> (Quat, Vec3)` - How a limb is turned and shifted at a moment. Eased, so that nothing jerks.
 
 ```rust
@@ -1222,6 +1242,8 @@ pub struct Model {
     pub fine: f32,
     /// What was painted on, one stroke over another.
     pub paint: Vec<Stroke>,
+    /// A puppet of paper: worked on from the side, one flat piece in front of another.
+    pub flat: bool,
 }
 ```
 
@@ -1229,6 +1251,7 @@ A thing in 3D: pieces, limbs and movements.
 
 * `pub fn sane(mut self) -> Self` - Made safe to use, whoever wrote it: movements take some time, and limbs hang from one another without going round in a ring.
 * `pub fn hangs(&self, limb: &str, from: &str) -> bool` - Whether a limb is another one, or hangs from it over any number of others.
+* `pub fn showing(&self, limb: &str, picture: u32) -> Model` - The same with other pictures on the sheets of one limb.
 * `pub fn of(parts: Vec<Part>) -> Self` - Of these pieces.
 * `pub fn all_parts(&self) -> Vec<Part>` - All pieces, with those there are many of and those on the other side too; holes as well.
 * `pub fn limb(mut self, name: &str, from: &str, joint: [f32; 3]) -> Self` - With a limb.
@@ -1567,6 +1590,7 @@ Everything a game consists of.
 * `pub fn text(&self, shelf: Shelf, name: &str) -> Option<String>` - One thing as the text of its file.
 * `pub fn put(&mut self, shelf: Shelf, name: &str, text: Option<&str>) -> Result<(), String>` - Puts one thing on its shelf, from the text of its file; none takes it away. Says what is wrong with it if it cannot be read, and then changes nothing.
 * `pub fn sane(mut self) -> Self` - Made safe to use, whoever wrote it.
+* `pub fn dress(&mut self)` - Gives every sheet of a model the sprite it names.
 * `pub fn load(folder: &Path) -> io::Result<(Self, Vec<String>)>` - Reads a project's folder. What cannot be read is left out and said.
 * `pub fn save(&self, folder: &Path) -> io::Result<()>` - Writes a project's folder: only the files that are different, each replaced whole.
 * `pub fn pack(&self) -> Vec<u8>` - All of it in one short piece: for a friend, or for a file.

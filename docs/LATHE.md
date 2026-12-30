@@ -93,6 +93,8 @@ the tests, all but two of them until it is won.
 | `coin_dash` | 3D platformer | players, zones, movers, co-op |
 | `lanternwood` | open world role-playing game | quests, talking, shops, a bag, levels, spells, a crypt, a boss, saving |
 | `emberhop` | pixel side-scroller | sprites, a flat world, tiles |
+| `papertrail` | paper side-scroller | flat models with limbs, puppets of sprites, tile layers, a main menu, a talk and a book of widgets |
+| `wyrmgate` | action role-playing game | models with bones, movements of a hero and a dragon, a castle, a story |
 | `last_watch` | first-person shooter | `view: eyes`, a rifle, waves, enemies that find their way |
 | `swarm` | hundreds against you | crowds, one script for many, choosing what grows |
 | `topple` | physics toy | bodies, towers, a cannon |
