@@ -316,16 +316,19 @@ fn roster_panel(parent: &mut ChildSpawnerCommands, team: u8, title: &str, state:
             entries.sort_by_key(|r| std::cmp::Reverse(r.kills));
         }
         // Of a whole army only the first go on: people before bots until the match, the best in it.
-        // Whoever looks always finds themselves.
+        // Whoever looks always finds themselves. (In the lobby what the game is about has to fit
+        // under the list, over the row of buttons.)
         const ROOM: usize = 18;
-        if !show_score && entries.len() > ROOM {
+        const ROOM_IN_LOBBY: usize = 14;
+        let room = if show_score { ROOM } else { ROOM_IN_LOBBY };
+        if !show_score && entries.len() > room {
             entries.sort_by_key(|r| r.bot);
         }
-        let more = entries.len().saturating_sub(ROOM);
-        if more > 0 && let Some(own) = entries.iter().position(|r| r.id == me).filter(|at| *at >= ROOM) {
-            entries.swap(ROOM - 1, own);
+        let more = entries.len().saturating_sub(room);
+        if more > 0 && let Some(own) = entries.iter().position(|r| r.id == me).filter(|at| *at >= room) {
+            entries.swap(room - 1, own);
         }
-        for entry in entries.into_iter().take(ROOM) {
+        for entry in entries.into_iter().take(room) {
             card(column, entry, me, show_score, slim);
         }
         if more > 0 {
