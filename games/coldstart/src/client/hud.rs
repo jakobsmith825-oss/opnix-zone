@@ -41,6 +41,8 @@ pub struct Hud {
     page: Option<(u16, f32)>,
     /// What of the long story is still to be told: who says it, what, over the radio, and for how long already.
     tales: Vec<(&'static str, &'static str, bool, f32)>,
+    /// What somebody holds up for one to see, and for how long already.
+    held_up: Option<(crate::sim::game::Who, crate::sim::bag::Item, f32)>,
     red: f32,
     shown: (f32, f32),
     lesson: Option<(usize, f32)>,
@@ -107,6 +109,8 @@ const LESSONS: [&str; 23] = [
 
 /// Seconds somebody new is introduced.
 const MET_SECONDS: f32 = 6.5;
+/// For how long one sees what somebody holds up.
+const HELD_UP_SECONDS: f32 = 9.0;
 
 /// Which lesson would help now.
 fn lesson(g: &Game, o: &Options) -> Option<usize> {
@@ -186,6 +190,7 @@ impl Hud {
                     if self.got.len() > 8 { self.got.remove(0); }
                 }
                 News::Handed { from, what } => self.toast(format!("{} GAVE YOU {}", g.name_of(*from), crate::sim::together::words_for(what)), ink(chart::paint_of(g, *from))),
+                News::Shown { by, what } => self.held_up = Some((*by, *what, 0.0)),
                 News::Page(n) => self.page = Some((*n, 0.0)),
                 News::Tale { title, words, radio } => self.tales.push((title, words, *radio, 0.0)),
                 News::Paid { tokens, words } => self.banner = Some((words.clone(), format!("{tokens} TOKENS"), 0.0, AMBER)),
@@ -218,12 +223,14 @@ impl Hud {
     }
 
     /// Under a page nothing is drawn but what is said to somebody just now.
-    pub fn toasts_only(&mut self, ui: &mut Ui, dt: f32) {
+    /// `top` is for pages with something to press at the bottom.
+    pub fn toasts_only(&mut self, ui: &mut Ui, top: bool, dt: f32) {
         self.age(dt);
         let (mx, h) = (ui.c.w / 2, ui.c.h);
         for (n, t) in self.toasts.iter().rev().take(3).enumerate() {
-            let y = h - 30 - n as i32 * 14;
+            let y = if top { 14 + n as i32 * 14 } else { h - 30 - n as i32 * 14 };
             let wide = canvas::width(&t.words);
+            let mx = if top { ui.c.w - wide / 2 - 18 } else { mx };
             ui.c.rect(mx - wide / 2 - 6, y - 3, wide + 12, 13, fade(BLACK, 0.8));
             ui.c.centred(mx, y, 1, t.ink, &t.words);
         }
@@ -410,12 +417,14 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     let seated = hero.seat.is_some_and(|s| s.1 == 0);
     if hero.down.is_none() && !hero.resting && !seated && g.task.is_none() && play.build.is_none() {
         let gun = matches!(l.hand, Hand::Gun(_)) && hero.gun().is_some();
-        if gun {
+        if gun && hero.arms.aim > THROUGH_TUBE && hero.gun().is_some_and(|(g, _)| g.has_tube()) { tube(c, (hero.arms.aim - THROUGH_TUBE) / (1.0 - THROUGH_TUBE)) } else if gun {
             let aim = hero.arms.aim;
             let r = ((g.spread().tan() / (eye.fov.to_radians() / 2.0).tan()) * h as f32 / 2.0).max(2.0) as i32 + 2;
             let i = fade(PALE, 0.85 * (1.0 - aim * 1.2).max(0.0));
             for (dx, dy, vw, vh) in [(-r - 4, 0, 4, 1), (r + 1, 0, 4, 1), (0, -r - 4, 1, 4), (0, r + 1, 1, 4)] { c.rect(mx + dx + 1, my + dy + 1, vw, vh, fade(BLACK, 0.5 * (1.0 - aim))); c.rect(mx + dx, my + dy, vw, vh, i) }
             if aim < 0.7 { c.dot(mx, my, i) }
+            // The dot of a sight that has one.
+            if aim > 0.8 && hero.gun().is_some_and(|(g, _)| g.parts[oz_core::arsenal::slot::OPTIC] > 0) { let red = [255, 70, 48, 255]; c.rect(mx - 1, my - 1, 3, 3, fade(red, 0.35)); c.dot(mx, my, red) }
         } else { c.rect(mx - 1, my - 1, 2, 2, fade(PALE, 0.7)) }
         if hud.hit.0 < 0.22 {
             let k = 1.0 - hud.hit.0 / 0.22;
@@ -685,6 +694,16 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         for (i, line) in lines.iter().enumerate() { c.text(px + 12, 63 + i as i32 * 11, 1, [44, 40, 44, 255], line); }
     }
 
+    if let Some((by, i, t)) = &mut hud.held_up {
+        *t += dt;
+        // It comes in from the side, and goes the same way.
+        let k = (*t * 5.0).min((HELD_UP_SECONDS - *t) * 5.0).clamp(0.0, 1.0);
+        let x = w - (176.0 * (1.0 - (1.0 - k).powi(3))) as i32;
+        c.rect(x - 6, 122, 180, 150, fade(BLACK, 0.86));
+        c.right(x + 164, 128, 1, chart::ink(chart::paint_of(g, *by)), &format!("{} SHOWS YOU", g.name_of(*by)));
+        card(c, &mut play.desk.icons, g, i, x, 140);
+        if *t > HELD_UP_SECONDS { hud.held_up = None }
+    }
     if let Some((title, words, radio, t)) = hud.tales.first() {
         // On the left, out of the way of whatever is being shot at.
         const WIDE: i32 = 232;
@@ -782,6 +801,37 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     }
 }
 
+/// From how far up at the eye a scope is looked through.
+pub const THROUGH_TUBE: f32 = 0.82;
+/// How much of the height of the screen the glass takes.
+const GLASS: f32 = 0.47;
+
+/// What one sees through a scope: a round of the world, a cross on it, and the dark of the tube.
+fn tube(c: &mut canvas::Canvas, k: f32) {
+    let (w, h) = (c.w, c.h);
+    let (mx, my) = (w / 2, h / 2);
+    let r = h as f32 * (GLASS + 0.10 * (1.0 - k));
+    let dark: Ink = [4, 4, 7, 255];
+    for y in 0..h {
+        let dy = (y - my) as f32;
+        let half = if dy.abs() < r { (r * r - dy * dy).sqrt() as i32 } else { 0 };
+        c.rect(0, y, mx - half, 1, dark);
+        c.rect(mx + half, y, w - mx - half, 1, dark);
+    }
+    for (off, share) in [(0.0, 0.85), (2.0, 0.5), (4.0, 0.28), (6.0, 0.14)] { c.ring(mx as f32, my as f32, r - off, 2.0, fade(dark, share)) }
+    let thin = [16, 14, 18, 230];
+    let (gap, thick) = (5, (r * 0.42) as i32);
+    let far = r as i32;
+    c.rect(mx - far, my, far - gap, 1, thin);
+    c.rect(mx + gap, my, far - gap, 1, thin);
+    c.rect(mx, my + gap, 1, far - gap, thin);
+    c.rect(mx - far, my - 1, far - thick, 3, thin);
+    c.rect(mx + thick, my - 1, far - thick, 3, thin);
+    c.rect(mx - 1, my + thick, 3, far - thick, thin);
+    for n in 1..5 { c.rect(mx - 3, my + n * 14, 7, 1, thin); }
+    c.dot(mx, my, [255, 92, 60, 255]);
+}
+
 /// Which shout the wheel points at.
 pub fn picked(at: Vec2) -> Option<u8> {
     let n = SHOUTS.len() as f32;
@@ -807,13 +857,17 @@ pub fn card(c: &mut canvas::Canvas, icons: &mut super::icons::Icons, g: &Game, i
         Item::Blade { seed, .. } => { let a = seed.build(); let b = &g.hero.blade; lines.push(("HARM".into(), format!("{:.0}", a.harm), sign(a.harm, Some(b.harm), false))); lines.push(("REACH".into(), format!("{:.1} M", a.facts().reach), sign(a.facts().reach, Some(b.facts().reach), false))) }
         Item::Plate { seed, .. } => { let a = seed.build(); lines.push(("TAKES FOR YOU".into(), format!("{:.0}", a.guard), sign(a.guard, g.hero.plate.as_ref().map(|p| p.guard), false))) }
         Item::Core { seed } => for p in seed.build().gives { lines.push((p.name().into(), String::new(), 0)) },
+        Item::Fit { fit, .. } => {
+            lines.extend(wrap(&fit.about(), 148).into_iter().map(|l| (l, String::new(), 0)));
+            lines.push(if g.gun_for(*fit).is_some() { ("GOES ON YOUR GUN".into(), String::new(), 0) } else { ("GOES ON NEITHER OF YOURS".into(), String::new(), 0) });
+        }
     }
     let h = 52 + name.len() as i32 * 10 + lines.len() as i32 * 11;
     c.plate(x, y, 164, h, [12, 12, 18, 225], ink);
     icons.item(c, i, [x + 32, y + 5, 100, 34], 1.0);
     let mut yy = y + 43;
     for n in &name { c.text(x + 8, yy, 1, ink, n); yy += 10 }
-    c.right(x + 156, y + 5, 1, DIM, &i.level().to_string());
+    if !matches!(i, Item::Fit { .. }) { c.right(x + 156, y + 5, 1, DIM, &i.level().to_string()); }
     for (a, b, s) in lines { c.text(x + 8, yy + 2, 1, DIM, &a); c.right(x + 156, yy + 2, 1, match s { 1 => GOOD, -1 => BAD, _ => PALE }, &b); yy += 11 }
 }
 

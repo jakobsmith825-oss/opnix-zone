@@ -565,7 +565,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
                 // The first time it is seen it says how good it is.
                 if cast.known.insert(d.id) && d.age < 1.0 { fx.shows_up(d.at, [glow[0], glow[1], glow[2]], r as u8 as f32 / 4.0) }
                 if r >= Rare::Good { fx.mote(d.at + Vec3::Y * 0.3, [glow[0], glow[1], glow[2]], dt * (2.0 + 5.0 * r as u8 as f32)) }
-                easel.light(meshes, who, key(("item", i.tag())), Transform::from_translation(d.at + Vec3::Y * (0.28 + bob)).with_rotation(Quat::from_rotation_y(now * 0.8 + d.id as f32) * Quat::from_rotation_z(0.25)), || props::item(&i));
+                easel.light(meshes, who, key(("item", i.look())), Transform::from_translation(d.at + Vec3::Y * (0.28 + bob)).with_rotation(Quat::from_rotation_y(now * 0.8 + d.id as f32) * Quat::from_rotation_z(0.25)), || props::item(&i));
                 // How good it is can be seen from across the street.
                 let tall = [0.35, 0.9, 1.5, 2.6, 5.0][r as usize];
                 easel.light(meshes, key((who, "beam")), key(("cube", p)), Transform::from_translation(d.at + Vec3::Y * tall * 0.5).with_scale(Vec3::new(0.012 + 0.004 * r as u8 as f32, tall, 0.012 + 0.004 * r as u8 as f32)), cube(p));

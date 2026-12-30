@@ -11,6 +11,8 @@ use oz_core::{arsenal::{GunClass, muzzle_distance, sight_line}, model::{BlockMod
 
 /// The gun is drawn smaller than life so that it frames the view instead of filling it.
 const GUN_SIZE: f32 = 0.62;
+/// A charm is a little larger in the hand than it would be, or nobody would see what it is.
+const CHARM_IN_HAND: f32 = 1.5;
 /// Where it rests, and where a tube does: up on the shoulder.
 const GUN_AT: Vec3 = Vec3::new(0.205, -0.19, -0.48);
 const TUBE_AT: Vec3 = Vec3::new(0.27, -0.1, -0.24);
@@ -218,6 +220,16 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     let mag = load.map_or(0.0, |k| if k < 0.42 { smooth((k - 0.12) / 0.2) } else { 1.0 - smooth((k - 0.5) / 0.18) });
     let slide = cycle.max(load.map_or(0.0, |k| ((k - 0.80) * 9.0).clamp(0.0, 1.0) * ((0.95 - k) * 9.0).clamp(0.0, 1.0) * 2.0)).min(1.0);
     let seed = gun.seed;
+    // Through a tube one sees what it shows, not the gun it is on.
+    let through = gun.has_tube() && aim > super::hud::THROUGH_TUBE;
+    if through { f.muzzle = eye.at + eye.dir() * 1.5 - Vec3::Y * 0.12; return }
+    if gun.seed.worked.charm > 0 {
+        // It hangs down, and swings with every step, turn and shot.
+        let which = gun.seed.worked.charm;
+        let from = t.transform_point(Vec3::from(props::charm_at(gun)));
+        let swing = Quat::from_rotation_z(-f.sway.x * 7.0 + (f.bob * 1.0).sin() * 0.30 * f.stride - f.side * 16.0) * Quat::from_rotation_x(f.sway.y * 5.0 + (f.bob * 2.0).cos() * 0.16 * f.stride - f.recoil * 0.45);
+        easel.light(meshes, key("charm"), key(("charm", which)), root * Transform { translation: from, rotation: Quat::from_rotation_y(-0.35) * swing, scale: Vec3::splat(GUN_SIZE * CHARM_IN_HAND) }, || props::charm(which));
+    }
     for part in 0..3 {
         let off = match part { 1 => Vec3::new(0.0, -0.36 * mag, 0.05 * mag), 2 => Vec3::Z * 0.075 * slide, _ => Vec3::ZERO };
         easel.light(meshes, key(("gun in hand", part)), key(("gun part", seed, part)), root * t * Transform::from_translation(off), || props::gun_part(gun, part));
@@ -226,7 +238,7 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     f.muzzle = (root * t).transform_point(Vec3::new(0.0, 0.03, -long - 0.05));
     if f.flash > 0.0 {
         let p = if gun.element == crate::data::stuff::Element::None { P::Spark } else { gun.element.paint() };
-        let s = (0.06 + 0.12 * f.flash) * if h.arms.shots.is_multiple_of(2) { 1.0 } else { 1.3 };
+        let s = (0.06 + 0.12 * f.flash) * if h.arms.shots.is_multiple_of(2) { 1.0 } else { 1.3 } * (f32::from(gun.stats.muzzle_flash) / 100.0).clamp(0.25, 1.0);
         easel.light(meshes, key("flash"), key(("shard", p)), Transform { translation: f.muzzle, rotation: eye.turn * Quat::from_rotation_z(h.arms.shots as f32 * 2.4), scale: Vec3::new(s, s, s * 2.8) }, move || BlockModel::new().shard(p, [0.0; 3], [1.0; 3]));
     }
     // The right hand never lets go; the left one sees to the magazine.

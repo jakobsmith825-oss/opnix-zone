@@ -14,6 +14,7 @@ use super::{
 };
 use crate::data::{
     cues::Cue,
+    fits::Fit,
     guns::GunSeed,
     lore::{CHATTER, RADIO},
     recipes::{Made, Place, RECIPES, Works, board_price},
@@ -81,6 +82,11 @@ pub struct Task {
     pub since: f32,
     pub good: bool,
 }
+
+/// How many different things a trader has: guns, a blade, a plate and parts for guns.
+const THINGS: u16 = 10;
+/// How often a part is made over in one's head until it goes on a gun one has.
+const FIT_TRIES: usize = 30;
 
 /// What it is for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -554,6 +560,13 @@ impl Game {
                 self.got(Loot::Heap(heap(h.what, (f32::from(h.many) * more) as u16 + extra)));
             }
             Made::Gun => { let mut rng = self.rng.fork(); let s = GunSeed::roll(&mut rng, level, luck); self.got(Loot::Item(Item::gun(s))) }
+            Made::Fit => {
+                // One that goes on something they have, if there is such a one.
+                let mut rng = self.rng.fork();
+                let mut fit = Fit::roll(&mut rng, luck);
+                for _ in 0..FIT_TRIES { if self.gun_for(fit).is_some() { break } fit = Fit::roll(&mut rng, luck) }
+                self.got(Loot::Item(Item::Fit { fit, id: rng.next_u64() as u32 }));
+            }
             Made::Blade => { let mut rng = self.rng.fork(); let t = thing(&mut rng, level, luck, Rare::Plain, Some(1)); self.got(Loot::Item(t)) }
             Made::Plate => { let mut rng = self.rng.fork(); let t = thing(&mut rng, level, luck, Rare::Plain, Some(2)); self.got(Loot::Item(t)) }
         }
@@ -568,7 +581,7 @@ impl Game {
         let l = &self.hero.life;
         match s { Slot::Gun(n) => l.guns.get(usize::from(n))?.as_ref(), Slot::Blade => Some(&l.blade), Slot::Plate => l.plate.as_ref(), Slot::Core => l.core.as_ref(), Slot::Bag(n) => l.bag.items.get(n) }
     }
-    fn worn_mut(&mut self, s: Slot) -> Option<&mut Item> {
+    pub(super) fn worn_mut(&mut self, s: Slot) -> Option<&mut Item> {
         let l = &mut self.hero.life;
         match s { Slot::Gun(n) => l.guns.get_mut(usize::from(n))?.as_mut(), Slot::Blade => Some(&mut l.blade), Slot::Plate => l.plate.as_mut(), Slot::Core => l.core.as_mut(), Slot::Bag(n) => l.bag.items.get_mut(n) }
     }
@@ -577,12 +590,18 @@ impl Game {
     pub fn wear(&mut self, n: usize, hand: u8) {
         let l = &mut self.hero.life;
         if n >= l.bag.items.len() { return }
+        // A part is hung on the gun it goes on.
+        if let Item::Fit { fit, .. } = l.bag.items[n] {
+            if let Some(s) = self.gun_for(fit) { self.hang(s, n); } else { self.toast("IT GOES ON NEITHER OF YOUR GUNS"); self.cue(Cue::Deny) }
+            return;
+        }
         let i = l.bag.items.remove(n);
         let old = match i {
             Item::Gun { .. } => l.guns[usize::from(hand.min(1))].replace(i),
             Item::Blade { .. } => Some(std::mem::replace(&mut l.blade, i)),
             Item::Plate { .. } => l.plate.replace(i),
             Item::Core { .. } => l.core.replace(i),
+            Item::Fit { .. } => None,
         };
         if let Some(o) = old { l.bag.items.insert(n.min(l.bag.items.len()), o) }
         if matches!(i, Item::Gun { .. }) { l.hand = Hand::Gun(hand.min(1)) }
@@ -616,6 +635,8 @@ impl Game {
     }
     /// Takes something apart.
     pub fn scrap(&mut self, n: usize) {
+        // What hangs on a gun is worth keeping.
+        self.strip(Slot::Bag(n));
         let Some(item) = self.take_out(n) else { return };
         let more = 1.0 + 0.5 * self.hero.perk(Perk::Tinkerer);
         for h in item.scrap() { self.hero.life.bag.put(heap(h.what, (f32::from(h.many) * more) as u16)); }
@@ -658,7 +679,7 @@ impl Game {
         }
     }
 
-    /// What a trader has today: things, and heaps, each with what it costs.
+    /// What a trader has today: things, parts for guns, and heaps, each with what it costs.
     pub fn stock(&self, chunk: IVec2, person: u16) -> Vec<(Loot, u32)> {
         let Some(k) = self.places.made.get(&chunk) else { return Vec::new() };
         let Some(p) = k.people.get(usize::from(person)) else { return Vec::new() };
@@ -667,8 +688,8 @@ impl Game {
         let heaps: &[(Stuff, u16)] = if p.job == Job::Cook { &[(Stuff::Stew, 1), (Stuff::Cocoa, 1), (Stuff::Bread, 1), (Stuff::Skewer, 1), (Stuff::Tin, 2), (Stuff::Grain, 3)] } else { &[(Stuff::Light, 30), (Stuff::Heavy, 20), (Stuff::Shell, 10), (Stuff::Cell, 24), (Stuff::Patch, 1), (Stuff::Wood, 10), (Stuff::Fuel, 5), (Stuff::Parts, 2), (Stuff::Flare, 2), (Stuff::Battery, 1)] };
         let mut out: Vec<(Loot, u32)> = heaps.iter().map(|(s, n)| (Loot::Heap(heap(*s, *n)), (s.facts().worth * u32::from(*n) * 3).div_ceil(2))).collect();
         if p.job != Job::Cook {
-            for i in 0..6 {
-                let t = thing(&mut rng, level, 1.6 + 0.2 * f32::from(self.fire_step()), if i == 0 { Rare::Fine } else { Rare::Plain }, match i { 0..=3 => Some(0), 4 => Some(1), _ => Some(2) });
+            for i in 0..THINGS {
+                let t = thing(&mut rng, level, 1.6 + 0.2 * f32::from(self.fire_step()), if i == 0 { Rare::Fine } else { Rare::Plain }, match i { 0..=3 => Some(0), 4 => Some(1), 5 => Some(2), _ => Some(4) });
                 let sold = self.bought.get(&(chunk.x, chunk.y, person * 16 + i)) == Some(&self.day());
                 if !sold { out.push((Loot::Item(t), t.worth() * 3)) }
             }
@@ -682,11 +703,11 @@ impl Game {
         let cost = [heap(Stuff::Token, cost.min(60_000) as u16)];
         if !self.hero.life.bag.pay(&cost) { self.lack(&cost); return }
         if let Loot::Item(_) = l {
-            // Which of the six it was: the same list, with what is gone left in.
+            // Which of them it was: the same list, with what is gone left in.
             let day = self.day();
             let heaps = stock.iter().filter(|s| matches!(s.0, Loot::Heap(_))).count();
             let mut left = n - heaps;
-            for i in 0..6 {
+            for i in 0..THINGS {
                 let key = (chunk.x, chunk.y, person * 16 + i);
                 if self.bought.get(&key) == Some(&day) { continue }
                 if left == 0 { self.bought.insert(key, day); break }
@@ -905,4 +926,4 @@ impl Game {
 }
 
 /// What a turret shoots with.
-const TURRET: GunSeed = GunSeed { seed: 77, maker: crate::data::guns::Maker::Junction, kind: crate::data::guns::GunKind::Smg, rare: Rare::Plain, level: 1 };
+const TURRET: GunSeed = GunSeed { seed: 77, maker: crate::data::guns::Maker::Junction, kind: crate::data::guns::GunKind::Smg, rare: Rare::Plain, level: 1, worked: crate::data::fits::Worked::NOT };

@@ -75,6 +75,7 @@ impl Built {
             // No two boards are the same age.
             self.part(p, 0.88 + 0.22 * hash3(i as i32, (p.pos.x * 10.0) as i32, (p.pos.z * 10.0) as i32));
         }
+        for h in &model.hulls { for t in wrapped(&h.points) { tri(self.of(h.paint), t, h.paint, 1.0) } }
     }
 
     fn ribbon(&mut self, r: &Ribbon, corner: Vec3) {
@@ -94,6 +95,16 @@ impl Built {
             }
         }
     }
+}
+
+/// The skin of a solid that is wrapped round these points, however small it is.
+pub fn wrapped(points: &[Vec3]) -> Vec<[Vec3; 3]> {
+    // What is as large as a bean is wrapped as if it were as large as a crate: tiny faces get lost else.
+    let (lo, hi) = points.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    let size = (hi - lo).max_element();
+    if !size.is_finite() || size <= 0.0 { return Vec::new() }
+    let large: Vec<Vec3> = points.iter().map(|p| (*p - lo) / size).collect();
+    oz_core::model::convex_hull(&large).into_iter().map(|t| t.map(|p| lo + p * size)).collect()
 }
 
 fn tri(m: &mut MeshBuilder, [a, b, c]: [Vec3; 3], paint: Paint, tint: f32) {

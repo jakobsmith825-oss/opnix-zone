@@ -25,6 +25,10 @@ cargo run --release -p coldstart
   stars, hounds, a quiet one, an aurora.
 * **Guns nobody has seen before.** Ten makers, eleven kinds, five rarities, and parts that decide
   how each one looks, sounds and behaves. Blades block, throw blows back and never run dry.
+* **Every gun can be worked on**, anywhere: seven places on it take more than forty parts (sights, muzzles,
+  barrels, grips, magazines, stocks and special rounds), and there are twenty paints and a dozen charms that
+  come with levels. GUNSMITH in the pack shows the gun as it would be, and every number that would change,
+  before anything is done. Parts are found, bought, made at a bench and traded, and none is ever used up.
 * **Sixty of them, and each has its way.** Every one is introduced when you first see it, with a
   hint. The nesting doll has two more in it. The janitor gets up again unless it was steel or the
   head. Wallflowers come only while nobody looks; others only while you do. Shoot the gasman while
@@ -47,7 +51,8 @@ cargo run --release -p coldstart
   and turn the wheel over with the one that fires.
 * **Seventy-four things that can happen** on the way: some are what they look like.
 * **Friends.** A door with a code: no server and no account. You share one map, notes and marks; trade
-  across a table where nothing changes hands until both shake on it; hand rounds over; pick
+  across a table where nothing changes hands until both shake on it, look through what the other carries and
+  ask for it; hold a find up for everybody to see; hand things and rounds over; pick
   each other up; ride in one car; travel to whoever is far off.
 * **Cars and dirt bikes** want an engine, tyres, a battery and fuel, and are driven from the seat
   or from behind.
@@ -90,7 +95,11 @@ so on; `at:x,z,yaw,pitch` is any place, `more:x,z,yaw,pitch,0` to `5` the later 
 time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n` a special night, `pit`,
 `play:x,z,yaw,pitch,n` what is played: 1 a race, 2 the range, 3 a mast, 4 a vault, 5 a gesture, 6 dice, 7 something buried, 8 the wheel;
 `tale:x,z,yaw,pitch,n` a scene of the long story). `OPNIX_FRAMES=60,90,120` takes several,
-`COLDSTART_DETAIL=0` to `2` sets the detail, and `OPNIX_BENCH=60` times it instead.
+`COLDSTART_KEYS=DOWN,PAD_SOUTH,RIGHT` goes through a page as a hand would (try it with `smith`, `trade` or
+`gear`), `aimed:x,z,yaw,pitch,sight,charm,paint,0 or 1` puts a rifle in hand, `COLDSTART_DETAIL=0` to `2` sets the detail, and `OPNIX_BENCH=60` times it instead.
+
+What hangs on a gun is in `src/data/fits.rs`, moving it about in `src/sim/smith.rs`; `tests/smith.rs` holds
+that no part is lost, won, or worth more off a gun than on it.
 
 Whatever puts somebody or something into the world goes through `Game::comes_in` or `comes_by`, never
 straight through `spawn`; `tests/arrivals.rs` walks about by day and by night and fails when anything

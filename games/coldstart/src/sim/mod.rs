@@ -22,6 +22,7 @@ pub mod pastime;
 pub mod path;
 pub mod pit;
 pub mod places;
+pub mod smith;
 pub mod story;
 pub mod tableaux;
 pub mod together;

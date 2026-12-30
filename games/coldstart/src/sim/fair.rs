@@ -3,9 +3,11 @@
 //! must not spoil the world of the others, or stop it.
 
 use super::{
+    bag::Item,
     body::xz,
     game::{Ask, Game, Keep, Who, Whose},
     loot::Loot,
+    trade::{Offer, Says},
     world::{CHUNK, chunk_of},
 };
 use crate::data::stuff::Rare;
@@ -52,7 +54,8 @@ impl Game {
         let by = |c: IVec2| { let lo = c.as_vec2() * CHUNK; c.abs().max_element() < 20_000 && { let p = xz(from); p.distance(p.clamp(lo, lo + CHUNK)) < REACH } };
         let keep = |k: Keep| match k { Keep::Stash => true, Keep::Chest(c, _) => by(c), Keep::Boot(id) => self.cars.iter().any(|c| c.id == id && near(c.at, REACH)) };
         let gate = |c: IVec2, n: u16| by(c) && self.places.made.get(&c).is_some_and(|k| usize::from(n) < k.gates.len());
-        let whole = |l: &Loot| match l { Loot::Heap(_) => true, Loot::Item(i) => i.level() <= THING_MOST };
+        let whole = |l: &Loot| match l { Loot::Heap(_) => true, Loot::Item(Item::Fit { fit, .. }) => fit.is_real(), Loot::Item(i) => i.level() <= THING_MOST };
+        let all_whole = |o: &Offer| o.items.iter().all(|i| whole(&Loot::Item(*i)));
         let car = |id: u32| self.cars.iter().any(|c| c.id == id && near(c.at, REACH));
         Some(match ask {
             Ask::Leave { at, heaps } if near(at, REACH) && heaps.len() <= 64 => Ask::Leave { at, heaps },
@@ -107,6 +110,8 @@ impl Game {
             Ask::Mark { at } if at.is_none_or(ok) => Ask::Mark { at },
             Ask::Note { at, what } if ok(at) => Ask::Note { at, what },
             Ask::Stolen { foe, many } if self.foes.iter().any(|f| f.id == foe && f.kind == crate::data::foes::Kind::Magpie && near(f.at, REACH)) => Ask::Stolen { foe, many: many.min(super::arms::STOLEN_MOST) },
+            Ask::Show { what } if whole(&Loot::Item(what)) => Ask::Show { what },
+            Ask::Table(Says::Lay(o) | Says::Carries(o) | Says::Shake { gives: o, .. }) if !all_whole(&o) => return None,
             Ask::Hand { to, what } if whole(&what) => Ask::Hand { to, what },
             Ask::Seen { mut chunks, found } => { chunks.retain(|c| c.abs().max_element() < 20_000); chunks.truncate(SEES); Ask::Seen { chunks, found } }
             Ask::Spend { chest, heaps } if keep(chest) && heaps.len() <= 64 => Ask::Spend { chest, heaps },

@@ -2305,6 +2305,7 @@ A list of parts in model space: +Y up, -Z forward, origin at the feet.
 * `pub fn filtered(&self, keep: impl Fn(Anim) -> bool) -> BlockModel` - Keeps only the parts whose animation tag passes `keep`.
 * `pub fn hull(mut self, count: usize) -> Self` - Fuses the last `count` parts into one solid shrink-wrapped round them, in the first one's paint (like OpenSCAD's `hull()`). Use it where pieces meet at an angle and leave a gap or a notch - a stock's comb and toe, a grip and its frame. Only fuse parts that never move apart: an animated magazine or slide must stay a part of its own.
 * `pub fn hull_points(mut self, paint: Paint, points: &[[f32; 3]]) -> Self` - A hull through the given points directly.
+* `pub fn ball(self, paint: Paint, pos: [f32; 3], size: [f32; 3]) -> Self` - A ball, or an egg if its three sizes differ.
 * `pub fn rotated(mut self, degrees: [f32; 3]) -> Self` - Rotates the most recently added part (XYZ Euler, degrees).
 * `pub fn anim(mut self, anim: Anim) -> Self` - Tags the most recently added part with an animation.
 * `pub fn pair(mut self, shape: Shape, paint: Paint, pos: [f32; 3], size: [f32; 3], anim: Option<f32>) -> Self` - Adds a mirrored pair (±x) of the same part; `phase` staggers leg animation.

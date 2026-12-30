@@ -58,6 +58,8 @@ pub struct Ui {
     pub said: Said,
     /// The one that would answer.
     pub at: u32,
+    /// Nothing on the page answers until this is taken back: something lies over it.
+    pub still: bool,
     spots: Vec<Spot>,
     was: Vec<Spot>,
     side: i32,
@@ -115,6 +117,7 @@ impl Ui {
         self.c.fit(w, h);
         self.said = said;
         self.heard.clear();
+        self.still = false;
         (self.side, self.accept) = (0, said.accept);
         std::mem::swap(&mut self.was, &mut self.spots);
         self.spots.clear();
@@ -152,6 +155,7 @@ impl Ui {
 
     /// Something that can be chosen. Drawing it is up to whoever asks.
     pub fn spot(&mut self, id: u32, at: [i32; 4], side: bool, seen: bool) -> Did {
+        if self.still { return Did::default() }
         // The first there is, if what was chosen is not there.
         if self.spots.is_empty() && !self.was.iter().any(|s| s.id == self.at) && (self.at == 0 || !self.was.is_empty()) { self.at = id }
         self.spots.push(Spot { id, at, side, seen });

@@ -2,6 +2,7 @@
 
 use crate::data::{
     blades::BladeSeed,
+    fits::Fit,
     guns::GunSeed,
     stuff::{Heap, KINDS, Rare, Sort, Stuff},
     worn::{CoreSeed, PlateSeed},
@@ -16,6 +17,8 @@ pub enum Item {
     Blade { seed: BladeSeed, wear: f32 },
     Plate { seed: PlateSeed, wear: f32 },
     Core { seed: CoreSeed },
+    /// A part for a gun. `id` tells two of the same from each other.
+    Fit { fit: Fit, id: u32 },
 }
 
 /// `wear` runs from 0, as new, to 1, when it does half of what it should.
@@ -26,36 +29,45 @@ impl Item {
         Self::Gun { seed, loaded: seed.build().stats.mag, wear: 0.0 }
     }
     pub fn rare(&self) -> Rare {
-        match self { Item::Gun { seed, .. } => seed.rare, Item::Blade { seed, .. } => seed.rare, Item::Plate { seed, .. } => seed.rare, Item::Core { seed } => seed.rare }
+        match self { Item::Gun { seed, .. } => seed.rare, Item::Blade { seed, .. } => seed.rare, Item::Plate { seed, .. } => seed.rare, Item::Core { seed } => seed.rare, Item::Fit { fit, .. } => fit.rare() }
     }
     pub fn level(&self) -> u8 {
-        match self { Item::Gun { seed, .. } => seed.level, Item::Blade { seed, .. } => seed.level, Item::Plate { seed, .. } => seed.level, Item::Core { .. } => 1 }
+        match self { Item::Gun { seed, .. } => seed.level, Item::Blade { seed, .. } => seed.level, Item::Plate { seed, .. } => seed.level, Item::Core { .. } | Item::Fit { .. } => 1 }
     }
     pub fn name(&self) -> String {
-        match self { Item::Gun { seed, .. } => seed.build().name, Item::Blade { seed, .. } => seed.build().name, Item::Plate { seed, .. } => seed.build().name, Item::Core { seed } => seed.build().name }
+        match self { Item::Gun { seed, .. } => seed.build().name, Item::Blade { seed, .. } => seed.build().name, Item::Plate { seed, .. } => seed.build().name, Item::Core { seed } => seed.build().name, Item::Fit { fit, .. } => fit.name().into() }
     }
     /// The same for one thing as long as it is that thing, however worn or empty it is.
     pub fn tag(&self) -> u64 {
-        let (sort, seed, rare, level) = match self { Item::Gun { seed, .. } => (1, u64::from(seed.seed), seed.rare, seed.level), Item::Blade { seed, .. } => (2, u64::from(seed.seed), seed.rare, seed.level), Item::Plate { seed, .. } => (3, u64::from(seed.seed), seed.rare, seed.level), Item::Core { seed } => (4, u64::from(seed.seed), seed.rare, 0) };
+        let (sort, seed, rare, level) = match self { Item::Gun { seed, .. } => (1, u64::from(seed.seed), seed.rare, seed.level), Item::Blade { seed, .. } => (2, u64::from(seed.seed), seed.rare, seed.level), Item::Plate { seed, .. } => (3, u64::from(seed.seed), seed.rare, seed.level), Item::Core { seed } => (4, u64::from(seed.seed), seed.rare, 0), Item::Fit { fit, id } => (5, u64::from(*id) | u64::from(fit.place) << 40 | u64::from(fit.which) << 32, fit.rare(), 0) };
         seed ^ (sort << 60) ^ ((rare as u64) << 56) ^ (u64::from(level) << 48)
+    }
+    /// The same for two things as long as they look the same.
+    pub fn look(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        match self { Item::Gun { seed, .. } => seed.hash(&mut h), Item::Fit { fit, .. } => (5, fit).hash(&mut h), _ => self.tag().hash(&mut h) }
+        h.finish()
     }
     pub fn kilograms(&self) -> f32 {
         match self {
             Item::Gun { seed, .. } => [1.2, 1.4, 2.8, 3.8, 3.6, 3.6, 3.8, 3.4, 5.5, 8.0, 6.5][seed.kind as usize],
             Item::Blade { seed, .. } => [2.0, 1.4, 1.4, 3.2, 5.5, 2.0, 2.2, 0.4, 1.8, 1.0][seed.kind as usize],
             Item::Plate { .. } => 4.0,
-            Item::Core { .. } => 0.3,
+            Item::Core { .. } | Item::Fit { .. } => 0.3,
         }
     }
     pub fn worth(&self) -> u32 {
-        let whole = match self { Item::Gun { seed, .. } => seed.build().worth(), Item::Blade { seed, .. } => seed.build().worth(), Item::Plate { seed, .. } => 16 + u32::from(seed.level) * 5 * (1 + seed.rare as u32), Item::Core { seed } => 60 * (1 + seed.rare as u32) };
-        (whole as f32 * (1.0 - 0.5 * self.wear())) as u32
+        // What hangs on a gun is worth the same on it and off it, so nothing is won by taking it off.
+        let hung = if let Item::Gun { seed, .. } = self { seed.build().hung().map(Fit::worth).sum() } else { 0 };
+        let whole = match self { Item::Gun { seed, .. } => seed.build().worth(), Item::Blade { seed, .. } => seed.build().worth(), Item::Plate { seed, .. } => 16 + u32::from(seed.level) * 5 * (1 + seed.rare as u32), Item::Core { seed } => 60 * (1 + seed.rare as u32), Item::Fit { fit, .. } => fit.worth() };
+        (whole as f32 * (1.0 - 0.5 * self.wear())) as u32 + hung
     }
     pub fn wear(&self) -> f32 {
-        match self { Item::Gun { wear, .. } | Item::Blade { wear, .. } | Item::Plate { wear, .. } => *wear, Item::Core { .. } => 0.0 }
+        match self { Item::Gun { wear, .. } | Item::Blade { wear, .. } | Item::Plate { wear, .. } => *wear, Item::Core { .. } | Item::Fit { .. } => 0.0 }
     }
     pub fn wear_mut(&mut self) -> Option<&mut f32> {
-        match self { Item::Gun { wear, .. } | Item::Blade { wear, .. } | Item::Plate { wear, .. } => Some(wear), Item::Core { .. } => None }
+        match self { Item::Gun { wear, .. } | Item::Blade { wear, .. } | Item::Plate { wear, .. } => Some(wear), Item::Core { .. } | Item::Fit { .. } => None }
     }
     /// What is left of it when it is taken apart.
     pub fn scrap(&self) -> Vec<Heap> {
@@ -65,6 +77,7 @@ impl Item {
             Item::Blade { .. } => vec![heap(Stuff::Scrap, 4 + 2 * r)],
             Item::Plate { .. } => vec![heap(Stuff::Scrap, 4 + 2 * r), heap(Stuff::Cloth, 2 + r)],
             Item::Core { .. } => vec![heap(Stuff::Wire, 3), heap(Stuff::Battery, 1 + r)],
+            Item::Fit { .. } => vec![heap(Stuff::Scrap, 2 + r)],
         }
     }
 }
@@ -105,7 +118,7 @@ impl Bag {
     }
     /// Lays them out; what was found last is last in the bag, so that is shown the other way round.
     pub fn sort(&mut self, by: Order) {
-        let sort = |i: &Item| match i { Item::Gun { seed, .. } => (0, seed.kind as u8), Item::Blade { seed, .. } => (1, seed.kind as u8), Item::Plate { .. } => (2, 0), Item::Core { .. } => (3, 0) };
+        let sort = |i: &Item| match i { Item::Gun { seed, .. } => (0, seed.kind as u8), Item::Blade { seed, .. } => (1, seed.kind as u8), Item::Plate { .. } => (2, 0), Item::Core { .. } => (3, 0), Item::Fit { fit, .. } => (4, fit.place) };
         match by {
             Order::Newest => self.items.reverse(),
             Order::Best => self.items.sort_by_key(|i| std::cmp::Reverse((i.rare() as u8, i.level()))),

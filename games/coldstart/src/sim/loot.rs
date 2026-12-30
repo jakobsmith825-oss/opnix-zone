@@ -11,6 +11,7 @@ use super::{
 use crate::data::{
     blades::BladeSeed,
     cues::Cue,
+    fits::Fit,
     foes::Kind,
     guns::GunSeed,
     skills::{Perk, Skill},
@@ -79,18 +80,22 @@ fn find(rng: &mut Rng, kind: Holds, house: House, level: u8, least: Rare, luck: 
         let item = thing(rng, level, luck * (1.0 + l * 0.035), better, match kind { Wardrobe => Some(2), Toolbox => Some(1), Rack => Some(0), _ => None });
         out.push(Loot::Item(item));
     }
+    // Where guns are kept and mended, there are parts for them.
+    let parts = match kind { Prize => 0.8, Rack => 0.6, Toolbox => 0.22, Locker => 0.15, Safe => 0.3, _ => 0.0 };
+    if rng.chance(parts) { out.push(Loot::Item(thing(rng, level, luck, Rare::Plain, Some(4)))) }
     out
 }
 
-/// One gun, blade, plate or core: 0, 1, 2 or 3, or any of them.
+/// One gun, blade, plate, core or part for a gun: 0, 1, 2, 3 or 4, or any of them.
 pub fn thing(rng: &mut Rng, level: u8, luck: f32, least: Rare, sort: Option<u8>) -> Item {
-    let sort = sort.unwrap_or_else(|| { let c = rng.unit(); if c < 0.62 { 0 } else if c < 0.80 { 1 } else if c < 0.94 { 2 } else { 3 } });
+    let sort = sort.unwrap_or_else(|| { let c = rng.unit(); if c < 0.54 { 0 } else if c < 0.70 { 1 } else if c < 0.82 { 2 } else if c < 0.88 { 3 } else { 4 } });
     let level = (i32::from(level) + rng.below(3) as i32 - 1).max(1) as u8;
     match sort {
         0 => { let mut s = GunSeed::roll(rng, level, luck); if s.rare < least { s = GunSeed::of(rng, level, least) } Item::gun(s) }
         1 => { let mut s = BladeSeed::roll(rng, level, luck); s.rare = s.rare.max(least); Item::Blade { seed: s, wear: rng.range(0.0, 0.35) } }
         2 => { let mut s = PlateSeed::roll(rng, level, luck); s.rare = s.rare.max(least); Item::Plate { seed: s, wear: rng.range(0.0, 0.35) } }
-        _ => { let mut s = CoreSeed::roll(rng, luck); s.rare = s.rare.max(least); Item::Core { seed: s } }
+        3 => { let mut s = CoreSeed::roll(rng, luck); s.rare = s.rare.max(least); Item::Core { seed: s } }
+        _ => { let mut fit = Fit::roll(rng, luck); for _ in 0..12 { if fit.rare() >= least.min(Rare::Great) { break } fit = Fit::roll(rng, luck * 3.0) } Item::Fit { fit, id: rng.next_u64() as u32 } }
     }
 }
 

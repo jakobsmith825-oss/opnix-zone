@@ -1,11 +1,11 @@
 //! What things look like that can be carried, driven, put up, opened or met by the road.
 
 use crate::{
-    data::{blades::BladeKind, bodies, guns::Gun, happenings::Prop, lore::Scene, recipes::Works, stuff::{Rare, Stuff}},
+    data::{blades::BladeKind, bodies, fits::{Fit, Worked}, guns::{Gun, GunKind, GunSeed, Maker}, happenings::Prop, lore::Scene, recipes::Works, stuff::{Rare, Stuff}},
     sim::{bag::Item, chunk::CarKind},
 };
 use bevy::prelude::*;
-use oz_core::{arsenal::assemble, model::{Anim, BlockModel, Paint as P}};
+use oz_core::{arsenal::{assemble, slot}, model::{Anim, BlockModel, Paint as P}};
 
 fn b() -> BlockModel {
     BlockModel::new()
@@ -21,6 +21,7 @@ pub fn item(i: &Item) -> BlockModel {
             b().cube(shell, [0.0, 0.05, 0.0], [0.42, 0.36, 0.07]).cube(shell, [0.0, -0.2, 0.0], [0.30, 0.14, 0.06]).cube(trim, [0.0, 0.1, -0.04], [0.2, 0.16, 0.02]).cube(P::Canvas, [-0.17, 0.28, 0.02], [0.06, 0.14, 0.05]).cube(P::Canvas, [0.17, 0.28, 0.02], [0.06, 0.14, 0.05])
                 .cylinder(P::Steel, [-0.17, 0.18, -0.045], [0.03, 0.02, 0.03]).rotated([90.0, 0.0, 0.0]).cylinder(P::Steel, [0.17, 0.18, -0.045], [0.03, 0.02, 0.03]).rotated([90.0, 0.0, 0.0])
         }
+        Item::Fit { fit, .. } => part(*fit),
         Item::Core { seed } => {
             let glow = [P::Aether, P::Glow, P::Violet, P::Green, P::Blue][seed.seed as usize % 5];
             b().shard(glow, [0.0, 0.0, 0.0], [0.13, 0.22, 0.13]).cylinder(P::Copper, [0.0, 0.12, 0.0], [0.16, 0.03, 0.16]).cylinder(P::Copper, [0.0, -0.12, 0.0], [0.16, 0.03, 0.16]).segment(P::Gold, [0.07, -0.12, 0.0], [0.07, 0.12, 0.0], 0.012).segment(P::Gold, [-0.07, -0.12, 0.0], [-0.07, 0.12, 0.0], 0.012).cube(seed.rare.paint(), [0.0, 0.15, 0.0], [0.05, 0.03, 0.05])
@@ -30,12 +31,68 @@ pub fn item(i: &Item) -> BlockModel {
 
 /// All of a gun, in one.
 pub fn gun(g: &Gun) -> BlockModel {
-    assemble(&g.def, &g.parts)
+    let m = assemble(&g.def, &g.parts);
+    if g.seed.worked.charm == 0 { m } else { m.merged(&charm(g.seed.worked.charm), charm_at(g)) }
 }
-/// Only its body, its magazine or its slide.
+
+/// Where on a gun a charm hangs: at its left side, where whoever holds it sees it.
+pub fn charm_at(g: &Gun) -> [f32; 3] {
+    g.def.frame.map_or([-0.05, 0.02, -0.1], |f| [-f.width * 0.5 - 0.022, f.height * 0.30, -f.receiver * 0.12])
+}
+
+/// What hangs from a gun, on a bit of chain, from where it is tied down.
+pub fn charm(which: u8) -> BlockModel {
+    let m = b().cylinder(P::Steel, [0.0, 0.0, 0.0], [0.010, 0.006, 0.010]).segment(P::Steel, [0.0, 0.0, 0.0], [0.0, -0.022, 0.0], 0.003);
+    match which {
+        1 => m.cylinder(P::Gold, [0.0, -0.030, 0.0], [0.018, 0.005, 0.018]).rotated([90.0, 0.0, 0.0]).cube(P::Gold, [0.0, -0.050, 0.0], [0.005, 0.028, 0.004]).cube(P::Gold, [0.006, -0.060, 0.0], [0.010, 0.004, 0.004]).cube(P::Gold, [0.006, -0.053, 0.0], [0.008, 0.004, 0.004]),
+        2 => m.cube(P::Porcelain, [0.0, -0.034, 0.0], [0.022, 0.022, 0.022]).rotated([0.0, 30.0, 0.0]).cube(P::Dark, [0.0, -0.034, 0.0], [0.005, 0.005, 0.0235]).rotated([0.0, 30.0, 0.0]).cube(P::Red, [0.0, -0.034, 0.0], [0.0235, 0.006, 0.006]).rotated([0.0, 30.0, 0.0]),
+        3 => m.cone(P::Gold, [0.0, -0.034, 0.0], [0.024, 0.026, 0.024]).cylinder(P::Gold, [0.0, -0.047, 0.0], [0.027, 0.004, 0.027]).ball(P::Copper, [0.0, -0.051, 0.0], [0.007, 0.007, 0.007]),
+        4 => m.ball(P::Mustard, [0.0, -0.044, 0.0], [0.024, 0.018, 0.030]).ball(P::Mustard, [0.0, -0.030, -0.008], [0.017, 0.017, 0.017]).cube(P::Coral, [0.0, -0.031, -0.019], [0.009, 0.004, 0.009]).cube(P::Dark, [-0.008, -0.027, -0.012], [0.003, 0.003, 0.003]).cube(P::Mustard, [0.0, -0.038, 0.015], [0.010, 0.008, 0.008]),
+        5 => m.ball(P::Porcelain, [0.0, -0.036, 0.0], [0.026, 0.026, 0.026]).cube(P::Dark, [0.0, -0.036, 0.0], [0.008, 0.008, 0.0265]).cube(P::Dark, [0.0, -0.036, 0.0], [0.0265, 0.008, 0.008]).cube(P::Dark, [0.0, -0.036, 0.0], [0.008, 0.0265, 0.008]),
+        6 => m.ball(P::Glow, [0.0, -0.037, 0.0], [0.022, 0.024, 0.022]).cylinder(P::Red, [0.0, -0.024, 0.0], [0.014, 0.004, 0.014]).cylinder(P::Red, [0.0, -0.050, 0.0], [0.014, 0.004, 0.014]).segment(P::Red, [0.0, -0.052, 0.0], [0.0, -0.062, 0.0], 0.003),
+        7 => m.cylinder(P::Porcelain, [0.0, -0.036, 0.0], [0.024, 0.020, 0.024]).cylinder(P::Walnut, [0.0, -0.0265, 0.0], [0.019, 0.002, 0.019]).cube(P::Navy, [0.0, -0.036, 0.0], [0.0245, 0.004, 0.0245]).segment(P::Porcelain, [0.012, -0.031, 0.0], [0.020, -0.036, 0.0], 0.004).segment(P::Porcelain, [0.020, -0.036, 0.0], [0.012, -0.041, 0.0], 0.004),
+        8 => m.cube(P::Steel, [0.0, -0.038, 0.0], [0.004, 0.030, 0.017]).cube(P::Dark, [-0.002, -0.034, 0.0], [0.002, 0.002, 0.012]).cube(P::Dark, [-0.002, -0.039, 0.0], [0.002, 0.002, 0.012]).cube(P::Dark, [-0.002, -0.044, 0.0], [0.002, 0.002, 0.009]),
+        9 => m.cylinder(P::Copper, [0.0, -0.028, 0.0], [0.013, 0.012, 0.013]).ball(P::Glass, [0.0, -0.044, 0.0], [0.024, 0.026, 0.024]).segment(P::Spark, [-0.005, -0.040, 0.0], [0.004, -0.046, 0.0], 0.003),
+        10 => m.ball(P::Bone, [0.0, -0.034, 0.0], [0.024, 0.022, 0.026]).cube(P::Bone, [0.0, -0.046, -0.003], [0.014, 0.008, 0.016]).cube(P::Dark, [-0.006, -0.035, -0.012], [0.006, 0.006, 0.004]).cube(P::Dark, [0.006, -0.035, -0.012], [0.006, 0.006, 0.004]).cube(P::Dark, [-0.012, -0.035, -0.004], [0.004, 0.006, 0.006]),
+        11 => m.shard(P::Red, [0.0, -0.042, 0.0], [0.020, 0.032, 0.014]).ball(P::Red, [0.0, -0.034, 0.006], [0.013, 0.014, 0.013]).ball(P::Red, [0.0, -0.034, -0.006], [0.013, 0.014, 0.013]),
+        12 => m.ball(P::Glow, [0.0, -0.038, 0.0], [0.020, 0.020, 0.020]).cylinder(P::Gold, [0.0, -0.038, 0.0], [0.034, 0.003, 0.034]).rotated([18.0, 0.0, 14.0]).cylinder(P::Gold, [0.0, -0.026, 0.0], [0.010, 0.004, 0.010]),
+        _ => b(),
+    }
+}
+
+/// A part for a gun, off it: what is there on a gun that has it, and not on one that does not.
+pub fn part(f: Fit) -> BlockModel {
+    let place = usize::from(f.place);
+    if place == slot::AMMO {
+        let paint = match f.name() { "INCENDIARY" | "DRAGON'S BREATH" | "NAPALM" => P::Coral, "ARMOR PIERCING" | "FLECHETTE" => P::Dark, "EXPLOSIVE" | "THERMOBARIC" => P::Mustard, "OVERCHARGE" => P::Aether, _ => P::Copper };
+        let mut m = b().cube(P::Olive, [0.0, -0.02, 0.0], [0.10, 0.10, 0.19]).cube(P::Gunmetal, [0.0, 0.035, 0.0], [0.106, 0.014, 0.196]).cube(paint, [0.0, -0.02, 0.0], [0.103, 0.030, 0.193]);
+        for n in 0..4 { let z = -0.066 + n as f32 * 0.044; m = m.cylinder(P::Gold, [0.0, 0.062, z], [0.026, 0.05, 0.026]).cone(paint, [0.0, 0.103, z], [0.026, 0.034, 0.026]) }
+        return m;
+    }
+    // On the first kind of gun that takes it.
+    let on = GunKind::ALL.into_iter().filter(|k| *k != GunKind::Launcher).chain([GunKind::Launcher]).find_map(|kind| {
+        let g = GunSeed { seed: 1, maker: Maker::Hollis, kind, rare: Rare::Plain, level: 1, worked: Worked::NOT }.build();
+        f.on(&g.def).map(|at| (g, at))
+    });
+    let Some((g, at)) = on else { return b().cube(P::Steel, [0.0; 3], [0.1; 3]) };
+    let (mut with, mut without) = (g.parts, g.parts);
+    (with[place], without[place]) = (at, 0);
+    let plain = assemble(&g.def, &without);
+    let mut m = assemble(&g.def, &with);
+    // A foregrip that has to go for it is not a part of it, and nor is anything else that was there before.
+    m.parts.retain(|p| !plain.parts.iter().any(|o| (o.pos, o.size, o.rot, o.paint) == (p.pos, p.size, p.rot, p.paint)));
+    m.hulls.retain(|h| !plain.hulls.iter().any(|o| o.points == h.points));
+    if m.parts.is_empty() && m.hulls.is_empty() { b().cube(P::Steel, [0.0; 3], [0.1; 3]) } else { m }
+}
+/// Which of the three pieces of a gun that move by themselves something belongs to.
+fn part_of(a: Anim) -> usize {
+    match a { Anim::Mag => 1, Anim::Slide => 2, _ => 0 }
+}
+/// Only its body, its magazine or its slide, without its charm.
 pub fn gun_part(g: &Gun, n: usize) -> BlockModel {
-    let mut m = gun(g);
-    m.parts.retain(|p| match p.anim { Anim::Mag => n == 1, Anim::Slide => n == 2, _ => n == 0 });
+    let mut m = assemble(&g.def, &g.parts);
+    m.parts.retain(|p| part_of(p.anim) == n);
+    m.hulls.retain(|h| part_of(h.anim) == n);
     m
 }
 
@@ -320,5 +377,17 @@ pub fn scene(s: Scene) -> BlockModel {
             m.shard([P::Glow, P::Aether, P::Spark][i % 3], [a.sin() * r, big * 0.8, a.cos() * r], [big, big * 1.6, big])
         }),
         Scene::Marrow => b(),
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::*;
+
+    #[test]
+    fn every_part_and_every_charm_can_be_seen() {
+        let faces = |m: &BlockModel| m.parts.len() * 6 + m.hulls.iter().map(|h| crate::client::shapes::wrapped(&h.points).len()).sum::<usize>();
+        for f in Fit::all() { let m = part(f); assert!(faces(&m) >= 12, "{}", f.name()); }
+        for n in 1..crate::data::fits::CHARMS.len() { let m = charm(n as u8); assert!(faces(&m) > 20 && m.hulls.iter().all(|h| crate::client::shapes::wrapped(&h.points).len() > 8), "{}", crate::data::fits::CHARMS[n].0); }
     }
 }

@@ -322,7 +322,7 @@ fn happened(e: &mut Ears, n: &News, g: &Game, eye: &Eye) {
         News::Dawn(_) | News::Arrived | News::Found(_) => e.play(Sound::Cue(Cue::Quest), NEAR, 0.7, 1.0, 0.0, Bus::Menu),
         News::Siren | News::Curfew => { e.play(Sound::Cue(Cue::Siren), Heard { low: 5000.0, wet: 0.6, ..NEAR }, 0.7, if matches!(n, News::Curfew) { 0.8 } else { 1.0 }, 0.0, Bus::World); e.tell(Command::Duck(0.5)) }
         News::Ping { .. } => e.play(Sound::Cue(Cue::Ping), NEAR, 0.6, 1.0, 0.0, Bus::Menu),
-        News::Trades | News::Handed { .. } => e.play(Sound::Cue(Cue::Coin), NEAR, 0.7, 1.0, 0.0, Bus::Player),
+        News::Trades | News::Handed { .. } | News::Shown { .. } => e.play(Sound::Cue(Cue::Coin), NEAR, 0.7, 1.0, 0.0, Bus::Player),
         News::Crash(k) => e.play(Sound::Cue(Cue::Crash), NEAR, 0.4 + 0.6 * k.min(1.0), 1.0, 0.0, Bus::Player),
         News::Rises { at, .. } => { let h = from_here(eye, g, *at); e.play(Sound::Cue(Cue::Heal), h, 0.8, 0.8, 0.0, Bus::World) }
         News::Through(_) => e.play(Sound::Cue(Cue::Ding), NEAR, 0.8, 1.25, 0.0, Bus::Player),

@@ -37,8 +37,8 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     let at = |n: usize, usual: f32| more.get(n).copied().unwrap_or(usual);
     s.frames += 1;
     if s.frames < 3 { return }
-    let _ = (&time, &mut d);
-    if s.done { hold(&name, &mut play); return }
+    let _ = &time;
+    if s.done { hold(&name, &mut play); types(&mut d, s.frames); return }
     s.done = true;
     let life = veteran();
     match &*name {
@@ -54,7 +54,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     // `at:x,z,yaw`: somewhere in particular.
     let place = |g: &mut Game, x: f32, z: f32, yaw: f32| { g.need_land(Vec3::new(x, 0.0, z)); let y = g.places.support(Vec3::new(x, g.places.ground(x, z) + 1.0, z), 0.3, 2.0); g.move_to(Vec3::new(x, y + 0.05, z)); g.hero.yaw = yaw };
     match &*name {
-        "at" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
+        "at" | "aimed" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
         _ => {}
     }
     if let Some(n) = name.strip_prefix("omen").map(|_| at(4, 1.0) as u32) {
@@ -63,6 +63,16 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         g.clock = f64::from(day) * crate::sim::game::DAY_SECONDS + crate::sim::game::GREY_SECONDS + 60.0;
     }
     let face = |g: &Game| crate::sim::body::flat(g.hero.yaw);
+    // `aimed:x,z,yaw,pitch,sight,charm,coat,aim`: a rifle in hand, with this on it.
+    if &*name == "aimed" {
+        use crate::{data::guns::{GunKind, GunSeed, Maker}, sim::body::Hand};
+        let mut s = GunSeed { seed: 5, maker: Maker::Hollis, kind: GunKind::Rifle, rare: Rare::Fine, level: 10, worked: crate::data::fits::Worked::NOT }.with(oz_core::arsenal::slot::OPTIC, at(4, 1.0) as u8);
+        (s.worked.charm, s.worked.coat) = (at(5, 0.0) as u8, at(6, 0.0) as u8);
+        g.hero.life.guns[0] = Some(Item::gun(s));
+        g.hero.life.hand = Hand::Gun(0);
+        g.hero.arms.drawn = 9.0;
+        g.hero.dress();
+    }
     // `more:x,z,yaw,pitch,n`: the later kinds, six at a time.
     if &*name == "more" {
         g.first_fell = true;
@@ -162,7 +172,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             if n == 0 { e.health *= 0.6; e.plate = 0.4 }
         }
     }
-    if matches!(&*name, "friends" | "camp" | "party" | "map" | "trade") {
+    if matches!(&*name, "friends" | "camp" | "party" | "shown" | "map" | "trade") {
         let f = face(&g);
         for (n, who) in ["WREN", "MOSS", "TIN"].into_iter().enumerate() {
             let p = g.hero.at + Vec3::new(f.x, 0.0, f.y) * (3.5 + n as f32) + Vec3::new(-f.y, 0.0, f.x) * (n as f32 * 1.7 - 1.7);
@@ -186,12 +196,23 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         g.cars.push(c);
         g.settle(g.me, crate::sim::game::Ask::Sit { car: id, seat: 0 });
     }
+    // `shown`: a friend holds something up.
+    if name == "shown" { let what = loot_of(3).into_iter().find(|i| matches!(i, Item::Gun { .. })).unwrap_or(g.hero.life.bag.items[0]); g.news.push(crate::sim::game::News::Shown { by: 1, what }) }
+    if name == "smith" {
+        use crate::data::fits::Fit;
+        for (n, fit) in Fit::all().enumerate().filter(|(n, _)| n % 2 == 0) { g.hero.life.bag.items.push(Item::Fit { fit, id: n as u32 }) }
+        play.desk.place = at(4, 0.0) as usize;
+    }
     if name == "trade" {
         g.trade_with(1);
         let (a, b) = (g.hero.life.bag.items[0], g.hero.life.bag.items[4]);
         let theirs = crate::sim::trade::Offer { heaps: vec![Heap { what: Stuff::Shell, many: 24 }, Heap { what: Stuff::Patch, many: 2 }], items: vec![b] };
         g.settle(1, crate::sim::game::Ask::Table(crate::sim::trade::Says::Come(0)));
         g.settle(1, crate::sim::game::Ask::Table(crate::sim::trade::Says::Lay(theirs)));
+        let theirs = crate::sim::trade::Offer { heaps: vec![Heap { what: Stuff::Shell, many: 60 }, Heap { what: Stuff::Rocket, many: 3 }], items: loot_of(9) };
+        g.settle(1, crate::sim::game::Ask::Table(crate::sim::trade::Says::Carries(theirs)));
+        let wants = vec![crate::sim::trade::Wish::Item(g.hero.life.bag.items[2].tag()), crate::sim::trade::Wish::Heap(Stuff::Patch)];
+        g.settle(1, crate::sim::game::Ask::Table(crate::sim::trade::Says::Wants(wants)));
         g.lay_item(a);
         g.lay_heap(Stuff::Light, 30);
     }
@@ -200,13 +221,37 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     play.enter(g);
     play.look = Vec2::new(play.game.as_ref().map_or(0.0, |g| g.hero.yaw), at(3, 0.0));
     play.open = match &*name {
-        "gear" => Some(Open::Pack(0)), "stuff" => Some(Open::Pack(1)), "map" => Some(Open::Pack(2)), "self" => Some(Open::Pack(3)), "party" => Some(Open::Pack(4)), "notes" => Some(Open::Pack(5)), "trade" => Some(Open::World(Page::Trade)),
+        "gear" => Some(Open::Pack(0)), "smith" => Some(Open::Smith(crate::sim::deeds::Slot::Gun(0))), "stuff" => Some(Open::Pack(1)), "map" => Some(Open::Pack(2)), "self" => Some(Open::Pack(3)), "party" => Some(Open::Pack(4)), "notes" => Some(Open::Pack(5)), "trade" => Some(Open::World(Page::Trade)),
         "pause" => Some(Open::Pause), "bench" => Some(Open::World(Page::Bench)), "cook" => Some(Open::World(Page::Cook)), "chest" => Some(Open::World(Page::Chest(crate::sim::game::Keep::Stash))), "teacher" => Some(Open::World(Page::Teacher)),
         "board" => { let at = play.game.as_ref().map_or(Vec3::ZERO, |g| g.hero.at); Some(Open::World(Page::Quests(at))) }
         _ => None,
     };
     if name == "build" { play.build = Some((at(4, 0.0) as usize, 0)) }
     if name == "map" && let Some(g) = &mut play.game { for x in -22_i32..=22 { for z in -20_i32..=20 { if x * x + z * z > 330 { continue } g.seen.insert(IVec2::new(x, z)); } } }
+}
+
+/// A few things somebody else might carry.
+fn loot_of(seed: u64) -> Vec<Item> {
+    let mut rng = Rng::new(seed);
+    (0..7).map(|_| loot::thing(&mut rng, 14, 2.0, Rare::Plain, None)).collect()
+}
+
+/// Frames between one press and the next of `COLDSTART_KEYS`, and before the first of them.
+const KEY_FRAMES: u32 = 4;
+const FIRST_KEY: u32 = 14;
+
+/// Goes through pages as a hand would: `COLDSTART_KEYS=DOWN,PAD_SOUTH,RIGHT` and so on. Ways are the cross of
+/// a pad, all else is what it is called in the settings file.
+fn types(d: &mut Devices, frame: u32) {
+    let Ok(keys) = std::env::var("COLDSTART_KEYS") else { return };
+    let Some(n) = frame.checked_sub(FIRST_KEY) else { return };
+    if keys.contains("PAD") { d.device = oz_input::hands::Device::Pad }
+    let Some(word) = keys.split(',').nth((n / KEY_FRAMES) as usize) else { return };
+    use oz_input::hands::Direction::*;
+    let way = match word { "UP" => Some(Up), "DOWN" => Some(Down), "LEFT" => Some(Left), "RIGHT" => Some(Right), _ => None };
+    if way.is_some() { if n % KEY_FRAMES == 0 { d.nav.step = way } return }
+    let Some(bind) = oz_input::hands::Bind::parse(word) else { warn!("No such button: {word}"); return };
+    if n % KEY_FRAMES == 0 { d.press(bind) } else { d.release(bind) }
 }
 
 /// What has to stay as it is until the picture is taken.
@@ -225,6 +270,7 @@ fn hold(name: &str, play: &mut Play) {
         if n == 60 { let at = g.hero.at + Vec3::new(face_of(g).x, 0.6, face_of(g).y) * 3.0; for i in g.hero.life.bag.items.iter().take(4).copied().collect::<Vec<_>>() { g.settle(g.me, crate::sim::game::Ask::Toss { at, vel: Vec3::new(0.4, 2.0, 0.6), item: i }); g.news.push(crate::sim::game::News::Got(crate::sim::loot::Loot::Item(i))) } }
         if n == 75 { g.news.push(crate::sim::game::News::Level(9)) }
     }
+    if name == "aimed" && std::env::var("COLDSTART_SHOW").is_ok_and(|s| s.split(',').nth(7) != Some("0")) { play.film.hands = Some(crate::sim::Input { aim: true, ..Default::default() }) }
     if matches!(name, "friends" | "play") && let Some(g) = &mut play.game { for m in &mut g.mates { m.since = 0.0 } }
 }
 

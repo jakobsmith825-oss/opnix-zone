@@ -370,7 +370,7 @@ impl Game {
     pub fn mark_junk(&mut self) {
         let level = self.hero.life.level;
         let b = &mut self.hero.life.bag;
-        let tags: Vec<u64> = b.items.iter().filter(|i| i.rare() == Rare::Plain && i.level() + 1 < level.max(2) && !b.kept.contains(&i.tag()) && !b.junk.contains(&i.tag())).map(Item::tag).collect();
+        let tags: Vec<u64> = b.items.iter().filter(|i| !matches!(i, super::bag::Item::Fit { .. }) && i.rare() == Rare::Plain && i.level() + 1 < level.max(2) && !b.kept.contains(&i.tag()) && !b.junk.contains(&i.tag())).map(Item::tag).collect();
         b.junk.extend(tags);
     }
     /// Forgets the marks of what is no longer there.

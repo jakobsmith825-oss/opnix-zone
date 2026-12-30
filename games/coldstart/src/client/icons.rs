@@ -59,10 +59,11 @@ fn faces(p: &Part) -> Vec<(Vec<Vec3>, Vec3)> {
 /// Draws a model into so many pixels, looked at along -X, turned a little so that it has depth.
 fn picture(m: &BlockModel, w: i32, h: i32, turn: Quat) -> Icon {
     let mut dots = vec![[0; 4]; (w * h) as usize];
-    let parts: Vec<(&Part, Vec<(Vec<Vec3>, Vec3)>)> = m.parts.iter().map(|p| (p, faces(p).into_iter().map(|(f, n)| {
+    let mut parts: Vec<(Paint, Vec<(Vec<Vec3>, Vec3)>)> = m.parts.iter().map(|p| (p.paint, faces(p).into_iter().map(|(f, n)| {
         let n = turn * p.rot * (n / p.size.max(Vec3::splat(1e-3)));
         (f.into_iter().map(|c| turn * (p.pos + p.rot * (c * p.size))).collect(), n.normalize_or_zero())
     }).collect())).collect();
+    parts.extend(m.hulls.iter().map(|h| (h.paint, super::shapes::wrapped(&h.points).into_iter().map(|t| { let [a, b, c] = t.map(|p| turn * p); (vec![a, b, c], (b - a).cross(c - a).normalize_or_zero()) }).collect())));
     let (mut lo, mut hi) = (Vec3::splat(1e9), Vec3::splat(-1e9));
     for c in parts.iter().flat_map(|p| p.1.iter().flat_map(|f| f.0.iter())) { (lo, hi) = (lo.min(*c), hi.max(*c)) }
     if lo.x > hi.x { return Icon { w, h, dots } }
@@ -72,9 +73,9 @@ fn picture(m: &BlockModel, w: i32, h: i32, turn: Quat) -> Icon {
     let mid = (lo + hi) / 2.0;
     let mut finer = vec![[0; 4]; (fw * fh) as usize];
     let mut deep = vec![-1e9_f32; finer.len()];
-    for (p, faces) in &parts {
-        let glows = matches!(p.paint, Paint::Glow | Paint::Spark | Paint::Aether | Paint::Red | Paint::Green | Paint::Blue | Paint::Violet);
-        let metal = matches!(p.paint, Paint::Steel | Paint::Iron | Paint::Metal | Paint::Gold | Paint::Copper | Paint::Gunmetal | Paint::Dark);
+    for (paint, faces) in &parts {
+        let glows = matches!(paint, Paint::Glow | Paint::Spark | Paint::Aether | Paint::Red | Paint::Green | Paint::Blue | Paint::Violet);
+        let metal = matches!(paint, Paint::Steel | Paint::Iron | Paint::Metal | Paint::Gold | Paint::Copper | Paint::Gunmetal | Paint::Dark);
         for (f, n) in faces {
             if n.x <= 0.0 { continue }
             let lit = n.dot(LIGHT.normalize()).max(0.0);
@@ -82,7 +83,7 @@ fn picture(m: &BlockModel, w: i32, h: i32, turn: Quat) -> Icon {
             let shine = if metal && lit > 0.86 { 0.16 } else { 0.0 };
             // What is dark leans to blue, what is lit to the lamp.
             let tint = if glows { [1.25; 3] } else { [0.92 + 0.42 * level, 0.95 + 0.33 * level, 1.10 + 0.14 * level].map(|t| t * (0.36 + 0.92 * level)) };
-            let c = p.paint.rgb();
+            let c = paint.rgb();
             let ink: Ink = std::array::from_fn(|i| if i == 3 { 255 } else { ((c[i].max(0.06) * tint[i] + shine) * 255.0).clamp(0.0, 255.0) as u8 });
             let flat: Vec<Vec3> = f.iter().map(|q| Vec3::new((mid.z - q.z) / each + fw as f32 / 2.0, (mid.y - q.y) / each + fh as f32 / 2.0, q.x)).collect();
             for i in 1..flat.len() - 1 { fill(&mut finer, &mut deep, fw, fh, [flat[0], flat[i], flat[i + 1]], ink) }
@@ -153,7 +154,7 @@ impl Icons {
     pub fn item(&mut self, c: &mut Canvas, i: &Item, at: [i32; 4], share: f32) {
         // A blade lies down; a plate and a core look at one.
         let turn = match i { Item::Blade { .. } => Quat::from_rotation_x(-1.25) * Quat::from_rotation_y(0.7), Item::Gun { .. } => Quat::from_rotation_y(-0.22) * Quat::from_rotation_z(0.12), _ => Quat::from_rotation_y(-1.1) * Quat::from_rotation_z(0.1) };
-        self.draw(c, key(("item", i.tag())), at, share, turn, || props::item(i));
+        self.draw(c, key(("item", i.look())), at, share, turn, || props::item(i));
     }
     pub fn stuff(&mut self, c: &mut Canvas, s: Stuff, at: [i32; 4], share: f32) {
         self.draw(c, key(("stuff", s)), at, share, Quat::from_rotation_z(0.45) * Quat::from_rotation_y(-0.8), || props::stuff(s));

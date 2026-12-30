@@ -145,7 +145,7 @@ impl Life {
         for h in [heap(Stuff::Light, 60), heap(Stuff::Wood, 8), heap(Stuff::Scrap, 8), heap(Stuff::Cloth, 3), heap(Stuff::Patch, 2), heap(Stuff::Tin, 2), heap(Stuff::Flare, 2), heap(Stuff::Token, 40)] {
             bag.put(h);
         }
-        let gun = GunSeed { seed: 0x1a57, maker: Maker::Junction, kind: GunKind::Pistol, rare: Rare::Plain, level: 1 };
+        let gun = GunSeed { seed: 0x1a57, maker: Maker::Junction, kind: GunKind::Pistol, rare: Rare::Plain, level: 1, worked: crate::data::fits::Worked::NOT };
         Self {
             name: name.into(), paint: 0, level: 1, learned: 0.0, points: 0, perks: Vec::new(), skills: vec![(0, 0.0); Skill::ALL.len()], guns: [Some(Item::gun(gun)), None], blade: Item::Blade { seed: BladeSeed { seed: 7, kind: BladeKind::Pipe, rare: Rare::Plain, level: 1 }, wear: 0.0 },
             plate: None, core: None, hand: Hand::Gun(0), bag, item: Stuff::Patch, health: 100.0, charge: 90.0, warmth: 90.0, cheer: 0.0, tune: 0.0, pages: Vec::new(), felled: 0, nights: 0, walked: 0.0, driven: 0.0, deaths: 0,

@@ -3,16 +3,16 @@
 
 use super::{chart::{self, Atlas, View}, signs::{self, Look, Sign}, options::{Do, KNOBS, Options, PAGES, name_buttons}, saves::{self, LIVES}, ui::{Did, Ui, cut, short}};
 use crate::{
-    data::{bodies::PAINTS, lore::{CHAPTERS, ENDS, NOTES}, recipes::{Made, Place, RECIPES, Works}, skills::{Perk, SKILL_MOST, Skill, level_next, skill_next}, stuff::{Element, Heap, KINDS, Rare, Sort, Stuff}},
+    data::{bodies::PAINTS, fits::PLACES, lore::{CHAPTERS, ENDS, NOTES}, recipes::{Made, Place, RECIPES, Works}, skills::{Perk, SKILL_MOST, Skill, level_next, skill_next}, stuff::{Element, Heap, KINDS, Rare, Sort, Stuff}},
     net::Visit,
-    sim::{Game, bag::{CARRY, Item, Order}, body::Life, car::{PARTS, fix_price}, deeds::{Doing, Slot, heap_fetches, item_fetches}, game::{Ask, Keep, Page}, loot::Loot, world::chunk_of},
+    sim::{Game, bag::{CARRY, Item, Order}, body::Life, car::{PARTS, fix_price}, deeds::{Doing, Slot, heap_fetches, item_fetches}, game::{Ask, Keep, Page}, loot::Loot, trade::Wish, world::chunk_of},
 };
 use bevy::{input::keyboard::Key, prelude::*};
 use oz_engine::{canvas::{self, AMBER, DIM, GREEN, Ink, LINE, PALE, SHADE, fade, wrap}, clipboard};
 use oz_input::hands::{Action, ActionMap, Bind, Devices, map::Slot as Way};
 
-const BAD: Ink = [226, 84, 66, 255];
-const GOOD: Ink = [134, 214, 120, 255];
+pub(super) const BAD: Ink = [226, 84, 66, 255];
+pub(super) const GOOD: Ink = [134, 214, 120, 255];
 /// Letters a name can have.
 const NAME_MOST: usize = 12;
 const CODE_LEN: usize = 6;
@@ -38,6 +38,8 @@ pub enum Open {
     /// One of [`TABS`].
     Pack(usize),
     World(Page),
+    /// A gun, being worked on.
+    Smith(Slot),
 }
 
 pub const TABS: [&str; 6] = ["GEAR", "STUFF", "MAP", "SELF", "FRIENDS", "PAGES"];
@@ -75,6 +77,18 @@ pub struct Desk {
     pub turned: Vec2,
     /// The middle of the window left open for it, as a share of the screen.
     pub window: Vec2,
+    /// How much larger than usual it is held up.
+    pub close: f32,
+    /// Which place on a gun is being looked at.
+    pub place: usize,
+    /// Where to go from here.
+    to: Option<Open>,
+    /// What is to be laid on the table as soon as there is one.
+    lays: Option<Item>,
+    /// How many of something are to be laid down.
+    picks: Option<(Stuff, u16)>,
+    /// The other one's things are open at a table, and not one's own.
+    theirs: bool,
     note: usize,
     pub lives: Vec<Option<saves::Kept>>,
     /// Which one was played last.
@@ -87,7 +101,7 @@ pub struct Desk {
 impl Desk {
     pub fn new(lives: Vec<Option<saves::Kept>>) -> Self {
         let last = (0..lives.len()).find(|n| lives[*n].is_some()).unwrap_or(0);
-        Self { front: Front::Title, settings: false, page: 0, waiting: false, typed: String::new(), paint: 0, code: String::new(), word: String::new(), more: None, order: Order::Best, map: None, fly: None, pointed: false, lets_go: None, empty: 0, atlas: Atlas::default(), tab: 0, shown: None, turned: Vec2::ZERO, window: Vec2::splat(0.5), note: 0, lives, last, icons: super::icons::Icons::default(), away: false }
+        Self { front: Front::Title, settings: false, page: 0, waiting: false, typed: String::new(), paint: 0, code: String::new(), word: String::new(), more: None, order: Order::Best, map: None, fly: None, pointed: false, lets_go: None, empty: 0, atlas: Atlas::default(), tab: 0, shown: None, turned: Vec2::ZERO, window: Vec2::splat(0.5), close: 1.0, place: 0, to: None, lays: None, picks: None, theirs: false, note: 0, lives, last, icons: super::icons::Icons::default(), away: false }
     }
     pub fn is_typing(&self) -> bool {
         matches!(self.front, Front::New { .. } | Front::Join { .. })
@@ -98,7 +112,7 @@ impl Desk {
     }
     /// A list of what else can be done is open.
     pub fn is_choosing(&self) -> bool {
-        self.more.is_some()
+        self.more.is_some() || self.picks.is_some()
     }
 }
 
@@ -123,7 +137,7 @@ pub fn rare_ink(r: Rare) -> Ink {
     [c[0], c[1], c[2], 255]
 }
 
-fn number(v: f32) -> String {
+pub(super) fn number(v: f32) -> String {
     if v >= 100.0 || (v - v.round()).abs() < 0.05 { format!("{:.0}", v) } else { format!("{v:.1}") }
 }
 
@@ -424,6 +438,7 @@ pub struct Out {
 #[allow(clippy::too_many_arguments)]
 pub fn over(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &mut Game, door: Option<(Option<String>, bool, Vec<(u8, u32)>)>, guest: bool, o: &Options, d: &Devices, now: f32) -> Out {
     desk.shown = None;
+    desk.close = 1.0;
     let mut out = Out { wants: None };
     let Some(what) = *open else { return out };
     if what == Open::Pause { out.wants = pause(ui, desk, open, game, guest); return out }
@@ -431,7 +446,7 @@ pub fn over(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &mut Ga
     let clear = matches!(what, Open::Pack(0) | Open::World(Page::Shop { .. } | Page::Chest(_)));
     // Where a thing is turned round in the light, nothing lies over it.
     let side = w - 212;
-    if clear { ui.c.rect(0, 0, side, h, [6, 7, 12, 236]); ui.c.rect(side, 0, 212, 34, [6, 7, 12, 236]); ui.c.rect(side, 142, 212, h - 142, [6, 7, 12, 236]) } else { ui.c.rect(0, 0, w, h, [6, 7, 12, 236]) }
+    if matches!(what, Open::Smith(_)) { let [x, y, ww, wh] = super::smithy::window(w); let ink = [6, 7, 12, 252]; ui.c.rect(0, 0, w, y, ink); ui.c.rect(0, y, x, wh, ink); ui.c.rect(x + ww, y, w - x - ww, wh, ink); ui.c.rect(0, y + wh, w, h - y - wh, ink) } else if clear { ui.c.rect(0, 0, side, h, [6, 7, 12, 236]); ui.c.rect(side, 0, 212, 34, [6, 7, 12, 236]); ui.c.rect(side, 142, 212, h - 142, [6, 7, 12, 236]) } else { ui.c.rect(0, 0, w, h, [6, 7, 12, 236]) }
     let mut hint = "(A) CHOOSE   (B) BACK".to_string();
     match what {
         Open::Pause => {}
@@ -451,6 +466,12 @@ pub fn over(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &mut Ga
                 _ => notes(ui, desk, game),
             }
         }
+        Open::Smith(s) => {
+            let (says, to) = super::smithy::smithy(ui, desk, game, s);
+            hint = says;
+            if to != s { *open = Some(Open::Smith(to)) }
+            if ui.back() { *open = Some(Open::Pack(0)) }
+        }
         Open::World(Page::Shop { chunk, person }) => hint = shop(ui, desk, game, chunk, person, side),
         Open::World(Page::Chest(k)) => hint = chest(ui, desk, game, k, side),
         Open::World(p @ (Page::Bench | Page::Cook)) => { if make(ui, desk, game, p == Page::Cook) { *open = None } }
@@ -459,8 +480,9 @@ pub fn over(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &mut Ga
         Open::World(Page::Teacher) => teacher(ui, game),
         Open::World(Page::Trade) => hint = trade(ui, desk, game),
     }
-    if desk.more.is_none() && ui.back() || std::mem::take(&mut desk.away) { if *open == Some(Open::World(Page::Trade)) { game.stop_trading() } *open = None }
-    let t = if d.is_pad() { d.family.hint(&hint) } else { hint.replace("(A)", "CLICK").replace("(B)", "ESC").replace("(Y)", "Z").replace("(LS) MOVE   (LT) (RT) NEARER, FARTHER", "DRAG OR WASD MOVES IT   WHEEL NEARER, FARTHER").replace("(RS) TURN IT", "DRAG TURNS IT").replace("(X)", "X") };
+    if let Some(to) = desk.to.take() { *open = Some(to) }
+    if !desk.is_choosing() && ui.back() || std::mem::take(&mut desk.away) { if *open == Some(Open::World(Page::Trade)) { game.stop_trading() } *open = None }
+    let t = if d.is_pad() { d.family.hint(&hint) } else { hint.replace("(A)", "CLICK").replace("(B)", "ESC").replace("(Y)", "Z").replace("(LS) MOVE   (LT) (RT) NEARER, FARTHER", "DRAG OR WASD MOVES IT   WHEEL NEARER, FARTHER").replace("(RS) TURN IT", "DRAG TURNS IT").replace("(X)", "X").replace("(LB)(RB)", "Q E") };
     ui.hint(&name_buttons(&t, o, d));
     out
 }
@@ -476,10 +498,10 @@ fn cell(ui: &mut Ui, desk: &mut Desk, at: [i32; 4], i: Option<&Item>, on: bool, 
     if on { ui.c.frame(x, y, w, h, AMBER) }
     let Some(i) = i else { ui.c.centred(x + w / 2, y + h / 2 - 3, 1, LINE, name); return };
     desk.icons.item(&mut ui.c, i, [x + 4, y + 4, w - 8, h - 10], 1.0);
-    ui.c.text(x + 3, y + 3, 1, PALE, &i.level().to_string());
+    if !matches!(i, Item::Fit { .. }) { ui.c.text(x + 3, y + 3, 1, PALE, &i.level().to_string()); }
     if tag.0 { ui.c.sprite(x + w - 9, y + 3, 1, &[".#.#.", "#####", "#####", ".###.", "..#.."], |_| [230, 96, 110, 255]) }
     if tag.1 { ui.c.sprite(x + w - 9, y + 3, 1, &["#...#", ".#.#.", "..#..", ".#.#.", "#...#"], |_| DIM) }
-    if tag.2 != 0 { ui.c.sprite(x + w - 9, y + h - 10, 1, if tag.2 > 0 { &["..#..", ".###.", "#####", "..#.."] } else { &["..#..", "#####", ".###.", "..#.."] }, |_| if tag.2 > 0 { GOOD } else { BAD }) }
+    mark_better(ui, x + w - 9, y + h - 10, tag.2);
 }
 
 /// One number for how good a thing is, to say which of two is better.
@@ -489,6 +511,7 @@ fn merit(i: &Item) -> f32 {
         Item::Blade { seed, .. } => { let b = seed.build(); b.harm * b.haste / (b.facts().wind_seconds + b.facts().rest_seconds) }
         Item::Plate { seed, .. } => seed.build().guard,
         Item::Core { seed } => seed.build().gives.len() as f32 + f32::from(seed.rare as u8),
+        Item::Fit { fit, .. } => f32::from(fit.rare() as u8),
     }
 }
 /// What is worn where that would go.
@@ -496,8 +519,14 @@ fn rival(g: &Game, i: &Item) -> Option<Item> {
     let l = &g.hero.life;
     match i {
         Item::Gun { seed, .. } => l.guns.iter().flatten().find(|o| matches!(o, Item::Gun { seed: s, .. } if s.kind == seed.kind)).or_else(|| l.guns[own_hand(g)].as_ref()).copied(),
-        Item::Blade { .. } => Some(l.blade), Item::Plate { .. } => l.plate, Item::Core { .. } => l.core,
+        Item::Blade { .. } => Some(l.blade), Item::Plate { .. } => l.plate, Item::Core { .. } => l.core, Item::Fit { .. } => None,
     }
+}
+/// Whether that is better than what is worn: more than nothing if it is, less if it is worse.
+fn better(g: &Game, i: &Item) -> i32 {
+    // A part is worth a look when there is nothing where it would go.
+    if let Item::Fit { fit, .. } = i { return i32::from(g.gun_for(*fit).and_then(|s| g.gun_at(s)).is_some_and(|gun| gun.parts[usize::from(fit.place)] == 0)) }
+    rival(g, i).map_or(1, |o| { let (a, b) = (merit(i), merit(&o)); if a > b * 1.04 { 1 } else if a < b * 0.96 { -1 } else { 0 } })
 }
 /// The hand a gun would go into: the one that is empty, or the one in use.
 fn own_hand(g: &Game) -> usize {
@@ -513,7 +542,7 @@ fn describe(ui: &mut Ui, desk: &mut Desk, g: &Game, i: &Item, x: i32, compare: b
     ui.c.rect(x, 34, 1, 108, LINE);
     let mut y = 148;
     for l in wrap(&i.name(), 100) { ui.c.bold(x + 6, y, 2, ink, &l); y += 20 }
-    ui.c.text(x + 6, y, 1, DIM, &format!("{}  LEVEL {}", i.rare().name(), i.level()));
+    ui.c.text(x + 6, y, 1, DIM, &if matches!(i, Item::Fit { .. }) { i.rare().name().to_string() } else { format!("{}  LEVEL {}", i.rare().name(), i.level()) });
     if let (true, Some(n)) = (i.level() > g.hero.life.level + 2, Some(())) { let () = n; ui.c.right(x + 206, y, 1, BAD, "OVER YOUR HEAD") }
     y += 14;
     let other = if compare { rival(g, i).filter(|o| o.tag() != i.tag()) } else { None };
@@ -546,6 +575,22 @@ fn describe(ui: &mut Ui, desk: &mut Desk, g: &Game, i: &Item, x: i32, compare: b
             if let Some(t) = a.tale { say.push((t.into(), ink)) } else { say.push((f.motto.into(), DIM)) }
             worn_line(&mut say, *wear);
         }
+        Item::Fit { fit, .. } => {
+            say.push((fit.about(), PALE));
+            say.push((format!("GOES ON: {}.", PLACES[usize::from(fit.place)]), DIM));
+            if let Some((s, gun)) = g.gun_for(*fit).and_then(|s| Some((s, g.gun_at(s)?))) {
+                let would = fit.on(&gun.def).map_or(gun.clone(), |at| gun.seed.with(usize::from(fit.place), at).build());
+                let (a, b) = (&would.stats, &gun.stats);
+                line(ui, "HARM", a.damage, Some(b.damage), false, "");
+                line(ui, "MAGAZINE", f32::from(a.mag), Some(f32::from(b.mag)), false, "");
+                line(ui, "RELOAD", a.reload, Some(b.reload), true, " S");
+                line(ui, "SPREAD", a.spread.to_degrees(), Some(b.spread.to_degrees()), true, "");
+                line(ui, "KICK", a.recoil * 100.0, Some(b.recoil * 100.0), true, "");
+                line(ui, "REACH", a.range, Some(b.range), false, " M");
+                line(ui, "HEARD FROM", would.loud(), Some(gun.loud()), true, " M");
+                say.push((format!("AS IT WOULD BE ON YOUR {} GUN.", if s == Slot::Gun(0) { "FIRST" } else { "SECOND" }), AMBER));
+            } else { say.push(("IT GOES ON NEITHER OF YOUR GUNS.".into(), BAD)) }
+        }
         Item::Blade { seed, wear } => {
             let (a, b) = (seed.build(), other.and_then(|o| if let Item::Blade { seed, .. } = o { Some(seed.build()) } else { None }));
             let b = b.as_ref();
@@ -571,7 +616,7 @@ fn describe(ui: &mut Ui, desk: &mut Desk, g: &Game, i: &Item, x: i32, compare: b
         }
     }
     let mut y = y + 4;
-    for (s, ink) in say { if y < ui.c.h - 30 { y = ui.c.block(x + 6, y, 200, ink, &s) + 1 } }
+    for (s, ink) in say { if y + (wrap(&s, 200).len() as i32 - 1) * 10 < ui.c.h - 36 { y = ui.c.block(x + 6, y, 200, ink, &s) + 1 } }
     ui.c.right(x + 206, ui.c.h - 27, 1, DIM, &format!("{:.1} KG   WORTH {}", i.kilograms(), i.worth()));
 }
 fn worn_line(say: &mut Vec<(String, Ink)>, wear: f32) {
@@ -591,6 +636,11 @@ fn gear(ui: &mut Ui, desk: &mut Desk, g: &mut Game, side: i32) -> String {
         cell(ui, desk, at, i.as_ref(), did.on, name, (false, false, 0));
         if let Some(w) = i.map(|i| i.wear()).filter(|w| *w > 0.02) { ui.c.rect(at[0] + 2, at[1] + 41, 100, 2, LINE); ui.c.rect(at[0] + 2, at[1] + 41, (100.0 * (1.0 - w)) as i32, 2, if w > 0.6 { BAD } else { DIM }) }
         if did.on { looks = Some((*s, false)); if did.accept || did.alt || did.more { acts = Some((*s, did)) } }
+    }
+    if !blocked {
+        // How many parts in the pack would go on one of the two.
+        let spare: usize = (0..2).filter_map(|n| g.gun_at(Slot::Gun(n))).map(|gun| (0..oz_core::arsenal::SLOT_COUNT).map(|p| g.spare(&gun, p)).sum::<usize>()).max().unwrap_or(0);
+        if ui.row(82, 12, ui.c.h - 34, 104, AMBER, "GUNSMITH", &if spare > 0 { format!("+{spare}") } else { String::new() }).accept { desk.to = Some(Open::Smith(Slot::Gun(u8::from(g.hero.life.hand == crate::sim::body::Hand::Gun(1))))) }
     }
     let l = &g.hero.life;
     let (kg, most) = (g.hero.carries(), CARRY);
@@ -615,8 +665,7 @@ fn gear(ui: &mut Ui, desk: &mut Desk, g: &mut Game, side: i32) -> String {
         let seen = cy >= 0 && cy < rows;
         let did = if blocked { Did { on: desk.more == Some(Slot::Bag(n)), ..Did::default() } } else { ui.spot(100 + n as u32, at, false, seen) };
         if !seen { continue }
-        let better = rival(g, i).map_or(1, |o| { let (a, b) = (merit(i), merit(&o)); if a > b * 1.04 { 1 } else if a < b * 0.96 { -1 } else { 0 } });
-        cell(ui, desk, at, Some(i), did.on, "", (g.hero.life.bag.is_kept(i), g.hero.life.bag.is_junk(i), better));
+        cell(ui, desk, at, Some(i), did.on, "", (g.hero.life.bag.is_kept(i), g.hero.life.bag.is_junk(i), better(g, i)));
         if did.on { looks = Some((Slot::Bag(n), true)); if did.accept || did.alt || did.more { acts = Some((Slot::Bag(n), did)) } }
     }
     let y = ui.c.h - 34;
@@ -644,13 +693,15 @@ fn more(ui: &mut Ui, desk: &mut Desk, g: &mut Game, s: Slot) {
     let Some(i) = g.worn(s).copied() else { desk.more = None; return };
     let (bench, _) = g.near_work();
     let mut all: Vec<(String, u8)> = Vec::new();
+    if matches!(i, Item::Gun { .. }) { all.push(("PARTS AND PAINT".into(), 6)) }
     if bag { all.push(("PUT IT ON".into(), 0)); if matches!(i, Item::Gun { .. }) { all.push(("IN THE OTHER HAND".into(), 1)) } }
     if i.wear() > 0.02 { all.push((if bench { "CLEAN AND MEND IT" } else { "MEND IT (AT A BENCH)" }.into(), 2)) }
     if bag {
-        for (id, name) in &mates { all.push((format!("GIVE IT TO {name}"), 10 + id)) }
+        for (id, name) in &mates { all.push((format!("GIVE IT TO {name}"), 10 + id)); all.push((format!("TRADE IT WITH {name}"), 20 + id)) }
         all.push(("TAKE IT APART".into(), 3));
         all.push(("THROW IT DOWN".into(), 4));
     } else if !matches!(s, Slot::Blade) { all.push(("TAKE IT OFF".into(), 5)) }
+    if !mates.is_empty() { all.push(("SHOW IT TO EVERYBODY".into(), 7)) }
     let (w, y0) = (196, 60);
     let x = 150;
     ui.panel([x, y0, w, 26 + all.len() as i32 * 17], &short(&i.name(), 30));
@@ -665,6 +716,9 @@ fn more(ui: &mut Ui, desk: &mut Desk, g: &mut Game, s: Slot) {
         (3, Slot::Bag(n)) => g.scrap(n),
         (4, Slot::Bag(n)) => g.toss(n),
         (5, _) => { let l = &mut g.hero.life; let old = match s { Slot::Gun(n) => l.guns[usize::from(n)].take(), Slot::Plate => l.plate.take(), Slot::Core => l.core.take(), _ => None }; if let Some(o) = old { l.bag.items.push(o) } g.hero.dress() }
+        (6, _) => desk.to = Some(Open::Smith(s)),
+        (7, _) => g.show_all(i),
+        (id, _) if id >= 20 => { g.trade_with(id - 20); desk.lays = Some(i); desk.to = Some(Open::World(Page::Trade)) }
         (id, Slot::Bag(n)) if id >= 10 => g.give_item(n, Some(id - 10)),
         _ => {}
     }
@@ -856,40 +910,78 @@ fn trade(ui: &mut Ui, desk: &mut Desk, g: &mut Game) -> String {
     let Some(t) = g.trades().cloned() else {
         // It takes a moment until the table is there; when both have shaken, it is gone again.
         desk.empty += 1;
-        if desk.empty > 40 { desk.away = true; desk.empty = 0 }
+        if desk.empty > 40 { (desk.away, desk.empty, desk.lays, desk.picks) = (true, 0, None, None) }
         return "(B) BACK".into();
     };
     desk.empty = 0;
+    if let Some(i) = desk.lays.take() { g.lay_item(i); return "(B) BACK".into() }
     let name = g.name_of(t.across.with);
     let own = chart::ink(chart::paint_of(g, t.across.with));
     ui.c.bold(12, 12, 2, own, &format!("TRADING WITH {name}"));
     let (a, b, c) = (12, w / 3 + 6, w * 2 / 3 + 2);
     let wide = w / 3 - 12;
-    ui.c.text(a, 36, 1, DIM, "YOU HAVE");
+    // On the left is what either of the two has on them.
+    ui.still = desk.picks.is_some();
+    let theirs = t.across.carries.all();
+    if desk.picks.is_none() {
+        let half = wide / 2 - 1;
+        for (n, words) in ["YOURS", "THEIRS"].into_iter().enumerate() {
+            let at = [a + n as i32 * (half + 2), 32, half, 13];
+            let now = desk.theirs == (n == 1);
+            ui.c.rect(at[0], at[1], at[2], at[3], if now { [74, 52, 30, 235] } else { [16, 16, 23, 190] });
+            ui.c.centred(at[0] + half / 2, at[1] + 3, 1, if now { PALE } else { DIM }, words);
+            if ui.said.click && ui.said.at.is_some_and(|p| p.0 >= at[0] && p.0 < at[0] + at[2] && p.1 >= at[1] && p.1 < at[1] + at[3]) { desk.theirs = n == 1 }
+        }
+        if ui.said.tab != 0 { desk.theirs = !desk.theirs; ui.at = 400; ui.heard.push(super::ui::Heard::Move) }
+    }
     ui.c.text(b, 36, 1, AMBER, "YOU GIVE");
     ui.c.text(c, 36, 1, own, if t.across.here { "THEY GIVE" } else { "THEY HAVE NOT SAT DOWN YET" });
     let table_h = h - 50 - 62;
     for (x, i) in [(b, AMBER), (c, own)] { ui.c.plate(x - 3, 46, wide + 6, table_h + 6, [16, 15, 20, 230], fade(i, 0.35)) }
-    let mine = all_of(&g.hero.life.bag.heaps, &g.hero.life.bag.items);
-    let (mut lay, mut back, mut look) = (None, None, None);
-    ui.list(400, [a, 48, wide, h - 50 - 24], 23, mine.len(), |ui, n, at, did| {
-        let l = &mine[n];
-        let laid = match l { Loot::Item(i) => t.mine.items.iter().any(|x| x.tag() == i.tag()), Loot::Heap(x) => t.mine.heaps.iter().any(|o| o.what == x.what) };
-        loot_row(ui, desk, at, l, did.on, if laid { "ON IT" } else { "" }, true);
-        if did.on { look = match l { Loot::Item(i) => Some((*i, c)), Loot::Heap(_) => None }; if did.accept || did.alt { lay = Some((n, did.alt)) } }
-    });
+    // What they would like of one's own comes first.
+    let asked = |l: &Loot| t.across.wants.contains(&Wish::of(l));
+    let mut mine = all_of(&g.hero.life.bag.heaps, &g.hero.life.bag.items);
+    mine.sort_by_key(|l| !asked(l));
+    let (mut lay, mut wish, mut back, mut look) = (None, None, None, None);
+    let area = [a, 48, wide, h - 50 - 24];
+    let arrow = |ui: &mut Ui, g: &Game, l: &Loot, at: [i32; 4]| if let Loot::Item(i) = l { mark_better(ui, at[0] + 5, at[1] + at[3] - 8, better(g, i)) };
+    if let Some((what, many)) = desk.picks {
+        pick(ui, desk, g, &t.mine, area, what, many);
+    } else if desk.theirs {
+        if theirs.is_empty() { ui.c.block(a + 6, 60, wide - 12, DIM, if t.across.here { "THEY HAVE NOTHING ON THEM THAT THEY WOULD PART WITH." } else { "YOU SEE WHAT THEY HAVE ONCE THEY SIT DOWN." }); }
+        ui.list(400, area, 23, theirs.len(), |ui, n, at, did| {
+            let l = &theirs[n];
+            let wanted = t.wants.contains(&Wish::of(l));
+            loot_row(ui, desk, at, l, did.on, if wanted { "ASKED FOR" } else { "" }, true);
+            arrow(ui, g, l, at);
+            if did.on { if let Loot::Item(i) = l { look = Some((*i, c)) }
+                if did.accept { wish = Some(Wish::of(l)) } }
+        });
+    } else {
+        ui.list(400, area, 23, mine.len(), |ui, n, at, did| {
+            let l = &mine[n];
+            let laid = match l { Loot::Item(i) => t.mine.items.iter().any(|x| x.tag() == i.tag()), Loot::Heap(x) => t.mine.heaps.iter().any(|o| o.what == x.what) };
+            loot_row(ui, desk, at, l, did.on, if laid { "ON IT" } else if asked(l) { "WANTED" } else { "" }, true);
+            if asked(l) && !did.on { ui.c.frame(at[0], at[1], at[2], at[3], fade(own, 0.7)) }
+            if did.on { look = match l { Loot::Item(i) => Some((*i, c)), Loot::Heap(_) => None }; if did.accept || did.alt { lay = Some((n, did.alt)) } }
+        });
+    }
     let give = t.mine.all();
-    ui.list(100, [b, 49, wide, table_h], 23, give.len(), |ui, n, at, did| { loot_row(ui, desk, at, &give[n], did.on, "", true); if did.on && did.accept { back = Some(n) } });
+    ui.list(100, [b, 49, wide, table_h], 23, give.len(), |ui, n, at, did| { loot_row(ui, desk, at, &give[n], did.on, "", true); if did.on { if did.accept { back = Some((n, false)) }
+        if did.alt { back = Some((n, true)) } } });
     let get = t.across.theirs.all();
-    ui.list(200, [c, 49, wide, table_h], 23, get.len(), |ui, n, at, did| { loot_row(ui, desk, at, &get[n], did.on, "", true); if did.on && let Loot::Item(i) = &get[n] { look = Some((*i, a)) } });
+    ui.list(200, [c, 49, wide, table_h], 23, get.len(), |ui, n, at, did| { loot_row(ui, desk, at, &get[n], did.on, "", true); arrow(ui, g, &get[n], at); if did.on && let Loot::Item(i) = &get[n] { look = Some((*i, a)) } });
     if give.is_empty() { ui.c.block(b + 8, 60, wide - 16, DIM, "PICK SOMETHING ON THE LEFT TO LAY IT DOWN. NOTHING IS GIVEN UNTIL YOU BOTH SHAKE."); }
+    if get.is_empty() && t.across.here { ui.c.block(c + 8, 60, wide - 16, DIM, "SEE SOMETHING YOU LIKE? OPEN THEIRS AND ASK FOR IT."); }
     // How even it is.
     let (x, y) = (t.mine.worth() as f32, t.across.theirs.worth() as f32);
     let even = if x + y > 0.0 { y / (x + y) } else { 0.5 };
     let yy = h - 58;
     ui.c.text(b, yy, 1, DIM, &format!("WORTH {x:.0}"));
     ui.c.right(c + wide, yy, 1, DIM, &format!("WORTH {y:.0}"));
+    let says = if x + y <= 0.0 { "" } else if even < 0.02 { "A GIFT" } else if even > 0.98 { "A GIFT TO YOU" } else if even < 0.42 { "YOU GIVE MORE" } else if even > 0.58 { "THEY GIVE MORE" } else { "ABOUT EVEN" };
     let bar = c + wide - b;
+    ui.c.centred(b + bar / 2, yy, 1, PALE, says);
     ui.c.rect(b, yy + 11, bar, 3, LINE);
     ui.c.rect(b, yy + 11, (bar as f32 * (1.0 - even)) as i32, 3, AMBER);
     ui.c.rect(b + (bar as f32 * (1.0 - even)) as i32, yy + 11, bar - (bar as f32 * (1.0 - even)) as i32, 3, own);
@@ -897,11 +989,62 @@ fn trade(ui: &mut Ui, desk: &mut Desk, g: &mut Game) -> String {
     ui.c.plate(c, h - 42, wide, 24, if t.across.they_shook { [40, 78, 44, 240] } else { [16, 16, 23, 200] }, if t.across.they_shook { GOOD } else { LINE });
     ui.c.centred(c + wide / 2, h - 34, 1, if t.across.they_shook { PALE } else { DIM }, &if t.across.they_shook { format!("{name} HOLDS OUT A HAND") } else { "NOT YET".to_string() });
     if t.across.shook { ui.c.frame(b - 1, h - 43, wide + 2, 26, GOOD) }
-    if let Some((i, at)) = look { super::hud::card(&mut ui.c, &mut desk.icons, g, &i, at + (wide - 164).max(0), 49 + table_h - 128) }
+    if let Some((i, at)) = look { super::hud::card(&mut ui.c, &mut desk.icons, g, &i, at + (wide - 164).max(0), 49 + table_h - 140) }
     if did.accept { g.shake() }
-    if let Some((n, whole)) = lay { match mine[n] { Loot::Item(i) => g.lay_item(i), Loot::Heap(x) => g.lay_heap(x.what, if whole { i32::from(x.many) } else { 5 }) } }
-    if let Some(n) = back { match give[n] { Loot::Item(i) => g.lay_item(i), Loot::Heap(x) => g.lay_heap(x.what, -i32::from(x.many)) } }
-    "(A) LAY IT DOWN, TAKE IT BACK   (X) ALL OF IT   (B) GET UP".into()
+    if let Some(w) = wish { g.wish(w) }
+    let have = |g: &Game, s: Stuff| g.hero.life.bag.has(s);
+    if let Some((n, whole)) = lay { match mine[n] {
+        Loot::Item(i) => g.lay_item(i),
+        Loot::Heap(x) if whole || x.many == 1 => g.lay_heap(x.what, i32::from(x.many)),
+        Loot::Heap(x) => { let on = t.mine.heaps.iter().find(|o| o.what == x.what).map_or(0, |o| o.many); desk.picks = Some((x.what, if on > 0 { on } else { x.many.min(PICK_FIRST) })) }
+    } }
+    if let Some((n, whole)) = back { match give[n] {
+        Loot::Item(i) => g.lay_item(i),
+        Loot::Heap(x) if whole || have(g, x.what) == 0 => g.lay_heap(x.what, -i32::from(x.many)),
+        Loot::Heap(x) => desk.picks = Some((x.what, x.many)),
+    } }
+    if desk.picks.is_some() { "(A) LAY IT DOWN   LEFT RIGHT HOW MANY   (B) NEVER MIND" } else if desk.theirs { "(A) ASK FOR IT   (LB)(RB) YOURS, THEIRS   (B) GET UP" } else { "(A) LAY IT DOWN, OR HOW MANY   (X) ALL OF IT   (LB)(RB) YOURS, THEIRS   (B) GET UP" }.into()
+}
+
+/// How many of a heap are offered to begin with, and the ids of what is on that panel.
+const PICK_FIRST: u16 = 10;
+const PICK: u32 = 300;
+/// More of them than this go up and down in larger steps.
+const PICK_ONES: u16 = 30;
+
+/// How many of something are to be laid down.
+fn pick(ui: &mut Ui, desk: &mut Desk, g: &mut Game, laid: &crate::sim::trade::Offer, at: [i32; 4], what: Stuff, many: u16) {
+    let [x, y, w, _] = at;
+    let have = g.hero.life.bag.has(what).max(1);
+    let on = laid.heaps.iter().find(|o| o.what == what).map_or(0, |o| o.many);
+    let mut many = many.clamp(1, have);
+    ui.still = false;
+    if !(PICK..PICK + 4).contains(&ui.at) { ui.at = PICK }
+    ui.panel([x, y, w, 124], what.name());
+    desk.icons.stuff(&mut ui.c, what, [x + 10, y + 24, 34, 28], 1.0);
+    ui.c.text(x + 54, y + 34, 1, DIM, &format!("YOU HAVE {have}"));
+    let r = [x + 6, y + 58, w - 12, 18];
+    let did = ui.spot(PICK, r, true, true);
+    ui.plate(r, did.on);
+    ui.c.text(r[0] + 6, r[1] + 6, 1, AMBER, "<");
+    ui.c.right(r[0] + r[2] - 6, r[1] + 6, 1, AMBER, ">");
+    ui.c.centred(r[0] + r[2] / 2, r[1] + 3, 2, PALE, &many.to_string());
+    let step = if have > PICK_ONES { 5 } else { 1 };
+    let mut side = did.side;
+    let mut done = did.accept;
+    // A click beside the number is less or more of it.
+    if done && ui.said.click && let Some(p) = ui.said.at { if p.0 < r[0] + r[2] / 3 { (side, done) = (-1, false) } else if p.0 > r[0] + r[2] * 2 / 3 { (side, done) = (1, false) } }
+    if side != 0 { many = if side > 0 { (many / step + 1) * step } else { many.saturating_sub(1) / step * step }.clamp(1, have); desk.picks = Some((what, many)) }
+    if ui.row(PICK + 1, x + 6, y + 80, (w - 14) / 2, PALE, "HALF", "").accept { desk.picks = Some((what, (have / 2).max(1))) }
+    if ui.row(PICK + 2, x + 8 + (w - 14) / 2, y + 80, (w - 14) / 2, PALE, "ALL", "").accept { desk.picks = Some((what, have)) }
+    done |= ui.row(PICK + 3, x + 6, y + 98, w - 12, GOOD, "LAY IT DOWN", &many.to_string()).accept;
+    if done { g.lay_heap(what, i32::from(many) - i32::from(on)); desk.picks = None; ui.at = 400 } else if ui.back() { desk.picks = None; ui.at = 400 }
+    ui.still = true;
+}
+
+/// A small arrow up or down for what is better or worse than what is worn.
+fn mark_better(ui: &mut Ui, x: i32, y: i32, better: i32) {
+    if better != 0 { ui.c.sprite(x, y, 1, if better > 0 { &["..#..", ".###.", "#####", "..#.."] } else { &["..#..", "#####", ".###.", "..#.."] }, |_| if better > 0 { GOOD } else { BAD }) }
 }
 
 /// How far something is, in a word.

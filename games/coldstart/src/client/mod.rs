@@ -20,6 +20,7 @@ mod scene;
 mod shapes;
 mod signs;
 mod sky;
+mod smithy;
 #[cfg(feature = "audio")]
 mod sound;
 mod turntable;
@@ -47,6 +48,8 @@ use std::f32::consts::{PI, TAU};
 use ui::{Heard, Said, Ui};
 
 /// Seconds between one writing down of everything and the next.
+/// What plain sights leave of the view: with those one turns as fast as the setting says.
+const PLAIN_SIGHTS: f32 = 0.80;
 const KEEPS_EVERY: f32 = 60.0;
 /// And after something was given away.
 const GIVEN_WAITS: f32 = 2.0;
@@ -327,7 +330,9 @@ fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<Play
     if play.pages_open() || play.shout.is_some() || play.black > 0.7 { return }
     let Some(game) = &play.game else { return };
     let aim = game.hero.arms.aim;
-    let slow = 1.0 + (o.part(Set::AimSpeed) - 1.0) * aim;
+    // The nearer a sight brings things, the slower one turns, so that a hand's width stays one.
+    let near = game.hero.gun().map_or(1.0, |(g, _)| (g.narrows() / PLAIN_SIGHTS).min(1.0));
+    let slow = 1.0 + (o.part(Set::AimSpeed) * near - 1.0) * aim;
     stick.deadzone = o.part(Set::Dead);
     let up = if o.on(Set::Invert) { 1.0 } else { -1.0 };
     let mouse = d.mouse * MOUSE * o.part(Set::Mouse);
@@ -577,7 +582,7 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     let side = h.vel.x * -flat(h.yaw).y + h.vel.z * flat(h.yaw).x;
     g.lean += ((-side * 0.0022).clamp(-0.03, 0.03) * sway - g.lean) * ease(8.0);
     let (aim, run) = (h.arms.aim, h.run && pace > 6.0);
-    let scope = h.gun().map_or(1.0, |(g, _)| if g.stats.zoom_steps.is_empty() { 0.80 } else { 0.42 });
+    let scope = h.gun().map_or(1.0, |(g, _)| g.narrows());
     g.wide += (f32::from(u8::from(run)) * 5.0 - g.wide) * ease(6.0);
     let mut fov = (o.n(Set::View) as f32 + g.wide) * (1.0 + (scope - 1.0) * oz_core::noise::smooth(aim));
     let feet = g.glide.to(h.at, play.steps, play.between);
@@ -775,7 +780,7 @@ fn to_page(d: &Devices, paper: &mut Paper, play: &Play, cursor: Option<Vec2>, dt
     let mouse = |b| Bind::Mouse(b);
     let typing = !play.on && !play.desk.settings && play.desk.is_typing();
     let map = play.on && !play.desk.settings && play.open == Some(Open::Pack(pages::MAP));
-    let tabs = play.desk.settings || matches!(play.open, Some(Open::Pack(_)));
+    let tabs = play.desk.settings || matches!(play.open, Some(Open::Pack(_) | Open::Smith(_) | Open::World(crate::sim::game::Page::Trade)));
     // Letters walk through pages too, for those whose hand is already there.
     let letters = paper.letters.letters(d, dt).filter(|_| !typing && !map);
     // The stick moves the map itself; the cross goes from one thing on it to the next.
@@ -795,7 +800,7 @@ fn to_page(d: &Devices, paper: &mut Paper, play: &Play, cursor: Option<Vec2>, dt
         if map { click = d.up(left) && paper.drag < 5.0 }
     }
     // The map is moved by the pixel, a thing is turned by the radian.
-    turn = if map { (turn + (shape(d.left, 0.15) + if map { held } else { Vec2::ZERO }) * dt) * 300.0 - if d.down(left) { d.mouse / paper.each.max(1) as f32 } else { Vec2::ZERO } } else { turn * 3.0 + if d.down(left) && at.is_some_and(|p| p.0 > paper.ui.c.w - 212) { d.mouse * 0.012 } else { Vec2::ZERO } };
+    turn = if map { (turn + (shape(d.left, 0.15) + if map { held } else { Vec2::ZERO }) * dt) * 300.0 - if d.down(left) { d.mouse / paper.each.max(1) as f32 } else { Vec2::ZERO } } else { turn * 3.0 + if d.down(left) && at.is_some_and(|p| if matches!(play.open, Some(Open::Smith(_))) { let [x, y, w, h] = smithy::window(paper.ui.c.w); p.0 > x && p.0 < x + w && p.1 > y && p.1 < y + h } else { p.0 > paper.ui.c.w - 212 }) { d.mouse * 0.012 } else { Vec2::ZERO } };
     let zoom = if map { d.scroll.clamp(-1.0, 1.0) + (d.triggers[1] - d.triggers[0]) * dt * 5.0 + (f32::from(u8::from(d.down(Bind::Key(KeyCode::Equal)))) - f32::from(u8::from(d.down(Bind::Key(KeyCode::Minus))))) * dt * 5.0 } else { 0.0 };
     let again = matches!(play.open, Some(Open::Pack(t)) if t != pages::MAP) && key(KeyCode::Tab) || map && key(KeyCode::KeyM) || play.open.is_some() && (pad(GamepadButton::Start) || pad(GamepadButton::Select));
     Said {
@@ -816,6 +821,7 @@ fn page_of(play: &Play) -> u64 {
         None => 1,
         Some(Open::Pack(n)) => easel::key(("pack", n, d.is_choosing())),
         Some(Open::Pause) => 2,
+        Some(Open::Smith(_)) => 3,
         Some(Open::World(p)) => easel::key(("world", std::mem::discriminant(&p))),
     }
 }
@@ -851,7 +857,7 @@ fn paper(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Quer
         let guest = play.visit.is_some();
         if let Some(game) = &mut play.game { wants = pages::over(ui, &mut play.desk, &mut play.open, game, door, guest, &o, &d, now).wants }
         // What is said goes on being seen over a page.
-        hud.toasts_only(ui, dt);
+        hud.toasts_only(ui, play.open == Some(Open::World(crate::sim::game::Page::Trade)), dt);
     } else {
         if !play.film.bare { hud::draw(ui, &mut hud, play, &eye, o.bypass_change_detection(), &d, dt, now) }
         film::write(&mut ui.c, &play.film);

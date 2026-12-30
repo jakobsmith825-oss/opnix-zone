@@ -213,6 +213,8 @@ pub enum Ask {
     Stolen { foe: u32, many: u16 },
     /// Something handed to another, wherever they are.
     Hand { to: Who, what: Loot },
+    /// A thing held up for the others to see.
+    Show { what: Item },
     /// Land that has been seen, and what was found on it.
     Seen { chunks: Vec<IVec2>, found: Option<Known> },
     /// Taken straight out of a chest, for something made or built beside it.
@@ -287,6 +289,7 @@ pub enum Tell {
     Notes(Vec<Noted>),
     Table(super::trade::Hears),
     Handed { from: Who, what: Loot },
+    Shown { by: Who, what: Item },
     Seen { chunks: Vec<IVec2>, found: Vec<Known> },
     Keep(Keep, Vec<u16>, Vec<Item>),
 }
@@ -404,6 +407,8 @@ pub enum News {
     Curfew,
     Ping { who: Who, at: Vec3, what: Pointed },
     Found(Known),
+    /// Somebody holds a thing up for one to see.
+    Shown { by: Who, what: Item },
     Handed { from: Who, what: Loot },
     Crash(f32),
     /// Somebody sits down to trade.
@@ -777,6 +782,7 @@ impl Game {
         self.hero.noise = (self.hero.noise - 26.0 * STEP).max(0.0);
         self.pings.retain_mut(|p| { p.left -= STEP; p.left > 0.0 });
         self.explore();
+        self.shows_bag();
         self.cools(STEP);
         self.meets();
         self.ember_step();
@@ -1117,6 +1123,7 @@ impl Game {
             Ask::Dice { at } => self.stakes(who, at),
             Ask::Firework { at } => self.lights_firework(at),
             Ask::Table(says) => self.at_table(who, says),
+            Ask::Show { what } => self.tell_others(who, Tell::Shown { by: who, what }),
             Ask::Hand { to, what } => self.tell_one(to, Tell::Handed { from: who, what }),
             Ask::Seen { chunks, found } => { if found.as_ref().is_some_and(|k| who == self.me || !self.known.iter().any(|o| o.at == k.at)) { self.did_deed(super::pastime::Deed::Find, 1) } self.tell_others(who, Tell::Seen { chunks, found: found.into_iter().collect() }) }
             Ask::Spend { chest, heaps } => self.spend_from(chest, &heaps),
@@ -1215,6 +1222,7 @@ impl Game {
             Tell::Marks(m) => self.marks = m,
             Tell::Notes(n) => self.notes = n,
             Tell::Table(h) => self.table_says(h),
+            Tell::Shown { by, what } => self.news.push(News::Shown { by, what }),
             Tell::Handed { from, what } => { let name = self.name_of(from); self.got(what); self.toast(format!("{name} GAVE YOU {}", super::together::words_for(&what))); self.news.push(News::Handed { from, what }) }
             Tell::Seen { chunks, found } => { self.seen.extend(chunks); for f in found { if !self.known.iter().any(|k| k.at == f.at) { self.known.push(f) } } }
             Tell::Say { who, words } => {

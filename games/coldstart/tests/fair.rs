@@ -158,7 +158,7 @@ fn a_fight_is_a_fight_at_every_level() {
     let mut table = Vec::new();
     for level in [1_u8, 5, 10, 20, 30, 45, 60] {
         // Of one kind, by every maker, a middling one.
-        let mut harm: Vec<f32> = (0..60).map(|n| { let s = GunSeed { seed: n * 31 + 7, maker: Maker::ALL[n as usize % Maker::ALL.len()], kind: GunKind::Rifle, rare: Rare::Good, level }.build().stats; s.damage * s.pellets as f32 }).collect();
+        let mut harm: Vec<f32> = (0..60).map(|n| { let s = GunSeed { seed: n * 31 + 7, maker: Maker::ALL[n as usize % Maker::ALL.len()], kind: GunKind::Rifle, rare: Rare::Good, level, worked: coldstart::data::fits::Worked::NOT }.build().stats; s.damage * s.pellets as f32 }).collect();
         harm.sort_by(f32::total_cmp);
         let shots = Foe::new(1, Kind::Husk, level, Vec3::ZERO).most / harm[harm.len() / 2];
         let mut life = Life::new("TEST");

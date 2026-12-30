@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 /// How many lives there is room for.
 pub const LIVES: usize = 5;
 /// Raised whenever what is written changes.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 /// Those before it are the same, without what a world has at its end since: read with nothing in it.
-const BEFORE: [u32; 2] = [1, 2];
+const BEFORE: [u32; 3] = [1, 2, 3];
 /// More than enough nothing for all of that.
 const NOTHING: usize = 128;
 const MARK: &[u8; 4] = b"COLD";

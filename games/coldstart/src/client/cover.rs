@@ -36,7 +36,7 @@ pub fn watch() -> BlockModel {
     let body = bodies::person(1, 2);
     let stance = bodies::holds();
     let hand = body.place(&stance)[bodies::man::FORE_R];
-    let gun = GunSeed { kind: GunKind::Rifle, maker: Maker::ALL[2], rare: Rare::Fine, level: 12, seed: 4 };
+    let gun = GunSeed { kind: GunKind::Rifle, maker: Maker::ALL[2], rare: Rare::Fine, level: 12, seed: 4, worked: crate::data::fits::Worked::NOT };
     let whole = turned(BlockModel::new(), &body.still(&stance), Vec3::ZERO, Quat::IDENTITY, 1.0);
     let whole = turned(whole, &props::gun(&gun.build()), (hand.0 + hand.1 * Vec3::new(0.0, -0.3, -0.03)) * body.size, hand.1 * Quat::from_rotation_x(-1.67), 1.0);
     turned(BlockModel::new(), &whole, Vec3::ZERO, Quat::from_rotation_y(std::f32::consts::PI), 1.0)

@@ -1,7 +1,7 @@
 //! Guns: ten makers, each with a way of its own, and a gun for every number there is. A gun is kept
 //! as a [`GunSeed`]; [`GunSeed::build`] always makes the same one of it, on every machine.
 
-use super::{names, stuff::{Element, Rare, Stuff}};
+use super::{fits::{COATS, Fit, Worked}, names, stuff::{Element, Rare, Stuff}};
 use oz_core::{
     arsenal::{
         Action, AttachmentTable, BarrelShape, Caliber, FireMode, Foregrip, GripShape, GunClass, GunFrame, GunLayout, MagShape, ReceiverShape, ReloadStyle, Resolved, SLOT_COUNT, StockShape, WeaponDef, WeaponState, ammo_for, resolve, slot,
@@ -11,7 +11,7 @@ use oz_core::{
     model::Paint,
     rng::Rng,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser::SerializeTuple};
 use std::sync::OnceLock;
 
 /// Who made it.
@@ -219,15 +219,59 @@ impl GunKind {
 }
 
 /// A gun in eight bytes and a little: who made it, how rare it is, how strong, and the number
-/// everything else about it is drawn from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// everything else about it is drawn from. What somebody has changed about it comes after that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GunSeed {
     pub seed: u32,
     pub maker: Maker,
     pub kind: GunKind,
     pub rare: Rare,
     pub level: u8,
+    pub worked: Worked,
 }
+
+/// Set in the level of a gun that is written down when somebody has worked on it: only then does it say
+/// how. So those that were written down before that could be done are read as they are, and what is sent of a
+/// shot stays as short as it was.
+const WORKED_ON: u8 = 0x80;
+
+impl Serialize for GunSeed {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let worked = self.worked != Worked::NOT;
+        let mut t = s.serialize_tuple(5 + usize::from(worked))?;
+        t.serialize_element(&self.seed)?;
+        t.serialize_element(&self.maker)?;
+        t.serialize_element(&self.kind)?;
+        t.serialize_element(&self.rare)?;
+        t.serialize_element(&(self.level & !WORKED_ON | if worked { WORKED_ON } else { 0 }))?;
+        if worked { t.serialize_element(&self.worked)? }
+        t.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for GunSeed {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Reads;
+        impl<'de> de::Visitor<'de> for Reads {
+            type Value = GunSeed;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a gun")
+            }
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut a: A) -> Result<GunSeed, A::Error> {
+                fn next<'de, T: Deserialize<'de>, A: de::SeqAccess<'de>>(a: &mut A, n: usize) -> Result<T, A::Error> {
+                    a.next_element()?.ok_or_else(|| de::Error::invalid_length(n, &"a gun"))
+                }
+                let (seed, maker, kind, rare, level) = (next(&mut a, 0)?, next(&mut a, 1)?, next(&mut a, 2)?, next(&mut a, 3)?, next::<u8, A>(&mut a, 4)?);
+                let worked = if level & WORKED_ON != 0 { next(&mut a, 5)? } else { Worked::NOT };
+                Ok(GunSeed { seed, maker, kind, rare, level: (level & !WORKED_ON).max(1), worked })
+            }
+        }
+        d.deserialize_tuple(6, Reads)
+    }
+}
+
+/// Degrees one sees with the bare eye, to which what a sight shows is held.
+const BARE_VIEW: f32 = 70.0;
 
 /// The gun a [`GunSeed`] stands for, ready to be fired and drawn.
 #[derive(Clone, Debug)]
@@ -236,6 +280,8 @@ pub struct Gun {
     pub name: String,
     pub def: WeaponDef,
     pub parts: [u8; SLOT_COUNT],
+    /// What its maker, and whoever had it before, put on it.
+    pub born: [u8; SLOT_COUNT],
     pub stats: Resolved,
     pub quirk: Quirk,
     pub element: Element,
@@ -269,7 +315,7 @@ impl GunSeed {
         if level < 4 && matches!(kind, Launcher | Lmg) {
             kind = Pistol;
         }
-        Self { seed: rng.next_u64() as u32, maker, kind, rare, level: level.max(1) }
+        Self { seed: rng.next_u64() as u32, maker, kind, rare, level: level.max(1), worked: Worked::NOT }
     }
 
     pub fn build(self) -> Gun {
@@ -328,6 +374,12 @@ impl GunSeed {
         if self.rare >= Rare::Fine && !energy && self.kind != Launcher && rng.chance(0.3) {
             equipped[slot::AMMO] = rng.below(ammo_for(def.caliber).len()) as u8;
         }
+        // What it is called and what its hits do was settled with it. The rest is whoever has it now.
+        let born = equipped;
+        let equipped = self.worked.over(&def, born);
+        if let (Some(f), Some(coat)) = (&mut def.frame, COATS.get(usize::from(self.worked.coat)).filter(|_| self.worked.coat > 0)) {
+            (f.body, f.accent, f.furniture) = (coat.body, coat.accent, coat.furniture);
+        }
         let state = WeaponState { equipped, ..WeaponState::fresh(&def) };
         let stats = resolve(&def, &state, parts());
         let element = if m.quirk == Quirk::Burns {
@@ -347,7 +399,9 @@ impl GunSeed {
         } else {
             (names::gun(&mut rng, self.maker, self.kind, element, self.rare), None)
         };
-        Gun { seed: self, name, def, parts: equipped, stats, quirk: m.quirk, element, takes, ammo, tale }
+        // Rounds that burn set alight whatever the gun itself does.
+        let (element, takes) = if stats.burn > 0.0 { (Element::Fire, takes.max(0.3 * (stats.interval / 0.12).clamp(0.8, 2.5)).min(0.9)) } else { (element, takes) };
+        Gun { seed: self, name, def, parts: equipped, born, stats, quirk: m.quirk, element, takes, ammo, tale }
     }
 }
 
@@ -355,6 +409,14 @@ impl Gun {
     /// Harm in a second of firing it, reloading left out.
     pub fn a_second(&self) -> f32 {
         self.stats.damage * f32::from(self.stats.pellets) / self.beat()
+    }
+    /// How much of what one sees is left to see through its sights: less is nearer.
+    pub fn narrows(&self) -> f32 {
+        (self.stats.ads_fov / BARE_VIEW).clamp(0.16, 0.86)
+    }
+    /// It is looked through, and not over: a tube with glass at both ends.
+    pub fn has_tube(&self) -> bool {
+        self.stats.scope > 0
     }
     /// Seconds from one pull to the next, a burst counted as its rounds.
     fn beat(&self) -> f32 {
@@ -369,9 +431,16 @@ impl Gun {
         match self.quirk {
             Quirk::Whisper(metres) => metres,
             _ if self.stats.quiet => loud * 0.35,
+            // Less of a flash is less to notice.
+            _ if self.stats.muzzle_flash < 100 => loud * (0.7 + 0.3 * f32::from(self.stats.muzzle_flash) / 100.0),
             _ => loud,
         }
     }
+    /// What hangs on it now.
+    pub fn hung(&self) -> impl Iterator<Item = Fit> + '_ {
+        self.parts.iter().enumerate().filter_map(|(p, at)| Fit::off(&self.def, p, *at))
+    }
+    /// What it would fetch, without what hangs on it.
     pub fn worth(&self) -> u32 {
         ((14.0 + f32::from(self.seed.level) * 6.0) * (1.0 + (self.seed.rare as u8 as f32).powf(1.6))) as u32
     }
@@ -386,7 +455,7 @@ mod tests {
         let mut rng = Rng::new(4);
         for maker in Maker::ALL {
             for kind in maker.facts().makes {
-                let seed = GunSeed { seed: rng.next_u64() as u32, maker, kind: *kind, rare: Rare::Fine, level: 7 };
+                let seed = GunSeed { seed: rng.next_u64() as u32, maker, kind: *kind, rare: Rare::Fine, level: 7, worked: Worked::NOT };
                 let (a, b) = (seed.build(), seed.build());
                 assert_eq!(a.name, b.name);
                 assert_eq!(a.parts, b.parts);
@@ -397,8 +466,27 @@ mod tests {
     }
 
     #[test]
+    fn a_gun_is_written_down_as_before_until_somebody_works_on_it() {
+        let plain = GunSeed { seed: 77, maker: Maker::Kestrel, kind: Rifle, rare: Rare::Good, level: 9, worked: Worked::NOT };
+        let before = bincode::serialize(&(77u32, Maker::Kestrel, Rifle, Rare::Good, 9u8)).unwrap();
+        assert_eq!(bincode::serialize(&plain).unwrap(), before);
+        let g = plain.build();
+        let mut worked = plain;
+        worked.worked = Worked::NOT.with(&g, slot::OPTIC, 3).with(&g, slot::BARREL, 1);
+        (worked.worked.coat, worked.worked.charm) = (3, 2);
+        for s in [plain, worked] {
+            // Whatever comes after it is still read from where it begins.
+            let all = bincode::serialize(&(s, 0xBEEF_u32)).unwrap();
+            assert_eq!(bincode::deserialize::<(GunSeed, u32)>(&all).unwrap(), (s, 0xBEEF));
+        }
+        let w = worked.build();
+        assert_eq!((w.name.as_str(), w.parts[slot::OPTIC], w.parts[slot::BARREL]), (g.name.as_str(), 3, 1));
+        assert!(w.stats.range > g.stats.range);
+    }
+
+    #[test]
     fn rarer_and_higher_is_stronger() {
-        let gun = |rare, level| GunSeed { seed: 9, maker: Maker::Hollis, kind: Rifle, rare, level }.build().a_second();
+        let gun = |rare, level| GunSeed { seed: 9, maker: Maker::Hollis, kind: Rifle, rare, level, worked: Worked::NOT }.build().a_second();
         assert!(gun(Rare::Great, 5) > gun(Rare::Plain, 5));
         assert!(gun(Rare::Plain, 9) > gun(Rare::Plain, 5) * 1.4);
     }

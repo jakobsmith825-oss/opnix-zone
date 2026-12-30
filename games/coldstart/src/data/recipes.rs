@@ -20,6 +20,8 @@ pub enum Made {
     Gun,
     Blade,
     Plate,
+    /// A part for a gun, that goes on one of yours.
+    Fit,
 }
 
 /// One thing to be made.
@@ -40,7 +42,7 @@ use Place::*;
 use Skill::{Cooking, Craft};
 
 /// All of them, in the order they are listed.
-pub static RECIPES: [Recipe; 23] = [
+pub static RECIPES: [Recipe; 24] = [
     r("PATCH KIT", Anywhere, Craft, 0, &[heap(Cloth, 2), heap(Wire, 1)], Made::Heap(heap(Patch, 1))),
     r("FLARE", Anywhere, Craft, 0, &[heap(Chems, 1), heap(Cloth, 1)], Made::Heap(heap(Flare, 2))),
     r("FIREBOMB", Anywhere, Craft, 1, &[heap(Fuel, 1), heap(Cloth, 1)], Made::Heap(heap(Firebomb, 1))),
@@ -57,6 +59,7 @@ pub static RECIPES: [Recipe; 23] = [
     r("BOARDS FROM SCRAP", Bench, Craft, 0, &[heap(Scrap, 3)], Made::Heap(heap(Wood, 3))),
     r("SOMETHING TO SWING", Bench, Craft, 1, &[heap(Scrap, 10), heap(Cloth, 2)], Made::Blade),
     r("SOMETHING TO WEAR", Bench, Craft, 2, &[heap(Scrap, 12), heap(Cloth, 6)], Made::Plate),
+    r("A PART FOR A GUN", Bench, Craft, 2, &[heap(Scrap, 8), heap(Wire, 2), heap(Parts, 1)], Made::Fit),
     r("A GUN OF YOUR OWN", Bench, Craft, 4, &[heap(Scrap, 20), heap(Wire, 4), heap(Parts, 2)], Made::Gun),
     r("SKEWER", Fire, Cooking, 0, &[heap(Shroom, 2)], Made::Heap(heap(Skewer, 1))),
     r("HOT CUP", Fire, Cooking, 0, &[heap(Syrup, 1)], Made::Heap(heap(Cocoa, 1))),

@@ -157,6 +157,37 @@ fn a_trade_moves_things_once_and_loses_nothing() {
 }
 
 #[test]
+fn one_sees_what_the_other_has_and_asks_for_it_and_a_gun_comes_as_it_was_built() {
+    use coldstart::{data::{fits::Fit, guns::GunSeed}, sim::{bag::Item, game::News, trade::Wish}};
+    let mut p = Pair::new(0.08);
+    let mut rng = oz_core::rng::Rng::new(8);
+    let mut s = GunSeed::roll(&mut rng, 6, 3.0);
+    let on = Fit::all().filter_map(|f| f.on(&s.build().def).map(|at| (usize::from(f.place), at))).nth(2).expect("some part goes on it");
+    s = s.with(on.0, on.1);
+    (s.worked.coat, s.worked.charm) = (4, 3);
+    let gun = Item::gun(s);
+    let part = Item::Fit { fit: Fit::roll(&mut rng, 1.0), id: 5 };
+    p.guest().hero.life.bag.items.extend([gun, part]);
+    // It is held up first.
+    p.guest().show_all(gun);
+    p.until("seeing it held up", |h, _| h.news.iter().any(|n| matches!(n, News::Shown { by: 1, what } if *what == gun)));
+    p.guest().trade_with(0);
+    p.until("being asked", |h, _| h.wants_to_trade() == Some(1));
+    p.host.trade_with(1);
+    p.until("seeing what they have", |h, _| h.trades().is_some_and(|t| t.across.carries.items.contains(&gun) && t.across.carries.items.contains(&part)));
+    // What one keeps is nobody's business.
+    p.guest().hero.life.bag.kept.push(part.tag());
+    p.until("not that one", |h, _| h.trades().is_some_and(|t| t.across.carries.items.contains(&gun) && !t.across.carries.items.contains(&part)));
+    p.host.wish(Wish::Item(gun.tag()));
+    p.until("being asked for it", |_, g| g.trades().is_some_and(|t| t.across.wants == vec![Wish::Item(gun.tag())]));
+    p.guest().lay_item(gun);
+    p.until("seeing it on the table", |h, _| h.trades().is_some_and(|t| t.across.theirs.items == vec![gun]));
+    p.host.shake();
+    p.guest().shake();
+    p.until("a deal", |h, g| (h.hero.life.bag.items.contains(&gun) || h.hero.life.guns.contains(&Some(gun))) && !g.hero.life.bag.items.contains(&gun));
+}
+
+#[test]
 fn whoever_gets_up_from_the_table_has_everything_back() {
     let mut p = Pair::new(0.08);
     p.host.hero.life.bag.put(heap(Stuff::Shell, 30));

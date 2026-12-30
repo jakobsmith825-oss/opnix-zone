@@ -16,7 +16,7 @@ use crate::data::{
     stuff::{Element, Sort, Stuff},
 };
 use glam::{Quat, Vec2, Vec3};
-use oz_core::arsenal::{Action, FireMode, RECOIL_RADIANS, ReloadStyle, falloff, pellet_offset, shot_kick};
+use oz_core::arsenal::{Action, Bracing, FireMode, RECOIL_RADIANS, ReloadStyle, falloff, pellet_offset, shot_kick};
 
 /// Seconds to have the other thing in hand.
 pub const SWAP: f32 = 0.3;
@@ -42,6 +42,13 @@ const SHOT_WEARS: f32 = 1.0 / 900.0;
 const BLOW_WEARS: f32 = 1.0 / 420.0;
 /// The guns of a world that is not trying to kill you with its own weapons: harm to a head.
 const HEAD: f32 = 1.8;
+/// How much of its kick and spread is left to a gun with legs or a brace, crouching.
+const BRACED: f32 = 0.45;
+/// The share of the harm that goes on into the next of them, and how many metres behind the first they may be.
+const THROUGH: f32 = 0.6;
+const PIERCES: f32 = 12.0;
+/// The share of the harm that rounds which go off do round about.
+const GOES_OFF: f32 = 0.35;
 
 /// What a line of fire meets first among the living.
 #[derive(Clone, Copy, Debug)]
@@ -133,6 +140,9 @@ impl Game {
         let mut wide = s.spread * (hip + (s.ads_spread * (1.0 + h.arms.bloom * 0.35) - hip) * h.arms.aim) * steady;
         if gun.quirk == Quirk::Settles {
             wide *= 1.0 - 0.8 * (h.arms.held / 1.3).min(1.0);
+        }
+        if h.crouch && s.bracing != Bracing::None {
+            wide *= BRACED;
         }
         if h.seat.is_some() && h.perk(Perk::Shotgun) > 0.0 {
             wide *= 0.5;
@@ -297,7 +307,7 @@ impl Game {
         if h.seat.is_some() { harm *= 1.0 + 0.3 * h.perk(Perk::Shotgun) }
         h.arms.since = 0.0;
         h.arms.shots += 1;
-        let kick = shot_kick(gun.def.class, s.recoil, if h.crouch { 0.75 } else { 1.0 }, h.arms.aim > 0.6);
+        let kick = shot_kick(gun.def.class, s.recoil, if h.crouch && s.bracing != Bracing::None { BRACED } else if h.crouch { 0.75 } else { 1.0 }, h.arms.aim > 0.6);
         let settles = if gun.quirk == Quirk::Settles { 1.0 - 0.6 * (h.arms.held / 1.3).min(1.0) } else { 1.0 };
         h.kick += Vec2::new(rng.range(-0.35, 0.35), 1.0) * kick * RECOIL_RADIANS * settles;
         h.arms.bloom = (h.arms.bloom + 0.16 * kick.max(0.5)).min(1.6);
@@ -340,9 +350,15 @@ impl Game {
                 let mut harm = harm * falloff(gun.def.class, s.range, m.far);
                 if m.head { harm *= HEAD + match gun.quirk { Quirk::HeadHunter(x) => x, _ => 0.0 } }
                 match done.iter_mut().find(|d| d.0 == m.foe) { Some(d) => { d.1 += harm; d.2 |= m.head } None => done.push((m.foe, harm, m.head, end)) }
+                // Some rounds go on into whoever stands behind.
+                if s.pierce && let Some(n) = self.mark_beyond(eye, dir, far, m) {
+                    let harm = harm * THROUGH;
+                    match done.iter_mut().find(|d| d.0 == n.foe) { Some(d) => d.1 += harm, None => done.push((n.foe, harm, false, eye + dir * n.far)) }
+                }
             } else if let Some(w) = wall {
                 self.hit_wall(&w, end, harm * 0.4);
             }
+            if s.splash > 0.0 && (mark.is_some() || wall.is_some()) { self.burst(end, s.splash, harm * GOES_OFF, gun.element, 0.6) }
             if let Quirk::Bursts(reach) = gun.quirk && (i == 0 || s.pellets == 1) && (mark.is_some() || wall.is_some()) {
                 self.burst(end, reach, harm * if s.pellets > 1 { 2.0 } else { 0.5 }, gun.element, 1.0);
             }
@@ -406,6 +422,13 @@ impl Game {
             }
         }
         best
+    }
+
+    /// The next of them on that line, behind one that is met.
+    fn mark_beyond(&self, from: Vec3, dir: Vec3, far: f32, first: Mark) -> Option<Mark> {
+        let past = first.far + self.foes[first.foe].kind.facts().wide;
+        let next = self.foes.iter().enumerate().filter(|(i, f)| *i != first.foe && f.alive() && f.wild()).filter_map(|(i, f)| f.met_by(from, dir).map(|(t, head)| Mark { far: t, foe: i, head })).filter(|m| m.far > first.far && m.far < far).min_by(|a, b| a.far.total_cmp(&b.far))?;
+        (next.far < past + PIERCES).then_some(next)
     }
 
     /// Something goes off, and everybody wild near it feels it.
