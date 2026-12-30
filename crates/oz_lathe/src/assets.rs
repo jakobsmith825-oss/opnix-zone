@@ -41,6 +41,45 @@ impl Form {
     pub const ALL: [Form; 8] = [Form::Block, Form::Ball, Form::Rod, Form::Cone, Form::Gem, Form::Ring, Form::Wedge, Form::Tower];
 }
 
+impl Part {
+    /// Whether a line from one place to another goes through it. Rings are holes with an edge, and
+    /// are looked through.
+    pub fn meets(&self, from: Vec3, to: Vec3) -> bool {
+        /// So many places along the line are asked.
+        const LOOKS: usize = 14;
+        let (turn, size) = (spin(self.turn).inverse(), self.size.max(Vec3::splat(1e-3)));
+        // In here every form is one metre wide, with its middle at zero.
+        let (a, b) = (turn * (from - self.at) / size, turn * (to - self.at) / size);
+        // The piece of the line inside the box around it.
+        let (mut near, mut far) = (0.0f32, 1.0f32);
+        for (a, b) in a.to_array().into_iter().zip(b.to_array()) {
+            let way = b - a;
+            if way.abs() < 1e-6 {
+                if a.abs() > 0.5 {
+                    return false;
+                }
+                continue;
+            }
+            let (one, two) = ((-0.5 - a) / way, (0.5 - a) / way);
+            (near, far) = (near.max(one.min(two)), far.min(one.max(two)));
+        }
+        if near > far || self.form == Form::Ring {
+            return false;
+        }
+        let taper = if self.form == Form::Cone { 0.0 } else { self.taper };
+        (0..=LOOKS).any(|i| {
+            let p = a.lerp(b, near + (far - near) * i as f32 / LOOKS as f32);
+            let half = 0.5 * (1.0 + (taper - 1.0) * (p.y + 0.5));
+            match self.form {
+                Form::Ball | Form::Gem => p.length() < 0.5,
+                Form::Rod | Form::Cone => p.x.hypot(p.z) < half,
+                Form::Tower => p.x.abs().max(p.z.abs()) < half,
+                _ => true,
+            }
+        })
+    }
+}
+
 /// One piece of a model.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Part {
@@ -273,6 +312,11 @@ impl Model {
             hi = hi.max(p.at + reach);
         }
         if self.parts.is_empty() { (Vec3::splat(-0.5), Vec3::splat(0.5)) } else { (lo, hi) }
+    }
+    /// Whether a line from one place to another, both seen from the model, goes through any of its
+    /// parts as they stand at rest.
+    pub fn meets(&self, from: Vec3, to: Vec3) -> bool {
+        self.all_parts().iter().any(|p| p.meets(from, to))
     }
     /// How each limb stands at a moment of a movement: its name, how it is turned and where it
     /// is, seen from the model. The body, which has no name, comes first.
@@ -693,6 +737,17 @@ impl Default for Tiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_goes_through_a_crown_but_not_beside_it() {
+        let tree = Model::of(vec![Part::new(Form::Cone, [0.0, 3.0, 0.0], [3.0, 2.0, 3.0], "#1f4a36"), Part::new(Form::Ring, [0.0, 0.5, 0.0], [4.0, 0.2, 4.0], "#ffffff")]);
+        let meets = |a: [f32; 3], b: [f32; 3]| tree.meets(a.into(), b.into());
+        assert!(meets([-5.0, 2.3, 0.0], [5.0, 2.3, 0.0]), "through the foot of the cone");
+        assert!(!meets([-5.0, 3.9, 0.4], [5.0, 3.9, 0.4]), "beside its tip, where the box around it would still be");
+        assert!(meets([0.0, 2.5, 0.0], [5.0, 2.5, 0.0]), "from inside");
+        assert!(!meets([-5.0, 0.5, 0.0], [5.0, 0.5, 0.0]), "a ring is looked through");
+        assert!(!meets([-5.0, 2.3, 0.0], [-2.0, 2.3, 0.0]), "it ends before");
+    }
 
     #[test]
     fn surfaces_are_those_of_the_core() {

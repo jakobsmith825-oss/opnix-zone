@@ -19,12 +19,15 @@ pub struct View {
     pub steered: bool,
     /// Whose eyes these are: they do not see themselves.
     pub inside: Id,
+    /// What must be seen: whatever stands between the eye and this place is to be drawn
+    /// see-through.
+    pub clear: Option<Vec3>,
 }
 
 impl Default for View {
     fn default() -> Self {
         let at = Vec3::new(0.0, 6.0, 12.0);
-        Self { at, turn: Quat::from_rotation_x(-0.42), wide: 80.0, flat: None, steered: false, inside: 0 }
+        Self { at, turn: Quat::from_rotation_x(-0.42), wide: 80.0, flat: None, steered: false, inside: 0, clear: None }
     }
 }
 
@@ -48,6 +51,19 @@ pub struct Eye {
 
 /// How near a wall the eye may come.
 const NOSE: f32 = 0.25;
+/// A trunk or a post up to so many metres wide is looked through, not dodged: an eye that jumps
+/// for every tree one walks past makes seasick.
+const THIN: f32 = 1.3;
+/// More thin things than this are not looked for in one line.
+const MOST_THIN: usize = 8;
+
+/// Whether something is so thin that seeing through it is better than going around it.
+fn thin(stage: &Stage, id: Id) -> bool {
+    stage.lives.get(&id).is_some_and(|l| l.node.kind == Kind::Solid && {
+        let size = l.node.vec("size") * l.spot.size;
+        size.x.max(size.z) < THIN
+    })
+}
 
 impl Eye {
     /// What somebody sees now, with their hands turned this way. `k` is how far between the last
@@ -95,16 +111,23 @@ impl Eye {
         self.focus = Some(focus);
         let far = n.number("far") + spread * 1.5;
         let flat = n.on("flat").then(|| 2.0 * far * (wide.to_radians() * 0.5).tan() * 9.0 / 16.0);
-        let base = View { wide, flat, ..View::default() };
+        let through = n.on("through");
+        let base = View { wide, flat, clear: (through && somebody).then_some(focus), ..View::default() };
         let hand = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
         match view.as_str() {
-            "eyes" => View { at: focus, turn: hand, steered: true, inside: node, flat: None, ..base },
+            "eyes" => View { at: focus, turn: hand, steered: true, inside: node, flat: None, clear: None, ..base },
             "behind" => {
                 let back = hand * Vec3::Z;
                 let mut but = vec![node];
                 but.extend(stage.branch(node));
                 but.extend(stage.lives.iter().filter(|(_, l)| matches!(l.node.kind, Kind::Walker | Kind::Body)).map(|(id, _)| *id));
-                let room = stage.ray(focus, back, far + NOSE, &but, None).map_or(far, |h| (h.1 - NOSE).max(0.3));
+                let mut hit = stage.ray(focus, back, far + NOSE, &but, None);
+                for _ in 0..MOST_THIN {
+                    let Some(h) = hit.filter(|h| through && thin(stage, h.0)) else { break };
+                    but.push(h.0);
+                    hit = stage.ray(focus, back, far + NOSE, &but, None);
+                }
+                let room = hit.map_or(far, |h| (h.1 - NOSE).max(0.3));
                 // In at once, out softly.
                 self.far = if room < self.far { room } else { self.far + (room - self.far) * (1.0 - (-5.0 * dt).exp()) };
                 View { at: focus + back * self.far, turn: hand, steered: true, inside: if self.far < 0.9 { node } else { 0 }, ..base }

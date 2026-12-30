@@ -469,6 +469,9 @@ kinds! {
         soft: Sort::Number(0.0, 2.0, 0.02) => 0.12,
         /// How far it looks ahead of someone who runs, in metres.
         ahead: Sort::Number(0.0, 20.0, 0.1) => 0.0,
+        /// What stands between it and whom it looks after turns see-through: trees, posts, roofs.
+        /// Walls that can be walked into still push it nearer from behind.
+        through: Sort::Flag => true,
         /// Used now. The first that is on is taken.
         on: Sort::Flag => true,
     }], signals [];

@@ -54,7 +54,21 @@ pub struct Drawer {
     clock: f32,
     /// How each model that moves stands, and stood when its movement became another.
     poses: HashMap<Id, Posed>,
+    /// How far what stands in the way has turned see-through.
+    sheer: HashMap<Id, f32>,
+    /// How far each model reaches from where it stands.
+    reach: HashMap<String, f32>,
 }
+
+/// How much is seen through what stands between the eye and whom it looks after.
+const SHEER: f32 = 0.82;
+/// How quickly it turns so, and back: shares of the way a second.
+const VEILING: (f32, f32) = (9.0, 4.0);
+/// Where somebody is looked for besides their middle, in metres to the right and up: all of these
+/// must be free for them to be seen.
+const LOOKS: [(f32, f32); 5] = [(0.0, 0.0), (0.45, 0.1), (-0.45, 0.1), (0.0, 0.4), (0.0, -0.8)];
+/// What is nearer to them than this does not stand in the way; it is what they lean on.
+const BESIDE: f32 = 0.5;
 
 type Pose = Vec<(String, Quat, Vec3)>;
 
@@ -76,6 +90,7 @@ impl Drawer {
         self.due.clear();
         self.grids.clear();
         self.poses.clear();
+        self.sheer.clear();
     }
     /// The project is another, or has changed.
     pub fn follow(&mut self, project: &Arc<Project>) {
@@ -85,6 +100,7 @@ impl Drawer {
         self.project = Some(project.clone());
         self.marks.clear();
         self.grids.clear();
+        self.reach.clear();
     }
     fn mark<T: std::fmt::Debug>(&mut self, shelf: &str, name: &str, of: &T) -> u64 {
         *self.marks.entry(format!("{shelf}{name}")).or_insert_with(|| shapes::mark(of))
@@ -118,8 +134,10 @@ impl Drawer {
             }
             todo.extend(&l.kids);
             let spot = l.was.toward(&l.spot, how.k);
+            easel.sheer = self.veil(stage, id, l, &spot, sight, how.dt);
             self.node(stage, id, l, &spot, sight, how, easel, sparks);
         }
+        easel.sheer = 0.0;
         if self.clock as u32 != (self.clock - how.dt) as u32 {
             let now = self.clock;
             self.used.retain(|name, at| {
@@ -130,6 +148,84 @@ impl Drawer {
                 keep
             });
         }
+    }
+
+    /// How much is to be seen through something: more, bit by bit, while it stands in the way.
+    fn veil(&mut self, stage: &Stage, id: Id, l: &Live, spot: &Spot, sight: &Sight, dt: f32) -> f32 {
+        let blocks = sight.clear.is_some_and(|clear| self.blocks(stage, l, spot, sight, clear));
+        let now = self.sheer.get(&id).copied();
+        if !blocks && now.is_none() {
+            return 0.0;
+        }
+        let now = now.unwrap_or(0.0);
+        let next = if blocks { now + (SHEER - now) * (1.0 - (-VEILING.0 * dt).exp()) } else { now - now * (1.0 - (-VEILING.1 * dt).exp()) };
+        /// So little is not seen.
+        const LEAST: f32 = 0.02;
+        if !blocks && next < LEAST {
+            self.sheer.remove(&id);
+            return 0.0;
+        }
+        self.sheer.insert(id, next);
+        next
+    }
+
+    /// Whether something stands between the eye and who must be seen.
+    fn blocks(&mut self, stage: &Stage, l: &Live, spot: &Spot, sight: &Sight, clear: Vec3) -> bool {
+        let n = &l.node;
+        if !matches!(n.kind, Kind::Solid | Kind::Mover | Kind::Model) {
+            return false;
+        }
+        let name = n.text("model");
+        let model = stage.project.models.get(&name);
+        let size = n.vec("size");
+        let reach = match model {
+            Some(m) => *self.reach.entry(name).or_insert_with(|| {
+                let (low, high) = m.bounds();
+                low.abs().max(high.abs()).length()
+            }),
+            None if n.kind == Kind::Model => return false,
+            None => size.length() * 0.5,
+        };
+        // Most are nowhere near, and that is quickly told.
+        let way = clear - sight.at;
+        let along = ((spot.at - sight.at).dot(way) / way.length_squared().max(1e-6)).clamp(0.0, 1.0);
+        if (sight.at + way * along).distance(spot.at) > reach * spot.size.abs().max_element() + 1.0 {
+            return false;
+        }
+        // Whom it is about, and everybody else who moves, stays as they are.
+        if Self::carried(stage, l) {
+            return false;
+        }
+        let own = |p: Vec3| spot.turn.inverse() * (p - spot.at) / spot.size.map(|v| if v.abs() < 1e-4 { 1e-4 } else { v });
+        let from = own(sight.at);
+        LOOKS.iter().any(|(right, up)| {
+            let to = clear + sight.turn * Vec3::new(*right, *up, 0.0);
+            let far = to.distance(sight.at);
+            let to = own(sight.at.lerp(to, ((far - BESIDE) / far.max(1e-3)).clamp(0.0, 1.0)));
+            match model {
+                Some(m) => m.meets(from, to),
+                None => {
+                    let form = match n.word("shape") {
+                        "ball" => Form::Ball,
+                        "can" | "capsule" => Form::Rod,
+                        _ => Form::Block,
+                    };
+                    oz_lathe::assets::Part::new(form, [0.0; 3], size.to_array(), "#ffffff").meets(from, to)
+                }
+            }
+        })
+    }
+
+    /// Whether something goes along with a walker or a body.
+    fn carried(stage: &Stage, l: &Live) -> bool {
+        let mut up = l.node.parent;
+        while let Some(p) = stage.lives.get(&up) {
+            if matches!(p.node.kind, Kind::Walker | Kind::Body) {
+                return true;
+            }
+            up = p.node.parent;
+        }
+        false
     }
 
     /// What somebody sees of themselves while they look out of their own eyes: what stands in the

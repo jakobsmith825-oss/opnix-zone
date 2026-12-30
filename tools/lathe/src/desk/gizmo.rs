@@ -58,7 +58,7 @@ impl Orbit {
         // (Flat, it stands further back: nothing may be behind it.)
         let far = if self.flat { self.far + 60.0 } else { self.far };
         let tall = 2.0 * self.far * (WIDE.to_radians() * 0.5).tan() * 9.0 / 16.0;
-        oz_lathe::eye::View { at: self.at + turn * Vec3::Z * far, turn, wide: WIDE, flat: self.flat.then_some(tall), steered: true, inside: 0 }
+        oz_lathe::eye::View { at: self.at + turn * Vec3::Z * far, turn, wide: WIDE, flat: self.flat.then_some(tall), steered: true, inside: 0, clear: None }
     }
     /// Goes there softly: a point, and how much of it should be in the view.
     pub fn go(&mut self, at: Vec3, wide: f32) {

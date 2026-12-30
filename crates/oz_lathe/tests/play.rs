@@ -307,6 +307,26 @@ fn every_way_of_looking_sees_the_player() {
 }
 
 #[test]
+fn a_camera_looks_through_trunks_and_stops_at_walls() {
+    // (Behind the hero, who looks along -z.)
+    for (size, far) in [([0.6, 5.0, 0.6], 7.0), ([9.0, 5.0, 0.6], 2.45)] {
+        let mut e = with(|p, m| {
+            let hero = p.scenes.get_mut("hero").unwrap();
+            let c = hero.nodes.iter_mut().find(|n| n.kind == Kind::Camera).unwrap();
+            c.set("view", "behind");
+            c.set("far", 7.0);
+            m.add(1, Node::new(Kind::Solid, "Tree").with("size", size).put(0.0, 2.5, 3.0));
+        });
+        run(&mut e, 60);
+        let me = at(&e, "Hero");
+        let mut eye = Eye::default();
+        let seen = eye.see(&e.stage(), 0, 0.0, 0.0, 1.0, 1.0 / 60.0);
+        assert!((seen.at.z - me.z - far).abs() < 0.2, "{size:?}: {seen:?} {me}");
+        assert!(seen.clear.is_some_and(|c| c.distance(me) < 3.0));
+    }
+}
+
+#[test]
 fn a_guest_sees_what_the_host_does_and_walks_at_once() {
     let mut e = with(|p, m| {
         p.scripts.insert("t".into(), "score = 0\nfunction start() every(0.5, function() score += 1 end) wait(1) world.spawn(\"rock\", vec(3, 4, 0)) world.find(\"Old\"):remove() world.find(\"Ground\").color = \"red\" end".into());

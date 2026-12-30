@@ -254,6 +254,10 @@ pub enum Paint {
 }
 
 type Key = (u8, [i16; 3], u32);
+/// So many steps from see-through to solid.
+const VEILS: f32 = 20.0;
+/// Where these stand in the last number of a [`Key`].
+const VEIL_BIT: u32 = 8;
 /// So many steps from black to white.
 const SHADES: f32 = 36.0;
 const WHITE: i16 = SHADES as i16;
@@ -357,7 +361,7 @@ type Desk = Arc<Mutex<Option<(String, SkyMaps)>>>;
 pub struct Easel {
     shapes: HashMap<String, Shapes>,
     fresh: Vec<(String, Sculpt)>,
-    queue: Vec<(String, Transform, Paint, bool)>,
+    queue: Vec<(String, Transform, Paint, bool, u32)>,
     lamps: Vec<Lit>,
     building: Vec<Sculpt>,
     clearing: bool,
@@ -381,6 +385,9 @@ pub struct Easel {
     /// So many metres from top to bottom and nothing smaller with distance, as on a drawing.
     /// None sees as eyes do.
     pub flat: Option<f32>,
+    /// How much is seen through what is put from now on, until this is set again: 0 is solid, 1 is
+    /// not there. For what stands in the way. Its shadow stays.
+    pub sheer: f32,
 }
 
 impl Easel {
@@ -398,11 +405,17 @@ impl Easel {
     }
     /// This frame, that shape stands here.
     pub fn put(&mut self, name: &str, at: Transform, paint: Paint) {
-        self.queue.push((name.into(), at, paint, true));
+        let veil = self.veil();
+        self.queue.push((name.into(), at, paint, true, veil));
+    }
+    /// Solid is 0, so that everything else keeps the key it has without this.
+    fn veil(&self) -> u32 {
+        (self.sheer.clamp(0.0, 1.0) * VEILS).round() as u32
     }
     /// The same without a shadow, for small or bright things.
     pub fn put_light(&mut self, name: &str, at: Transform, paint: Paint) {
-        self.queue.push((name.into(), at, paint, false));
+        let veil = self.veil();
+        self.queue.push((name.into(), at, paint, false, veil));
     }
     /// A bar of light between two points.
     pub fn beam(&mut self, from: Vec3, to: Vec3, thick: f32, paint: Paint) {
@@ -430,6 +443,8 @@ impl Easel {
         if let Some(m) = self.materials.get(&key) {
             return m.clone();
         }
+        let whole = key;
+        let (veil, key) = (key.2 >> VEIL_BIT, (key.0, key.1, key.2 & ((1 << VEIL_BIT) - 1)));
         let c = color_of(key);
         let grain = Surface::ALL.get(key.2 as usize).filter(|s| **s != Surface::Plain).map(|s| {
             self.grains
@@ -444,13 +459,18 @@ impl Easel {
         });
         let shiny = matches!(Surface::ALL.get(key.2 as usize), Some(Surface::Tiles | Surface::Panel | Surface::Lino | Surface::Sheet | Surface::Tread | Surface::Asphalt));
         let base = StandardMaterial { base_color: linear(c), base_color_texture: grain.as_ref().map(|g| g.0.clone()), normal_map_texture: grain.map(|g| g.1), perceptual_roughness: if shiny { 0.38 } else { 0.72 }, reflectance: 0.35, ..default() };
-        let m = materials.add(match (key.0, key.2) {
+        let mut made = match (key.0, key.2) {
             (0, 99) | (1, _) => StandardMaterial { base_color: linear(c), unlit: true, fog_enabled: false, ..default() },
             (2, _) => StandardMaterial { base_color: linear(c), unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Add, cull_mode: None, ..default() },
             (3, _) => StandardMaterial { metallic: 0.85, perceptual_roughness: 0.28, ..base },
             _ => StandardMaterial { cull_mode: Some(Face::Back), ..base },
-        });
-        self.materials.insert(key, m.clone());
+        };
+        if veil > 0 && key.0 != 2 {
+            made.base_color.set_alpha(1.0 - veil as f32 / VEILS);
+            made.alpha_mode = AlphaMode::Blend;
+        }
+        let m = materials.add(made);
+        self.materials.insert(whole, m.clone());
         m
     }
 }
@@ -493,13 +513,14 @@ fn paint(
     for (e, d, mesh, ..) in &drawn {
         free.entry((mesh.0.id(), d.0)).or_default().push(e);
     }
-    for (name, at, how, shadow) in std::mem::take(&mut easel.queue) {
+    for (name, at, how, shadow, veil) in std::mem::take(&mut easel.queue) {
         let Some(shapes) = easel.shapes.get(&name).cloned() else { continue };
         if !at.is_finite() {
             continue;
         }
         for (surface, mesh) in shapes {
             let mut key = how.key(surface);
+            key.2 |= veil << VEIL_BIT;
             if !shadow {
                 key.0 |= 128;
             }
@@ -581,7 +602,7 @@ pub fn still(draw: impl FnOnce(&mut Easel), root: Entity, commands: &mut Command
             easel.shapes.insert(name, shapes);
         }
     }
-    for (name, at, how, shadow) in queue {
+    for (name, at, how, shadow, _) in queue {
         for (surface, mesh) in easel.shapes.get(&name).cloned().unwrap_or_default() {
             let material = easel.material(how.key(surface), materials, images);
             let mut e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), at, ChildOf(root)));
