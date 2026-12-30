@@ -315,8 +315,21 @@ fn roster_panel(parent: &mut ChildSpawnerCommands, team: u8, title: &str, state:
         if show_score {
             entries.sort_by_key(|r| std::cmp::Reverse(r.kills));
         }
-        for entry in entries {
+        // Of a whole army only the first go on: people before bots until the match, the best in it.
+        // Whoever looks always finds themselves.
+        const ROOM: usize = 18;
+        if !show_score && entries.len() > ROOM {
+            entries.sort_by_key(|r| r.bot);
+        }
+        let more = entries.len().saturating_sub(ROOM);
+        if more > 0 && let Some(own) = entries.iter().position(|r| r.id == me).filter(|at| *at >= ROOM) {
+            entries.swap(ROOM - 1, own);
+        }
+        for entry in entries.into_iter().take(ROOM) {
             card(column, entry, me, show_score, slim);
+        }
+        if more > 0 {
+            ui::label(column, format!("AND {more} MORE"), 14.0, ui::DIM);
         }
     });
 }
@@ -601,8 +614,12 @@ pub fn build_lobby(
                     rows.value(list, "SQUAD", format!("{n}"), LobbyAction::TeamSize);
                     rows.settings(list, own_games);
                 } else if rules.battle || oz_sim::versus::is_battle_map(state.next_map) {
-                    let vast = oz_sim::versus::choice_layout(state.next_map) == oz_core::worldgen::Layout::BrokenCoast;
-                    rows.value(list, "MAP", format!("{}  -  {}", next_map_name, if vast { "ENORMOUS" } else { "VERY LARGE" }), LobbyAction::Map);
+                    let size = match oz_sim::versus::choice_layout(state.next_map) {
+                        layout if layout.is_great() => "4 KM",
+                        oz_core::worldgen::Layout::BrokenCoast => "1.5 KM",
+                        _ => "600 M",
+                    };
+                    rows.value(list, "MAP", format!("{next_map_name}  -  {size}"), LobbyAction::Map);
                     rows.value(list, "TEAMS", format!("{n} V {n}"), LobbyAction::TeamSize);
                     rows.settings(list, own_games);
                 } else {
@@ -684,11 +701,7 @@ pub fn build_lobby(
                 let map = if rules.forge.is_some() {
                     "FORGED MAP: BUILT BY HAND, WITH EVERYTHING WHERE ITS MAKER PUT IT."
                 } else if oz_sim::versus::is_battle_map(state.next_map) && coop.is_none() {
-                    if oz_sim::versus::choice_layout(state.next_map) == oz_core::worldgen::Layout::BrokenCoast {
-                        "NEARLY A MILE ACROSS, SEVEN POINTS: A CITY, A HARBOUR, A RAILWAY AND THE HILLS BETWEEN. BRING A VEHICLE."
-                    } else {
-                        "600 METRES ACROSS, FIVE POINTS: TRENCHES, FARMS AND A FORT ON THE RIVER."
-                    }
+                    oz_sim::versus::choice_layout(state.next_map).blurb()
                 } else if coop.is_some() {
                     "A SET MAP BUILT FOR THIS MODE."
                 } else if !is_random_map(state.next_map) {

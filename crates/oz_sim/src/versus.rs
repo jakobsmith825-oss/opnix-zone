@@ -4,7 +4,7 @@
 //! up to date for every mode, which is where names and scoreboards come from.
 
 use crate::{
-    bots::{Bot, FIRST_BOT_ID, spawn_bot},
+    bots::{Bot, FIRST_BOT_ID, LAST_BOT_ID, spawn_bot},
     net::NetIds,
     player::{Arsenal, Health, Player, PlayerInput, respawn},
     session::{Content, Map, ModeDef, Modes, Relaunch},
@@ -131,8 +131,30 @@ pub const BATTLE_MAP: u8 = 200;
 pub fn is_battle_map(choice: u8) -> bool {
     choice >= BATTLE_MAP
 }
-/// Players a Battlefield team can have, and has by default.
-pub const BATTLE_TEAM: u8 = 16;
+/// Most players a Battlefield team can have.
+pub const BATTLE_TEAM: u8 = 64;
+
+/// The sizes the lobby offers for a Battlefield team: one by one would take all evening.
+const ARMIES: [u8; 15] = [1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, BATTLE_TEAM];
+
+/// How large a team is by default on a Battlefield map: the larger the ground, the larger the
+/// armies. (Not the most there can be: every bot costs the host's machine something.)
+pub fn army(layout: Layout) -> u8 {
+    match layout {
+        Layout::Battlefield => 12,
+        layout if layout.is_great() => 32,
+        _ => 16,
+    }
+}
+
+/// The team size `step` places on from `size`, up to `cap`.
+fn step_size(battle: bool, size: u8, step: i8, cap: u8) -> u8 {
+    if !battle {
+        return (i32::from(size) + i32::from(step)).clamp(1, i32::from(cap)) as u8;
+    }
+    let next = if step > 0 { ARMIES.into_iter().find(|n| *n > size) } else { ARMIES.into_iter().rev().find(|n| *n < size) };
+    next.unwrap_or(size).clamp(1, cap)
+}
 
 /// Most players a team should have under these rules.
 pub fn seats(rules: &Rules) -> u8 {
@@ -548,7 +570,7 @@ pub fn fill_teams(
         let wanted = if selected.no_bots { humans } else { squad as usize * 2 };
         let total = players.iter().count();
         if total < wanted {
-            if let Some(id) = (FIRST_BOT_ID..=254).find(|id| !taken.contains(id)) {
+            if let Some(id) = (FIRST_BOT_ID..=LAST_BOT_ID).find(|id| !taken.contains(id)) {
                 spawn_bot(&mut commands, &mut ids, &content, &rules, &map, &mut rng, id, 0);
             }
         } else {
@@ -572,7 +594,7 @@ pub fn fill_teams(
             squad as usize
         };
         if members.len() < wanted {
-            if let Some(id) = (FIRST_BOT_ID..=254).find(|id| !taken.contains(id)) {
+            if let Some(id) = (FIRST_BOT_ID..=LAST_BOT_ID).find(|id| !taken.contains(id)) {
                 taken.push(id);
                 let bot = spawn_bot(&mut commands, &mut ids, &content, &rules, &map, &mut rng, id, team);
                 if rules.hunt && selected.hunt && team == 1 {
@@ -734,7 +756,7 @@ pub fn run_versus(
             LobbyAction::TeamSize(step) if host && state.phase == Phase::Lobby => {
                 // A co-op pick sizes its squad; versus teams fit the map (but every human keeps a seat).
                 let cap = if coop_mode(&modes, state.next_mode).is_some() { COOP_SQUAD } else { seats(&selected).max(humans_needed(&selected, humans_now(&players))) };
-                let size = (state.team_size as i32 + step as i32).clamp(1, cap as i32) as u8;
+                let size = step_size(selected.battle || is_battle_map(state.next_map), state.team_size, step, cap);
                 state.team_size = size;
                 selected.team_size = size;
             }
@@ -861,7 +883,7 @@ pub fn run_versus(
                 next.recipe = map_recipe(state.next_map.max(BATTLE_MAP), next.recipe.seed, next.recipe.biome);
                 // The larger the ground, the larger the armies.
                 if next.recipe.layout != was {
-                    next.team_size = if next.recipe.layout == Layout::BrokenCoast { BATTLE_TEAM } else { next.team_size.min(BATTLE_TEAM - 4) }.max(humans_needed(next, humans));
+                    next.team_size = army(next.recipe.layout).max(humans_needed(next, humans));
                 }
             }
             if let Some(next) = &mut next
@@ -1216,6 +1238,24 @@ pub fn back_to_lobby(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn armies_grow_in_steps_that_reach_both_ends() {
+        let mut size = 1;
+        let mut presses = 0;
+        while size < BATTLE_TEAM {
+            size = step_size(true, size, 1, BATTLE_TEAM);
+            presses += 1;
+        }
+        assert!(presses < 16, "{presses} presses to a full army");
+        while size > 1 {
+            size = step_size(true, size, -1, BATTLE_TEAM);
+        }
+        // A size between two steps finds its way back, and a small team goes one by one.
+        assert_eq!((step_size(true, 33, -1, BATTLE_TEAM), step_size(true, 33, 1, BATTLE_TEAM)), (32, 40));
+        assert_eq!((step_size(false, 3, 1, 6), step_size(false, 6, 1, 6), step_size(false, 1, -1, 6)), (4, 6, 1));
+        assert!(Layout::WAR.into_iter().all(|l| army(l) <= BATTLE_TEAM));
+    }
 
     #[test]
     fn newcomers_balance_the_humans() {

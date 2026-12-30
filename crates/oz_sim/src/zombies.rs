@@ -25,7 +25,7 @@
 use crate::{
     SimSet,
     bots::{Bot, FIRST_BOT_ID},
-    combat::{Grid, GridItem, Hit, Solid, clear_shot},
+    combat::{Grid, GridItem, Hit, clear_shot},
     nav::{Nav, NavScratch},
     net::NetIds,
     player::{AimRecoil, Arsenal, Health, LocalPlayer, Player, PlayerInput, ReloadMode, buttons, ground_under, stance},
@@ -3417,7 +3417,7 @@ fn horde_bots(
     mut bots: Query<(&Player, &Transform, &mut PlayerInput, &mut Arsenal, &Health, &mut HordeBot, Option<&mut crate::combat::Stunned>), With<Bot>>,
     people: Query<(&Player, &Transform, &Health), Without<HordeBot>>,
     husks: Query<(Entity, &Transform, &Enemy), With<Husk>>,
-    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
+    solids: crate::around::Solids<(crate::combat::Barriers, Without<Player>)>,
     smokes: Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>,
     mut orders: MessageWriter<CommandEvent>,
 ) {

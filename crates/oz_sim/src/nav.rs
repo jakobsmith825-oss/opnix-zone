@@ -159,18 +159,23 @@ pub struct NavScratch {
     open: BinaryHeap<Reverse<(u32, u32)>>,
 }
 
+/// Searches there are for a few bots, each frame.
+const SEARCHES: u32 = 3;
+
 /// Searches allowed this frame; refilled every frame.
 #[derive(Resource)]
 pub struct NavBudget(pub u32);
 
 impl Default for NavBudget {
     fn default() -> Self {
-        Self(3)
+        Self(SEARCHES)
     }
 }
 
-pub fn refill_budget(mut budget: ResMut<NavBudget>) {
-    budget.0 = 3;
+/// The more bots there are, the more searches they share: none waits long for its way.
+pub fn refill_budget(mut budget: ResMut<NavBudget>, bots: Query<(), With<crate::bots::Bot>>) {
+    const BOTS_A_SEARCH: u32 = 12;
+    budget.0 = (bots.iter().len() as u32).div_ceil(BOTS_A_SEARCH).max(SEARCHES);
 }
 
 impl Nav {

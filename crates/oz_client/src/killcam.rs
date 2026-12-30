@@ -338,7 +338,7 @@ impl KillCam {
         let Some(v) = self.sample(victim, t - 0.05) else { return Seen::Eyes };
         let chest = v.pos + Vec3::Y;
         // The last round into them came from a gun that shoots by itself.
-        let gun = self.shots.iter().rev().find(|s| s.t > t - 0.35 && s.t <= t + 0.05 && s.by >= oz_sim::killstreak::DRONE_SHOOTER && s.to.distance(chest) < 1.6 && s.from.distance(s.to) > 2.5);
+        let gun = self.shots.iter().rev().find(|s| s.t > t - 0.35 && s.t <= t + 0.05 && s.by == oz_sim::killstreak::DRONE_SHOOTER && s.to.distance(chest) < 1.6 && s.from.distance(s.to) > 2.5);
         if let Some(shot) = gun.filter(|_| !blast) {
             let own = self.machinery(shot.t).flyers.into_iter().filter(|f| f.look.is_air() && f.place.translation.distance(shot.from) < 4.5).min_by(|a, b| a.place.translation.distance(shot.from).total_cmp(&b.place.translation.distance(shot.from)));
             return Seen::Gun(own.map(|f| f.entity), shot.from);
@@ -989,7 +989,7 @@ fn run(
         }
         // (Their vehicle's gun, or the gun they put there, marks its hits like their own.)
         let theirs = own || match replay.seen {
-            Seen::Gun(_, at) => shot.by >= oz_sim::killstreak::DRONE_SHOOTER && shot.from.distance(at) < 25.0,
+            Seen::Gun(_, at) => shot.by == oz_sim::killstreak::DRONE_SHOOTER && shot.from.distance(at) < 25.0,
             _ => false,
         };
         if struck && theirs && !replay.hit_kill {

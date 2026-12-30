@@ -56,7 +56,12 @@ pub mod stage {
 pub const NEUTRAL: u8 = 2;
 /// No player.
 pub const NOBODY: u8 = 255;
-pub const LETTERS: [&str; 7] = ["A", "B", "C", "D", "E", "F", "G"];
+pub const LETTERS: [&str; 16] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P"];
+
+/// The letter of objective number `index`.
+pub fn letter(index: usize) -> &'static str {
+    LETTERS[index.min(LETTERS.len() - 1)]
+}
 pub const TEAM_NAMES: [&str; 2] = ["TEAL", "CORAL"];
 
 /// Domination: how far from a point's centre you can stand and still be taking it.
@@ -546,7 +551,7 @@ pub fn run_objectives(
                 }
                 for (index, team) in taken {
                     let name = map.war.as_ref().and_then(|w| w.points.get(index)).map_or(String::new(), |(name, _)| format!(" - {name}"));
-                    fx.write(FxEvent::notice(format!("TEAM {} TOOK {}{name}", TEAM_NAMES[team as usize], LETTERS[index.min(6)])));
+                    fx.write(FxEvent::notice(format!("TEAM {} TOOK {}{name}", TEAM_NAMES[team as usize], letter(index))));
                     fx.write(FxEvent::Sound { sfx: Sfx::Streak, at: None });
                 }
                 state.obj.tally += dt;

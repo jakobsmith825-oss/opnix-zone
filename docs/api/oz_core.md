@@ -1422,17 +1422,20 @@ pub enum Category {
     Walls,
     Cover,
     Nature,
+    /// What grows and lies low.
+    Undergrowth,
     Industry,
     Town,
     Alien,
     Lights,
+    Vehicles,
     Gameplay,
 }
 ```
 
 The menu's shelves.
 
-* `pub const ALL: [Category; 10]`
+* `pub const ALL: [Category; 12]`
 * `pub fn title(self) -> &'static str`
 
 ```rust
@@ -1473,6 +1476,8 @@ pub enum Role {
     Teleporter,
     /// Destroys whoever enters.
     Kill,
+    /// Where a vehicle stands, and comes back to once it is lost.
+    Vehicle(VehicleKind),
 }
 ```
 
@@ -1647,7 +1652,7 @@ pub fn placed_part(part: &Part, object: &ForgeObject) -> Part
 A part of a model as it stands in the world.
 
 ```rust
-pub const CANVASES: [Layout; 3];
+pub const CANVASES: [Layout; 4];
 ```
 
 The empty worlds made for building.
@@ -3769,6 +3774,8 @@ pub enum Layout {
     Hangar,
     /// Forge: a raft in the middle of deep water. Whoever falls in is gone.
     OpenSea,
+    /// Forge: a flat green meadow, for villages and woods.
+    Meadow,
 }
 ```
 
@@ -3788,6 +3795,7 @@ Which generator builds the map.
 * `pub fn is_grid_town(self) -> bool` - The random street-grid towns (a new town every seed, no theme).
 * `pub fn size(self) -> MapSize` - Which size class the map belongs to.
 * `pub fn title(self) -> &'static str`
+* `pub fn blurb(self) -> &'static str` - What a map is like, in a line, for menus. (Empty where the name says it all.)
 * `pub fn drowns(self) -> bool` - Deep water all round that nobody can wade: falling in is the end of you.
 * `pub fn is_indoor(self) -> bool` - Indoor maps: a roof over nearly all of the play area.
 

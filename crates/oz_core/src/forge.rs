@@ -15,7 +15,7 @@ use crate::{
     lighting::Flicker,
     material::Material,
     model::{Anim, BlockModel, Hull, Paint, Part},
-    worldgen::{Biome, Block, Clutter, ClutterKind, DoorSpec, Ladder, Layout, MapLight, Weather, WindowSpec, World, WorldRecipe},
+    worldgen::{Biome, Block, Clutter, ClutterKind, DoorSpec, Ladder, Layout, MapLight, Weather, WindowSpec, World, WorldRecipe, battlefield::VehicleKind},
 };
 use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -58,17 +58,21 @@ pub enum Category {
     Walls,
     Cover,
     Nature,
+    /// What grows and lies low.
+    Undergrowth,
     Industry,
     Town,
     Alien,
     Lights,
+    Vehicles,
     Gameplay,
 }
 
 impl Category {
-    pub const ALL: [Category; 10] = [
-        Category::Blocks, Category::Floors, Category::Walls, Category::Cover, Category::Nature,
-        Category::Industry, Category::Town, Category::Alien, Category::Lights, Category::Gameplay,
+    pub const ALL: [Category; 12] = [
+        Category::Blocks, Category::Floors, Category::Walls, Category::Cover, Category::Nature, Category::Undergrowth,
+        Category::Industry, Category::Town, Category::Alien, Category::Lights, Category::Vehicles,
+        Category::Gameplay,
     ];
 
     pub fn title(self) -> &'static str {
@@ -78,10 +82,12 @@ impl Category {
             Category::Walls => "WALLS",
             Category::Cover => "COVER",
             Category::Nature => "NATURE",
+            Category::Undergrowth => "UNDERGROWTH",
             Category::Industry => "INDUSTRY",
             Category::Town => "TOWN",
             Category::Alien => "SCI-FI",
             Category::Lights => "LIGHTS",
+            Category::Vehicles => "VEHICLES",
             Category::Gameplay => "GAMEPLAY",
         }
     }
@@ -126,12 +132,14 @@ pub enum Role {
     Teleporter,
     /// Destroys whoever enters.
     Kill,
+    /// Where a vehicle stands, and comes back to once it is lost.
+    Vehicle(VehicleKind),
 }
 
 impl Role {
     /// Whether its team means anything.
     pub fn has_team(self) -> bool {
-        matches!(self, Role::Spawn | Role::Flag)
+        matches!(self, Role::Spawn | Role::Flag | Role::Vehicle(_))
     }
 
     /// Whether its channel pairs it up (teleporters) or orders it (race gates).
@@ -141,7 +149,7 @@ impl Role {
 
     /// Whether it gives something and then needs a while.
     pub fn has_timer(self) -> bool {
-        matches!(self, Role::Weapon | Role::Ammo | Role::Health | Role::Shield | Role::Power | Role::Haste | Role::Gear)
+        matches!(self, Role::Weapon | Role::Ammo | Role::Health | Role::Shield | Role::Power | Role::Haste | Role::Gear | Role::Vehicle(_))
     }
 
     pub fn has_power(self) -> bool {
@@ -658,7 +666,7 @@ pub fn placed_part(part: &Part, object: &ForgeObject) -> Part {
 }
 
 /// The empty worlds made for building.
-pub const CANVASES: [Layout; 3] = [Layout::ProvingField, Layout::Hangar, Layout::OpenSea];
+pub const CANVASES: [Layout; 4] = [Layout::ProvingField, Layout::Meadow, Layout::Hangar, Layout::OpenSea];
 
 pub fn is_canvas(layout: Layout) -> bool {
     CANVASES.contains(&layout)
@@ -673,7 +681,7 @@ pub fn base_allowed(layout: Layout) -> bool {
 pub fn canvas(layout: Layout) -> WorldRecipe {
     let biome = match layout {
         Layout::OpenSea => Biome::SunkenReach,
-        Layout::Hangar => Biome::IronShoals,
+        Layout::Hangar | Layout::Meadow => Biome::IronShoals,
         _ => Biome::EmberAtoll,
     };
     WorldRecipe::preset(layout, biome, Weather::Clear)

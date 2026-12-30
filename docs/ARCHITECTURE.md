@@ -223,6 +223,22 @@ On the client `forge/mod.rs` is what the hands do, `draw.rs` keeps the world's m
 with the map, `menus.rs` has the screens and `files.rs` the saved maps and rules. Maps come from
 strangers: `ForgeMap::sane` makes any of them safe before it is used.
 
+### Vehicles outside Battlefield
+
+`oz_sim::war::parking::Motors` lists where vehicles stand in the match at hand, whatever the
+game: the pads of a battlefield, the `Role::Vehicle` props of a forged map, or a few beside each
+base when a custom game asks for them (`Opt::Vehicles`). Every system that drives, draws or shoots
+vehicles runs while that list has anything in it, not while the mode is Battlefield. What only
+Battlefield has (supplies, building works, the board of objectives) asks `rules.battle`.
+
+## A hundred and twenty-eight players
+
+`oz_sim::around` sorts bodies and walls into squares once a tick, so that asking "who is near?"
+does not go through everyone; use its `Solids` wherever something asks that for every player.
+Bots think in turns and have a budget for finding their way. Snapshots go out less often the
+more there are to tell of (`SNAPSHOT_EVERY`, `_BUSY`, `_SWARM`), and vehicles only when they
+have changed.
+
 ## Sharing games and maps
 
 `oz_sim::share::Creation` is a game's rules, a forged map, or both; it is what a saved game

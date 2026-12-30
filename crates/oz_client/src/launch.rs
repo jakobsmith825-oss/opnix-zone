@@ -90,6 +90,8 @@ pub fn launch_from_args(mut commands: Commands, modes: Res<Modes>, settings: Res
         }
         if let Some(size) = value("--teams").and_then(|t| t.parse::<u8>().ok()) {
             rules.team_size = size.clamp(1, versus::seats(&rules).max(versus::MAX_TEAM));
+        } else if rules.battle {
+            rules.team_size = versus::army(rules.recipe.layout);
         }
         if let Some(size) = value("--squad").and_then(|t| t.parse::<u8>().ok()) {
             rules.team_size = size.clamp(1, 4);

@@ -1408,7 +1408,7 @@ pub fn find(
     cam: Res<crate::killcam::KillCam>,
     map: Res<Map>,
     statics: Res<Statics>,
-    solids: Query<(&Transform, &oz_sim::combat::Solid)>,
+    solids: oz_sim::around::Solids,
 )
 ```
 
@@ -3911,6 +3911,7 @@ pub fn follow_map(
     mut looks: ResMut<Looks>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut drawn: ResMut<Drawn>,
+    (surfaces, mut garage): (Res<crate::surfaces::Surfaces>, ResMut<crate::war::Garage>),
     lamps: Query<Entity, With<BuiltLamp>>,
     mut lit: Local<Vec<ForgeObject>>,
     mut shown: Query<&mut Visibility, With<Placed>>,

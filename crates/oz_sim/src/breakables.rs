@@ -15,6 +15,7 @@
 //! step with that state; only the authority changes it.
 
 use crate::{
+    around::{Cells, SolidGrid, squares_of},
     combat::{Grid, Solid, blast_players, splash},
     player::{Health, Player},
     session::{Content, Map, MatchEntity},
@@ -173,10 +174,15 @@ pub fn sync_breakables(
     state: Res<MatchState>,
     mut doors: Query<(Entity, &Door, &mut Transform, Option<&mut Solid>), Without<ClutterPiece>>,
     clutter: Query<(Entity, &ClutterPiece), With<Solid>>,
+    added: Query<(), Or<(Added<Door>, Added<ClutterPiece>)>>,
+    mut last: Local<(Vec<u8>, Vec<u8>)>,
 ) {
-    if !state.is_changed() {
+    // (A large map has thousands of them: only when one has changed.)
+    if !state.is_changed() || added.is_empty() && last.0 == state.doors && last.1 == state.clutter {
         return;
     }
+    last.0.clone_from(&state.doors);
+    last.1.clone_from(&state.clutter);
     for (entity, door, mut transform, solid) in &mut doors {
         let Some(spec) = map.doors.get(door.index) else {
             continue;
@@ -209,6 +215,32 @@ pub fn sync_breakables(
     }
 }
 
+/// The doors and windows of the map by where they are: neither ever moves.
+#[derive(Default)]
+pub struct Openings {
+    source: usize,
+    doors: Cells<u32>,
+    panes: Cells<u32>,
+}
+
+impl Openings {
+    /// Sorts them anew for another map.
+    fn follow(&mut self, map: &Map) {
+        let source = std::sync::Arc::as_ptr(&map.0) as usize;
+        if self.source == source {
+            return;
+        }
+        *self = Self { source, ..default() };
+        for (i, d) in map.doors.iter().enumerate() {
+            self.doors.insert(squares_of(&Aabb::new(d.center, Vec3::splat(d.width * 0.5)), 1.0), i as u32);
+        }
+        for (i, w) in map.windows.iter().enumerate() {
+            let (at, half) = w.hit_box(&map.clutter);
+            self.panes.insert(squares_of(&Aabb::new(at, half).turned(w.yaw), 0.0), i as u32);
+        }
+    }
+}
+
 /// Authority: Use on a door near you opens or closes it; bots push through closed doors.
 pub fn work_doors(
     map: Res<Map>,
@@ -216,7 +248,9 @@ pub fn work_doors(
     mut orders: MessageReader<CommandEvent>,
     players: Query<(&Player, &Transform, &Health, Has<crate::bots::Bot>)>,
     mut fx: MessageWriter<FxEvent>,
+    mut openings: Local<Openings>,
 ) {
+    openings.follow(&map);
     // Everyone standing, for picking the side a door swings to.
     let bodies: Vec<Vec3> = players.iter().filter(|(_, _, h, _)| h.alive()).map(|(_, t, ..)| t.translation).collect();
     let toggle = |index: usize, from: Vec3, state: &mut MatchState, fx: &mut MessageWriter<FxEvent>| {
@@ -252,7 +286,8 @@ pub fn work_doors(
         // Anywhere against the leaf, not just square in the middle of it: a bot pushing at
         // the edge of a closed door would otherwise stand there forever.
         let at = transform.translation;
-        let close = map.doors.iter().enumerate().position(|(i, d)| {
+        let close = openings.doors.near(at.xz(), 0.5).map(|i| i as usize).find(|&i| {
+            let d = &map.doors[i];
             let (along, across) = d.ways();
             let off = at - d.center;
             state.doors.get(i) == Some(&door::CLOSED) && off.dot(across).abs() < 1.0 && off.dot(along).abs() < d.width * 0.5 + 0.35 && (d.center.y - at.y).abs() < 1.0
@@ -287,7 +322,9 @@ pub fn break_things(
     mut players: Query<(&Transform, &mut Health, &mut Player), (Without<crate::combat::Projectile>, Without<crate::structures::Structure>, Without<Door>, Without<ClutterPiece>)>,
     mut hits: MessageWriter<crate::combat::Hit>,
     mut fx: MessageWriter<FxEvent>,
+    (solids, mut openings): (Res<SolidGrid>, Local<Openings>),
 ) {
+    openings.follow(&map);
     let blasts = std::mem::take(&mut pending.0);
     let mut chain: Vec<(Vec3, f32, f32, u8)> = Vec::new();
     let hurt_clutter = |piece: &mut ClutterPiece, amount: f32, by: u8, state: &mut MatchState, fx: &mut MessageWriter<FxEvent>, _chain: &mut Vec<(Vec3, f32, f32, u8)>| {
@@ -336,7 +373,8 @@ pub fn break_things(
 
     // Bullets: shatter glass along the way, and damage the door or clutter they stop on.
     for trace in traces.read() {
-        for (index, spec) in map.windows.iter().enumerate() {
+        for index in openings.panes.along(trace.origin.xz(), trace.dir.xz(), trace.reach + 0.05).map(|i| i as usize) {
+            let spec = &map.windows[index];
             if state.panes.get(index) != Some(&0) {
                 continue;
             }
@@ -351,7 +389,9 @@ pub fn break_things(
         let near_end = |b: Aabb| {
             b.ray(trace.origin, trace.dir, trace.reach + 0.1).is_some_and(|(d, _)| d >= trace.reach - 0.15) || b.touches(end.x, end.z, 0.1) && end.y > b.bottom() - 0.1 && end.y < b.top() + 0.1
         };
-        for (mut door, transform, solid) in &mut doors {
+        let met = solids.along(trace.origin, trace.dir, trace.reach);
+        for entity in &met {
+            let Ok((mut door, transform, solid)) = doors.get_mut(*entity) else { continue };
             if state.doors.get(door.index) == Some(&door::BROKEN) || !near_end(solid.aabb(transform)) {
                 continue;
             }
@@ -361,7 +401,8 @@ pub fn break_things(
                 fx.write(FxEvent::Sound { sfx: Sfx::DoorBreak, at: Some(solid.center(transform)) });
             }
         }
-        for (mut piece, transform, solid) in &mut clutter {
+        for entity in &met {
+            let Ok((mut piece, transform, solid)) = clutter.get_mut(*entity) else { continue };
             if near_end(solid.aabb(transform)) {
                 hurt_clutter(&mut piece, trace.damage, trace.by, &mut state, &mut fx, &mut chain);
             }
@@ -374,7 +415,8 @@ pub fn break_things(
             continue;
         }
         let body = transform.translation + Vec3::Y * 0.5;
-        for (index, spec) in map.windows.iter().enumerate() {
+        for index in openings.panes.near(body.xz(), 0.5).map(|i| i as usize) {
+            let spec = &map.windows[index];
             if state.panes.get(index) != Some(&0) || spec.vehicle.is_some() {
                 continue;
             }
@@ -390,12 +432,17 @@ pub fn break_things(
 
     // Blasts: everything in reach takes a beating; glass goes for metres around.
     for (at, radius) in blasts {
-        for (index, spec) in map.windows.iter().enumerate() {
+        for index in openings.panes.near(at.xz(), radius * 1.4).map(|i| i as usize) {
+            let spec = &map.windows[index];
             if state.panes.get(index) == Some(&0) && (spec.center + Vec3::Y).distance(at) < radius * 1.4 {
                 state.panes[index] = 1;
             }
         }
-        for (mut door, transform, solid) in &mut doors {
+        // (Its middle may be further off than its nearest side.)
+        const LONGEST: f32 = 6.0;
+        let met = solids.near(at, radius + LONGEST);
+        for entity in &met {
+            let Ok((mut door, transform, solid)) = doors.get_mut(*entity) else { continue };
             let distance = solid.center(transform).distance(at);
             if distance < radius && state.doors.get(door.index) != Some(&door::BROKEN) {
                 door.hp -= 160.0 * (1.0 - distance / radius);
@@ -405,7 +452,8 @@ pub fn break_things(
                 }
             }
         }
-        for (mut piece, transform, solid) in &mut clutter {
+        for entity in &met {
+            let Ok((mut piece, transform, solid)) = clutter.get_mut(*entity) else { continue };
             let distance = solid.center(transform).distance(at);
             if distance < radius + solid.half.max_element() {
                 hurt_clutter(&mut piece, 150.0 * (1.0 - (distance / (radius + 1.0)).min(1.0)), 255, &mut state, &mut fx, &mut chain);

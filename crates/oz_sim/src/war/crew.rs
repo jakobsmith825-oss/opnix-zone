@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     bots::Bot,
-    combat::{Solid, clear_shot},
+    combat::clear_shot,
     player::{Arsenal, Health, Player, PlayerInput, buttons},
     session::{Content, Map, Statics},
     sim_dt,
@@ -285,15 +285,18 @@ struct Foe {
     entity: Entity,
 }
 
+/// How far it has to be to where a bot is going for a ride to be worth it, in metres.
+const RIDE_FROM: f32 = 85.0;
+
 #[allow(clippy::too_many_arguments)]
 pub fn crew_bots(
     time: Res<Time>,
-    (map, statics, content): (Res<Map>, Res<Statics>, Res<Content>),
+    (map, statics, content, rules): (Res<Map>, Res<Statics>, Res<Content>, Res<crate::state::Rules>),
     state: Res<MatchState>,
     mut rng: ResMut<SimRng>,
     bodies: Query<(Entity, &VehicleBody, &Transform), Without<Player>>,
     mut players: Query<(Entity, &Player, &Health, &Transform, &mut PlayerInput, &Arsenal, Option<&mut Bot>, &crate::player::Mover)>,
-    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
+    solids: crate::around::Solids<(crate::combat::Barriers, Without<Player>)>,
     smokes: Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>,
     mut orders: MessageWriter<CommandEvent>,
     mut crews: Local<Crews>,
@@ -330,7 +333,7 @@ pub fn crew_bots(
         clear_shot(&map, &statics, &solids, from, foe.at - to.normalize_or_zero() * short) && !crate::combat::smoke_between(&smokes, from, foe.at)
     };
     let bots: Vec<u8> = players.iter().filter(|(.., bot, _)| bot.is_some()).map(|(_, p, ..)| p.id).collect();
-    let people: Vec<(u8, Vec3)> = players.iter().filter(|(_, p, .., bot, _)| bot.is_none() && war.seat(p.id).is_none()).map(|(_, p, _, t, ..)| (p.team.min(1), t.translation)).collect();
+    let people: Vec<(u8, Vec3)> = players.iter().filter(|(_, p, .., bot, _)| bot.is_none() && war.seat(p.id).is_none()).map(|(_, p, _, t, ..)| (p.team, t.translation)).collect();
     let mut walking: Vec<u16> = errands.values().filter_map(|e| e.ride).collect();
     let mut order = |player: u8, order: WarOrder| {
         orders.write(CommandEvent { player, command: PlayerCommand::War(order) });
@@ -342,7 +345,7 @@ pub fn crew_bots(
             errands.remove(&me.id);
             continue;
         }
-        let team = me.team.min(1);
+        let team = me.team;
         let errand = errands.entry(me.id).or_insert_with(|| Errand { build_at: now + rng.0.range(4.0, 14.0), ..default() });
 
         // ---- In a vehicle.
@@ -553,6 +556,8 @@ pub fn crew_bots(
         // A seat to somewhere far off.
         // (Where the way is long, a ride is worth a longer walk.)
         let walk = if map.recipe.layout.is_great() { 90.0 } else { 34.0 };
+        // (On a small map a short way is worth it too.)
+        let worth = RIDE_FROM.min(map.arena * 0.45);
         let farthest = state.obj.points.iter().filter(|p| p.owner != team).map(|p| p.at.xz().distance(feet.xz())).fold(f32::MAX, f32::min);
         if errand.ride.is_none() && now > errand.since {
             errand.since = now + rng.0.range(0.6, 1.4);
@@ -569,7 +574,7 @@ pub fn crew_bots(
                         let going = walking.iter().filter(|w| **w == v.id).count();
                         !v.aloft && far < 120.0 && !kept && farthest < f32::MAX && going + expected(v) < v.spec().seats.len()
                     } else if v.kind.mobile() {
-                        farthest > 85.0 && farthest < f32::MAX && v.speed.abs() < 1.5 && far < walk
+                        farthest > worth && farthest < f32::MAX && v.speed.abs() < 1.5 && far < walk
                     } else {
                         v.team == team && !v.crewed() && far < 14.0 && now > errand.build_at
                     }
@@ -613,7 +618,7 @@ pub fn crew_bots(
             continue;
         }
         // Something to dig in with.
-        if now > errand.build_at {
+        if rules.battle && now > errand.build_at {
             errand.build_at = now + rng.0.range(9.0, 22.0);
             if let Some((kind, at, yaw)) = plan_work(me.id, team, feet, &map, &statics, &state, &mut rng) {
                 order(me.id, WarOrder::Build { kind, at, turn: (yaw / TAU * 256.0).rem_euclid(256.0) as u8 });
@@ -892,7 +897,7 @@ mod tests {
         for (n, pad) in war.pads.iter().enumerate().filter(|(_, p)| !Kind::from(p.kind).flies()) {
             for goal in (0..war.points.len()).filter(|g| !layout.is_great() || *g == n % war.points.len()) {
                 let mut v = Vehicle::new(n as u16 + 1, pad.kind.into(), pad.team, map.ground(pad.at.x, pad.at.y), pad.yaw);
-                let me = Player::new(200, "T", pad.team);
+                let me = Player::new(crate::bots::FIRST_BOT_ID, "T", pad.team);
                 let mut pilot = Pilot { goal: Some(goal), waited: 99.0, ..default() };
                 let mut t = 0.0;
                 while t < patience {

@@ -224,6 +224,8 @@ pub enum Layout {
     Hangar,
     /// Forge: a raft in the middle of deep water. Whoever falls in is gone.
     OpenSea,
+    /// Forge: a flat green meadow, for villages and woods.
+    Meadow,
 }
 
 /// How big a versus map is: the lobby's MAP SIZE setting picks from the maps of one size.
@@ -328,7 +330,7 @@ impl Layout {
     /// Which size class the map belongs to.
     pub fn size(self) -> MapSize {
         match self {
-            Layout::SmallTown | Layout::Crossroads | Layout::Dockyard | Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::ShipyardSmall | Layout::TrainStationSmall | Layout::ProvingField | Layout::Hangar | Layout::OpenSea => MapSize::Small,
+            Layout::SmallTown | Layout::Crossroads | Layout::Dockyard | Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::ShipyardSmall | Layout::TrainStationSmall | Layout::ProvingField | Layout::Hangar | Layout::OpenSea | Layout::Meadow => MapSize::Small,
             Layout::MediumTown | Layout::OfficeTower | Layout::SpaceStation | Layout::Shipyard | Layout::TrainStation => MapSize::Medium,
             Layout::Town | Layout::Mountainside | Layout::Archipelago | Layout::ShipyardLarge | Layout::TrainStationLarge | Layout::Metropolis | Layout::Battlefield | Layout::BrokenCoast | Layout::WhiteRidge | Layout::DustBasin | Layout::CinderBay | Layout::CoralRing | Layout::TwinCities => MapSize::Large,
         }
@@ -357,12 +359,27 @@ impl Layout {
             Layout::CoralRing => "CORAL RING",
             Layout::TwinCities => "TWIN CITIES",
             Layout::ProvingField => "PROVING FIELD",
+            Layout::Meadow => "GREEN MEADOW",
             Layout::Hangar => "THE HANGAR",
             Layout::OpenSea => "OPEN SEA",
             Layout::SmallTown => "SMALL TOWN",
             Layout::MediumTown => "MEDIUM TOWN",
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => "SHIPYARD",
             Layout::TrainStation | Layout::TrainStationSmall | Layout::TrainStationLarge => "TRAIN STATION",
+        }
+    }
+
+    /// What a map is like, in a line, for menus. (Empty where the name says it all.)
+    pub fn blurb(self) -> &'static str {
+        match self {
+            Layout::Battlefield => "600 METRES ACROSS, FIVE POINTS: TRENCHES, FARMS AND A FORT ON THE RIVER.",
+            Layout::BrokenCoast => "1.5 KM ACROSS, SEVEN POINTS: A CITY, A HARBOUR, A RAILWAY AND THE HILLS BETWEEN.",
+            Layout::WhiteRidge => "4 KM OF SNOW: THREE PASSES THROUGH THE PEAKS, FROZEN LAKES AND FJORDS.",
+            Layout::DustBasin => "4 KM OF DESERT: OIL AND MUD TOWNS ON A SALT PAN RINGED BY TABLE MOUNTAINS.",
+            Layout::CinderBay => "4 KM OF BLACK ROCK ROUND A BAY, UNDER A VOLCANO POURING LAVA INTO IT.",
+            Layout::CoralRing => "4 KM OF PALM ISLANDS ROUND A LAGOON, A GREEN PEAK IN THE MIDDLE.",
+            Layout::TwinCities => "TWO CITIES IN AUTUMN WOODS, 4 KM ACROSS, WITH A CHANNEL BETWEEN THEM.",
+            _ => "",
         }
     }
 
@@ -457,7 +474,7 @@ impl WorldRecipe {
             layout if layout.is_great() => battlefield::theatre::ARENA,
             Layout::Crossroads | Layout::Dockyard | Layout::SmallTown => 58.0,
             Layout::MediumTown => 58.0 * MEDIUM_TOWN_SCALE,
-            Layout::ProvingField | Layout::OpenSea => 60.0,
+            Layout::ProvingField | Layout::OpenSea | Layout::Meadow => 60.0,
             Layout::Hangar => 46.0,
             Layout::OfficeTower => 72.0,
             Layout::SpaceStation => 86.0,
@@ -516,6 +533,7 @@ impl WorldRecipe {
             Layout::Hospital => 0x4057_1DAE,
             Layout::Isle => 0x151E_DEAD,
             Layout::ProvingField => 0xF1E1_D000,
+            Layout::Meadow => 0x6EAD_0000,
             Layout::Hangar => 0x4A26_A500,
             Layout::OpenSea => 0x5EA5_1DE0,
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => 0x5A17_7A2D,
@@ -534,7 +552,7 @@ impl WorldRecipe {
             // The horde maps are cut into the land, with cliffs and coast all round them.
             Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital => (126.0, 110.0),
             Layout::Isle => (138.0, 110.0),
-            Layout::ProvingField | Layout::OpenSea => (92.0, 76.0),
+            Layout::ProvingField | Layout::OpenSea | Layout::Meadow => (92.0, 76.0),
             Layout::Hangar => (72.0, 62.0),
             _ => (150.0, 128.0),
         };
@@ -1318,7 +1336,7 @@ impl World {
             Layout::Town | Layout::Metropolis => return self.themed_height(x, z),
             Layout::Mountainside => return self.mountain_height(x, z),
             layout if layout.is_war() => return battlefield::height(layout, x, z),
-            Layout::ProvingField | Layout::Hangar => return self.canvas_height(x, z),
+            Layout::ProvingField | Layout::Hangar | Layout::Meadow => return self.canvas_height(x, z),
             Layout::OpenSea => return SEABED,
             Layout::OfficeTower | Layout::SpaceStation | Layout::TrainStation | Layout::TrainStationSmall | Layout::TrainStationLarge => return self.square_land(x, z),
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => return self.shipyard_height(x, z),
@@ -1619,7 +1637,7 @@ impl World {
             Layout::Crossroads => self.crossroads(rng),
             Layout::Dockyard => self.dockyard(rng),
             Layout::SmallTown | Layout::MediumTown => self.random_lots(rng),
-            Layout::ProvingField | Layout::Hangar | Layout::OpenSea => return self.canvas(),
+            Layout::ProvingField | Layout::Hangar | Layout::OpenSea | Layout::Meadow => return self.canvas(),
             Layout::OfficeTower => return self.office_tower(rng),
             Layout::SpaceStation => return self.space_station(rng),
             Layout::Mountainside => return self.mountainside(rng),

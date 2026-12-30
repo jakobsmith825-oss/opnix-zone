@@ -260,6 +260,7 @@ settings that are about the player rather than a game ([`shared`]).
 
 `oz_sim` - the authoritative, headless game simulation.
 
+* [`oz_sim::around`](oz_sim.md#oz_simaround): What stands near a place: things of a map sorted into squares, so that on a map with thousands of doors, cars and crates nobody has to look at all of them.
 * [`oz_sim::bots`](oz_sim.md#oz_simbots): AI-controlled players.
 * [`oz_sim::breakables`](oz_sim.md#oz_simbreakables): The parts of a map that change as you play: doors, glass and street clutter.
 * [`oz_sim::breakables::door`](oz_sim.md#oz_simbreakablesdoor): 
@@ -314,6 +315,7 @@ settings that are about the player rather than a game ([`shared`]).
 * [`oz_sim::war`](oz_sim.md#oz_simwar): Battlefield: supplies, field works, garrisons and vehicles, on top of the five wide points of [`crate::objective`].
 * [`oz_sim::war::air`](oz_sim.md#oz_simwarair): Flying: helicopters and the jump jet.
 * [`oz_sim::war::crew`](oz_sim.md#oz_simwarcrew): Bots in a battle: at the wheel, on the guns, putting up works, and going after armour.
+* [`oz_sim::war::parking`](oz_sim.md#oz_simwarparking): Where vehicles stand at the start of a match, in every mode: the motor pools and posts of a battlefield, the places marked in Forge, and those a custom game asks for by the bases.
 * [`oz_sim::war::vehicle`](oz_sim.md#oz_simwarvehicle): Vehicles: jeeps, tanks and troop carriers, and the guns that never move.
 * [`oz_sim::war::deploy`](oz_sim.md#oz_simwardeploy): Deployment choices.
 * [`oz_sim::weapons`](oz_sim.md#oz_simweapons): Data-driven weapon firing for every player the authority knows about: humans, remote clients and bots alike.

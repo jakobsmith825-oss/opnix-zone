@@ -9,7 +9,7 @@
 pub(crate) mod hazards;
 
 use crate::{
-    combat::{Solid, clear_shot},
+    combat::{clear_shot},
     nav::{Nav, NavBudget, NavScratch},
     net::NetIds,
     player::{Arsenal, Health, Loadout, Player, PlayerInput, ReloadMode, apply_loadout, buttons, stance},
@@ -734,11 +734,19 @@ impl Bot {
 }
 
 /// First player id used by bots; humans stay below it.
-pub const FIRST_BOT_ID: u8 = 200;
+///
+/// Half of the numbers are people's, and half are bots': enough for two teams of 64 however many
+/// of them are bots. The last number of all is nobody's (`objective::NOBODY`).
+pub const FIRST_BOT_ID: u8 = 128;
+pub const LAST_BOT_ID: u8 = 254;
 /// (As many as two full armies, so nobody in a battle shares one.)
-const NAMES: [&str; 32] = [
-    "VEGA", "ONYX", "RIGGS", "HALO", "DUSK", "MOTH", "KITE", "BRASS", "ECHO", "FLINT", "NOVA", "WREN", "ROOK", "SABLE", "TANGO", "PIKE", "COBALT", "JUNO", "HAWK", "ASH", "MACK", "ORION", "PEPPER", "QUILL", "RUST",
-    "SPARK", "TALON", "UMBRA", "VOLT", "WASP", "YETI", "ZINC",
+const NAMES: [&str; 127] = [
+    "VEGA", "ONYX", "RIGGS", "HALO", "DUSK", "MOTH", "KITE", "BRASS", "ECHO", "FLINT", "NOVA", "WREN", "ROOK", "SABLE", "TANGO", "PIKE", "COBALT", "JUNO", "HAWK", "ASH", "MACK", "ORION", "PEPPER",
+    "QUILL", "RUST", "SPARK", "TALON", "UMBRA", "VOLT", "WASP", "YETI", "ZINC", "AMBER", "ANVIL", "BADGER", "BASALT", "BIRCH", "BISON", "BOLT", "BRIAR", "BUCK", "CEDAR", "CINDER", "CLOVE", "COMET",
+    "COPPER", "CORAL", "CRANE", "CRICKET", "CROW", "DAGGER", "DELTA", "DINGO", "DRIFT", "EMBER", "FABLE", "FALCON", "FERN", "FINCH", "FLARE", "FOX", "FROST", "GALE", "GARNET", "GINGER", "GRANITE",
+    "GRAVEL", "GULL", "HAZEL", "HERON", "HICKORY", "HORNET", "INDIGO", "IRIS", "IVORY", "JACKAL", "JASPER", "JAY", "KELP", "LARK", "LATCH", "LIME", "LOTUS", "LYNX", "MAGPIE", "MANGO", "MAPLE",
+    "MARLIN", "MICA", "MINT", "MOSS", "NEEDLE", "NETTLE", "NIMBUS", "OAK", "OTTER", "OWL", "PEBBLE", "PISTON", "PLUM", "PUMA", "RAVEN", "REED", "RIDGE", "RIVET", "ROBIN", "SAGE", "SALT", "SLATE",
+    "SLEET", "SMOKE", "SORREL", "SPRUCE", "STORK", "SUMAC", "SWIFT", "TEMPO", "THISTLE", "TOPAZ", "TROUT", "TUNDRA", "VIPER", "VOLE", "WALNUT", "WILLOW", "YARROW", "ZEPHYR",
 ];
 
 /// Spawns a bot on `team` with a random class and random attachments.
@@ -1384,7 +1392,7 @@ pub(crate) fn drive_bots(
     mut rng: ResMut<SimRng>,
     mut players: Query<(Entity, Option<&mut Bot>, &Player, &Transform, &mut PlayerInput, &Health, &Arsenal, Option<&mut crate::combat::Stunned>, &crate::player::Mover)>,
     mut noises: ResMut<Noises>,
-    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
+    solids: crate::around::Solids<(crate::combat::Barriers, Without<Player>)>,
     (smokes, pickups, mut shots, mut orders): (Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>, Query<(&Transform, &crate::loot::Pickup), Without<Player>>, MessageReader<FxEvent>, MessageWriter<CommandEvent>),
     (mut senses, mut contacts, mut attack, mut frame): (Local<BotMapSenses>, Local<Vec<(Entity, Vec3, f32)>>, Local<BombAttack>, Local<BotContacts>),
     (mut intel, signals): (Local<TeamIntel>, Res<crate::comms::TeamSignals>),
@@ -2525,12 +2533,12 @@ mod tests {
         use crate::objective::{Point, bomb, kind};
         let mut plan = BombAttack::default();
         let mut objective = Objective {
-            kind: kind::BOMB, bomb: bomb::CARRIED, round: 1, carrier: 200,
+            kind: kind::BOMB, bomb: bomb::CARRIED, round: 1, carrier: FIRST_BOT_ID,
             points: vec![Point::new(Vec3::ZERO), Point::new(Vec3::new(-42.0, 0.0, 0.0))],
             ..default()
         };
         let bodies = [
-            Body { team: 0, id: 200, at: Vec3::new(18.0, 0.0, 12.0), bot: true },
+            Body { team: 0, id: FIRST_BOT_ID, at: Vec3::new(18.0, 0.0, 12.0), bot: true },
             Body { team: 0, id: 201, at: Vec3::new(9.0, 0.0, 12.0), bot: true },
         ];
         let defenders = Vec3::new(4.0, 0.0, 0.0);
