@@ -130,7 +130,7 @@ local function rise()
             h = lerp(base, h, smooth(8, 19, near))
             high[x + z * WIDE] = math.clamp(math.floor(h + 0.5), 4, HIGH - 14)
         end
-        if z % 16 == 15 then wait() end
+        breathe()
     end
     done = 0.12
     -- Rock, soil and what grows on it.
@@ -155,7 +155,8 @@ local function rise()
             ground:put(vec(x, h - 1, z), top)
             tops[x + z * WIDE] = top
         end
-        if z % 6 == 5 then wait() done = 0.12 + 0.4 * z / WIDE end
+        done = 0.12 + 0.4 * z / WIDE
+        breathe()
     end
     ground:fill(vec(0, 1, 0), vec(WIDE - 1, SEA, WIDE - 1), "water", "")
     wait()
@@ -206,7 +207,8 @@ local function rise()
                 elseif luck < 0.190 then ground:put(at, "bush_ripe") end
             elseif top == "snow" and luck < 0.012 then tree(x, h, z, "pine") end
         end
-        if z % 10 == 9 then wait() done = 0.78 + 0.17 * z / WIDE end
+        done = 0.78 + 0.17 * z / WIDE
+        breathe()
     end
     -- What glows in the dark.
     for _ = 1, 900 do

@@ -93,7 +93,7 @@ fn sounds(p: &mut Project) {
 
 fn models(p: &mut Project) {
     // Two arms of light, wide where they end.
-    let arm = |turn: f32| Part::new(F::Tower, [0.0, 0.0, if turn > 0.0 { 24.0 } else { -24.0 }], [2.4, 46.0, 2.4], "#000000").fade("#8a7a4c").taper(0.18).lit(1.0).turned(if turn > 0.0 { -90.0 } else { 90.0 }, 0.0, 0.0);
+    let arm = |turn: f32| Part::new(F::Tower, [0.0, 0.0, if turn > 0.0 { 24.0 } else { -24.0 }], [2.4, 46.0, 2.4], "#000000").fade("#57503c").taper(0.18).lit(1.0).turned(if turn > 0.0 { -90.0 } else { 90.0 }, 0.0, 0.0);
     p.models.insert("beam".into(), Model::of(vec![arm(0.0), arm(180.0)]));
 }
 

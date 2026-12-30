@@ -63,6 +63,7 @@ local function fetch(tile, item, many, tool)
         local here = ground:cell(me.at)
         for one in tile:gmatch("%S+") do
             local list = ground:all(one, here, 24)
+            breathe()
             if #list == 0 then list = ground:all(one, here, 120) end
             for _, c in list do
                 if not tried[`{c.x} {c.y} {c.z}`] then
@@ -84,16 +85,19 @@ end
 --- Sets something up beside one.
 local function set_up(item)
     hold(item)
-    local c = ground:cell(me.at) + vec(0, -1, 0)
-    for _, w in { vec(2, 0, 0), vec(-2, 0, 0), vec(0, 0, 2), vec(0, 0, -2) } do
-        if ground:tile(c + w) and not ground:tile(c + w + vec(0, 1, 0)) then
-            b:aim(ground:middle(c + w) + vec(0, 0.45, 0))
+    for _, far in { 2, 1, 3 } do for turn = 0, 270, 90 do for down = 1, 3 do
+        local c = ground:cell(me.at) + vec(far, 0, 0):turned(vec(0, turn, 0)):round() - vec(0, down - 1, 0)
+        if ground:tile(c - vec(0, 1, 0)) and not ground:tile(c) then
+            b:aim(ground:middle(c - vec(0, 1, 0)) + vec(0, 0.45, 0))
             wait(0.15)
+            -- (What stands in the way would be used instead.)
+            local hit = ground:ray(me.at + vec(0, 1.58, 0), b.look, 5)
+            if not hit or hit.before ~= c or hit.tile == "workbench" then continue end
             b:press("lay")
             wait(0.3)
             if me:has(item) == 0 then return end
         end
-    end
+    end end end
     error("nowhere to put " .. item)
 end
 

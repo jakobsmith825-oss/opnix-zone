@@ -31,6 +31,11 @@ The node this script runs on.
 **`wait(seconds: number?)`**  
 Pauses here, while everything else goes on. Without a number, until the next step.
 
+**`breathe`**  
+For long work, inside its loop: pauses until the next step, but only if there has been enough work in this one. So  
+it is done as soon as can be, and the game goes on smoothly, on a slow computer too.  
+`for _, c in cells do grow(c) breathe() end`
+
 **`ask(title: string, words: string, choices: {string}?): (number, string, Player)`**  
 Shows words and what one can answer, and waits until somebody has. Gives which one, counted from 1, its words, and who. Everybody else waits too.  
 `if ask("OLD MARN", "WILL YOU HELP US?", { "YES", "NO" }) == 1 then ... end`
@@ -402,6 +407,12 @@ Turns somebody's eyes to a place, once: a bot, or a player who has just been put
 
 **`vector:length(): number`**  
 How long it is.
+
+**`vector:round(): vector`**  
+With whole numbers, each the nearest: for cells.
+
+**`vector:floor(): vector`**  
+With whole numbers, each the next one down.
 
 **`vector:unit(): vector`**  
 The same way, 1 long; zero stays zero.

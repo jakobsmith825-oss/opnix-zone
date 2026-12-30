@@ -357,7 +357,7 @@ mod tests {
 
     #[test]
     fn everything_of_a_game_is_found_and_so_is_who_uses_it() {
-        let p = (crate::demos::find("lanternwood").unwrap().make)();
+        let p = (crate::demos::find("wyrmgate").unwrap().make)();
         let all = everything(&p);
         let best = |w: &str| all.iter().filter_map(|f| Some((worth(&f.word, &f.home, w)?, f))).min_by_key(|f| f.0).map(|f| f.1.word.clone());
         assert_eq!(best("strew").as_deref(), Some("STREW TREES AND STONES ABOUT"));

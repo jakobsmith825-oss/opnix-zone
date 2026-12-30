@@ -761,6 +761,10 @@ pub fn all() -> Vec<Made> {
         "vector" true {
             /// How long it is.
             fn length(v: V) -> f32 { Ok(v.0.length()) }
+            /// With whole numbers, each the nearest: for cells.
+            fn round(v: V) -> V { Ok(V(v.0.round())) }
+            /// With whole numbers, each the next one down.
+            fn floor(v: V) -> V { Ok(V(v.0.floor())) }
             /// The same way, 1 long; zero stays zero.
             fn unit(v: V) -> V { Ok(V(v.0.normalize_or_zero())) }
             /// The same without its height.

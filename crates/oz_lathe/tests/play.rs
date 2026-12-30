@@ -874,7 +874,7 @@ fn the_ground_gives_way_where_it_is_dug_and_holds_where_it_is_laid() {
             w:fill(vec(0, 0, 0), vec(20, 3, 20), "stone")
             wait(0.2)
             local hero = players()[1].node
-            hero.at = w.at + vec(8.5, 4.1, 8.5)
+            hero.at = w.at + vec(8.4, 4.2, 8.4):floor() + vec(0.5, 0.1, 0.5)
             wait(0.4)
             out = height() .. " "
             for x = 7, 9 do for z = 7, 9 do w:take(vec(x, 3, z)) end end

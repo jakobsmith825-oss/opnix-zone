@@ -37,6 +37,7 @@ pub const HOOKS: &[(&str, &str, &str)] = &[
 pub const WORDS: &[(&str, &str, &str, &str)] = &[
     ("self", "", "Node", "The node this script runs on."),
     ("wait", "seconds: number?", "", "Pauses here, while everything else goes on. Without a number, until the next step."),
+    ("breathe", "", "", "For long work, inside its loop: pauses until the next step, but only if there has been enough work in this one. So\nit is done as soon as can be, and the game goes on smoothly, on a slow computer too.\n`for _, c in cells do grow(c) breathe() end`"),
     ("ask", "title: string, words: string, choices: {string}?", "(number, string, Player)", "Shows words and what one can answer, and waits until somebody has. Gives which one, counted from 1, its words, and who. Everybody else waits too.\n`if ask(\"OLD MARN\", \"WILL YOU HELP US?\", { \"YES\", \"NO\" }) == 1 then ... end`"),
     ("export", "name: string, usual: any, about: string, low: number?, high: number?", "any", "A value that is set in the inspector, for each node. It is a variable from then on.\nFor names of things say which: `export(\"drops\", \"coin\", \"What it leaves\", \"scene\")`."),
     ("signal", "name: string, about: string, ...", "", "Says that this script sends a signal, so that others see it listed. Send it with `self:send(name, ...)`."),
@@ -840,6 +841,11 @@ impl Heart {
         }))?)?;
         lua.set_type_metatable::<mlua::Vector>(Some(meta));
         lua.load("function wait(seconds) return coroutine.yield(seconds or 0) end").set_name("=wait").exec()?;
+        // So much of a step of 1/60 second long work may take.
+        const SHARE: Duration = Duration::from_millis(7);
+        let c = Rc::downgrade(&cx);
+        let tired = lua.create_function(move |_, ()| Ok(c.upgrade().and_then(|c| c.until.get()).is_none_or(|end| end.saturating_duration_since(Instant::now()) + SHARE < PATIENCE)))?;
+        lua.load("local tired = ... function breathe() if tired() then coroutine.yield(0) end end").set_name("=wait").call::<()>(tired)?;
         let open = lua.create_function(|lua, (title, words, items): (String, String, String)| {
             let cx = crate::script::cx(lua);
             let mut s = cx.stage.borrow_mut();

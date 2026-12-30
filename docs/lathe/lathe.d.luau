@@ -252,6 +252,10 @@ declare world: {
 declare self: Node
 --- Pauses here, while everything else goes on. Without a number, until the next step.
 declare wait: (seconds: number?) -> ()
+--- For long work, inside its loop: pauses until the next step, but only if there has been enough work in this one. So
+--- it is done as soon as can be, and the game goes on smoothly, on a slow computer too.
+--- `for _, c in cells do grow(c) breathe() end`
+declare breathe: Node
 --- Shows words and what one can answer, and waits until somebody has. Gives which one, counted from 1, its words, and who. Everybody else waits too.
 --- `if ask("OLD MARN", "WILL YOU HELP US?", { "YES", "NO" }) == 1 then ... end`
 declare ask: (title: string, words: string, choices: { string}?): (number }, string, Player) -> ()
