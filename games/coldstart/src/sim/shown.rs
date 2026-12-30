@@ -54,7 +54,7 @@ mod tests {
 
     #[test]
     fn a_line_meets_a_turned_block_where_it_is() {
-        let l = Limb { mid: Vec3::new(0.0, 1.0, -5.0), turn: Quat::from_rotation_y(0.7854), half: Vec3::new(0.5, 0.5, 0.05), head: false };
+        let l = Limb { mid: Vec3::new(0.0, 1.0, -5.0), turn: Quat::from_rotation_y(std::f32::consts::FRAC_PI_4), half: Vec3::new(0.5, 0.5, 0.05), head: false };
         // Across its corner it is wide and thin: beside it there is nothing, though a round post would be there.
         assert!(met(&[l], 1.8, Vec3::new(0.0, 1.0, 0.0), Vec3::NEG_Z).is_some_and(|(t, h)| (t - 4.9).abs() < 0.1 && !h));
         assert!(met(&[l], 1.8, Vec3::new(0.55, 1.0, 0.0), Vec3::NEG_Z).is_none());

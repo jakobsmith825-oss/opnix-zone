@@ -622,7 +622,8 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     // Whoever sits in something is turned with it as it is drawn, not as the last step left it.
     let ridden = game.my_car().map(|c| (c, play.rolling.lies(c)));
     let (yaw, pitch) = (play.look.x + ridden.map_or(0.0, |(c, l)| crate::sim::foe::turn(c.yaw, l.yaw)), play.look.y);
-    (eye.yaw, eye.pitch) = (yaw, pitch + g.punch);
+    // A swing takes the head a little of the way with it.
+    (eye.yaw, eye.pitch) = (yaw - feel.carry.x * shake, pitch + g.punch + feel.carry.y * shake);
     let wants = if game.hero.lamp && game.hero.seat.is_none() { let far = game.places.ray(at, crate::sim::body::look(yaw, pitch), LAMP_WHOLE).map_or(LAMP_WHOLE, |r| r.far); (far / LAMP_WHOLE).powf(1.4).max(0.03) } else { 0.0 };
     play.head_lamp += (wants - play.head_lamp) * ease(7.0);
     g.rush += (ridden.map_or(0.0, |(c, _)| (c.pace().abs() * 0.35).min(9.0)) - g.rush) * ease(4.0);

@@ -6,13 +6,16 @@ use coldstart::{
 };
 use glam::{Vec2, Vec3};
 
+/// The way that is free for a long run from there.
+const OPEN: f32 = std::f32::consts::PI;
+
 fn out_there() -> Game {
     let mut g = Game::new(5, Life::new("TEST"));
     g.clock = 200.0;
     g.first_fell = true;
     g.met = u64::MAX;
     g.move_to(Vec3::new(700.0, 1.0, 480.0));
-    go(&mut g, &Input::default(), 0.2);
+    go(&mut g, &Input::default(), 0.5);
     g.foes.clear();
     g
 }
@@ -27,7 +30,7 @@ fn pace(g: &Game) -> f32 { Vec2::new(g.hero.vel.x, g.hero.vel.z).length() }
 #[test]
 fn a_run_goes_over_into_aiming() {
     let mut g = out_there();
-    let run = Input { go: Vec2::Y, run: true, ..Input::default() };
+    let run = Input { go: Vec2::Y, run: true, yaw: OPEN, ..Input::default() };
     go(&mut g, &run, 1.0);
     assert!(g.hero.run && pace(&g) > RUN * 0.9, "it does not run: {}", pace(&g));
     let aim = Input { aim: true, ..run };
@@ -42,14 +45,14 @@ fn a_run_goes_over_into_aiming() {
     assert!(g.hero.arms.aim > 0.99, "half a second on, it is not at the eye");
     assert!(was < WALK * 0.7, "aiming does not slow: {was}");
     go(&mut g, &run, 0.6);
-    assert!(g.hero.run && pace(&g) > RUN * 0.85, "the run does not go on");
+    assert!(g.hero.run && pace(&g) > RUN * 0.85, "the run does not go on: {} at {}, {:?}", pace(&g), g.hero.at, g.places.blocked(g.hero.at + Vec3::Y * 0.4, 0.5, 1.5));
 }
 
 /// Somebody who runs and pulls the trigger shoots, and does not run while they do.
 #[test]
 fn a_shot_out_of_a_run_comes_at_once() {
     let mut g = out_there();
-    let run = Input { go: Vec2::Y, run: true, ..Input::default() };
+    let run = Input { go: Vec2::Y, run: true, yaw: OPEN, ..Input::default() };
     go(&mut g, &run, 1.0);
     let shots = g.hero.arms.shots;
     g.step(&Input { fire: true, fire_held: true, ..run });
@@ -64,7 +67,7 @@ fn a_shot_out_of_a_run_comes_at_once() {
 #[test]
 fn one_can_reload_while_running() {
     let mut g = out_there();
-    let run = Input { go: Vec2::Y, run: true, ..Input::default() };
+    let run = Input { go: Vec2::Y, run: true, yaw: OPEN, ..Input::default() };
     g.step(&Input { fire: true, fire_held: true, ..run });
     go(&mut g, &run, 1.0);
     g.step(&Input { reload: true, ..run });
