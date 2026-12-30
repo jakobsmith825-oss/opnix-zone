@@ -19,7 +19,7 @@ pub struct Topic {
     pub lines: &'static [(&'static str, How)],
 }
 
-pub const HELP: [Topic; 20] = [
+pub const HELP: [Topic; 21] = [
     Topic { name: "START HERE", lines: &[
         ("GO DOWN THE WELL. FIND THE NINE BELLS. COME BACK UP WHEN YOU HAVE TO.", Plain),
         ("{walk}: WALK.   {look}: LOOK.", Do),
