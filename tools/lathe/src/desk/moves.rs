@@ -253,8 +253,8 @@ impl Desk {
             // How the chosen keys go on.
             if !self.model.times.chosen.is_empty() {
                 let now = c.keys.iter().find(|k| self.is_chosen(k)).map(|k| k.ease).unwrap_or_default();
-                Pick::new("ease").now(theme::nice(&format!("{now:?}"))).wide(64.0).show(ui, |ui| for e in Ease::ALL {
-                    if parts::option(ui, now == e, theme::nice(&format!("{e:?}"))).clicked() {
+                Pick::new("ease").now(theme::nice(format!("{now:?}"))).wide(64.0).show(ui, |ui| for e in Ease::ALL {
+                    if parts::option(ui, now == e, theme::nice(format!("{e:?}"))).clicked() {
                         let chosen = &self.model.times.chosen;
                         c.keys.iter_mut().filter(|k| chosen.iter().any(|h| h.0 == k.limb && same(h.1, k.at))).for_each(|k| k.ease = e);
                     }
@@ -311,7 +311,7 @@ impl Desk {
                     let on = limb.is_some() && self.model.limb.as_deref().unwrap_or("") == limb.map_or("", |l| l.as_str());
                     let (label, r) = ui.allocate_exact_size(vec2(NAMES, ROW), Sense::click());
                     let word = match limb { None if n == 0 => "All", None => "Cues", Some(l) if l.is_empty() => "body", Some(l) => l };
-                    ui.painter().text(label.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, word, FontId::proportional(11.5), if on { HOT } else if limb.is_some() { INK } else { DIM });
+                    ui.painter().text(label.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, word, FontId::proportional(12.0), if on { HOT } else if limb.is_some() { INK } else { DIM });
                     if let (true, Some(l)) = (r.clicked(), limb) {
                         self.model.limb = (!l.is_empty()).then(|| l.clone());
                         self.model.parts.clear();

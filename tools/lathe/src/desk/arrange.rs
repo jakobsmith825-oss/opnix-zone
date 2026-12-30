@@ -19,7 +19,7 @@ use std::{collections::{BTreeMap, BTreeSet}, f32::consts::TAU};
 pub struct Arrange {
     /// Where a frame was begun.
     frame: Option<Pos2>,
-    carry: Option<Carry>,
+    pub(super) carry: Option<Carry>,
     /// The button went down beside the handles.
     pub free: bool,
     /// The box that makes more of what is chosen.
@@ -29,7 +29,7 @@ pub struct Arrange {
 }
 
 /// Things that are pulled over the ground.
-struct Carry {
+pub(super) struct Carry {
     /// Where the foot of what was taken stood, and how far from the hand it is on the screen.
     from: Vec3,
     off: egui::Vec2,
@@ -357,14 +357,14 @@ impl Desk {
         parts::rule(ui);
         let mut done = false;
         let deeds: &[(Icon, &str, &str, &str, fn(&mut Desk))] = &[
-            (Icon::Down, "Drop to the ground", "End", "Down to what is under it", Desk::drop_down),
+            (Icon::Down, "Drop to the ground", "PgDn", "Down to what is under it", Desk::drop_down),
             (Icon::Kind(Kind::Group), "Group", "Ctrl+G", "All that is chosen goes into a new group", Desk::group),
             (Icon::Out, "Out of the group", "Ctrl+Shift+G", "What is in it comes out, and the group goes", Desk::ungroup),
             (Icon::Plus, "Repeat...", "", "More of it: in a line, a grid or a ring", Desk::repeat),
             (Icon::Brush, "Strew about...", "", "A brush for trees, stones and grass", Desk::begin_scatter),
             (Icon::Dice, "Mix up", "", "Each is turned any way, and a little larger or smaller", Desk::mix_up),
             (Icon::Eye, "Look at the last one", "", "Turns lamps, cameras and people towards the one chosen last", Desk::face_last),
-            (Icon::Kind(Kind::Camera), "Put it where I look from", "", "For cameras: what you see now is what it sees", Desk::where_i_look),
+            (Icon::Kind(Kind::Camera), "Put it where I look from", "Ctrl+Alt+M", "For cameras: what you see now is what it sees", Desk::where_i_look),
             (Icon::Shut, "Hide or show", "H", "Not drawn, and nothing in it either", Desk::hide_or_show),
             (Icon::Lock, "Fasten or free", "L", "What is fastened cannot be taken by accident in the view", Desk::lock_or_not),
         ];
@@ -375,8 +375,8 @@ impl Desk {
                 ui.painter().rect_filled(rect, theme::ROUND, theme::OVER);
             }
             icons::draw(ui.painter(), *icon, rect.left_center() + vec2(12.0, 0.0), 14.0, ink);
-            ui.painter().text(rect.left_center() + vec2(28.0, 0.0), egui::Align2::LEFT_CENTER, word, egui::FontId::proportional(13.0), ink);
-            ui.painter().text(rect.right_center() - vec2(6.0, 0.0), egui::Align2::RIGHT_CENTER, key, egui::FontId::proportional(11.5), theme::DIM);
+            ui.painter().text(rect.left_center() + vec2(28.0, 0.0), egui::Align2::LEFT_CENTER, word, egui::FontId::proportional(14.0), ink);
+            ui.painter().text(rect.right_center() - vec2(6.0, 0.0), egui::Align2::RIGHT_CENTER, key, egui::FontId::proportional(12.0), theme::DIM);
             if r.tip(*about).clicked() {
                 deed(self);
                 done = true;
@@ -386,29 +386,16 @@ impl Desk {
             ui.close();
         }
     }
-    /// The keys for it.
+    /// Lets go of everything, one thing after the other.
     pub(super) fn arrange_keys(&mut self, ctx: &egui::Context) {
-        let hit = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
-        if hit(M::COMMAND | M::SHIFT, K::G) {
-            self.ungroup();
-        } else if hit(M::COMMAND, K::G) {
-            self.group();
-        }
-        if hit(M::NONE, K::End) {
-            self.drop_down();
-        }
-        if hit(M::NONE, K::H) {
-            self.hide_or_show();
-        }
-        if hit(M::NONE, K::B) {
-            self.screen.on = !self.screen.on;
-        }
-        if hit(M::NONE, K::L) {
-            self.lock_or_not();
-        }
-        if !self.boxed && hit(M::NONE, K::Escape) && self.arrange.scatter.take().is_none() && self.arrange.repeat.take().is_none() {
+        if !self.boxed && !self.gizmo.held() && self.arrange.carry.is_none() && ctx.input_mut(|i| i.consume_key(M::NONE, K::Escape)) && !self.view.put_away() && self.arrange.scatter.take().is_none() && self.arrange.repeat.take().is_none() {
             self.chosen.clear();
         }
+    }
+    /// The last one chosen is turned as the view is.
+    pub(super) fn as_i_look(&mut self) {
+        let Some((id, s)) = self.movable().pop() else { return };
+        self.settle_down(vec![(id, Spot { turn: self.orbit.turn(), ..s })]);
     }
 
     // ---- With the hand ----
@@ -416,7 +403,7 @@ impl Desk {
     /// A frame around several, or what is chosen pulled over the ground. True while that goes on.
     pub(super) fn pull_or_frame(&mut self, ui: &egui::Ui, painter: &egui::Painter, lens: &Lens, r: &egui::Response, hand: Option<Pos2>) -> bool {
         let (origin, down, mods) = ui.input(|i| (i.pointer.press_origin(), i.pointer.primary_down(), i.modifiers));
-        if r.drag_started_by(B::Primary) && !mods.alt && let Some(p) = origin {
+        if r.drag_started_by(B::Primary) && !mods.alt && !ui.input(|i| i.key_down(K::Space)) && let Some(p) = origin {
             let taken = self.under(lens, p).filter(|id| self.roots().iter().any(|c| self.sheet().is_some_and(|s| s.within(*id, *c))));
             let was = self.movable();
             // (It is its foot that goes over the ground, wherever it was taken.)
@@ -441,6 +428,7 @@ impl Desk {
                 }
                 let to = c.was.iter().map(|(id, s)| (*id, Spot { at: s.at + by, ..*s })).collect();
                 self.settle_down(to);
+                self.view.pulled |= !self.queue.is_empty();
             }
             if !down {
                 self.arrange.carry = None;

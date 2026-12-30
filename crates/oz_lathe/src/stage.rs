@@ -5,6 +5,8 @@
 //! [`Stage::events`] for scripts and in [`Stage::cues`] for eyes and ears.
 
 use crate::{
+    doc::Shelf,
+    edit::Edit,
     kinds::Kind,
     model::Model,
     laid::{self, At, Laid, Light, Nature, Runs},
@@ -1358,6 +1360,55 @@ impl Stage {
         rough.iter().for_each(|id| self.mend(*id));
         !stale.is_empty() || !rough.is_empty()
     }
+    /// Gives the project back for as long as it is changed, so that nobody has to copy all of it.
+    /// [`Stage::follow`] brings it again.
+    pub fn lend(&mut self) {
+        self.project = Arc::default();
+    }
+    /// For a scene that is only looked at: the project is this one now, and has been changed like
+    /// this. False if the scene has to be opened anew to show it; then nothing has happened here
+    /// but that it has the new project.
+    pub fn follow(&mut self, project: Arc<Project>, edits: &[Edit]) -> bool {
+        self.project = project.clone();
+        // Who it is here, and how it is now.
+        let mut all: Vec<(Id, &Node)> = Vec::new();
+        for e in edits {
+            match e {
+                Edit::Thing { shelf: Shelf::Scripts | Shelf::Sounds | Shelf::Songs, .. } | Edit::About(_) => {}
+                Edit::Node { scene, node, before: None } if **scene == self.scene => {
+                    let Some((id, l)) = self.lives.iter().find(|(_, l)| l.from.1 == node.id && *l.from.0 == **scene) else { return false };
+                    let parent = self.lives.get(&l.node.parent).map_or(0, |p| if *p.from.0 == **scene { p.from.1 } else { 0 });
+                    let grid = matches!(node.kind, Kind::Grid | Kind::Land);
+                    // (The top is another matter, and so is what a scene that is put in is given.)
+                    let same = node.kind == l.node.kind && node.parent != 0 && node.parent == parent && node.kind != Kind::Scene && node.groups == l.node.groups
+                        && !(grid && (node.on("lit") || node.kind.props().any(|p| p.name != "cells" && node.get(p.name) != l.node.get(p.name))));
+                    if !same {
+                        return false;
+                    }
+                    all.push((*id, node));
+                }
+                _ => return false,
+            }
+        }
+        for (id, node) in all {
+            for p in node.kind.props() {
+                let new = node.get(p.name);
+                if self.lives.get(&id).is_some_and(|l| l.node.get(p.name) != new) {
+                    self.set(id, p.name, new);
+                }
+            }
+            self.place(id, node.place);
+            if let Some(l) = self.lives.get_mut(&id) {
+                l.node.props.clone_from(&node.props);
+                l.node.name.clone_from(&node.name);
+                l.node.script.clone_from(&node.script);
+                l.node.vars.clone_from(&node.vars);
+                (l.node.hidden, l.node.locked) = (node.hidden, node.locked);
+            }
+        }
+        true
+    }
+
     /// Makes what is new solid at once, so that it can be asked for before the next step, or in a
     /// scene that is only looked at and never runs.
     pub fn solidify(&mut self) {

@@ -308,22 +308,34 @@ pub struct Face {
     pub wide: f32,
     /// All as wide as each other, as code wants them.
     pub even: bool,
+    /// The size, in pixels, at which every letter is a whole number of them wide, or 0. There all
+    /// upright lines can be sharp and all gaps even at once.
+    pub sharp_at: f32,
 }
 
 impl Face {
     /// For words.
-    pub const PLAIN: Self = Self { weight: 84.0, flat: 0.88, air: 56.0, wide: 0.93, even: false };
+    pub const PLAIN: Self = Self { weight: 84.0, flat: 0.88, air: 56.0, wide: 0.93, even: false, sharp_at: 14.0 };
     /// For headings and what is meant to stand out.
-    pub const HEAVY: Self = Self { weight: 116.0, flat: 0.86, air: 50.0, wide: 0.95, even: false };
+    pub const HEAVY: Self = Self { weight: 116.0, flat: 0.86, air: 50.0, wide: 0.95, even: false, sharp_at: 14.0 };
     /// For code.
-    pub const CODE: Self = Self { weight: 78.0, flat: 0.9, air: 48.0, wide: 1.0, even: true };
+    pub const CODE: Self = Self { weight: 78.0, flat: 0.9, air: 48.0, wide: 1.0, even: true, sharp_at: 14.0 };
 
     /// How wide everything is in an even font, and how much of it a letter may fill.
     const CELL: f32 = 600.0;
     /// The same for a digit in a font for words: running numbers stand still.
     const DIGIT: f32 = 430.0;
     /// How wide a space is.
-    const SPACE: f32 = 250.0;
+    const SPACE: f32 = 270.0;
+
+    /// So wide that it is a whole number of pixels at the size this font is made for.
+    fn whole(&self, wide: f32) -> f32 {
+        if self.sharp_at <= 0.0 {
+            return wide;
+        }
+        let one = 1000.0 / self.sharp_at;
+        (wide / one).round().max(1.0) * one
+    }
 
     /// The paths of a letter as this font draws it.
     fn paths(&self, ch: char) -> Option<Vec<Path>> {
@@ -335,7 +347,7 @@ impl Face {
     /// The font file.
     pub fn build(&self, family: &str) -> Vec<u8> {
         let half = self.weight * 0.5;
-        let space = if self.even { Self::CELL } else { Self::SPACE };
+        let space = self.whole(if self.even { Self::CELL } else { Self::SPACE });
         let mut glyphs = vec![Glyph { advance: 500, contours: cut(&read("60,0 440,0 440,640 60,640 60,0"), 24.0, 1.0) }, Glyph { advance: space as u16, contours: vec![] }];
         let mut map = vec![(b' ' as u16, 1), (0xA0, 1), (0x202F, 1)];
         let mut add = |ch: char, mut paths: Vec<Path>| {
@@ -368,6 +380,9 @@ impl Face {
                 let (l, r) = (self.side(&contours, edge, true), self.side(&contours, edge, false));
                 (l, l + ink + r)
             };
+            // (What is added or taken goes to both sides.)
+            let whole = self.whole(advance);
+            let (left, advance) = (left + (whole - advance) * 0.5, whole);
             let by = (left - f32::from(edge.0)).round() as i16;
             contours.iter_mut().flatten().for_each(|p| p.0 += by);
             map.push((ch as u16, glyphs.len() as u16));
@@ -536,6 +551,10 @@ mod tests {
                 let c = cut(&face.paths(*ch).unwrap(), face.weight * 0.5, face.flat);
                 assert!(!c.is_empty() && c.iter().all(|c| c.len() > 2), "{name} {ch}");
                 assert!(c.iter().flatten().all(|p| (-420..1000).contains(&p.0) && (-420..1000).contains(&p.1)), "{name} {ch} flies off");
+            }
+            for n in [100.0, 333.0, 611.0] {
+                let pixels = face.whole(n) * face.sharp_at / 1000.0;
+                assert!((pixels - pixels.round()).abs() < 1e-3 && (face.whole(n) - n).abs() <= 500.0 / face.sharp_at + 1e-3, "{name} {n}");
             }
             let bytes = face.build(name);
             if let Some(dir) = std::env::var_os("LETTERS") {

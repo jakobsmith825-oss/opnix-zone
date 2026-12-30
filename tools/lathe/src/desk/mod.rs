@@ -6,11 +6,13 @@
 mod code;
 mod debug;
 mod ears;
+mod gallery;
 mod game;
 pub mod gizmo;
 mod help;
 mod home;
 pub mod icons;
+mod keys;
 mod inspector;
 mod model;
 mod moves;
@@ -29,6 +31,7 @@ mod sound;
 mod sprite;
 mod text;
 pub mod theme;
+mod tabs;
 mod tiles;
 mod tree;
 mod view;
@@ -90,6 +93,10 @@ pub struct Desk {
     /// Where it is kept; none while no project is open.
     pub folder: Option<PathBuf>,
     history: History,
+    /// Goes up with every change, for all that keeps what it has worked out of the project.
+    edition: u64,
+    /// The edition whose sounds the speaker has.
+    heard: Option<u64>,
     queue: Vec<Vec<Edit>>,
     /// Seconds since the last change that is not saved.
     unsaved: Option<f32>,
@@ -136,6 +143,16 @@ pub struct Desk {
     seek: Option<seek::Seek>,
     ship: ship::Ship,
     cost: seek::Cost,
+    parts: seek::Parts,
+    tabs: tabs::Tabs,
+    /// The sheet with all keys is open, with what is looked for in it.
+    keys: Option<String>,
+    /// The sheet with all controls, for looking at them.
+    gallery: Option<gallery::Gallery>,
+    /// The window is to fill the screen, or not any more.
+    flip: bool,
+    /// Words for the clipboard of the computer.
+    words: Option<String>,
     /// What is asked for belongs to one pull of a brush.
     stroke: bool,
     code: code::Code,
@@ -161,12 +178,19 @@ enum Hear {
     Click(usize),
 }
 
+/// However it ends, what one had open and where the stops are is kept.
+impl Drop for Desk {
+    fn drop(&mut self) {
+        self.bug_now();
+    }
+}
+
 impl Desk {
     fn new() -> Self {
         Self {
-            project: Arc::new(Project::fresh("My game")), folder: None, history: History::default(), queue: Vec::new(), unsaved: None, space: Space::Scene, scene: "main".into(), chosen: Vec::new(), open: BTreeMap::new(), stage: None,
+            project: Arc::new(Project::fresh("My game")), folder: None, history: History::default(), edition: 0, heard: None, queue: Vec::new(), unsaved: None, space: Space::Scene, scene: "main".into(), chosen: Vec::new(), open: BTreeMap::new(), stage: None,
             drawer: Drawer::default(), orbit: Orbit::default(), gizmo: Gizmo { step: 0.5, ..Gizmo::default() }, pane: egui::Rect::NOTHING, window: egui::Vec2::ONE, boxed: false, session: None, halted: false, held: false, log: Vec::new(), note: None, hear: Vec::new(), ears: Default::default(), loud: (1.0, None, false),
-            leave: None, clipboard: Vec::new(), tree: Default::default(), view: Default::default(), arrange: Default::default(), screen: Default::default(), seek: None, ship: Default::default(), cost: Default::default(), stroke: false, code: Default::default(), bug: Default::default(), model: Default::default(), sprite: Default::default(), sound: Default::default(), song: Default::default(), tiles: Default::default(),
+            leave: None, clipboard: Vec::new(), tree: Default::default(), view: Default::default(), arrange: Default::default(), screen: Default::default(), seek: None, ship: Default::default(), cost: Default::default(), parts: Default::default(), tabs: Default::default(), keys: None, gallery: None, flip: false, words: None, stroke: false, code: Default::default(), bug: Default::default(), model: Default::default(), sprite: Default::default(), sound: Default::default(), song: Default::default(), tiles: Default::default(),
             game: Default::default(), help: Default::default(), home: Default::default(), pad: Default::default(), clock: 0.0, dressed: false, output: false,
         }
     }
@@ -177,7 +201,9 @@ impl Desk {
             Ok((p, wrong)) => {
                 let pad = std::mem::take(&mut self.pad);
                 let clock = self.clock;
-                *self = Desk { project: Arc::new(p), folder: Some(folder), pad, clock, dressed: self.dressed, window: self.window, ..Desk::new() };
+                let mut new = Desk::new();
+                (new.project, new.folder, new.pad, new.clock, new.dressed, new.window) = (Arc::new(p), Some(folder), pad, clock, self.dressed, self.window);
+                *self = new;
                 self.log = wrong.into_iter().map(|w| Said { text: w, wrong: true, place: None, times: 1 }).collect();
                 self.output = !self.log.is_empty();
                 self.scene = self.project.about.start.clone();
@@ -273,11 +299,7 @@ impl Desk {
     /// Opens something from a shelf where it can be worked on.
     pub fn show(&mut self, shelf: Shelf, name: &str) {
         if shelf == Shelf::Scenes {
-            if self.scene != name {
-                self.scene = name.into();
-                self.chosen.clear();
-                self.look_at_start();
-            }
+            self.turn_to(name);
             self.space = Space::Scene;
         } else {
             self.open.insert(shelf, name.into());
@@ -361,14 +383,76 @@ impl Desk {
     }
 
     fn undo(&mut self, again: bool) {
+        let what = if again { self.history.names().1.next() } else { self.history.names().0.next() }.cloned();
         let Some(edits) = (if again { self.history.redo() } else { self.history.undo() }) else {
             self.hear.push(Hear::Click(3));
             return;
         };
-        let back = Arc::make_mut(&mut self.project).change_all(&edits);
+        let back = self.make(&edits);
         if again { self.history.redid(back) } else { self.history.undid(back) }
         self.changed(&edits);
         self.hear.push(Hear::Click(2));
+        if let Some(w) = what.filter(|w| !w.is_empty()) {
+            self.note = Some((format!("{}: {w}", if again { "Again" } else { "Taken back" }), false, NOTE * 0.5));
+        }
+    }
+    /// The steps so far, to go back to any of them with one click.
+    fn steps(&mut self, ui: &mut egui::Ui) {
+        /// So many are listed each way.
+        const MANY: usize = 14;
+        ui.set_max_width(parts::MENU + 40.0);
+        let (done, undone) = self.history.names();
+        let (done, mut undone): (Vec<String>, Vec<String>) = (done.take(MANY).cloned().collect(), undone.take(MANY).cloned().collect());
+        undone.reverse();
+        let word = |w: &str| if w.is_empty() { "A change".to_string() } else { w.to_string() };
+        let mut to = None;
+        ui.label(theme::dim("What was done, the newest on top"));
+        for (i, w) in undone.iter().enumerate() {
+            if parts::act(ui, word(w)).tip("Taken back. A click makes it again").clicked() {
+                to = Some((true, undone.len() - i));
+            }
+        }
+        if !undone.is_empty() {
+            parts::rule(ui);
+        }
+        for (i, w) in done.iter().enumerate() {
+            if parts::Entry::new(i == 0, &word(w)).show(ui).tip("Back to how it was right after this").clicked() && i > 0 {
+                to = Some((false, i));
+                ui.close();
+            }
+        }
+        if done.is_empty() && undone.is_empty() {
+            ui.label(theme::dim("Nothing yet"));
+        }
+        if let Some((again, many)) = to {
+            (0..many).for_each(|_| self.undo(again));
+        }
+    }
+    /// Changes the project, and gives what takes it back. Nobody else holds it meanwhile, or all
+    /// of it would have to be copied; and the view is told what is new instead of beginning anew.
+    fn make(&mut self, edits: &[Edit]) -> Vec<Edit> {
+        let fits = self.stage.as_ref().is_some_and(|s| Arc::ptr_eq(&s.0, &self.project));
+        if let Some((held, _, stage)) = &mut self.stage {
+            *held = Arc::default();
+            stage.lend();
+        }
+        self.drawer.lend();
+        let back = Arc::make_mut(&mut self.project).change_all(edits);
+        self.edition += 1;
+        let quiet = |s: &Shelf| matches!(s, Shelf::Scripts | Shelf::Sounds | Shelf::Songs);
+        let things = edits.iter().any(|e| matches!(e, Edit::Thing { shelf, .. } if !quiet(shelf)));
+        let mut anew = true;
+        if let Some((held, _, stage)) = self.stage.as_mut().filter(|_| fits)
+            && stage.follow(self.project.clone(), edits)
+        {
+            // (Or nothing would be found under the hand.)
+            stage.solidify();
+            stage.cues.clear();
+            *held = self.project.clone();
+            anew = false;
+        }
+        self.drawer.renew(&self.project, things, anew);
+        back
     }
     /// The project has just been changed like this.
     fn changed(&mut self, edits: &[Edit]) {
@@ -387,11 +471,13 @@ impl Desk {
     /// Makes what was asked for. `more`: a slider is still held, so it is all one step.
     fn settle(&mut self, more: bool) {
         for edits in std::mem::take(&mut self.queue) {
-            let back = Arc::make_mut(&mut self.project).change_all(&edits);
+            let back = self.make(&edits);
             if back.is_empty() {
                 continue;
             }
+            let words = told(&back, &self.project);
             if self.stroke { self.history.join(back, more) } else { self.history.keep(back, more) }
+            self.history.name(|| words);
             self.changed(&edits);
         }
         if !more {
@@ -582,7 +668,12 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
     let d = &mut *desk;
     let dt = time.delta_secs().min(0.1);
     d.clock += dt;
-    work.follow(&d.project, player::SHELF, &mut kit.speaker);
+    let began = std::time::Instant::now();
+    if d.heard != Some(d.edition) {
+        d.heard = Some(d.edition);
+        work.follow(&d.project, player::SHELF, &mut kit.speaker);
+    }
+    d.parts.note("follow", began);
     work.deliver(&mut kit.speaker);
     if let Some(leave) = d.leave.take() {
         kit.leave.write(leave);
@@ -604,6 +695,11 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
     kit.shell.desk = !d.held;
     kit.speaker.drive = 0.6;
     kit.speaker.song = crate::session::NO_SONG;
+    if std::mem::take(&mut d.flip) {
+        let on = kit.settings.on("fullscreen");
+        kit.settings.set("fullscreen", if on { 0.0 } else { 1.0 });
+        d.loud.2 = true;
+    }
     match d.loud.1.take() {
         Some(v) => {
             kit.settings.set("volume", v);
@@ -669,7 +765,10 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
         }
         return;
     }
+    let began = std::time::Instant::now();
     d.staged();
+    d.parts.note("staged", began);
+    let began = std::time::Instant::now();
     let chosen = d.chosen_there();
     let sight = d.orbit.sight();
     if let Some((_, _, stage)) = &mut d.stage {
@@ -694,6 +793,7 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
         }
         kit.easel.wider = wide;
     }
+    d.parts.note("scene", began);
 }
 
 /// The desk itself.
@@ -701,6 +801,7 @@ fn face(mut contexts: EguiContexts, mut desk: NonSendMut<Desk>, menu: Res<Menu>,
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let ctx = ctx.clone();
     let d = &mut *desk;
+    let began = std::time::Instant::now();
     if !d.dressed {
         d.dressed = true;
         theme::dress(&ctx);
@@ -716,10 +817,12 @@ fn face(mut contexts: EguiContexts, mut desk: NonSendMut<Desk>, menu: Res<Menu>,
         d.home_page(ui);
     } else {
         d.shortcuts(&ctx);
+        d.follow_places();
         egui::Panel::top("bar").frame(egui::Frame::new().fill(theme::BASE).inner_margin(egui::Margin::symmetric(8, 7))).show(ui, |ui| d.bar(ui));
         egui::Panel::left("rail").exact_size(68.0).resizable(false).frame(egui::Frame::new().fill(theme::BASE).inner_margin(egui::Margin { left: 4, right: 4, top: 4, bottom: 6 })).show(ui, |ui| d.rail(ui));
         d.foot(ui, &menu);
-        if d.space != Space::Help && d.space != Space::Game {
+        let sides = !d.tabs.wide;
+        if sides && d.space != Space::Help && d.space != Space::Game {
             egui::Panel::left("left").default_size(236.0).size_range(170.0..=420.0).show(ui, |ui| d.left(ui));
         }
         // Fields belong to the thing they are about: what is typed into one, and what can be taken
@@ -727,7 +830,7 @@ fn face(mut contexts: EguiContexts, mut desk: NonSendMut<Desk>, menu: Res<Menu>,
         let about = (d.folder.clone(), d.scene.clone(), d.chosen.last().copied(), if let Space::Bench(s) = d.space { d.opened(s) } else { None });
         ui.push_id(about, |ui| match d.space {
             Space::Scene => {
-                egui::Panel::right("right").default_size(296.0).size_range(230.0..=520.0).show(ui, |ui| d.inspector(ui));
+                if sides { egui::Panel::right("right").default_size(296.0).size_range(230.0..=520.0).show(ui, |ui| d.inspector(ui)); }
                 d.view(ui);
             }
             Space::Bench(Shelf::Scripts) => d.code_space(ui),
@@ -742,15 +845,20 @@ fn face(mut contexts: EguiContexts, mut desk: NonSendMut<Desk>, menu: Res<Menu>,
     }
     d.seek_box(&ctx);
     d.ship_box(&ctx);
-    d.boxed = d.tree.boxed() || d.seek.is_some() || egui::Popup::is_any_open(&ctx);
+    d.gallery_sheet(&ctx);
+    d.keys_sheet(&ctx);
+    if let Some(words) = d.words.take() {
+        ctx.copy_text(words);
+    }
+    d.boxed = d.tree.boxed() || d.keys.is_some() || d.seek.is_some() || egui::Popup::is_any_open(&ctx);
     d.adder(&ctx);
     d.namer(&ctx);
     let dt = time.delta_secs();
     if let Some((words, wrong, left)) = &mut d.note {
         *left -= dt;
         let c = if *wrong { BAD } else { GO };
-        egui::Area::new("note".into()).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -40.0]).order(egui::Order::Tooltip).interactable(false).show(&ctx, |ui| {
-            egui::Frame::new().fill(theme::BASE).stroke(egui::Stroke::new(1.5, c)).corner_radius(6).inner_margin(egui::Margin::symmetric(16, 9)).show(ui, |ui| ui.label(RichText::new(words.as_str()).font(theme::heavy(13.0)).color(c)));
+        egui::Area::new("note".into()).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -40.0 + 26.0 * (1.0 - ctx.animate_bool_with_time("note is up".into(), *left > 0.15, 0.14))]).order(egui::Order::Tooltip).interactable(false).show(&ctx, |ui| {
+            egui::Frame::new().fill(theme::BASE).stroke(egui::Stroke::new(1.5, c)).corner_radius(6).inner_margin(egui::Margin::symmetric(16, 9)).show(ui, |ui| ui.label(RichText::new(words.as_str()).font(theme::heavy(14.0)).color(c)));
         });
         if *left < 0.0 {
             d.note = None;
@@ -758,94 +866,73 @@ fn face(mut contexts: EguiContexts, mut desk: NonSendMut<Desk>, menu: Res<Menu>,
     }
     d.pad.draw(&ctx, &menu);
     let more = ctx.input(|i| i.pointer.any_down()) || ctx.text_edit_focused();
+    d.parts.note("face", began);
+    let began = std::time::Instant::now();
     d.settle(more);
+    d.parts.note("settle", began);
     if !more {
         d.remember();
     }
     if let Some(since) = &mut d.unsaved {
         *since += dt;
         if *since > CALM && !ctx.input(|i| i.pointer.any_down()) {
+            let began = std::time::Instant::now();
             d.save();
+            d.parts.note("save", began);
         }
     }
+    d.parts.frame();
 }
 
 impl Desk {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         self.debug_keys(ctx);
-        let hit = |m: M, k: K| ctx.input_mut(|i| i.consume_key(m, k));
-        if hit(M::NONE, K::F5) {
-            self.play(false);
-        }
-        if hit(M::NONE, K::F6) {
-            self.play(true);
-        }
-        if hit(M::NONE, K::F8) {
-            self.stop();
-        }
-        if hit(M::NONE, K::F7) && self.session.is_some() {
-            self.halted = !self.halted;
-        }
-        // (Who writes a script asks what the word at the cursor means.)
-        let writes = self.space == Space::Bench(Shelf::Scripts) && ctx.text_edit_focused();
-        if !writes && hit(M::NONE, K::F1) {
-            self.space = Space::Help;
-        }
-        // Out of the game that runs, and back into it with a click.
+        // (Who plays has all keys but these.)
         if self.held {
-            if hit(M::NONE, K::Escape) && !self.session.as_ref().is_some_and(|s| s.claims) {
+            let hit = |k: K| ctx.input_mut(|i| i.consume_key(M::NONE, k));
+            if hit(K::F5) {
+                self.play(false);
+            }
+            if hit(K::F6) {
+                self.play(true);
+            }
+            if hit(K::F7) {
+                self.halted = !self.halted;
+            }
+            if hit(K::F8) {
+                self.stop();
+            }
+            // Out of the game that runs, and back into it with a click.
+            if hit(K::Escape) && !self.session.as_ref().is_some_and(|s| s.claims) {
                 self.held = false;
             }
             return;
         }
-        // (From a page one was led to by a word, back to the word.)
-        if self.space == Space::Help && self.opened(Shelf::Scripts).is_some() && hit(M::ALT, K::ArrowLeft) {
-            self.space = Space::Bench(Shelf::Scripts);
+        // (The two buttons at the thumb do what they do in a browser.)
+        let (back, ahead) = ctx.input(|i| (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2)));
+        if back || ahead {
+            self.walk_back(ahead);
         }
-        if hit(M::COMMAND, K::S) {
-            self.save_now();
-        }
-        // (In a script Ctrl+P goes to its own places; Ctrl+K is the same everywhere.)
-        if hit(M::COMMAND, K::K) || self.space != Space::Bench(Shelf::Scripts) && hit(M::COMMAND, K::P) {
-            self.seek();
-        }
-        if ctx.text_edit_focused() {
+        if self.boxed || self.keys.is_some() {
             return;
         }
-        if hit(M::COMMAND | M::SHIFT, K::Z) || hit(M::COMMAND, K::Y) {
-            self.undo(true);
-        } else if hit(M::COMMAND, K::Z) {
-            self.undo(false);
+        self.act_by_key(ctx);
+        if ctx.text_edit_focused() || self.space != Space::Scene {
+            return;
         }
-        for (i, space) in SPACES.iter().enumerate() {
-            if let Some(k) = K::from_name(&format!("{}", i + 1)) && hit(M::ALT, k) {
-                self.space = space.0;
-            }
+        // (Copying arrives as an event of its own.)
+        let (copy, cut, paste) = ctx.input(|i| (i.events.contains(&egui::Event::Copy), i.events.contains(&egui::Event::Cut), i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))));
+        if copy || cut {
+            self.copy();
         }
-        if self.space == Space::Scene {
-            if hit(M::NONE, K::Delete) || hit(M::NONE, K::Backspace) {
-                self.remove_chosen();
-            }
-            if hit(M::COMMAND, K::D) {
-                self.double();
-            }
-            // (Copying arrives as an event of its own.)
-            let (copy, cut, paste) = ctx.input(|i| (i.events.contains(&egui::Event::Copy), i.events.contains(&egui::Event::Cut), i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))));
-            if copy || cut {
-                self.copy();
-            }
-            if cut {
-                self.remove_chosen();
-            }
-            if paste {
-                let under = self.node().map(|n| if n.parent == 0 { n.id } else { n.parent }).or(self.sheet().and_then(Scene::top).map(|t| t.id)).unwrap_or(0);
-                self.paste(under);
-            }
-            self.arrange_keys(ctx);
-            if hit(M::COMMAND, K::A) || hit(M::SHIFT, K::A) {
-                self.tree.adding = Some(String::new());
-            }
+        if cut {
+            self.remove_chosen();
         }
+        if paste {
+            let under = self.node().map(|n| if n.parent == 0 { n.id } else { n.parent }).or(self.sheet().and_then(Scene::top).map(|t| t.id)).unwrap_or(0);
+            self.paste(under);
+        }
+        self.arrange_keys(ctx);
     }
 
     /// The workspaces, one under the other at the left edge.
@@ -858,7 +945,7 @@ impl Desk {
                 Space::Game => Icon::Game,
                 Space::Help => Icon::Help,
             };
-            if parts::rail(ui, self.space == *space, icon, name).tip(format!("{about} (Alt+{})", i + 1)).clicked() {
+            if parts::rail(ui, self.space == *space, icon, name).tip(format!("{about} ({})", keys::written((M::COMMAND, [K::F2, K::F3, K::F4, K::F5, K::F6, K::F7, K::F8, K::F9, K::F1][i])))).clicked() {
                 self.space = *space;
                 self.hear.push(Hear::Click(0));
             }
@@ -880,7 +967,7 @@ impl Desk {
                 ui.painter().galley(r.rect.center() - g.size() * 0.5, g, HOT);
                 r.tip("Save, versions, and making a program of the game")
             };
-            egui::Popup::menu(&r).gap(4.0).show(|ui| { ui.set_max_width(parts::MENU); self.file_menu(ui) });
+            parts::popup(&r).gap(4.0).show(|ui| { ui.set_max_width(parts::MENU); self.file_menu(ui) });
             parts::rule(ui);
             ui.label(RichText::new(self.project.about.title.clone()).font(theme::heavy(14.0)).color(theme::INK));
             let saved = self.unsaved.is_none();
@@ -914,6 +1001,8 @@ impl Desk {
                     }
                 }
                 parts::rule(ui);
+                let r = theme::sign(ui, Icon::Down, "All steps, to go back to any of them");
+                parts::popup(&r).show(|ui| self.steps(ui));
                 let (back, again) = self.history.depth();
                 if ui.add_enabled_ui(again > 0, |ui| theme::press(ui, Icon::Redo, "", Press::Quiet)).inner.tip("Does it again (Ctrl+Y)").clicked() {
                     self.undo(true);
@@ -927,8 +1016,8 @@ impl Desk {
                     ui.painter().rect(rect, theme::ROUND, theme::WELL, egui::Stroke::new(1.0, if r.hovered() { theme::EDGE_OVER } else { theme::EDGE }), egui::StrokeKind::Inside);
                     icons::draw(ui.painter(), Icon::Find, rect.left_center() + egui::vec2(15.0, 0.0), 13.0, DIM);
                     if rect.width() > 150.0 {
-                        ui.painter().text(rect.left_center() + egui::vec2(28.0, 0.0), egui::Align2::LEFT_CENTER, "Find anything", egui::FontId::proportional(13.0), DIM);
-                        ui.painter().text(rect.right_center() - egui::vec2(9.0, 0.0), egui::Align2::RIGHT_CENTER, "Ctrl K", egui::FontId::proportional(11.5), theme::FAINT);
+                        ui.painter().text(rect.left_center() + egui::vec2(28.0, 0.0), egui::Align2::LEFT_CENTER, "Find anything", egui::FontId::proportional(14.0), DIM);
+                        ui.painter().text(rect.right_center() - egui::vec2(9.0, 0.0), egui::Align2::RIGHT_CENTER, "Ctrl K", egui::FontId::proportional(12.0), theme::FAINT);
                     }
                     if r.tip("Scenes, nodes, functions, what to do, words of the manual (Ctrl+K)").clicked() {
                         self.seek();
@@ -948,20 +1037,33 @@ impl Desk {
         if parts::act(ui, "Make a program of it").tip("One file that anybody can start, for Windows, Linux or this computer").clicked() {
             self.ship();
         }
-        if parts::act(ui, "Open another game").clicked() {
-            self.settle(false);
-            if self.save() {
-                self.stop();
-                self.folder = None;
-                self.home = Default::default();
-            }
+        if parts::act(ui, "Open another game (Ctrl+Shift+Q)").clicked() {
+            self.shut_game();
         }
         parts::rule(ui);
-        if parts::act(ui, theme::nice(oz_shell::quit_label())).clicked() {
-            self.settle(false);
-            if self.save() {
-                self.leave = Some(oz_shell::Leave::Home);
-            }
+        if parts::act(ui, "All keys (Ctrl+/)").clicked() {
+            self.keys = Some(String::new());
+        }
+        parts::rule(ui);
+        if parts::act_key(ui, theme::nice(oz_shell::quit_label()), "Ctrl+Q").clicked() {
+            self.quit();
+        }
+    }
+    /// Back to the first page.
+    fn shut_game(&mut self) {
+        self.settle(false);
+        if self.save() {
+            self.bug_now();
+            self.stop();
+            self.folder = None;
+            self.home = Default::default();
+        }
+    }
+    fn quit(&mut self) {
+        self.settle(false);
+        if self.save() {
+            self.bug_now();
+            self.leave = Some(oz_shell::Leave::Home);
         }
     }
 
@@ -975,6 +1077,34 @@ impl Desk {
             self.shelves(ui);
         }
     }
+}
+
+/// A step in words, from what takes it back and the project as it is now.
+fn told(back: &[Edit], now: &Project) -> String {
+    let one = |e: &Edit| match e {
+        Edit::Cut { scene, id } => format!("Added {}", now.scenes.get(scene).and_then(|s| s.node(*id)).map_or("a node", |n| &n.name)),
+        Edit::Node { scene, node, .. } => match now.scenes.get(scene).and_then(|s| s.node(node.id)) {
+            None => format!("Removed {}", node.name),
+            Some(n) if n.name != node.name => format!("Renamed {} to {}", node.name, n.name),
+            Some(n) if n.parent != node.parent => format!("Put {} elsewhere", n.name),
+            Some(n) if n.place.at != node.place.at => format!("Moved {}", n.name),
+            Some(n) if n.place.turn != node.place.turn => format!("Turned {}", n.name),
+            Some(n) if n.place.size != node.place.size => format!("Sized {}", n.name),
+            Some(n) if n.hidden != node.hidden => format!("{} {}", if n.hidden { "Hid" } else { "Showed" }, n.name),
+            Some(n) if n.script != node.script => format!("Script of {}", n.name),
+            Some(n) => match n.kind.props().find(|p| n.get(p.name) != node.get(p.name)) {
+                Some(p) => format!("{} of {}", theme::nice(p.name), n.name),
+                None => format!("Changed {}", n.name),
+            },
+        },
+        Edit::Thing { shelf, name, text } => {
+            let there = now.names(*shelf).contains(name);
+            format!("{} {} {}", if text.is_none() { "Made" } else if there { "Changed" } else { "Removed" }, shelf.one(), theme::nice(name))
+        }
+        Edit::About(_) => "Changed the game".into(),
+    };
+    let Some(first) = back.last() else { return String::new() };
+    if back.len() > 1 { format!("{} and {} more", one(first), back.len() - 1) } else { one(first) }
 }
 
 /// The workspaces, as they stand in the bar.

@@ -30,6 +30,7 @@ struct Kept {
     watches: Vec<String>,
     pass_errors: bool,
     tabs: Vec<String>,
+    seat: super::tabs::Seat,
 }
 /// Its file in the game's folder.
 const FILE: &str = "desk.json";
@@ -78,6 +79,8 @@ pub struct Bug {
     /// It has just been asked for.
     pub fresh: bool,
     kept: Kept,
+    /// When it was looked whether that is still so.
+    written: f32,
 }
 
 enum Act {
@@ -121,10 +124,23 @@ impl Desk {
         let kept: Kept = fs::read_to_string(folder.join(FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         self.bug = Bug { stops: kept.stops.clone(), watches: kept.watches.clone(), pass_errors: kept.pass_errors, kept: kept.clone(), ..Bug::default() };
         self.code.tabs = kept.tabs;
+        self.sit(kept.seat);
     }
     /// Writes it, if it has changed.
+    pub(super) fn bug_now(&mut self) {
+        self.orbit.aim = None;
+        self.bug.written = f32::MAX;
+        self.remember();
+    }
+    /// The same, now and then.
     pub(super) fn remember(&mut self) {
-        let now = Kept { stops: self.bug.stops.clone(), watches: self.bug.watches.clone(), pass_errors: self.bug.pass_errors, tabs: self.code.tabs.clone() };
+        /// Not more often than this, in seconds: looking around changes it all the time.
+        const OFTEN: f32 = 1.5;
+        if self.orbit.aim.is_some() || self.clock - self.bug.written < OFTEN && self.clock >= self.bug.written {
+            return;
+        }
+        self.bug.written = self.clock;
+        let now = Kept { stops: self.bug.stops.clone(), watches: self.bug.watches.clone(), pass_errors: self.bug.pass_errors, tabs: self.code.tabs.clone(), seat: self.seat() };
         if now != self.bug.kept && let Some(folder) = self.folder.as_ref().filter(|f| f.exists()) {
             // (Nothing is lost with it, so nobody is told if it cannot be written.)
             let _ = fs::write(folder.join(FILE), serde_json::to_string_pretty(&now).unwrap_or_default());
@@ -316,7 +332,7 @@ impl Desk {
         }
         let hit = |m: M, k: K| ctx.input_mut(|i| i.consume_key(m, k));
         if self.halt().is_some() {
-            for (m, k, how) in [(M::SHIFT, K::F11, Go::Out), (M::NONE, K::F11, Go::Into), (M::NONE, K::F10, Go::Over), (M::NONE, K::F5, Go::On), (M::NONE, K::F7, Go::On)] {
+            for (m, k, how) in [(M::SHIFT, K::F11, Go::Out), (M::NONE, K::F11, Go::Into), (M::NONE, K::F10, Go::Over), (M::NONE, K::F5, Go::On), (M::NONE, K::F12, Go::On), (M::NONE, K::F7, Go::On)] {
                 if hit(m, k) {
                     return self.go_on(how);
                 }
@@ -386,7 +402,7 @@ impl Desk {
                 self.held = true;
             }
             if !self.held {
-                painter.text(rect.center_bottom() - vec2(0.0, 16.0), Align2::CENTER_CENTER, if self.halted { "Time stands still" } else { "Click to play" }, theme::heavy(13.0), HOT);
+                painter.text(rect.center_bottom() - vec2(0.0, 16.0), Align2::CENTER_CENTER, if self.halted { "Time stands still" } else { "Click to play" }, theme::heavy(14.0), HOT);
             }
         }
         // (Only the picture is seen through.)
@@ -452,7 +468,7 @@ impl Desk {
         egui::Frame::new().fill(ink.gamma_multiply(0.13)).stroke(Stroke::new(1.0, ink.gamma_multiply(0.6))).corner_radius(theme::ROUND).inner_margin(egui::Margin::symmetric(9, 6)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(words).font(theme::heavy(13.0)).color(ink));
+                ui.label(RichText::new(words).font(theme::heavy(14.0)).color(ink));
                 ui.label(RichText::new(format!("{}:{}", f.script, f.line)).font(theme::code(12.0)).color(SOFT));
             });
             if let Some(e) = more {
@@ -475,7 +491,7 @@ impl Desk {
                 let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 21.0), Sense::click());
                 let on = i == self.bug.frame;
                 if on || r.hovered() {
-                    ui.painter().rect_filled(rect, 4.0, if on { theme::LIT } else { theme::OVER });
+                    if on { parts::glow(ui.painter(), rect, 5.0, 0.0) } else { ui.painter().rect_filled(rect, 5.0, theme::OVER); }
                 }
                 if i == 0 {
                     icons::draw(ui.painter(), Icon::Right, rect.left_center() + vec2(9.0, 0.0), 9.0, HOT);
@@ -488,7 +504,7 @@ impl Desk {
                 let p = ui.painter().with_clip_rect(rect);
                 let end = p.text(rect.left_center() + vec2(18.0, 0.0), Align2::LEFT_CENTER, name, theme::code(12.0), if on { HOT } else { INK }).right();
                 p.text(egui::pos2(end + 8.0, rect.center().y), Align2::LEFT_CENTER, format!("{}:{}", f.script, f.line), theme::code(11.0), DIM);
-                p.text(rect.right_center() - vec2(6.0, 0.0), Align2::RIGHT_CENTER, self.name_of(f.who), egui::FontId::proportional(11.5), theme::SOFT);
+                p.text(rect.right_center() - vec2(6.0, 0.0), Align2::RIGHT_CENTER, self.name_of(f.who), egui::FontId::proportional(12.0), theme::SOFT);
                 if r.clicked() {
                     look = Some(i);
                 }
@@ -755,7 +771,10 @@ mod tests {
         d.carry_stops("t", text, &format!("-- new\n{text}"));
         assert_eq!(lines(&d), before.iter().map(|l| l + 1).collect::<Vec<_>>());
         d.bug.watches.push("hp * 2".into());
+        // (Not at once while one works; but whoever leaves takes all of it along.)
         d.remember();
+        assert!(!folder.join(FILE).exists());
+        d.bug_now();
         let mut other = Desk::new();
         other.folder = Some(folder.clone());
         other.recall();

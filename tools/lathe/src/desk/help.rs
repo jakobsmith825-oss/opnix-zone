@@ -64,7 +64,7 @@ pub fn entry(ui: &mut egui::Ui, e: &Entry) {
         }
         let mut job = egui::text::LayoutJob::default();
         for (i, part) in parts.into_iter().enumerate() {
-            let (font_id, color) = if i % 2 == 1 { (theme::code(12.0), HOT) } else { (egui::FontId::proportional(13.5), INK) };
+            let (font_id, color) = if i % 2 == 1 { (theme::code(12.0), HOT) } else { (egui::FontId::proportional(14.0), INK) };
             job.append(part, 0.0, egui::TextFormat { font_id, color, ..Default::default() });
         }
         ui.add(egui::Label::new(job).wrap());
@@ -98,7 +98,7 @@ impl Desk {
                     }
                     for g in Group::ALL {
                         ui.add_space(6.0);
-                        ui.label(RichText::new(theme::nice(g.title())).size(12.5).color(theme::of_group(g)));
+                        ui.label(RichText::new(theme::nice(g.title())).size(13.0).color(theme::of_group(g)));
                         for k in Kind::ALL.iter().filter(|k| k.facts().group == g) {
                             line(ui, k.facts().name, k.facts().name);
                         }

@@ -8,6 +8,8 @@ use oz_lathe::{doc::Shelf, kinds::Kind};
 const SHEET: f32 = 16.0;
 /// How wide a stroke is on it.
 const PEN: f32 = 1.5;
+/// And at least, in points: thinner ones look gray.
+const LEAST: f32 = 1.3;
 
 /// One stroke of a picture.
 enum S {
@@ -101,7 +103,12 @@ pub enum Icon {
     Out,
     /// Fastened.
     Lock,
+    /// It is the one.
+    Check,
 }
+
+/// All that are not of a kind of node or a shelf.
+pub const OWN: [Icon; 36] = [Icon::Game, Icon::Help, Icon::Play, Icon::Stop, Icon::Halt, Icon::Whole, Icon::Undo, Icon::Redo, Icon::Plus, Icon::Cross, Icon::Eye, Icon::Shut, Icon::Up, Icon::Down, Icon::Right, Icon::Left, Icon::Flip, Icon::Find, Icon::Pick, Icon::Move, Icon::Turn, Icon::Pen, Icon::Brush, Icon::Both, Icon::First, Icon::Last, Icon::Size, Icon::Folder, Icon::Leave, Icon::Back, Icon::Dice, Icon::Over, Icon::Into, Icon::Out, Icon::Lock, Icon::Check];
 
 const EYE: S = Loop(&[(1.5, 8.0), (4.5, 4.6), (8.0, 3.6), (11.5, 4.6), (14.5, 8.0), (11.5, 11.4), (8.0, 12.4), (4.5, 11.4)]);
 
@@ -187,6 +194,7 @@ fn strokes(icon: Icon) -> &'static [S] {
         Icon::Back => &[Line(&[(7.2, 3.4), (2.6, 8.0), (7.2, 12.6)]), Line(&[(2.8, 8.0), (13.4, 8.0)])],
         Icon::Over => &[Line(&[(2.0, 9.0), (3.6, 5.4), (8.0, 3.6), (12.0, 5.4), (13.6, 8.6)]), Line(&[(10.2, 7.6), (13.7, 8.8), (15.0, 5.4)]), Dot(8.0, 12.0, 1.8)],
         Icon::Into => &[Line(&[(8.0, 1.6), (8.0, 8.8)]), Line(&[(4.8, 5.8), (8.0, 9.0), (11.2, 5.8)]), Dot(8.0, 13.0, 1.8)],
+        Icon::Check => &[Line(&[(3.0, 8.6), (6.6, 12.0), (13.0, 4.6)])],
         Icon::Lock => &[Loop(&[(3.5, 7.5), (12.5, 7.5), (12.5, 14.0), (3.5, 14.0)]), Line(&[(5.2, 7.5), (5.2, 4.2), (6.6, 2.4), (9.4, 2.4), (10.8, 4.2), (10.8, 7.5)]), Dot(8.0, 10.8, 1.2)],
         Icon::Out => &[Line(&[(8.0, 9.4), (8.0, 2.2)]), Line(&[(4.8, 5.2), (8.0, 2.0), (11.2, 5.2)]), Dot(8.0, 13.0, 1.8)],
         Icon::Dice => &[Loop(&[(2.4, 2.4), (13.6, 2.4), (13.6, 13.6), (2.4, 13.6)]), Dot(5.4, 5.4, 1.2), Dot(10.6, 5.4, 1.2), Dot(8.0, 8.0, 1.2), Dot(5.4, 10.6, 1.2), Dot(10.6, 10.6, 1.2)],
@@ -198,18 +206,41 @@ pub fn draw(painter: &Painter, icon: Icon, middle: Pos2, size: f32, color: Color
     let k = size / SHEET;
     let from = Rect::from_center_size(middle, vec2(size, size)).min;
     let at = |(x, y): (f32, f32)| pos2(from.x + x * k, from.y + y * k);
-    let pen = Stroke::new((PEN * k).max(1.0), color);
+    let px = painter.pixels_per_point();
+    // (A stroke of nearly two pixels becomes one of two, and so on.)
+    const NEARLY: f32 = 1.6;
+    let wide = (PEN * k).max(LEAST) * px;
+    let wide = if wide > NEARLY { wide.round() } else { wide };
+    let pen = Stroke::new(wide / px, color);
+    let odd = wide <= NEARLY || wide as i32 % 2 == 1;
+    let mid = |v: f32| if odd { ((v * px).floor() + 0.5) / px } else { (v * px).round() / px };
+    let edge = |v: f32| (v * px).round() / px;
+    // Upright and level strokes run along the middle of a row of pixels, and filled shapes end
+    // where one ends. Between two rows they would be twice as wide and half as bright.
+    let even = |p: &[(f32, f32)], round: bool, to: &dyn Fn(f32) -> f32| -> Vec<Pos2> {
+        let many = p.len();
+        p.iter().enumerate().map(|(i, a)| {
+            let beside = [if i > 0 { Some(p[i - 1]) } else if round { Some(p[many - 1]) } else { None }, if i + 1 < many { Some(p[i + 1]) } else if round { Some(p[0]) } else { None }];
+            let mut to_ = at(*a);
+            if beside.iter().flatten().any(|b| b.0 == a.0) {
+                to_.x = to(to_.x);
+            }
+            if beside.iter().flatten().any(|b| b.1 == a.1) {
+                to_.y = to(to_.y);
+            }
+            to_
+        }).collect()
+    };
     for s in strokes(icon) {
         match s {
             Line(p) => {
-                // (Round where it bends and ends.)
-                painter.add(Shape::line(p.iter().map(|p| at(*p)).collect(), pen));
+                painter.add(Shape::line(even(p, false, &mid), pen));
             }
             Loop(p) => {
-                painter.add(Shape::closed_line(p.iter().map(|p| at(*p)).collect(), pen));
+                painter.add(Shape::closed_line(even(p, true, &mid), pen));
             }
             Full(p) => {
-                painter.add(Shape::convex_polygon(p.iter().map(|p| at(*p)).collect(), color, Stroke::NONE));
+                painter.add(Shape::convex_polygon(even(p, true, &edge), color, Stroke::NONE));
             }
             Ring(x, y, r) => {
                 painter.circle_stroke(at((*x, *y)), r * k, pen);
@@ -227,8 +258,7 @@ mod tests {
 
     #[test]
     fn everything_has_a_picture_that_stays_on_its_sheet() {
-        let own = [Icon::Game, Icon::Help, Icon::Play, Icon::Stop, Icon::Halt, Icon::Whole, Icon::Undo, Icon::Redo, Icon::Plus, Icon::Cross, Icon::Eye, Icon::Shut, Icon::Up, Icon::Down, Icon::Right, Icon::Left, Icon::Flip, Icon::Find, Icon::Pick, Icon::Move, Icon::Turn, Icon::Pen, Icon::Brush, Icon::Both, Icon::First, Icon::Last, Icon::Size, Icon::Folder, Icon::Leave, Icon::Back, Icon::Dice, Icon::Over, Icon::Into, Icon::Out, Icon::Lock];
-        for icon in Kind::ALL.iter().map(|k| Icon::Kind(*k)).chain(Shelf::ALL.map(Icon::Shelf)).chain(own) {
+        for icon in Kind::ALL.iter().map(|k| Icon::Kind(*k)).chain(Shelf::ALL.map(Icon::Shelf)).chain(OWN) {
             assert!(!strokes(icon).is_empty(), "{icon:?}");
             let on = |v: f32| (0.0..=SHEET).contains(&v);
             for s in strokes(icon) {

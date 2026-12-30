@@ -14,6 +14,8 @@ pub struct Seek {
     at: usize,
     /// Not everything, but where this is used.
     uses: Option<(Shelf, String)>,
+    /// Only what is on this shelf.
+    only: Option<Shelf>,
     /// All there is, as long as the project is the same.
     all: Option<(Arc<Project>, Vec<Found>)>,
 }
@@ -36,33 +38,6 @@ enum Act {
     Line(String, usize),
     Page(String),
 }
-
-/// What can be done from anywhere: its name, its keys, its picture.
-const DEEDS: &[(&str, &str, Icon, fn(&mut Desk))] = &[
-    ("Play", "F5", Icon::Play, |d| d.play(false)),
-    ("Play this scene", "F6", Icon::Play, |d| d.play(true)),
-    ("Stop", "F8", Icon::Stop, |d| d.stop()),
-    ("Whole game", "", Icon::Whole, |d| d.play_whole()),
-    ("Save", "Ctrl+S", Icon::Folder, |d| d.save_now()),
-    ("Keep this version", "", Icon::Folder, |d| d.keep_version()),
-    ("Make a program of it (export)", "", Icon::Folder, |d| d.ship()),
-    ("Lay out the screen", "B", Icon::Kind(Kind::Menu), |d| { d.space = Space::Scene; d.screen.on = !d.screen.on; }),
-    ("Undo", "Ctrl+Z", Icon::Undo, |d| d.undo(false)),
-    ("Redo", "Ctrl+Y", Icon::Redo, |d| d.undo(true)),
-    ("Add a node", "Shift+A", Icon::Plus, |d| { d.space = Space::Scene; d.tree.adding = Some(String::new()); }),
-    ("Double", "Ctrl+D", Icon::Plus, |d| d.double()),
-    ("Group", "Ctrl+G", Icon::Kind(Kind::Group), |d| d.group()),
-    ("Out of the group", "Ctrl+Shift+G", Icon::Out, |d| d.ungroup()),
-    ("Drop to the ground", "End", Icon::Down, |d| d.drop_down()),
-    ("Repeat in a line, a grid or a ring", "", Icon::Plus, |d| { d.space = Space::Scene; d.repeat(); }),
-    ("Strew trees and stones about", "", Icon::Brush, |d| { d.space = Space::Scene; d.begin_scatter(); }),
-    ("Mix up turns and sizes", "", Icon::Dice, |d| d.mix_up()),
-    ("Look at the last one chosen", "", Icon::Eye, |d| d.face_last()),
-    ("Put it where I look from", "", Icon::Kind(Kind::Camera), |d| d.where_i_look()),
-    ("Hide or show", "H", Icon::Shut, |d| d.hide_or_show()),
-    ("Fasten or free", "L", Icon::Lock, |d| d.lock_or_not()),
-    ("Numbers: how fast it runs", "", Icon::Halt, |d| d.cost.on = !d.cost.on),
-];
 
 /// How well something fits what was typed; less is better.
 fn worth(name: &str, home: &str, low: &str) -> Option<u8> {
@@ -88,7 +63,7 @@ fn worth(name: &str, home: &str, low: &str) -> Option<u8> {
 
 /// Everything of a project, and of the program.
 fn everything(p: &Project) -> Vec<Found> {
-    let mut out: Vec<Found> = DEEDS.iter().map(|(w, k, i, f)| Found { word: w.to_string(), home: k.to_string(), icon: *i, act: Act::Do(*f) }).collect();
+    let mut out: Vec<Found> = super::keys::deeds().map(|(w, k, i, f)| Found { word: w.to_string(), home: k, icon: i, act: Act::Do(f) }).collect();
     out.extend(SPACES.iter().map(|(s, w, about)| Found { word: w.to_string(), home: about.to_string(), icon: match s { Space::Bench(s) => Icon::Shelf(*s), Space::Scene => Icon::Shelf(Shelf::Scenes), Space::Game => Icon::Game, Space::Help => Icon::Help }, act: Act::Go(*s) }));
     for shelf in Shelf::ALL {
         out.extend(p.names(shelf).into_iter().map(|n| Found { word: n.clone(), home: shelf.folder().to_string(), icon: Icon::Shelf(shelf), act: Act::Open(shelf, n) }));
@@ -143,6 +118,12 @@ impl Desk {
         self.seek = Some(Seek { uses: Some((shelf, name.into())), ..Seek::default() });
     }
 
+    /// Opens it for one shelf.
+    pub(super) fn seek_shelf(&mut self, shelf: Shelf) {
+        self.seek = Some(Seek { only: Some(shelf), ..Seek::default() });
+        self.pad.ask();
+    }
+
     pub(super) fn seek_box(&mut self, ctx: &egui::Context) {
         const WIDE: f32 = 620.0;
         const SEEN: usize = 14;
@@ -153,7 +134,7 @@ impl Desk {
             s.all = Some((self.project.clone(), all));
         }
         let low = s.words.trim().to_lowercase();
-        let mut list: Vec<(u8, &Found)> = s.all.iter().flat_map(|a| &a.1).filter_map(|f| Some((worth(&f.word, &f.home, &low)?, f))).collect();
+        let mut list: Vec<(u8, &Found)> = s.all.iter().flat_map(|a| &a.1).filter(|f| s.only.is_none_or(|o| matches!(&f.act, Act::Open(shelf, _) if *shelf == o))).filter_map(|f| Some((worth(&f.word, &f.home, &low)?, f))).collect();
         list.sort_by_key(|f| (f.0, matches!(f.1.act, Act::Page(_)), f.1.word.len() * usize::from(!low.is_empty())));
         list.truncate(MANY);
         let hit = |k| ctx.input_mut(|i| i.count_and_consume_key(M::NONE, k) > 0);
@@ -172,9 +153,9 @@ impl Desk {
             parts::card().inner_margin(10).show(ui, |ui| {
                 ui.set_width(WIDE);
                 if let Some((_, name)) = &s.uses {
-                    theme::head(ui, &format!("Where {} is used", theme::nice(&name)));
+                    theme::head(ui, &format!("Where {} is used", theme::nice(name)));
                 }
-                let r = ui.add(theme::line(&mut s.words, "Find anything: a scene, a node, a function, what to do").finds());
+                let r = ui.add(theme::line(&mut s.words, &s.only.map_or("Find anything: a scene, a node, a function, what to do".to_string(), |o| format!("Which {}?", o.one()))).finds());
                 r.request_focus();
                 fresh = r.changed();
                 ui.add_space(5.0);
@@ -184,12 +165,12 @@ impl Desk {
                     let (rect, r) = ui.allocate_exact_size(vec2(WIDE, 28.0), egui::Sense::click());
                     let on = i == s.at;
                     if on || r.hovered() {
-                        ui.painter().rect_filled(rect, 5.0, if on { theme::LIT } else { theme::OVER });
+                        if on { parts::glow(ui.painter(), rect, 5.0, 0.0) } else { ui.painter().rect_filled(rect, 5.0, theme::OVER); }
                     }
                     let p = ui.painter().with_clip_rect(rect);
                     icons::draw(&p, f.icon, rect.left_center() + vec2(14.0, 0.0), 14.0, if on { HOT } else { DIM });
-                    let home = p.text(rect.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, &f.home, egui::FontId::proportional(11.5), DIM);
-                    p.with_clip_rect(rect.with_max_x(home.left() - 8.0)).text(rect.left_center() + vec2(30.0, 0.0), Align2::LEFT_CENTER, &f.word, egui::FontId::proportional(13.5), if on { HOT } else { INK });
+                    let home = p.text(rect.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, &f.home, egui::FontId::proportional(12.0), DIM);
+                    p.with_clip_rect(rect.with_max_x(home.left() - 8.0)).text(rect.left_center() + vec2(30.0, 0.0), Align2::LEFT_CENTER, &f.word, egui::FontId::proportional(14.0), if on { HOT } else { INK });
                     if r.clicked() {
                         take = Some(i);
                     }
@@ -317,6 +298,38 @@ pub struct Cost {
     /// Thousandths of a second for the game itself, and for drawing it.
     pub step: f32,
     pub show: f32,
+}
+
+/// Where the desk's own time goes: with `LATHE_COST` set, the mean of each part is written out
+/// every few seconds. For whoever makes the desk quicker.
+#[derive(Default)]
+pub struct Parts {
+    on: Option<bool>,
+    all: std::collections::BTreeMap<&'static str, (std::time::Duration, std::time::Duration)>,
+    frames: u32,
+}
+
+impl Parts {
+    /// Notes how long a part has taken.
+    pub fn note(&mut self, name: &'static str, since: std::time::Instant) {
+        if *self.on.get_or_insert_with(|| std::env::var_os("LATHE_COST").is_some()) {
+            let (took, p) = (since.elapsed(), self.all.entry(name).or_default());
+            (p.0, p.1) = (p.0 + took, p.1.max(took));
+        }
+    }
+    /// A frame is over.
+    pub fn frame(&mut self) {
+        const MANY: u32 = 60;
+        if self.on != Some(true) {
+            return;
+        }
+        self.frames += 1;
+        if self.frames == MANY {
+            let words: Vec<String> = self.all.iter().map(|(n, (sum, most))| format!("{n} {:.2} (at most {:.1})", sum.as_secs_f64() * 1e3 / MANY as f64, most.as_secs_f64() * 1e3)).collect();
+            eprintln!("COST in ms: {}", words.join(", "));
+            (self.frames, self.all) = (0, Default::default());
+        }
+    }
 }
 
 impl Cost {

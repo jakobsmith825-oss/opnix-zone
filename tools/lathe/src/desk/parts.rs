@@ -6,15 +6,49 @@ use super::{icons::{self, Icon}, theme::{self, BASE, DIM, EDGE, FAINT, HOT, INK,
 use bevy_egui::egui::{self, Align, Align2, Color32, CursorIcon, FontId, Id, Key as K, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, Widget, emath::Numeric, pos2, vec2};
 use std::ops::RangeInclusive;
 
+/// How long a color takes to come and go under the hand, in seconds.
+pub const QUICK: f32 = 0.08;
 /// How wide a menu is at most, in points.
 pub const MENU: f32 = 230.0;
 /// How high a control is, in points.
 pub const TALL: f32 = 26.0;
 /// The size of its words.
-pub const WORDS: f32 = 13.5;
+pub const WORDS: f32 = 14.0;
+
+/// What a hand does with a control.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Hand {
+    /// Whatever it really does.
+    Real,
+    Over,
+    Down,
+}
+thread_local!(static PRETEND: std::cell::Cell<Hand> = const { std::cell::Cell::new(Hand::Real) });
+/// Controls look from now on as if a hand did this; for the sheet that shows all of them.
+pub fn pretend(hand: Hand) {
+    PRETEND.set(hand);
+}
+/// Whether a hand, or the keyboard, is on it.
+pub fn is_over(r: &Response) -> bool {
+    r.enabled() && (r.hovered() || r.dragged() || r.has_focus() || PRETEND.get() != Hand::Real)
+}
+/// Whether it is held down.
+pub fn is_down(r: &Response) -> bool {
+    r.enabled() && (r.is_pointer_button_down_on() || PRETEND.get() == Hand::Down)
+}
 
 fn words(ui: &Ui, text: &str, font: FontId, color: Color32, most: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(most.max(8.0));
+    ui.painter().layout_job(job)
+}
+
+/// A number, and its unit in a quieter color.
+fn with_unit(ui: &Ui, text: &str, unit: &str, most: f32) -> std::sync::Arc<egui::Galley> {
+    let look = |color| egui::TextFormat { font_id: FontId::proportional(WORDS), color, ..Default::default() };
+    let mut job = egui::text::LayoutJob::default();
+    job.append(text.strip_suffix(unit).unwrap_or(text), 0.0, look(INK));
+    job.append(unit, 0.0, look(DIM));
     job.wrap = egui::text::TextWrapping::truncate_at_width(most.max(8.0));
     ui.painter().layout_job(job)
 }
@@ -26,10 +60,84 @@ fn place(ui: &mut Ui, wide: f32, sense: Sense) -> (Rect, Response) {
     ui.allocate_exact_size(size, sense)
 }
 
+// ---- What they are painted with ----
+
+/// A plate with round corners whose color goes from one to another: down, or to the right.
+pub fn shade(p: &egui::Painter, rect: Rect, round: f32, from: Color32, to: Color32, down: bool) {
+    /// Corners at every turn.
+    const STEPS: usize = 6;
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let round = round.min(rect.width() * 0.5).min(rect.height() * 0.5);
+    // (Half a pixel in and half a pixel out: what is between them fades, and so the edge is smooth.)
+    let soft = 0.5 / p.pixels_per_point();
+    let mut m = Mesh::default();
+    let color = |at: Pos2| {
+        let k = if down { (at.y - rect.top()) / rect.height() } else { (at.x - rect.left()) / rect.width() };
+        from.lerp_to_gamma(to, k.clamp(0.0, 1.0))
+    };
+    m.colored_vertex(rect.center(), color(rect.center()));
+    let core = rect.shrink(round);
+    for (i, c) in [core.right_bottom(), core.left_bottom(), core.left_top(), core.right_top()].into_iter().enumerate() {
+        for s in 0..=STEPS {
+            let out = Vec2::angled((i as f32 + s as f32 / STEPS as f32) * std::f32::consts::FRAC_PI_2);
+            let (a, b) = (c + out * (round - soft), c + out * (round + soft));
+            m.colored_vertex(a, color(a));
+            m.colored_vertex(b, Color32::TRANSPARENT);
+        }
+    }
+    let many = 4 * (STEPS as u32 + 1);
+    for i in 0..many {
+        let (a, b) = (1 + i * 2, 1 + (i + 1) % many * 2);
+        m.add_triangle(0, a, b);
+        m.add_triangle(a, a + 1, b);
+        m.add_triangle(b, a + 1, b + 1);
+    }
+    p.add(Shape::mesh(m));
+}
+/// The light along the upper edge of a plate.
+pub fn shine(p: &egui::Painter, rect: Rect, round: f32, color: Color32) {
+    let one = 1.0 / p.pixels_per_point();
+    p.hline(rect.left() + round * 0.7..=rect.right() - round * 0.7, rect.top() + one * 1.5, Stroke::new(one, color));
+}
+/// The ground of what is chosen: warm at its left, fading to the right.
+pub fn glow(p: &egui::Painter, rect: Rect, round: f32, more: f32) {
+    let c = |k: f32| theme::PANEL.lerp_to_gamma(HOT, k + more);
+    shade(p, rect, round, c(0.30), c(0.13), false);
+}
+/// The ground of a button: light from above, and it sinks when it is pressed. `over` goes from
+/// 0 to 1 while a hand is on it.
+pub fn plate(p: &egui::Painter, rect: Rect, over: f32, down: bool) {
+    let lift = |c: Color32| c.lerp_to_gamma(Color32::WHITE, 0.07 * over);
+    let (top, low) = if down { (theme::STRIP, PLATE) } else { (lift(PLATE.lerp_to_gamma(OVER, 0.55)), lift(PLATE.lerp_to_gamma(BASE, 0.12))) };
+    shade(p, rect, ROUND, top, low, true);
+    p.rect_stroke(rect, ROUND, Stroke::new(1.0, EDGE.lerp_to_gamma(if down { HOT } else { theme::EDGE_OVER }, over)), StrokeKind::Inside);
+    if !down {
+        shine(p, rect, ROUND, theme::SHINE.gamma_multiply(0.8 + 0.2 * over));
+    }
+}
+/// An arrow that turns from the right (0) to down (1).
+pub fn chevron(p: &egui::Painter, at: Pos2, open: f32, color: Color32) {
+    const REACH: f32 = 3.4;
+    let turn = egui::emath::Rot2::from_angle(open * std::f32::consts::FRAC_PI_2);
+    let points: Vec<Pos2> = [vec2(-0.5, -1.0), vec2(0.5, 0.0), vec2(-0.5, 1.0)].map(|v| at + turn * (v * REACH)).into();
+    for end in [points[0], points[2]] {
+        p.circle_filled(end, 0.8, color);
+    }
+    p.add(Shape::line(points, Stroke::new(1.6, color)));
+}
+
 /// The ground of something one writes in or pulls at.
 fn well(ui: &Ui, rect: Rect, over: bool, writes: bool) {
     let edge = if writes { HOT } else if over { theme::EDGE_OVER } else { EDGE };
-    ui.painter().rect(rect, ROUND, WELL, Stroke::new(if writes { 1.5 } else { 1.0 }, edge), StrokeKind::Inside);
+    if writes {
+        // (A soft ring around it: here go the letters.)
+        ui.painter().rect_stroke(rect, ROUND, Stroke::new(3.0, HOT.gamma_multiply(0.22)), StrokeKind::Outside);
+    }
+    ui.painter().rect(rect, ROUND, WELL, Stroke::new(1.0, edge), StrokeKind::Inside);
+    // It is sunk in: its upper edge throws a shadow.
+    shine(ui.painter(), rect, ROUND, Color32::from_black_alpha(120));
 }
 
 // ---- Numbers ----
@@ -242,20 +350,23 @@ impl Widget for Number<'_> {
             changed |= self.v.set((v * round).round() / round);
         }
         if ui.is_rect_visible(rect) {
-            let over = r.hovered() || r.dragged();
+            let over = is_over(&r);
             well(ui, rect, over, r.dragged());
             if let Some(c) = self.mark {
-                let bar = Rect::from_min_size(rect.min + vec2(3.0, 6.0), vec2(2.5, rect.height() - 12.0));
-                ui.painter().rect_filled(bar, 1.5, c);
+                // (Fills the round left end.)
+                const BAND: f32 = 4.0;
+                let band = Rect::from_min_size(rect.min, vec2(BAND, rect.height()));
+                ui.painter().with_clip_rect(band.intersect(ui.clip_rect())).rect_filled(rect, ROUND, c);
             }
             if over && ends && !r.dragged() {
                 for (at, icon, on) in [(rect.left() + ENDS * 0.5 + 1.0, Icon::Left, side < 0), (rect.right() - ENDS * 0.5 - 1.0, Icon::Right, side > 0)] {
-                    icons::draw(ui.painter(), icon, pos2(at, rect.center().y), 9.0, if on { HOT } else { DIM });
+                    icons::draw(ui.painter(), icon, pos2(at, rect.center().y), 10.0, if on { HOT } else { DIM });
                 }
             }
             let text = self.v.text();
-            let g = words(ui, &text, FontId::proportional(WORDS), if ui.is_enabled() { INK } else { FAINT }, rect.width() - 8.0);
-            ui.painter().galley(rect.center() - g.size() * 0.5, g, INK);
+            let g = with_unit(ui, &text, &self.v.end, rect.width() - 8.0);
+            let shift = if self.mark.is_some() { 2.0 } else { 0.0 };
+            ui.painter().galley(rect.center() + vec2(shift, 0.0) - g.size() * 0.5, g, INK);
         }
         if changed {
             r.mark_changed();
@@ -323,41 +434,83 @@ impl<'a> Slide<'a> {
 
 impl Widget for Slide<'_> {
     fn ui(mut self, ui: &mut Ui) -> Response {
-        /// The widest it gets by itself.
-        const WIDE: f32 = 190.0;
+        /// The widest it gets by itself, and the room its number has.
+        const WIDE: f32 = 200.0;
+        const NUMBER: f32 = 58.0;
+        /// Narrower than this the number stands on the bar, or there would be nothing to pull.
+        const ROOMY: f32 = 128.0;
+        /// The rail, the knob on it, and the light around a knob under the hand.
+        const RAIL: f32 = 4.0;
+        const KNOB: f32 = 6.5;
+        const HALO: f32 = 5.0;
         let wide = self.wide.unwrap_or_else(|| ui.available_width().clamp(60.0, WIDE));
         let (rect, mut r) = place(ui, wide, Sense::click_and_drag());
-        if let Some(new) = self.v.write(ui, rect, &r, r.double_clicked() || r.gained_focus()) {
-            if new {
-                r.mark_changed();
-            }
+        let apart = !self.bare && rect.width() >= ROOMY;
+        let field = Rect::from_min_max(pos2(rect.right() - NUMBER, rect.top()), rect.max);
+        // The number has a place of its own: there one click is enough to write.
+        let hold = apart.then(|| ui.interact(field, r.id.with("number"), Sense::click()));
+        let begin = r.double_clicked() || r.gained_focus() || hold.as_ref().is_some_and(Response::clicked);
+        let on = if apart { field } else { rect };
+        let written = self.v.write(ui, on, &r, begin);
+        if written == Some(true) {
+            r.mark_changed();
+        }
+        if written.is_some() && !apart {
             return r;
         }
+        let run = if apart { Rect::from_min_max(rect.min, pos2(field.left() - 9.0, rect.bottom())) } else { rect };
+        let (low, high) = (run.left() + KNOB, run.right() - KNOB);
         let mut changed = false;
         if let Some(p) = r.interact_pointer_pos().filter(|_| r.dragged() || r.is_pointer_button_down_on()) {
-            let k = ((p.x - rect.left() - 2.0) / (rect.width() - 4.0)).clamp(0.0, 1.0) as f64;
+            let k = ((p.x - low) / (high - low).max(1.0)).clamp(0.0, 1.0) as f64;
             let v = self.at(k);
             let step = if self.step > 0.0 { self.step } else { 10f64.powi(-(self.v.places as i32)) };
             changed = self.v.set(if self.v.whole { v } else { ((v / step).round() * step * 1e6).round() / 1e6 });
         }
         if ui.is_rect_visible(rect) {
-            let over = r.hovered() || r.dragged();
-            let k = { let v = self.v.get(); self.share(v) };
+            let over = ui.ctx().animate_bool_with_time(r.id.with("over"), is_over(&r), QUICK);
             let p = ui.painter();
-            p.rect_filled(rect, ROUND, WELL);
-            let bar = Rect::from_min_max(rect.min, pos2(rect.left() + rect.width() * k, rect.bottom()));
-            let fill = if !ui.is_enabled() { PLATE } else if over { theme::BAR_OVER } else { theme::BAR };
-            p.with_clip_rect(bar).rect_filled(rect, ROUND, fill);
-            let text = self.v.text();
-            let g = words(ui, if self.bare { "" } else { &text }, FontId::proportional(WORDS), if ui.is_enabled() { INK } else { FAINT }, rect.width() - 12.0);
-            let from = rect.right() - g.size().x - 8.0;
-            // (Where the number stands the mark would only cross it out.)
-            if ui.is_enabled() && k > 0.0 && (self.bare || bar.right() < from - 2.0) {
-                let x = bar.right().clamp(rect.left() + 2.0, rect.right() - 2.0);
-                p.rect_filled(Rect::from_center_size(pos2(x - 1.0, rect.center().y), vec2(2.0, rect.height() - 8.0)), 1.0, HOT);
+            let k = { let v = self.v.get(); self.share(v) };
+            let x = egui::lerp(low..=high, k);
+            let y = rect.center().y;
+            let live = ui.is_enabled();
+            let (cold, hot) = if live { (theme::EMBER, HOT) } else { (EDGE, FAINT) };
+            // It is filled from nothing: where that is in the middle, from there.
+            let zero = if self.v.low < 0.0 && self.v.high > 0.0 { egui::lerp(low..=high, self.share(0.0)) } else { run.left() };
+            if self.bare || apart {
+                let rail = Rect::from_min_max(pos2(run.left(), y - RAIL * 0.5), pos2(run.right(), y + RAIL * 0.5));
+                p.rect(rail.expand(1.0), RAIL, WELL, Stroke::new(1.0, EDGE.lerp_to_gamma(theme::EDGE_OVER, over)), StrokeKind::Inside);
+                let full = Rect::from_x_y_ranges(zero.min(x)..=zero.max(x), rail.y_range());
+                let (a, b) = if x < zero { (hot, cold) } else { (cold, hot) };
+                shade(p, full, RAIL * 0.5, a, b, false);
+                if zero > run.left() {
+                    p.vline(zero, y - 6.0..=y + 6.0, Stroke::new(1.0, DIM));
+                }
+                if over > 0.0 {
+                    p.circle_filled(pos2(x, y), KNOB + HALO * over, HOT.gamma_multiply(0.20));
+                }
+                p.circle_filled(pos2(x, y + 1.0), KNOB + 0.5, Color32::from_black_alpha(110));
+                p.circle_filled(pos2(x, y), KNOB, if live { SOFT.lerp_to_gamma(Color32::WHITE, 0.45 + 0.55 * over) } else { DIM });
+                p.circle_filled(pos2(x, y), KNOB - 4.0, hot);
+            } else {
+                p.rect_filled(rect, ROUND, WELL);
+                let x = rect.left() + rect.width() * k;
+                let bar = Rect::from_min_max(rect.min, pos2(x, rect.bottom()));
+                let c = |k: f32| WELL.lerp_to_gamma(hot, k + 0.1 * over);
+                shade(&p.with_clip_rect(bar.intersect(ui.clip_rect())), rect, ROUND, c(0.18), c(0.42), false);
+                p.rect_stroke(rect, ROUND, Stroke::new(1.0, EDGE.lerp_to_gamma(theme::EDGE_OVER, over)), StrokeKind::Inside);
             }
-            p.rect_stroke(rect, ROUND, Stroke::new(1.0, if over { theme::EDGE_OVER } else { EDGE }), StrokeKind::Inside);
-            ui.painter().galley(pos2(from, rect.center().y - g.size().y * 0.5), g, INK);
+            if !self.bare && written.is_none() {
+                let text = self.v.text();
+                let g = with_unit(ui, &text, &self.v.end, on.width() - 8.0);
+                if let Some(hold) = &hold {
+                    well(ui, field, is_over(hold), false);
+                }
+                ui.painter().galley(on.center() - g.size() * 0.5, g, INK);
+            }
+        }
+        if let Some(hold) = hold {
+            hold.on_hover_cursor(CursorIcon::Text);
         }
         if changed {
             r.mark_changed();
@@ -367,6 +520,11 @@ impl Widget for Slide<'_> {
 }
 
 // ---- Choosing ----
+
+/// What opens under a control, a little apart from it.
+pub fn popup(r: &Response) -> egui::Popup<'_> {
+    egui::Popup::menu(r).gap(4.0)
+}
 
 /// One of a list that opens: what is chosen, and a small arrow.
 pub struct Pick {
@@ -395,15 +553,24 @@ impl Pick {
         let (rect, r) = ui.push_id(self.id, |ui| place(ui, wide, Sense::click())).inner;
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&r));
         if ui.is_rect_visible(rect) {
-            let over = r.hovered() || open || r.has_focus();
-            ui.painter().rect(rect, ROUND, if over { OVER } else { PLATE }, Stroke::new(1.0, if open { HOT } else { EDGE }), StrokeKind::Inside);
-            let color = if !ui.is_enabled() { FAINT } else if self.text == "none" { DIM } else { INK };
+            let over = is_over(&r) || open;
+            let k = ui.ctx().animate_bool_with_time(r.id.with("over"), over, QUICK);
+            plate(ui.painter(), rect, k, is_down(&r));
+            if open {
+                ui.painter().rect_stroke(rect, ROUND, Stroke::new(1.0, HOT), StrokeKind::Inside);
+            }
+            let color = if self.text == "none" { DIM } else { INK };
             let g = words(ui, &self.text, FontId::proportional(WORDS), color, rect.width() - 30.0);
             ui.painter().galley(pos2(rect.left() + 9.0, rect.center().y - g.size().y * 0.5), g, INK);
-            icons::draw(ui.painter(), Icon::Down, pos2(rect.right() - 12.0, rect.center().y), 10.0, if over { INK } else { DIM });
+            // An arrow up and one down: there are others on both sides of this one.
+            let c = DIM.lerp_to_gamma(HOT, k);
+            for up in [-1.0, 1.0] {
+                let tip = pos2(rect.right() - 12.0, rect.center().y + up * 5.0);
+                ui.painter().add(Shape::line(vec![tip + vec2(-3.0, -3.0 * up), tip, tip + vec2(3.0, -3.0 * up)], Stroke::new(1.5, c)));
+            }
         }
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, &self.text));
-        egui::Popup::menu(&r).width(rect.width()).gap(3.0).show(|ui| {
+        popup(&r).width(rect.width()).show(|ui| {
             ui.set_min_width((rect.width() - 12.0).max(110.0));
             egui::ScrollArea::vertical().max_height(LIST).show(ui, add);
         });
@@ -422,11 +589,13 @@ pub struct Entry<'a> {
     pub sense: Sense,
     /// How far in its words begin.
     pub inset: f32,
+    /// A tick at its end: it is the one of a list that opened.
+    pub check: bool,
 }
 
 impl<'a> Entry<'a> {
     pub fn new(on: bool, text: &'a str) -> Self {
-        Self { on, icon: None, text, right: "", tall: TALL, sense: Sense::click(), inset: 9.0 }
+        Self { on, icon: None, text, right: "", tall: TALL, sense: Sense::click(), inset: 10.0, check: false }
     }
     #[allow(dead_code)]
     pub fn icon(mut self, i: Icon, c: Color32) -> Self {
@@ -453,22 +622,29 @@ impl<'a> Entry<'a> {
         if !ui.is_rect_visible(rect) {
             return r;
         }
-        let over = r.hovered() || r.has_focus();
-        if self.on || over {
-            ui.painter().rect_filled(rect, ROUND, if self.on { LIT } else { OVER.gamma_multiply(0.7) });
-        }
+        let over = is_over(&r);
+        let k = ui.ctx().animate_bool_with_time(r.id.with("over"), over, QUICK);
         if self.on {
-            ui.painter().rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 5.0), vec2(3.0, rect.height() - 10.0)), 1.5, HOT);
+            glow(ui.painter(), rect, ROUND, 0.06 * k);
+            let bar = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
+            ui.painter().with_clip_rect(bar.intersect(ui.clip_rect())).rect_filled(rect, ROUND, HOT);
+        } else if k > 0.0 {
+            ui.painter().rect_filled(rect, ROUND, if is_down(&r) { LIT } else { OVER.gamma_multiply(0.7 * k) });
         }
-        let ink = if !ui.is_enabled() { FAINT } else if self.on || over { INK } else { SOFT };
+        let ink = if self.on || over { INK } else { SOFT.lerp_to_gamma(INK, k) };
         let mut x = rect.left() + self.inset;
         if let Some((icon, c)) = self.icon {
-            icons::draw(ui.painter(), icon, pos2(x + 7.0, rect.center().y), 14.0, if ui.is_enabled() { c } else { FAINT });
-            x += 22.0;
+            icons::draw(ui.painter(), icon, pos2(x + 7.5, rect.center().y), 15.0, c);
+            x += 23.0;
         }
-        let mut end = rect.right() - 8.0;
+        let mut end = rect.right() - 9.0;
+        if self.check {
+            end -= 13.0;
+            icons::draw(ui.painter(), Icon::Check, pos2(end + 7.0, rect.center().y), 14.0, HOT);
+            end -= 6.0;
+        }
         if !self.right.is_empty() {
-            let g = words(ui, self.right, FontId::proportional(11.5), DIM, rect.width() * 0.5);
+            let g = words(ui, self.right, FontId::proportional(12.0), DIM, rect.width() * 0.5);
             end -= g.size().x;
             ui.painter().galley(pos2(end, rect.center().y - g.size().y * 0.5), g, DIM);
             end -= 8.0;
@@ -481,7 +657,9 @@ impl<'a> Entry<'a> {
 
 /// One entry of a [`Pick`].
 pub fn option(ui: &mut Ui, on: bool, text: impl AsRef<str>) -> Response {
-    let r = Entry::new(on, text.as_ref()).show(ui);
+    let mut entry = Entry::new(on, text.as_ref());
+    entry.check = on;
+    let r = entry.show(ui);
     if r.clicked() {
         ui.close();
     }
@@ -505,7 +683,12 @@ pub fn act_key(ui: &mut Ui, text: impl AsRef<str>, key: impl AsRef<str>) -> Resp
     // (As wide as the widest of its menu.)
     let long = |t: &str, s: f32| ui.painter().layout_no_wrap(t.to_string(), FontId::proportional(s), INK).size().x;
     let need = long(text, WORDS) + 18.0 + if key.is_empty() { 0.0 } else { long(key, 11.5) + 26.0 };
-    ui.set_min_width(need.max(ui.min_rect().width()));
+    // (The widest may come last: what it needed the time before counts for the first as well, or
+    // their keys would not stand under each other.)
+    let id = ui.id().with("widest");
+    let widest = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0).max(need);
+    ui.data_mut(|d| d.insert_temp(id, widest));
+    ui.set_min_width(widest.max(ui.min_rect().width()));
     let r = Entry::new(false, text).right(key).show(ui);
     if r.clicked() {
         ui.close();
@@ -515,7 +698,7 @@ pub fn act_key(ui: &mut Ui, text: impl AsRef<str>, key: impl AsRef<str>) -> Resp
 /// A line of a menu that opens another menu beside it.
 pub fn more(ui: &mut Ui, text: &str, add: impl FnOnce(&mut Ui)) {
     let r = Entry::new(false, text).show(ui);
-    icons::draw(ui.painter(), Icon::Right, r.rect.right_center() - vec2(10.0, 0.0), 10.0, DIM);
+    chevron(ui.painter(), r.rect.right_center() - vec2(12.0, 0.0), 0.0, if is_over(&r) { HOT } else { DIM });
     egui::containers::menu::SubMenu::new().show(ui, &r, add);
 }
 /// Words and the key in brackets behind them.
@@ -601,12 +784,13 @@ impl Widget for Line<'_> {
         well(ui, rect, back.contains_pointer(), writes);
         let mut inner = rect.shrink2(vec2(9.0, 2.0));
         if self.find {
-            icons::draw(ui.painter(), Icon::Find, pos2(rect.left() + 14.0, rect.center().y), 13.0, if writes { HOT } else { DIM });
-            inner.min.x += 16.0;
+            icons::draw(ui.painter(), Icon::Find, pos2(rect.left() + 15.0, rect.center().y), 14.0, if writes { HOT } else { DIM });
+            inner.min.x += 18.0;
             if !self.text.is_empty() {
                 let x = Rect::from_center_size(pos2(rect.right() - 13.0, rect.center().y), Vec2::splat(18.0));
                 let c = ui.interact(x, id.with("empty"), Sense::click());
-                icons::draw(ui.painter(), Icon::Cross, x.center(), 10.0, if c.hovered() { INK } else { DIM });
+                ui.painter().circle_filled(x.center(), 8.0, if is_over(&c) { theme::EDGE_OVER } else { PLATE });
+                icons::draw(ui.painter(), Icon::Cross, x.center(), 9.0, if is_over(&c) { INK } else { SOFT });
                 if c.clicked() {
                     self.text.clear();
                 }
@@ -614,8 +798,16 @@ impl Widget for Line<'_> {
             }
         }
         let align = if self.middle { Align::Center } else { Align::Min };
-        let field = egui::TextEdit::singleline(self.text).id(id).font(self.font).hint_text(egui::RichText::new(self.hint).color(FAINT)).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).horizontal_align(align).vertical_align(Align::Center).desired_width(inner.width());
-        ui.put(inner, field)
+        if self.text.is_empty() && !self.hint.is_empty() {
+            let g = words(ui, &self.hint, self.font.clone(), FAINT, inner.width());
+            let x = if self.middle { inner.center().x - g.size().x * 0.5 } else { inner.left() };
+            ui.painter().galley(pos2(x, rect.center().y - g.size().y * 0.5), g, FAINT);
+        }
+        let field = egui::TextEdit::singleline(self.text).id(id).font(self.font).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).horizontal_align(align).vertical_align(Align::Center).desired_width(inner.width());
+        // (Not put into this ui, which would then go on from the end of the letters and not of
+        // the field.)
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)));
+        inside.add(field)
     }
 }
 
@@ -642,9 +834,13 @@ pub fn color(ui: &mut Ui, c: &mut glam::Vec3) -> bool {
     const BAR: f32 = 16.0;
     let (rect, r) = place(ui, PLATE_WIDE, Sense::click());
     let now = theme::paint(*c);
-    ui.painter().rect(rect, ROUND, now, Stroke::new(1.0, if r.hovered() { HOT } else { EDGE }), StrokeKind::Inside);
+    // A dark rim and a light one in it: every color stands apart from the panel, dark or light.
+    let k = ui.ctx().animate_bool_with_time(r.id.with("over"), is_over(&r), QUICK);
+    ui.painter().rect_filled(rect, ROUND, theme::EDGE_OVER.lerp_to_gamma(HOT, k));
+    ui.painter().rect_filled(rect.shrink(1.0), ROUND - 1.0, WELL);
+    shade(ui.painter(), rect.shrink(3.0), ROUND - 3.0, now.lerp_to_gamma(Color32::WHITE, 0.10), now, true);
     let mut changed = false;
-    egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+    popup(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(FIELD.x);
         // (Gray has no color of its own: what it was is kept while this is open.)
         let id = r.id.with("hue");
@@ -665,6 +861,7 @@ pub fn color(ui: &mut Ui, c: &mut glam::Vec3) -> bool {
         let pure: Color32 = egui::ecolor::HsvaGamma { h: v.h, s: 1.0, v: 1.0, a: 1.0 }.into();
         gradient(ui, f, [Color32::WHITE, pure, pure, Color32::WHITE]);
         gradient(ui, f, [Color32::TRANSPARENT, Color32::TRANSPARENT, Color32::BLACK, Color32::BLACK]);
+        round_off(ui, f);
         if let Some(p) = fr.interact_pointer_pos() {
             v.s = ((p.x - f.left()) / f.width()).clamp(0.0, 1.0);
             v.v = 1.0 - ((p.y - f.top()) / f.height()).clamp(0.0, 1.0);
@@ -679,6 +876,7 @@ pub fn color(ui: &mut Ui, c: &mut glam::Vec3) -> bool {
             let w = b.width() / 6.0;
             gradient(ui, Rect::from_min_size(b.min + vec2(i as f32 * w, 0.0), vec2(w, BAR)), [hue(i), hue(i + 1), hue(i + 1), hue(i)]);
         }
+        round_off(ui, b);
         if let Some(p) = br.interact_pointer_pos() {
             v.h = ((p.x - b.left()) / b.width()).clamp(0.0, 0.999);
         }
@@ -702,8 +900,9 @@ pub fn color(ui: &mut Ui, c: &mut glam::Vec3) -> bool {
                 }
             }
         });
-        ui.add_space(2.0);
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.0;
             let hold = r.id.with("hex");
             let written = ui.memory(|m| m.has_focus(hold));
             let hex = format!("#{:02x}{:02x}{:02x}", now.r(), now.g(), now.b());
@@ -726,6 +925,10 @@ pub fn color(ui: &mut Ui, c: &mut glam::Vec3) -> bool {
     changed
 }
 
+/// Makes the corners of a field of colors round: covers them with the ground it lies on.
+fn round_off(ui: &Ui, rect: Rect) {
+    ui.painter().rect_stroke(rect, 5.0, Stroke::new(3.0, theme::CARD), StrokeKind::Outside);
+}
 /// A plate whose corners have a color each: left top, right top, right bottom, left bottom.
 fn gradient(ui: &Ui, r: Rect, c: [Color32; 4]) {
     let mut m = Mesh::default();
@@ -753,7 +956,7 @@ impl Tip for Response {
             ui.set_max_width(WIDE);
             let (words, key) = keyed(&text);
             if !words.is_empty() {
-                ui.label(egui::RichText::new(words).color(INK).size(12.5));
+                ui.label(egui::RichText::new(words).color(INK).size(13.0));
             }
             if !key.is_empty() {
                 caps(ui, key);
@@ -767,10 +970,13 @@ pub fn caps(ui: &mut Ui, keys: &str) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
         for k in keys.split(['+', ' ']).filter(|k| !k.is_empty()) {
-            let g = ui.painter().layout_no_wrap(k.to_string(), FontId::proportional(11.5), INK);
-            let (rect, _) = ui.allocate_exact_size(vec2((g.size().x + 10.0).max(19.0), 18.0), Sense::hover());
-            ui.painter().rect(rect, 4.0, PLATE, Stroke::new(1.0, theme::EDGE_OVER), StrokeKind::Inside);
-            ui.painter().galley(rect.center() - g.size() * 0.5, g, INK);
+            let g = ui.painter().layout_no_wrap(k.to_string(), FontId::proportional(12.0), INK);
+            let (rect, _) = ui.allocate_exact_size(vec2((g.size().x + 11.0).max(20.0), 20.0), Sense::hover());
+            // (The side of the key shows under its top.)
+            ui.painter().rect_filled(rect, 5.0, theme::EDGE_OVER);
+            let top = Rect::from_min_max(rect.min + vec2(1.0, 1.0), rect.max - vec2(1.0, 3.0));
+            shade(ui.painter(), top, 4.0, OVER, PLATE, true);
+            ui.painter().galley(top.center() - g.size() * 0.5, g, INK);
         }
     });
 }
@@ -814,53 +1020,80 @@ pub fn sheet(ctx: &egui::Context, id: &str, title: &str, open: &mut bool, at: Po
 pub fn busy(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
     let from = ui.input(|i| i.time) as f32 * 5.0;
-    let points = (0..=18).map(|i| rect.center() + Vec2::angled(from + i as f32 / 18.0 * 4.4) * 7.5).collect();
-    ui.painter().add(Shape::line(points, Stroke::new(2.5, HOT)));
+    // A ring with a tail that fades.
+    const PARTS: usize = 24;
+    ui.painter().circle_stroke(rect.center(), 7.5, Stroke::new(2.5, OVER));
+    for i in 0..PARTS {
+        let at = |i: usize| rect.center() + Vec2::angled(from + i as f32 / PARTS as f32 * 4.6) * 7.5;
+        let k = (i + 1) as f32 / PARTS as f32;
+        ui.painter().line_segment([at(i), at(i + 1)], Stroke::new(2.5, theme::EMBER.lerp_to_gamma(HOT, k.sqrt()).gamma_multiply(k.sqrt())));
+    }
+    ui.painter().circle_filled(rect.center() + Vec2::angled(from + 4.6) * 7.5, 1.6, Color32::WHITE);
     ui.ctx().request_repaint();
 }
 
 /// How far something is, from 0 to 1.
 pub fn progress(ui: &mut Ui, share: f32, wide: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(wide, 8.0), Sense::hover());
-    ui.painter().rect_filled(rect, 4.0, WELL);
-    ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2((rect.width() * share.clamp(0.0, 1.0)).max(8.0), 8.0)), 4.0, HOT);
+    ui.painter().rect(rect, 4.0, WELL, Stroke::new(1.0, EDGE), StrokeKind::Inside);
+    let full = Rect::from_min_size(rect.min, vec2((rect.width() * share.clamp(0.0, 1.0)).max(8.0), 8.0)).shrink(1.0);
+    shade(ui.painter(), full, 3.0, theme::EMBER, HOT, false);
+    shine(ui.painter(), full, 3.0, Color32::WHITE.gamma_multiply(0.3));
 }
 
 /// A tool of the rail at the left edge: a picture with its name under it.
 pub fn rail(ui: &mut Ui, on: bool, icon: Icon, text: &str) -> Response {
     /// How large it is, and its picture.
     const SIZE: Vec2 = Vec2::new(60.0, 50.0);
-    const PICTURE: f32 = 19.0;
+    const PICTURE: f32 = 20.0;
     let (rect, r) = ui.allocate_exact_size(SIZE, Sense::click());
     r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, text));
-    let over = r.hovered() || r.has_focus();
-    if on || over {
-        ui.painter().rect_filled(rect.shrink(1.0), 8.0, if on { LIT } else { OVER.gamma_multiply(0.6) });
-    }
-    if on {
-        ui.painter().rect_filled(Rect::from_min_size(rect.min + vec2(-3.0, 13.0), vec2(3.0, rect.height() - 26.0)), 1.5, HOT);
+    let over = is_over(&r);
+    let k = ui.ctx().animate_bool_with_time(r.id.with("over"), over, QUICK);
+    let lit = ui.ctx().animate_bool_with_time(r.id.with("on"), on, QUICK * 1.5);
+    ui.painter().rect_filled(rect.shrink(1.0), 8.0, OVER.gamma_multiply(0.6 * k * (1.0 - lit)));
+    if lit > 0.0 {
+        let c = |k: f32| theme::PANEL.lerp_to_gamma(HOT, k * lit);
+        shade(ui.painter(), rect.shrink(1.0), 8.0, c(0.30), c(0.10), false);
+        // (Grows from its middle.)
+        let tall = (rect.height() - 20.0) * lit;
+        ui.painter().rect_filled(Rect::from_center_size(rect.left_center() + vec2(1.5, 0.0), vec2(3.0, tall)), 1.5, HOT);
     }
     let ink = if on { HOT } else if over { INK } else { SOFT };
     icons::draw(ui.painter(), icon, rect.center_top() + vec2(0.0, 17.0), PICTURE, ink);
-    ui.painter().text(rect.center_bottom() - vec2(0.0, 10.0), Align2::CENTER_CENTER, text, FontId::proportional(11.5), if on { INK } else { ink });
+    ui.painter().text(rect.center_bottom() - vec2(0.0, 10.0), Align2::CENTER_CENTER, text, FontId::proportional(12.0), if on { INK } else { ink });
     r
 }
 
 /// Two or more that belong together in one plate; gives which was pressed.
 pub fn segments(ui: &mut Ui, now: usize, names: &[&str]) -> Option<usize> {
     let mut new = None;
-    let galleys: Vec<_> = names.iter().map(|n| ui.painter().layout_no_wrap((*n).to_string(), FontId::proportional(13.0), Color32::PLACEHOLDER)).collect();
+    let galleys: Vec<_> = names.iter().map(|n| ui.painter().layout_no_wrap((*n).to_string(), FontId::proportional(14.0), Color32::PLACEHOLDER)).collect();
     let wide: f32 = galleys.iter().map(|g| g.size().x + 22.0).sum();
     let (rect, r) = ui.allocate_exact_size(vec2(wide + 4.0, TALL), Sense::hover());
     ui.painter().rect(rect, ROUND, WELL, Stroke::new(1.0, EDGE), StrokeKind::Inside);
+    // What is on slides from one to the next.
+    let from: f32 = galleys.iter().take(now).map(|g| g.size().x + 22.0).sum();
+    let left = ui.ctx().animate_value_with_time(r.id.with("left"), from, QUICK * 1.5);
+    let long = ui.ctx().animate_value_with_time(r.id.with("wide"), galleys.get(now).map_or(0.0, |g| g.size().x + 22.0), QUICK * 1.5);
+    let thumb = Rect::from_min_size(rect.min + vec2(2.0 + left, 2.0), vec2(long, TALL - 4.0));
+    if long > 0.0 {
+        glow(ui.painter(), thumb, ROUND - 1.0, 0.0);
+        ui.painter().rect_stroke(thumb, ROUND - 1.0, Stroke::new(1.0, HOT.gamma_multiply(0.45)), StrokeKind::Inside);
+    }
     let mut x = rect.left() + 2.0;
+    let many = galleys.len();
     for (i, g) in galleys.into_iter().enumerate() {
         let q = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(g.size().x + 22.0, TALL - 4.0));
         let s = ui.interact(q, r.id.with(i), Sense::click());
-        if i == now || s.hovered() {
-            ui.painter().rect_filled(q, ROUND - 1.0, if i == now { LIT } else { PLATE });
+        let over = is_over(&s);
+        if i != now && over {
+            ui.painter().rect_filled(q, ROUND - 1.0, PLATE);
         }
-        let ink = if i == now { HOT } else if s.hovered() { INK } else { SOFT };
+        if i > 0 && i != now && i != now + 1 && i < many {
+            ui.painter().vline(q.left(), q.shrink(5.0).y_range(), Stroke::new(1.0, EDGE));
+        }
+        let ink = if i == now { HOT } else if over { INK } else { SOFT };
         ui.painter().galley(q.center() - g.size() * 0.5, g, ink);
         if s.clicked() {
             new = Some(i);
@@ -879,7 +1112,7 @@ pub fn nothing(ui: &mut Ui, icon: Icon, title: &str, about: &str) {
         icons::draw(ui.painter(), icon, rect.center(), 26.0, DIM);
         ui.add_space(8.0);
         ui.label(egui::RichText::new(title).font(heavy(16.0)).color(INK));
-        ui.label(egui::RichText::new(about).color(DIM).size(13.0));
+        ui.label(egui::RichText::new(about).color(DIM).size(14.0));
     });
 }
 
@@ -929,7 +1162,7 @@ mod tests {
     #[test]
     fn no_control_is_one_of_eguis_own() {
         let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/desk");
-        let stock = ["egui::Button", "egui::Slider", "egui::DragValue", "egui::ComboBox", "egui::Window", "egui::ProgressBar", "egui::CollapsingHeader", "egui::Checkbox", "ui.button(", "ui.small_button(", "ui.checkbox(", "ui.radio", "ui.text_edit", "ui.menu_button(", "ui.separator(", "ui.spinner(", "ui.link(", "ui.collapsing(", "ui.color_edit", ".on_hover_text(", ".selectable_"];
+        let stock = ["egui::Button", "egui::Slider", "egui::DragValue", "egui::ComboBox", "egui::Window", "egui::ProgressBar", "egui::CollapsingHeader", "egui::Checkbox", "ui.button(", "ui.small_button(", "ui.checkbox(", "ui.radio", "ui.text_edit", "ui.menu_button(", "ui.separator(", "ui.spinner(", "ui.link(", "ui.collapsing(", "ui.color_edit", ".on_hover_text(", ".selectable_label(", ".selectable_value("];
         for file in std::fs::read_dir(here).expect("the desk's folder").flatten() {
             let name = file.file_name();
             if name == "parts.rs" {

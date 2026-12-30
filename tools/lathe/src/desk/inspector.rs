@@ -145,6 +145,67 @@ pub fn control(ui: &mut egui::Ui, p: &Project, nodes: &[String], salt: &str, sor
     }
 }
 
+/// What is looked for among the properties of a node, and whether only those are shown that are
+/// not as usual. (Rows are drawn from many places; this is where all of them find it.)
+#[derive(Clone, Default)]
+struct Sieve {
+    words: String,
+    changed: bool,
+}
+fn sieve(ui: &egui::Ui) -> Sieve {
+    ui.data(|d| d.get_temp(egui::Id::new("sieve"))).unwrap_or_default()
+}
+/// All letters of `words` are in `name`, in their order: `vsb` finds `visible`.
+fn fits(name: &str, words: &str) -> bool {
+    let mut left = words.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).peekable();
+    name.to_lowercase().chars().for_each(|c| { left.next_if_eq(&c); });
+    left.peek().is_none()
+}
+
+/// What a row asks for.
+enum Asked {
+    Nothing,
+    /// Back to what is usual.
+    Usual,
+    /// What was copied elsewhere.
+    Put(Value),
+}
+
+/// A row for a value: with the right button on its name it can be copied, and put elsewhere.
+fn value_row(ui: &mut egui::Ui, name: &str, about: &str, own: bool, now: &Value, add: impl FnOnce(&mut egui::Ui)) -> Asked {
+    let s = sieve(ui);
+    if s.changed && !own || !fits(name, &s.words) {
+        return Asked::Nothing;
+    }
+    let mut asked = Asked::Nothing;
+    let r = egui::Id::new(("name of", name));
+    if row(ui, name, about, own, add) {
+        asked = Asked::Usual;
+    }
+    let Some(r) = ui.data(|d| d.get_temp::<egui::Rect>(r)) else { return asked };
+    let id = ui.id().with(("value of", name));
+    ui.interact(r, id, egui::Sense::click()).context_menu(|ui| {
+        ui.set_max_width(parts::MENU);
+        let clip = egui::Id::new("a value");
+        ui.label(theme::dim(name));
+        if parts::act(ui, "Copy the value").clicked() {
+            ui.data_mut(|d| d.insert_temp(clip, now.clone()));
+        }
+        let held: Option<Value> = ui.data(|d| d.get_temp(clip)).filter(|v: &Value| std::mem::discriminant(v) == std::mem::discriminant(now));
+        if let Some(v) = held && parts::act(ui, "Put the copied one here").clicked() {
+            asked = Asked::Put(v);
+        }
+        if own && parts::act(ui, "Back to what is usual").clicked() {
+            asked = Asked::Usual;
+        }
+        parts::rule(ui);
+        if parts::act(ui, "Copy its name for a script").clicked() {
+            ui.ctx().copy_text(name.to_string());
+        }
+    });
+    asked
+}
+
 /// A name on the left, its control on the right, and what it is for when one points at it. A
 /// value that is not as usual is lit, with a sign to take it back.
 pub fn row(ui: &mut egui::Ui, name: &str, about: &str, own: bool, add: impl FnOnce(&mut egui::Ui)) -> bool {
@@ -153,6 +214,8 @@ pub fn row(ui: &mut egui::Ui, name: &str, about: &str, own: bool, add: impl FnOn
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
         let left = (whole * 0.37).max(74.0);
+        let at = egui::Rect::from_min_size(ui.cursor().min, vec2(left, parts::TALL));
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(("name of", name)), at));
         ui.allocate_ui_with_layout(vec2(left, parts::TALL), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_width(left);
             if own {
@@ -161,7 +224,7 @@ pub fn row(ui: &mut egui::Ui, name: &str, about: &str, own: bool, add: impl FnOn
                 back = r.tip("Back to what is usual").clicked();
             }
             let ink = if own { HOT } else { theme::SOFT };
-            ui.add(egui::Label::new(RichText::new(theme::nice(name)).size(13.0).color(ink)).truncate().sense(egui::Sense::hover())).on_hover_ui(|ui| {
+            ui.add(egui::Label::new(RichText::new(theme::nice(name)).size(14.0).color(ink)).truncate().sense(egui::Sense::hover())).on_hover_ui(|ui| {
                 ui.set_max_width(300.0);
                 ui.label(RichText::new(name).font(theme::code(12.0)).color(HOT));
                 ui.label(about);
@@ -180,7 +243,7 @@ impl Desk {
             ui.label(theme::dim("Click something in the view or in the tree. Here you see everything there is to change about it."));
             ui.add_space(10.0);
             ui.label(theme::dim("New here? Try this:"));
-            for t in ["Press Play (F5), look around, then Stop (F8).", "Pull a tree somewhere else with its arrows.", "Drag a model or a scene from the shelves into the view.", "Shift+A adds a node.", "A script says what happens: right-click a node, then New script for it."] {
+            for t in ["Press Play (F5), look around, then Stop (F8).", "Pull a tree somewhere else with its arrows.", "Drag a model or a scene from the shelves into the view.", "Ctrl+A adds a node. Ctrl+/ shows all keys.", "A script says what happens: right-click a node, then New script for it."] {
                 ui.horizontal_top(|ui| {
                     ui.label(RichText::new("-").color(HOT));
                     ui.add(egui::Label::new(RichText::new(t).size(12.0)).wrap());
@@ -205,12 +268,40 @@ impl Desk {
         ui.add(theme::line(&mut new.name, "Its name"));
         ui.label(theme::dim(f.about.lines().next().unwrap_or("")));
         ui.add_space(2.0);
+        let mut s = sieve(ui);
+        ui.horizontal(|ui| {
+            let wide = ui.available_width() - 74.0;
+            let a = ui.add(theme::line(&mut s.words, "Find a property").finds().wide(wide)).changed();
+            let on = s.changed;
+            let b = theme::tool(ui, on, Icon::Back, "").tip("Only what is not as usual").clicked();
+            s.changed ^= b;
+            if a || b {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("sieve"), s.clone()));
+            }
+            let r = theme::sign(ui, Icon::Down, "All values together");
+            parts::popup(&r).show(|ui| {
+                ui.set_max_width(parts::MENU);
+                let clip = egui::Id::new("all values");
+                if parts::act(ui, "Copy all values").clicked() {
+                    ui.data_mut(|d| d.insert_temp(clip, n.clone()));
+                }
+                if let Some(from) = ui.data(|d| d.get_temp::<Node>(clip)).filter(|f| f.id != n.id || f.props != n.props) && parts::act(ui, format!("Put those of {} here", from.name)).tip("All that both of them have, but not the place").clicked() {
+                    for p in n.kind.props().filter(|p| from.kind.prop(p.name).is_some()) {
+                        new.set(p.name, from.get(p.name));
+                    }
+                }
+                if parts::act(ui, "All back to what is usual").clicked() {
+                    new.props.clear();
+                }
+            });
+        });
+        let look = !s.words.is_empty() || s.changed;
         let mut nodes: Vec<String> = self.sheet().map(|s| s.nodes.iter().map(|n| n.name.clone()).collect()).unwrap_or_default();
         nodes.sort();
         nodes.dedup();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_max_width(ui.available_width() - 4.0);
-            if !n.kind.flat() {
+            if !n.kind.flat() && !look {
                 theme::section(ui, "Place", true, |ui| {
                     let usual = Place::default();
                     if row(ui, "at", "Where it is, in metres: right, up, toward you.", n.place.at != usual.at, |ui| { three(ui, &mut new.place.at, 0.05); }) {
@@ -232,8 +323,11 @@ impl Desk {
                     for p in n.kind.props().filter(|p| !piled || !matches!(p.name, "anchor" | "offset")) {
                         let own = n.props.contains_key(p.name);
                         let mut value = None;
-                        if row(ui, p.name, p.about, own, |ui| value = control(ui, &self.project, &nodes, p.name, p.sort, &n.get(p.name))) {
-                            value = Some((p.usual)());
+                        let now = n.get(p.name);
+                        match value_row(ui, p.name, p.about, own, &now, |ui| value = control(ui, &self.project, &nodes, p.name, p.sort, &now)) {
+                            Asked::Usual => value = Some((p.usual)()),
+                            Asked::Put(v) => value = Some(v),
+                            Asked::Nothing => {}
                         }
                         if let Some(v) = value {
                             new.set(p.name, v);
@@ -242,6 +336,9 @@ impl Desk {
                 });
             }
             self.script_part(ui, &n, &mut new, &nodes);
+            if look {
+                return;
+            }
             theme::section(ui, "Groups", !n.groups.is_empty(), |ui| {
                 ui.label(theme::dim("Words it can be found by: world.all(\"enemies\")"));
                 let split = |words: &str| words.split(',').map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect::<Vec<_>>();
@@ -323,9 +420,15 @@ impl Desk {
                 let usual = inner.as_ref().and_then(|t| t.vars.get(&name)).cloned().unwrap_or(usual);
                 let now = n.vars.get(&name).cloned().unwrap_or_else(|| usual.clone());
                 let mut value = None;
-                if row(ui, &name, &about, n.vars.contains_key(&name), |ui| value = control(ui, &self.project, nodes, &name, sort, &now)) {
-                    new.vars.remove(&name);
-                } else if let Some(v) = value {
+                match value_row(ui, &name, &about, n.vars.contains_key(&name), &now, |ui| value = control(ui, &self.project, nodes, &name, sort, &now)) {
+                    Asked::Usual => {
+                        new.vars.remove(&name);
+                        continue;
+                    }
+                    Asked::Put(v) => value = Some(v),
+                    Asked::Nothing => {}
+                }
+                if let Some(v) = value {
                     if v == usual { new.vars.remove(&name); } else { new.vars.insert(name, v); }
                 }
             }

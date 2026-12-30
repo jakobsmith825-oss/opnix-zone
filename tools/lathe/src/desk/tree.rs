@@ -17,6 +17,20 @@ use oz_lathe::{
 use std::collections::BTreeSet;
 use theme::{BAD, DIM, HOT, INK};
 
+/// How tall a line of the tree is, and how far in what is inside of it stands, in points.
+const TALL: f32 = 22.0;
+const STEP: f32 = 14.0;
+
+/// A line of the tree.
+#[derive(Clone, Copy)]
+struct Row<'a> {
+    node: &'a Node,
+    deep: usize,
+    /// There is something in it.
+    kids: bool,
+    shut: bool,
+}
+
 /// What is open in the tree.
 #[derive(Default)]
 pub struct Tree {
@@ -29,11 +43,23 @@ pub struct Tree {
     /// Which shelf is shown.
     shelf: Option<Shelf>,
     find: String,
+    /// What is looked for among the nodes.
+    look_for: String,
+    /// Who was chosen last when it was drawn last.
+    shown: Option<Id>,
+    /// Which part is in sight: its top and its height.
+    sight: (f32, f32),
+    /// Where the next one is to stand, if that was said.
+    place: Option<glam::Vec3>,
     /// Which whole model a new one begins as.
     starter: usize,
 }
 
 impl Tree {
+    /// Asks what to add, to stand there.
+    pub fn add_at(&mut self, at: Option<glam::Vec3>) {
+        (self.adding, self.place) = (Some(String::new()), at);
+    }
     /// Whether one of the two boxes is up.
     pub fn boxed(&self) -> bool {
         self.adding.is_some() || self.naming.is_some()
@@ -53,6 +79,8 @@ enum Named {
     Thing(Shelf, String),
     /// A new script for that node.
     ScriptFor(Id),
+    /// One more like it.
+    CopyOf(Shelf, String),
     /// The branch becomes a scene of its own.
     SceneOf(Id),
 }
@@ -68,6 +96,51 @@ enum Deed {
     Hide(Id),
     Script(String),
     Menu(Id, &'static str),
+    /// All from the one chosen last to this one.
+    Reach(Id),
+    /// It becomes another kind.
+    Become(Id, Kind),
+    /// Something from a shelf was let go on it.
+    Drop(Id, Carried),
+}
+
+/// The lines of a node's menu; gives what was asked for.
+fn node_acts(ui: &mut egui::Ui, n: &Node, p: &oz_lathe::project::Project) -> Option<Deed> {
+    let mut deed = None;
+    let groups: [&[(&str, &str)]; 4] = [
+        &[("Add inside  (Ctrl+A)", "add"), ("Rename  (F2)", "name"), ("Double  (Ctrl+D)", "double"), ("Group  (Ctrl+G)", "group")],
+        &[("Copy  (Ctrl+C)", "copy"), ("Cut  (Ctrl+X)", "cut"), ("Paste inside  (Ctrl+V)", "paste")],
+        &[("New script for it", "script"), ("Copy how a script finds it", "path"), ("Make a scene of it", "scene")],
+        &[("Show in the view  (F)", "look"), ("Hide or show  (H)", "hide"), ("Fasten or free  (L)", "lock"), ("Remove  (Del)", "gone")],
+    ];
+    for (i, lines) in groups.iter().enumerate() {
+        if i > 0 {
+            parts::rule(ui);
+        }
+        for (word, id) in *lines {
+            if parts::act(ui, word).clicked() {
+                deed = Some(Deed::Menu(n.id, id));
+            }
+        }
+        if i == 2 {
+            if let Some(scene) = Some(n.text("scene")).filter(|s| n.kind == Kind::Scene && p.scenes.contains_key(s)) && parts::act(ui, "Open its scene").clicked() {
+                deed = Some(Deed::Drop(0, Carried(Shelf::Scenes, scene)));
+            }
+            parts::more(ui, "Make it another kind", |ui| {
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    for k in Kind::ALL.iter().filter(|k| k.flat() == n.kind.flat() && **k != n.kind) {
+                        let r = parts::Entry::new(false, k.facts().name).inset(28.0).show(ui);
+                        icons::draw(ui.painter(), Icon::Kind(*k), r.rect.left_center() + vec2(14.0, 0.0), 14.0, theme::of_group(k.facts().group));
+                        if r.clicked() {
+                            deed = Some(Deed::Become(n.id, *k));
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
+    }
+    deed
 }
 
 impl Desk {
@@ -76,93 +149,176 @@ impl Desk {
         ui.horizontal(|ui| {
             theme::head(ui, &theme::nice(&self.scene));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::hot(ui, Icon::Plus, "Add").tip("Adds a node to the one that is chosen (Shift+A)").clicked() {
+                if theme::hot(ui, Icon::Plus, "Add").tip("Adds a node to the one that is chosen (Ctrl+A)").clicked() {
                     self.tree.adding = Some(String::new());
                 }
+                let r = theme::sign(ui, Icon::Down, "Open and close branches");
+                parts::popup(&r).show(|ui| {
+                    ui.set_max_width(parts::MENU);
+                    if parts::act(ui, "Close all branches").clicked() {
+                        self.fold_all(true);
+                    }
+                    if parts::act(ui, "Open all branches").clicked() {
+                        self.fold_all(false);
+                    }
+                });
             });
         });
-        let Some(scene) = self.project.scenes.get(&self.scene).cloned() else { return };
+        // (The project is held, not copied: this is done for every picture.)
+        let project = self.project.clone();
+        let Some(scene) = project.scenes.get(&self.scene) else { return };
+        // (A few are found by looking.)
+        const MANY: usize = 12;
+        if scene.nodes.len() > MANY {
+            ui.add(theme::line(&mut self.tree.look_for, "Find: a name or a kind").finds());
+        } else {
+            self.tree.look_for.clear();
+        }
+        // Who was chosen elsewhere, in the view or by a search, is shown here as well.
+        let last = self.chosen.last().copied();
+        let reveal = last != self.tree.shown && last.is_some();
+        if reveal && let Some(id) = last {
+            let mut at = scene.node(id).map_or(0, |n| n.parent);
+            for _ in 0..scene.nodes.len() {
+                let Some(n) = scene.node(at) else { break };
+                self.tree.shut.remove(&(self.scene.clone(), at));
+                at = n.parent;
+            }
+        }
+        self.tree.shown = last;
+        let rows = self.lines_of(scene);
         let mut deeds = Vec::new();
-        egui::ScrollArea::both().id_salt("tree").auto_shrink(false).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            if let Some(top) = scene.top() {
-                self.branch(ui, &scene, top, 0, &mut deeds);
+        let mut area = egui::ScrollArea::both().id_salt("tree").auto_shrink(false);
+        if reveal && let Some(i) = rows.iter().position(|r| Some(r.node.id) == last) {
+            // (Only if it is not in sight.)
+            let (top, tall) = self.tree.sight;
+            let y = i as f32 * TALL;
+            if y < top || y + TALL > top + tall {
+                area = area.vertical_scroll_offset((y - tall * 0.4).max(0.0));
+            }
+        }
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // (Only those in sight are drawn: a large scene costs no more than a small one.)
+        let out = area.show_viewport(ui, |ui, seen| {
+            let wide = rows.iter().map(|r| r.deep).max().unwrap_or(0) as f32 * STEP + 130.0;
+            let whole = vec2(ui.available_width().max(wide), (rows.len() as f32 * TALL + 30.0).max(ui.available_height()));
+            let (rect, rest) = ui.allocate_exact_size(whole, Sense::click());
+            let first = (seen.top() / TALL).max(0.0) as usize;
+            let last = ((seen.bottom() / TALL).ceil() as usize + 1).min(rows.len());
+            for (i, r) in rows.iter().enumerate().take(last).skip(first) {
+                let at = egui::Rect::from_min_size(rect.min + vec2(0.0, i as f32 * TALL), vec2(rect.width(), TALL));
+                self.branch(ui, r, at, &mut deeds);
             }
             // Below everything: lets go of what is chosen.
-            let rest = ui.allocate_response(ui.available_size().max(vec2(10.0, 30.0)), Sense::click());
             if rest.clicked() {
                 self.chosen.clear();
             }
         });
+        self.tree.sight = (out.state.offset.y, out.inner_rect.height());
         for deed in deeds {
-            self.tree_deed(&scene, deed);
+            self.tree_deed(scene, &rows, deed);
         }
-        if !ui.ctx().text_edit_focused() && !self.held && self.tree.naming.is_none() && self.tree.adding.is_none() {
-            let hit = |k| ui.input_mut(|i| i.consume_key(M::NONE, k));
-            if hit(K::F2) && let Some(n) = self.node() {
-                self.tree.naming = Some(Naming { what: Named::Node(n.id), text: n.name.clone(), fresh: true });
-            }
-            // Up and down through what is seen.
+        if !ui.ctx().text_edit_focused() && !self.held && !self.boxed && !self.screen.on {
+            // Up and down through what is seen; left and right close and open.
+            let hit = |k| ui.input_mut(|i| super::keys::struck(i, M::NONE, k));
             let step = hit(K::ArrowDown) as i32 - hit(K::ArrowUp) as i32;
-            if step != 0 {
-                let seen = self.seen(&scene);
-                let at = self.chosen.last().and_then(|c| seen.iter().position(|s| s == c)).map_or(0, |i| (i as i32 + step).clamp(0, seen.len() as i32 - 1) as usize);
-                self.chosen = seen.get(at).copied().into_iter().collect();
+            let at = self.chosen.last().and_then(|c| rows.iter().position(|r| r.node.id == *c));
+            if step != 0 && !rows.is_empty() {
+                let at = at.map_or(0, |i| (i as i32 + step).clamp(0, rows.len() as i32 - 1) as usize);
+                self.chosen = vec![rows[at].node.id];
+            }
+            let (left, right) = (hit(K::ArrowLeft), hit(K::ArrowRight));
+            if let Some(r) = at.map(|i| &rows[i]) {
+                let key = (self.scene.clone(), r.node.id);
+                match (left, right) {
+                    (true, _) if r.kids && !r.shut => { self.tree.shut.insert(key); }
+                    (true, _) if r.node.parent != 0 => self.chosen = vec![r.node.parent],
+                    (_, true) if r.shut => { self.tree.shut.remove(&key); }
+                    (_, true) if r.kids => self.chosen = rows.iter().find(|k| k.node.parent == r.node.id).map(|k| k.node.id).into_iter().collect(),
+                    _ => {}
+                }
             }
         }
     }
 
-    fn seen(&self, scene: &Scene) -> Vec<Id> {
+    fn fold_all(&mut self, shut: bool) {
+        let scene = self.scene.clone();
+        self.tree.shut.retain(|s| s.0 != scene);
+        if shut && let Some(s) = self.project.scenes.get(&scene) {
+            let holders: BTreeSet<Id> = s.nodes.iter().map(|n| n.parent).collect();
+            // (The top stays open, or there would be nothing to see.)
+            self.tree.shut.extend(s.nodes.iter().filter(|n| n.parent != 0 && holders.contains(&n.id)).map(|n| (scene.clone(), n.id)));
+        }
+    }
+
+    /// The lines of the tree from top to bottom: what is in no closed branch, or what is looked
+    /// for with all it stands in.
+    fn lines_of<'a>(&self, scene: &'a Scene) -> Vec<Row<'a>> {
+        let mut kids: std::collections::HashMap<Id, Vec<&Node>> = Default::default();
+        for n in scene.nodes.iter().filter(|n| n.parent != n.id) {
+            kids.entry(n.parent).or_default().push(n);
+        }
+        let words = self.tree.look_for.trim().to_lowercase();
+        let only: Option<BTreeSet<Id>> = (!words.is_empty()).then(|| {
+            let mut all = BTreeSet::new();
+            for n in scene.nodes.iter().filter(|n| n.name.to_lowercase().contains(&words) || n.kind.facts().name.to_lowercase().contains(&words) || n.groups.iter().any(|g| g.contains(&words))) {
+                let mut at = Some(n);
+                while let Some(n) = at.filter(|n| all.insert(n.id)) {
+                    at = scene.node(n.parent);
+                }
+            }
+            all
+        });
         let mut out = Vec::new();
-        let mut todo: Vec<Id> = scene.top().map(|t| t.id).into_iter().collect();
-        while let Some(id) = todo.pop() {
-            out.push(id);
-            if !self.tree.shut.contains(&(self.scene.clone(), id)) {
-                let kids: Vec<Id> = scene.kids(id).map(|k| k.id).collect();
-                todo.extend(kids.into_iter().rev());
+        let mut todo: Vec<(&Node, usize)> = scene.top().map(|t| (t, 0)).into_iter().collect();
+        while let Some((node, deep)) = todo.pop() {
+            if only.as_ref().is_some_and(|o| !o.contains(&node.id)) {
+                continue;
+            }
+            let own = kids.get(&node.id).map_or(&[][..], |k| k);
+            let shut = only.is_none() && !own.is_empty() && self.tree.shut.contains(&(self.scene.clone(), node.id));
+            out.push(Row { node, deep, kids: !own.is_empty(), shut });
+            if !shut {
+                todo.extend(own.iter().rev().map(|k| (*k, deep + 1)));
             }
         }
         out
     }
 
-    fn branch(&self, ui: &mut egui::Ui, scene: &Scene, n: &Node, deep: usize, deeds: &mut Vec<Deed>) {
-        const TALL: f32 = 22.0;
-        /// How far in what is inside of it stands, in points.
-        const STEP: f32 = 14.0;
-        let kids: Vec<&Node> = scene.kids(n.id).collect();
-        let shut = self.tree.shut.contains(&(self.scene.clone(), n.id));
-        let wide = ui.available_width().max(deep as f32 * STEP + 130.0);
-        let (rect, row) = ui.allocate_exact_size(vec2(wide, TALL), Sense::click_and_drag());
+    fn branch(&self, ui: &mut egui::Ui, line: &Row, rect: egui::Rect, deeds: &mut Vec<Deed>) {
+        let Row { node: n, deep, kids, shut } = *line;
+        let row = ui.interact(rect, ui.id().with(("node", n.id)), Sense::click_and_drag());
         let on = self.chosen.contains(&n.id);
         let painter = ui.painter();
+        let k = ui.ctx().animate_bool_with_time(row.id, row.hovered(), parts::QUICK);
         if on {
-            painter.rect_filled(rect, theme::ROUND, theme::LIT);
-        } else if row.hovered() {
-            painter.rect_filled(rect, theme::ROUND, theme::STRIP);
+            parts::glow(painter, rect.intersect(ui.clip_rect()), theme::ROUND, 0.06 * k);
+        } else if k > 0.0 {
+            painter.rect_filled(rect, theme::ROUND, theme::STRIP.gamma_multiply(k));
         }
         let x = rect.left() + 4.0 + deep as f32 * STEP;
         // Thin lines show what is inside of what.
         for i in 0..deep {
             painter.vline(rect.left() + 8.0 + i as f32 * STEP, rect.y_range(), egui::Stroke::new(1.0, theme::PLATE));
         }
-        if !kids.is_empty() {
+        if kids {
             let spot = egui::Rect::from_center_size(egui::pos2(x + 4.0, rect.center().y), vec2(14.0, TALL));
-            painter.rect_filled(spot.shrink2(vec2(1.0, 5.0)), 2.0, if on { theme::LIT } else { theme::PANEL });
-            icons::draw(painter, if shut { Icon::Right } else { Icon::Down }, spot.center(), 9.0, theme::SOFT);
-            if ui.interact(spot, row.id.with("shut"), Sense::click()).clicked() {
+            let r = ui.interact(spot, row.id.with("shut"), Sense::click());
+                        icons::draw(painter, if shut { Icon::Right } else { Icon::Down }, spot.center(), 9.0, if r.hovered() { HOT } else { theme::SOFT });
+            if r.clicked() {
                 deeds.push(Deed::Shut(n.id));
             }
         }
         let f = n.kind.facts();
         let c = theme::of_group(f.group);
         icons::draw(painter, Icon::Kind(n.kind), egui::pos2(x + 20.0, rect.center().y), 14.0, if n.hidden { theme::FAINT } else { c });
-        let words = painter.text(egui::pos2(x + 32.0, rect.center().y), egui::Align2::LEFT_CENTER, &n.name, egui::FontId::proportional(12.5), if n.hidden { theme::FAINT } else { INK });
+        let words = painter.text(egui::pos2(x + 32.0, rect.center().y), egui::Align2::LEFT_CENTER, &n.name, egui::FontId::proportional(14.0), if n.hidden { theme::FAINT } else { INK });
         // On the right: its script, and whether it is drawn.
         let mut right = ui.clip_rect().right().min(rect.right()) - 10.0;
         if (row.hovered() || n.hidden) && deep > 0 {
             let eye = egui::Rect::from_center_size(egui::pos2(right, rect.center().y), vec2(16.0, TALL));
             icons::draw(painter, if n.hidden { Icon::Shut } else { Icon::Eye }, eye.center(), 14.0, if n.hidden { BAD } else { DIM });
-            if ui.interact(eye, row.id.with("eye"), Sense::click()).tip("Drawn or not").clicked() {
+            if ui.interact(eye, row.id.with("eye"), Sense::click()).tip("Drawn or not (H)").clicked() {
                 deeds.push(Deed::Hide(n.id));
             }
         }
@@ -180,7 +336,8 @@ impl Desk {
             }
         }
         if row.clicked() {
-            deeds.push(Deed::Choose(n.id, ui.input(|i| i.modifiers.command || i.modifiers.shift)));
+            let m = ui.input(|i| i.modifiers);
+            deeds.push(if m.shift { Deed::Reach(n.id) } else { Deed::Choose(n.id, m.command) });
         }
         if row.double_clicked() {
             deeds.push(Deed::Menu(n.id, "look"));
@@ -189,18 +346,18 @@ impl Desk {
             deeds.push(Deed::Choose(n.id, false));
         }
         row.context_menu(|ui| {
-                    ui.set_max_width(parts::MENU);
-            ui.set_min_width(190.0);
-            for (word, id) in [("Add inside", "add"), ("Rename  (F2)", "name"), ("Double  (Ctrl+D)", "double"), ("Group  (Ctrl+G)", "group"), ("Copy  (Ctrl+C)", "copy"), ("Cut  (Ctrl+X)", "cut"), ("Paste inside  (Ctrl+V)", "paste"), ("New script for it", "script"), ("Make a scene of it", "scene"), ("Show in the view  (F)", "look"), ("Fasten or free  (L)", "lock"), ("Remove  (Del)", "gone")] {
-                if parts::act(ui, word).clicked() {
-                    deeds.push(Deed::Menu(n.id, id));
-                    ui.close();
-                }
+            ui.set_max_width(parts::MENU);
+            if let Some(what) = node_acts(ui, n, &self.project) {
+                deeds.push(what);
             }
         });
         // Dragged onto another: into it, or before it when dropped on its upper edge.
         if deep > 0 {
             row.dnd_set_drag_payload(n.id);
+        }
+        if row.dragged() && let Some(p) = ui.ctx().pointer_interact_pos() {
+            let many = if on { self.chosen.len() } else { 1 };
+            ui.ctx().debug_painter().text(p + vec2(14.0, 10.0), egui::Align2::LEFT_TOP, if many > 1 { format!("{} and {} more", n.name, many - 1) } else { n.name.clone() }, theme::heavy(12.0), HOT);
         }
         if let (Some(p), Some(_)) = (ui.input(|i| i.pointer.interact_pos()), row.dnd_hover_payload::<Id>()) {
             let before = deep > 0 && p.y < rect.top() + TALL * 0.3;
@@ -210,16 +367,105 @@ impl Desk {
                 deeds.push(if before { Deed::Move(*who, n.parent, Some(n.id)) } else { Deed::Move(*who, n.id, Some(oz_lathe::edit::LAST)) });
             }
         }
-        row.on_hover_text_at_pointer(format!("{}: {}", f.name, f.about.lines().next().unwrap_or("")));
-        if !shut {
-            for k in kids {
-                self.branch(ui, scene, k, deep + 1, deeds);
+        // (What is on a shelf can be let go here as well.)
+        if row.dnd_hover_payload::<Carried>().is_some() {
+            painter.rect_stroke(rect, 3.0, egui::Stroke::new(2.0, HOT), egui::StrokeKind::Inside);
+            if let Some(c) = row.dnd_release_payload::<Carried>() {
+                deeds.push(Deed::Drop(n.id, (*c).clone()));
             }
+        }
+        let script = if n.script.is_empty() { String::new() } else { format!("\nScript: {}", n.script) };
+        row.on_hover_text_at_pointer(format!("{}: {}{script}", f.name, f.about.lines().next().unwrap_or("")));
+    }
+
+    /// The menu of a node, for wherever it is seen.
+    pub(super) fn node_menu(&mut self, ui: &mut egui::Ui, id: Id) {
+        let project = self.project.clone();
+        let Some(scene) = project.scenes.get(&self.scene) else { return };
+        if let Some(n) = scene.node(id) && let Some(deed) = node_acts(ui, n, &project) {
+            self.tree_deed(scene, &[], deed);
         }
     }
 
-    fn tree_deed(&mut self, scene: &Scene, deed: Deed) {
+    // ---- What keys do ----
+
+    /// The box for the name of the one chosen last.
+    pub(super) fn rename(&mut self) {
+        if let Some(n) = self.node() {
+            self.tree.naming = Some(Naming { what: Named::Node(n.id), text: n.name.clone(), fresh: true });
+        }
+    }
+    /// The chosen one changes places with the one above it, or below.
+    pub(super) fn shift(&mut self, up: bool) {
+        let Some(s) = self.sheet() else { return };
+        let Some(n) = self.node().filter(|n| n.parent != 0) else { return };
+        let all: Vec<Id> = s.kids(n.parent).map(|k| k.id).collect();
+        let Some(i) = all.iter().position(|k| *k == n.id) else { return };
+        let before = if up { i.checked_sub(1).map(|i| all[i]) } else if i + 1 < all.len() { Some(all.get(i + 2).copied().unwrap_or(oz_lathe::edit::LAST)) } else { None };
+        if let Some(before) = before {
+            self.edit(vec![Edit::Node { scene: self.scene.clone(), node: Box::new(n.clone()), before: Some(before) }]);
+        }
+    }
+    /// How a script finds the chosen one, for the clipboard.
+    pub(super) fn copy_path(&mut self) {
+        let Some(n) = self.node() else { return };
+        let words = format!("world.find(\"{}\")", n.name);
+        self.say(format!("{words} can be put into a script now"), false);
+        self.words = Some(words);
+    }
+    /// The box for the name of a copy of this scene.
+    pub(super) fn save_scene_as(&mut self) {
+        self.tree.naming = Some(Naming { what: Named::CopyOf(Shelf::Scenes, self.scene.clone()), text: self.project.free_name(Shelf::Scenes, &self.scene), fresh: true });
+    }
+    /// What was copied, at a place of the world.
+    pub(super) fn paste_at(&mut self, at: Option<glam::Vec3>) {
+        let Some(at) = at else { return };
+        let mut nodes = self.clipboard.clone();
+        let Some(by) = nodes.first().map(|n| at - n.place.at) else { return };
+        let heads: BTreeSet<Id> = nodes.iter().map(|n| n.id).collect();
+        // (Several keep the distances between them.)
+        nodes.iter_mut().filter(|n| !heads.contains(&n.parent)).for_each(|n| n.place.at += by);
+        let top = self.sheet().and_then(Scene::top).map_or(0, |t| t.id);
+        self.plant(nodes, top);
+    }
+
+    fn tree_deed(&mut self, scene: &Scene, rows: &[Row], deed: Deed) {
         match deed {
+            Deed::Reach(id) => {
+                let at = |id: Id| rows.iter().position(|r| r.node.id == id);
+                if let (Some(a), Some(b)) = (self.chosen.last().and_then(|c| at(*c)), at(id)) {
+                    // (From where one began: that one stays the last.)
+                    let from = rows[a].node.id;
+                    self.chosen = rows[a.min(b)..=a.max(b)].iter().map(|r| r.node.id).filter(|i| *i != from).chain([from]).collect();
+                    self.tree.shown = Some(from);
+                } else {
+                    self.choose(id, false);
+                }
+            }
+            Deed::Become(id, kind) => {
+                if let Some(n) = scene.node(id) {
+                    let mut new = Node { kind, ..n.clone() };
+                    new.props.retain(|k, _| kind.props().any(|p| p.name == k));
+                    self.put_node(new);
+                }
+            }
+            Deed::Drop(0, Carried(shelf, name)) => self.show(shelf, &name),
+            Deed::Drop(id, Carried(shelf, name)) => {
+                let Some(n) = scene.node(id).cloned() else { return };
+                let make = |kind, prop: &str| Node::new(kind, nice(&name)).with(prop, name.clone());
+                let new = match shelf {
+                    Shelf::Scripts => return self.put_node(Node { script: name.clone(), vars: Default::default(), ..n }),
+                    Shelf::Scenes if name == self.scene => return self.say("A scene cannot stand in itself", true),
+                    Shelf::Scenes => make(Kind::Scene, "scene"),
+                    Shelf::Models if n.kind == Kind::Model => return self.put_node(n.with("model", name.clone())),
+                    Shelf::Models => make(Kind::Model, "model"),
+                    Shelf::Sprites if n.kind == Kind::Sprite => return self.put_node(n.with("sprite", name.clone())),
+                    Shelf::Sprites => make(Kind::Sprite, "sprite"),
+                    Shelf::Tiles => make(Kind::Grid, "tiles"),
+                    Shelf::Sounds | Shelf::Songs => return,
+                };
+                self.plant(vec![new], id);
+            }
             Deed::Choose(id, more) => {
                 self.choose(id, more);
                 self.hear.push(Hear::Click(0));
@@ -231,16 +477,23 @@ impl Desk {
                 }
             }
             Deed::Move(id, to, before) => {
-                let Some(n) = scene.node(id) else { return };
-                if id == to || scene.within(to, id) {
-                    return self.say("Nothing stands in itself", true);
+                // (One of several that are chosen takes the others along.)
+                let all = if self.chosen.contains(&id) { self.roots() } else { vec![id] };
+                let top = scene.top().map_or(0, |t| t.id);
+                let mut edits = Vec::new();
+                for id in all.into_iter().filter(|i| *i != top) {
+                    let Some(n) = scene.node(id) else { continue };
+                    if id == to || scene.within(to, id) {
+                        return self.say("Nothing stands in itself", true);
+                    }
+                    // It stays where it is in the world.
+                    let (on, now) = (scene.spot(to), scene.spot(id));
+                    let mut n = n.clone();
+                    n.parent = to;
+                    n.place = oz_lathe::scene::Place { at: on.inward(now.at), turn: oz_lathe::scene::degrees(on.turn.inverse() * now.turn), size: now.size / on.size.map(|k| if k.abs() < 1e-4 { 1e-4_f32.copysign(k) } else { k }) };
+                    edits.push(Edit::Node { scene: self.scene.clone(), node: Box::new(n), before: before.filter(|b| *b != id) });
                 }
-                // It stays where it is in the world.
-                let (on, now) = (scene.spot(to), scene.spot(id));
-                let mut n = n.clone();
-                n.parent = to;
-                n.place = oz_lathe::scene::Place { at: on.inward(now.at), turn: oz_lathe::scene::degrees(on.turn.inverse() * now.turn), size: now.size / on.size.map(|k| if k.abs() < 1e-4 { 1e-4_f32.copysign(k) } else { k }) };
-                self.edit(vec![Edit::Node { scene: self.scene.clone(), node: Box::new(n), before }]);
+                self.edit(edits);
             }
             Deed::Hide(id) => {
                 if let Some(n) = scene.node(id) {
@@ -258,7 +511,7 @@ impl Desk {
                         self.chosen = vec![id];
                         self.tree.adding = Some(String::new());
                     }
-                    "name" => self.tree.naming = Some(Naming { what: Named::Node(id), text: name, fresh: true }),
+                    "name" => self.rename(),
                     "double" => self.double(),
                     "group" => self.group(),
                     "copy" => self.copy(),
@@ -271,6 +524,8 @@ impl Desk {
                     "scene" => self.tree.naming = Some(Naming { what: Named::SceneOf(id), text: self.project.free_name(Shelf::Scenes, &clean(&name)), fresh: true }),
                     "look" => self.find_chosen(),
                     "lock" => self.lock_or_not(),
+                    "hide" => self.hide_or_show(),
+                    "path" => self.copy_path(),
                     _ => self.remove_chosen(),
                 }
             }
@@ -297,7 +552,7 @@ impl Desk {
                 let each = vec2((ui.available_width() - 2.0 * 6.0) / Shelf::ALL.len() as f32, 0.0).min(vec2(44.0, 0.0));
                 for s in Shelf::ALL {
                     let how = if s == shelf { theme::Press::On } else { theme::Press::Quiet };
-                    if theme::press_wide(ui, Icon::Shelf(s), "", how, each).tip(theme::nice(&s.folder())).clicked() {
+                    if theme::press_wide(ui, Icon::Shelf(s), "", how, each).tip(theme::nice(s.folder())).clicked() {
                         self.tree.shelf = Some(s);
                     }
                 }
@@ -392,7 +647,7 @@ impl Desk {
                     return self.say("A game needs at least one scene", true);
                 }
                 self.edit(vec![Edit::Thing { shelf, name: name.clone(), text: None }]);
-                self.say(format!("{} is gone. Undo brings it back", theme::nice(&name)), false);
+                self.say(format!("{} is gone. Undo brings it back", theme::nice(name)), false);
             }
         }
     }
@@ -407,7 +662,7 @@ impl Desk {
         let mut made: Option<Node> = None;
         let mut close = false;
         // (Its upper edge stays where it is while the list gets shorter.)
-        let place = egui::Modal::default_area("adding".into()).anchor(egui::Align2::CENTER_TOP, vec2(0.0, 70.0));
+        let place = egui::Modal::default_area("adding".into()).anchor(egui::Align2::CENTER_TOP, vec2(0.0, 70.0)).default_size([740.0, 620.0]);
         let modal = egui::Modal::new("adding".into()).frame(parts::card()).area(place).show(ctx, |ui| {
             ui.set_width(720.0);
             ui.horizontal(|ui| {
@@ -436,7 +691,7 @@ impl Desk {
                                 continue;
                             }
                             ui.add_space(4.0);
-                            ui.label(RichText::new(g.title()).font(theme::heavy(11.0)).color(theme::of_group(g)));
+                            ui.label(RichText::new(theme::nice(g.title().to_lowercase())).font(theme::heavy(11.0)).color(theme::of_group(g)));
                             for k in kinds {
                                 let f = k.facts();
                                 let r = ui.horizontal(|ui| {
@@ -485,9 +740,12 @@ impl Desk {
             close = theme::press(ui, None, "Cancel  (Esc)", theme::Press::Quiet).clicked();
         });
         if let Some(node) = made {
-            self.add(node, None);
+            let at = self.tree.place.take();
+            self.add(node, at);
         } else if !close && !modal.should_close() {
             self.tree.adding = Some(find);
+        } else {
+            self.tree.place = None;
         }
     }
 
@@ -524,8 +782,9 @@ impl Desk {
         let Some(mut naming) = self.tree.naming.take() else { return };
         let (title, free) = match &naming.what {
             Named::Node(_) => ("Rename".to_string(), true),
-            Named::New(s) => (format!("New {}", theme::nice(&s.one())), false),
-            Named::Thing(s, _) => (format!("Rename this {}", theme::nice(&s.one())), false),
+            Named::New(s) => (format!("New {}", theme::nice(s.one())), false),
+            Named::Thing(s, _) => (format!("Rename this {}", theme::nice(s.one())), false),
+            Named::CopyOf(s, _) => (format!("Save this {} as", s.one()), false),
             Named::ScriptFor(_) => ("New script".into(), false),
             Named::SceneOf(_) => ("New scene".into(), false),
         };
@@ -604,6 +863,12 @@ impl Desk {
                 self.settle(false);
                 self.show(shelf, &name);
             }
+            Named::CopyOf(shelf, of) => {
+                let name = self.project.free_name(shelf, &name);
+                self.edit(vec![Edit::Thing { shelf, name: name.clone(), text: self.project.text(shelf, &of) }]);
+                self.settle(false);
+                self.show(shelf, &name);
+            }
             Named::ScriptFor(id) => {
                 let Some(n) = self.sheet().and_then(|s| s.node(id)).cloned() else { return };
                 let name = self.project.free_name(Shelf::Scripts, &name);
@@ -631,7 +896,7 @@ impl Desk {
                     Edit::Cut { scene: scene.clone(), id },
                     Edit::Node { scene, node: Box::new(there), before: None },
                 ]);
-                self.say(format!("{} is a scene now, and can be used again and again", theme::nice(&name)), false);
+                self.say(format!("{} is a scene now, and can be used again and again", theme::nice(name)), false);
             }
         }
     }

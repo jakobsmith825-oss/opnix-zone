@@ -211,7 +211,7 @@ impl Desk {
 
 /// Words for scripts that take pictures: `demo 0` opens a copy of one, `space 3` a workspace,
 /// `choose 5` a node, `run`, `halt`; `program` makes the game one file of its own.
-pub const WORDS: [(&str, fn(&mut World, &[f32])); 11] = [
+pub const WORDS: [(&str, fn(&mut World, &[f32])); 12] = [
     ("demo", |w, n| {
         let p = (DEMOS[n.first().map_or(0, |k| *k as usize).min(DEMOS.len() - 1)].make)();
         w.non_send_mut::<Desk>().found(&p);
@@ -234,6 +234,7 @@ pub const WORDS: [(&str, fn(&mut World, &[f32])); 11] = [
         d.show(Shelf::Models, name);
     }),
     ("choose", |w, n| w.non_send_mut::<Desk>().chosen = n.iter().map(|k| *k as u32).collect()),
+    ("gallery", |w, n| w.non_send_mut::<Desk>().gallery = Some(super::gallery::Gallery::new(n.first().map_or(0, |k| *k as usize)))),
     ("run", |w, _| w.non_send_mut::<Desk>().play(false)),
     ("program", |w, _| {
         w.non_send_mut::<Desk>().ship();

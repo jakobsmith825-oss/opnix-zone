@@ -178,6 +178,34 @@ releases of this repository. It has to know the same files (`VERSION` in `crates
 not taken. To build them yourself: `packaging/build-windows.sh lathe`, `packaging/build-appimage.sh lathe`.
 A program has the icon of LATHE, and is not signed: Windows asks before it starts one it has not seen.
 
+## Keys, and getting around fast
+
+The keys are those of Godot wherever there is the same to do. **Ctrl+/** shows all of them, and one
+can look for one there; they stand in one table, `tools/lathe/src/desk/keys.rs`, from which the
+sheet, the search and the tips are made. The ones one uses most:
+
+| Keys | |
+|---|---|
+| F5, F6, F8 | plays the game, plays this scene, stops |
+| Ctrl+Shift+P | finds anything: scenes, scripts, nodes, what can be done, the manual |
+| Ctrl+A, F2, Ctrl+D, Del | adds, names, doubles and removes a node |
+| Ctrl+Up, Ctrl+Down | up and down in the tree |
+| Q W E R, M, F | choose, move, turn, size; measure; show what is chosen |
+| Ctrl+F2 to Ctrl+F9 | the workspaces |
+| Ctrl+Tab, Ctrl+Shift+W | the next open scene, close it |
+
+* Scenes that are open stand as **tabs** over the view, and are there again the next time.
+* The **right button** in the view shows all that lies there, one behind the other, and what can be
+  done with it. Escape, or the right button, puts back what is being pulled.
+* The arrow beside Undo lists all **steps** by name; one click goes back to any of them.
+* The tree is searched by name, kind or group. Shift+click chooses all in between, Left and Right
+  close and open branches, and several can be dragged at once.
+* The inspector finds a property by some of its letters, shows only what is not as usual, and
+  copies one value or all of them with the right button on a name.
+
+All controls are the desk's own (`parts.rs`, `theme.rs`). After changing one, look at the sheet with
+all of them, at rest, under the hand, pressed and off: `OZ_SCRIPT="wait 1;demo 1;gallery 0;shot a"`.
+
 ## Writing scripts
 
 The SCRIPT workspace colors, completes (while typing, or Ctrl+Space), closes brackets and blocks,
@@ -187,13 +215,14 @@ Everything is in the EDIT menu and in the menu of the right button too.
 
 | Keys | |
 |---|---|
-| Ctrl+P | goes to any script, function or line by name |
+| Ctrl+Alt+F, Ctrl+L | goes to a function or script by name, to a line |
 | F12, or Ctrl+click | where a name is made; Alt+Left goes back |
-| F1 | what a word means |
-| Ctrl+F, Ctrl+H, Ctrl+Shift+F | find, change, find in all scripts; F3 the next |
-| Ctrl+/, Tab, Shift+Tab | a remark or not, further in, further out |
-| Alt+Up, Alt+Down, Ctrl+D, Ctrl+Shift+K | moves, doubles and removes lines |
-| Ctrl+Tab | the next open script |
+| Alt+F1 | what a word means |
+| Ctrl+F, Ctrl+R, Ctrl+Shift+F | find, change, find in all scripts; F3 the next |
+| Ctrl+K, Tab, Shift+Tab | a remark or not, further in, further out |
+| Alt+Up, Alt+Down, Ctrl+Alt+Down, Ctrl+Shift+K | moves, doubles and removes lines |
+| F9, Ctrl+., Ctrl+, | stop here, the next stop, the one before |
+| Ctrl+Tab, Ctrl+W, Ctrl+Shift+T | the next open script, close it, open it again |
 | Ctrl+wheel, Ctrl++, Ctrl+- | larger and smaller letters |
 
 ## Finding out what is wrong

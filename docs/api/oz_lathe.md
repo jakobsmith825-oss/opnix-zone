@@ -759,6 +759,8 @@ What can be taken back, and made again.
 
 * `pub fn keep(&mut self, back: Vec<Edit>, more: bool)` - Remembers what takes a change back. `more`: it belongs to the one before, as while a slider is pulled.
 * `pub fn join(&mut self, mut back: Vec<Edit>, more: bool)` - The same for a pull of a brush: whatever it does until the hand is lifted is one step.
+* `pub fn name(&mut self, words: impl FnOnce() -> String)` - Says what the last step was, if that has not been said.
+* `pub fn names(&self) -> (impl Iterator<Item = &String>, impl Iterator<Item = &String>)` - The steps that can be taken back and those that can be made again, in words, the nearest first.
 * `pub fn close(&mut self)` - What comes next is a step of its own: the slider was let go.
 * `pub fn undo(&mut self) -> Option<Vec<Edit>>` - The changes that take the last step back. They have to be made with [`History::undid`].
 * `pub fn redo(&mut self) -> Option<Vec<Edit>>` - The changes that make the last one taken back again.
@@ -2358,6 +2360,8 @@ A game that runs.
 * `pub fn fling(&mut self, id: Id, velocity: Vec3)` - Gives a body or a walker this speed.
 * `pub fn turning(&mut self, id: Id, to: Option<Vec3>) -> Vec3` - How a body turns, in radians a second; and giving it that.
 * `pub fn jump(&mut self, id: Id, high: Option<f32>, anyway: bool) -> bool` - Makes a walker jump, if it has a jump left or `anyway`.
+* `pub fn lend(&mut self)` - Gives the project back for as long as it is changed, so that nobody has to copy all of it. [`Stage::follow`] brings it again.
+* `pub fn follow(&mut self, project: Arc<Project>, edits: &[Edit]) -> bool` - For a scene that is only looked at: the project is this one now, and has been changed like this. False if the scene has to be opened anew to show it; then nothing has happened here but that it has the new project.
 * `pub fn solidify(&mut self)` - Makes what is new solid at once, so that it can be asked for before the next step, or in a scene that is only looked at and never runs.
 * `pub fn grouped(&self, group: &str) -> &[Id]` - The ones of this group, in the order they came.
 * `pub fn seen(&self, id: Id) -> bool` - Whether neither it nor anything it stands in is hidden.

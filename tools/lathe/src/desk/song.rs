@@ -296,7 +296,7 @@ impl Desk {
                 p.rect_stroke(q, 3.0, Stroke::new(1.5, INK), egui::StrokeKind::Inside);
             }
             if q.width() > 24.0 && tall > 15.0 {
-                p.with_clip_rect(q).text(q.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, note_name(s, n.step as i32), egui::FontId::proportional(11.5), theme::BASE);
+                p.with_clip_rect(q).text(q.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, note_name(s, n.step as i32), egui::FontId::proportional(12.0), theme::BASE);
             }
         }
         if let Some(b) = now {
@@ -331,8 +331,7 @@ mod tests {
 
     #[test]
     fn notes_are_laid_moved_and_lifted() {
-        let mut s = Song::default();
-        s.tune = vec!["1---3---".into(), "--......".into()];
+        let mut s = Song { tune: vec!["1---3---".into(), "--......".into()], ..Default::default() };
         let mut t = read(&s);
         assert_eq!(notes(&t), vec![Note { at: 0, long: 4, step: 0 }, Note { at: 4, long: 6, step: 2 }]);
         // Laid into the middle of a held one: that one ends there, and does not go on after it.

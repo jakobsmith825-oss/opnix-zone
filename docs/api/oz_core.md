@@ -23,7 +23,7 @@ authoritative simulation, the client, and any future tooling.
 * [`economy`] - shared stock and costs.
 * [`forge`] - maps players build: the prop catalogue and the map format.
 * [`synth`] - procedural sound effects.
-* [`ttf`] - fonts drawn in code.
+* [`letters`] - letters to read, as fonts; [`strokes`] - letters for show; [`ttf`] - font files.
 * [`launcher`] - how a game knows the launcher started it.
 * [`lighting`] - light behaviours, sky rigs, flares and the light budget.
 
@@ -1868,6 +1868,89 @@ pub const LIGHT_LMG: usize = 26;
 ```rust
 pub const STINGER: usize = 27;
 ```
+
+
+## `oz_core::letters`
+
+Letters to read: capitals, small letters and the accents of most of Europe, each drawn as a few
+lines and arcs and made into a real font here. [`Face`] says how: as wide as they are for words,
+or all as wide as each other for code. ([`crate::strokes`] is lettering for show.)
+
+```rust
+pub const LETTERS: &[(char, &str)];
+```
+
+Paths, parted by ` / `. Within one: `x,y` a point; `@cx,cy,rx,ry,a,b` an arc from angle `a`
+to `b` in degrees, going on from the point before; `&x0,y0,x1,y1,r` a box with round corners;
+`!x,y,r` a full circle. A path that begins with `#` is filled. Capitals are 640 high, small
+letters 460.
+
+```rust
+pub const ACCENTS: &[(&str, &str, char)];
+```
+
+Small letters and capitals with something above or below: (letters, on what, mark).
+
+```rust
+pub fn mark(kind: char) -> &'static str
+```
+
+A mark above or below, around `x = 0`; `y` counts from the top of its letter, or from the
+baseline for those below.
+
+```rust
+pub struct Path {
+    /// Where it goes.
+    pub points: Vec<Vec2>,
+    /// Whether it is a shape rather than a line.
+    pub filled: bool,
+}
+```
+
+A path, and whether it is filled.
+
+```rust
+pub fn read(text: &str) -> Vec<Path>
+```
+
+The paths of one letter, as they are written in [`LETTERS`]. What makes no sense is left out.
+
+```rust
+pub type Contour = Vec<(i16, i16)>;
+```
+
+A closed outline in font units.
+
+```rust
+pub fn outline(paths: &[Path], half: f32, by: Vec2) -> Vec<Contour>
+```
+
+The outlines around paths, as wide as twice `half`, moved `by`.
+
+```rust
+pub struct Face {
+    /// How wide its lines are, in thousandths of its size.
+    pub weight: f32,
+    /// How wide a line lying down is, against one that stands.
+    pub flat: f32,
+    /// The air on either side of an upright line, in thousandths of its size.
+    pub air: f32,
+    /// How wide everything is, against how it is drawn.
+    pub wide: f32,
+    /// All as wide as each other, as code wants them.
+    pub even: bool,
+    /// The size, in pixels, at which every letter is a whole number of them wide, or 0. There all
+    /// upright lines can be sharp and all gaps even at once.
+    pub sharp_at: f32,
+}
+```
+
+How a font is made of the letters here.
+
+* `pub const PLAIN: Self` - For words.
+* `pub const HEAVY: Self` - For headings and what is meant to stand out.
+* `pub const CODE: Self` - For code.
+* `pub fn build(&self, family: &str) -> Vec<u8>` - The font file.
 
 
 ## `oz_core::lighting`

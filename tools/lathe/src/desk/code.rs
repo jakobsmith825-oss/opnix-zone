@@ -33,6 +33,8 @@ const DOUBT: Color32 = Color32::from_rgb(255, 206, 92);
 pub struct Code {
     /// The scripts that are open.
     pub tabs: Vec<String>,
+    /// Scripts that were open, the last one last.
+    closed: Vec<String>,
     /// What is known of the one in front.
     read: Option<Read>,
     /// A line to go to with the cursor, and one only to be seen.
@@ -53,7 +55,7 @@ pub struct Code {
     /// Asked for in a menu: done with the next picture.
     todo: Option<Deed>,
     /// Names known in this project; kept for as long as it stays the same.
-    known: Option<(usize, Arc<BTreeSet<String>>)>,
+    known: Option<(u64, Arc<BTreeSet<String>>)>,
     /// The word under the pointer, and for how long.
     over: Option<(Range<usize>, f32)>,
     /// Where the right button was pressed.
@@ -72,7 +74,7 @@ pub struct Code {
 impl Default for Code {
     fn default() -> Self {
         Self {
-            tabs: Vec::new(), read: None, line: None, see: None, offers: Vec::new(), at: 0, away: false, find: Find::default(), seek: None, size: SIZE, back: Vec::new(), ahead: Vec::new(), todo: None, known: None, over: None, asked: 0, asked_line: 1, follow: false, typed: false, last: (0, 0),
+            closed: Vec::new(), tabs: Vec::new(), read: None, line: None, see: None, offers: Vec::new(), at: 0, away: false, find: Find::default(), seek: None, size: SIZE, back: Vec::new(), ahead: Vec::new(), todo: None, known: None, over: None, asked: 0, asked_line: 1, follow: false, typed: false, last: (0, 0),
             stop_at: egui::Pos2::ZERO,
         }
     }
@@ -157,43 +159,84 @@ enum Deed {
     Smaller,
     Usual,
     Tab,
+    TabBack,
+    Shut,
+    Again,
+    Line,
+    NextStop,
+    LastStop,
+    NoStops,
+    Large,
+    Small,
+    Title,
+    Trim,
 }
 
 /// All of them: what they are called, their keys, and those as words. With SHIFT comes before
 /// without, or it would never be seen.
 const DEEDS: &[(Deed, &str, M, K, &str)] = &[
-    (Deed::Seek, "Go to...", M::COMMAND, K::P, "Ctrl+P"),
+    (Deed::Seek, "Go to a function", M::COMMAND.plus(M::ALT), K::F, "Ctrl+Alt+F"),
+    (Deed::Seek, "", M::COMMAND, K::P, ""),
+    (Deed::Line, "Go to a line", M::COMMAND, K::L, "Ctrl+L"),
     (Deed::Made, "Go to where it is made", M::NONE, K::F12, "F12"),
     (Deed::Back, "Back to where I was", M::ALT, K::ArrowLeft, "Alt+Left"),
-    (Deed::Ahead, "", M::ALT, K::ArrowRight, ""),
+    (Deed::Ahead, "Ahead again", M::ALT, K::ArrowRight, "Alt+Right"),
     (Deed::FindAll, "Find in all scripts", M::COMMAND.plus(M::SHIFT), K::F, "Ctrl+Shift+F"),
     (Deed::Find, "Find", M::COMMAND, K::F, "Ctrl+F"),
-    (Deed::Swap, "Find and change", M::COMMAND, K::H, "Ctrl+H"),
-    (Deed::Last, "", M::SHIFT, K::F3, ""),
+    (Deed::FindAll, "", M::COMMAND.plus(M::SHIFT), K::R, ""),
+    (Deed::Swap, "Find and change", M::COMMAND, K::R, "Ctrl+R"),
+    (Deed::Swap, "", M::COMMAND, K::H, ""),
+    (Deed::Last, "Find the one before", M::SHIFT, K::F3, "Shift+F3"),
     (Deed::Next, "Find the next", M::NONE, K::F3, "F3"),
-    (Deed::Remark, "Remark, or not", M::COMMAND, K::Slash, "Ctrl+/"),
+    (Deed::Remark, "Remark, or not", M::COMMAND, K::K, "Ctrl+K"),
+    (Deed::Remark, "", M::COMMAND, K::Slash, ""),
     (Deed::Out, "Further out", M::SHIFT, K::Tab, "Shift+Tab"),
     (Deed::In, "Further in", M::NONE, K::Tab, "Tab"),
+    (Deed::Double, "Line once more", M::COMMAND.plus(M::ALT), K::ArrowDown, "Ctrl+Alt+Down"),
+    (Deed::Double, "", M::COMMAND.plus(M::SHIFT), K::D, ""),
+    (Deed::Double, "", M::COMMAND, K::D, ""),
     (Deed::Up, "Line up", M::ALT, K::ArrowUp, "Alt+Up"),
     (Deed::Down, "Line down", M::ALT, K::ArrowDown, "Alt+Down"),
-    (Deed::Double, "Line once more", M::COMMAND, K::D, "Ctrl+D"),
     (Deed::Strike, "Line away", M::COMMAND.plus(M::SHIFT), K::K, "Ctrl+Shift+K"),
+    (Deed::Trim, "Take spaces from the ends", M::COMMAND.plus(M::ALT), K::T, "Ctrl+Alt+T"),
+    (Deed::Large, "LARGE letters", M::SHIFT, K::F4, "Shift+F4"),
+    (Deed::Small, "small letters", M::SHIFT, K::F5, "Shift+F5"),
+    (Deed::Title, "First letters large", M::SHIFT, K::F6, "Shift+F6"),
+    (Deed::NoStops, "Take all stops away", M::COMMAND.plus(M::SHIFT), K::F9, "Ctrl+Shift+F9"),
     (Deed::StopIf, "Stop here only if...", M::SHIFT, K::F9, "Shift+F9"),
     (Deed::Stop, "Stop here", M::NONE, K::F9, "F9"),
-    (Deed::Help, "What is this?", M::NONE, K::F1, "F1"),
+    (Deed::NextStop, "Next stop", M::COMMAND, K::Period, "Ctrl+."),
+    (Deed::LastStop, "Stop before", M::COMMAND, K::Comma, "Ctrl+,"),
+    (Deed::Help, "What is this?", M::ALT, K::F1, "Alt+F1"),
+    (Deed::Help, "", M::NONE, K::F1, ""),
     (Deed::Bigger, "Bigger letters", M::COMMAND, K::Plus, "Ctrl++"),
     (Deed::Bigger, "", M::COMMAND, K::Equals, ""),
     (Deed::Smaller, "Smaller letters", M::COMMAND, K::Minus, "Ctrl+-"),
-    (Deed::Usual, "", M::COMMAND, K::Num0, ""),
-    (Deed::Tab, "", M::CTRL, K::Tab, ""),
+    (Deed::Usual, "Letters as usual", M::COMMAND, K::Num0, "Ctrl+0"),
+    (Deed::TabBack, "Script before", M::COMMAND.plus(M::SHIFT), K::Tab, "Ctrl+Shift+Tab"),
+    (Deed::TabBack, "", M::COMMAND.plus(M::SHIFT), K::Comma, ""),
+    (Deed::Tab, "Next script", M::COMMAND, K::Tab, "Ctrl+Tab"),
+    (Deed::Tab, "", M::COMMAND.plus(M::SHIFT), K::Period, ""),
+    (Deed::Shut, "Close the script", M::COMMAND, K::W, "Ctrl+W"),
+    (Deed::Again, "Open the script closed last", M::COMMAND.plus(M::SHIFT), K::T, "Ctrl+Shift+T"),
 ];
+
+/// Whether scripts have this key for themselves.
+pub fn has(key: (M, K)) -> bool {
+    let same = |m: M| (m.command || m.ctrl, m.shift, m.alt) == (key.0.command, key.0.shift, key.0.alt);
+    DEEDS.iter().any(|d| d.3 == key.1 && same(d.2))
+}
+/// The keys of scripts and what they do, for the sheet of all keys.
+pub fn told() -> impl Iterator<Item = (String, String)> {
+    DEEDS.iter().filter(|d| !d.1.is_empty()).map(|d| (d.4.to_string(), d.1.to_string()))
+}
 
 /// The menu, in its order; None is a line between.
 const MENU: &[Option<Deed>] = &[
     Some(Deed::Find), Some(Deed::Swap), Some(Deed::FindAll), Some(Deed::Next), None,
-    Some(Deed::Seek), Some(Deed::Made), Some(Deed::Back), Some(Deed::Help), None,
-    Some(Deed::Remark), Some(Deed::In), Some(Deed::Out), Some(Deed::Up), Some(Deed::Down), Some(Deed::Double), Some(Deed::Strike), None,
-    Some(Deed::Stop), Some(Deed::StopIf), None,
+    Some(Deed::Seek), Some(Deed::Line), Some(Deed::Made), Some(Deed::Back), Some(Deed::Help), None,
+    Some(Deed::Remark), Some(Deed::In), Some(Deed::Out), Some(Deed::Up), Some(Deed::Down), Some(Deed::Double), Some(Deed::Strike), Some(Deed::Trim), None,
+    Some(Deed::Stop), Some(Deed::StopIf), Some(Deed::NoStops), None,
     Some(Deed::Bigger), Some(Deed::Smaller),
 ];
 
@@ -378,7 +421,7 @@ impl Desk {
 
     /// Names everybody knows in this project: the engine's, and what nodes are given by others.
     fn known(&mut self) -> Arc<BTreeSet<String>> {
-        let mark = Arc::as_ptr(&self.project) as usize;
+        let mark = self.edition;
         if let Some((m, known)) = &self.code.known && *m == mark {
             return known.clone();
         }
@@ -533,7 +576,8 @@ impl Desk {
         let Some(i) = self.code.tabs.iter().position(|t| t == name) else { return };
         // (The last one stays: something has to be open.)
         if self.code.tabs.len() > 1 {
-            self.code.tabs.remove(i);
+            let gone = self.code.tabs.remove(i);
+            self.code.closed.push(gone);
             if self.opened(Shelf::Scripts).as_deref() == Some(name) {
                 let next = self.code.tabs[i.min(self.code.tabs.len() - 1)].clone();
                 self.show(Shelf::Scripts, &next);
@@ -657,7 +701,7 @@ impl Desk {
                 }
                 shut = ui.input(|i| i.key_pressed(K::Escape)) && !ui.memory(|m| m.has_focus(id));
                 let (rect, _) = ui.allocate_exact_size(vec2(58.0, 24.0), egui::Sense::hover());
-                ui.painter().text(rect.center(), Align2::CENTER_CENTER, if f.words.is_empty() { String::new() } else if many == 0 { "Nothing".into() } else { format!("{} of {many}", f.now + 1) }, egui::FontId::proportional(11.5), if many == 0 { BAD } else { SOFT });
+                ui.painter().text(rect.center(), Align2::CENTER_CENTER, if f.words.is_empty() { String::new() } else if many == 0 { "Nothing".into() } else { format!("{} of {many}", f.now + 1) }, egui::FontId::proportional(12.0), if many == 0 { BAD } else { SOFT });
                 if theme::sign(ui, Icon::Up, "The one before (Shift+F3)").clicked() {
                     step = -1;
                 }
@@ -806,16 +850,16 @@ impl Desk {
                 for (i, (name, home, ..)) in list.iter().enumerate().skip(from).take(SEEN) {
                     let (rect, r) = ui.allocate_exact_size(vec2(WIDE, 26.0), egui::Sense::click());
                     if i == seek.at || r.hovered() {
-                        ui.painter().rect_filled(rect, 4.0, if i == seek.at { theme::LIT } else { theme::OVER });
+                        if i == seek.at { parts::glow(ui.painter(), rect, 5.0, 0.0) } else { ui.painter().rect_filled(rect, 5.0, theme::OVER); }
                     }
-                    ui.painter().text(rect.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, name, theme::code(13.0), if i == seek.at { HOT } else { INK });
-                    ui.painter().text(rect.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, home, egui::FontId::proportional(11.5), DIM);
+                    ui.painter().text(rect.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, name, theme::code(14.0), if i == seek.at { HOT } else { INK });
+                    ui.painter().text(rect.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, home, egui::FontId::proportional(12.0), DIM);
                     if r.clicked() {
                         take = Some(i);
                     }
                 }
                 if list.is_empty() {
-                    ui.label(theme::dim("Nothing is called that"));
+                    ui.label(theme::dim(if seek.words.trim() == ":" { "Write the number of the line" } else { "Nothing is called that" }));
                 }
             });
         });
@@ -842,9 +886,9 @@ impl Desk {
         }
         if !self.held && self.code.seek.is_none() {
             // (Those that need a cursor only while there is one.)
-            let anywhere = |d: Deed| matches!(d, Deed::Find | Deed::FindAll | Deed::Swap | Deed::Seek | Deed::Next | Deed::Last | Deed::Back | Deed::Ahead | Deed::Tab | Deed::Bigger | Deed::Smaller | Deed::Usual);
+            let anywhere = |d: Deed| matches!(d, Deed::Find | Deed::FindAll | Deed::Swap | Deed::Seek | Deed::Next | Deed::Last | Deed::Back | Deed::Ahead | Deed::Tab | Deed::TabBack | Deed::Shut | Deed::Again | Deed::Line | Deed::NextStop | Deed::LastStop | Deed::NoStops | Deed::Bigger | Deed::Smaller | Deed::Usual);
             for (d, _, m, k, _) in DEEDS {
-                if (focus || anywhere(*d)) && !(taken && *k == K::Tab && *m == M::NONE) && ctx.input_mut(|i| i.consume_key(*m, *k)) {
+                if (focus || anywhere(*d)) && !(taken && *k == K::Tab && *m == M::NONE) && ctx.input_mut(|i| super::keys::struck(i, *m, *k)) {
                     deed = Some(*d);
                     break;
                 }
@@ -913,6 +957,10 @@ impl Desk {
             Some(Deed::Down) => Some(|t, m| text::shift(t, m, false)),
             Some(Deed::Double) => Some(text::double),
             Some(Deed::Strike) => Some(text::strike),
+            Some(Deed::Trim) => Some(text::trim),
+            Some(Deed::Large) => Some(|t, m| text::recase(t, m, str::to_uppercase)),
+            Some(Deed::Small) => Some(|t, m| text::recase(t, m, str::to_lowercase)),
+            Some(Deed::Title) => Some(|t, m| text::recase(t, m, text::titled)),
             _ => None,
         };
         if let Some(f) = shape {
@@ -968,10 +1016,29 @@ impl Desk {
             Deed::Bigger => self.code.size = (self.code.size + 1.0).min(LARGE),
             Deed::Smaller => self.code.size = (self.code.size - 1.0).max(SMALL),
             Deed::Usual => self.code.size = SIZE,
-            Deed::Tab => {
+            Deed::Tab | Deed::TabBack => {
+                let many = self.code.tabs.len();
                 let i = self.code.tabs.iter().position(|t| t == name).unwrap_or(0);
-                let next = self.code.tabs[(i + 1) % self.code.tabs.len()].clone();
+                let next = self.code.tabs[(i + if deed == Deed::Tab { 1 } else { many - 1 }) % many].clone();
                 self.show(Shelf::Scripts, &next);
+            }
+            Deed::Shut => self.close_tab(name),
+            Deed::Again => {
+                if let Some(s) = self.code.closed.pop().filter(|s| self.project.scripts.contains_key(s)) {
+                    self.show(Shelf::Scripts, &s);
+                }
+            }
+            Deed::Line => self.code.seek = Some(Seek { words: ":".into(), at: 0 }),
+            Deed::NextStop | Deed::LastStop => {
+                let all: Vec<u32> = self.bug.stops.get(name).into_iter().flatten().map(|s| s.line).collect();
+                let to = if deed == Deed::NextStop { all.iter().find(|l| **l > line).or(all.first()) } else { all.iter().rfind(|l| **l < line).or(all.last()) };
+                if let Some(l) = to {
+                    self.go_to(name, *l as usize);
+                }
+            }
+            Deed::NoStops => {
+                self.bug.stops.clear();
+                self.stops_changed();
             }
             _ => {}
         }
@@ -1355,7 +1422,7 @@ impl Desk {
             parts::card().inner_margin(8).show(ui, |ui| {
                 ui.set_max_width(440.0);
                 if let Some(v) = value {
-                    ui.add(egui::Label::new(RichText::new(format!("{word} = {v}")).font(theme::code(13.0)).color(DOUBT)).wrap());
+                    ui.add(egui::Label::new(RichText::new(format!("{word} = {v}")).font(theme::code(14.0)).color(DOUBT)).wrap());
                 }
                 if let Some((line, about)) = about {
                     ui.add(egui::Label::new(RichText::new(line).font(theme::code(12.0)).color(GO)).wrap());

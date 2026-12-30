@@ -152,6 +152,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::forge::starters`](oz_core.md#oz_coreforgestarters): Maps to start from: played as they are, or opened in Forge and taken apart to see how a map with every kind of place in it is made.
 * [`oz_core::kit`](oz_core.md#oz_corekit): A ready-made arsenal any game can start from.
 * [`oz_core::kit::gun`](oz_core.md#oz_corekitgun): Index of each kit gun in [`standard_guns`].
+* [`oz_core::letters`](oz_core.md#oz_coreletters): Letters to read: capitals, small letters and the accents of most of Europe, each drawn as a few lines and arcs and made into a real font here. [`Face`] says how: as wide as they are for words, or all as wide as each other for code. ([`crate::strokes`] is lettering for show.)
 * [`oz_core::lighting`](oz_core.md#oz_corelighting): Lighting: how every light in the game looks and behaves, apart from any renderer.
 * [`oz_core::material`](oz_core.md#oz_corematerial): Surface properties shared by map collision and combat.
 * [`oz_core::model`](oz_core.md#oz_coremodel): Block models: every visual asset in the game is a list of painted primitives.

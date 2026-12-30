@@ -249,6 +249,40 @@ pub fn double(text: &mut String, mark: Mark) -> Mark {
     (mark.0 + by, mark.1 + by)
 }
 
+/// Changes the marked words, or the one at the cursor.
+pub fn recase(text: &mut String, mark: Mark, how: impl Fn(&str) -> String) -> Mark {
+    let (mut from, mut to) = (mark.0.min(mark.1), mark.0.max(mark.1));
+    if from == to {
+        let inner = |c: char| c.is_alphanumeric() || c == '_';
+        from -= text[..from].chars().rev().take_while(|c| inner(*c)).map(char::len_utf8).sum::<usize>();
+        to += text[to..].chars().take_while(|c| inner(*c)).map(char::len_utf8).sum::<usize>();
+    }
+    let new = how(&text[from..to]);
+    text.replace_range(from..to, &new);
+    (from, from + new.len())
+}
+/// Every word begins with a large letter.
+pub fn titled(words: &str) -> String {
+    let mut start = true;
+    words.chars().flat_map(|c| {
+        let first = std::mem::replace(&mut start, !c.is_alphanumeric());
+        if first { c.to_uppercase().collect::<Vec<_>>() } else { c.to_lowercase().collect() }
+    }).collect()
+}
+/// No line ends with spaces any more.
+pub fn trim(text: &mut String, mark: Mark) -> Mark {
+    let new = text.split('\n').map(str::trim_end).collect::<Vec<_>>().join("\n");
+    // (The cursor stays in its line, as far along as that goes now.)
+    let at = |i: usize| {
+        let line = text[..i].matches('\n').count();
+        let start: usize = new.split('\n').take(line).map(|l| l.len() + 1).sum();
+        let along = i - text[..i].rfind('\n').map_or(0, |n| n + 1);
+        start + along.min(new[start..].find('\n').unwrap_or(new.len() - start))
+    };
+    let mark = (at(mark.0), at(mark.1));
+    *text = new;
+    mark
+}
 /// Takes the marked lines away.
 pub fn strike(text: &mut String, mark: Mark) -> Mark {
     let mut range = lines(text, mark);
@@ -677,6 +711,17 @@ pub fn follow(was: &str, now: &str, stops: &mut Vec<Stop>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_and_line_ends_are_changed() {
+        let mut t = "local max_life = 3  \n  x = 1   \nend".to_string();
+        assert_eq!(recase(&mut t, (8, 8), str::to_uppercase), (6, 14));
+        assert!(t.starts_with("local MAX_LIFE = 3"));
+        let end = t.len();
+        assert_eq!(trim(&mut t, (20, end)), (18, 30));
+        assert_eq!(t, "local MAX_LIFE = 3\n  x = 1\nend");
+        assert_eq!(titled("one TWO_three"), "One Two_Three");
+    }
 
     /// `|` is the cursor, and `^` where marking began if that is elsewhere.
     fn read(t: &str) -> (String, Mark) {

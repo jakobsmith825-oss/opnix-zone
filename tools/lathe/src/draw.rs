@@ -129,6 +129,23 @@ impl Drawer {
         self.reach.clear();
         self.tear_down();
     }
+    /// Gives the project back for as long as it is changed. [`Drawer::renew`] brings it again.
+    pub fn lend(&mut self) {
+        self.project = None;
+    }
+    /// The project is this one now, and it is known what is different: something on the shelves, or
+    /// which nodes there are. What is the same is not worked out again.
+    pub fn renew(&mut self, project: &Arc<Project>, things: bool, nodes: bool) {
+        self.project = Some(project.clone());
+        if things {
+            self.marks.clear();
+            self.reach.clear();
+        }
+        if things || nodes {
+            self.grids.clear();
+            self.tear_down();
+        }
+    }
     /// The walls are not needed any more.
     fn tear_down(&mut self) {
         for (_, w) in self.walls.drain() {

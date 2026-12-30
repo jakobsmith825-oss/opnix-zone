@@ -34,17 +34,46 @@ pub struct View {
     /// Where a box of cells began.
     from: Option<glam::IVec3>,
     /// The net on the floor and the boxes are drawn.
-    marks: bool,
+    pub marks: bool,
+    /// The ruler is out, and from where to where it lies.
+    ruler: Option<Option<(Vec3, Vec3)>>,
+    /// What was under the hand when a menu was asked for, the nearest first.
+    under: Vec<Id>,
+    /// Where on the ground that was.
+    spot: Option<Vec3>,
+    /// Something is pulled so that it must go back if one thinks better of it.
+    pub pulled: bool,
+}
+
+impl View {
+    /// Takes up a brush.
+    pub fn take_up(&mut self, b: Brush) {
+        self.brush = b;
+        self.from = None;
+    }
+    /// Something is laid by hand.
+    pub fn lays(&self) -> bool {
+        self.brush != Brush::Off
+    }
+    /// Takes the ruler out, or puts it away.
+    pub fn rule(&mut self) {
+        self.ruler = if self.ruler.is_some() { None } else { Some(None) };
+    }
+    /// Puts the ruler away. False if it was not out.
+    pub fn put_away(&mut self) -> bool {
+        self.ruler.take().is_some()
+    }
 }
 
 impl Default for View {
     fn default() -> Self {
-        Self { held: Vec::new(), point: None, tile: 0, turns: 0, mix: Vec::new(), stamp: Vec::new(), copying: false, brush: Brush::Off, from: None, marks: true }
+        Self { held: Vec::new(), point: None, tile: 0, turns: 0, mix: Vec::new(), stamp: Vec::new(), copying: false, brush: Brush::Off, from: None, marks: true, ruler: None, under: Vec::new(), spot: None, pulled: false }
     }
 }
 
+/// What the hand does with tiles.
 #[derive(Clone, Copy, PartialEq)]
-enum Brush {
+pub enum Brush {
     Off,
     Lay,
     Box,
@@ -57,15 +86,23 @@ enum Brush {
     Stamp,
 }
 
+/// A few words on a plate, over the picture.
+fn tag(painter: &egui::Painter, at: Pos2, words: &str) {
+    let g = painter.layout_no_wrap(words.into(), egui::FontId::proportional(12.5), theme::INK);
+    let plate = Rect::from_min_size(at, g.size() + vec2(14.0, 8.0));
+    painter.rect(plate, 5.0, Color32::from_black_alpha(190), Stroke::new(1.0, theme::EDGE), egui::StrokeKind::Inside);
+    painter.galley(at + vec2(7.0, 4.0), g, theme::INK);
+}
+
 /// What the hand can do with tiles: the word for it, and what it is.
 const BRUSHES: &[(Brush, &str, &str)] = &[
     (Brush::Off, "Move it", "Choose and move the whole grid"),
-    (Brush::Lay, "Lay", "Click and pull to lay cells (1). Shift takes them"),
-    (Brush::Box, "Box", "Pull from corner to corner (2). Shift takes them"),
-    (Brush::Take, "Take", "Takes cells away (3)"),
-    (Brush::Fill, "Fill", "Fills all that is alike and hangs together (4)"),
-    (Brush::Pick, "Pick", "Goes on with the tile you click (5). Alt does it with every brush"),
-    (Brush::Stamp, "Stamp", "Pull a frame around a piece, then lay it again and again (6). R turns it"),
+    (Brush::Lay, "Lay", "Click and pull to lay cells (D). Shift takes them"),
+    (Brush::Box, "Box", "Pull from corner to corner (R). Shift takes them"),
+    (Brush::Take, "Take", "Takes cells away (E)"),
+    (Brush::Fill, "Fill", "Fills all that is alike and hangs together (B)"),
+    (Brush::Pick, "Pick", "Goes on with the tile you click (P). Alt does it with every brush"),
+    (Brush::Stamp, "Stamp", "Pull a frame around a piece, then lay it again and again (S). Z and X turn it"),
 ];
 
 /// Everything that is like this cell and hangs together with it in its layer: the same tile, or
@@ -162,6 +199,9 @@ impl Desk {
     }
 
     pub(super) fn view(&mut self, ui: &mut egui::Ui) {
+        if self.session.is_none() {
+            self.scene_tabs(ui);
+        }
         egui::Panel::top("tools").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| if self.screen.on && self.session.is_none() { self.screen_tools(ui) } else { self.tools(ui) });
         let rect = ui.available_rect_before_wrap();
         self.pane = rect;
@@ -205,12 +245,28 @@ impl Desk {
             return;
         }
         self.repeat_box(ui, &painter, &lens);
+        if self.view.ruler.is_some() {
+            self.measure(ui, &painter, &lens, &r, hand);
+            return;
+        }
+        self.view_menu(&lens, &r);
         let over = self.handles(ui, &painter, &lens, hand, &r);
+        self.think_better(ui);
         // (What counts is where the button went down, not what the hand passes on its way.)
         if ui.input(|i| i.pointer.primary_pressed()) {
             self.arrange.free = !over;
         }
         let pulls = self.arrange.free && !self.gizmo.held() && self.pull_or_frame(ui, &painter, &lens, &r, hand);
+        // What would be chosen: its edges, and its name when the hand rests.
+        if !over && !pulls && !ui.input(|i| i.pointer.any_down()) && !self.boxed && let Some(p) = hand && let Some(id) = self.under(&lens, p) {
+            const REST: f32 = 0.25;
+            if !self.chosen.contains(&id) {
+                self.edges_of(&painter, &lens, id, Color32::from_white_alpha(120));
+            }
+            if ui.input(|i| i.pointer.time_since_last_movement()) > REST && let Some(n) = self.sheet().and_then(|s| s.node(id)) {
+                tag(&painter, p + vec2(16.0, 14.0), &n.name);
+            }
+        }
         if let Some(words) = self.chosen_words() {
             let g = painter.layout_no_wrap(words, theme::heavy(12.0), HOT);
             let at = Rect::from_min_size(rect.left_bottom() + vec2(8.0, -30.0), g.size() + vec2(16.0, 8.0));
@@ -242,6 +298,123 @@ impl Desk {
         self.shot_corner(ui);
     }
 
+    /// The edges of a node as it lies in the view.
+    fn edges_of(&self, painter: &egui::Painter, lens: &Lens, id: Id, color: Color32) {
+        let Some(l) = self.live(id) else { return };
+        let world = matches!(l.node.kind, Kind::Group | Kind::Scene);
+        let Some((a, b)) = (if world { self.reach(id) } else { Some(bounds(l, &self.project)) }) else { return };
+        let at = |p: Vec3| lens.spot(if world { p } else { l.spot.point(p) });
+        for (p, q) in edges(a, b) {
+            if let (Some(p), Some(q)) = (at(p), at(q)) {
+                painter.line_segment([p, q], Stroke::new(1.0, color));
+            }
+        }
+    }
+
+    /// Everything of the open scene that a line through this point meets, the nearest first.
+    fn all_under(&self, lens: &Lens, p: Pos2) -> Vec<Id> {
+        const MOST: usize = 8;
+        let Some((_, _, stage)) = self.stage.as_ref() else { return Vec::new() };
+        let ray = lens.ray(p);
+        let mut all: Vec<(f32, Id)> = stage.lives.values().filter(|l| *l.from.0 == *self.scene && !l.node.kind.flat() && !l.node.hidden && !matches!(l.node.kind, Kind::Sky | Kind::Group)).filter_map(|l| {
+            if unseen(l.node.kind) && l.node.kind != Kind::Zone {
+                return lens.spot(l.spot.at).filter(|s| s.distance(p) < 14.0).map(|_| (l.spot.at.distance(ray.0), l.from.1));
+            }
+            let (spot, (a, b)) = if l.node.kind == Kind::Scene { (Spot::default(), self.reach(l.from.1)?) } else { (l.spot, bounds(l, &self.project)) };
+            hits(ray, &spot, a, b).map(|t| (t, l.from.1))
+        }).collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.into_iter().map(|a| a.1).take(MOST).collect()
+    }
+
+    /// The menu of the right button: all that is there, and what can be done with it.
+    fn view_menu(&mut self, lens: &Lens, r: &egui::Response) {
+        if r.secondary_clicked() && let Some(p) = r.interact_pointer_pos() {
+            self.view.under = self.all_under(lens, p);
+            self.view.spot = self.ground_at(p);
+            // (The nearest is chosen, if nothing that is there is.)
+            if !self.view.under.iter().any(|id| self.chosen.contains(id)) && let Some(id) = self.under(lens, p) {
+                self.choose(id, false);
+            }
+        }
+        r.context_menu(|ui| {
+            ui.set_max_width(parts::MENU);
+            let all: Vec<(Id, Kind, String)> = self.view.under.iter().filter_map(|id| self.sheet()?.node(*id).map(|n| (*id, n.kind, n.name.clone()))).collect();
+            if all.len() > 1 {
+                ui.label(theme::dim("What is here"));
+                for (id, kind, name) in all {
+                    let e = parts::Entry::new(self.chosen.contains(&id), &name).inset(28.0).show(ui);
+                    icons::draw(ui.painter(), Icon::Kind(kind), e.rect.left_center() + vec2(14.0, 0.0), 14.0, theme::of_group(kind.facts().group));
+                    if e.clicked() {
+                        self.choose(id, false);
+                        ui.close();
+                    }
+                }
+                parts::rule(ui);
+            }
+            if parts::act(ui, "Add a node here").clicked() {
+                self.tree.add_at(self.view.spot);
+            }
+            if !self.clipboard.is_empty() && parts::act(ui, "Paste here").clicked() {
+                self.paste_at(self.view.spot);
+            }
+            if let Some(n) = self.node().map(|n| n.id) {
+                parts::rule(ui);
+                self.node_menu(ui, n);
+            }
+        });
+    }
+
+    /// Whoever pulls something and thinks better of it: Escape, or the other button, puts it back.
+    fn think_better(&mut self, ui: &egui::Ui) {
+        if !self.gizmo.held() && self.arrange.carry.is_none() {
+            self.view.pulled = false;
+            return;
+        }
+        if ui.input_mut(|i| i.consume_key(M::NONE, K::Escape)) || ui.input(|i| i.pointer.secondary_pressed()) {
+            self.gizmo.let_go();
+            self.arrange.carry = None;
+            self.arrange.free = false;
+            self.settle(false);
+            if std::mem::take(&mut self.view.pulled) {
+                self.undo(false);
+            }
+        }
+    }
+
+    /// The ruler: pull it from one place to another.
+    fn measure(&mut self, ui: &egui::Ui, painter: &egui::Painter, lens: &Lens, r: &egui::Response, hand: Option<Pos2>) {
+        let snap = self.gizmo.snap != ui.input(|i| i.modifiers.command);
+        let step = self.gizmo.step.max(0.01);
+        let at = hand.and_then(|p| self.ground_at(p)).map(|a| if snap { (a / step).round() * step } else { a });
+        if r.drag_started_by(B::Primary) || r.clicked() {
+            let from = ui.input(|i| i.pointer.press_origin()).and_then(|p| self.ground_at(p)).or(at);
+            self.view.ruler = Some(from.map(|f| (f, f)));
+        }
+        if r.dragged_by(B::Primary) && let (Some(Some((_, to))), Some(at)) = (&mut self.view.ruler, at) {
+            *to = at;
+        }
+        if let Some(p) = hand {
+            painter.circle_stroke(p, 5.0, Stroke::new(1.5, HOT));
+        }
+        let Some(Some((from, to))) = self.view.ruler else {
+            tag(painter, self.pane.center_top() + vec2(-120.0, 14.0), "Ruler: pull from one place to another. Esc puts it away");
+            return;
+        };
+        let by = to - from;
+        // Along the ground, up, and straight.
+        let foot = Vec3::new(to.x, from.y, to.z);
+        for (a, b, c, wide) in [(from, foot, DIM, 1.0), (foot, to, DIM, 1.0), (from, to, HOT, 2.5)] {
+            if let (Some(a), Some(b)) = (lens.spot(a), lens.spot(b)) {
+                painter.line_segment([a, b], Stroke::new(wide, c));
+            }
+        }
+        if let (Some(a), Some(b)) = (lens.spot(from), lens.spot(to)) {
+            [a, b].into_iter().for_each(|p| { painter.circle_filled(p, 4.0, HOT); });
+            tag(painter, a.lerp(b, 0.5) + vec2(12.0, 8.0), &format!("{:.2} m    across {:.2}   deep {:.2}   up {:.2}", by.length(), by.x.abs(), by.z.abs(), by.y));
+        }
+    }
+
     /// A thing from a shelf let go over the view.
     fn drop_in(&mut self, c: &Carried, at: Option<Vec3>, p: Pos2) {
         let Carried(shelf, name) = c;
@@ -266,8 +439,11 @@ impl Desk {
     fn tools(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(3.0, 4.0);
-            for (tool, icon, word, about) in [(Tool::Pick, Icon::Pick, "Pick", "Only choose (Q)"), (Tool::Move, Icon::Move, "Move", "Pull the arrows (W)"), (Tool::Turn, Icon::Turn, "Turn", "Pull the rings (E)"), (Tool::Size, Icon::Size, "Size", "Pull the knobs (R)")] {
-                if theme::press(ui, icon, word, if self.gizmo.tool == tool { Press::On } else { Press::Quiet }).tip(about).clicked() {
+            // (Where there is little room the pictures have to do.)
+            const ROOMY: f32 = 760.0;
+            let roomy = ui.available_width() > ROOMY;
+            for (tool, icon, word, about) in [(Tool::Pick, Icon::Pick, "Pick", "Only choose (Q)"), (Tool::Move, Icon::Move, "Move", "Pull the arrows (W)"), (Tool::Turn, Icon::Turn, "Turn", "Pull the rings (E)"), (Tool::Size, Icon::Size, "Size", "Pull the knobs (R; S when seen flat)")] {
+                if theme::press(ui, icon, if roomy { word } else { "" }, if self.gizmo.tool == tool { Press::On } else { Press::Quiet }).tip(format!("{word}: {about}")).clicked() {
                     self.gizmo.tool = tool;
                 }
             }
@@ -275,8 +451,11 @@ impl Desk {
             if theme::tool(ui, self.gizmo.own, None, "Local").tip("Along the thing itself, not along the world (T)").clicked() {
                 self.gizmo.own = !self.gizmo.own;
             }
-            if theme::tool(ui, self.gizmo.snap, None, "Steps").tip("Everything goes in even steps. Hold Ctrl for the other way").clicked() {
+            if theme::tool(ui, self.gizmo.snap, None, "Steps").tip("Everything goes in even steps (Y). Hold Ctrl for the other way").clicked() {
                 self.gizmo.snap = !self.gizmo.snap;
+            }
+            if theme::tool(ui, self.view.ruler.is_some(), None, "Ruler").tip("How far it is from here to there (M)").clicked() {
+                self.view.rule();
             }
             if self.gizmo.snap {
                 ui.add(Number::new(&mut self.gizmo.step).range(0.05..=10.0).speed(0.05).suffix(" m"));
@@ -289,9 +468,9 @@ impl Desk {
                     ui.close();
                 }
                 parts::rule(ui);
-                for (word, yaw, pitch, flat) in [("Free", 0.6, -0.42, false), ("From above", 0.0, -FRAC_PI_2, true), ("From in front", 0.0, 0.0, true), ("From the side", FRAC_PI_2, 0.0, true)] {
+                for (word, key, yaw, pitch, flat) in [("Free", "", 0.6, -0.42, false), ("From above", "7", 0.0, -FRAC_PI_2, true), ("From in front", "1", 0.0, 0.0, true), ("From the right", "3", FRAC_PI_2, 0.0, true)] {
                     let on = self.orbit.flat == flat && (!flat || (self.orbit.yaw - yaw).abs() < 0.01 && (self.orbit.pitch - pitch).abs() < 0.01);
-                    if parts::Entry::new(on, word).show(ui).clicked() {
+                    if parts::Entry::new(on, word).right(key).show(ui).clicked() {
                         self.orbit.look(yaw, pitch, flat);
                         ui.close();
                     }
@@ -314,42 +493,27 @@ impl Desk {
     fn look_around(&mut self, ui: &egui::Ui, r: &egui::Response) {
         let (by, wheel, mods, dt) = ui.input(|i| (i.pointer.delta(), i.smooth_scroll_delta.y, i.modifiers, i.stable_dt.min(0.1)));
         let by = Vec2::new(by.x, by.y);
+        let space = ui.input(|i| i.key_down(K::Space));
         let turn = by * 0.0055;
         if r.dragged_by(B::Secondary) {
             self.orbit.glance(turn);
             let k = |a: K, b: K| ui.input(|i| i.key_down(a) as i32 - i.key_down(b) as i32) as f32;
             let way = Vec3::new(k(K::D, K::A), k(K::E, K::Q), k(K::W, K::S));
-            let fast = if mods.shift { 3.0 } else { 1.0 };
+            let fast = if mods.shift { 3.0 } else if mods.alt { 0.3 } else { 1.0 };
             if way != Vec3::ZERO {
                 self.orbit.fly(way.normalize() * (self.orbit.far * 0.5).clamp(4.0, 60.0) * fast * dt);
             }
-        } else if r.dragged_by(B::Middle) || (mods.alt && r.dragged_by(B::Primary)) {
-            if mods.shift || (self.orbit.flat && !mods.alt) { self.orbit.slide(by / self.pane.height().max(1.0)); } else { self.orbit.spin(turn); }
+        } else if r.dragged_by(B::Middle) || ((mods.alt || space) && r.dragged_by(B::Primary)) {
+            if mods.shift || space || (self.orbit.flat && !mods.alt) { self.orbit.slide(by / self.pane.height().max(1.0)); } else { self.orbit.spin(turn); }
         }
         if r.hovered() && wheel != 0.0 {
+            // (Seen flat, what is under the hand stays under it.)
+            let under = |d: &Self| r.hover_pos().filter(|_| d.orbit.flat).map(|p| d.lens().ray(p).0);
+            let was = under(self);
             self.orbit.zoom(wheel * 0.0035);
-        }
-        if ui.ctx().text_edit_focused() || r.dragged_by(B::Secondary) || !r.hovered() {
-            return;
-        }
-        let hit = |k| ui.input_mut(|i| i.consume_key(M::NONE, k));
-        // (With a brush in hand R turns what it lays.)
-        if self.view.brush != Brush::Off && self.node().is_some_and(|n| n.kind == Kind::Grid) && hit(K::R) {
-            self.turn_tiles();
-        }
-        for (k, tool) in [(K::Q, Tool::Pick), (K::W, Tool::Move), (K::E, Tool::Turn), (K::R, Tool::Size)] {
-            if hit(k) {
-                self.gizmo.tool = tool;
+            if let (Some(a), Some(b)) = (was, under(self)) {
+                self.orbit.at += a - b;
             }
-        }
-        if hit(K::F) {
-            self.find_chosen();
-        }
-        if hit(K::T) {
-            self.gizmo.own = !self.gizmo.own;
-        }
-        if hit(K::G) {
-            self.view.marks = !self.view.marks;
         }
     }
 
@@ -516,6 +680,7 @@ impl Desk {
             edits.push(oz_lathe::edit::Edit::Node { scene: self.scene.clone(), node: Box::new(n), before: None });
         }
         if edits.iter().any(|e| matches!(e, oz_lathe::edit::Edit::Node { node, .. } if scene.node(node.id) != Some(node))) {
+            self.view.pulled = true;
             self.edit(edits);
         }
         true
@@ -563,7 +728,7 @@ impl Desk {
                 });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
-                    if theme::press(ui, Icon::Turn, &format!("{}", self.view.turns as u32 * 90), Press::Plain).tip("Turns what is laid next (R)").clicked() {
+                    if theme::press(ui, Icon::Turn, &format!("{}", self.view.turns as u32 * 90), Press::Plain).tip("Turns what is laid next (Z, X)").clicked() {
                         self.turn_tiles();
                     }
                     if theme::press(ui, Icon::Plus, "Layer behind", Press::Plain).tip("One more grid behind this one that nobody bumps into, for what is farther away").clicked() {
@@ -575,17 +740,10 @@ impl Desk {
                 }
             });
         });
-        if !ui.ctx().text_edit_focused() {
-            for ((b, ..), k) in BRUSHES.iter().skip(1).zip([K::Num1, K::Num2, K::Num3, K::Num4, K::Num5, K::Num6]) {
-                if ui.input_mut(|i| i.consume_key(M::NONE, k)) {
-                    self.view.brush = *b;
-                }
-            }
-        }
     }
 
     /// What is laid next is turned; a stamp as a whole.
-    fn turn_tiles(&mut self) {
+    pub(super) fn turn_tiles(&mut self) {
         self.view.turns = (self.view.turns + 1) % 4;
         if self.view.brush == Brush::Stamp {
             // (Seen from the side a turn would lead into the picture: there it is mirrored.)

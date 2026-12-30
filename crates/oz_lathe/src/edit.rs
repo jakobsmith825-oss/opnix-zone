@@ -131,6 +131,8 @@ impl Project {
 pub struct History {
     done: Vec<Vec<Edit>>,
     undone: Vec<Vec<Edit>>,
+    /// What each of them was, in words.
+    names: (Vec<String>, Vec<String>),
     /// Changes go into the last step as long as they are of the same things and this is on.
     open: bool,
 }
@@ -145,13 +147,10 @@ impl History {
         if back.is_empty() {
             return;
         }
-        self.undone.clear();
+        self.forget();
         let same = self.done.last().is_some_and(|last| last.len() == back.len() && last.iter().zip(&back).all(|(a, b)| a.key() == b.key()));
         if !(more && self.open && same) {
-            self.done.push(back);
-            if self.done.len() > STEPS {
-                self.done.remove(0);
-            }
+            self.push(back);
         }
         self.open = more;
     }
@@ -160,15 +159,38 @@ impl History {
         if back.is_empty() {
             return;
         }
-        self.undone.clear();
+        self.forget();
         match self.done.last_mut().filter(|_| self.open) {
             Some(last) => {
                 back.append(last);
                 *last = back;
             }
-            None => self.done.push(back),
+            None => self.push(back),
         }
         self.open = more;
+    }
+    fn push(&mut self, back: Vec<Edit>) {
+        self.done.push(back);
+        self.names.0.push(String::new());
+        if self.done.len() > STEPS {
+            self.done.remove(0);
+            self.names.0.remove(0);
+        }
+    }
+    fn forget(&mut self) {
+        self.undone.clear();
+        self.names.1.clear();
+    }
+    /// Says what the last step was, if that has not been said.
+    pub fn name(&mut self, words: impl FnOnce() -> String) {
+        if let Some(n) = self.names.0.last_mut().filter(|n| n.is_empty()) {
+            *n = words();
+        }
+    }
+    /// The steps that can be taken back and those that can be made again, in words, the nearest
+    /// first.
+    pub fn names(&self) -> (impl Iterator<Item = &String>, impl Iterator<Item = &String>) {
+        (self.names.0.iter().rev(), self.names.1.iter().rev())
     }
     /// What comes next is a step of its own: the slider was let go.
     pub fn close(&mut self) {
@@ -187,10 +209,12 @@ impl History {
     /// What takes back what was just taken back.
     pub fn undid(&mut self, back: Vec<Edit>) {
         self.undone.push(back);
+        self.names.1.extend(self.names.0.pop());
     }
     /// What takes back what was made again.
     pub fn redid(&mut self, back: Vec<Edit>) {
         self.done.push(back);
+        self.names.0.extend(self.names.1.pop());
     }
     /// How much there is to take back, and to make again.
     pub fn depth(&self) -> (usize, usize) {
@@ -203,6 +227,27 @@ mod tests {
     use super::*;
     use crate::kinds::Kind;
     use oz_core::rng::Rng;
+
+    #[test]
+    fn steps_have_names_that_go_with_them() {
+        let mut p = Project::fresh("T");
+        let mut h = History::default();
+        for n in ["a", "b", "c"] {
+            let back = p.change_all(&[Edit::Thing { shelf: Shelf::Scripts, name: n.into(), text: Some(String::new()) }]);
+            h.keep(back, false);
+            h.name(|| n.to_string());
+            h.name(|| "never".into());
+        }
+        let back = h.undo().unwrap();
+        let again = p.change_all(&back);
+        h.undid(again);
+        let (done, undone) = h.names();
+        assert_eq!((done.cloned().collect::<Vec<_>>(), undone.cloned().collect::<Vec<_>>()), (vec!["b".to_string(), "a".into()], vec!["c".to_string()]));
+        let again = h.redo().unwrap();
+        let back = p.change_all(&again);
+        h.redid(back);
+        assert_eq!((h.names().0.next().unwrap().as_str(), h.names().1.count(), h.depth()), ("c", 0, (3, 0)));
+    }
 
     #[test]
     fn everything_can_be_taken_back() {

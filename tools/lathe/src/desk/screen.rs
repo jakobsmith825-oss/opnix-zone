@@ -150,7 +150,7 @@ impl Desk {
         let hand = ui.input(|i| i.pointer.hover_pos()).filter(|_| r.hovered() || r.dragged());
         let under = |p: Pos2| laid.iter().rev().find(|(l, _)| rect(l).contains(p));
         if laid.is_empty() {
-            painter.text(all.center(), Align2::CENTER_CENTER, "Nothing on the screen yet: add a widget, or something ready made", theme::heavy(13.0), theme::DIM);
+            painter.text(all.center(), Align2::CENTER_CENTER, "Nothing on the screen yet: add a widget, or something ready made", theme::heavy(14.0), theme::DIM);
         }
 
         // Knobs of what is chosen.

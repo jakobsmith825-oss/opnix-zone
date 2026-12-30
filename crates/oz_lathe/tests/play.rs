@@ -702,6 +702,41 @@ fn near_finds_what_does_not_move_if_its_group_is_named() {
 }
 
 #[test]
+fn a_scene_that_is_only_looked_at_follows_changes_in_place() {
+    let mut p = Project::fresh("T");
+    let mut main = p.scenes["main"].clone();
+    let holder = main.add(1, Node { place: oz_lathe::scene::Place { at: Vec3::new(1.0, 0.0, 0.0), ..Default::default() }, ..Node::new(Kind::Group, "Holder") });
+    let block = main.add(holder, Node { place: oz_lathe::scene::Place { at: Vec3::new(0.0, 2.0, 0.0), ..Default::default() }, ..Node::new(Kind::Solid, "Block") });
+    p.scenes.insert("main".into(), main.clone());
+    let mut s = Stage::new(Arc::new(p.clone()), 1);
+    s.open("main");
+    let change = |p: &mut Project, node: Node| {
+        let e = Edit::Node { scene: "main".into(), node: Box::new(node), before: None };
+        p.change(&e);
+        e
+    };
+    // The one others stand in is moved, and one of them gets another color and is hidden.
+    let a = change(&mut p, Node { place: oz_lathe::scene::Place { at: Vec3::new(5.0, 1.0, 0.0), ..Default::default() }, ..main.node(holder).unwrap().clone() });
+    let b = change(&mut p, Node { hidden: true, ..main.node(block).unwrap().clone().with("color", Vec3::X) });
+    s.lend();
+    assert!(s.follow(Arc::new(p.clone()), &[a, b]));
+    let mut fresh = Stage::new(Arc::new(p.clone()), 1);
+    fresh.open("main");
+    for name in ["Holder", "Block"] {
+        let of = |s: &Stage| s.lives[&s.find(0, name).unwrap()].clone();
+        let (now, new) = (of(&s), of(&fresh));
+        assert!(now.spot.at.distance(new.spot.at) < 1e-4, "{name}: {} and {}", now.spot.at, new.spot.at);
+        assert_eq!((now.node.hidden, now.node.get("color")), (new.node.hidden, new.node.get("color")), "{name}");
+    }
+    // What is new, gone or stands elsewhere needs a new stage.
+    let mut moved = main.node(block).unwrap().clone();
+    moved.parent = 1;
+    let e = change(&mut p, moved);
+    assert!(!s.follow(Arc::new(p.clone()), &[e]));
+    assert!(!s.follow(Arc::new(p), &[Edit::Cut { scene: "main".into(), id: block }]));
+}
+
+#[test]
 fn a_scene_that_does_not_run_can_be_felt() {
     use oz_lathe::stage::Stage;
     let p = std::sync::Arc::new(Project::fresh("T"));

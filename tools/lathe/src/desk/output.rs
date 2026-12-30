@@ -21,7 +21,7 @@ impl Desk {
                 let hint = self.hint(menu);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.ears.lost {
-                        ui.label(RichText::new("No sound device found").size(12.5).color(BAD)).tip("LATHE could not open anything that plays sound. Check that speakers or headphones are connected and chosen in your system's settings, then start LATHE again.");
+                        ui.label(RichText::new("No sound device found").size(13.0).color(BAD)).tip("LATHE could not open anything that plays sound. Check that speakers or headphones are connected and chosen in your system's settings, then start LATHE again.");
                     }
                     let mut v = self.loud.0;
                     if ui.add(Slide::new(&mut v, 0.0..=1.0).step_by(0.05).wide(74.0).bare()).tip("How loud everything is").changed() {
@@ -56,10 +56,10 @@ impl Desk {
         }
         match self.space {
             Space::Scene if self.screen.on => "Drag widgets, also into each other   pull the knobs to size   double click to write   arrows nudge   Ctrl no steps   B world".into(),
-            Space::Scene => "Right mouse + WASD fly   middle turn   wheel zoom   F find   Q W E R tools   Shift+A add".into(),
-            Space::Bench(Shelf::Scripts) => "Ctrl+P go to   Ctrl+F find   F12 where it is made   F9 stop here   F5 play   right click for more".into(),
+            Space::Scene => "Right mouse + WASD fly   middle turn   wheel zoom   F find   Q W E R tools   M ruler   Ctrl+A add   Ctrl+/ all keys".into(),
+            Space::Bench(Shelf::Scripts) => "Ctrl+Alt+F go to   Ctrl+F find   F12 where it is made   F9 stop here   F5 play   right click for more".into(),
             Space::Bench(Shelf::Models) => match (self.model.clip.is_some(), self.model.hand) {
-                (true, _) => "Pull hands, feet and body into place   E rings   space play   , . Key to key   Ctrl+C/V copy keys   Del remove",
+                (true, _) => "Pull hands, feet and body into place   E rings   space play   , . Key to key   K key   Ctrl+C/V copy keys   Del remove",
                 (_, super::model::Hand::Shape) => "Drag pieces over the model   Shift choose more   W E R handles   P draw   B paint   M both sides   Ctrl+D one more   F find",
                 _ => "V back to shaping   [ ] width   M both sides   right mouse turns   Ctrl+Z takes back",
             }.into(),

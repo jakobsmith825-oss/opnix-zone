@@ -1272,6 +1272,25 @@ pub fn render(song: &Song) -> [Vec<f32>; 2]
 The tune and the drive, each as interleaved stereo.
 
 ```rust
+pub fn render_round(song: &Song) -> [Vec<f32>; 2]
+```
+
+Only the eight bars as they are written, going round: what somebody who writes them wants to
+hear, and made in a fraction of the time.
+
+```rust
+pub fn blend(layers: &[Vec<f32>; 2], drive: f32) -> Vec<f32>
+```
+
+Both layers as one, with so much of the drive (0..1).
+
+```rust
+pub fn strike(song: &Song, voice: Lead, steps: &[i32]) -> Vec<f32>
+```
+
+A few notes of the scale at once, as one of its players plays them: 0 is the first step.
+
+```rust
 pub fn wav(samples: &[f32], channels: u16) -> Vec<u8>
 ```
 
@@ -1330,6 +1349,24 @@ What is heard: sounds where they happen, a few that never stop, and songs that f
 each other with drums that come in as it gets hot.
 
 ```rust
+pub struct Trial {
+    pub wav: Vec<u8>,
+    /// Goes round until something else is tried out in its place.
+    pub round: bool,
+    /// How loud, of what the player's own volume allows.
+    pub volume: f32,
+}
+```
+
+Something tried out in an editor: a file as [`wav`] makes it.
+
+```rust
+pub const TRIALS: usize = 2;
+```
+
+So many things can be tried out beside each other: a song, and the note one adds to it.
+
+```rust
 pub struct Speaker {
     /// Which of the game's songs, and how much of its drums (0..1).
     pub song: usize,
@@ -1344,6 +1381,10 @@ pub struct Speaker {
 
 * `pub fn learn(&mut self, sound: usize, wav: Vec<u8>)` - A sound made while the game runs, as the file [`wav`] makes. Numbers from the end of the game's own list on; one learnt again is another from now on.
 * `pub fn learn_song(&mut self, song: usize, what: Song)` - A song made while the game runs, or changed.
+* `pub fn audition(&mut self, place: usize, what: Trial)` - Tries something out, in place of what is tried out there now. Only the player's volume has a say in how loud it is, and not how loud they want music or sounds in a game.
+* `pub fn hold(&mut self, place: usize)` - Ends what is tried out there.
+* `pub fn heard(&self, place: usize) -> Option<f32>` - Where what is tried out there has got to, in seconds since it began; none when nothing is.
+* `pub fn lost(&self) -> bool` - Nothing can be heard at all: there is nothing in this computer to play it.
 * `pub fn play(&mut self, sound: usize)`
 * `pub fn play_as(&mut self, sound: usize, volume: f32, pitch: f32)`
 * `pub fn at(&mut self, sound: usize, at: Vec3, volume: f32, pitch: f32)` - Somewhere: quieter far off, and from its side.
