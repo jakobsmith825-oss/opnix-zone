@@ -48,6 +48,7 @@ impl Desk {
                 (_, super::model::Hand::Shape) => "DRAG PIECES OVER THE MODEL   SHIFT CHOOSE MORE   W E R HANDLES   P DRAW   B PAINT   M BOTH SIDES   CTRL+D ONE MORE   F FIND",
                 _ => "V BACK TO SHAPING   [ ] WIDTH   M BOTH SIDES   RIGHT MOUSE TURNS   CTRL+Z TAKES BACK",
             }.into(),
+            Space::Bench(Shelf::Sprites) => "B PEN   E RUB   D SHADE   G FILL   V CHOOSE A PART   ALT TAKE COLOR   [ ] WIDTH   WHEEL ZOOM   MIDDLE PUSH   CTRL+C/V BETWEEN SPRITES".into(),
             _ => String::new(),
         }
     }

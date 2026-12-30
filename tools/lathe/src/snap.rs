@@ -140,12 +140,22 @@ pub enum Seen {
 impl Seen {
     /// All of them.
     pub const ALL: [Seen; 5] = [Seen::Side, Seen::Front, Seen::Corner, Seen::Back, Seen::Above];
+    /// What it is called.
+    pub fn word(self) -> &'static str {
+        match self {
+            Seen::Side => "from the side",
+            Seen::Front => "from in front",
+            Seen::Corner => "from a corner",
+            Seen::Back => "from behind",
+            Seen::Above => "from above",
+        }
+    }
     fn turn(self) -> Quat {
         use std::f32::consts::{FRAC_PI_2, PI};
         let (yaw, pitch) = match self {
-            Seen::Side => (-FRAC_PI_2, -0.12),
+            Seen::Side => (FRAC_PI_2, -0.12),
             Seen::Front => (PI, -0.12),
-            Seen::Corner => (-FRAC_PI_2 - FRAC_PI_4, -0.35),
+            Seen::Corner => (FRAC_PI_2 + FRAC_PI_4, -0.35),
             Seen::Back => (0.0, -0.12),
             Seen::Above => (0.0, -FRAC_PI_2),
         };
