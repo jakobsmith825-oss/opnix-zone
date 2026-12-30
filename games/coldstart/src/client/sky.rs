@@ -70,6 +70,8 @@ pub const EMBER: Vec3 = Vec3::new(-0.62, 0.20, -0.76);
 /// The far away on the morning it is all for, and how fast a morning comes, in shares a second.
 const MORNING: [f32; 3] = [0.46, 0.33, 0.30];
 const DAWNS: f32 = 0.35;
+/// How much faster it comes in a film, where nobody has the time.
+const HURRIED: f32 = 5.0;
 /// How much of it there is at most until the last step is taken: that one has to be seen.
 const BEFORE_IT: f32 = 0.5;
 /// Metres to the dome.
@@ -246,7 +248,7 @@ pub fn see(
     // Whoever comes in finds it as it is.
     if play.game.is_none() || !*seen { *dawn = goal }
     *seen = play.game.is_some() && grey > 0.0;
-    *dawn += (goal - *dawn) * (1.0 - (-DAWNS * time.delta_secs()).exp());
+    *dawn += (goal - *dawn) * (1.0 - (-DAWNS * if play.film.runs() { HURRIED } else { 1.0 } * time.delta_secs()).exp());
     let dawn = *dawn;
     let base = LinearRgba::rgb(base.red + (MORNING[0] - base.red) * dawn, base.green + (MORNING[1] - base.green) * dawn, base.blue + (MORNING[2] - base.blue) * dawn);
     if let Some(mut m) = morning.single().ok().and_then(|m| materials.get_mut(&m.0)) { m.base_color = Color::linear_rgb(dawn, dawn, dawn) }

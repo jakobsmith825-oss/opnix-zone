@@ -296,7 +296,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     }
 
     // ---- Marks in the world: friends, pings, marks, errands ----
-    let signs = signs::all(g);
+    let signs = if play.film.spare { Vec::new() } else { signs::all(g) };
     let mut under_eye: Option<(i32, String, Ink)> = None;
     for s in &signs {
         let far = s.at.distance(hero.at);
@@ -424,6 +424,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         for k in -6..=6 { let b = a + k as f32 * 0.045; for r in 0..4 { let r = 62.0 + r as f32; c.dot(mx + (b.sin() * r) as i32, my - (b.cos() * r) as i32, fade(BAD, (1.0 - age / 1.2) * (1.0 - (k as f32).abs() / 8.0))) } }
     }
 
+    if play.film.spare { return }
     // ---- The compass, the hour ----
     let cw = 300.min(w - 260);
     for k in 0..cw { let i = fade(BLACK, 0.62 * (1.0 - ((k - cw / 2).abs() as f32 / (cw / 2) as f32).powi(3))); c.rect(mx - cw / 2 + k, 5, 1, 16, i) }

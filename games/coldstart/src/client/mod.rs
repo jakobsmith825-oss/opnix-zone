@@ -6,6 +6,7 @@ mod chart;
 pub mod cover;
 mod dev;
 mod easel;
+mod film;
 mod fx;
 mod hands;
 mod hud;
@@ -110,6 +111,8 @@ pub struct Play {
     quit: bool,
     kept: f32,
     pub still: bool,
+    /// How it is shown while somebody films it.
+    film: film::View,
     /// Seconds left in which everything goes slowly, and how slowly.
     slow: (f32, f32),
     /// Knocks the eye still feels: how far it is leant over, and how far it is drawn in.
@@ -138,7 +141,7 @@ impl Play {
     fn new() -> Self {
         Self {
             game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, gestures: false, gives_up: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, gestures: false, gives_up: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, film: film::View::default(), slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -269,6 +272,7 @@ impl Play {
         self.owed = (self.owed + if self.still { 0.0 } else { dt }).min(STEP * MOST_STEPS);
         while self.owed >= STEP {
             self.owed -= STEP;
+            if let Some(hands) = self.film.hands { self.ask = hands }
             (self.ask.yaw, self.ask.pitch) = (self.look.x, self.look.y);
             let was = game.my_car().map(|c| c.yaw);
             match (&mut self.door, &mut self.visit) {
@@ -307,7 +311,7 @@ pub fn run() {
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
     app.add_systems(Startup, (sky::set_up, scene::set_up, fx::set_up).chain());
-    app.add_systems(PreUpdate, dev::drive.after(GatherInput));
+    app.add_systems(PreUpdate, (dev::drive, film::drive).after(GatherInput)).add_plugins(film::FilmPlugin);
     app.add_systems(Update, (
         (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, flashes, easel::hang).chain(), (sky::see, scene::shine, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
     ).chain());
@@ -617,6 +621,11 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     eye.roll += play.leant * shake;
     eye.at = at;
     eye.fov = fov * (1.0 - play.drawn * 0.06 * shake);
+    if let Some(c) = play.film.camera {
+        // Somebody else's eye, that feels what shakes the ground.
+        (eye.at, eye.yaw, eye.pitch, eye.roll, eye.fov) = (c.at, c.yaw + n(41.0) * k, c.pitch + n(37.0) * k, c.roll + n(33.0) * k * 0.8, c.fov);
+        play.head_lamp = 0.0;
+    }
 }
 
 /// What happened, as light, sparks and a knock in the hand.
@@ -729,6 +738,8 @@ fn ghost(time: Res<Time>, mut play: ResMut<Play>, mut easel: ResMut<easel::Easel
 
 /// The light of shots and blasts.
 fn flashes(fx: Res<fx::Fx>, mut play: ResMut<Play>) {
+    let Play { shines, film, .. } = &mut *play;
+    shines.append(&mut film.lamps);
     for (at, rgb, power, left, of) in &fx.flashes { play.shines.push(scene::Shine { at: *at, rgb: *rgb, power: power * left / of, reach: 16.0 }) }
 }
 
@@ -842,7 +853,8 @@ fn paper(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Quer
         // What is said goes on being seen over a page.
         hud.toasts_only(ui, dt);
     } else {
-        hud::draw(ui, &mut hud, play, &eye, o.bypass_change_detection(), &d, dt, now);
+        if !play.film.bare { hud::draw(ui, &mut hud, play, &eye, o.bypass_change_detection(), &d, dt, now) }
+        film::write(&mut ui.c, &play.film);
         if let (Some((n, _)), Some(game)) = (play.build, &play.game) { let stands = play.stands; pages::build_bar(ui, &mut play.desk, game, n, stands, &o, &d) }
         if std::mem::take(&mut play.taught) { o.save() }
     }

@@ -6,7 +6,7 @@ use crate::{
     data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, recipes::Works, stuff::{Element, Rare, Stuff}},
     sim::{
         Game, body::flat, car::Car, chunk::{CarKind, Job}, director::Stage,
-        foe::{Foe, Mood, Side, turn}, game::{EMOTES_FROM, Pose, ShotKind}, loot::Loot, world::{CHUNK, chunk_of, train},
+        foe::{Foe, Mood, Side, turn}, game::{EMOTES_FROM, Mate, Pose, ShotKind}, loot::Loot, world::{CHUNK, chunk_of, train},
     },
 };
 use bevy::prelude::*;
@@ -313,7 +313,7 @@ impl Cast {
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: ResMut<Cast>, mut easel: ResMut<Easel>, mut fx: ResMut<Fx>, mut meshes: ResMut<Assets<Mesh>>) {
-    let Play { game: Some(game), shines, .. } = &mut *play else { cast.gaits.clear(); return };
+    let Play { game: Some(game), shines, film, .. } = &mut *play else { cast.gaits.clear(); return };
     let game: &Game = game;
     let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
     let (cast, easel, meshes) = (&mut *cast, &mut *easel, &mut *meshes);
@@ -416,7 +416,9 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
     if let Some(b) = game.bout && b.wait == 0.0 { shines.push(Shine { at: crate::sim::pit::MIDDLE + Vec3::Y * 7.0, rgb: [1.0, 0.84, 0.62], power: 1.6, reach: 30.0 }) }
 
     // ---- Those who play ----
-    for m in &game.mates {
+    // Whoever is played is there as well, when they are looked at from outside.
+    let me = film.shows_me.then(|| Mate { id: game.me, name: String::new(), paint: game.hero.life.paint, level: 0, pose: game.pose(), at: game.hero.at, down: false, stories: false, back_to_back: false, since: 0.0 });
+    for m in game.mates.iter().chain(&me) {
         let who = key(("mate", m.id));
         let looks = key(("mate", m.paint, m.id));
         let g = cast.goes(who, m.at, m.pose.yaw, 2.9, dt, now);

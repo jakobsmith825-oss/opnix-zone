@@ -85,3 +85,8 @@ so on; `at:x,z,yaw,pitch` is any place, `more:x,z,yaw,pitch,0` to `5` the later 
 time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n` a special night, `pit`,
 `play:x,z,yaw,pitch,n` what is played: 1 a race, 2 the range, 3 a mast, 4 a vault, 5 a gesture, 6 dice, 7 something buried, 8 the wheel). `OPNIX_FRAMES=60,90,120` takes several,
 `COLDSTART_DETAIL=0` to `2` sets the detail, and `OPNIX_BENCH=60` times it instead.
+
+The trailer is made here too: `games/coldstart/trailer.sh <folder>` has the game play every shot of it
+(`src/client/film.rs`: cameras, lamps and who does what), writes down each picture and what is heard
+with it, and cuts them to `examples/trailer_music.rs`. It needs ffmpeg and a display; add names of
+shots to film only those again.

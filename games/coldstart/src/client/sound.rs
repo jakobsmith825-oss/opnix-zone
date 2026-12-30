@@ -10,7 +10,7 @@ use crate::{
 use bevy::{prelude::*, window::PrimaryWindow};
 use oz_core::model::Paint;
 use oz_engine::speaker::{self, Live, SpeakerPlugin};
-use oz_sound::{mixer::{Bus, Command, OneShot}, score::Piece, shelf::Shelf, tone::Dice};
+use oz_sound::{mixer::{Bus, Command, Mixer, OneShot}, score::Piece, shelf::Shelf, tone::Dice};
 use std::{collections::HashMap, sync::{Arc, mpsc::Sender}};
 
 /// Metres within which those out there are listened to.
@@ -43,12 +43,17 @@ pub struct SoundPlugin;
 
 impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(SpeakerPlugin).add_systems(Startup, begin).add_systems(Last, hear);
+        app.add_plugins(SpeakerPlugin).add_systems(Startup, begin).add_systems(Last, (hear, reel.run_if(resource_exists::<Recorder>)).chain());
     }
 }
 
 fn begin(mut commands: Commands, mut live: ResMut<Assets<Live>>) {
-    let say = speaker::start(&mut commands, &mut live);
+    let say = if super::film::shot().is_some() {
+        // Filmed, it is written down in step with the pictures, however long they take.
+        let (say, ears) = std::sync::mpsc::channel();
+        commands.insert_resource(Recorder { mixer: std::sync::Mutex::new(Mixer::new(ears)), heard: Vec::new(), owed: 0.0 });
+        say
+    } else { speaker::start(&mut commands, &mut live) };
     let shelf = Shelf::open(speaker::spare_threads().min(2));
     use Cue::*;
     let mut first: Vec<Sound> = [
@@ -58,6 +63,21 @@ fn begin(mut commands: Commands, mut live: ResMut<Assets<Live>>) {
     first.extend([Sound::Bed(Bed::Wind), Sound::Hit(false), Sound::Hit(true), Sound::Bed(Bed::Room), Sound::Bed(Bed::Heart), Sound::Casing, Sound::Bed(Bed::Fire), Sound::Bed(Bed::Engine), Sound::Chain]);
     shelf.want(&first);
     commands.insert_resource(Ears { say, shelf, dice: Dice::new(super::fresh_seed() as u32), levels: None, room: None, feet: HashMap::new(), lately: HashMap::new(), far: 9.0, song: None, played: 0.0, heat: 0.0, chain: (0, 0.0) });
+}
+
+/// What is heard while somebody films.
+#[derive(Resource)]
+struct Recorder { mixer: std::sync::Mutex<Mixer>, heard: Vec<i16>, owed: f32 }
+
+/// As much sound as one picture lasts; at the end of the film it is written beside the pictures.
+fn reel(mut r: ResMut<Recorder>, play: Res<Play>) {
+    let r = &mut *r;
+    r.owed += oz_sound::tone::RATE as f32 / super::film::RATE as f32;
+    let many = r.owed as usize;
+    r.owed -= many as f32;
+    let Ok(mixer) = r.mixer.get_mut() else { return };
+    let new: Vec<i16> = mixer.by_ref().take(many * 2).map(|x| (x.clamp(-1.0, 1.0) * 32_767.0) as i16).collect();
+    if play.film.runs() { r.heard.extend(new) } else if !r.heard.is_empty() { super::film::keep_sound(&std::mem::take(&mut r.heard)) }
 }
 
 /// How a thing sounds from here.
@@ -155,7 +175,7 @@ fn song(g: &Game, land: Land, great: bool) -> &'static Piece {
 fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, mut ears: ResMut<Ears>, windows: Query<&Window, With<PrimaryWindow>>) {
     let dt = time.delta_secs().min(0.1);
     let e = &mut *ears;
-    let front = windows.iter().any(|w| w.focused);
+    let front = windows.iter().any(|w| w.focused) || super::film::shot().is_some();
     let levels = [Set::Volume, Set::Music, Set::World].map(|s| o.n(s));
     let levels = [levels[0], levels[1], levels[2], i32::from(front)];
     if e.levels != Some(levels) {

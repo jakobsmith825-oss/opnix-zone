@@ -283,3 +283,18 @@ fn gestures_end_when_one_moves() {
 fn where_they_are() {
     for what in [Station::Race, Station::Magnet, Station::Mast, Station::Wheel, Station::Range] { let mut g = game(1); println!("{what:?} {:?}", finds(&mut g, what, 40)); }
 }
+#[test]
+#[ignore = "a list of the land round home, for whoever looks for a place to film"]
+fn what_lies_where() {
+    let g = game(1);
+    let mut seen = std::collections::HashMap::new();
+    let mut all: Vec<IVec2> = (-40..=40).flat_map(|x| (-40..=40).map(move |z| IVec2::new(x, z))).collect();
+    all.sort_by_key(|c| c.length_squared());
+    for c in all {
+        let l = format!("{:?}", g.places.world.land(c));
+        let near = coldstart::sim::make::hearsay(&g.places.world, c).map(|h| h.0);
+        let n = seen.entry(l.clone()).or_insert(0);
+        if *n < 4 { *n += 1; println!("LAND {l} {c}") }
+        if let Some(h) = near { let n = seen.entry(h.clone()).or_insert(0); if *n < 2 { *n += 1; println!("PLACE {h} {c} {l}") } }
+    }
+}
