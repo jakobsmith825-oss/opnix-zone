@@ -279,8 +279,9 @@ impl Drawer {
                 if m.clips.is_empty() && m.limbs.is_empty() {
                     return self.model(easel, &name, m, None, 0.0, at, paint, n.on("shadow"));
                 }
-                let (clip, t) = if n.is("clip", "") { self.by_itself(stage, id, l, m, how.dt).unwrap_or_default() } else { (n.text("clip"), l.clock) };
-                let mut pose = m.pose(m.clips.iter().find(|c| c.name == clip), t);
+                let (clip, t) = stage.clip_of(id).unwrap_or_default();
+                let spot = oz_lathe::scene::Spot { at: at.translation, turn: at.rotation, size: at.scale };
+                let mut pose = l.acting.pose(m, &clip, t, &spot);
                 // One movement becomes the other; it does not jump there.
                 let p = self.poses.entry(id).or_default();
                 if p.clip != clip {
@@ -399,18 +400,6 @@ impl Drawer {
             s.face = face;
         }
         s
-    }
-
-    /// A model in a walker that is told no movement runs, jumps and rests as the walker does,
-    /// if it has movements of those names.
-    fn by_itself(&mut self, stage: &Stage, id: Id, l: &Live, m: &Model, dt: f32) -> Option<(String, f32)> {
-        let (_, w) = Self::walker(stage, l)?;
-        let speed = w.velocity.with_y(0.0).length();
-        let has = |name: &str| m.clips.iter().any(|c| c.name == name);
-        let name = if !w.walk.grounded && w.walk.airborne > 0.08 && has("jump") { "jump" } else if speed > 0.3 && has("run") { "run" } else if speed > 0.3 && has("walk") { "walk" } else { "idle" };
-        let legs = self.legs.entry(id).or_default();
-        *legs += dt * if matches!(name, "run" | "walk") { (speed / w.node.number("speed").max(0.1)).clamp(0.3, 2.0) } else { 1.0 };
-        has(name).then(|| (name.to_string(), if name == "jump" { w.walk.airborne } else { *legs }))
     }
 
     /// A model, limb by limb.

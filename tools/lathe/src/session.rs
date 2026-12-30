@@ -400,6 +400,8 @@ impl Session {
             for cue in cues {
                 match cue.what {
                     Show::Lay(id, cells) if self.guest() => self.unlaid.push((act, id, cells)),
+                    Show::Play(id, clip, limb, pace) => if let Some(l) = self.engine.stage_mut().lives.get_mut(&id) { l.acting.play(&clip, &limb, pace) },
+                    Show::Halt(id, clip) => if let Some(l) = self.engine.stage_mut().lives.get_mut(&id) { l.acting.halt(&clip) },
                     _ => self.cues.push(cue),
                 }
             }
@@ -538,6 +540,7 @@ impl Session {
             Show::Song(name) => self.song = if name.is_empty() { "-".into() } else { name },
             Show::Heat(k) => self.heat = k,
             // (The host's grids have them, and a guest's get them in `listen`.)
+            Show::Play(..) | Show::Halt(..) => {}
             Show::Lay(..) => {}
             Show::End(won, words) => self.over = Some((won, words, 0.0)),
         }

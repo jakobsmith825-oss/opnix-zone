@@ -621,11 +621,11 @@ fn dragon() -> Model {
     h.parts[0].hard = true;
     put(&mut m, h, [0.10, 1.98, -0.86], [40.0, 0.0, -14.0], 1.1, "head", true);
     let teeth = Part::new(Cone, [0.085, 1.695, -1.30], [0.035, 0.08, 0.035], "#f8f2e0").turned(180.0, 0.0, 0.0).row(4, [0.006, 0.0, 0.07]).both().hard().on("head").named("teeth");
-    let back = |many: u32, at: [f32; 3], step: [f32; 3], limb: &str| Part::new(Outline, at, [0.05, 0.22, 0.20], "#e0843a").lined(&[(-0.5, -0.5), (0.5, -0.5), (0.0, 0.5)], false).turned(-24.0, 0.0, 0.0).hard().row(many, step).on(limb).named("back plates");
+    let back = |many: u32, at: [f32; 3], step: [f32; 3], limb: &str| Part::new(Outline, at, [0.24, 0.24, 0.06], "#e0843a").lined(&[(-0.5, -0.5), (0.5, -0.5), (0.0, 0.5)], false).turned(0.0, 90.0, 26.0).hard().row(many, step).on(limb).named("back plates");
     m.parts.push(teeth);
-    m.parts.push(Part { size: glam::Vec3::new(0.05, 0.24, 0.20), ..back(5, [0.0, 1.25, -0.24], [0.0, -0.012, 0.19], "") });
+    m.parts.push(Part { size: glam::Vec3::new(0.26, 0.30, 0.06), ..back(5, [0.0, 1.25, -0.24], [0.0, -0.012, 0.19], "") });
     m.parts.push(Part { grow: 0.86, ..back(6, [0.0, 0.94, 0.80], [0.0, -0.085, 0.20], "tail") });
-    m.parts.push(Part::new(Outline, [0.0, 0.70, 2.28], [0.05, 0.36, 0.34], "#e0843a").like("arrow").turned(52.0, 0.0, 0.0).hard().on("tail").named("tail tip"));
+    m.parts.push(Part::new(Outline, [0.0, 0.70, 2.28], [0.36, 0.40, 0.07], "#e0843a").like("arrow").turned(0.0, 90.0, 58.0).hard().on("tail").named("tail tip"));
     let mut w = bat_wing();
     w.parts.iter_mut().for_each(|p| p.hard = true);
     put(&mut m, w, [0.24, 1.14, 0.02], [0.0, -14.0, 14.0], 1.45, "", true);

@@ -6,6 +6,7 @@
 
 use crate::{
     kinds::Kind,
+    model::Model,
     land::Relief,
     project::Project,
     scene::{Id, Node, Place, Spot, degrees, spin},
@@ -169,6 +170,10 @@ pub enum Show {
     Song(String),
     /// How much of its drums is heard.
     Heat(f32),
+    /// A model plays a movement over the one it makes: which, on which limb, how fast.
+    Play(Id, String, String, f32),
+    /// And stops with it.
+    Halt(Id, String),
     /// Cells of a grid are laid, or taken.
     Lay(Id, Vec<(Cell, bool)>),
     /// It is over: whether it was won, and words about it.
@@ -264,6 +269,8 @@ pub struct Live {
     /// How many of a spawner's have come so far; whether a sound has been heard.
     pub count: f32,
     trip: Trip,
+    /// Models: what their limbs do besides their movement.
+    pub acting: crate::act::Acting,
     /// Labels and bars: what their variables make of them.
     pub shown: Option<String>,
     /// Grids: every cell that is laid now.
@@ -338,6 +345,8 @@ pub struct Stage {
     kinds: Vec<Vec<Id>>,
     /// And of each group.
     groups: HashMap<String, Vec<Id>>,
+    /// Those of a group that neither walk nor fall: a lever, a door. The crowd does not know them.
+    still: HashMap<String, Vec<Id>>,
     crowd: RefCell<Crowd>,
     steps: u32,
     /// Kept for its room.
@@ -350,7 +359,7 @@ impl Stage {
         Self {
             project, scene: String::new(), lives: BTreeMap::new(), top: 0, time: 0.0, opened: 0, pace: 1.0, people: Vec::new(), events: VecDeque::new(), cues: Vec::new(), go_to: None, ended: None, dice: Rng::new(seed),
             waiting: false, mirror: false, me: 0, built: 1, gravity: 22.0, flat: false, floor: -30.0, next: 1, world: PhysicsWorld::new(),
-            kinds: vec![Vec::new(); Kind::ALL.len()], groups: HashMap::new(), crowd: RefCell::default(), steps: 0, todo: Vec::new(),
+            kinds: vec![Vec::new(); Kind::ALL.len()], groups: HashMap::new(), still: HashMap::new(), crowd: RefCell::default(), steps: 0, todo: Vec::new(),
         }
     }
 
@@ -362,6 +371,7 @@ impl Stage {
         self.lives.clear();
         self.kinds.iter_mut().for_each(Vec::clear);
         self.groups.clear();
+        self.still.clear();
         self.crowd.get_mut().fresh = false;
         self.world = PhysicsWorld::new();
         self.events.clear();
@@ -482,10 +492,13 @@ impl Stage {
         list(&mut self.kinds[node.kind as usize], id, true);
         for g in &node.groups {
             list(self.groups.entry(g.clone()).or_default(), id, true);
+            if !matches!(node.kind, Kind::Walker | Kind::Body) {
+                list(self.still.entry(g.clone()).or_default(), id, true);
+            }
         }
         self.crowd.get_mut().fresh = false;
         self.lives.insert(id, Live {
-            node, kids: Vec::new(), spot, placed: None, was: spot, from, owner, velocity: Vec3::ZERO, clock: 0.0, walk, count: 0.0, trip: Trip::default(), shown: None, laid, look: 0, inside: Vec::new(), body: None, joint: None, grip: None, shape: None,
+            node, kids: Vec::new(), spot, placed: None, was: spot, from, owner, velocity: Vec3::ZERO, clock: 0.0, walk, count: 0.0, trip: Trip::default(), acting: Default::default(), shown: None, laid, look: 0, inside: Vec::new(), body: None, joint: None, grip: None, shape: None,
             spawned: Vec::new(), stale: true,
         });
     }
@@ -500,7 +513,7 @@ impl Stage {
             if let Some(l) = self.lives.remove(&gone) {
                 list(&mut self.kinds[l.node.kind as usize], gone, false);
                 for g in &l.node.groups {
-                    if let Some(all) = self.groups.get_mut(g) {
+                    for all in [self.groups.get_mut(g), self.still.get_mut(g)].into_iter().flatten() {
                         list(all, gone, false);
                     }
                 }
@@ -556,7 +569,11 @@ impl Stage {
         if into {
             l.node.groups.push(group.into());
         }
+        let moves = matches!(l.node.kind, Kind::Walker | Kind::Body);
         list(self.groups.entry(group.into()).or_default(), id, into);
+        if !moves {
+            list(self.still.entry(group.into()).or_default(), id, into);
+        }
     }
     /// All nodes of a kind, the oldest first.
     pub fn of(&self, kind: Kind) -> &[Id] {
@@ -1006,8 +1023,8 @@ impl Stage {
         Some((self.world.colliders.get(c)?.user_data as u32, hit.time_of_impact, g(hit.normal)))
     }
 
-    /// Walkers and bodies within so far of a place, nearest first; only those of a group, if one
-    /// is named.
+    /// Walkers and bodies within so far of a place, nearest first; or all of a group, whatever
+    /// they are, if one is named.
     pub fn around(&self, at: Vec3, far: f32, group: Option<&str>) -> Vec<Id> {
         let mut out: Vec<(f32, Id)> = Vec::new();
         let mut look = |id: Id| {
@@ -1022,8 +1039,12 @@ impl Stage {
         // (Few are asked one by one, and so is a crowd within a long reach.)
         const FEW: usize = 24;
         if let Some(all) = named.filter(|n| n.len() < FEW) {
-            all.iter().filter(|id| self.lives.get(id).is_some_and(|l| matches!(l.node.kind, Kind::Walker | Kind::Body))).for_each(|id| look(*id));
-        } else if many < FEW || far > CROWD * 12.0 {
+            all.iter().for_each(|id| look(*id));
+            out.sort_by(|a, b| a.0.total_cmp(&b.0));
+            return out.into_iter().map(|(_, id)| id).collect();
+        }
+        group.and_then(|g| self.still.get(g)).into_iter().flatten().for_each(|id| look(*id));
+        if many < FEW || far > CROWD * 12.0 {
             self.of(Kind::Walker).iter().chain(self.of(Kind::Body)).for_each(|id| look(*id));
         } else {
             self.crowded(at, far, |id, _| look(id));
@@ -1185,10 +1206,117 @@ impl Stage {
         }
     }
 
+    /// The movement a model makes and how far that is: the one it was told, or if it is in a walker
+    /// and has movements of those names, it runs, jumps and rests as the walker does.
+    pub fn clip_of(&self, id: Id) -> Option<(String, f32)> {
+        let l = self.lives.get(&id)?;
+        if !l.node.is("clip", "") {
+            return Some((l.node.text("clip"), l.clock));
+        }
+        let m = self.project.models.get(l.node.word("model")).filter(|m| !m.clips.is_empty())?;
+        let (name, _) = self.gait(m, l)?;
+        let w = self.walker_of(l)?;
+        Some((name.to_string(), if name == "jump" { w.walk.airborne } else { l.acting.legs }))
+    }
+    fn walker_of(&self, l: &Live) -> Option<&Live> {
+        let mut up = l.node.parent;
+        while let Some(p) = self.lives.get(&up) {
+            if p.node.kind == Kind::Walker {
+                return Some(p);
+            }
+            up = p.node.parent;
+        }
+        None
+    }
+    /// What the walker it is in makes it do, and how fast that goes.
+    fn gait(&self, m: &Model, l: &Live) -> Option<(&'static str, f32)> {
+        /// Slower than this it stands, in metres a second; and so long it must be in the air to jump.
+        const STANDS: f32 = 0.3;
+        const FLIES: f32 = 0.08;
+        let w = self.walker_of(l)?;
+        let speed = w.velocity.with_y(0.0).length();
+        let has = |name: &str| m.clips.iter().any(|c| c.name == name);
+        let name = if !w.walk.grounded && w.walk.airborne > FLIES && has("jump") { "jump" } else if speed > STANDS && has("run") { "run" } else if speed > STANDS && has("walk") { "walk" } else { "idle" };
+        has(name).then(|| (name, if matches!(name, "run" | "walk") { (speed / w.node.number("speed").max(0.1)).clamp(0.3, 2.0) } else { 1.0 }))
+    }
+    /// What a model does besides its movement goes on, and scripts are told what happens in it.
+    fn act(&mut self, id: Id, dt: f32) {
+        let project = self.project.clone();
+        let Some(m) = self.lives.get(&id).and_then(|l| project.models.get(l.node.word("model"))) else { return };
+        if m.clips.is_empty() && m.limbs.is_empty() {
+            return;
+        }
+        let pace = self.gait(m, &self.lives[&id]).map_or(0.0, |g| g.1);
+        if let Some(l) = self.lives.get_mut(&id) {
+            l.acting.legs += dt * pace;
+        }
+        let now = self.clip_of(id).unwrap_or_default();
+        let Some(l) = self.lives.get_mut(&id) else { return };
+        let (done, mut cues) = l.acting.step(m, &l.node.text("pose"), dt);
+        let was = std::mem::replace(&mut l.acting.last, now.clone());
+        if let Some(c) = m.clips.iter().find(|c| c.name == now.0) {
+            // (One that has just begun is told of what lies at its very beginning.)
+            let from = if was.0 == now.0 && was.1 <= now.1 { was.1 } else { -1e-3 };
+            cues.extend(c.passed(from.max(now.1 - 1.0), now.1).into_iter().map(|n| (n, now.0.clone())));
+        }
+        if !self.mirror {
+            for (name, clip) in cues {
+                self.signal(id, "cue", vec![Told::Value(name.into()), Told::Value(clip.into())]);
+            }
+            for clip in done {
+                self.signal(id, "clip_done", vec![Told::Value(clip.into())]);
+            }
+        }
+    }
+    /// How a model stands now: each limb, seen from it. `spot` is where it is.
+    pub fn pose_of(&self, id: Id, spot: &Spot) -> Option<crate::act::Pose> {
+        let l = self.lives.get(&id)?;
+        let m = self.project.models.get(l.node.word("model"))?;
+        let (clip, clock) = self.clip_of(id).unwrap_or_default();
+        Some(l.acting.pose(m, &clip, clock, spot))
+    }
+    /// The model a node is, or the first one in it.
+    pub fn model_in(&self, id: Id) -> Option<Id> {
+        let mut todo = VecDeque::from([id]);
+        while let Some(i) = todo.pop_front() {
+            let l = self.lives.get(&i)?;
+            if l.node.kind == Kind::Model {
+                return Some(i);
+            }
+            todo.extend(&l.kids);
+        }
+        None
+    }
+    /// The far end of a limb in the world, or its joint if nothing is on it.
+    pub fn limb_at(&self, id: Id, limb: &str) -> Option<Vec3> {
+        let l = self.lives.get(&id)?;
+        let m = self.project.models.get(l.node.word("model"))?;
+        let own = m.tip(limb).or_else(|| m.limbs.iter().find(|l| l.name == limb).map(|l| l.joint))?;
+        let (_, turn, at) = self.pose_of(id, &l.spot)?.into_iter().find(|p| p.0 == limb)?;
+        Some(l.spot.point(turn * own + at))
+    }
+    /// A model plays a movement over the one it makes, here and for everybody who watches.
+    pub fn play(&mut self, id: Id, clip: &str, limb: &str, pace: f32) {
+        if let Some(l) = self.lives.get_mut(&id) {
+            l.acting.play(clip, limb, pace);
+            self.tell(None, Show::Play(id, clip.into(), limb.into(), pace));
+        }
+    }
+    /// And stops with it.
+    pub fn halt(&mut self, id: Id, clip: &str) {
+        if let Some(l) = self.lives.get_mut(&id) {
+            l.acting.halt(clip);
+            self.tell(None, Show::Halt(id, clip.into()));
+        }
+    }
+
     /// Timers, spawners, movers and movements.
     fn clocks(&mut self, dt: f32) {
         let ids = self.all_of(&[Kind::Timer, Kind::Spawner, Kind::Mover, Kind::Model, Kind::Sprite, Kind::Picture, Kind::Sound]);
         for id in ids {
+            if self.lives.get(&id).is_some_and(|l| l.node.kind == Kind::Model) {
+                self.act(id, dt);
+            }
             let Some(l) = self.lives.get_mut(&id) else { continue };
             let was = l.clock;
             l.clock += dt * if l.node.kind == Kind::Model { l.node.number("pace") } else { 1.0 };

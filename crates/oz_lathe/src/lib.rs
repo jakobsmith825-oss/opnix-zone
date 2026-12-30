@@ -22,6 +22,7 @@ pub mod edit;
 pub mod eye;
 pub mod kinds;
 pub mod land;
+pub mod act;
 pub mod model;
 pub mod kit;
 pub mod moves;

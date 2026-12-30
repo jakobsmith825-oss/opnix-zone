@@ -636,3 +636,63 @@ fn many_cells_laid_at_once_all_reach_the_guests() {
     let many: usize = s.cues.iter().map(|c| if let Show::Lay(_, cells) = &c.what { cells.len() } else { 0 }).sum();
     assert_eq!(many, 2_000);
 }
+
+#[test]
+fn scripts_play_hold_and_hear_the_limbs_of_a_model() {
+    let mut e = with(|p, m| {
+        let mut hero = (oz_lathe::kit::STARTERS.iter().find(|s| s.0 == "hero").unwrap().1)();
+        hero.clips = ["idle", "walk", "attack"].map(|n| oz_lathe::moves::make(&hero, n)).to_vec();
+        p.models.insert("hero".into(), hero);
+        m.add(1, Node::new(Kind::Model, "Doll").put(4.0, 0.0, 0.0).with("model", "hero").with("clip", "walk").runs("doll"));
+        p.scripts.insert("doll".into(), r#"
+steps, hits, done, far = 0, 0, "", 9
+function start()
+    self:on("cue", function(name, clip) if name == "step" then steps += 1 elseif name == "hit" then hits += 1 end end)
+    self:play("attack", "arm_right")
+    local to = self:limb_at("hand_left") + vec(0.1, 0.3, -0.2)
+    self:reach("hand_left", to)
+    self:aim("head", vec(0, 5, 0))
+    self:bend("arm_right", vec(0, 0, 10))
+    wait(1)
+    far = (self:limb_at("hand_left") - to):length()
+    self:reach("hand_left")
+end
+function clip_done(clip) done = clip end
+"#.into());
+    });
+    run(&mut e, 150);
+    assert_eq!(e.said(), vec![]);
+    assert_eq!((var(&e, "Doll", "hits"), var(&e, "Doll", "done")), ("1".into(), "attack".into()));
+    assert!(var(&e, "Doll", "far").parse::<f32>().unwrap() < 0.05, "{}", var(&e, "Doll", "far"));
+    let steps: i32 = var(&e, "Doll", "steps").parse().unwrap();
+    assert!((5..=6).contains(&steps), "two in each round of 0.9 seconds: {steps}");
+    let s = e.stage();
+    let pose = s.lives[&s.find(0, "Doll").unwrap()].node.text("pose");
+    assert!(!pose.contains("reach") && pose.contains("head look") && pose.contains("arm_right turn"), "{pose}");
+}
+
+#[test]
+fn a_wrong_limb_or_movement_is_named_with_what_there_is() {
+    let mut e = with(|p, m| {
+        p.models.insert("hero".into(), (oz_lathe::kit::STARTERS.iter().find(|s| s.0 == "hero").unwrap().1)());
+        m.add(1, Node::new(Kind::Model, "Doll").with("model", "hero").runs("doll"));
+        p.scripts.insert("doll".into(), "function start() after(0.02, function() self:play(\"wave\") end) wait() self:reach(\"hand\", vec(0, 1, 0)) end".into());
+    });
+    run(&mut e, 5);
+    let said: Vec<String> = e.said().into_iter().map(|s| s.text).collect();
+    assert!(said.iter().any(|s| s.contains("no limb \"hand\"") && s.contains("hand_right")), "{said:?}");
+    assert!(said.iter().any(|s| s.contains("no movement \"wave\"") && s.contains("walk")), "{said:?}");
+}
+
+#[test]
+fn near_finds_what_does_not_move_if_its_group_is_named() {
+    let mut e = with(|p, m| {
+        for i in 0..40 {
+            m.add(1, Node::new(Kind::Group, format!("Lever {i}")).of("levers").put(i as f32 * 2.0, 0.0, 0.0));
+        }
+        m.add(1, Node::new(Kind::Group, "Eye").runs("eye"));
+        p.scripts.insert("eye".into(), "function start() all = #world.near(vec(), 5, \"levers\") none = #world.near(vec(), 1, \"doors\") end".into());
+    });
+    run(&mut e, 3);
+    assert_eq!((var(&e, "Eye", "all"), var(&e, "Eye", "none")), ("3".into(), "0".into()));
+}

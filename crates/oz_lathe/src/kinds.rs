@@ -156,9 +156,13 @@ kinds! {
         shadow: Sort::Flag => true,
         /// The limb of the model it stands in that it goes along with: a sword in `arm_right`.
         limb: Sort::Text => "",
+        /// How its limbs are held, which scripts write with `reach`, `aim` and `bend`: `hand_right reach 1 2 3 | head look 0 1 5`.
+        pose: Sort::Text => "",
     }], signals [
         /// A movement that does not go round has ended.
-        clip_done(clip: "string")
+        clip_done(clip: "string"),
+        /// A moment marked in a movement was passed: a foot came down, a blow landed.
+        cue(name: "string", clip: "string")
     ];
 
     /// Shows a picture made of pixels, standing in the world. Give it thickness and it is a toy.

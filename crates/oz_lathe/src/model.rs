@@ -607,6 +607,12 @@ pub struct Clip {
 }
 
 impl Clip {
+    /// The cues between two moments of a clock that runs on, which goes round if the movement does.
+    pub fn passed(&self, was: f32, now: f32) -> Vec<String> {
+        let long = self.seconds.max(0.01);
+        let round = |t: f32| if self.again { (t / long).floor() } else { 0.0 };
+        (round(was) as i32..=round(now) as i32).flat_map(|n| self.cues.iter().filter(move |c| { let at = c.at + n as f32 * long; at > was && at <= now })).map(|c| c.name.clone()).collect()
+    }
     /// How a limb is turned and shifted at a moment. Eased, so that nothing jerks.
     pub fn pose(&self, limb: &str, at: f32) -> (Quat, Vec3) {
         let at = if self.again { at.rem_euclid(self.seconds.max(0.01)) } else { at.clamp(0.0, self.seconds.max(0.0)) };
@@ -798,7 +804,10 @@ impl Model {
     /// How each limb stands at a moment of a movement: its name, how it is turned and where it
     /// is, seen from the model. The body, which has no name, comes first.
     pub fn pose(&self, clip: Option<&Clip>, at: f32) -> Vec<(String, Quat, Vec3)> {
-        let own = |limb: &str| clip.map_or((Quat::IDENTITY, Vec3::ZERO), |c| c.pose(limb, at));
+        self.stand(|limb| clip.map_or((Quat::IDENTITY, Vec3::ZERO), |c| c.pose(limb, at)))
+    }
+    /// The same, for whoever knows how each limb is turned against what it hangs from.
+    pub fn stand(&self, own: impl Fn(&str) -> (Quat, Vec3)) -> Vec<(String, Quat, Vec3)> {
         let (turn, shift) = own("");
         let mut out = vec![(String::new(), turn, shift)];
         let mut left: Vec<&Limb> = self.limbs.iter().collect();

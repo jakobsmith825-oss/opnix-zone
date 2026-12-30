@@ -3,6 +3,7 @@
 //! the editor and completion while typing are made of the same entries.
 
 use crate::{
+    act::{self, Hold},
     doc::{Deed, Word},
     props,
     scene::{Id, Place, degrees, spin},
@@ -229,6 +230,37 @@ fn wrong<T>(text: impl Into<String>) -> mlua::Result<T> {
 }
 
 /// Runs something with one node; an error if it is gone.
+/// The model a node is, or has in it.
+fn modeled(cx: &Cx, node: NodeRef) -> mlua::Result<crate::scene::Id> {
+    let s = cx.stage.borrow();
+    if !s.lives.contains_key(&node.0) { return wrong("this node is gone (ask node.alive first)") }
+    s.model_in(node.0).ok_or_else(|| mlua::Error::runtime("there is no Model in this node"))
+}
+/// Whether a model has a limb of this name; none is all of it.
+fn limbed(m: &crate::model::Model, name: &str, limb: &str) -> mlua::Result<()> {
+    if limb.is_empty() || m.limbs.iter().any(|l| l.name == limb) { return Ok(()) }
+    wrong(format!("the model {name:?} has no limb {limb:?}. It has: {}", m.limbs.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", ")))
+}
+/// A place, or where a node is.
+fn place_of(cx: &Cx, lua: &Lua, to: Option<L>) -> mlua::Result<Option<Vec3>> {
+    match to {
+        None | Some(L::Nil) => Ok(None),
+        Some(v @ L::Vector(_)) => Ok(Some(V::from_lua(v, lua)?.0)),
+        Some(v) => of(cx, NodeRef::from_lua(v, lua)?, |l| Some(l.spot.at)),
+    }
+}
+/// A limb of a model is held like this from now on, or let go.
+fn hold(cx: &Cx, model: NodeRef, limb: &str, how: &str, new: Option<Hold>) -> mlua::Result<()> {
+    let id = modeled(cx, model)?;
+    let mut s = cx.stage.borrow_mut();
+    let name = s.lives[&id].node.text("model");
+    if let Some(m) = s.project.models.get(&name) { limbed(m, &name, limb)? }
+    let mut all = act::holds(&s.lives[&id].node.text("pose"));
+    all.retain(|(l, h)| l != limb || h.word() != how);
+    all.extend(new.map(|h| (limb.to_string(), h)));
+    s.set(id, "pose", act::written(&all).into());
+    Ok(())
+}
 fn of<T>(cx: &Cx, n: NodeRef, f: impl FnOnce(&crate::stage::Live) -> T) -> mlua::Result<T> {
     let stage = cx.stage.borrow();
     stage.lives.get(&n.0).map(f).ok_or_else(|| mlua::Error::runtime("this node is gone (ask node.alive first)"))
@@ -288,8 +320,9 @@ pub fn all() -> Vec<Made> {
             fn noise(x: f32, y: Option<f32>, z: Option<f32>) -> f32 { Ok(oz_core::noise::value3(Vec3::new(x, y.unwrap_or(0.0), z.unwrap_or(0.0))) * 0.5 + 0.5) }
             /// Everyone who plays.
             fn players() -> Vec<PlayerRef> { Ok(cx.stage.borrow().people.iter().map(|p| PlayerRef(p.id)).collect()) }
-            /// Runs something beside everything else. It may `wait`.
-            fn run(what: Function) -> () { let me = cx.now.get(); cx.launch(lua, me, what, MultiValue::new()); Ok(()) }
+            /// Runs something beside everything else. It may `wait`. What stands behind its name is given to it.
+            /// `run(open, door)`
+            fn run(what: Function, with: MultiValue) -> () { let me = cx.now.get(); cx.launch(lua, me, what, with); Ok(()) }
             /// The functions of another script, for what several share: `local tools = use("tools")`.
             fn r#use(name: String) -> Table { cx.library(lua, &name) }
             /// Writes into the OUTPUT below the view, to see what is going on.
@@ -315,7 +348,7 @@ pub fn all() -> Vec<Made> {
             fn find(name: String) -> Option<NodeRef> { Ok(cx.stage.borrow().find(0, &name).map(NodeRef)) }
             /// All nodes of a group. `for _, enemy in world.all("enemies") do ... end`
             fn all(group: String) -> Vec<NodeRef> { Ok(cx.stage.borrow().group(&group).into_iter().map(NodeRef).collect()) }
-            /// Walkers and bodies within so many metres of a place, nearest first; only those of a group, if you name one.
+            /// Walkers and bodies within so many metres of a place, nearest first. If you name a group: all of that group, levers and doors too.
             fn near(at: V, far: f32, group: Option<String>) -> Vec<NodeRef> {
                 let s = cx.stage.borrow();
                 Ok(s.around(at.0, far, group.as_deref()).into_iter().map(NodeRef).collect())
@@ -525,6 +558,41 @@ pub fn all() -> Vec<Made> {
             fn stop(walker: NodeRef) -> () { if let Some(l) = cx.stage.borrow_mut().lives.get_mut(&walker.0) { l.walk.path.clear(); l.walk.push = Vec3::ZERO; } Ok(()) }
             /// Jumps, if it stands or has a jump left; so high, if you say. With `anyway` it jumps in the air as well.
             fn jump(walker: NodeRef, high: Option<f32>, anyway: Option<bool>) -> bool { Ok(cx.stage.borrow_mut().jump(walker.0, high, anyway.unwrap_or(false))) }
+        }
+        "Model" true {
+            /// Plays a movement over the one it makes, once, or until `halt` if it goes round. With a limb only that one
+            /// and what hangs from it move: an arm strikes while the legs go on walking. Can be asked of anything with a model in it.
+            /// `self:play("attack", "arm_right")`
+            fn play(model: NodeRef, clip: String, limb: Option<String>, pace: Option<f32>) -> () {
+                let (id, limb) = (modeled(&cx, model)?, limb.unwrap_or_default());
+                let mut s = cx.stage.borrow_mut();
+                let name = s.lives[&id].node.text("model");
+                if let Some(m) = s.project.models.get(&name) {
+                    if !m.clips.iter().any(|c| c.name == clip) { return wrong(format!("the model {name:?} has no movement {clip:?}. It has: {}", m.clips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "))) }
+                    limbed(m, &name, &limb)?;
+                }
+                s.play(id, &clip, &limb, pace.unwrap_or(1.0).clamp(0.01, 20.0));
+                Ok(())
+            }
+            /// Stops with what `play` began; with all of it, if none is named.
+            fn halt(model: NodeRef, clip: Option<String>) -> () { let id = modeled(&cx, model)?; cx.stage.borrow_mut().halt(id, &clip.unwrap_or_default()); Ok(()) }
+            /// A hand or a foot goes to a place or another node and stays there, and the arm or leg bends with it. Without a place it lets go.
+            /// `self:reach("hand_left", lever.at)`
+            fn reach(model: NodeRef, limb: String, to: Option<L>) -> () { let to = place_of(&cx, lua, to)?; hold(&cx, model, &limb, "reach", to.map(Hold::Reach)) }
+            /// Turns a head or a turret to look at a place or another node, as far as a neck can. Without a place it looks ahead again.
+            /// `self:aim("head", player.at)`
+            fn aim(model: NodeRef, limb: String, to: Option<L>) -> () { let to = place_of(&cx, lua, to)?; hold(&cx, model, &limb, "look", to.map(Hold::Look)) }
+            /// Turns a limb further than its movement does, in degrees around x, y and z: a jaw, a tail, a hatch. Without a number it lets go.
+            /// `self:bend("tail", vec(0, math.sin(time * 6) * 20, 0))`
+            fn bend(model: NodeRef, limb: String, by: Option<V>) -> () { hold(&cx, model, &limb, "turn", by.map(|t| Hold::Turn(t.0))) }
+            /// Where the far end of a limb is in the world: the hand of an arm, the end of a barrel.
+            fn limb_at(model: NodeRef, limb: String) -> V {
+                let id = modeled(&cx, model)?;
+                let s = cx.stage.borrow();
+                let name = s.lives[&id].node.text("model");
+                if let Some(m) = s.project.models.get(&name) { limbed(m, &name, &limb)? }
+                Ok(V(s.limb_at(id, &limb).unwrap_or(s.lives[&id].spot.at)))
+            }
         }
         "Zone" true {
             /// Who is in it now.
