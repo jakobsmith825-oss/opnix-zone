@@ -24,7 +24,7 @@ fn any(rng: &mut Rng, now: &Input) -> Input {
     let menu = MenuInput {
         step: odds(rng, 0.12).then(|| *rng.pick(&[(0, 1), (0, -1), (1, 0), (-1, 0)]).unwrap()),
         accept: odds(rng, 0.10), back: odds(rng, 0.03), tab: if odds(rng, 0.03) { 1 } else { 0 }, alt: odds(rng, 0.02),
-        point: odds(rng, 0.05).then(|| rng.below(40)), click: odds(rng, 0.02), drop: odds(rng, 0.02), close: odds(rng, 0.02),
+        point: odds(rng, 0.05).then(|| rng.below(40)), click: odds(rng, 0.02), drop: odds(rng, 0.02), close: odds(rng, 0.02), section: odds(rng, 0.01).then(|| rng.below(12)),
     };
     Input {
         light: odds(rng, 0.06), heavy: odds(rng, 0.02), dodge: odds(rng, 0.02), act: odds(rng, 0.05), cast: odds(rng, 0.02), item: odds(rng, 0.01), swap: odds(rng, 0.02),

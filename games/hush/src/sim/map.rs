@@ -117,6 +117,13 @@ pub enum Prop {
     Brazier,
 }
 
+impl Prop {
+    /// Whether one would want to go to it, and so the hand on the map stops there.
+    pub fn is_on_the_map(self) -> bool {
+        !matches!(self, Prop::Lamp | Prop::Urn | Prop::Barrel | Prop::Bones | Prop::Snare(_) | Prop::Brazier | Prop::Grave)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Placed {
     pub prop: Prop,
