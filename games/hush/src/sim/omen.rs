@@ -77,16 +77,7 @@ pub struct Night {
     /// Seconds since the guardian's fight began, and perfect blocks in it.
     pub fight: f32,
     /// What each of them has done on this floor.
-    shares: Vec<Share>,
-}
-
-/// One delver's part in a floor, to be told when all of them leave it.
-#[derive(Clone, Copy, Debug, Default)]
-struct Share {
-    who: u8,
-    felled: u32,
-    dealt: f32,
-    hardest: f32,
+    pub(super) shares: Vec<super::glory::Share>,
 }
 
 /// Metres a second they carry somebody at, and run at.
@@ -153,6 +144,12 @@ impl Game {
         self.night.until = self.rng.range(14.0, 55.0);
     }
 
+    /// One is to begin soon, and which it is has been settled.
+    pub(super) fn night_brings(&mut self, what: Strange) {
+        const SOON: f32 = 3.0;
+        self.night = Night { what: Some(what), until: SOON, ..Night::default() };
+    }
+
     /// Makes one begin now, on this floor.
     pub fn befall(&mut self, what: Strange) {
         self.night = Night { what: Some(what), ..Night::default() };
@@ -189,7 +186,7 @@ impl Game {
     }
 
     /// A cell some steps from the delver, out of their sight if there is one.
-    fn some_way_off(&mut self, near: u16, far: u16) -> Option<Vec2> {
+    pub(super) fn some_way_off(&mut self, near: u16, far: u16) -> Option<Vec2> {
         let here = Floor::cell(self.body.at);
         let steps = self.floor.distances(here, |t| t.walks() || t == Tile::Door);
         let w = self.floor.w;
@@ -199,12 +196,12 @@ impl Game {
     }
 
     /// One of those who belong here, that can come running.
-    fn local(&mut self) -> Kind {
+    pub(super) fn local(&mut self) -> Kind {
         let fit: Vec<Kind> = REGIONS[self.floor.region].foes.iter().copied().filter(|k| !k.can(Able::Hides) && !k.can(Able::Stone) && !k.can(Able::Steals) && k.facts().pace >= 1.5).collect();
         self.rng.pick(&fit).copied().unwrap_or(Kind::Rattlebone)
     }
 
-    fn send(&mut self, kind: Kind, at: Vec2) -> u32 {
+    pub(super) fn send(&mut self, kind: Kind, at: Vec2) -> u32 {
         let level = self.level();
         let id = self.add_foe(kind, at, level);
         let to = self.body.at;
@@ -310,7 +307,7 @@ impl Game {
         });
     }
 
-    fn end_strange(&mut self) {
+    pub(super) fn end_strange(&mut self) {
         self.night.what = None;
         self.night.under_way = false;
         self.night.who.clear();
@@ -718,34 +715,6 @@ impl Game {
     }
 
     // ---- who did what ------------------------------------------------------------------
-
-    /// Somebody hurt one of them, or ended it.
-    pub(super) fn credit(&mut self, who: u8, dealt: f32, felled: bool) {
-        if self.away || self.others.is_empty() {
-            return;
-        }
-        let shares = &mut self.night.shares;
-        let i = shares.iter().position(|s| s.who == who).unwrap_or_else(|| {
-            shares.push(Share { who, ..Share::default() });
-            shares.len() - 1
-        });
-        let s = &mut shares[i];
-        s.dealt += dealt;
-        s.hardest = s.hardest.max(dealt);
-        s.felled += u32::from(felled);
-    }
-
-    /// On the way down, everybody hears who did what.
-    pub(super) fn tell_shares(&mut self) {
-        let shares = std::mem::take(&mut self.night.shares);
-        if shares.len() < 2 {
-            return;
-        }
-        let best = |by: fn(&Share) -> f32| shares.iter().max_by(|a, b| by(a).total_cmp(&by(b))).map(|s| (self.name_of(s.who).to_string(), by(s) as u32));
-        let lines: Vec<String> = [("FELLED THE MOST", best(|s| s.felled as f32)), ("HURT THEM THE MOST", best(|s| s.dealt)), ("THE HARDEST BLOW", best(|s| s.hardest))]
-            .into_iter().filter_map(|(what, who)| who.filter(|w| w.1 > 0).map(|(name, n)| format!("{what}: {name}, {n}"))).collect();
-        self.everyone(|g| lines.iter().for_each(|l| g.note(l.clone())));
-    }
 
     // ---- deeds -------------------------------------------------------------------------
 

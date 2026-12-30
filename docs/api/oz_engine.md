@@ -224,6 +224,7 @@ pub struct Canvas {
 * `pub fn fit(&mut self, w: i32, h: i32)`
 * `pub fn dot(&mut self, x: i32, y: i32, ink: Ink)` - Lays ink over what is there.
 * `pub fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, ink: Ink)`
+* `pub fn lay(&mut self, other: &Canvas, (x, y): (i32, i32))` - Lays another sheet over this one, with its corner there.
 * `pub fn frame(&mut self, x: i32, y: i32, w: i32, h: i32, ink: Ink)`
 * `pub fn plate(&mut self, x: i32, y: i32, w: i32, h: i32, ink: Ink, edge: Ink)` - A dark plate with a thin edge and its corners cut.
 * `pub fn line(&mut self, (x0, y0): (i32, i32), (x1, y1): (i32, i32), ink: Ink)`
@@ -245,7 +246,8 @@ unless it is asked for:
 
 * `OPNIX_SHOT=file.png` takes a picture and closes. `OPNIX_FRAMES=40,60,80` says after how many
   frames, and may name several; each frame is then a thirtieth of a second of the game, however
-  long it takes to draw.
+  long it takes to draw. `40-400` is every one of them, for a film, and `OPNIX_FPS=60` makes each a
+  sixtieth. With `OPNIX_HEAR=film.wav` what is heard meanwhile is written down, in step with them.
 * `OPNIX_BENCH=60` times that many frames, prints what was in them and closes. With
   `OPNIX_BENCH_WHO=1` it says what weighs most.
 * `OPNIX_SIZE=1920x1080` is how large the window begins.
@@ -268,6 +270,18 @@ pub fn save_ppm(path: String) -> impl FnMut(On<ScreenshotCaptured>)
 
 Saves a screenshot as a plain PPM (no image encoders needed); `path` ends in `.png` for
 readability and is written as `.ppm` beside it.
+
+```rust
+pub struct Rolling(pub bool);
+```
+
+Whether a film is being made just now: from its first picture to its last.
+
+```rust
+pub fn pictures_a_second() -> f64
+```
+
+How many frames of the game make a second while pictures are taken.
 
 
 ## `oz_engine::clipboard`
@@ -748,6 +762,7 @@ pub struct Skin { /* private fields */ }
 
 * `pub fn is_empty(&self) -> bool`
 * `pub fn places(&self) -> impl Iterator<Item = (Vec3, bool)> + '_` - Every corner of it, and whether it is held.
+* `pub fn faces(&self) -> impl Iterator<Item = [u32; 3]> + '_` - The three corners of each face, by their place in [`Skin::places`].
 * `pub fn skinned(&self, by: &[[(usize, f32); 4]]) -> Option<Mesh>`
 
 ```rust
@@ -761,6 +776,7 @@ pub struct Shape {
 Something finished: what takes the light, and what gives it.
 
 * `pub fn bake(&self, meshes: &mut Assets<Mesh>) -> Baked`
+* `pub fn rim(&self, thick: f32, meshes: &mut Assets<Mesh>) -> Option<Handle<Mesh>>` - An outline for it, `thick` metres wide, to be drawn in one bright colour that takes no light.
 * `pub fn join(&mut self, other: &Shape, by: Transform)`
 * `pub fn carried(&self) -> Shape` - The same, marked as something carried rather than grown.
 * `pub fn moved(&self, by: Transform) -> Shape`
@@ -823,6 +839,40 @@ Soft forms, one after another: each pressed onto, or cut out of, what was there.
 Bodies that bend. A sculpted rig is skinned over two dozen joints, every joint is a spring,
 and a [`Pose`] only says where the joints would like to be: weight, lag and follow-through
 come from the springs, and the feet find the floor by themselves.
+
+```rust
+pub enum Manner {
+    /// As flesh does: every joint gives, and the bones stay on each other.
+    Limp,
+    /// As bones, armour and stone do: every piece falls by itself. Wants a hide made to come
+    /// apart, see [`super::Hide::parts`].
+    Apart,
+    /// As shadows do: into the middle of itself, and gone.
+    Drawn,
+    /// It stays as it is, and is only worn away.
+    Still,
+}
+```
+
+How something ends.
+
+```rust
+pub type Thud = (Vec3, f32);
+```
+
+Something that landed: where (in the space of the body), and how hard in metres a second.
+
+```rust
+pub struct Fallen { /* private fields */ }
+```
+
+A body on its way down, and after.
+
+* `pub fn new(doll: &Puppet, manner: Manner, pace: Vec3, blow: Vec3, ground: f32, size: f32, seed: u32) -> Self` - Lets go of a body as it stands. `pace` is how it was moving and `blow` what it was given on top, both in metres a second as the body sees them (turned with it); `ground` is how far below its feet the floor is, and `size` how much larger the world sees it than it was made.
+* `pub fn age(&self) -> f32` - The seconds since it was let go.
+* `pub fn middle(&self) -> Vec3` - Where its middle is now, in the space of the body.
+* `pub fn go(&mut self, dt: f32, open: impl Fn(Vec3) -> bool, thuds: &mut Vec<Thud>)` - Goes on for `dt` seconds. `open` says whether a place, in the space of the body, is not inside a wall. What landed hard is put into `thuds`.
+* `pub fn put(&self, doll: &Puppet, worn: f32, edges: &mut Vec<Vec3>, mut put: impl FnMut(Entity, Transform))` - Puts the joints where they are. `worn` from 0 to 1 is how much of it is no longer there: the ends of it go first. Where it is going just now is put into `edges`.
 
 ```rust
 pub const JOINTS: usize = 24;
@@ -897,11 +947,17 @@ Where the joints of a body are, standing at rest.
 ```rust
 pub struct Hide {
     pub scale: f32,
+    /// How high its back is, in metres before it is scaled: what it would lie on, turned over.
+    pub back: f32,
+    /// The same skin cut at the joints, lit and glowing, for what comes apart: see [`Hide::cut`].
+    pub parts: Option<[Option<Handle<Mesh>>; 2]>,
     // and private fields
 }
 ```
 
 A rig with its skin on, shared by everyone who looks like that.
+
+* `pub fn cut(mut self, rig: &Rig, meshes: &mut Assets<Mesh>) -> Self` - Makes the skin that comes apart too: every face of it goes with one joint alone.
 
 ```rust
 pub fn hide(
@@ -944,6 +1000,8 @@ pub struct Puppet {
     pub root: Entity,
     pub skins: Vec<(Entity, bool)>,
     pub scale: f32,
+    /// As [`Hide::back`].
+    pub back: f32,
     // and private fields
 }
 ```
@@ -1053,7 +1111,8 @@ pub struct SmallPlugin;
 ## `oz_engine::speaker`
 
 `oz_sound` to the ears: [`start`] the mixer once and tell it everything through the channel it
-gives.
+gives. With `OPNIX_HEAR=film.wav` it goes into that file instead, in step with the pictures
+[`crate::capture`] takes.
 
 ```rust
 pub struct SpeakerPlugin;

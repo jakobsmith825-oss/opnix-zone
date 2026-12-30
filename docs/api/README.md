@@ -198,7 +198,7 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_engine::sculpt`](oz_engine.md#oz_enginesculpt): Clay: bodies, cloth and iron shaped by hand rather than put together from blocks.
 * [`oz_engine::skeleton`](oz_engine.md#oz_engineskeleton): Bodies that bend. A sculpted rig is skinned over two dozen joints, every joint is a spring, and a [`Pose`] only says where the joints would like to be: weight, lag and follow-through come from the springs, and the feet find the floor by themselves.
 * [`oz_engine::small`](oz_engine.md#oz_enginesmall): The world drawn smaller than the window, and the words over it still sharp.
-* [`oz_engine::speaker`](oz_engine.md#oz_enginespeaker): `oz_sound` to the ears: [`start`] the mixer once and tell it everything through the channel it gives.
+* [`oz_engine::speaker`](oz_engine.md#oz_enginespeaker): `oz_sound` to the ears: [`start`] the mixer once and tell it everything through the channel it gives. With `OPNIX_HEAR=film.wav` it goes into that file instead, in step with the pictures [`crate::capture`] takes.
 * [`oz_engine::start`](oz_engine.md#oz_enginestart): What every game begins with: the one window of Opnix Zone, its loading screen, and the engine's own drawing. Leave with `oz_shell::Leave`, never with `AppExit`.
 * [`oz_engine::surfaces`](oz_engine.md#oz_enginesurfaces): Textured surfaces: every [`oz_core::texture::Surface`] baked into two texture arrays (colour detail and normals, with mipmaps) and drawn by one material.
 * [`oz_engine::swift`](oz_engine.md#oz_engineswift): Bevy's own light, without the work nobody sees.
