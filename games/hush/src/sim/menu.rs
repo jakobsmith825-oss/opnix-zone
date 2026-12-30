@@ -21,6 +21,7 @@ use crate::data::{
     perks::Perk,
     quests::{Goal, Quest},
     regions::{self, REGIONS},
+    vows::{self, Prize},
     riddles::RIDDLES,
     skills::{self, Branch, PER_BRANCH, SKILLS},
     story::{self, Act, Ending, Who},
@@ -137,6 +138,15 @@ pub enum Page {
     Boon([u8; boons::HELD_OUT]),
     /// What a mouth asks, and its answers in the order they are shown.
     Riddle { riddle: u8, prop: usize, order: [u8; 4] },
+    /// Whether everyone is here, and a vigil is to begin.
+    SetOut,
+    /// How hard it is to be.
+    Nights,
+    /// What there is to win on one.
+    Goals,
+    /// How a vigil went: on which night, how deep, how many fell, how many seconds; how deep they
+    /// had come before; and which goals they met.
+    Tally { night: u8, level: u16, felled: u32, secs: u32, before: u16, won: Vec<u8> },
 }
 
 /// What a line of the trade does.
@@ -450,7 +460,8 @@ impl Game {
         }
         self.shelves = vec![
             (Who::Bram, gear), (Who::Ness, uses(&[Use::Bread, Use::Tonic, Use::Cordial])),
-            (Who::Merrin, uses(&[Use::Portal, Use::Bellcord, Use::Oil, Use::Firepot, Use::Saltbag, Use::Whistle])), (Who::Odd, odd),
+            // There is no town to go to from a vigil.
+            (Who::Merrin, uses(if self.vigil.is_some() { &[Use::Oil, Use::Firepot, Use::Saltbag, Use::Whistle] } else { &[Use::Portal, Use::Bellcord, Use::Oil, Use::Firepot, Use::Saltbag, Use::Whistle] })), (Who::Odd, odd),
         ];
     }
 
@@ -729,7 +740,7 @@ impl Game {
                     Some(Sold::Thing(what, tier, traits, named)) => self.detail(&Thing { id: 0, what: *what, tier: *tier, plus: 0, traits: traits.clone(), named: *named, fresh: false, kept: false }),
                     Some(Sold::Use(u)) => vec![(u.facts().0.into(), Tone::Plain), (u.facts().1.into(), Tone::Dim), (format!("YOU HAVE {} OF {}", save.count(*u), u.facts().3), Tone::Plain)],
                     Some(Sold::Book(s)) => spell_detail(self, *s),
-                    None => vec![("THE SHELF IS BARE. SLEEP, AND COME BACK.".into(), Tone::Dim)],
+                    None => vec![(if self.vigil.is_some() { "THE SHELF IS BARE." } else { "THE SHELF IS BARE. SLEEP, AND COME BACK." }.into(), Tone::Dim)],
                 };
                 v.hint = "(A) BUY   (B) BACK".into();
             }
@@ -855,6 +866,7 @@ impl Game {
             Page::Boon(three) => {
                 (v.title, v.shape) = ("IT HOLDS OUT THREE THINGS".into(), Shape::Offer);
                 v.text = match save.boons.len() {
+                    0 if self.vigil.is_some() => "TAKE ONE. IT STAYS WITH YOU UNTIL YOU FALL.".into(),
                     0 => "TAKE ONE. IT STAYS WITH YOU UNTIL YOU NEXT GO DOWN FROM THE TOWN.".into(),
                     n => format!("TAKE ONE. YOU CARRY {n} ALREADY."),
                 };
@@ -906,19 +918,71 @@ impl Game {
                 v.title = "PAUSED".into();
                 v.figure = true;
                 v.rows = self.pause_rows().into_iter().map(|(row, _)| row).collect();
+                if open.turn > 0 && let Some(row) = v.rows.get_mut(open.at) {
+                    (row.right, row.tone) = ("AGAIN, TO BE SURE".into(), Tone::Bad);
+                }
                 let (h, m) = ((save.played / 3600.0) as u32, (save.played / 60.0) as u32 % 60);
                 v.detail = vec![
                     (save.name.clone(), Tone::Gold), (format!("LEVEL {} {} {}", save.level, save.people().name, save.calling().name), Tone::Plain),
-                    (format!("{h} H {m:02} M"), Tone::Dim), (format!("DEEPEST: FLOOR {}", save.deepest), Tone::Dim), (format!("CARRIED UP {} TIMES", save.falls), Tone::Dim),
+                    (format!("{h} H {m:02} M"), Tone::Dim), 
                 ];
+                if self.vigil.is_some() {
+                    v.detail.push((format!("DEEPEST VIGIL: LEVEL {}", save.best_of_vigils()), Tone::Dim));
+                } else {
+                    v.detail.extend([(format!("DEEPEST: FLOOR {}", save.deepest), Tone::Dim), (format!("CARRIED UP {} TIMES", save.falls), Tone::Dim)]);
+                }
                 match self.pause_rows().get(open.at).map(|r| r.1) {
                     Some(Pause::Climb) => v.detail.push(("EVERYONE GOES UP TOGETHER: SELL, SEW, SLEEP. THEN THE WELL, OR THIS PAGE, TAKES YOU ALL BACK TO THIS VERY SPOT.".into(), Tone::Good)),
                     Some(Pause::Return) => v.detail.push(("EVERYONE STANDS WHERE THEY STOOD, AND ALL IS AS YOU LEFT IT.".into(), Tone::Good)),
                     _ => {}
                 }
-                if !self.in_town() {
+                if self.vigil.is_some() {
+                    if self.is_sealed() {
+                        v.detail.push(("LEAVING NOW ENDS THIS VIGIL FOR YOU. ONLY HOW DEEP YOU CAME IS KEPT.".into(), Tone::Bad));
+                    }
+                } else if !self.in_town() {
                     v.detail.push(("LEAVING NOW WAKES YOU IN THE TOWN NEXT TIME. WHAT YOU CARRY COMES WITH YOU.".into(), Tone::Bad));
                 }
+            }
+            Page::Nights => {
+                v.title = "HOW HARD?".into();
+                let now = usize::from(self.night_of_vigil());
+                v.rows = vows::NIGHTS.iter().enumerate().map(|(i, n)| Row { right: n.hard.into(), on: i == now, ..row(n.name) }).collect();
+                let at = open.at.min(vows::NIGHTS.len() - 1);
+                let night = &vows::NIGHTS[at];
+                v.detail = vec![(format!("{}: {}", night.name, night.hard), Tone::Gold), (night.about.into(), Tone::Plain)];
+                v.detail.push(match self.save.best_vigil[at] {
+                    0 => ("YOU HAVE NEVER TRIED IT.".into(), Tone::Dim),
+                    best => (format!("YOUR BEST: LEVEL {best}."), Tone::Good),
+                });
+                let left = vows::GOALS.iter().enumerate().filter(|(i, g)| usize::from(g.night) <= at && !self.save.vows.contains(&(*i as u8))).count();
+                v.detail.push((format!("{left} GOALS LEFT THAT CAN BE MET ON IT."), Tone::Dim));
+                v.hint = "(A) CHOOSE   (B) BACK".into();
+            }
+            Page::Goals => view_goals(open.at, &|i| self.save.vows.contains(&i), &mut v),
+            Page::SetOut => {
+                let night = self.night_of_vigil();
+                v.title = "GO DOWN?".into();
+                v.text = "NOBODY CAN COME IN AFTER THIS, AND THERE IS NO WAY BACK UP.".into();
+                v.rows = self.set_out_rows().into_iter().map(|(row, _)| row).collect();
+                v.detail = vec![(if self.alone() { "NOBODY ELSE IS HERE".into() } else { format!("{} OF YOU ARE HERE", self.many()) }, Tone::Gold)];
+                let mut all: Vec<(u8, &Save)> = std::iter::once((self.me, &self.save)).chain(self.others.iter().map(|o| (o.id, &o.save))).collect();
+                all.sort_by_key(|(id, _)| *id);
+                v.detail.extend(all.into_iter().map(|(_, s)| (format!("{}, {}. {}", s.name, s.calling().name, if s.best_vigil[usize::from(night)] == 0 { "FIRST TIME".into() } else { format!("BEST: LEVEL {}", s.best_vigil[usize::from(night)]) }), Tone::Plain)));
+                v.detail.push((String::new(), Tone::Plain));
+                v.detail.push(("FRIENDS HAVE TO BE IN THIS CAMP BEFORE YOU BEGIN. IF SOMEBODY'S LINE DROPS LATER, THEY ALONE CAN COME BACK.".into(), Tone::Dim));
+            }
+            Page::Tally { night, level, felled, secs, before, won } => {
+                v.shape = Shape::Speech;
+                v.title = format!("YOU CAME TO LEVEL {level}, {}", vows::night(*night).hard);
+                let best = if level > before { "YOUR DEEPEST YET.".into() } else { format!("YOUR BEST IS STILL LEVEL {before}.") };
+                v.text = format!("{felled} OF THEM FELL. IT TOOK {}:{:02}. {best}", secs / 60, secs % 60);
+                if !won.is_empty() {
+                    let names: Vec<String> = won.iter().filter_map(|w| vows::GOALS.get(usize::from(*w))).map(vows::Goal::name).collect();
+                    v.text = format!("{} YOU WON, AND KEEP: {}.", v.text, names.join(", "));
+                }
+                v.rows = vec![row("AGAIN")];
+                v.hint = "(A) GO ON".into();
             }
             Page::Mirror(part) => {
                 v.title = "THE MIRROR".into();
@@ -933,7 +997,13 @@ impl Game {
                 if open.turn > 0 && let Some(row) = v.rows.get_mut(open.at) {
                     (row.right, row.tone) = ("AGAIN, TO BE SURE".into(), Tone::Bad);
                 }
-                v.detail = if self.away {
+                v.detail = if self.is_sealed() {
+                    vec![("THE WAY IS SHUT".into(), Tone::Gold), ("NOBODY NEW COMES IN UNTIL THIS VIGIL IS OVER. ANYONE WHOSE LINE DROPPED CAN KNOCK AND COME BACK.".into(), Tone::Plain)]
+                } else if self.vigil.is_some() && self.away {
+                    vec![("SOMEBODY ELSE'S VIGIL".into(), Tone::Gold), ("EVERYONE STARTS WITH NOTHING. YOUR OWN DELVER AND THEIR STORY ARE SAFE AT HOME.".into(), Tone::Plain), ("HOW DEEP YOU GET IS WRITTEN DOWN AS YOURS.".into(), Tone::Dim)]
+                } else if self.vigil.is_some() && !self.door.open {
+                    vec![("UP TO FOUR GO DOWN".into(), Tone::Gold), ("OPEN YOUR DOOR NOW: NOBODY CAN COME IN ONCE YOU HAVE BEGUN.".into(), Tone::Plain), ("THERE IS MORE DOWN THERE WHEN THERE ARE MORE OF YOU.".into(), Tone::Dim)]
+                } else if self.away {
                     vec![
                         ("SOMEBODY ELSE'S NIGHT".into(), Tone::Gold), ("WHAT YOU FIND, LEARN AND EARN IS YOURS, AND COMES HOME WITH YOU.".into(), Tone::Plain),
                         ("THE STORY AND THE STAIR ARE THEIRS. YOUR OWN WAIT WHERE YOU LEFT THEM.".into(), Tone::Dim),
@@ -1156,7 +1226,9 @@ impl Game {
 
     fn talk_rows(&self, who: Who) -> Vec<(String, TalkPick)> {
         let mut rows: Vec<(String, TalkPick)> = self.offers(who).into_iter().map(|q| (format!("! {}", q.facts().name), TalkPick::Quest(q))).collect();
-        rows.extend(Self::services(who).iter().map(|(t, s)| ((*t).to_string(), TalkPick::Service(*s))));
+        // Nobody sleeps on a vigil, and there is no rope to where it goes.
+        let has = |s: Service| self.vigil.is_none() || !matches!(s, Service::Rope | Service::Sleep);
+        rows.extend(Self::services(who).iter().filter(|(_, s)| has(*s)).map(|(t, s)| ((*t).to_string(), TalkPick::Service(*s))));
         rows.extend(self.paid(who).into_iter().map(|(t, p, _)| (t, p)));
         rows.push(("TALK".into(), TalkPick::Talk));
         rows.push(("GOODBYE".into(), TalkPick::Leave));
@@ -1219,7 +1291,7 @@ impl Game {
         let on = if page == Page::Party { self.party_rows().get(at).and_then(|r| r.1) } else { None };
         if let Some(open) = self.pages.last_mut() {
             // Another row: what was half asked for is not any more.
-            if open.at != at && page == Page::Party {
+            if open.at != at && matches!(page, Page::Party | Page::Pause) {
                 open.turn = 0;
             }
             (open.at, open.on) = (at, on);
@@ -1251,6 +1323,10 @@ impl Game {
                 self.pages.pop();
             }
             return;
+        }
+        if matches!(page, Page::Tally { .. }) && (input.back || input.close) {
+            self.pages.pop();
+            return self.sound(Snd::Back);
         }
         let must = matches!(page, Page::MaeChoice | Page::EndChoice | Page::Free(_));
         if (input.back || input.close && (tab.is_some() || page == Page::Pause)) && !must {
@@ -1444,6 +1520,11 @@ impl Game {
             }
             Page::Pause if !alt => {
                 let Some((_, what)) = self.pause_rows().into_iter().nth(at) else { return };
+                // A run is not ended by one press.
+                if self.is_sealed() && matches!(what, Pause::GiveUp | Pause::Leave(_)) && let Some(open) = self.pages.last_mut() && open.turn == 0 {
+                    open.turn = 1;
+                    return self.sound(Snd::Deny);
+                }
                 self.sound(Snd::Accept);
                 match what {
                     Pause::On => {
@@ -1459,6 +1540,11 @@ impl Game {
                         self.pages.clear();
                         self.go_back();
                     }
+                    Pause::GiveUp => {
+                        self.pages.clear();
+                        self.vigil_ends();
+                    }
+                    Pause::Goals => self.open(Page::Goals),
                     Pause::Mirror => self.open(Page::Mirror(0)),
                     Pause::Settings => self.settings = true,
                     Pause::Help => self.open(Page::Help),
@@ -1509,6 +1595,33 @@ impl Game {
                 self.door_asks = ask;
             }
             Page::Trade(to) => self.at_the_table(to, at, alt),
+            Page::SetOut if !alt => {
+                let Some((_, what)) = self.set_out_rows().into_iter().nth(at) else { return };
+                self.sound(Snd::Accept);
+                match what {
+                    SetOut::Begin => self.begin_vigil(),
+                    SetOut::Night => {
+                        self.open(Page::Nights);
+                        let night = usize::from(self.night_of_vigil());
+                        if let Some(open) = self.pages.last_mut() {
+                            open.at = night;
+                        }
+                    }
+                    SetOut::Goals => self.open(Page::Goals),
+                    SetOut::Friends => self.open(Page::Party),
+                    SetOut::NotYet => {
+                        self.pages.pop();
+                    }
+                }
+            }
+            Page::Nights if !alt => {
+                self.pages.pop();
+                self.choose_night(at);
+            }
+            Page::Tally { .. } if !alt => {
+                self.pages.pop();
+                self.sound(Snd::Accept);
+            }
             Page::Give(to) if !alt => {
                 if !self.others.iter().any(|o| o.id == to) {
                     self.pages.pop();
@@ -1610,7 +1723,13 @@ impl Game {
 
     fn pause_rows(&self) -> Vec<(Row, Pause)> {
         let mut rows = vec![(row("GO ON"), Pause::On), (row("PACK"), Pause::Pack), (row("FRIENDS"), Pause::Friends)];
-        if !self.in_town() {
+        if self.vigil.is_some() {
+            let met = self.save.vows.len();
+            rows.push((Row { right: format!("{met} OF {}", vows::GOALS.len()), ..row("GOALS AND REWARDS") }, Pause::Goals));
+            if self.is_sealed() && self.me == 0 {
+                rows.push((row(if self.alone() { "GIVE UP, AND START AGAIN" } else { "GIVE UP, AND ALL START AGAIN" }), Pause::GiveUp));
+            }
+        } else if !self.in_town() {
             let why = self.stays();
             rows.push((Row { off: why.is_some(), right: if why.is_some() { "NOT NOW".into() } else { String::new() }, ..row("UP TO THE TOWN, KEEP THIS PLACE") }, Pause::Climb));
         } else {
@@ -1623,15 +1742,32 @@ impl Game {
         if self.save.ending.is_some() && self.me == 0 {
             rows.push((row("BEGIN AGAIN, AS STRONG AS YOU ARE"), Pause::Again));
         }
-        rows.push((Row { right: "SAVES FIRST".into(), ..row("TO THE TITLE") }, Pause::Leave(Leave::Title)));
-        rows.push((Row { right: "SAVES FIRST".into(), ..row(oz_shell::quit_label()) }, Pause::Leave(Leave::Game)));
+        let first = if self.is_sealed() { "ENDS YOUR VIGIL" } else { "SAVES FIRST" };
+        rows.push((Row { right: first.into(), ..row("TO THE TITLE") }, Pause::Leave(Leave::Title)));
+        rows.push((Row { right: first.into(), ..row(oz_shell::quit_label()) }, Pause::Leave(Leave::Game)));
+        rows
+    }
+
+    fn set_out_rows(&self) -> Vec<(Row, SetOut)> {
+        let mut rows = vec![(Row { tone: Tone::Gold, ..row(match self.many() { 1 => "BEGIN, ALONE".to_string(), n => format!("BEGIN, ALL {n} OF US") }) }, SetOut::Begin)];
+        let night = vows::night(self.night_of_vigil());
+        rows.push((Row { right: night.hard.into(), ..row("HOW HARD") }, SetOut::Night));
+        rows.push((Row { right: format!("{} OF {}", self.save.vows.len(), vows::GOALS.len()), ..row("GOALS AND REWARDS") }, SetOut::Goals));
+        rows.push((Row { right: if self.door.open { "THE DOOR IS OPEN".into() } else { String::new() }, ..row("WAIT FOR FRIENDS") }, SetOut::Friends));
+        rows.push((row("NOT YET"), SetOut::NotYet));
         rows
     }
 
     fn party_rows(&self) -> Vec<(Row, Option<DoorAsk>)> {
         let mut rows = Vec::new();
         if !self.away {
-            if self.door.open {
+            if self.is_sealed() {
+                if self.door.open {
+                    rows.push((row(if self.alone() { "SHUT THE DOOR" } else { "SHUT THE DOOR, AND ALL GO HOME" }), Some(DoorAsk::Shut)));
+                } else {
+                    rows.push((Row { tone: Tone::Dim, off: true, right: "TOO LATE NOW".into(), ..row("OPEN MY DOOR") }, None));
+                }
+            } else if self.door.open {
                 if self.door.code.is_some() {
                     rows.push((row("COPY THE CODE"), Some(DoorAsk::CopyCode)));
                 }
@@ -1811,8 +1947,9 @@ impl Game {
             Tab::Skills if alt => {
                 let price = self.unlearn_price();
                 let spent: u32 = self.save.skills.iter().map(|n| u32::from(*n)).sum();
-                if !self.in_town() || self.save.gold < price || spent == 0 {
-                    self.note(if !self.in_town() { "THAT IS FOR THE TOWN, WITH A NIGHT TO THINK.".to_string() } else if spent == 0 { "THERE IS NOTHING TO UNLEARN.".into() } else { format!("IT TAKES {price} GOLD.") });
+                let calm = self.in_town() || self.in_camp();
+                if !calm || self.save.gold < price || spent == 0 {
+                    self.note(if !calm { "THAT IS FOR THE TOWN, WITH A NIGHT TO THINK.".to_string() } else if spent == 0 { "THERE IS NOTHING TO UNLEARN.".into() } else { format!("IT TAKES {price} GOLD.") });
                     return self.sound(Snd::Deny);
                 }
                 // Asked twice, so that a thumb cannot do it.
@@ -1847,6 +1984,9 @@ impl Game {
 
     /// The step of the story being followed, for the corner of the view.
     pub fn follows(&self) -> Option<String> {
+        if self.vigil.is_some() {
+            return self.vigil_says();
+        }
         if self.save.met.is_empty() {
             return Some("SPEAK WITH HESK, BY THE WELL.".into());
         }
@@ -1855,6 +1995,9 @@ impl Game {
 
     /// Whether anyone in town has something new to ask.
     pub fn wants(&self, who: Who) -> bool {
+        if self.vigil.is_some() {
+            return false;
+        }
         !self.offers(who).is_empty() || !self.save.met.contains(&who) && who == Who::Hesk || self.save.act() != Act::Stair && self.save.errands.iter().any(|e| !e.done && self.save.step_of(e.quest).is_some_and(|s| s.goal == Goal::Talk(who)))
             || self.save.errands.iter().any(|e| !e.done && match self.save.step_of(e.quest) { Some(s) => s.goal == Goal::Talk(who), None => e.quest.facts().giver == who })
     }
@@ -1868,6 +2011,45 @@ enum Service {
     Recast,
     Rope,
     Sleep,
+}
+
+/// Everything there is to win on a vigil, and what for.
+fn view_goals(at: usize, has: &dyn Fn(u8) -> bool, v: &mut View) {
+    v.title = "GOALS AND REWARDS".into();
+    v.text = format!("{} OF {}. EACH IS WON ONCE, AND KEPT.", (0..vows::GOALS.len() as u8).filter(|i| has(*i)).count(), vows::GOALS.len());
+    for (i, g) in vows::GOALS.iter().enumerate() {
+        let met = has(i as u8);
+        let tone = if matches!(g.gives, Prize::Thing(_)) { Tone::Rare(4) } else { Tone::Plain };
+        v.rows.push(Row { on: met, tone: if met { tone } else { Tone::Dim }, right: if met { "WON".into() } else { vows::night(g.night).hard.into() }, ..row(g.name()) });
+    }
+    let i = at.min(vows::GOALS.len() - 1);
+    let g = &vows::GOALS[i];
+    v.detail = vec![(g.name(), Tone::Gold), (g.text(), if has(i as u8) { Tone::Good } else { Tone::Plain }), (String::new(), Tone::Plain)];
+    if let Prize::Thing(n) = g.gives {
+        let named = &gear::NAMED[usize::from(n)];
+        let kind = match named.what {
+            What::Arm(w) => w.facts().name,
+            What::Held(h) => h.name(),
+            What::Worn(slot) | What::Piece(_, slot) => slot.name(),
+            What::Charm(_) => "CHARM",
+        };
+        v.detail.push((kind.into(), Tone::Dim));
+        v.detail.extend(named.perks.iter().map(|(p, n)| (p.text(*n), Tone::Good)));
+        v.detail.push((named.tale.into(), Tone::Dim));
+        v.detail.push((String::new(), Tone::Plain));
+    }
+    v.detail.push((g.use_of().into(), Tone::Plain));
+    v.hint = "(B) BACK".into();
+}
+
+/// What can be done at the stair of a vigil before it begins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SetOut {
+    Begin,
+    Night,
+    Goals,
+    Friends,
+    NotYet,
 }
 
 enum TalkPick {
@@ -1944,6 +2126,10 @@ pub enum FrontPage {
     Name,
     /// With friends: open one's own door, or knock at another.
     Friends,
+    /// The endless vigil: alone, or with whom.
+    Vigil,
+    /// What there is to win on it.
+    Goals,
     /// Whose door: a code, or one of those in the same house.
     Door,
     Knocking,
@@ -1963,6 +2149,8 @@ enum Pause {
     Settings,
     Help,
     Again,
+    GiveUp,
+    Goals,
     Leave(Leave),
 }
 
@@ -2026,6 +2214,8 @@ pub enum With {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FrontDoes {
     Play(usize, Box<Save>, With),
+    /// The endless vigil: alone, or with one's own door open.
+    Vigil(usize, Box<Save>, With),
     /// Knock at that door: a code, an invite or an address.
     Knock(usize, Box<Save>, String),
     Paste,
@@ -2051,6 +2241,8 @@ pub struct Front {
     /// Which side of the mirror.
     pub part: usize,
     pub with: With,
+    /// They are on their way to a vigil, and not into the story.
+    pub vigil: bool,
     /// The delver who knocks.
     pub who: Option<Box<Save>>,
     pub code: [Option<char>; 6],
@@ -2085,7 +2277,7 @@ impl Front {
     }
 
     pub fn new(slots: [Option<Save>; SLOTS]) -> Self {
-        Self { page: FrontPage::Title, at: 0, t: 0.0, slots, slot: 0, people: 0, calling: 0, name: String::new(), looks: Looks::default(), part: 0, with: With::Nobody, who: None, code: [None; 6], turning: None, cursor: 0, doors: Vec::new(), word: String::new(), reply: false, last: String::new() }
+        Self { page: FrontPage::Title, at: 0, t: 0.0, slots, slot: 0, people: 0, calling: 0, name: String::new(), looks: Looks::default(), part: 0, with: With::Nobody, vigil: false, who: None, code: [None; 6], turning: None, cursor: 0, doors: Vec::new(), word: String::new(), reply: false, last: String::new() }
     }
 
     fn go(&mut self, page: FrontPage, at: usize) {
@@ -2097,7 +2289,7 @@ impl Front {
         match self.page {
             FrontPage::Title => {
                 v.title = "HUSH".into();
-                v.rows = ["PLAY", "PLAY WITH FRIENDS", "HOW TO PLAY", "SETTINGS", oz_shell::quit_label()].map(row).to_vec();
+                v.rows = ["PLAY", "PLAY WITH FRIENDS", "THE ENDLESS VIGIL", "HOW TO PLAY", "SETTINGS", oz_shell::quit_label()].map(row).to_vec();
                 v.hint = "(A) CHOOSE".into();
             }
             FrontPage::Help => help(&mut v, self.at),
@@ -2110,6 +2302,17 @@ impl Front {
                     vec![("THEIR NIGHT".into(), Tone::Gold), ("BRING YOUR OWN DELVER. WHAT YOU FIND IS YOURS TO KEEP.".into(), Tone::Plain), ("YOUR OWN STORY WAITS WHERE YOU LEFT IT.".into(), Tone::Dim)]
                 };
             }
+            FrontPage::Vigil => {
+                v.title = "THE ENDLESS VIGIL".into();
+                v.rows = vec![row("GO DOWN ALONE"), Row { right: "HOST".into(), ..row("OPEN MY DOOR") }, Row { right: "JOIN".into(), ..row("KNOCK ON A FRIEND'S DOOR") }, row("GOALS AND REWARDS")];
+                v.detail = vec![
+                    ("HOW DEEP CAN YOU GET?".into(), Tone::Gold), ("LEVEL AFTER LEVEL OF FIGHTING, EACH HARDER THAN THE LAST. BETWEEN THEM, A CAMP TO SPEND YOUR GOLD IN.".into(), Tone::Plain),
+                    ("YOU START WITH NOTHING EACH TIME. WHEN ALL OF YOU HAVE FALLEN, IT IS OVER. WHAT YOU WIN FOR MEETING GOALS IS YOURS FOR GOOD.".into(), Tone::Plain),
+                    (["YOU CAN STILL OPEN YOUR DOOR IN THE FIRST CAMP.", "YOU GET A CODE. UP TO THREE FRIENDS COME IN, AND THEN YOU BEGIN. NOBODY CAN JOIN AFTER THAT.", "GET THERE BEFORE THEY BEGIN. NOBODY CAN JOIN AFTER THAT.", "WEAPONS, ARMOUR AND DYES THERE IS NO OTHER WAY TO GET, AND A BETTER START NEXT TIME."][self.at.min(3)].into(), Tone::Dim),
+                ];
+            }
+            // Whoever of those on this machine has met one shows that it can be done.
+            FrontPage::Goals => view_goals(self.at, &|i| self.slots.iter().flatten().any(|s| s.vows.contains(&i)), &mut v),
             FrontPage::Door => {
                 v.title = "WHOSE DOOR?".into();
                 let code: String = self.code.iter().enumerate().flat_map(|(i, c)| {
@@ -2145,7 +2348,7 @@ impl Front {
                 v.title = match self.with { With::Guest => "WHO GOES WITH THEM?", With::Host => "WHOSE NIGHT IS IT?", With::Nobody => "WHO GOES DOWN?" }.into();
                 for s in &self.slots {
                     v.rows.push(match s {
-                        Some(s) => Row { text: s.name.clone(), right: format!("LEVEL {}  FLOOR {}", s.level, s.deepest), tone: Tone::Gold, ..Row::default() },
+                        Some(s) => Row { text: s.name.clone(), right: if !self.vigil { format!("LEVEL {}  FLOOR {}", s.level, s.deepest) } else if s.best_of_vigils() == 0 { "NEVER BEEN".into() } else { format!("BEST: LEVEL {}", s.best_of_vigils()) }, tone: Tone::Gold, ..Row::default() },
                         None => Row { text: "SOMEONE NEW".into(), tone: Tone::Dim, ..Row::default() },
                     });
                 }
@@ -2205,7 +2408,8 @@ impl Front {
             self.go(FrontPage::Door, 0);
             return (None, Some(sound));
         }
-        (Some(FrontDoes::Play(self.slot, Box::new(save), self.with)), Some(sound))
+        let save = Box::new(save);
+        (Some(if self.vigil { FrontDoes::Vigil(self.slot, save, self.with) } else { FrontDoes::Play(self.slot, save, self.with) }), Some(sound))
     }
 
     /// Goes and knocks.
@@ -2303,10 +2507,13 @@ impl Front {
         if input.back {
             match self.page {
                 FrontPage::Title => return (None, None),
+                FrontPage::Slots if self.vigil => self.go(FrontPage::Vigil, [With::Nobody, With::Host, With::Guest].iter().position(|w| *w == self.with).unwrap_or(0)),
                 FrontPage::Slots if self.with != With::Nobody => self.go(FrontPage::Friends, usize::from(self.with == With::Guest)),
                 FrontPage::Slots => self.go(FrontPage::Title, 0),
                 FrontPage::Friends => self.go(FrontPage::Title, 1),
-                FrontPage::Help => self.go(FrontPage::Title, 2),
+                FrontPage::Vigil => self.go(FrontPage::Title, 2),
+                FrontPage::Goals => self.go(FrontPage::Vigil, 3),
+                FrontPage::Help => self.go(FrontPage::Title, 3),
                 FrontPage::Door => self.go(FrontPage::Slots, self.slot),
                 FrontPage::Shut => self.go(FrontPage::Door, 0),
                 FrontPage::Knocking => {
@@ -2331,17 +2538,23 @@ impl Front {
         let at = self.at;
         match self.page {
             FrontPage::Title => match at {
-                0 | 1 => {
-                    self.with = With::Nobody;
-                    self.go([FrontPage::Slots, FrontPage::Friends][at], 0);
+                0..=2 => {
+                    (self.with, self.vigil) = (With::Nobody, at == 2);
+                    self.go([FrontPage::Slots, FrontPage::Friends, FrontPage::Vigil][at], 0);
                 }
-                2 => self.go(FrontPage::Help, 0),
-                3 => return (Some(FrontDoes::Settings), Some(Snd::Accept)),
+                3 => self.go(FrontPage::Help, 0),
+                4 => return (Some(FrontDoes::Settings), Some(Snd::Accept)),
                 _ => return (Some(FrontDoes::Quit), None),
             },
             FrontPage::Help => {}
             FrontPage::Friends => {
                 self.with = [With::Host, With::Guest][at.min(1)];
+                self.go(FrontPage::Slots, 0);
+            }
+            FrontPage::Goals => {}
+            FrontPage::Vigil if at == 3 => self.go(FrontPage::Goals, 0),
+            FrontPage::Vigil => {
+                self.with = [With::Nobody, With::Host, With::Guest][at.min(2)];
                 self.go(FrontPage::Slots, 0);
             }
             FrontPage::Door => match at {

@@ -189,7 +189,7 @@ impl Game {
     }
 
     /// A cell some steps from the delver, out of their sight if there is one.
-    fn some_way_off(&mut self, near: u16, far: u16) -> Option<Vec2> {
+    pub(super) fn some_way_off(&mut self, near: u16, far: u16) -> Option<Vec2> {
         let here = Floor::cell(self.body.at);
         let steps = self.floor.distances(here, |t| t.walks() || t == Tile::Door);
         let w = self.floor.w;
@@ -204,7 +204,7 @@ impl Game {
         self.rng.pick(&fit).copied().unwrap_or(Kind::Rattlebone)
     }
 
-    fn send(&mut self, kind: Kind, at: Vec2) -> u32 {
+    pub(super) fn send(&mut self, kind: Kind, at: Vec2) -> u32 {
         let level = self.level();
         let id = self.add_foe(kind, at, level);
         let to = self.body.at;
@@ -310,7 +310,7 @@ impl Game {
         });
     }
 
-    fn end_strange(&mut self) {
+    pub(super) fn end_strange(&mut self) {
         self.night.what = None;
         self.night.under_way = false;
         self.night.who.clear();

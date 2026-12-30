@@ -158,6 +158,10 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
         e.feet.clear();
         e.far = 7.0;
         let mut kinds: Vec<Kind> = floor.foes.iter().map(|f| f.0).collect();
+        if game.as_ref().is_some_and(|g| g.vigil.is_some() && !g.in_camp()) {
+            // On a vigil they come later; what they sound like is made before they do.
+            kinds.extend(REGIONS[floor.region].foes);
+        }
         kinds.sort_unstable();
         kinds.dedup();
         let mut want = vec![Cue::Bed(bed), Cue::Step(ground), Cue::Step(Ground::Wet)];
@@ -365,10 +369,14 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
             &score::SUNG
         } else if town {
             if g.save.deepest >= 12 && g.save.ending.is_none() { &score::HOME_LATE } else if !g.alone() { &score::TOGETHER } else { &score::HOME }
+        } else if g.in_camp() {
+            if g.alone() { &score::HOME_LATE } else { &score::TOGETHER }
         } else {
             match g.strange() {
                 Some(crate::sim::omen::Strange::Bearers | crate::sim::omen::Strange::Thief | crate::sim::omen::Strange::Feud | crate::sim::omen::Strange::Kneel | crate::sim::omen::Strange::Beside) | None => {
-                    if g.foes.iter().any(|f| f.great && f.alive() && f.awake() && f.at.distance(me) < 16.0) {
+                    // The last wave of a vigil is the worst of it.
+                    let last = g.vigil.as_ref().is_some_and(|v| v.watch.waves > 1 && v.watch.wave == v.watch.waves && !v.watch.clear);
+                    if last || g.foes.iter().any(|f| f.great && f.alive() && f.awake() && f.at.distance(me) < 16.0) {
                         &score::NAMED
                     } else if crate::data::regions::nth(floor.number) % 3 == 1 {
                         DEEPER[floor.region]

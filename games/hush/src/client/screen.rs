@@ -1321,7 +1321,7 @@ fn big_map(s: &mut Sheet, game: &Game, now: f32) {
     arrow(&mut s.c, spot(game.body.at).as_vec2(), game.body.ahead(), SEEN);
     s.map_at = game.body.at;
     let x = right + 14;
-    s.c.text(x, top + 14, 1, AMBER, &if game.in_town() { "LOWMARCH".to_string() } else { format!("FLOOR {}", f.number) });
+    s.c.text(x, top + 14, 1, AMBER, &if game.in_town() { "LOWMARCH".to_string() } else if let Some(level) = game.vigil_level() { if game.is_gathering() { "THE FIRST CAMP".into() } else if game.in_camp() { "A CAMP".into() } else { format!("LEVEL {level}") } } else { format!("FLOOR {}", f.number) });
     let mut y = s.c.block(x, top + 28, w - 26 - x, DIM, if game.in_town() { "ABOVE THE STAIR" } else { REGIONS[f.region].name }) + 8;
     let key: &[(char, Ink, &str)] = if game.in_town() { &[('@', GREEN, "SOMEONE"), ('>', PALE, "THE WELL"), ('O', BLUE, "OPEN DOOR")] } else {
         &[('>', PALE, "DOWN"), ('<', PALE, "UP"), ('O', BLUE, "OPEN DOOR"), ('C', AMBER, "CHEST"), ('L', GREEN, "LEVER"), ('K', AMBER, "KEY"), ('S', BLUE, "SPRING"), ('T', DIM, "STONE"), ('?', VIOLET, "STRANGE"), ('M', VIOLET, "MOUTH"), ('v', PALE, "HAND"), ('!', GREEN, "ERRAND"), ('B', AMBER, "BELL")]

@@ -28,6 +28,8 @@ const LEDGE: i32 = 3;
 const SIGN: f32 = 5.6;
 /// Metres from which a bowl that burns is worth drawing.
 const BOWL_SEEN: f32 = 45.0;
+/// The colour of a plain fire.
+const FLAME: [f32; 3] = [1.0, 0.46, 0.14];
 
 /// A moment, and who is looking.
 pub struct Moment {
@@ -172,8 +174,8 @@ pub(super) fn burns(bits: &mut Bits, foe: &Foe, e: &Entrance, at: Vec2, k: f32, 
 
 /// The sign on the floor of the hall, the light that falls on it, and the bowls.
 pub(super) fn lit(bits: &mut Bits, shines: &mut Shines, game: &Game, now: f32, dt: f32, eye: Vec3) {
-    let Some((middle, _, _)) = plan(&game.floor) else { return };
     let o = Moment { now, dt, eye };
+    let Some((middle, _, _)) = plan(&game.floor) else { return bowls(bits, shines, game, FLAME, false, &o) };
     let lord = game.foes.iter().find(|f| f.kind.is_lord());
     let e = lord.and_then(|f| lords::entrance(f.kind));
     let light = e.map_or([0.9, 0.75, 0.5], |e| e.light);
@@ -186,7 +188,12 @@ pub(super) fn lit(bits: &mut Bits, shines: &mut Shines, game: &Game, now: f32, d
         bits.column(at, super::scene::high(&game.floor) + 0.5, 3.6, light, if awake { 0.10 } else { 0.06 }, eye);
     }
     // In the last of the fight they burn in its colour.
-    let c = if last { light } else { [1.0, 0.46, 0.14] };
+    bowls(bits, shines, game, if last { light } else { FLAME }, last, &o);
+}
+
+/// What burns in the bowls somebody has lit: in a hall, or in a camp of the vigil.
+fn bowls(bits: &mut Bits, shines: &mut Shines, game: &Game, c: [f32; 3], last: bool, o: &Moment) {
+    let Moment { now, dt, eye } = *o;
     for (i, p) in game.floor.props.iter().enumerate().filter(|(_, p)| p.prop == Prop::Brazier && p.used) {
         let bowl = v3(p.at, 1.34);
         if eye.distance(bowl) > BOWL_SEEN {
@@ -196,9 +203,9 @@ pub(super) fn lit(bits: &mut Bits, shines: &mut Shines, game: &Game, now: f32, d
         for k in 0..5 {
             let spot = bowl + v3(Vec2::from_angle(k as f32 / 5.0 * TAU + seed) * if k == 0 { 0.0 } else { 0.20 }, 0.0);
             let leap = 0.75 + 0.35 * value3(Vec3::new(seed + k as f32, now * 3.1, 0.0));
-            tongue(bits, spot, leap * if last { 1.7 } else { 1.15 }, 0.42, c, 0.60, seed + k as f32, &o);
+            tongue(bits, spot, leap * if last { 1.7 } else { 1.15 }, 0.42, c, 0.60, seed + k as f32, o);
         }
-        tongue(bits, bowl, 0.6, 0.30, c.map(|c| 0.6 + 0.4 * c), 0.9, seed + 9.0, &o);
+        tongue(bits, bowl, 0.6, 0.30, c.map(|c| 0.6 + 0.4 * c), 0.9, seed + 9.0, o);
         let flick = 1.0 + 0.12 * (now * 11.0 + seed).sin() * (now * 7.3 + seed).sin();
         shines.0.push(Lamp { at: bowl + Vec3::Y * 0.5, color: c, power: if last { 0.8 } else { 0.35 } * flick, reach: 9.0 });
         for _ in 0..ticks(now + seed, dt, 5.0) {

@@ -1092,6 +1092,10 @@ impl Game {
                 self.note("YOU ARE ALREADY HERE.");
                 return;
             }
+            if self.vigil.is_some() {
+                self.note("THERE IS NO WAY UP FROM HERE.");
+                return self.sound(Snd::Deny);
+            }
             if self.away {
                 self.wants.push(Want::Home);
                 return;

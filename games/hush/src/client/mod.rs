@@ -58,6 +58,8 @@ pub struct Play {
     pub front: Front,
     pub panel: Panel,
     slot: usize,
+    /// On a vigil: who they are in the story, to whom nothing happens meanwhile.
+    own: Option<Save>,
     /// Friends come in by the one, or one is at a friend's by the other.
     pub door: Option<Door>,
     pub visit: Option<Visit>,
@@ -103,14 +105,25 @@ impl Play {
         let dir = options::home();
         let slots = std::array::from_fn(|i| Save::read(&dir, i));
         Self {
-            game: None, front: Front::new(slots), panel: Panel::default(), slot: 0, door: None, visit: None, near: Near::default(), behind: town::build(&Save::new("", 0, 0, 1)), owed: 0.0, steps: 0, between: 0.0, fx: Vec::new(), lessons: lessons::Lessons::default(), later: Vec::new(),
+            game: None, front: Front::new(slots), panel: Panel::default(), slot: 0, own: None, door: None, visit: None, near: Near::default(), behind: town::build(&Save::new("", 0, 0, 1)), owed: 0.0, steps: 0, between: 0.0, fx: Vec::new(), lessons: lessons::Lessons::default(), later: Vec::new(),
             look: (0.0, 0.0), ask: Input::default(), black: 1.0, quit: false, kept: 0.0, still: false, photo: dev::photo(), seen_enough: false,
         }
     }
 
     fn begin(&mut self, slot: usize, save: Save) {
+        self.own = None;
+        self.play(slot, Game::new(save));
+    }
+
+    /// An endless vigil, and which of all there could be.
+    fn begin_vigil(&mut self, slot: usize, save: Save, run: u32) {
+        let game = Game::vigil(&save, run);
+        self.own = Some(save);
+        self.play(slot, game);
+    }
+
+    fn play(&mut self, slot: usize, mut game: Game) {
         self.slot = slot;
-        let mut game = Game::new(save);
         self.later = std::mem::take(&mut game.fx);
         self.look = (game.body.yaw, 0.0);
         self.game = Some(game);
@@ -151,7 +164,7 @@ impl Play {
             game.gather_up();
         }
         self.keep();
-        (self.game, self.door, self.visit, self.panel.open) = (None, None, None, false);
+        (self.game, self.own, self.door, self.visit, self.panel.open) = (None, None, None, None, false);
         let dir = options::home();
         let old = std::mem::replace(&mut self.front, Front::new(std::array::from_fn::<_, SLOTS, _>(|i| Save::read(&dir, i))));
         (self.front.slot, self.front.last, self.front.code) = (old.slot, old.last, old.code);
@@ -245,7 +258,12 @@ impl Play {
         if let Some(game) = &mut self.game {
             game.keep_body();
             // A guest writes down what they found, and their own story, not the host's.
-            let save = self.visit.as_ref().map_or_else(|| game.save.clone(), |v| v.keep(game));
+            // Of a vigil only how deep they came is written down, and what they won.
+            let save = match (&self.visit, &self.own) {
+                (Some(visit), _) => visit.keep(game),
+                (None, Some(own)) => own.after_the_vigil(&game.save),
+                (None, None) => game.save.clone(),
+            };
             if let Err(error) = save.write(&options::home(), self.slot) {
                 warn!("Could not save: {error}");
                 self.later.push(Fx::Note("THE BOOK COULD NOT BE WRITTEN. NOTHING IS SAVED.".into()));
@@ -498,6 +516,15 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
                     play.open_door();
                     if let Some(game) = &mut play.game {
                         // Over the opening words, so the code is the first thing there is.
+                        game.open(crate::sim::menu::Page::Party);
+                    }
+                }
+            }
+            Some(FrontDoes::Vigil(slot, save, with)) => {
+                play.begin_vigil(slot, *save, seed as u32 ^ (seed >> 32) as u32);
+                if with == Whose::Host {
+                    play.open_door();
+                    if let Some(game) = &mut play.game {
                         game.open(crate::sim::menu::Page::Party);
                     }
                 }

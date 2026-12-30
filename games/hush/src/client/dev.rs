@@ -54,6 +54,61 @@ pub struct Script {
     held: Vec<Bind>,
 }
 
+/// Somewhere on a vigil.
+fn vigil(g: &mut Game, level: u16, camp: bool, what: &str) {
+    use crate::data::regions;
+    g.pages.clear();
+    if what == "PARTY" || what == "SETOUT" {
+        for (name, calling) in [("TOBIAS", 1), ("ILSE", 2)] {
+            let mut save = veteran(4);
+            (save.name, save.calling, save.best_vigil[1]) = (name.into(), calling, 7);
+            if let Ok(save) = g.admits(save) {
+                g.join(save);
+            }
+        }
+    }
+    if level > 0 {
+        g.save.level = 1 + u32::from(level);
+        g.save.gold = 640;
+        g.tally();
+        g.enter(regions::vigil_floor(level) + u16::from(camp));
+    }
+    match what {
+        "SETOUT" => g.open(Page::SetOut),
+        "TALLY" => g.open(Page::Tally { night: 2, level: 12, felled: 143, secs: 1724, before: 9, won: vec![5, 9] }),
+        "NIGHTS" => g.open(Page::Nights),
+        "GOALS" => {
+            g.save.vows = vec![0, 1, 3, 9];
+            g.open(Page::Goals);
+        }
+        "WON" => {
+            g.pages.clear();
+            g.meets(9);
+        }
+        "SHOP" => g.open(Page::Shop { who: Who::Bram, selling: false }),
+        "TALK" => g.open(Page::Talk(Who::Bram)),
+        "PAUSE" => g.open(Page::Pause),
+        "CLEAR" => {
+            if let Some(v) = &mut g.vigil {
+                v.watch.clear = true;
+            }
+            for gate in crate::sim::build::raise_gates(&mut g.floor) {
+                g.body.at = gate + (g.floor.start - gate).normalize_or_zero() * 5.0;
+                g.body.yaw = toward(gate - g.body.at);
+            }
+        }
+        "WAVE" => {
+            for _ in 0..60 * 14 {
+                g.body.life = g.body.max_life;
+                g.step(&crate::sim::Input::default());
+            }
+            let near = g.foes.iter().min_by(|a, b| a.at.distance(g.body.at).total_cmp(&b.at.distance(g.body.at)));
+            g.body.yaw = near.map_or(0.0, |f| toward(f.at - g.body.at));
+        }
+        _ => {}
+    }
+}
+
 /// The frame in which `conjured` puts its chest there.
 const CONJURED_AT: u32 = 60;
 
@@ -78,6 +133,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         f.page = match &*what {
             "HELP" => super::FrontPage::Help,
             "FRIENDS" => super::FrontPage::Friends,
+            "VIGIL" => super::FrontPage::Vigil,
             "DOOR" => super::FrontPage::Door,
             "KNOCK" => super::FrontPage::Knocking,
             "SHUT" => super::FrontPage::Shut,
@@ -151,6 +207,17 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             save.name = "TOBIAS".into();
             play.front.page = super::FrontPage::Knocking;
             play.knock(1, save, &std::env::var("HUSH_DOOR").unwrap_or_else(|_| "127.0.0.1:27650".into()));
+            return;
+        }
+        if matches!(name, "vigil" | "camp") {
+            // `camp:3`, `camp:0:SETOUT`, `camp:0:TALLY`, `camp:3:SHOP`, `camp:0:CLASS` with two friends;
+            // `vigil:4`: the fourth level, a wave on its way in; `vigil:4:CLEAR`: when it is over.
+            play.begin_vigil(0, save, 4242);
+            play.later.clear();
+            if let Some(g) = &mut play.game {
+                vigil(g, floor, name == "camp", &what);
+                play.later = std::mem::take(&mut g.fx);
+            }
             return;
         }
         play.begin(0, save);

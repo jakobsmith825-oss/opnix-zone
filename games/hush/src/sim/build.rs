@@ -2,6 +2,8 @@
 //! every floor needs, always off to the side of what is already joined up, so that whatever
 //! is locked, hidden or shut can never cut anything else off.
 
+mod arena;
+
 use super::map::{AROUND, CELL, Floor, Placed, Prop, Snare, Tile, toward};
 use crate::data::{
     events::EVENTS,
@@ -632,13 +634,44 @@ pub fn seed(save: &Save, floor: u16) -> u64 {
 /// Builds a floor for this delver. It cannot fail: it digs again until it is right.
 pub fn build(save: &Save, number: u16) -> Floor {
     let mut rng = Rng::new(seed(save, number));
+    let dig = if regions::vigil_level(number).is_some() { arena::attempt } else { attempt };
     for _ in 0..200 {
         let fork = rng.fork();
-        if let Some(floor) = attempt(save, number, fork) {
+        if let Some(floor) = dig(save, number, fork) {
             return floor;
         }
     }
     unreachable!("two hundred tries at floor {number} had no room for a stair")
+}
+
+/// Where a guardian stands, the one way in, and which way the back of its hall lies.
+struct Hall {
+    middle: IVec2,
+    gate: IVec2,
+    back: IVec2,
+}
+
+/// Digs a guardian's hall as far from the start as there is room, behind that kind of door.
+/// `by_stair` is how far to either side of its back the last bowls stand.
+fn hall(dig: &mut Dig, hand: &mut Hand, steps: &[u16], region: usize, door: Tile, by_stair: i32) -> Option<Hall> {
+    let side = if region == 3 { 15 } else { 13 };
+    let (room, gate) = dig.pocket(v(side, side), door, steps, true)?;
+    let middle = room.0 + room.1 / 2;
+    // Pillars down both sides of the way up to it, and bowls between them that nobody has lit.
+    let (back, half) = (away(gate, middle), side / 2);
+    let (aisle, along) = (half - 2, half - 2);
+    for (across, up) in [-aisle, aisle].into_iter().flat_map(|x| [-along, 0, along].map(|y| (x, y))) {
+        dig.set(middle + back.perp() * across + back * up, Tile::Pillar);
+    }
+    for (out, up) in [(2, 1 - half), (aisle, -2), (aisle, 2), (by_stair, half - 1)] {
+        for across in [-out, out] {
+            hand.put(Prop::Brazier, middle + back.perp() * across + back * up, toward(-back.as_vec2()));
+        }
+    }
+    for c in [v(0, 0), v(side - 1, 0), v(0, side - 1), v(side - 1, side - 1)] {
+        hand.put(Prop::Lamp, room.0 + c, 0.0);
+    }
+    Some(Hall { middle, gate, back })
 }
 
 fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
@@ -675,26 +708,10 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
     // Every other way on is shut until a lever is found.
     let gated = !lords && dig.rng.chance(0.6);
     if lords {
-        let side = if region_at == 3 { 15 } else { 13 };
-        let (room, gate) = dig.pocket(v(side, side), Tile::Door, &steps, true)?;
-        let middle = room.0 + room.1 / 2;
-        hall = Some((Floor::middle(middle), gate));
-        // Pillars down both sides of the way up to it, and bowls between them that nobody has lit.
-        let (back, half) = (away(gate, middle), side / 2);
-        let (aisle, along) = (half - 2, half - 2);
-        for (across, up) in [-aisle, aisle].into_iter().flat_map(|x| [-along, 0, along].map(|y| (x, y))) {
-            dig.set(middle + back.perp() * across + back * up, Tile::Pillar);
-        }
         // (Behind the guardian there is a chest, now and then, that wants the room.)
         let by_stair = if regions::is_aside(number).is_some() { 3 } else { 2 };
-        for (out, up) in [(2, 1 - half), (aisle, -2), (aisle, 2), (by_stair, half - 1)] {
-            for across in [-out, out] {
-                hand.put(Prop::Brazier, middle + back.perp() * across + back * up, toward(-back.as_vec2()));
-            }
-        }
-        for c in [v(0, 0), v(side - 1, 0), v(0, side - 1), v(side - 1, side - 1)] {
-            hand.put(Prop::Lamp, room.0 + c, 0.0);
-        }
+        let Hall { middle, gate, .. } = self::hall(&mut dig, &mut hand, &steps, region_at, Tile::Door, by_stair)?;
+        hall = Some((Floor::middle(middle), gate));
         if number == 9 && !save.heartbell {
             hand.put(Prop::Heartbell, middle + away(gate, middle) * 5, toward((gate - middle).as_vec2()));
         }

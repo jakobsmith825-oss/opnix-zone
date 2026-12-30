@@ -22,4 +22,5 @@ pub mod riddles;
 pub mod skills;
 pub mod story;
 pub mod suits;
+pub mod vows;
 pub mod words;

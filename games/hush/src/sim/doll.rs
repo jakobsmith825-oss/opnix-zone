@@ -224,10 +224,10 @@ impl Game {
         v.text = format!("{} CARRIED", save.boons.len());
         for (floor, boon) in &save.boons {
             let b = &BOONS[usize::from(*boon) % BOONS.len()];
-            v.rows.push(Row { text: b.name.into(), right: format!("FLOOR {}", crate::data::regions::depth(*floor)), tone: if b.bargain { Tone::Bad } else { Tone::Gold }, ..Row::default() });
+            v.rows.push(Row { text: b.name.into(), right: match crate::data::regions::vigil_level(*floor) { Some(level) => format!("LEVEL {level}"), None => format!("FLOOR {}", crate::data::regions::depth(*floor)) }, tone: if b.bargain { Tone::Bad } else { Tone::Gold }, ..Row::default() });
         }
         let Some((_, boon)) = save.boons.get(at) else {
-            v.detail = vec![("NOTHING YET.".into(), Tone::Gold), ("ON EVERY FLOOR A HAND COMES UP OUT OF THE STONE, NEAR WHERE YOU COME IN, AND HOLDS OUT THREE THINGS. YOU MAY TAKE ONE.".into(), Tone::Plain), ("THEY ARE YOURS UNTIL YOU GO DOWN FROM THE TOWN AFRESH. THE LONGER YOU STAY DOWN, THE MORE YOU ARE.".into(), Tone::Dim)];
+            v.detail = vec![("NOTHING YET.".into(), Tone::Gold), (if self.vigil.is_some() { "IN EVERY CAMP A HAND COMES UP OUT OF THE STONE AND HOLDS OUT THREE THINGS. YOU MAY TAKE ONE." } else { "ON EVERY FLOOR A HAND COMES UP OUT OF THE STONE, NEAR WHERE YOU COME IN, AND HOLDS OUT THREE THINGS. YOU MAY TAKE ONE." }.into(), Tone::Plain), (if self.vigil.is_some() { "THEY ARE YOURS UNTIL THE VIGIL IS OVER." } else { "THEY ARE YOURS UNTIL YOU GO DOWN FROM THE TOWN AFRESH. THE LONGER YOU STAY DOWN, THE MORE YOU ARE." }.into(), Tone::Dim)];
             return;
         };
         let b = &BOONS[usize::from(*boon) % BOONS.len()];

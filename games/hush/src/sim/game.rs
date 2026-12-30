@@ -351,6 +351,8 @@ pub struct Game {
     /// What the client knows of the door, and what was asked of it.
     pub door: Door,
     pub door_asks: Option<DoorAsk>,
+    /// The run they are on, if this is an endless vigil and not the story ([`super::vigil`]).
+    pub vigil: Option<super::vigil::Vigil>,
     /// Blows that came down since last told of.
     pub(super) lands: Vec<super::far::Land>,
 }
@@ -359,12 +361,7 @@ impl Game {
     /// Takes a delver up where they were left: always in the town.
     pub fn new(save: Save) -> Self {
         let floor = town::build(&save);
-        let sum = save.sum();
-        let mut game = Self {
-            body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
-            fields: Vec::new(), perils: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), night: Default::default(), quiet: 0, pages: Vec::new(),
-            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, met: Vec::new(), ids: 1, leave: None, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::You, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, flowing: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, lands: Vec::new(),
-        };
+        let mut game = Self::on(save, floor);
         if game.save.errands.is_empty() {
             let quest = crate::data::quests::Quest::Stair;
             game.save.errands.push(super::save::Errand { quest, step: 0, count: 0, done: false });
@@ -375,6 +372,16 @@ impl Game {
             game.say("", story::OPENING, Then::Nothing);
         }
         game
+    }
+
+    /// Stands a delver on a floor, and nothing more.
+    pub(super) fn on(save: Save, floor: Floor) -> Self {
+        let sum = save.sum();
+        Self {
+            body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
+            fields: Vec::new(), perils: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), night: Default::default(), quiet: 0, pages: Vec::new(),
+            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, met: Vec::new(), ids: 1, leave: None, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::You, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, flowing: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, vigil: None, lands: Vec::new(),
+        }
     }
 
     pub fn in_town(&self) -> bool {
@@ -398,11 +405,14 @@ impl Game {
 
     /// The level foes here are.
     pub fn level(&self) -> f32 {
-        if self.in_town() { 1.0 } else { regions::level(self.depth()) + self.save.again as f32 * 12.0 }
+        if self.in_town() { 1.0 } else { regions::level(self.floor.number) + self.save.again as f32 * 12.0 }
     }
 
     /// Goes to a floor (0 is the town).
     pub fn enter(&mut self, number: u16) {
+        if regions::vigil_level(number).is_some() {
+            return self.enter_vigil(number);
+        }
         if number > 0 && number != super::world::BARN {
             // One goes on from here: nobody holds the old rope.
             (self.place, self.kept) = (None, None);
@@ -482,7 +492,7 @@ impl Game {
     /// it has a name, and it has always kept something.
     fn raise_great(&mut self) {
         let number = self.floor.number;
-        if number < 2 || self.in_town() || number == super::world::BARN {
+        if number < 2 || self.in_town() || self.vigil.is_some() || number == super::world::BARN {
             return;
         }
         for _ in 0..depths::at(self.depth()).great + self.others.len() / 2 {
@@ -507,6 +517,10 @@ impl Game {
         }
         foe.max *= party_life(kind, self.others.len());
         foe.harm *= party_harm(self.others.len());
+        if self.vigil.is_some() && !foe.practice() {
+            let night = crate::data::vows::night(self.night_of_vigil());
+            (foe.max, foe.harm) = (foe.max * night.life, foe.harm * night.harm);
+        }
         foe.life = foe.max;
         self.foes.push(foe);
         id
@@ -617,6 +631,7 @@ impl Game {
         self.perils_step(world);
         self.omen_step(world);
         self.riddle_step();
+        self.vigil_step(world);
         self.friend_step(STEP);
         self.drops_step(STEP);
         self.floor_step(STEP);
@@ -873,6 +888,7 @@ impl Game {
                 Tile::Locked if self.keys > 0 => "UNLOCK",
                 Tile::Locked => "LOCKED: FIND A KEY ON THIS FLOOR",
                 Tile::Gate if self.lord.is_some() => return None,
+                Tile::Gate if self.vigil.is_some() => "SHUT UNTIL ALL OF THEM ARE DEAD",
                 Tile::Gate => "SHUT: SOMETHING HERE RAISES IT",
                 Tile::Hidden if self.drafts.contains(&cell) => "PUSH",
                 _ => continue,

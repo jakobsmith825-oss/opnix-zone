@@ -242,10 +242,11 @@ impl Game {
             g.restock();
             g.walk_flow();
         });
-        let (host, line) = (self.save.name.clone(), if back { format!("{name} IS BACK.") } else { format!("{name} COMES DOWN THE ROAD WITH A LAMP.") });
+        let vigil = self.vigil.is_some();
+        let (host, line) = (self.save.name.clone(), if back { format!("{name} IS BACK.") } else if vigil { format!("{name} SITS DOWN BY THE SPRING.") } else { format!("{name} COMES DOWN THE ROAD WITH A LAMP.") });
         self.note(line.clone());
         self.note_others(&line);
-        self.with(id, |g| g.fx.push(Fx::Banner(format!("{host}'S NIGHT"), "WHAT YOU FIND IS YOURS. THE STORY IS THEIRS.".into())));
+        self.with(id, |g| g.fx.push(if vigil { Fx::Banner(format!("{host}'S VIGIL"), "EVERYONE STARTS WITH NOTHING. HOW DEEP CAN YOU GET?".into()) } else { Fx::Banner(format!("{host}'S NIGHT"), "WHAT YOU FIND IS YOURS. THE STORY IS THEIRS.".into()) }));
         Some(id)
     }
 
@@ -254,6 +255,7 @@ impl Game {
         let n = self.others.iter().position(|o| o.id == id)?;
         self.with(id, Game::keep_body);
         let soul = self.others.remove(n);
+        self.is_missed(&soul.save);
         self.missed.push((soul.save.name.clone(), soul.save.seed));
         // Nothing they had begun is left for whoever sits here next.
         self.hushed.retain(|q| *q != id);
@@ -321,6 +323,7 @@ impl Game {
         self.perils_step(world);
         self.omen_step(world);
         self.riddle_step();
+        self.vigil_step(world);
         self.everyone(|g| {
             if g.body.life <= 0.0 && g.down.is_none() && !g.far {
                 g.go_down();

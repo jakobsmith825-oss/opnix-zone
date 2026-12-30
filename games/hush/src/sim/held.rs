@@ -164,6 +164,8 @@ impl Game {
     pub(super) fn no_door(&self) -> Option<&'static str> {
         if self.in_town() {
             Some("YOU ARE ALREADY HERE.")
+        } else if self.vigil.is_some() {
+            Some("THERE IS NO TOWN TO GO TO FROM HERE.")
         } else if self.lord.is_some() || self.floor.number == super::world::BARN {
             Some("IT WILL NOT OPEN HERE.")
         } else if self.floor.find(|p| p == Prop::Portal).is_some() {
@@ -208,6 +210,9 @@ impl Game {
     pub fn stays(&self) -> Option<&'static str> {
         if self.in_town() {
             return Some("YOU ARE ALREADY HERE.");
+        }
+        if self.vigil.is_some() {
+            return Some("THERE IS NO WAY UP FROM HERE.");
         }
         if self.lord.is_some() {
             return Some("NOT WITH THIS IN THE ROOM.");

@@ -221,6 +221,8 @@ pub struct Gift {
     pub spells: Vec<Spell>,
     pub things: Vec<(What, u8, Vec<Trait>, Option<u8>, u8)>,
     pub deeds: Vec<u8>,
+    /// Goals of the vigil they have met.
+    pub vows: Vec<u8>,
     pub felled: Vec<(Kind, u32)>,
     pub life: f32,
     pub spirit: f32,
@@ -258,6 +260,10 @@ pub enum Happen {
     Left(Vec<super::held::Left>),
     /// The floor where everybody's place is kept.
     Kept(Option<u16>),
+    /// How the vigil goes.
+    Vigil(super::vigil::Watch),
+    /// The vigil begins anew, and they with it.
+    Fresh(Box<Save>),
     /// They have agreed: these things and this much gold are no longer theirs.
     Settled(Vec<u32>, u32),
 }
@@ -487,6 +493,7 @@ impl Gift {
             g.uses = (0..b.uses.len()).filter(|i| b.uses[*i] != a.uses[*i]).map(|i| (i as u8, i16::from(b.uses[i]) - i16::from(a.uses[i]))).collect();
             g.spells = b.spells.iter().filter(|s| !a.spells.contains(s)).copied().collect();
             g.deeds = b.deeds.iter().filter(|d| !a.deeds.contains(d)).copied().collect();
+            g.vows = b.vows.iter().filter(|v| !a.vows.contains(v)).copied().collect();
             g.things = b.pack.iter().filter(|t| t.id >= a.next_id).map(|t| (t.what, t.tier, t.traits.clone(), t.named, t.plus)).collect();
             g.felled = b.felled.iter().map(|(k, n)| (*k, n - a.felled.iter().find(|(j, _)| j == k).map_or(0, |(_, m)| *m).min(*n))).filter(|(_, n)| *n > 0).collect();
         }
@@ -542,6 +549,7 @@ pub struct Hosting {
     lands: Vec<Land>,
     trades: Vec<super::trade::Trade>,
     left: usize,
+    watch: super::vigil::Watch,
 }
 
 impl Hosting {
@@ -581,6 +589,9 @@ impl Hosting {
         for peril in &game.perils {
             self.seats[n].out.push(Happen::Peril(*peril));
         }
+        if let Some(vigil) = &game.vigil {
+            self.seats[n].out.push(Happen::Vigil(vigil.watch.clone()));
+        }
         if game.call.is_some() {
             self.seats[n].out.push(Happen::Call(game.call.clone()));
         }
@@ -611,6 +622,14 @@ impl Hosting {
         let Some(o) = game.others.iter().find(|o| o.id == s.id) else { return };
         if let Some(gift) = Gift::between(&s.known, o) {
             s.out.push(Happen::Gift(Box::new(Gift { life: 0.0, spirit: 0.0, pace: Vec2::ZERO, lock: None, ..gift })));
+        }
+    }
+
+    /// They are as they were on their first day.
+    fn renew(&mut self, game: &Game, n: usize) {
+        let s = &mut self.seats[n];
+        if let Some(o) = game.others.iter().find(|o| o.id == s.id) {
+            s.out.push(Happen::Fresh(Box::new(o.save.clone())));
         }
     }
 
@@ -651,7 +670,9 @@ impl Hosting {
                 }
             }
             Up::Save(save) => {
-                if save.is_whole() && let Some(o) = game.others.iter_mut().find(|o| o.id == id) {
+                // What they had in the run before this one is gone, even if word of it comes late.
+                let late = game.vigil.as_ref().is_some_and(|v| save.nights != v.run);
+                if save.is_whole() && !late && let Some(o) = game.others.iter_mut().find(|o| o.id == id) {
                     // What was given them this moment is told before it is written over.
                     if let Some(gift) = Gift::between(&self.seats[n].known, o) {
                         self.seats[n].out.push(Happen::Gift(Box::new(gift)));
@@ -765,7 +786,7 @@ impl Hosting {
                     // The row may have moved since they saw it: only what is asked of the host.
                     Page::Talk(who) => game.is_quest(who, at),
                     Page::Event { prop, .. } => game.floor.props.get(prop).is_some_and(|p| !p.used),
-                    Page::MaeChoice | Page::EndChoice | Page::Pause => false,
+                    Page::MaeChoice | Page::EndChoice | Page::Pause | Page::SetOut | Page::Nights | Page::Goals | Page::Tally { .. } => false,
                     _ => true,
                 };
                 if open {
@@ -903,12 +924,22 @@ impl Hosting {
         if entered {
             self.learn_floor(game);
             self.shots.clear();
+            // Nothing of what they had is theirs any more: there is no difference to tell.
+            let renewed = game.vigil.as_mut().is_some_and(|v| std::mem::take(&mut v.renewed));
             for n in 0..self.seats.len() {
-                self.settle_up(game, n);
+                if renewed {
+                    self.renew(game, n);
+                } else {
+                    self.settle_up(game, n);
+                }
                 self.show_floor(game, n);
             }
         } else {
             self.tell_floor(game);
+        }
+        if let Some(watch) = game.vigil.as_ref().map(|v| &v.watch).filter(|w| **w != self.watch) {
+            self.watch.clone_from(watch);
+            self.tell_all(&Happen::Vigil(watch.clone()));
         }
         let story = tale(&game.save);
         if self.tale.as_deref() != Some(&story) {
@@ -1209,8 +1240,22 @@ impl Guest {
         (guest, game)
     }
 
+    /// Sits down to somebody's vigil: `run` is who one is for as long as it lasts, and `home`
+    /// stays as it was.
+    pub fn on_vigil(home: Save, run: Save, id: u8) -> (Self, Game) {
+        let (mut guest, mut game) = Self::new(run, id);
+        guest.home = home;
+        game.save.errands.clear();
+        game.vigil = Some(Default::default());
+        (guest, game)
+    }
+
     /// The delver as they are to be written down: what they carry, and their own story.
     pub fn save(&self, game: &Game) -> Save {
+        if game.vigil.is_some() {
+            // Only how deep they came, and what they won, is kept of a vigil.
+            return self.home.after_the_vigil(&game.save);
+        }
         let (mut save, mut home) = (game.save.clone(), self.home.clone());
         save.trade_tale(&mut home);
         (save.life, save.spirit) = (game.body.life.max(1.0), game.body.spirit);
@@ -1517,6 +1562,10 @@ impl Guest {
                 self.landed.clear();
                 // What lay about for them where they were is there when they come back.
                 let place = |f: &super::map::Floor| (f.number, f.w, f.h, f.start.to_array().map(f32::to_bits));
+                if game.vigil.is_some() {
+                    // There is no coming back for it.
+                    game.gather_up();
+                }
                 let lay = std::mem::take(&mut game.drops);
                 if !game.in_town() {
                     self.lay = Some((place(&game.floor), lay));
@@ -1537,9 +1586,22 @@ impl Guest {
                 game.walk_flow();
                 if game.in_town() {
                     game.restock();
+                } else if game.vigil.is_some() {
+                    game.arrive();
                 }
                 game.fx.push(Fx::Enter);
                 game.fx.push(Fx::Saved);
+            }
+            Happen::Vigil(watch) => {
+                if let Some(vigil) = &mut game.vigil {
+                    vigil.watch = watch;
+                }
+            }
+            Happen::Fresh(save) => {
+                game.save = *save;
+                game.drops.clear();
+                (game.body.art, self.sent) = (0.0, None);
+                game.tally();
             }
             Happen::Place { placed, at } => {
                 self.placed = placed;
@@ -1664,6 +1726,11 @@ fn take_gift(game: &mut Game, g: &Gift) {
     for deed in &g.deeds {
         if !s.deeds.contains(deed) {
             s.deeds.push(*deed);
+        }
+    }
+    for vow in &g.vows {
+        if !s.vows.contains(vow) {
+            s.vows.push(*vow);
         }
     }
     for (kind, n) in &g.felled {

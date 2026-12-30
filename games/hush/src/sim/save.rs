@@ -12,6 +12,7 @@ use crate::data::{
     perks::{Perk, Sum},
     quests::Quest,
     regions,
+    vows::{self, Prize, Start},
     skills::{self, SKILLS},
     story::{Act, Ending, Who},
     suits::{self, Suit},
@@ -22,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Raise it when an old file can no longer be read.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 pub const SLOTS: usize = 3;
 /// How many things fit in the pack.
 pub const PACK: usize = 60;
@@ -127,7 +128,16 @@ pub struct Save {
     /// The most that was ever carried at once out of those hands.
     pub most_boons: u16,
     pub wardrobe: Wardrobe,
+    /// The deepest level of the endless vigil they ever stood on ([`super::vigil`]), for each of
+    /// [`vows::NIGHTS`].
+    pub best_vigil: [u16; vows::NIGHTS.len()],
+    /// Which of [`vows::GOALS`] they have met.
+    pub vows: Vec<u8>,
 }
+
+/// Gold and tonics to begin a vigil with: enough for a first look round the camp.
+const VIGIL_GOLD: u32 = 120;
+const VIGIL_TONICS: u8 = 4;
 
 impl Save {
     pub fn new(name: &str, people: u8, calling: u8, seed: u64) -> Self {
@@ -140,7 +150,7 @@ impl Save {
             uses: vec![0; Use::ALL.len()], ready_use: 0, spells: facts.spells.to_vec(), ready: facts.spells.to_vec(), ready_at: 0,
             seed, nights: 0, falls: 0, deepest: 0, beaten: Vec::new(), errands: Vec::new(), bells: Vec::new(), freed: Vec::new(),
             heartbell: false, knows: false, mae_spared: false, mae_met: false, ending: None, again: 0, met: Vec::new(), straw_hits: 0,
-            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0, off: [None; 2], deeds: Vec::new(), stocked: 0, favours: Vec::new(), looks: Default::default(), dive: 0, boons: Vec::new(), boons_of: 0, leaves: Vec::new(), answered: 0, most_boons: 0, wardrobe: Wardrobe::default(),
+            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0, off: [None; 2], deeds: Vec::new(), stocked: 0, favours: Vec::new(), looks: Default::default(), dive: 0, boons: Vec::new(), boons_of: 0, leaves: Vec::new(), answered: 0, most_boons: 0, wardrobe: Wardrobe::default(), best_vigil: [0; vows::NIGHTS.len()], vows: Vec::new(),
         };
         for (hand, weapon) in facts.arms.into_iter().enumerate() {
             let id = save.gain(What::Arm(weapon), 0, Vec::new(), None);
@@ -164,6 +174,67 @@ impl Save {
         let sum = save.sum();
         (save.life, save.spirit) = (save.max_life(&sum), save.max_spirit(&sum));
         save
+    }
+
+    /// The same person at the start of a vigil: their name, face and calling, and nothing they
+    /// have won in the story. `run` is what makes this run unlike every other.
+    pub fn for_the_vigil(&self, run: u32) -> Self {
+        let mut save = Self::new(&self.name, self.people, self.calling, self.seed);
+        (save.nights, save.dive, save.boons_of) = (run, run, run);
+        (save.looks, save.wardrobe.dye, save.best_vigil, save.vows) = (self.looks, self.wardrobe.dye, self.best_vigil, self.vows.clone());
+        save.gold = VIGIL_GOLD;
+        // Down there she is only another guardian: she has nothing to say.
+        save.mae_met = true;
+        // There is no town to go to.
+        (save.uses[Use::Portal as usize], save.uses[Use::Bellcord as usize]) = (0, 0);
+        save.uses[Use::Tonic as usize] = VIGIL_TONICS;
+        for goal in self.vows.iter().filter_map(|v| vows::GOALS.get(usize::from(*v))) {
+            match goal.gives {
+                Prize::Thing(named) => {
+                    save.gain(NAMED[usize::from(named)].what, 0, Vec::new(), Some(named));
+                }
+                Prize::Dye(_) => {}
+                Prize::Start(Start::Tonics(n)) => save.uses[Use::Tonic as usize] += n,
+                Prize::Start(Start::Firepots(n)) => save.uses[Use::Firepot as usize] += n,
+                Prize::Start(Start::Gold(n)) => save.gold += n,
+                Prize::Start(Start::Points(n)) => save.points += n,
+            }
+        }
+        save
+    }
+
+    /// The delver of the story after a vigil: how deep they came, and what they won. Nothing
+    /// else of `run` is theirs.
+    pub fn after_the_vigil(&self, run: &Self) -> Self {
+        let mut save = self.clone();
+        for (best, came) in save.best_vigil.iter_mut().zip(run.best_vigil) {
+            *best = came.max(*best);
+        }
+        for vow in run.vows.iter().filter(|v| usize::from(**v) < vows::GOALS.len()) {
+            if save.vows.contains(vow) {
+                continue;
+            }
+            save.vows.push(*vow);
+            if let Prize::Thing(named) = vows::GOALS[usize::from(*vow)].gives {
+                save.gain(NAMED[usize::from(named)].what, save.tier_of_gifts(), Vec::new(), Some(named));
+            }
+        }
+        save
+    }
+
+    /// How strong a thing is that somebody gives them.
+    pub(super) fn tier_of_gifts(&self) -> u8 {
+        (self.deepest / 3).min(12) as u8 + 1
+    }
+
+    /// The deepest they came on any night.
+    pub fn best_of_vigils(&self) -> u16 {
+        self.best_vigil.into_iter().max().unwrap_or(0)
+    }
+
+    /// Whether they can use a dye: most can be had by anybody.
+    pub fn has_dye(&self, dye: u8) -> bool {
+        vows::goal_of_dye(dye).is_none_or(|goal| self.vows.contains(&goal))
     }
 
     pub fn people(&self) -> &'static People {
@@ -355,7 +426,7 @@ impl Save {
 
     /// What the next level takes.
     pub fn needed(&self) -> u32 {
-        320 + 80 * (self.level - 1)
+        needed_at(self.level as f32) as u32
     }
 
     /// Learns; says how many levels it made.
@@ -585,6 +656,11 @@ fn is_known(t: &Thing) -> bool {
     !matches!(t.what, What::Charm(c) if usize::from(c) >= crate::data::charms::CHARMS.len())
 }
 
+/// How many lessons somebody of a level needs for the next.
+pub fn needed_at(level: f32) -> f32 {
+    320.0 + 80.0 * (level - 1.0)
+}
+
 /// What a plain hit does to a foe, and all the life one has, at a level: what foes are
 /// measured in.
 pub fn usual_harm(level: f32) -> f32 {
@@ -627,7 +703,7 @@ mod tests {
         save.favours = vec![1, 2, 0, 0];
         let now = when_there_were_five(&save);
         // All that came after the favours, the looks first.
-        let since = bincode::serialized_size(&(save.looks, save.dive, &save.boons, save.boons_of, &save.leaves, save.answered, save.most_boons, &save.wardrobe)).unwrap() as usize;
+        let since = bincode::serialized_size(&(save.looks, save.dive, &save.boons, save.boons_of, &save.leaves, save.answered, save.most_boons, &save.wardrobe, save.best_vigil, &save.vows)).unwrap() as usize;
         let mut old = 2u32.to_le_bytes().to_vec();
         old.extend(&now[..now.len() - since]);
         std::fs::write(Save::path(&dir, 0), old).unwrap();

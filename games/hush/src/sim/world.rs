@@ -80,6 +80,9 @@ impl Game {
             Prop::Heartbell => "RING THE HEART-BELL".into(),
             Prop::Spring => "DRINK".into(),
             Prop::Tablet(..) | Prop::Grave => "READ".into(),
+            Prop::Down if self.is_gathering() => "BEGIN THE VIGIL".into(),
+            Prop::Down if self.in_camp() => format!("DOWN TO LEVEL {}", self.vigil_level().unwrap_or(0) + 1),
+            Prop::Down if self.vigil.is_some() => "ON TO THE CAMP".into(),
             Prop::Down => if regions::is_aside(self.floor.number).is_some() && self.floor.hall.is_some() { "BACK TO THE STAIR".into() } else { "GO DOWN".into() },
             Prop::Aside(k) => format!("ANOTHER WAY DOWN: {}", REGIONS[(regions::COUNT + usize::from(k)) % REGIONS.len()].name),
             Prop::Up => "UP, AND HOME".into(),
@@ -223,6 +226,8 @@ impl Game {
                 }
                 if self.rng.chance(0.4) {
                     let thing = Use::ALL[self.rng.below(Use::ALL.len())];
+                    // (On a vigil there is nowhere to go home to.)
+                    let thing = if self.vigil.is_some() && matches!(thing, Use::Bellcord | Use::Portal) { Use::Tonic } else { thing };
                     self.drop_loot(at, Loot::Use(thing));
                 }
             }
@@ -302,6 +307,7 @@ impl Game {
                 };
                 self.say_text("A STONE", vec![words.into()], Then::Nothing);
             }
+            Prop::Down if self.is_gathering() => self.ask_to_begin(),
             Prop::Down => {
                 let next = regions::after(self.floor.number);
                 if !self.gathered(at, next) {
@@ -495,6 +501,9 @@ impl Game {
         if long < 2.6 {
             return;
         }
+        if self.vigil.is_some() {
+            return self.vigil_ends();
+        }
         self.dying = None;
         // Before the floor it happened on is gone.
         let learned = self.undone_by().filter(|_| self.others.is_empty());
@@ -665,7 +674,7 @@ impl Game {
 
     pub fn give_named(&mut self, named: u8) {
         let what = super::save::Save::named(named).what;
-        let tier = (self.save.deepest / 3).min(12) as u8 + 1;
+        let tier = self.save.tier_of_gifts();
         self.save.gain(what, tier, Vec::new(), Some(named));
         self.sound(Snd::Find);
         self.note(format!("YOU HAVE: {}.", super::save::Save::named(named).name));
@@ -675,6 +684,10 @@ impl Game {
 
     fn meet(&mut self, who: Who) {
         self.sound(Snd::Talk);
+        if self.vigil.is_some() {
+            // Down here they are only there to trade.
+            return self.open(Page::Talk(who));
+        }
         // Those who wait below.
         if !self.in_town() {
             let words = match who {
@@ -758,6 +771,9 @@ impl Game {
 
     /// What they ask for that has not been taken on yet.
     pub fn offers(&self, who: Who) -> Vec<Quest> {
+        if self.vigil.is_some() {
+            return Vec::new();
+        }
         Quest::ALL.into_iter().filter(|q| q.facts().giver == who && q.facts().from <= self.save.deepest && self.save.errand(*q).is_none()).collect()
     }
 
@@ -807,6 +823,7 @@ impl Game {
     }
 
     pub(super) fn felled(&mut self, kind: Kind) {
+        self.vigil_felled();
         let mut full = Vec::new();
         for errand in self.save.errands.iter_mut().filter(|e| !e.done) {
             if let Some(step) = errand.quest.facts().steps.get(usize::from(errand.step))
@@ -1240,7 +1257,8 @@ impl Game {
     }
 
     pub(super) fn floor_step(&mut self, dt: f32) {
-        if self.in_town() {
+        // Nothing burns down where there is somebody to fill it.
+        if self.in_town() || self.in_camp() {
             return;
         }
         if self.save.lamp && self.save.oil > 0.0 && self.sum.has(Perk::Halo) {
@@ -1302,7 +1320,7 @@ impl Game {
     }
 
     /// The guardian of this floor is still on its feet.
-    fn is_guarded(&self) -> bool {
+    pub(super) fn is_guarded(&self) -> bool {
         self.floor.hall.is_some() && self.foes.iter().any(|f| f.kind.is_lord() && f.alive())
     }
 
@@ -1373,6 +1391,9 @@ impl Game {
     pub fn beacon(&self) -> Option<Vec2> {
         if let Some(call) = self.call.as_ref().filter(|c| c.by != self.me) {
             return Some(call.at);
+        }
+        if self.vigil.is_some() {
+            return self.vigil_points();
         }
         if self.in_town() {
             let talk = self.save.errands.iter().filter(|e| !e.done).find_map(|e| match self.save.step_of(e.quest) {
