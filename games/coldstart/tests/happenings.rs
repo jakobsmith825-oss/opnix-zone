@@ -41,7 +41,7 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
     p.waits(0.5);
     // As it begins by itself: somewhere near where nobody looks.
     let mut spot = None;
-    for _ in 0..40 { if let Some((s, road)) = p.g.event_spot() && (road || !f.road) { spot = Some(s); break } p.waits(0.2) }
+    for _ in 0..40 { if let Some((s, road)) = p.g.event_spot(p.g.hero.at, Vec3::ZERO) && (road || !f.road) { spot = Some(s); break } p.waits(0.2) }
     let done = |p: Player, end, rewarded, mut trouble: Vec<String>, from: u64| {
         let at = p.g.events.last().map_or(p.hero(), |e| e.at);
         let seconds = (p.g.steps - from) as f32 * STEP;

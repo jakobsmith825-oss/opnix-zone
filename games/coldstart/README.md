@@ -50,6 +50,13 @@ cargo run --release -p coldstart
 * **Wave, dance, sit down, hold up a hand** for a friend to clap: hold the button that points things out,
   and turn the wheel over with the one that fires.
 * **Seventy-four things that can happen** on the way: some are what they look like.
+* **And thirty-eight that have rules of their own**: a house that walks by and sits down when you stand
+  still, a bus that has not stopped for nine years, somebody small who counts to ten, a tune on four bells
+  to give back, a man on too many balloons who would like to be shot down a little, a light to be followed,
+  a lender who finds you two days later. Each ends in more than one way, and some are not over when they
+  are over: whoever was helped, robbed or beaten comes back.
+* **It is never quiet for long.** After half a minute or so of walking something comes, small or large,
+  and never the same sort twice in a row.
 * **Friends.** A door with a code: no server and no account. You share one map, notes and marks; trade
   across a table where nothing changes hands until both shake on it, look through what the other carries and
   ask for it; hold a find up for everybody to see; hand things and rounds over; pick
@@ -102,6 +109,14 @@ time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n
 To play it from the start as anybody does, use `COLDSTART_SHOW=title` with keys, for instance
 `COLDSTART_KEYS='WAIT*8,ENTER,WAIT*8,ENTER,WAIT*8,UP,WAIT*4,ENTER,WAIT*50,LOOK*25,W*70,E'`. `*` holds a key for
 that many frames, `LOOK` and `BACK` turn right and left, and `COLDSTART_SEED=44` picks the new world.
+`src/sim/pace.rs` counts how long everybody has walked without anything worth telling and brings the next
+thing. Whatever else you put into the world that is worth stopping for should call `Game::worth_telling`, so
+that it is left alone for a while. A new meeting is an entry in `Meeting` and its facts
+(`src/data/encounters.rs`), one function with its rules (`src/sim/encounters/`), what can be used of it
+(`Game::handles`) and its picture (`src/client/encounters.rs`); it must end by itself. `tests/encounters.rs`
+plays each of them to every end, leaves each of them alone, and walks through several worlds with a watch in
+its hand. `COLDSTART_SHOW=meet:x,z,yaw,pitch,n,fate,seconds,used,metres` shows the n-th of them.
+
 `tests/loose.rs` plays too: it runs into everything in many worlds, and nobody may get stuck or end up
 inside a wall, and what is seen must be hard.
 

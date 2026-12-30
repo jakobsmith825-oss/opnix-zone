@@ -180,6 +180,8 @@ pub enum Ask {
     /// The whole of it, for tokens.
     Service { car: u32 },
     Answer { event: u32 },
+    /// Something of a meeting is used, and what was given for it.
+    Meet { id: u32, n: u8, paid: Option<Heap> },
     Hire { at: Vec3, name: String },
     Accept { quest: Quest },
     HandIn { quest: u32 },
@@ -242,6 +244,9 @@ pub enum Tell {
     /// Something of the long story is told: of which chapter, and what.
     Tale(u8, super::story::Beat),
     Events(Vec<Event>),
+    Encounters(Vec<super::encounters::Encounter>),
+    /// Everybody so near is thrown aside, and hurt.
+    Shoved { at: Vec3, reach: f32, harm: f32, push: Vec3 },
     Shot(Shot),
     Patch(Patch),
     Blast { at: Vec3, reach: f32, element: Element },
@@ -477,6 +482,8 @@ pub struct WorldSave {
     /// What lies about, that somebody meant to come back for.
     pub lying: Vec<Drop>,
     pub boarded: Boarded,
+    /// Who will call again, and why.
+    pub owed: Vec<super::encounters::Owed>,
 }
 
 /// What the boards under the outermost one of a door or window hold, the lowest first: by chunk and gate.
@@ -508,6 +515,11 @@ pub struct Game {
     pub shots: Vec<Shot>,
     pub patches: Vec<Patch>,
     pub events: Vec<Event>,
+    pub encounters: Vec<super::encounters::Encounter>,
+    /// Something of them has changed that the others have not been told yet.
+    pub(super) meets_changed: bool,
+    pub pace: super::pace::Pace,
+    pub owed: Vec<super::encounters::Owed>,
     pub quests: Vec<Quest>,
     pub chapter: u8,
     /// What stands where the last chapter ended, and where that was.
@@ -595,7 +607,7 @@ impl Game {
         let mut places = Places::new(save.seed);
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
-            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
+            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), encounters: Vec::new(), meets_changed: false, pace: super::pace::Pace::default(), owed: save.owed, quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
             news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         // Before anything is held against the most there can be.
@@ -658,7 +670,7 @@ impl Game {
 
     pub fn save(&self) -> WorldSave {
         WorldSave {
-            hoards: self.hoards.clone(), today: self.today, did: self.did.clone(), lying: self.drops.iter().filter(|d| d.is_there()).copied().collect(), boarded: self.boarded.clone(),
+            hoards: self.hoards.clone(), today: self.today, did: self.did.clone(), lying: self.drops.iter().filter(|d| d.is_there()).copied().collect(), boarded: self.boarded.clone(), owed: self.all_owed(),
             embers: self.embers, // One still on its way down has to come again.
             first_fell: self.first_fell && !self.owes_ember, best_round: self.best_round, pit_ember: self.pit_ember, trades: self.dealt(), met: self.met,
             seed: self.places.world.seed, clock: self.clock, changed: self.places.changed.iter().filter(|(_, c)| **c != Changed::default()).map(|(c, k)| (*c, k.clone())).collect(), cars: self.cars.iter().filter(|c| c.used).cloned().map(|mut c| { c.seats = [None; 4]; c }).collect(),
@@ -850,6 +862,7 @@ impl Game {
             self.pit_step(STEP);
         } else {
             if let Some(b) = &mut self.bout { b.wait = (b.wait - STEP).max(0.0) }
+            self.encounters_step(STEP);
             self.beams_step(STEP);
         }
     }
@@ -1099,7 +1112,7 @@ impl Game {
         match ask {
             Ask::Leave { at, heaps } => for h in heaps { self.throw(Loot::Heap(h), at + Vec3::Y * 0.6, 2.2) },
             Ask::Toss { at, vel, item } => { let id = self.new_id(); self.tell(Tell::Drop(Drop { id, at, vel, what: Loot::Item(item), age: 0.0, rests: false })) }
-            Ask::Fired { from, to, gun } => self.tell_others(who, Tell::Fired { who, from, to, gun }),
+            Ask::Fired { from, to, gun } => { self.shot_past(who, from, to); self.tell_others(who, Tell::Fired { who, from, to, gun }) }
             Ask::MendNear { at, by } => {
                 let near: Vec<Who> = self.mates.iter().filter(|m| m.at.distance(at) < 9.0).map(|m| m.id).collect();
                 near.into_iter().filter(|m| *m != who).for_each(|m| self.tell_one(m, Tell::Mend(by)));
@@ -1141,6 +1154,7 @@ impl Game {
             Ask::Refuel { car, litres } => { if let Some(c) = self.cars.iter_mut().find(|c| c.id == car) { c.used = true; c.fuel = (c.fuel + litres).min(c.kind.facts().tank) } self.show_car(car) }
             Ask::Service { car } => { if let Some(c) = self.cars.iter_mut().find(|c| c.id == car) { c.used = true; c.parts = [1.0; 4]; c.fuel = c.kind.facts().tank } self.show_car(car) }
             Ask::Answer { event } => self.answer(who, event),
+            Ask::Meet { id, n, paid } => self.meets_used(who, id, n, paid),
             Ask::Hire { at, name } => { let level = super::world::level_at(xz(at)).max(self.party_level()); self.befriend(name, crate::data::foes::Kind::Usher, level, at) }
             Ask::Accept { mut quest } => {
                 if self.quests.len() >= super::story::MOST_QUESTS || self.quests.iter().any(|q| q.at == quest.at && q.what == quest.what) { return }
@@ -1230,6 +1244,8 @@ impl Game {
             Tell::Quests(q, chapter) => (self.quests, self.chapter) = (q, chapter),
             Tell::Tale(n, beat) => self.tale(n, beat),
             Tell::Events(e) => self.events = e,
+            Tell::Encounters(e) => self.encounters = e,
+            Tell::Shoved { at, reach, harm, push } => self.shoved(at, reach, harm, push),
             Tell::Shot(s) => self.shots.push(s),
             Tell::Patch(p) => { self.patches.push(p); if p.what == Stuff::Firebomb { self.news.push(News::CueAt(Cue::Burn, p.at)) } }
             Tell::Blast { at, reach, element } => self.news.push(News::Blast { at, reach, element }),
