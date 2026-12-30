@@ -132,6 +132,16 @@ pub struct Session {
     song: String,
     heat: f32,
     clock: f32,
+    words: Vec<Rising>,
+}
+
+/// Words on their way up.
+struct Rising {
+    at: Vec3,
+    words: String,
+    color: Vec3,
+    tall: f32,
+    gone: f32,
 }
 
 impl Session {
@@ -148,7 +158,7 @@ impl Session {
         let act = engine.stage().opened;
         Self {
             engine, project, left: 0.0, act, heads: Vec::new(), drawer: Drawer::default(), mirror: Mirror::default(), step: 0, steps: Vec::new(), seats: Vec::new(), log: Vec::new(), sight: Sight::default(),
-            shake: 0.0, flares: Vec::new(), cues: Vec::new(), cursor: 0, choosing: false, paused: false, over: None, kept: None, song: String::new(), heat: 0.0, clock: 0.0,
+            shake: 0.0, flares: Vec::new(), cues: Vec::new(), cursor: 0, choosing: false, paused: false, over: None, kept: None, song: String::new(), heat: 0.0, clock: 0.0, words: Vec::new(),
         }
     }
 
@@ -355,7 +365,7 @@ impl Session {
 
     /// Shows and sounds everything.
     #[allow(clippy::too_many_arguments)]
-    pub fn show(&mut self, dt: f32, shelf: Shelf, easel: &mut Easel, sparks: &mut Sparks, hud: &mut Hud, speaker: &mut Speaker, shakes: &mut Shakes, settings: &Settings) {
+    pub fn show(&mut self, dt: f32, shelf: Shelf, easel: &mut Easel, sparks: &mut Sparks, hud: &mut Hud, speaker: &mut Speaker, shakes: &mut Shakes, settings: &Settings, menu: &Menu) {
         let me = self.me();
         for cue in std::mem::take(&mut self.cues) {
             if cue.only.is_none_or(|o| o % BESIDE == me) {
@@ -391,7 +401,20 @@ impl Session {
             easel.lamp(f.at, f.color, f.power * f.left.max(0.0).powi(2), 9.0 + f.power.sqrt() * 0.4);
             f.left > 0.0
         });
-        board::show(&stage, me, hud);
+        let actions = &self.project.about.actions;
+        let keys = |word: &str| actions.iter().position(|a| a.id == word).map(|i| menu.prompt(settings, Do::first(i as u8)));
+        board::show(&stage, me, hud, &keys);
+        // Words that rise: quick at first, then they hang and fade.
+        self.words.retain_mut(|w| {
+            /// How long they are there, in seconds, and how far they rise, in metres.
+            const THERE: f32 = 1.1;
+            const RISE: f32 = 1.1;
+            w.gone += dt / THERE;
+            let k = 1.0 - (1.0 - w.gone).max(0.0).powi(3);
+            let tall = w.tall * (1.0 + 0.7 * (1.0 - w.gone * 7.0).max(0.0)) * (1.0 - ((w.gone - 0.7) / 0.3).clamp(0.0, 1.0));
+            self.drawer.words(easel, &w.words, w.at + Vec3::Y * k * RISE, self.sight.turn, tall, w.color);
+            w.gone < 1.0
+        });
         if let Some((won, words, t)) = &self.over {
             let k = (t * 3.0).min(1.0);
             let ink = if *won { Vec3::new(1.0, 0.8, 0.25) } else { Vec3::new(1.0, 0.3, 0.2) };
@@ -454,6 +477,12 @@ impl Session {
             Show::Flare(at, color, power) => {
                 sparks.flash(at, light(color) * 2.0, (power.sqrt() * 0.03).clamp(0.1, 3.0), 0.14);
                 self.flares.push(Flare { at, color: light(color), power, left: 1.0 });
+            }
+            Show::Words(at, words, color) => {
+                /// How tall the letters are, in metres.
+                const TALL: f32 = 0.42;
+                let off = Vec3::new(sparks.rng.range(-0.3, 0.3), 0.0, sparks.rng.range(-0.3, 0.3));
+                self.words.push(Rising { at: at + off, words, color: light(color) * 2.2, tall: TALL, gone: 0.0 });
             }
             Show::Toast(words, color) => hud.toast(words, light(color)),
             Show::Shake(k) => self.shake = (self.shake + k).min(3.0),

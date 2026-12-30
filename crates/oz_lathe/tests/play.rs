@@ -387,3 +387,50 @@ fn a_script_says_what_it_is() {
     assert_eq!(f.signals[0].0, "bitten");
     assert_eq!((f.functions[0].0.as_str(), f.functions[0].2.as_str(), f.functions[0].3), ("hurt", "Takes some health.", 10));
 }
+
+#[test]
+fn balls_on_a_grid_come_to_rest() {
+    // (The physics library lost count of a ball's contacts on such ground, and stopped over it.)
+    let mut e = with(|_, main| {
+        let cells: Vec<Cell> = (-8..8).flat_map(|x| (-8..8).map(move |z| Cell { at: [x, 0, z], tile: 0, turn: 0 })).collect();
+        main.add(1, Node::new(Kind::Grid, "Ground").with("cells", cells));
+        for i in 0..40 {
+            main.add(1, Node::new(Kind::Body, &format!("Ball {i}")).with("shape", "ball").with("size", [0.4; 3]).put((i % 7) as f32 * 0.5 - 1.5, 2.0 + i as f32 * 0.3, (i % 5) as f32 * 0.5 - 1.0));
+        }
+    });
+    run(&mut e, 600);
+    for i in 0..40 {
+        assert!(at(&e, &format!("Ball {i}")).y > 1.1, "ball {i} lies on top");
+    }
+}
+
+#[test]
+fn a_scene_that_is_put_in_is_what_stands_on_its_top() {
+    let mut e = with(|p, main| {
+        p.scripts.insert("door".into(), "local high = export(\"high\", 1, \"How far.\")\nfunction open() self.at += vec(0, high, 0) end".into());
+        p.scenes.insert("door".into(), Scene::new(Node::new(Kind::Solid, "Slab").runs("door").of("doors")));
+        p.scripts.insert("go".into(), "function start()\n    world.find(\"Front door\"):open()\n    name = world.find(\"Front door\").kind\n    tall = world.find(\"Front door\").at.y\nend".into());
+        main.add(1, Node::new(Kind::Scene, "Front door").with("scene", "door").var("high", 4.0).put(20.0, 0.0, 0.0));
+        main.add(1, Node::new(Kind::Group, "Go").runs("go"));
+    });
+    run(&mut e, 2);
+    assert_eq!(e.said(), vec![]);
+    assert_eq!(at(&e, "Front door"), Vec3::new(20.0, 4.0, 0.0));
+    assert_eq!(var(&e, "Go", "name"), "Solid");
+    assert_eq!(var(&e, "Go", "tall"), "4", "a vector's number can be asked for in one go");
+}
+
+#[test]
+fn a_question_waits_for_its_answer_and_a_table_is_kept() {
+    let mut e = with(|p, main| {
+        p.scripts.insert("talk".into(), "answer = \"\"\nfunction start()\n    local i, words = ask(\"MARN\", \"WILL YOU HELP?\", { \"YES\", \"NO\" })\n    answer = i .. words\n    save.set(\"bag\", { gold = 12, things = { \"key\", \"rope\" } })\n    local b = save.get(\"bag\")\n    answer ..= b.gold .. b.things[2]\nend".into());
+        main.add(1, Node::new(Kind::Group, "Talk").runs("talk"));
+    });
+    run(&mut e, 30);
+    let id = e.stage().lives.iter().find(|(_, l)| l.node.kind == Kind::Choices).map(|(id, _)| *id).expect("it is asked");
+    e.choose(id, 1, 0);
+    run(&mut e, 3);
+    assert_eq!(e.said(), vec![]);
+    assert_eq!(var(&e, "Talk", "answer"), "2NO12rope");
+    assert!(!e.stage().lives.contains_key(&id), "the question is gone");
+}

@@ -1,10 +1,10 @@
 //! A whole game as data, and the folder it is kept in: one readable file for each scene, model,
 //! sound and script, so that other editors and version control get on with it.
 
-use crate::{assets::{Model, Song, Sound, Sprite, Tiles}, doc::Shelf, kinds::Kind, scene::{Node, Scene}};
+use crate::{assets::{Model, Song, Sound, Sprite, Tiles}, doc::Shelf, kinds::Kind, scene::{Id, Node, Place, Scene, Spot, degrees}};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{borrow::Cow, collections::BTreeMap, fs, io, path::Path};
 
 /// Goes up when files of before, or players with the last version, would not be understood.
 pub const VERSION: u16 = 1;
@@ -112,6 +112,28 @@ pub fn clean(name: &str) -> String {
 }
 
 impl Project {
+    /// A node of a scene as it goes into the world. Another scene that is put in is there what
+    /// stands on its top, with the name, the place, the groups and the variables it was given.
+    pub fn made(&self, scene: &str, id: Id) -> Option<Cow<'_, Node>> {
+        self.turned_into(self.scenes.get(scene)?.node(id)?, 0)
+    }
+    fn turned_into<'a>(&'a self, node: &'a Node, deep: usize) -> Option<Cow<'a, Node>> {
+        /// A scene may have another on top, and that one another, but not without end.
+        const DEEP: usize = 4;
+        let Some(top) = (node.kind == Kind::Scene && deep < DEEP).then(|| self.scenes.get(node.word("scene"))?.top()).flatten() else { return Some(Cow::Borrowed(node)) };
+        let mut n = self.turned_into(top, deep + 1)?.into_owned();
+        let spot = n.place.upon(&Spot { at: node.place.at, turn: node.place.spin(), size: node.place.size });
+        (n.id, n.parent, n.name) = (node.id, node.parent, node.name.clone());
+        // (Left as it was written if there is nothing to add: a turn has many names in degrees.)
+        n.place = if top.place == Place::default() { node.place } else { Place { at: spot.at, turn: degrees(spot.turn), size: spot.size } };
+        n.hidden |= node.hidden;
+        n.groups.extend(node.groups.iter().filter(|g| !top.groups.contains(g)).cloned());
+        n.vars.extend(node.vars.iter().map(|(k, v)| (k.clone(), v.clone())));
+        if !node.script.is_empty() {
+            n.script.clone_from(&node.script);
+        }
+        Some(Cow::Owned(n))
+    }
     /// Something to begin with: ground, light and somebody to walk about.
     pub fn fresh(title: &str) -> Self {
         let mut p = Project::default();

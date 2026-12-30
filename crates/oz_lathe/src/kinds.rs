@@ -156,6 +156,8 @@ kinds! {
         pace: Sort::Number(0.0, 8.0, 0.05) => 1.0,
         /// Whether it throws a shadow.
         shadow: Sort::Flag => true,
+        /// The limb of the model it stands in that it goes along with: a sword in `arm_right`.
+        limb: Sort::Text => "",
     }], signals [
         /// A movement that does not go round has ended.
         clip_done(clip: "string")
@@ -237,6 +239,13 @@ kinds! {
         seed: Sort::Number(0.0, 9999.0, 1.0) => 1.0,
         /// How far from the middle it stays flat, in metres.
         flat: Sort::Number(0.0, 300.0, 1.0) => 12.0,
+        /// A road: it goes from place to place, and the ground is as high there as these are.
+        /// It may go back on itself, for a crossing.
+        road: Sort::Points => Vec::<glam::Vec3>::new(),
+        /// How wide the road is, in metres.
+        road_wide: Sort::Number(0.5, 40.0, 0.1) => 3.0,
+        /// The color of the road.
+        road_color: Sort::Color => "#a88c62",
         /// Its color low down.
         low: Sort::Color => "#4f8a3c",
         /// Its color on top.
@@ -480,7 +489,8 @@ kinds! {
 
     /// Words on the screen.
     Label in Screen, godot "Label", sign "A", props [HANG, props! {
-        /// What they say. `{score}` shows the variable `score` of this node, or of one it stands in.
+        /// What they say. `{score}` shows the variable `score` of this node, or of one it stands in;
+        /// `[jump]` shows the key or the pad button that is `jump` for whoever reads it.
         text: Sort::Text => "SCORE {score}",
         /// How tall they are.
         tall: Sort::Number(8.0, 200.0, 1.0) => 26.0,
@@ -536,6 +546,8 @@ kinds! {
         items: Sort::Text => "YES | NO",
         /// What is written above.
         title: Sort::Text => "",
+        /// Words between the title and the choices, as long as you like.
+        words: Sort::Text => "",
         /// Whether it is on the screen.
         open: Sort::Flag => true,
         /// Its color.

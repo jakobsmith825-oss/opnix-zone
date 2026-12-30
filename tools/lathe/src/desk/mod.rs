@@ -543,7 +543,7 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
         let input = if d.held && !d.halted { hands(&d.project, &kit, dt) } else { Input::default() };
         s.paused = d.halted;
         s.advance(dt, &[input], None);
-        s.show(dt, player::SHELF, &mut kit.easel, &mut kit.sparks, &mut kit.hud, &mut kit.speaker, &mut kit.shakes, &kit.settings);
+        s.show(dt, player::SHELF, &mut kit.easel, &mut kit.sparks, &mut kit.hud, &mut kit.speaker, &mut kit.shakes, &kit.settings, &kit.menu);
         kit.shell.free = s.choosing;
         let scale = kit.windows.single().map_or(1.0, |w| (w.width() / 1280.0).min(w.height() / 720.0).max(0.4));
         let mouse = kit.windows.single().ok().and_then(Window::cursor_position).map(|c| c / scale);

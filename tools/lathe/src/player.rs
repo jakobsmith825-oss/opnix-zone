@@ -344,7 +344,15 @@ fn round(mut t: ResMut<Table>, mut running: NonSendMut<Running>, mut room: ResMu
     }
     s.paused = room.paused && !room.online() || room.time() < 0.0;
     s.advance(dt, &inputs, Some(&mut room));
-    s.show(dt, SHELF, &mut kit.easel, &mut kit.sparks, &mut kit.hud, &mut kit.speaker, &mut kit.shakes, &kit.settings);
+    for said in std::mem::take(&mut s.log) {
+        // Players are not told of mistakes in scripts; whoever looks into the log is.
+        match (said.wrong, said.place) {
+            (true, Some((script, line))) => error!("{script}:{line}: {}", said.text),
+            (true, None) => error!("{}", said.text),
+            _ => info!("{}", said.text),
+        }
+    }
+    s.show(dt, SHELF, &mut kit.easel, &mut kit.sparks, &mut kit.hud, &mut kit.speaker, &mut kit.shakes, &kit.settings, &kit.menu);
     if !shell.busy() {
         let at = kit.windows.single().ok().and_then(Window::cursor_position).map(|p| p / kit.scale.0);
         let moved = at.is_some_and(|p| p.distance(t.pointer) > 0.5);

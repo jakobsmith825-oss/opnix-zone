@@ -78,6 +78,7 @@ Shows a model, and plays its movements.
 | `clip` | string | none | The movement it makes, from the model's own list. |
 | `pace` | number, 0 to 8 | 1 | How fast it makes it. |
 | `shadow` | boolean | true | Whether it throws a shadow. |
+| `limb` | string | none | The limb of the model it stands in that it goes along with: a sword in `arm_right`. |
 
 A function of one of these names in its script is called when it happens; others listen with `node:on("name", function)`.
 
@@ -156,6 +157,9 @@ The land: hills from a number, with a flat place in the middle to build on if yo
 | `apart` | number, 4 to 300 | 42 | How far apart they are, in metres. |
 | `seed` | number, 0 to 9999 | 1 | Another number is another land. |
 | `flat` | number, 0 to 300 | 12 | How far from the middle it stays flat, in metres. |
+| `road` | {vector} | none | A road: it goes from place to place, and the ground is as high there as these are.  It may go back on itself, for a crossing. |
+| `road_wide` | number, 0.5 to 40 | 3 | How wide the road is, in metres. |
+| `road_color` | color | `#a88c62` | The color of the road. |
 | `low` | color | `#4f8a3c` | Its color low down. |
 | `top` | color | `#b8b0a0` | Its color on top. |
 | `water` | number, -200 to 120 | -200 | How high water stands. Below the lowest ground there is none. |
@@ -416,7 +420,7 @@ Words on the screen.
 |---|---|---|---|
 | `anchor` | "top left" \| "top" \| "top right" \| "left" \| "middle" \| "right" \| "bottom left" \| "bottom" \| "bottom right" | "top left" | The corner, side or middle of the screen it hangs from. |
 | `offset` | vector | 24, 24, 0 | How far right and down from there, on a screen 1280 wide and 720 high. |
-| `text` | string | "SCORE {score}" | What they say. `{score}` shows the variable `score` of this node, or of one it stands in. |
+| `text` | string | "SCORE {score}" | What they say. `{score}` shows the variable `score` of this node, or of one it stands in;  `[jump]` shows the key or the pad button that is `jump` for whoever reads it. |
 | `tall` | number, 8 to 200 | 26 | How tall they are. |
 | `color` | color | `#ffffff` | Their color. |
 | `loud` | boolean | false | The heavy, leaning letters. |
@@ -480,6 +484,7 @@ Things to choose from, with a controller, the keys or the mouse. Everybody waits
 | `offset` | vector | 24, 24, 0 | How far right and down from there, on a screen 1280 wide and 720 high. |
 | `items` | string | "YES \| NO" | What there is to choose, parted by `\|`. |
 | `title` | string | none | What is written above. |
+| `words` | string | none | Words between the title and the choices, as long as you like. |
 | `open` | boolean | true | Whether it is on the screen. |
 | `color` | color | `#ffc43c` | Its color. |
 

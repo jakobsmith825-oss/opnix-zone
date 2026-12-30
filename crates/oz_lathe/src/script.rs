@@ -36,11 +36,25 @@ pub const HOOKS: &[(&str, &str, &str)] = &[
 pub const WORDS: &[(&str, &str, &str, &str)] = &[
     ("self", "", "Node", "The node this script runs on."),
     ("wait", "seconds: number?", "", "Pauses here, while everything else goes on. Without a number, until the next step."),
+    ("ask", "title: string, words: string, choices: {string}?", "(number, string, Player)", "Shows words and what one can answer, and waits until somebody has. Gives which one, counted from 1, its words, and who. Everybody else waits too.\n`if ask(\"OLD MARN\", \"WILL YOU HELP US?\", { \"YES\", \"NO\" }) == 1 then ... end`"),
     ("export", "name: string, usual: any, about: string, low: number?, high: number?", "any", "A value that is set in the inspector, for each node. It is a variable from then on.\nFor names of things say which: `export(\"drops\", \"coin\", \"What it leaves\", \"scene\")`."),
     ("signal", "name: string, about: string, ...", "", "Says that this script sends a signal, so that others see it listed. Send it with `self:send(name, ...)`."),
     ("after", "seconds: number, what: function", "", "Calls a function later, unless this node is gone by then."),
     ("every", "seconds: number, what: function", "", "Calls a function again and again, until it gives `false` or this node is gone."),
 ];
+
+/// [`WORDS`]' `ask`, which is made of the rest.
+const ASK: &str = r##"
+local open = ...
+function ask(title, words, choices)
+    local box = open(tostring(title), tostring(words), table.concat(choices or { "GO ON" }, "|"))
+    local index, item, who
+    box:on("choose", function(i, w, p) index, item, who = i, w, p end)
+    while index == nil do wait() end
+    box:remove()
+    return index, item, who
+end
+"##;
 
 /// So long may one call take before it is stopped.
 const PATIENCE: Duration = Duration::from_millis(250);
@@ -229,8 +243,8 @@ impl Cx {
         self.say(Said::error(&text));
     }
 
-    /// Runs a function beside everything else: it may wait. Gives its first result if it is done.
-    pub fn launch(&self, lua: &Lua, who: Id, what: Function, args: MultiValue) -> Option<L> {
+    /// Runs a function beside everything else: it may wait. Gives its results if it is done.
+    pub fn launch(&self, lua: &Lua, who: Id, what: Function, args: MultiValue) -> Option<MultiValue> {
         let thread = match lua.create_thread(what) {
             Ok(t) => t,
             Err(e) => {
@@ -240,14 +254,14 @@ impl Cx {
         };
         self.go_on(who, thread, args)
     }
-    fn go_on(&self, who: Id, thread: Thread, args: MultiValue) -> Option<L> {
+    fn go_on(&self, who: Id, thread: Thread, args: MultiValue) -> Option<MultiValue> {
         match self.within(who, || thread.resume::<MultiValue>(args)) {
             Ok(out) if thread.status() == ThreadStatus::Resumable => {
                 let pause = out.front().and_then(value_of).map_or(0.0, |v| v.number());
                 self.sleepers.borrow_mut().push(Sleeper { thread, who, due: self.clock.get() + pause.max(0.0) });
                 None
             }
-            Ok(out) => Some(out.front().cloned().unwrap_or(L::Nil)),
+            Ok(out) => Some(out),
             Err(e) => {
                 self.trouble(&e);
                 None
@@ -470,7 +484,8 @@ fn get_any(lua: &Lua, cx: &Cx, id: Id, name: &str) -> mlua::Result<L> {
             if args.front().and_then(|a| a.as_userdata()?.borrow::<Handle>().ok().map(|n| n.0 == id)) == Some(true) {
                 args.pop_front();
             }
-            crate::script::cx(lua).within(id, || f.call::<MultiValue>(args))
+            // (On its own: it may `wait`, and then the one who called goes on without it.)
+            Ok(crate::script::cx(lua).launch(lua, id, f.clone(), args).unwrap_or_default())
         }).map(L::Function),
         Some(v) if !v.is_nil() => Ok(v),
         _ => {
@@ -588,12 +603,34 @@ impl Engine {
             }
         }
         let meta = lua.create_table()?;
-        meta.set("__index", vectors)?;
+        // (`self.at.y` in one go is looked up as if it were the name of a library, and then a
+        // vector does not know its own numbers. So they are told here once more.)
+        meta.set("__index", lua.create_function(move |_, (v, name): (mlua::Vector, mlua::LuaString)| Ok(match name.as_bytes().as_ref() {
+            b"x" => L::Number(v.x() as f64),
+            b"y" => L::Number(v.y() as f64),
+            b"z" => L::Number(v.z() as f64),
+            _ => vectors.raw_get::<L>(name)?,
+        }))?)?;
         lua.set_type_metatable::<mlua::Vector>(Some(meta));
         lua.load("function wait(seconds) return coroutine.yield(seconds or 0) end").set_name("=wait").exec()?;
+        let open = lua.create_function(|lua, (title, words, items): (String, String, String)| {
+            let cx = crate::script::cx(lua);
+            let mut s = cx.stage.borrow_mut();
+            let top = s.top;
+            let node = crate::scene::Node::new(crate::kinds::Kind::Choices, "Ask").with("anchor", "bottom").with("offset", Vec3::new(0.0, -46.0, 0.0)).with("title", title).with("words", words).with("items", items);
+            let id = s.plant(node, top, ("".into(), 0), None);
+            drop(s);
+            api::NodeRef(id).into_lua(lua)
+        })?;
+        lua.load(ASK).set_name("=ask").call::<()>(open)?;
         globals.raw_set("export", lua.create_function(|lua, (name, usual, _about): (String, L, Option<String>)| {
             let cx = crate::script::cx(lua);
             let id = cx.now.get();
+            // Others would read the engine's own instead.
+            let taken = api::FIELDS.iter().any(|f| f.name == name) || api::READ_ONLY.iter().any(|f| f.0 == name) || cx.stage.borrow().lives.get(&id).is_some_and(|l| l.node.kind.prop(&name).is_some());
+            if taken {
+                return Err(mlua::Error::runtime(format!("every node like this has a `{name}` already: choose another name to export")));
+            }
             let set = cx.stage.borrow().lives.get(&id).and_then(|l| l.node.vars.get(&name).cloned());
             let v = match set {
                 // A color's name is as good as the color.
@@ -629,7 +666,7 @@ impl Engine {
     }
 
     fn compile(&self, which: impl Fn(&str) -> bool) {
-        let compiler = Compiler::new().set_optimization_level(1).set_debug_level(1);
+        let compiler = Compiler::new().set_optimization_level(1).set_debug_level(1).set_mutable_globals(["self"]);
         let project = self.cx.stage.borrow().project.clone();
         self.cx.codes.borrow_mut().retain(|name, _| project.scripts.contains_key(name));
         for (name, text) in project.scripts.iter().filter(|(n, _)| which(n)) {
@@ -802,7 +839,7 @@ impl Engine {
             }
             if let Some((what, again)) = l.what {
                 let out = cx.launch(lua, l.who, what.clone(), MultiValue::new());
-                if again > 0.0 && !matches!(out, Some(L::Boolean(false))) {
+                if again > 0.0 && !matches!(out.as_ref().and_then(|o| o.front()), Some(L::Boolean(false))) {
                     cx.laters.borrow_mut().push(Later { due: (l.due + again).max(now - again), who: l.who, remove: false, what: Some((what, again)) });
                 }
             }
@@ -837,21 +874,24 @@ impl Engine {
             let Edit::Node { scene, node, .. } = e else { continue };
             let old = was.scenes.get(scene).and_then(|s| s.node(node.id)).cloned();
             let Some(old) = old else { continue };
-            let live: Vec<Id> = self.cx.stage.borrow().lives.iter().filter(|(_, l)| *l.from.0 == **scene && l.from.1 == node.id).map(|(id, _)| *id).collect();
-            for id in live {
+            // It itself, and what stands on top of a scene also wherever that scene is put in.
+            let top = node.parent == 0;
+            let placed = |l: &crate::stage::Live| top && project.scenes.get(&*l.from.0).and_then(|s| s.node(l.from.1)).is_some_and(|n| n.kind == crate::kinds::Kind::Scene && n.word("scene") == scene.as_str());
+            let live: Vec<(Id, bool)> = self.cx.stage.borrow().lives.iter().filter_map(|(id, l)| if *l.from.0 == **scene && l.from.1 == node.id { Some((*id, true)) } else { placed(l).then_some((*id, false)) }).collect();
+            for (id, itself) in live {
                 let mut stage = self.cx.stage.borrow_mut();
-                for p in node.kind.props().filter(|p| node.get(p.name) != old.get(p.name)) {
+                for p in node.kind.props().filter(|p| node.kind != crate::kinds::Kind::Scene && node.get(p.name) != old.get(p.name)) {
                     stage.set(id, p.name, node.get(p.name));
                 }
                 if node.place != old.place && old.parent != 0 {
                     stage.place(id, node.place);
                 }
-                if let Some(l) = stage.lives.get_mut(&id) {
+                if itself && let Some(l) = stage.lives.get_mut(&id) {
                     l.node.hidden = node.hidden;
                     l.node.vars.clone_from(&node.vars);
                 }
                 drop(stage);
-                if let Some(m) = self.cx.minds.borrow().get(&id) {
+                if itself && let Some(m) = self.cx.minds.borrow().get(&id) {
                     for (k, v) in node.vars.iter().filter(|(k, v)| old.vars.get(*k) != Some(v)) {
                         if let Ok(v) = told_of(&self.lua, v.clone()) {
                             let _ = m.env.raw_set(k.as_str(), v);

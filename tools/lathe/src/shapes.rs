@@ -287,6 +287,7 @@ pub fn land(node: &Node) -> Sculpt {
     let relief = Relief::of(node);
     let mut out = Sculpt::new();
     let (low, top, high) = (light(node.vec("low")), light(node.vec("top")), node.number("high").max(0.01));
+    let (road, road_wide) = (light(node.vec("road_color")), node.number("road_wide"));
     let places: Vec<Vec3> = (0..relief.points * relief.points).map(|i| relief.point(i % relief.points, i / relief.points)).collect();
     let mut normals = vec![Vec3::ZERO; places.len()];
     let mut index = Vec::new();
@@ -301,6 +302,9 @@ pub fn land(node: &Node) -> Sculpt {
         let k = oz_arcade::sky::step(0.25, 0.75, p.y / high + oz_arcade::sky::noise(*p * 0.11, 5) * 0.4 - 0.2);
         let steep = oz_arcade::sky::step(0.80, 0.62, n.y);
         let c = low.lerp(top, k).lerp(top * 0.55, steep) * (0.8 + 0.4 * oz_arcade::sky::noise(*p * 0.5, 9));
+        // Worn along the edges, so that the road does not look drawn with a ruler.
+        let worn = oz_arcade::sky::noise(*p * 0.8, 3) - 0.5;
+        let c = oz_lathe::land::road(node, p.x, p.z).map_or(c, |(far, _)| c.lerp(road * (0.8 + 0.4 * oz_arcade::sky::noise(*p * 0.9, 7)), oz_arcade::sky::step(0.65, 0.35, far / road_wide + worn * 0.35)));
         [c.x, c.y, c.z, 1.0]
     }).collect();
     out.of(surface(&node.text("surface")));

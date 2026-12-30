@@ -2,6 +2,7 @@
 //! and learnt from, and a test plays every one of them.
 
 pub mod coin_dash;
+pub mod lanternwood;
 
 use oz_lathe::{
     kinds::Kind,
@@ -24,6 +25,7 @@ pub struct Demo {
 /// All of them.
 pub const DEMOS: &[Demo] = &[
     Demo { id: "coin_dash", kind: "3D PLATFORMER", teaches: "PLAYERS, COINS, ENEMIES, MOVING PLATFORMS, CO-OP", make: coin_dash::make },
+    Demo { id: "lanternwood", kind: "OPEN WORLD RPG", teaches: "QUESTS, TALKING, SHOPS, A BAG, LEVELS, SPELLS, A DUNGEON, A BOSS, SAVING", make: lanternwood::make },
 ];
 
 /// By its name.
@@ -72,7 +74,7 @@ mod tests {
             for (name, text) in &p.scripts {
                 assert_eq!(check(name, text), None, "{}", d.id);
             }
-            let scenes = if p.about.levels.is_empty() { vec![p.about.start.clone()] } else { p.about.levels.clone() };
+            let scenes: Vec<String> = p.scenes.iter().filter(|(_, s)| s.nodes.iter().any(|n| n.kind == Kind::Start)).map(|s| s.0.clone()).collect();
             for s in scenes {
                 let mut e = Engine::new(p.clone(), 1, BTreeMap::new());
                 for who in 0..p.about.most.min(2) {
@@ -84,5 +86,48 @@ mod tests {
                 assert!(e.stage().ended.is_none() || p.about.most == 0, "{} {s} is over before anybody did a thing", d.id);
             }
         }
+    }
+
+    #[test]
+    fn the_whole_story_of_lanternwood_can_be_played() {
+        let mut p = lanternwood::make();
+        p.scripts.insert("tour".into(), include_str!("demos/lanternwood/tour.luau").into());
+        for s in ["vale", "crypt"] {
+            p.scenes.get_mut(s).unwrap().add(TOP, n(Kind::Group, "Tour").runs("tour"));
+        }
+        let mut e = Engine::new(Arc::new(p.sane()), 1, BTreeMap::new());
+        e.join(Person::new(0, "ANN", glam::Vec3::ONE));
+        e.join(Person::new(1, "BOB", glam::Vec3::ONE));
+        e.open("vale");
+        let mut dice = oz_core::rng::Rng::new(3);
+        /// So many steps the story may take: ten minutes.
+        const LONG: usize = 60 * 600;
+        for step in 0..LONG {
+            // Somebody hammers on everything, and answers whatever is asked.
+            if step % 7 == 0 {
+                let mut s = e.stage_mut();
+                for who in 0..2 {
+                    let h = &mut s.person_mut(who).unwrap().hands;
+                    let key = dice.below(9);
+                    h.taps[key] = h.taps[key].wrapping_add(1);
+                    h.step = glam::Vec2::new(dice.range(-1.0, 1.0), dice.range(-1.0, 1.0));
+                    h.yaw = dice.range(-3.0, 3.0);
+                }
+            }
+            let open = e.stage().lives.iter().find(|(_, l)| l.node.kind == Kind::Choices && l.node.on("open")).map(|(id, l)| (*id, l.node.text("items").split('|').count(), l.node.text("title")));
+            if let Some((id, many, title)) = open {
+                // (Not to the stone that forgets everything.)
+                let index = if title == "THE FIRST STONE" || title == "OLD MARN" || dice.chance(0.6) { 0 } else { dice.below(many) };
+                e.choose(id, index, 0);
+            }
+            e.step();
+            let wrong: Vec<_> = e.said().into_iter().filter(|s| s.wrong).collect();
+            assert_eq!(wrong, vec![], "after {} seconds", step / 60);
+            if let Some(end) = &e.stage().ended {
+                assert!(end.won, "won");
+                return;
+            }
+        }
+        panic!("the story has no end");
     }
 }

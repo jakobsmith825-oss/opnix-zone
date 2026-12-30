@@ -141,6 +141,8 @@ declare fx: {
     burst: (at: vector, color: (vector | string)?, many: number?, speed: number?) -> (),
     --- Fire, smoke and pieces, so many metres large. The view shakes for those who are near.
     blast: (at: vector, size: number?, color: (vector | string)?) -> (),
+    --- Words that rise from a place and fade: how hard a hit was, what was found.
+    words: (at: vector, words: string, color: (vector | string)?) -> (),
     --- A puff of dust or smoke.
     puff: (at: vector, color: (vector | string)?, many: number?, size: number?) -> (),
     --- A ring of light that runs outward so far.
@@ -163,7 +165,8 @@ declare game: {
 }
 
 declare save: {
-    --- Keeps something for the next time this game is played: a number, words, or yes and no.
+    --- Keeps something for the next time this game is played: a number, words, yes and no, or a table of these.
+    --- `save.set("bag", { gold = 12, things = { "sword", "key" } })`
     set: (name: string, value: any) -> (),
     --- What was kept, or `usual` if there is nothing yet.
     get: (name: string, usual: any?) -> any,
@@ -219,6 +222,9 @@ declare world: {
 declare self: Node
 --- Pauses here, while everything else goes on. Without a number, until the next step.
 declare wait: (seconds: number?) -> ()
+--- Shows words and what one can answer, and waits until somebody has. Gives which one, counted from 1, its words, and who. Everybody else waits too.
+--- `if ask("OLD MARN", "WILL YOU HELP US?", { "YES", "NO" }) == 1 then ... end`
+declare ask: (title: string, words: string, choices: { string}?): (number }, string, Player) -> ()
 --- A value that is set in the inspector, for each node. It is a variable from then on.
 --- For names of things say which: `export("drops", "coin", "What it leaves", "scene")`.
 declare export: (name: string, usual: any, about: string, low: number?, high: number?) -> any

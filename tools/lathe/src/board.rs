@@ -11,6 +11,9 @@ use oz_lathe::{
 /// How tall a line of choices is, and the box around them, in the units of the screen.
 const ROW: f32 = 40.0;
 const EDGE: f32 = 26.0;
+/// How tall a line of words above them is, and how many letters it may have.
+const LINE: f32 = 28.0;
+const MOST_LETTERS: usize = 62;
 
 /// Where a node hangs, by the name of its anchor.
 pub fn hangs(n: &Node) -> At {
@@ -57,19 +60,55 @@ fn shown(stage: &Stage, l: &Live, me: u8) -> bool {
     true
 }
 
+/// The name of a key or a button, by the action it is for.
+pub type Keys<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// Words with `[jump]` in them become words with the name of the key.
+pub fn keyed(text: &str, keys: Keys) -> String {
+    let mut out = String::new();
+    let mut left = text;
+    while let Some(i) = left.find('[') {
+        let Some(end) = left[i..].find(']') else { break };
+        out.push_str(&left[..i]);
+        let word = &left[i + 1..i + end];
+        out.push_str(&keys(word).unwrap_or_else(|| format!("[{word}]")));
+        left = &left[i + end + 1..];
+    }
+    out + left
+}
+
+/// Words in lines of at most so many letters.
+fn folded(text: &str, most: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in text.lines() {
+        let mut line = String::new();
+        for w in part.split_whitespace() {
+            if !line.is_empty() && line.chars().count() + 1 + w.chars().count() > most {
+                out.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(w);
+        }
+        out.push(line);
+    }
+    out
+}
+
 /// Everything flat, for this player.
-pub fn show(stage: &Stage, me: u8, hud: &mut Hud) {
+pub fn show(stage: &Stage, me: u8, hud: &mut Hud, keys: Keys) {
     // (Plates first: what is asked for later lies on top.)
     for pass in 0..2 {
         for l in stage.lives.values().filter(|l| l.node.kind.flat() && (l.node.kind == Kind::Panel) == (pass == 0)) {
             if shown(stage, l, me) {
-                node(stage, l, hud);
+                node(stage, l, hud, keys);
             }
         }
     }
 }
 
-fn node(stage: &Stage, l: &Live, hud: &mut Hud) {
+fn node(stage: &Stage, l: &Live, hud: &mut Hud, keys: Keys) {
     let n = &l.node;
     let at = hangs(n);
     let off = n.vec("offset").truncate();
@@ -77,7 +116,7 @@ fn node(stage: &Stage, l: &Live, hud: &mut Hud) {
     let corner = |size: Vec2| off - size * share(at);
     match n.kind {
         Kind::Label => {
-            let text = l.shown.clone().unwrap_or_else(|| n.text("text"));
+            let text = keyed(l.shown.as_deref().unwrap_or_else(|| n.word("text")), keys);
             let tall = n.number("tall");
             for (i, line) in text.lines().enumerate() {
                 hud.write(at, off + Vec2::Y * (i as f32 * tall * 1.25), tall, light(n.vec("color")), n.number("cover"), line, n.on("loud"));
@@ -130,14 +169,21 @@ pub fn choices(stage: &Stage, id: Id, items: &[String], cursor: usize, mouse: Op
     let n = &stage.lives.get(&id)?.node;
     let title = n.text("title");
     let accent = light(n.vec("color"));
-    let long = items.iter().map(String::len).max().unwrap_or(4).max(title.len() * 5 / 4) as f32;
-    let head = if title.is_empty() { 0.0 } else { ROW * 1.3 };
+    let words = folded(n.word("words"), MOST_LETTERS);
+    let long = items.iter().map(String::len).max().unwrap_or(4).max(title.len() * 5 / 4).max(words.iter().map(String::len).max().unwrap_or(0)) as f32;
+    let above = if title.is_empty() { 0.0 } else { ROW * 1.3 };
+    let head = above + if n.word("words").is_empty() { 0.0 } else { words.len() as f32 * LINE + EDGE * 0.6 };
     let size = Vec2::new(long * 13.0 + EDGE * 4.0, items.len() as f32 * ROW + EDGE * 2.0 + head);
     let at = hangs(n);
     let corner = n.vec("offset").truncate() - size * share(at);
     hud.plate(at, corner, size, Vec3::new(0.012, 0.016, 0.03), 0.88, 14.0);
     if !title.is_empty() {
         hud.write(At::Share(share(at)), pin(hud, corner + Vec2::new(size.x * 0.5, EDGE + ROW * 0.4)), 26.0, accent, 1.0, title, true);
+    }
+    if !n.word("words").is_empty() {
+        for (i, line) in words.iter().enumerate() {
+            hud.write(At::Share(share(at)), pin(hud, corner + Vec2::new(size.x * 0.5, EDGE + above + (i as f32 + 0.3) * LINE)), 20.0, Vec3::new(0.78, 0.82, 0.9), 1.0, line.as_str(), false);
+        }
     }
     let mut over = None;
     for (i, item) in items.iter().enumerate() {

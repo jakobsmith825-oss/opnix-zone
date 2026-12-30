@@ -19,6 +19,58 @@ pub struct NodeRef(pub Id);
 /// Somebody who plays, as scripts hold them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlayerRef(pub u8);
+/// What stands before a table that is kept as words.
+const TABLE: &str = "\u{1}table:";
+const UNKEPT: &str = "only numbers, words, true or false, and tables of these can be kept";
+
+/// A table as JSON. Lists stay lists.
+fn packed(v: &L, deep: usize) -> mlua::Result<serde_json::Value> {
+    use serde_json::Value as J;
+    /// Tables in tables no deeper than this: one that holds itself would never end.
+    const DEEP: usize = 12;
+    if deep > DEEP {
+        return wrong("this table holds itself, or too many others in each other");
+    }
+    Ok(match v {
+        L::Boolean(b) => J::Bool(*b),
+        L::Integer(n) => J::from(*n),
+        L::Number(n) => J::from(*n),
+        L::String(s) => J::String(s.to_string_lossy()),
+        L::Table(t) => {
+            let long = t.raw_len();
+            let pairs: Vec<(L, L)> = t.pairs::<L, L>().flatten().collect();
+            if long > 0 && pairs.len() == long {
+                J::Array((1..=long).map(|i| packed(&t.raw_get::<L>(i)?, deep + 1)).collect::<mlua::Result<_>>()?)
+            } else {
+                let mut all = serde_json::Map::new();
+                for (k, v) in pairs {
+                    let L::String(k) = k else { return wrong("the names in a table that is kept must be words, or it must be a list without gaps") };
+                    all.insert(k.to_string_lossy(), packed(&v, deep + 1)?);
+                }
+                J::Object(all)
+            }
+        }
+        _ => return wrong(UNKEPT),
+    })
+}
+fn unpacked(lua: &Lua, v: &serde_json::Value) -> mlua::Result<L> {
+    use serde_json::Value as J;
+    Ok(match v {
+        J::Null => L::Nil,
+        J::Bool(b) => L::Boolean(*b),
+        J::Number(n) => L::Number(n.as_f64().unwrap_or(0.0)),
+        J::String(s) => L::String(lua.create_string(s)?),
+        J::Array(all) => L::Table(lua.create_sequence_from(all.iter().map(|v| unpacked(lua, v)).collect::<mlua::Result<Vec<_>>>()?)?),
+        J::Object(all) => {
+            let t = lua.create_table()?;
+            for (k, v) in all {
+                t.raw_set(k.as_str(), unpacked(lua, v)?)?;
+            }
+            L::Table(t)
+        }
+    })
+}
+
 /// A vector, as scripts hold it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct V(pub Vec3);
@@ -333,6 +385,8 @@ pub fn all() -> Vec<Made> {
             fn burst(at: V, color: Option<Ink>, many: Option<f32>, speed: Option<f32>) -> () { cx.stage.borrow_mut().tell(None, Show::Burst(at.0, color.map_or(Vec3::new(1.0, 0.8, 0.4), |c| c.0), many.unwrap_or(24.0).clamp(0.0, 300.0) as u16, speed.unwrap_or(5.0))); Ok(()) }
             /// Fire, smoke and pieces, so many metres large. The view shakes for those who are near.
             fn blast(at: V, size: Option<f32>, color: Option<Ink>) -> () { cx.stage.borrow_mut().tell(None, Show::Blast(at.0, color.map_or(Vec3::new(1.0, 0.55, 0.2), |c| c.0), size.unwrap_or(2.0).clamp(0.1, 40.0))); Ok(()) }
+            /// Words that rise from a place and fade: how hard a hit was, what was found.
+            fn words(at: V, words: String, color: Option<Ink>) -> () { cx.stage.borrow_mut().tell(None, Show::Words(at.0, words.chars().take(60).collect(), color.map_or(Vec3::ONE, |c| c.0))); Ok(()) }
             /// A puff of dust or smoke.
             fn puff(at: V, color: Option<Ink>, many: Option<f32>, size: Option<f32>) -> () { cx.stage.borrow_mut().tell(None, Show::Puff(at.0, color.map_or(Vec3::splat(0.6), |c| c.0), many.unwrap_or(8.0).clamp(0.0, 100.0) as u16, size.unwrap_or(0.4))); Ok(()) }
             /// A ring of light that runs outward so far.
@@ -353,9 +407,14 @@ pub fn all() -> Vec<Made> {
             fn flash(color: Option<Ink>, strong: Option<f32>) -> () { cx.stage.borrow_mut().tell(None, Show::Flash(color.map_or(Vec3::ONE, |c| c.0), strong.unwrap_or(0.4).clamp(0.0, 0.8))); Ok(()) }
         }
         "save" false {
-            /// Keeps something for the next time this game is played: a number, words, or yes and no.
+            /// Keeps something for the next time this game is played: a number, words, yes and no, or a table of these.
+            /// `save.set("bag", { gold = 12, things = { "sword", "key" } })`
             fn set(name: String, value: L) -> () {
-                let v = if value.is_nil() { None } else { Some(value_of(&value).filter(|v| matches!(v, Value::Number(_) | Value::Text(_) | Value::Flag(_))).ok_or_else(|| mlua::Error::runtime("only numbers, words, and true or false can be kept"))?) };
+                let v = match &value {
+                    L::Nil => None,
+                    L::Table(_) => Some(Value::Text(format!("{TABLE}{}", packed(&value, 0)?))),
+                    v => Some(value_of(v).filter(|v| matches!(v, Value::Number(_) | Value::Text(_) | Value::Flag(_))).ok_or_else(|| mlua::Error::runtime(UNKEPT))?),
+                };
                 let mut saves = cx.saves.borrow_mut();
                 match v { Some(v) => saves.0.insert(name, v), None => saves.0.remove(&name) };
                 saves.1 = true;
@@ -364,7 +423,11 @@ pub fn all() -> Vec<Made> {
             /// What was kept, or `usual` if there is nothing yet.
             fn get(name: String, usual: Option<L>) -> L {
                 let v = cx.saves.borrow().0.get(&name).cloned();
-                match v { Some(v) => told_of(lua, v), None => Ok(usual.unwrap_or(L::Nil)) }
+                match v {
+                    Some(Value::Text(t)) if t.starts_with(TABLE) => unpacked(lua, &serde_json::from_str(&t[TABLE.len()..]).unwrap_or_default()),
+                    Some(v) => told_of(lua, v),
+                    None => Ok(usual.unwrap_or(L::Nil)),
+                }
             }
             /// Keeps a number if it is higher than the one kept. True if it was: a new best.
             fn best(name: String, value: f32) -> bool {

@@ -52,7 +52,21 @@ pub struct Drawer {
     grids: HashMap<Id, (u32, Vec<(String, Vec3)>)>,
     used: HashMap<String, f32>,
     clock: f32,
+    /// How each model that moves stands, and stood when its movement became another.
+    poses: HashMap<Id, Posed>,
 }
+
+type Pose = Vec<(String, Quat, Vec3)>;
+
+#[derive(Default)]
+struct Posed {
+    clip: String,
+    now: Pose,
+    from: Pose,
+    since: f32,
+}
+/// So many seconds one movement takes to become another.
+const BLEND: f32 = 0.13;
 
 impl Drawer {
     /// Another scene: nothing that was remembered of nodes counts any more.
@@ -61,6 +75,7 @@ impl Drawer {
         self.legs.clear();
         self.due.clear();
         self.grids.clear();
+        self.poses.clear();
     }
     /// The project is another, or has changed.
     pub fn follow(&mut self, project: &Arc<Project>) {
@@ -138,12 +153,38 @@ impl Drawer {
             Kind::Model => {
                 let name = n.text("model");
                 let Some(m) = stage.project.models.get(&name) else { return };
-                let clip = n.text("clip");
                 let paint = tint(light(n.vec("color")), n.number("glow"));
-                if clip.is_empty() && let Some((clip, t)) = self.by_itself(stage, id, l, m, how.dt) {
-                    return self.model(easel, &name, m, Some(&clip), t, at, paint, n.on("shadow"));
+                // In the hand of what it stands in.
+                let mut at = at;
+                let limb = n.word("limb");
+                if !limb.is_empty()
+                    && let Some(up) = stage.lives.get(&n.parent)
+                    && let Some((_, turn, shift)) = self.poses.get(&n.parent).and_then(|p| p.now.iter().find(|p| p.0 == limb))
+                {
+                    let own = Transform { translation: n.place.at, rotation: n.place.spin(), scale: n.place.size };
+                    at = place(&up.was.toward(&up.spot, how.k)) * Transform::from_translation(*shift).with_rotation(*turn) * own;
                 }
-                self.model(easel, &name, m, Some(&clip), l.clock, at, paint, n.on("shadow"));
+                if m.clips.is_empty() && m.limbs.is_empty() {
+                    return self.model(easel, &name, m, None, 0.0, at, paint, n.on("shadow"));
+                }
+                let (clip, t) = if n.is("clip", "") { self.by_itself(stage, id, l, m, how.dt).unwrap_or_default() } else { (n.text("clip"), l.clock) };
+                let mut pose = m.pose(m.clips.iter().find(|c| c.name == clip), t);
+                // One movement becomes the other; it does not jump there.
+                let p = self.poses.entry(id).or_default();
+                if p.clip != clip {
+                    (p.from, p.since, p.clip) = (std::mem::take(&mut p.now), self.clock, clip);
+                }
+                let k = (self.clock - p.since) / BLEND;
+                if k < 1.0 {
+                    let k = k * k * (3.0 - 2.0 * k);
+                    for (limb, turn, shift) in &mut pose {
+                        if let Some((_, q, s)) = p.from.iter().find(|f| f.0 == *limb) {
+                            (*turn, *shift) = (q.slerp(*turn, k), s.lerp(*shift, k));
+                        }
+                    }
+                }
+                p.now.clone_from(&pose);
+                self.posed(easel, &name, m, pose, at, paint, n.on("shadow"));
             }
             Kind::Sprite => {
                 let name = n.text("sprite");
@@ -263,9 +304,19 @@ impl Drawer {
     /// A model, limb by limb.
     #[allow(clippy::too_many_arguments)]
     pub fn model(&mut self, easel: &mut Easel, name: &str, m: &Model, clip: Option<&str>, t: f32, at: Transform, paint: Paint, shadow: bool) {
-        let mark = self.mark("m", name, m);
         let clip = clip.and_then(|c| m.clips.iter().find(|k| k.name == c));
-        for (limb, turn, shift) in m.pose(clip, t) {
+        self.posed(easel, name, m, m.pose(clip, t), at, paint, shadow);
+    }
+    /// Words that look at the eye, turned like this.
+    pub fn words(&mut self, easel: &mut Easel, text: &str, at: Vec3, turn: Quat, tall: f32, color: Vec3) {
+        let name = format!("words {text}");
+        self.need(easel, &name, || shapes::words(text));
+        easel.put_light(&name, Transform { translation: at, rotation: turn, scale: Vec3::splat(tall) }, Paint::Light(color));
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn posed(&mut self, easel: &mut Easel, name: &str, m: &Model, pose: Pose, at: Transform, paint: Paint, shadow: bool) {
+        let mark = self.mark("m", name, m);
+        for (limb, turn, shift) in pose {
             let shape = format!("model {mark:x} {limb}");
             self.need(easel, &shape, || shapes::limb(m, &limb));
             let at = at * Transform::from_translation(shift).with_rotation(turn);

@@ -464,11 +464,12 @@ mod tests {
         let mut g = Gizmo { step: 0.5, ..Gizmo::default() };
         let (from, tip) = (l.spot(Vec3::X * 0.8).unwrap(), l.spot(Vec3::X * 2.8).unwrap());
         let mut last = None;
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
             let p = ui.painter().clone();
             g.show(&p, &l, Vec3::ZERO, Quat::IDENTITY, Some(from), true, true, false);
             last = g.show(&p, &l, Vec3::ZERO, Quat::IDENTITY, Some(tip), true, false, false).0;
         });
+        out.textures_delta.clear();
         let Some(Pull::By(v)) = last else { panic!("{last:?}") };
         assert!((v - Vec3::X * 2.0).length() < 0.1, "{v}");
     }

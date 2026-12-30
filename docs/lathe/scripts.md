@@ -31,6 +31,10 @@ The node this script runs on.
 **`wait(seconds: number?)`**  
 Pauses here, while everything else goes on. Without a number, until the next step.
 
+**`ask(title: string, words: string, choices: {string}?): (number, string, Player)`**  
+Shows words and what one can answer, and waits until somebody has. Gives which one, counted from 1, its words, and who. Everybody else waits too.  
+`if ask("OLD MARN", "WILL YOU HELP US?", { "YES", "NO" }) == 1 then ... end`
+
 **`export(name: string, usual: any, about: string, low: number?, high: number?): any`**  
 A value that is set in the inspector, for each node. It is a variable from then on.  
 For names of things say which: `export("drops", "coin", "What it leaves", "scene")`.
@@ -149,6 +153,9 @@ Sparks that fly apart.
 **`fx.blast(at: vector, size: number?, color: color?)`**  
 Fire, smoke and pieces, so many metres large. The view shakes for those who are near.
 
+**`fx.words(at: vector, words: string, color: color?)`**  
+Words that rise from a place and fade: how hard a hit was, what was found.
+
 **`fx.puff(at: vector, color: color?, many: number?, size: number?)`**  
 A puff of dust or smoke.
 
@@ -180,7 +187,8 @@ The whole screen lights up for a moment.
 ## save
 
 **`save.set(name: string, value: any)`**  
-Keeps something for the next time this game is played: a number, words, or yes and no.
+Keeps something for the next time this game is played: a number, words, yes and no, or a table of these.  
+ `save.set("bag", { gold = 12, things = { "sword", "key" } })`
 
 **`save.get(name: string, usual: any?): any`**  
 What was kept, or `usual` if there is nothing yet.

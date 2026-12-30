@@ -14,6 +14,7 @@ use crate::{
 };
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::{collections::{HashSet, VecDeque}, sync::Arc};
 
 /// What a guest sends: the step they are at, and what the hands of everyone at their machine do.
@@ -76,7 +77,7 @@ pub fn report(stage: &Stage, act: u32, steps: Vec<(u8, u32)>) -> Report {
     let names: Vec<&String> = stage.project.scenes.keys().collect();
     let mut shots = Vec::new();
     for (id, l) in &stage.lives {
-        let Some(base) = stage.project.scenes.get(&*l.from.0).and_then(|s| s.node(l.from.1)) else { continue };
+        let Some(base) = stage.project.made(&l.from.0, l.from.1) else { continue };
         let n = &l.node;
         let mut props: Vec<(u8, Value)> = Vec::new();
         if n.props != base.props {
@@ -234,7 +235,7 @@ fn take(stage: &mut Stage, report: &Report) {
     // What is not told of any more is as it was made.
     let usual: Vec<Id> = stage.lives.keys().copied().filter(|id| !there.contains(id)).collect();
     for id in usual {
-        let base = stage.lives.get(&id).and_then(|l| stage.project.scenes.get(&*l.from.0)?.node(l.from.1).cloned());
+        let base = stage.lives.get(&id).and_then(|l| stage.project.made(&l.from.0, l.from.1).map(Cow::into_owned));
         let Some(base) = base else { continue };
         if stage.lives[&id].node.props != base.props || stage.lives[&id].node.place != base.place || stage.lives[&id].node.hidden != base.hidden {
             set_all(stage, id, &base, &[]);
@@ -246,7 +247,7 @@ fn take(stage: &mut Stage, report: &Report) {
     }
     for s in &report.shots {
         let Some(name) = names.get(s.from.0 as usize) else { continue };
-        let Some(base) = stage.project.scenes.get(name).and_then(|scene| scene.node(s.from.1)).cloned() else { continue };
+        let Some(base) = stage.project.made(name, s.from.1).map(Cow::into_owned) else { continue };
         if !stage.lives.contains_key(&s.id) {
             let mut node = base.clone();
             node.place = Place { at: s.at, turn: large(s.turn), size: s.size.unwrap_or(base.place.size) };

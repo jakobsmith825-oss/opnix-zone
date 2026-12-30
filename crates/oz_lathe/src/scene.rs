@@ -235,7 +235,8 @@ impl Scene {
     }
     /// A node by its number.
     pub fn node(&self, id: Id) -> Option<&Node> {
-        self.nodes.iter().find(|n| n.id == id)
+        // (They are mostly numbered in a row.)
+        self.nodes.get((id as usize).wrapping_sub(1)).filter(|n| n.id == id).or_else(|| self.nodes.iter().find(|n| n.id == id))
     }
     /// The same, to be changed.
     pub fn node_mut(&mut self, id: Id) -> Option<&mut Node> {

@@ -157,6 +157,8 @@ pub enum Show {
     Flare(Vec3, Vec3, f32),
     /// A line of words for a few seconds.
     Toast(String, Vec3),
+    /// Words that rise from a place and are gone.
+    Words(Vec3, String, Vec3),
     /// The view shakes.
     Shake(f32),
     /// The controller shakes: how hard, how long.
@@ -406,23 +408,37 @@ impl Stage {
         if deep > DEEPEST || self.lives.len() + made.nodes.len() > MOST_NODES {
             return None;
         }
+        let top = made.top()?;
+        let mut node = project.made(scene, top.id)?.into_owned();
+        node.place = Place { at: place.at + place.spin() * (place.size * node.place.at), turn: degrees(place.spin() * node.place.spin()), size: place.size * node.place.size };
+        let id = self.plant(node, parent, (scene.into(), top.id), owner);
+        if top.kind == Kind::Scene {
+            self.furnish(top.word("scene"), id, owner, deep + 1);
+        }
+        self.furnish(scene, id, owner, deep);
+        Some(id)
+    }
+    /// Everything in a scene but what stands on top, which is there already.
+    fn furnish(&mut self, scene: &str, top: Id, owner: Option<u8>, deep: usize) {
+        let project = self.project.clone();
+        let Some(made) = project.scenes.get(scene) else { return };
+        if deep > DEEPEST || self.lives.len() + made.nodes.len() > MOST_NODES {
+            return;
+        }
         let from: Arc<str> = scene.into();
         let mut known: HashMap<Id, Id> = HashMap::new();
-        let mut top = None;
-        for n in &made.nodes {
-            let mut node = n.clone();
-            let inside = if n.parent == 0 { parent } else { *known.get(&n.parent)? };
-            if n.parent == 0 {
-                node.place = Place { at: place.at + place.spin() * (place.size * node.place.at), turn: degrees(place.spin() * node.place.spin()), size: place.size * node.place.size };
+        for (i, n) in made.nodes.iter().enumerate() {
+            if i == 0 {
+                known.insert(n.id, top);
+                continue;
             }
-            let id = self.plant(node, inside, (from.clone(), n.id), owner);
+            let (Some(inside), Some(node)) = (known.get(&n.parent).copied(), project.made(scene, n.id)) else { continue };
+            let id = self.plant(node.into_owned(), inside, (from.clone(), n.id), owner);
             known.insert(n.id, id);
-            top.get_or_insert(id);
-            if n.kind == Kind::Scene && n.text("scene") != scene {
-                self.grow(&n.text("scene"), Place::default(), id, owner, deep + 1);
+            if n.kind == Kind::Scene && n.word("scene") != scene {
+                self.furnish(n.word("scene"), id, owner, deep + 1);
             }
         }
-        top
     }
 
     /// Puts in one node.
@@ -793,7 +809,13 @@ impl Stage {
         let mut parts: Vec<Collider> = Vec::new();
         let builder = match kind {
             Kind::Solid | Kind::Mover | Kind::Body => {
-                let Some((form, mid)) = self.form(n, spot.size) else { return };
+                let Some((mut form, mid)) = self.form(n, spot.size) else { return };
+                // On a grid rapier 0.36 forgets which contacts of a ball it has counted already,
+                // and counts them again and again. A capsule that is hardly one is spared that.
+                if let Some(ball) = form.as_ball().copied().filter(|_| kind == Kind::Body && !self.of(Kind::Grid).is_empty()) {
+                    const HARDLY: f32 = 5e-4;
+                    form = SharedShape::capsule_y(HARDLY, ball.radius - HARDLY);
+                }
                 if n.on("one_way") {
                     mark |= ONE_WAY;
                 }
