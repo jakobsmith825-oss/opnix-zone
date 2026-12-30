@@ -165,6 +165,7 @@ pub enum Setting {
     MinimapZoom,
     MinimapHeading,
     ReducedDebris,
+    Undergrowth,
     Crosshair,
 }
 
@@ -330,6 +331,7 @@ impl Setting {
             Setting::CameraShake | Setting::HeadBob => "TURN DOWN IF MOTION MAKES YOU UNWELL.",
             Setting::DarkFlashbangs => "FLASHBANGS TURN THE SCREEN BLACK INSTEAD OF WHITE.",
             Setting::SoundCaptions => "SHOWS IMPORTANT SOUNDS AND WHERE THEY CAME FROM.",
+            Setting::Undergrowth => "WHAT GROWS UNDERFOOT ON BATTLEFIELDS.",
             Setting::ReducedDebris => "FEWER LOOSE ROBOT PARTS.",
             Setting::MusicVolume => "MUSIC PLAYS IN THE MENUS AND THE LOBBY, NEVER IN A FIGHT.",
             Setting::DynamicRange => "NIGHT EVENS OUT LOUD AND QUIET SOUNDS.",

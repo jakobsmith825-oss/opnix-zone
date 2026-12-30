@@ -69,6 +69,58 @@ pub struct SimPlugin;
 ```
 
 
+## `oz_sim::around`
+
+What stands near a place: things of a map sorted into squares, so that on a map with
+thousands of doors, cars and crates nobody has to look at all of them.
+
+```rust
+pub struct Cells<T> { /* private fields */ }
+```
+
+Things sorted by the squares they stand in.
+
+* `pub fn insert(&mut self, (from, to): (IVec2, IVec2), thing: T)` - Puts `thing` in every square between two corners.
+* `pub fn near(&self, at: Vec2, reach: f32) -> impl Iterator<Item = T> + '_` - Everything within `reach` of `at`, and some that is a little further off. (What stands in several squares comes several times.)
+* `pub fn along(&self, from: Vec2, dir: Vec2, range: f32) -> impl Iterator<Item = T> + '_` - Everything a ray may touch, nearest squares first, and some that it does not. (What stands in several squares comes several times.)
+
+```rust
+pub fn squares_of(b: &Aabb, slack: f32) -> (IVec2, IVec2)
+```
+
+The squares a box stands in.
+
+```rust
+pub struct SolidGrid { /* private fields */ }
+```
+
+Every [`Solid`] of the match by where it stands. Kept by [`track_solids`].
+
+* `pub fn along(&self, from: Vec3, dir: Vec3, range: f32) -> Vec<Entity>` - The solid things a ray may touch, each once.
+* `pub fn near(&self, at: Vec3, reach: f32) -> Vec<Entity>` - The solid things about a place, each once.
+
+```rust
+pub fn track_solids(
+    mut grid: ResMut<SolidGrid>,
+    moved: Query<(Entity, &Transform, &Solid), Or<(Changed<Transform>, Changed<Solid>)>>,
+    mut gone: RemovedComponents<Solid>,
+    solids: Query<(), With<Solid>>,
+)
+```
+
+Every machine, first thing: sorts in what is new or has moved.
+
+```rust
+pub struct Solids<'w, 's, F: QueryFilter + 'static = ()> { /* private fields */ }
+```
+
+The solid things of a kind, to be asked for by place. Use this and not a bare query for
+anything a player, bot or shot does.
+
+* `pub fn near(&self, at: Vec2, reach: f32) -> impl Iterator<Item = Aabb> + '_` - What stands within `reach` of a place, and some that is a little further off.
+* `pub fn along(&self, from: Vec3, dir: Vec3, range: f32) -> impl Iterator<Item = Aabb> + '_` - What a ray may touch, and some that it does not.
+
+
 ## `oz_sim::bots`
 
 AI-controlled players.
@@ -197,7 +249,11 @@ pub struct Noises(pub Vec<Noise>);
 Noises made since the bots last listened (authority only).
 
 ```rust
-pub fn leaves_between(foliage: &[(Vec3, f32)], from: Vec3, to: Vec3) -> bool
+pub fn leaves_between<'a>(
+    foliage: impl IntoIterator<Item = &'a (Vec3, f32)>,
+    from: Vec3,
+    to: Vec3,
+) -> bool
 ```
 
 Does a line of sight pass through leaves? Leaves around the looker do not count:
@@ -231,10 +287,17 @@ Which way a bot that has been getting nowhere for `stuck` seconds tries to move 
 `wish`: straight on at first, then sideways (`side` picks which), then backwards.
 
 ```rust
-pub const FIRST_BOT_ID: u8 = 200;
+pub const FIRST_BOT_ID: u8 = 128;
 ```
 
 First player id used by bots; humans stay below it.
+
+Half of the numbers are people's, and half are bots': enough for two teams of 64 however many
+of them are bots. The last number of all is nobody's (`objective::NOBODY`).
+
+```rust
+pub const LAST_BOT_ID: u8 = 254;
+```
 
 ```rust
 pub fn spawn_bot(
@@ -334,6 +397,8 @@ pub fn door_pose(spec: &DoorSpec, open: bool) -> (Vec3, Vec3)
 
 Where a door panel sits (bottom centre) and its half extents, closed or swung open.
 
+(The panel is turned with the building it is in, by [`DoorSpec::yaw`].)
+
 ```rust
 pub fn door_leaf(spec: &DoorSpec, status: u8) -> (Vec3, Vec3)
 ```
@@ -383,10 +448,18 @@ pub fn sync_breakables(
         Without<ClutterPiece>,
     >,
     clutter: Query<(Entity, &ClutterPiece), With<Solid>>,
+    added: Query<(), Or<(Added<Door>, Added<ClutterPiece>)>>,
+    mut last: Local<(Vec<u8>, Vec<u8>)>,
 )
 ```
 
 Every machine: keep collision in step with the shared state.
+
+```rust
+pub struct Openings { /* private fields */ }
+```
+
+The doors and windows of the map by where they are: neither ever moves.
 
 ```rust
 pub fn work_doors(
@@ -395,6 +468,7 @@ pub fn work_doors(
     mut orders: MessageReader<CommandEvent>,
     players: Query<(&Player, &Transform, &Health, Has<crate::bots::Bot>)>,
     mut fx: MessageWriter<FxEvent>,
+    mut openings: Local<Openings>,
 )
 ```
 
@@ -433,6 +507,7 @@ pub fn break_things(
     >,
     mut hits: MessageWriter<crate::combat::Hit>,
     mut fx: MessageWriter<FxEvent>,
+    (solids, mut openings): (Res<SolidGrid>, Local<Openings>),
 )
 ```
 
@@ -585,10 +660,10 @@ props, and the doors of a horde map nobody has paid for. (Not the boards on its 
 there are gaps to shoot through.)
 
 ```rust
-pub fn clear_shot<F: bevy::ecs::query::QueryFilter>(
+pub fn clear_shot<F: bevy::ecs::query::QueryFilter + 'static>(
     map: &crate::session::Map,
     statics: &oz_core::collide::StaticWorld,
-    solids: &Query<(&Transform, &Solid), F>,
+    solids: &crate::around::Solids<F>,
     a: Vec3,
     b: Vec3,
 ) -> bool
@@ -768,7 +843,11 @@ pub fn fly_projectiles(
     time: Res<Time>,
     map: Res<Map>,
     statics: Res<crate::session::Statics>,
-    (rules, content): (Res<Rules>, Res<Content>),
+    (
+        rules,
+        motors,
+        content,
+    ): (Res<Rules>, Res<crate::war::parking::Motors>, Res<Content>),
     grid: Res<Grid>,
     mut state: ResMut<MatchState>,
     mut ids: ResMut<crate::net::NetIds>,
@@ -788,8 +867,7 @@ pub fn fly_projectiles(
         (Entity, &Transform, &crate::player::PlayerInput),
         (With<crate::bots::Bot>, Without<Projectile>),
     >,
-    props: Query<
-        (&Transform, &Solid),
+    props: crate::around::Solids<
         (
             Or<
                 (
@@ -898,7 +976,7 @@ pub fn send_signals(
     map: Res<Map>,
     statics: Res<Statics>,
     players: Query<(&Player, &Transform, &PlayerInput, &Health)>,
-    solids: Query<(&Transform, &Solid)>,
+    solids: crate::around::Solids,
     mut commands: MessageReader<CommandEvent>,
     mut effects: MessageWriter<FxEvent>,
     mut signals: ResMut<TeamSignals>,
@@ -991,6 +1069,7 @@ pub enum Opt {
     Ammo,
     Gear,
     MapGuns,
+    Vehicles,
     FlagHome,
     FlagReturn,
     CarrierSpeed,
@@ -1922,7 +2001,7 @@ The next round's contracts: a standard job, and two with modifiers.
 pub fn next_rules(rules: &Rules, run: Run, seed: u64) -> Rules
 ```
 
-The rules for the next round of a run: a new city, harder.
+The rules for the next round of a run: where its contract says, harder.
 
 ```rust
 pub fn hostile_health(round: u16) -> f32
@@ -2164,8 +2243,20 @@ pub const NAMES: [(u8, &str, &str); 5];
 ```
 
 ```rust
-pub const DISTRICTS: [&str; 8];
+pub const DISTRICTS: [&str; 11];
 ```
+
+```rust
+pub fn layout(district: u8) -> Layout
+```
+
+The map a district is on.
+
+```rust
+pub fn district_on(layout: Layout) -> u8
+```
+
+The first district on a map.
 
 ```rust
 pub fn bonus(mods: u8) -> f32
@@ -2506,8 +2597,7 @@ pub fn aim_locks(
     players: Query<(&Player, &Health, &Transform, &PlayerInput, &Arsenal)>,
     bodies: Query<(&VehicleBody, &Transform), Without<Player>>,
     craft: Query<(&NetId, &Aircraft, &Transform), Without<Player>>,
-    solids: Query<
-        (&Transform, &crate::combat::Solid),
+    solids: crate::around::Solids<
         (crate::combat::Barriers, Without<Player>, Without<VehicleBody>),
     >,
     smokes: Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>,
@@ -2842,7 +2932,7 @@ pub fn placement(
 Ground contact for a reward placed relative to the operator.
 
 ```rust
-pub const DRONE_SHOOTER: u8 = 254;
+pub const DRONE_SHOOTER: u8 = crate::objective::NOBODY;
 ```
 
 A sentinel shooter id for drone tracers, so the owner's client does not
@@ -3004,8 +3094,7 @@ pub fn run_streaks(
             Without<Sentry>,
         ),
     >,
-    solids: Query<
-        (&Transform, &crate::combat::Solid),
+    solids: crate::around::Solids<
         (
             crate::combat::Barriers,
             Without<Player>,
@@ -3615,8 +3704,13 @@ pub struct NavBudget(pub u32);
 Searches allowed this frame; refilled every frame.
 
 ```rust
-pub fn refill_budget(mut budget: ResMut<NavBudget>)
+pub fn refill_budget(
+    mut budget: ResMut<NavBudget>,
+    bots: Query<(), With<crate::bots::Bot>>,
+)
 ```
+
+The more bots there are, the more searches they share: none waits long for its way.
 
 
 ## `oz_sim::net`
@@ -3646,7 +3740,7 @@ Clients spawn the same components the host has (`Enemy`, `Structure`,
 ...), so the presentation layer does not know or care which side it is on.
 
 ```rust
-pub const PROTOCOL: u32 = 41;
+pub const PROTOCOL: u32 = 45;
 ```
 
 ```rust
@@ -3803,7 +3897,9 @@ pub struct EntState {
     pub kind: u8,
     /// Player id, enemy kind, projectile look, structure kind or ore type.
     pub sub: u8,
-    pub pos: [i16; 3],
+    /// Whole steps of [`Quant`], and what they leave over of x and z in sixteenths of a step (four
+    /// bits each): on a map four kilometres across a step is six centimetres, too much to walk in.
+    pub pos: ([i16; 3], u8),
     pub yaw: u8,
     /// Look pitch (players), quantised to i8.
     pub pitch: i8,
@@ -4266,8 +4362,14 @@ pub const NOBODY: u8 = 255;
 No player.
 
 ```rust
-pub const LETTERS: [&str; 7] = ["A", "B", "C", "D", "E", "F", "G"];
+pub const LETTERS: [&str; 16];
 ```
+
+```rust
+pub fn letter(index: usize) -> &'static str
+```
+
+The letter of objective number `index`.
 
 ```rust
 pub const TEAM_NAMES: [&str; 2] = ["TEAL", "CORAL"];
@@ -5170,7 +5272,7 @@ A player's weapons and firing state.
 pub fn can_stand(
     map: &GameMap,
     statics: &StaticWorld,
-    solids: &Query<(&Transform, &Solid), Without<Player>>,
+    solids: &crate::around::Solids<Without<Player>>,
     x: f32,
     z: f32,
     feet: f32,
@@ -5190,7 +5292,7 @@ Out of its depth: whoever came down in the sea (nobody walks in this far) has to
 pub fn depenetrate(
     map: &GameMap,
     statics: &StaticWorld,
-    solids: &Query<(&Transform, &Solid), Without<Player>>,
+    solids: &crate::around::Solids<Without<Player>>,
     feet: Vec3,
     height: f32,
 ) -> Option<Vec3>
@@ -5258,7 +5360,7 @@ pub fn separate_robots(
 ```
 
 Robots are solid to one another: the ones this machine moves are eased apart from every
-other standing robot they overlap (never into a wall), so squadmates no longer walk into,
+other standing robot they overlap (never into a wall or a cliff), so squadmates no longer walk into,
 through or on top of each other. Bots give way fully; a player is only nudged.
 
 ```rust
@@ -5271,7 +5373,7 @@ pub fn move_players(
         (&mut Transform, &mut PlayerInput, &mut Mover, &Health, &Player, &Arsenal),
         Or<(With<LocalPlayer>, With<Bot>)>,
     >,
-    solids: Query<(&Transform, &Solid), Without<Player>>,
+    solids: crate::around::Solids<Without<Player>>,
     state: Res<MatchState>,
     perches: Option<Res<Perches>>,
     rules: Res<Rules>,
@@ -5309,7 +5411,7 @@ pub fn vitals(
         ResMut<crate::spawning::SpawnHistory>,
         ResMut<crate::state::SimRng>,
     ),
-    solids: Query<(&Transform, &Solid), Without<Player>>,
+    solids: crate::around::Solids<Without<Player>>,
 )
 ```
 
@@ -5850,7 +5952,7 @@ pub fn supported(rules: &Rules) -> bool
 pub fn can_reach(
     map: &Map,
     statics: &Statics,
-    solids: &Query<(&Transform, &Solid)>,
+    solids: &crate::around::Solids,
     feet: Vec3,
     patient: Vec3,
 ) -> bool
@@ -5882,7 +5984,7 @@ pub fn tick(
     mut players: Query<
         (&mut Player, &Transform, &mut Health, &PlayerInput, Option<&Bot>),
     >,
-    solids: Query<(&Transform, &Solid)>,
+    solids: crate::around::Solids,
     mut commands: MessageReader<CommandEvent>,
     mut effects: MessageWriter<FxEvent>,
 )
@@ -6860,7 +6962,7 @@ pub const COOP_SQUAD: u8 = 4;
 Co-op modes in the lobby: at most this many in the squad.
 
 ```rust
-pub const BATTLE_MAP: u8 = 250;
+pub const BATTLE_MAP: u8 = 200;
 ```
 
 Battlefield has set maps of its own ([`Layout::WAR`], from this number on); they are not
@@ -6871,10 +6973,29 @@ pub fn is_battle_map(choice: u8) -> bool
 ```
 
 ```rust
-pub const BATTLE_TEAM: u8 = 16;
+pub const EXTRACT_MAP: u8 = 230;
 ```
 
-Players a Battlefield team can have, and has by default.
+Extraction's maps ([`Layout::EXTRACT`]) are counted from here on.
+
+```rust
+pub fn is_extract_map(choice: u8) -> bool
+```
+
+Whether a map choice is one of Extraction's.
+
+```rust
+pub const BATTLE_TEAM: u8 = 64;
+```
+
+Most players a Battlefield team can have.
+
+```rust
+pub fn army(layout: Layout) -> u8
+```
+
+How large a team is by default on a Battlefield map: the larger the ground, the larger the
+armies. (Not the most there can be: every bot costs the host's machine something.)
 
 ```rust
 pub fn seats(rules: &Rules) -> u8
@@ -6949,6 +7070,12 @@ pub fn battle_mode(modes: &Modes, mode: u8) -> bool
 ```
 
 Is this mode the Battlefield?
+
+```rust
+pub fn extract_mode(modes: &Modes, mode: u8) -> bool
+```
+
+Is this mode Extraction?
 
 ```rust
 pub fn one_squad(modes: &Modes, mode: u8) -> bool
@@ -7427,9 +7554,16 @@ pub fn battle(rules: Option<Res<Rules>>) -> bool
 Run condition.
 
 ```rust
+pub fn motorised(motors: Res<parking::Motors>) -> bool
+```
+
+Run condition: there may be vehicles in this match (every battle; elsewhere those the map
+or the custom game brings).
+
+```rust
 pub fn war_orders(
     mut orders: MessageReader<CommandEvent>,
-    (map, statics, content): (Res<Map>, Res<Statics>, Res<Content>),
+    (map, statics, content, rules): (Res<Map>, Res<Statics>, Res<Content>, Res<Rules>),
     mut state: ResMut<MatchState>,
     mut players: Query<
         (
@@ -7448,9 +7582,21 @@ pub fn war_orders(
 Authority: what players ask for.
 
 ```rust
+pub fn burn(
+    time: Res<Time>,
+    map: Res<Map>,
+    mut state: ResMut<MatchState>,
+    mut players: Query<(&mut Player, &mut Health, &Transform)>,
+    mut fx: MessageWriter<FxEvent>,
+)
+```
+
+Authority: nobody stands in lava for long, on whatever map it runs.
+
+```rust
 pub fn run_war(
     time: Res<Time>,
-    (map, content): (Res<Map>, Res<Content>),
+    (content, rules, motors): (Res<Content>, Res<Rules>, Res<parking::Motors>),
     mut state: ResMut<MatchState>,
     mut traces: MessageReader<Trace>,
     mut bursts: MessageReader<Burst>,
@@ -7528,6 +7674,12 @@ pub const CEILING: f32 = 115.0;
 Nothing flies higher than this (above the water).
 
 ```rust
+pub fn ceiling(map: &GameMap) -> f32
+```
+
+How high machines can climb on a map.
+
+```rust
 pub const STALL: f32 = 24.0;
 ```
 
@@ -7599,7 +7751,12 @@ pub struct Crews { /* private fields */ }
 ```rust
 pub fn crew_bots(
     time: Res<Time>,
-    (map, statics, content): (Res<Map>, Res<Statics>, Res<Content>),
+    (
+        map,
+        statics,
+        content,
+        rules,
+    ): (Res<Map>, Res<Statics>, Res<Content>, Res<crate::state::Rules>),
     state: Res<MatchState>,
     mut rng: ResMut<SimRng>,
     bodies: Query<(Entity, &VehicleBody, &Transform), Without<Player>>,
@@ -7615,7 +7772,7 @@ pub fn crew_bots(
             &crate::player::Mover,
         ),
     >,
-    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
+    solids: crate::around::Solids<(crate::combat::Barriers, Without<Player>)>,
     smokes: Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>,
     mut orders: MessageWriter<CommandEvent>,
     mut crews: Local<Crews>,
@@ -7628,6 +7785,51 @@ pub fn exposed(state: &MatchState, id: u8) -> bool
 ```
 
 Is this seat somewhere a bot (or anyone) can be shot at?
+
+
+## `oz_sim::war::parking`
+
+Where vehicles stand at the start of a match, in every mode: the motor pools and posts of
+a battlefield, the places marked in Forge, and those a custom game asks for by the bases.
+
+```rust
+pub struct Place {
+    pub kind: Kind,
+    pub at: Vec3,
+    pub yaw: f32,
+    pub team: u8,
+    /// The objective it belongs to, if any: then it is for whoever holds that.
+    pub post: Option<u8>,
+    /// Seconds until a lost one is replaced.
+    pub again: f32,
+}
+```
+
+One place a vehicle stands, and comes back to.
+
+* `pub fn vehicle(&self, id: u16) -> Vehicle` - The vehicle that stands here.
+
+```rust
+pub struct Motors {
+    pub places: Vec<Place>,
+    // and private fields
+}
+```
+
+Every place for a vehicle in this match.
+
+* `pub fn any(&self) -> bool` - May there be vehicles at all?
+
+```rust
+pub fn find_places(
+    rules: Res<Rules>,
+    map: Res<Map>,
+    statics: Res<Statics>,
+    mut motors: ResMut<Motors>,
+)
+```
+
+Every machine: works the places out again for other rules or another map.
 
 
 ## `oz_sim::war::vehicle`
@@ -7788,6 +7990,12 @@ pub struct Vehicle {
     pub hurt_by: u8,
     pub leaving: Vec<u8>,
     pub home: Option<(Vec3, f32, u8)>,
+    /// The objective it goes with: whoever holds that has it.
+    pub post: Option<u8>,
+    /// Anybody's while nobody is in it: one parked for no team.
+    pub open: bool,
+    /// Seconds from its end until another stands in its place.
+    pub again: f32,
 }
 ```
 
@@ -7895,7 +8103,7 @@ pub fn drive_vehicles(
             Has<crate::bots::Bot>,
         ),
     >,
-    loose: Query<(&Transform, &Solid), (Loose, Without<VehicleBody>, Without<Player>)>,
+    loose: crate::around::Solids<(Loose, Without<VehicleBody>, Without<Player>)>,
 )
 ```
 
@@ -7955,7 +8163,7 @@ pub fn fire_guns(
     mut players: Query<
         (Entity, &mut Player, &mut Health, &Transform, &PlayerInput, Option<&ViewTime>),
     >,
-    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
+    solids: crate::around::Solids<(crate::combat::Barriers, Without<Player>)>,
     mut noises: ResMut<crate::bots::Noises>,
     (mut traces, mut fx): (MessageWriter<Trace>, MessageWriter<FxEvent>),
 )
@@ -8096,10 +8304,10 @@ pub const MELEE_DAMAGE: f32 = 100.0;
 A gun-butt strike: one puts a standard robot down (armour perks survive it).
 
 ```rust
-pub fn obstruction<F: bevy::ecs::query::QueryFilter>(
+pub fn obstruction<F: bevy::ecs::query::QueryFilter + 'static>(
     map: &Map,
     statics: &StaticWorld,
-    solids: &Query<(&Transform, &Solid), F>,
+    solids: &crate::around::Solids<F>,
     origin: Vec3,
     dir: Vec3,
     range: f32,
@@ -8156,7 +8364,7 @@ pub fn fire_weapons(
             Option<&crate::net::Remote>,
         ),
     >,
-    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<OreNode>)>,
+    solids: crate::around::Solids<(crate::combat::Barriers, Without<OreNode>)>,
     mut ores: Query<(&Transform, &mut OreNode)>,
     (
         mut hits,

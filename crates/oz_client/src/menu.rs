@@ -495,6 +495,7 @@ fn menu_actions(
                     Setting::HudInset => settings.hud_inset = (i32::from(settings.hud_inset) + 2 * step as i32).clamp(0, 8) as u8,
                     Setting::MarkerPalette => settings.blue_gold_markers = !settings.blue_gold_markers,
                     Setting::ReducedDebris => settings.reduced_debris = !settings.reduced_debris,
+                    Setting::Undergrowth => settings.undergrowth = cycle(settings.undergrowth as usize, step as i32, Settings::UNDERGROWTH.len()) as u8,
                     Setting::Crosshair => settings.crosshair = cycle(settings.crosshair as usize, step as i32, Settings::CROSSHAIRS.len()) as u8,
                 }
                 settings.save();
@@ -766,6 +767,7 @@ fn build_menu(
                     (format!("RETRO PIXELS  {}", if settings.pixel_size > 1 { format!("{}X", settings.pixel_size) } else { "OFF".into() }), Setting::PixelSize),
                     (format!("RETRO DITHER  {}", on_off(settings.dither)), Setting::Dither),
                     (format!("SHADOWS  {}", on_off(settings.shadows)), Setting::Shadows),
+                    (format!("GRASS AND FERNS  {}", Settings::UNDERGROWTH[usize::from(settings.undergrowth) % Settings::UNDERGROWTH.len()]), Setting::Undergrowth),
                     (format!("SOFT CORNERS  {}", on_off(settings.occlusion)), Setting::Occlusion),
                     (format!("GLOW  {}", on_off(settings.glow)), Setting::Glow),
                     (format!("EFFECTS  {}", if settings.full_effects { "FULL" } else { "REDUCED" }), Setting::Effects),

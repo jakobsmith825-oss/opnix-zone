@@ -133,6 +133,34 @@ impl Rules {
     }
 }
 
+/// Long lists of mostly the same number, sent as how many of each come after one another: a large
+/// map has twenty thousand doors, windows and crates, nearly all of them as they were built.
+mod runs {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    /// More pieces than any map has: a longer list is nonsense.
+    const MOST: usize = 200_000;
+
+    pub fn serialize<S: Serializer>(list: &[u8], to: S) -> Result<S::Ok, S::Error> {
+        let mut runs: Vec<(u8, u16)> = Vec::new();
+        for value in list {
+            match runs.last_mut() {
+                Some((last, count)) if last == value && *count < u16::MAX => *count += 1,
+                _ => runs.push((*value, 1)),
+            }
+        }
+        runs.serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u8>, D::Error> {
+        let runs = Vec::<(u8, u16)>::deserialize(from)?;
+        if runs.iter().map(|(_, count)| usize::from(*count)).sum::<usize>() > MOST {
+            return Err(D::Error::custom("too many pieces for any map"));
+        }
+        Ok(runs.into_iter().flat_map(|(value, count)| std::iter::repeat_n(value, usize::from(count))).collect())
+    }
+}
+
 /// The replicated heart of a match. Small enough to send with every snapshot.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MatchState {
@@ -192,8 +220,11 @@ pub struct MatchState {
     pub clock: f32,
     /// Breakables (see `breakables`): each door's state, each window (0 intact, 1 shattered),
     /// and each piece of clutter's health (255 full, 0 wrecked).
+    #[serde(with = "runs")]
     pub doors: Vec<u8>,
+    #[serde(with = "runs")]
     pub panes: Vec<u8>,
+    #[serde(with = "runs")]
     pub clutter: Vec<u8>,
     pub fires: Vec<crate::fire::FirePatch>,
     pub burning_players: Vec<u8>,

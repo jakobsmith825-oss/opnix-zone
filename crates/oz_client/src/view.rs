@@ -413,7 +413,7 @@ pub fn spawn_camera(mut commands: Commands, map: Res<Map>, target: Res<WorldTarg
             Camera3d::default(),
             RenderTarget::Image(target.0.clone().into()),
             Camera { order: 0, ..default() },
-            Projection::Perspective(PerspectiveProjection { fov: BASE_FOV.to_radians(), near: 0.1, far: if map.recipe.half_extent > 500.0 { FAR * 2.9 } else if map.war.is_some() { FAR * 1.35 } else { FAR }, ..default() }),
+            Projection::Perspective(PerspectiveProjection { fov: BASE_FOV.to_radians(), near: 0.1, far: if map.recipe.layout.is_great() { FAR * 4.4 } else if map.recipe.half_extent > 500.0 { FAR * 2.9 } else if map.war.is_some() { FAR * 1.35 } else { FAR }, ..default() }),
             Msaa::Off,
             Tonemapping::Reinhard,
             Retro { enabled: f32::from(u8::from(settings.dither)), ..default() },
