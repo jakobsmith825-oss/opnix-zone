@@ -55,11 +55,23 @@ pub struct Dome;
 /// The ember as it is seen.
 #[derive(Component)]
 pub struct Sun;
+/// The green that hangs there on some nights.
 #[derive(Component)]
 pub struct Curtains;
+/// The morning that comes back, a little more with each step of the great fire.
+#[derive(Component)]
+pub struct Morning;
+/// The face of the ember itself.
+#[derive(Component)]
+pub struct Disc;
 
 /// Where the ember hangs: low, and it does not move.
 pub const EMBER: Vec3 = Vec3::new(-0.62, 0.20, -0.76);
+/// The far away on the morning it is all for, and how fast a morning comes, in shares a second.
+const MORNING: [f32; 3] = [0.46, 0.33, 0.30];
+const DAWNS: f32 = 0.35;
+/// How much of it there is at most until the last step is taken: that one has to be seen.
+const BEFORE_IT: f32 = 0.5;
 /// Metres to the dome.
 const DOME: f32 = 300.0;
 
@@ -80,8 +92,10 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     commands.spawn((Dome, Mesh3d(meshes.add(dome())), MeshMaterial3d(sky), AsItIs, NotShadowCaster, Transform::default()));
     let curtain = materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Add, ..default() });
     commands.spawn((Dome, Sun, Curtains, Mesh3d(meshes.add(curtains())), MeshMaterial3d(curtain), AsItIs, NotShadowCaster, Transform::default()));
+    let morning_light = materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Add, ..default() });
+    commands.spawn((Dome, Sun, Morning, Mesh3d(meshes.add(morning())), MeshMaterial3d(morning_light), AsItIs, NotShadowCaster, Transform::default()));
     let red = materials.add(StandardMaterial { base_color: Color::linear_rgb(1.9, 3.9, 0.8), unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Add, ..default() });
-    commands.spawn((Dome, Sun, Mesh3d(meshes.add(ember())), MeshMaterial3d(red), AsItIs, NotShadowCaster, Transform::default()));
+    commands.spawn((Dome, Sun, Disc, Mesh3d(meshes.add(ember())), MeshMaterial3d(red), AsItIs, NotShadowCaster, Transform::default()));
 }
 
 /// The colour of the far away, and of the sky over it, for how much of the grey there is (0 at
@@ -161,6 +175,30 @@ fn ember() -> Mesh {
     m.build()
 }
 
+/// Gold low down about where the sun is, rose along the rest of the edge, and blue over all of it.
+fn morning() -> Mesh {
+    use oz_core::model::Paint;
+    let mut m = MeshBuilder::default();
+    let sun = EMBER.normalize();
+    const ACROSS: usize = 48;
+    const UP: usize = 16;
+    let at = |i: usize, k: usize| { let (a, e) = (i as f32 / ACROSS as f32 * TAU, (k as f32 / UP as f32).powf(1.5) * 1.57 - 0.08); Vec3::new(a.cos() * e.cos(), e.sin(), a.sin() * e.cos()) };
+    let gold = |p: Vec3| (1.0 - p.y.max(0.0)).powi(6) * 0.30 + p.dot(sun).max(0.0).powi(8) * 0.62 + p.dot(sun).max(0.0).powi(50) * 1.3;
+    let rose = |p: Vec3| (1.0 - p.y.max(0.0)).powi(5) * 0.34;
+    // Streaks of thin cloud take the light as well.
+    let blue = |p: Vec3| 0.17 + 0.22 * fbm(12, p.x / (p.y + 0.3) * 1.2, p.z / (p.y + 0.3) * 3.4, 4) * (1.0 - p.y.max(0.0));
+    let lights: [(Paint, &dyn Fn(Vec3) -> f32); 3] = [(Paint::Mustard, &gold), (Paint::Coral, &rose), (Paint::Blue, &blue)];
+    for (n, (paint, light)) in lights.into_iter().enumerate() {
+        for k in 0..UP {
+            for i in 0..ACROSS {
+                let (a, b, c, d) = (at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1));
+                for p in [a, b, c, a, c, d] { m.corner(p * DOME * (0.99 - 0.002 * n as f32), -p, paint, light(p)) }
+            }
+        }
+    }
+    m.build()
+}
+
 /// Green light hung out over half the sky in folds, for the nights that have it.
 fn curtains() -> Mesh {
     use oz_core::model::Paint;
@@ -177,7 +215,7 @@ fn curtains() -> Mesh {
             let e = low + 0.10 * (s * 5.0 + n as f32).sin() + v * tall * (0.7 + 0.6 * fbm(31, s * 8.0, n as f32, 2));
             let p = Vec3::new(a.cos() * e.cos(), e.sin(), a.sin() * e.cos());
             // Bright along its hem, gone further up, and out toward both ends.
-            let t = (1.0 - v).powf(1.7) * (v * 9.0).min(1.0) * (s * std::f32::consts::PI).sin().powf(0.6) * (0.35 + 0.9 * fbm(40, s * 13.0, n as f32, 2));
+            let t = (1.0 - v).powf(1.7) * (v * 9.0).min(1.0) * (s * std::f32::consts::PI).sin().max(0.0).powf(0.6) * (0.35 + 0.9 * fbm(40, s * 13.0, n as f32, 2));
             (p * DOME * 0.96, t, v)
         };
         for i in 0..FOLDS {
@@ -196,14 +234,24 @@ pub fn see(
     play: Res<Play>, worth: Res<Worth>, mut eye: ResMut<Eye>, mut ambient: ResMut<GlobalAmbientLight>,
     mut cameras: Query<(&mut Transform, &mut Projection, &mut DistanceFog, &mut Camera), With<WorldEye>>,
     mut ember: Query<&mut DirectionalLight, With<Ember>>, mut lamp: Query<&mut SpotLight, With<HeadLamp>>, mut dome: Query<&mut Transform, (With<Dome>, Without<WorldEye>)>,
-    curtains: Query<&MeshMaterial3d<StandardMaterial>, With<Curtains>>, time: Res<Time>, skies: Query<&MeshMaterial3d<StandardMaterial>, (With<Dome>, Without<Sun>)>, mut materials: ResMut<Assets<StandardMaterial>>,
+    (mut dawn, mut seen): (Local<f32>, Local<bool>), morning: Query<&MeshMaterial3d<StandardMaterial>, With<Morning>>, disc: Query<&MeshMaterial3d<StandardMaterial>, With<Disc>>, curtains: Query<&MeshMaterial3d<StandardMaterial>, With<Curtains>>, time: Res<Time>, skies: Query<&MeshMaterial3d<StandardMaterial>, (With<Dome>, Without<Sun>)>, mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     eye.turn = Quat::from_euler(EulerRot::YXZ, eye.yaw, eye.pitch, eye.roll);
     let grey = play.grey;
     let omen = play.omen.0.facts();
     let how = play.omen.1 * omen.tint;
     let base = { let (a, b) = (haze(grey), omen.haze); LinearRgba::rgb(a.red + (b[0] - a.red) * how, a.green + (b[1] - a.green) * how, a.blue + (b[2] - a.blue) * how) };
-    let far = eye.far;
+    // How far the morning is. It is let in slowly: whoever just fed the fire can watch it come.
+    let goal = play.game.as_ref().map_or(0.0, |g| match g.fire_step() { crate::sim::ember::SUNRISE => 1.0, step => (f32::from(step) / f32::from(crate::sim::ember::SUNRISE)).powf(1.2) * BEFORE_IT }) * grey.min(1.0) * (1.0 - how * 0.7);
+    // Whoever comes in finds it as it is.
+    if play.game.is_none() || !*seen { *dawn = goal }
+    *seen = play.game.is_some() && grey > 0.0;
+    *dawn += (goal - *dawn) * (1.0 - (-DAWNS * time.delta_secs()).exp());
+    let dawn = *dawn;
+    let base = LinearRgba::rgb(base.red + (MORNING[0] - base.red) * dawn, base.green + (MORNING[1] - base.green) * dawn, base.blue + (MORNING[2] - base.blue) * dawn);
+    if let Some(mut m) = morning.single().ok().and_then(|m| materials.get_mut(&m.0)) { m.base_color = Color::linear_rgb(dawn, dawn, dawn) }
+    if let Some(mut m) = disc.single().ok().and_then(|m| materials.get_mut(&m.0)) { m.base_color = Color::linear_rgb(1.9 + 2.0 * dawn, 3.9 + 11.0 * dawn, 0.8 + 5.0 * dawn) }
+    let far = eye.far * (1.0 + 0.25 * dawn);
     if let Ok((mut at, mut lens, mut fog, mut camera)) = cameras.single_mut() {
         *at = Transform::from_translation(eye.at).with_rotation(eye.turn);
         if let Projection::Perspective(p) = &mut *lens {
@@ -218,9 +266,10 @@ pub fn see(
     ambient.color = Color::srgb(0.62, 0.68, 1.0);
     // The sky's own colour lies on everything a little.
     if how > 0.0 { let most = omen.haze.iter().copied().fold(0.001, f32::max); let t = |i: usize, c: f32| c + (omen.haze[i] / most - c) * how * 0.6; ambient.color = Color::srgb(t(0, 0.62), t(1, 0.68), t(2, 1.0)) }
-    ambient.brightness = (34.0 + 230.0 * grey) * (1.0 + (omen.glow - 1.0) * play.omen.1) + play.night_eyes * 30.0;
+    ambient.brightness = (34.0 + 230.0 * grey) * (1.0 + (omen.glow - 1.0) * play.omen.1) + play.night_eyes * 30.0 + 260.0 * dawn;
     if let Ok(mut light) = ember.single_mut() {
-        light.illuminance = 2600.0 * grey;
+        light.illuminance = 2600.0 * grey * (1.0 + 3.4 * dawn);
+        light.color = Color::srgb(1.0, 0.50 + 0.30 * dawn, 0.26 + 0.34 * dawn);
         light.shadow_maps_enabled = worth.moon_shadows() && grey > 0.05;
     }
     if let Ok(mut l) = lamp.single_mut() {
