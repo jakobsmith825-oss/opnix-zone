@@ -68,9 +68,13 @@ pub struct Chapter {
     pub text: &'static str,
     /// Metres from where the last one was.
     pub away: f32,
+    /// What MARROW says over the radio on the way there: first a third of the way in, then half way,
+    /// then when it is nearly done.
+    pub calls: [&'static str; 3],
     /// What is found there says this.
     pub found: &'static str,
     pub goal: Goes,
+    pub scene: Scene,
 }
 
 /// What a chapter comes down to.
@@ -84,16 +88,112 @@ pub enum Goes {
     Slay,
 }
 
+/// What stands where a chapter ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Scene {
+    /// A coat on a chair, a pot still warm, and a letter.
+    Letter,
+    /// A lamp on a tripod that looks at something.
+    Lookout,
+    /// A core, on the ground, awake.
+    Core,
+    /// MARROW, with everything they own on their back.
+    Marrow,
+    /// A machine that counts.
+    Counter,
+    /// Hundreds of cores.
+    Cores,
+}
+
+/// How much of the way is left, of all of it, when MARROW calls.
+pub const CALLS_AT: [f32; 3] = [0.72, 0.45, 0.2];
+
 /// The long way to MARROW, and past them.
 pub static CHAPTERS: [Chapter; 7] = [
-    Chapter { title: "SOMEBODY CALLED MARROW", away: 2100.0, goal: Goes::Find, text: "MARROW WALKED OUT LAST WINTER TO FIND THE SUN, AND THE RADIO SAYS MARROW IS ALIVE. IT IS A VERY LONG WAY. TAKE A CAR. TAKE FRIENDS. SLEEP ON THE WAY.", found: "NOT HERE. ONLY A COAT ON A CHAIR, A POT STILL WARM, AND A LETTER: 'IF YOU CAME ALL THIS WAY YOU WILL WANT TO COME FURTHER. CLIMB SOMETHING. LOOK SOUTH.'" },
-    Chapter { title: "LOOK SOUTH", away: 700.0, goal: Goes::Climb, text: "MARROW'S LETTER SAYS TO CLIMB. THERE IS A TOWER WITH A LIGHT ON THE ROOF THAT NOBODY LIT.", found: "FROM UP HERE YOU CAN SEE IT: A FIELD THAT GLOWS, WHERE NOTHING SHOULD. AND SOMETHING TALL, STANDING BETWEEN YOU AND IT." },
-    Chapter { title: "THE COUNTER OF CROWDS", away: 900.0, goal: Goes::Slay, text: "A STRIDER WALKS THE ROAD TO THE GLASS. IT HAS COUNTED TO NOBODY FOR YEARS.", found: "INSIDE ITS LAMP: A CORE. IT WAS SOMEBODY, UP THERE, ALL THAT TIME. THEY SAY THANK YOU." },
-    Chapter { title: "NOON IN THERE", away: 1100.0, goal: Goes::Find, text: "MARROW'S SECOND LETTER SAYS THE GLASS GREW BY ITSELF. PUT YOUR EAR ON IT.", found: "IT IS WARM. SOMEBODY LAUGHS IN THERE. MARROW: 'YOU TOOK YOUR TIME. SIT. I THINK IT NEVER WENT OUT. I THINK IT WENT IN.'" },
-    Chapter { title: "WHERE IT WENT", away: 1200.0, goal: Goes::Climb, text: "MARROW SAYS EVERY CORE HAS A PIECE OF IT. ONE TALL PLACE HAS A MACHINE THAT COULD SHOW IT.", found: "THE MACHINE COUNTS THE CORES STILL WARM. THE NUMBER IS BIGGER THAN IT SHOULD BE. IT IS GOING UP." },
-    Chapter { title: "THE ONE WHO COLLECTS", away: 1200.0, goal: Goes::Slay, text: "SOMETHING HAS BEEN GATHERING CORES TO MAKE A SUN OF ITS OWN. IT HAS NOT ASKED THEM.", found: "THEY ROLL OUT OVER THE SNOW, HUNDREDS, ALL HUMMING. FORTY-ONE SECONDS. AND FOR A MOMENT YOU CAST A SHADOW." },
-    Chapter { title: "KEEP IT WARM", away: 1500.0, goal: Goes::Find, text: "MARROW IS WAITING AT THE EDGE OF WHAT ANYBODY HAS SEEN.", found: "MARROW: 'IT IS NOT COMING BACK UP THERE. IT IS IN US, AND IT GROWS WHEN WE SHARE IT. SO GO HOME THE LONG WAY. LIGHT THINGS. STAY ALIVE.' THE ROAD GOES ON." },
+    Chapter {
+        title: "SOMEBODY CALLED MARROW", away: 2100.0, goal: Goes::Find, scene: Scene::Letter,
+        text: "MARROW WALKED OUT LAST WINTER TO FIND THE SUN, AND THE RADIO SAYS MARROW IS ALIVE. IT IS A VERY LONG WAY. TAKE A CAR. TAKE FRIENDS. SLEEP ON THE WAY.",
+        calls: [
+            "HELLO? THIS IS MARROW. SOMEBODY IS DRIVING. I CAN HEAR THE TYRES THROUGH THE GROUND. IF THAT IS YOU: KEEP GOING.",
+            "MARROW AGAIN. BOARD UP WHERE YOU SLEEP. TURN THE LAMP OFF. SHARE THE STEW. THAT IS ALL I EVER LEARNED.",
+            "I HAVE TO MOVE, THEY HEARD ME. I LEFT THE POT ON FOR YOU. IT IS THE HOUSE WITH THE LIGHT.",
+        ],
+        found: "NOBODY HOME. A COAT ON A CHAIR, A POT STILL WARM, AND A LETTER: 'IF YOU CAME ALL THIS WAY YOU WILL WANT TO COME FURTHER. TAKE THE EMBER, IT WAS NEVER MINE. CLIMB SOMETHING. LOOK SOUTH. M.'",
+    },
+    Chapter {
+        title: "LOOK SOUTH", away: 700.0, goal: Goes::Climb, scene: Scene::Lookout,
+        text: "MARROW'S LETTER SAYS TO CLIMB. THERE IS A TOWER WITH A LIGHT ON THE ROOF THAT NOBODY LIT.",
+        calls: [
+            "YOU FOUND THE LETTER. GOOD. I WAS AN ELEVATOR INSPECTOR ONCE. OR SOMEBODY IN ME WAS. TAKE THE STAIRS.",
+            "THE TOWERS ARE FULL OF PEOPLE WHO WAITED FOR HELP TO COME UP. NOBODY TOLD THEM IT WAS THEM.",
+            "WHEN YOU ARE UP THERE, DO NOT LOOK DOWN. LOOK SOUTH. TELL ME I AM NOT MAD.",
+        ],
+        found: "MARROW'S LAMP, ON THREE LEGS, POINTING SOUTH. THERE: A FIELD THAT GLOWS, WHERE NOTHING SHOULD. AND SOMETHING TALL, STANDING BETWEEN YOU AND IT.",
+    },
+    Chapter {
+        title: "THE COUNTER OF CROWDS", away: 900.0, goal: Goes::Slay, scene: Scene::Core,
+        text: "A STRIDER WALKS THE ROAD TO THE GLASS. IT HAS COUNTED TO NOBODY FOR YEARS.",
+        calls: [
+            "THAT TALL ONE USED TO COUNT PEOPLE AT CONCERTS. IT WAS PROUD OF THE BIG NUMBERS. NOW IT ONLY EVER COUNTS ONE.",
+            "I WENT ROUND IT. TOOK ME NINE DAYS. YOU HAVE GUNS, AND EACH OTHER. DO NOT GO ROUND.",
+            "SHOOT THE LAMP. AND WHEN IT LIES STILL, LOOK INSIDE. PLEASE. SOMEBODY SHOULD HAVE LOOKED.",
+        ],
+        found: "INSIDE THE LAMP: A CORE. IT WAS SOMEBODY, UP THERE, ALL THAT TIME. SHE SAYS THANK YOU. SHE SAYS THE NUMBER WAS NEVER ONE. IT COUNTED ITSELF.",
+    },
+    Chapter {
+        title: "NOON IN THERE", away: 1100.0, goal: Goes::Find, scene: Scene::Marrow,
+        text: "MARROW IS AT THE GLASS. IT GREW BY ITSELF, THEY SAY, AND IT IS WARM. PUT YOUR EAR ON IT.",
+        calls: [
+            "YOU TALKED TO HER? WHAT DID SHE... NO. TELL ME WHEN YOU ARE HERE. I WANT TO SEE A FACE WHEN I HEAR IT.",
+            "I HAVE NOT SEEN ANYBODY IN FOUR HUNDRED AND TWELVE DAYS. I HAVE BEEN PRACTISING SAYING HELLO. HELLO. HELLO.",
+            "I SEE YOUR LAMP. I SEE YOUR LAMP! I AM THE ONE WHO IS WAVING.",
+        ],
+        found: "MARROW: 'YOU TOOK YOUR TIME. SIT. LISTEN TO THE GLASS: SOMEBODY LAUGHS IN THERE, AND IT IS NOON. I THINK THE SUN NEVER WENT OUT. I THINK IT WENT IN.'",
+    },
+    Chapter {
+        title: "WHERE IT WENT", away: 1200.0, goal: Goes::Climb, scene: Scene::Counter,
+        text: "MARROW SAYS EVERY CORE HAS A PIECE OF THE SUN. ONE TALL PLACE HAS A MACHINE THAT COULD SHOW IT.",
+        calls: [
+            "FORTY-ONE SECONDS. THAT IS HOW LONG IT TOOK TO GO DARK, AND HOW LONG IT TAKES TO COPY A PERSON. I ONLY JUST PUT THOSE NEXT TO EACH OTHER.",
+            "THEY SAVED EVERYBODY THEY COULD, AND IT TOOK ALL THE LIGHT THERE WAS. WOULD YOU HAVE ASKED FIRST? I WOULD NOT HAVE.",
+            "THE MACHINE IS ON THE TOP FLOOR. READ ME THE NUMBER. WHATEVER IT IS.",
+        ],
+        found: "THE MACHINE COUNTS THE CORES STILL WARM. THE NUMBER IS BIGGER THAN IT SHOULD BE. WHILE YOU LOOK, IT GOES UP BY ONE. AND SOMETHING ELSE IS READING THE SAME NUMBER.",
+    },
+    Chapter {
+        title: "THE ONE WHO COLLECTS", away: 1200.0, goal: Goes::Slay, scene: Scene::Cores,
+        text: "SOMETHING HAS BEEN GATHERING CORES TO MAKE A SUN OF ITS OWN. IT HAS NOT ASKED THEM.",
+        calls: [
+            "IT FOUND ME ONCE. IT WAS POLITE. IT SAID: YOU ARE COLD, COME AND BE PART OF SOMETHING. I STILL THINK ABOUT THAT.",
+            "IT IS NOT WRONG ABOUT THE SUN. IT IS WRONG ABOUT THE ASKING.",
+            "IF I STOP TALKING IT IS BECAUSE IT IS LISTENING. GO ON. ALL OF YOU. TOGETHER.",
+        ],
+        found: "THEY ROLL OUT OVER THE GROUND, HUNDREDS, ALL HUMMING ONE NOTE. FORTY-ONE SECONDS. AND FOR A MOMENT YOU CAST A SHADOW.",
+    },
+    Chapter {
+        title: "KEEP IT WARM", away: 1500.0, goal: Goes::Find, scene: Scene::Marrow,
+        text: "MARROW IS WAITING AT THE EDGE OF WHAT ANYBODY HAS SEEN.",
+        calls: [
+            "I SAW IT. JUST FOR A MOMENT. I WAS STANDING IN A FIELD AND THERE WERE TWO OF ME, AND ONE OF THEM WAS FLAT. A SHADOW! ME!",
+            "I USED TO THINK I WAS LOOKING FOR SOMETHING THAT LEFT. IT IS A STRANGE THING, TO WALK A YEAR AWAY FROM IT.",
+            "COME AND GET ME, WOULD YOU? I THINK I WOULD LIKE TO GO HOME.",
+        ],
+        found: "MARROW: 'IT IS NOT COMING BACK UP THERE BY ITSELF. IT IS IN US, AND IT GROWS WHEN WE SHARE IT. SO: FEED THE FIRE AT HOME, ALL OF IT, AND SEE. I WILL WALK. SAVE ME A PLACE BY IT.'",
+    },
 ];
+
+/// What MARROW says by the great fire, once home: some while it grows, the last when it is morning.
+pub static BY_THE_FIRE: [&str; 6] = [
+    "IT IS BIGGER THAN I REMEMBER. NO. THERE ARE MORE OF YOU ROUND IT.",
+    "FOUR HUNDRED AND TWELVE DAYS, AND THE ROAD HOME TOOK SIX. NOBODY TELLS YOU THAT.",
+    "BRING ME AN EMBER AND I WILL TELL YOU WHO IT WAS.",
+    "I KEEP SAYING HELLO TO EVERYBODY. THEY HAVE ASKED ME TO STOP. I WILL NOT STOP.",
+    "HEAR THAT HUM? THAT IS ALL OF THEM. THAT IS US.",
+    "SIT DOWN. LOOK UP. NO, PROPERLY. THAT IS THE ACTUAL MORNING.",
+];
+
+/// The end of it, for whoever has walked the whole way and brought the fire up to the sun.
+pub const ENDS: (&str, &str) = ("MORNING", "MARROW STANDS UP, AND THEN EVERYBODY DOES. NOBODY SAYS ANYTHING FOR FORTY-ONE SECONDS. THEN SOMEBODY LAUGHS. THERE ARE STILL ROADS NOBODY HAS DRIVEN. BUT NOW YOU CAN SEE THEM.");
 
 /// What people in the settlements say when nobody asked.
 pub static CHATTER: [&str; 34] = [
@@ -120,6 +220,8 @@ mod tests {
     #[test]
     fn the_first_trip_is_a_long_one() {
         assert!(CHAPTERS[0].away > 1500.0);
+        assert!(CHAPTERS.iter().all(|c| c.calls.iter().all(|w| w.len() > 20) && c.found.len() < 230));
+        assert!(CALLS_AT.is_sorted_by(|a, b| a > b));
         assert!(NOTES.iter().all(|n| !n.title.is_empty() && n.text.len() > 20));
     }
 }

@@ -1,6 +1,7 @@
 //! The rules.
 
 pub mod arms;
+pub mod arrive;
 pub mod bag;
 pub mod ball;
 pub mod body;

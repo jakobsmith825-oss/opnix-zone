@@ -3,7 +3,7 @@
 
 use super::{chart::{self, Atlas, View}, signs::{self, Look, Sign}, options::{Do, KNOBS, Options, PAGES, name_buttons}, saves::{self, LIVES}, ui::{Did, Ui, cut, short}};
 use crate::{
-    data::{bodies::PAINTS, lore::NOTES, recipes::{Made, Place, RECIPES, Works}, skills::{Perk, SKILL_MOST, Skill, level_next, skill_next}, stuff::{Element, Heap, KINDS, Rare, Sort, Stuff}},
+    data::{bodies::PAINTS, lore::{CHAPTERS, ENDS, NOTES}, recipes::{Made, Place, RECIPES, Works}, skills::{Perk, SKILL_MOST, Skill, level_next, skill_next}, stuff::{Element, Heap, KINDS, Rare, Sort, Stuff}},
     net::Visit,
     sim::{Game, bag::{CARRY, Item, Order}, body::Life, car::{PARTS, fix_price}, deeds::{Doing, Slot, heap_fetches, item_fetches}, game::{Ask, Keep, Page}, loot::Loot, world::chunk_of},
 };
@@ -995,27 +995,34 @@ fn friends(ui: &mut Ui, g: &mut Game, door: Option<(Option<String>, bool, Vec<(u
     (wants, trades)
 }
 
+/// What was found: how far the long story has come, a leaf for each chapter, and then every page that
+/// lay about.
 fn notes(ui: &mut Ui, desk: &mut Desk, g: &Game) {
     let mut all = g.hero.life.pages.clone();
     all.sort_unstable();
     all.dedup();
-    ui.c.text(14, 38, 1, AMBER, &format!("FOUND: {} OF {}", all.len(), NOTES.len()));
-    if all.is_empty() { ui.c.block(14, 60, 260, DIM, "PEOPLE WROTE THINGS DOWN, AT THE END. LOOK FOR PAPER THAT CATCHES THE LIGHT."); return }
-    ui.list(100, [14, 50, 190, ui.c.h - 72], 16, all.len(), |ui, n, at, did| {
+    let walked = usize::from(g.chapter).min(CHAPTERS.len());
+    let leaves: Vec<(&str, String)> = CHAPTERS.iter().take(walked + 1).enumerate().map(|(n, c)| (c.title, if n < walked { format!("{}\n \n{}", c.text, c.found) } else { format!("{}\n \nNOBODY KNOWS YET HOW THIS ONE ENDS.", c.text) }))
+        .chain((g.chapter == crate::sim::story::TOLD).then(|| (ENDS.0, ENDS.1.to_string()))).collect();
+    ui.c.text(14, 38, 1, AMBER, &format!("THE ROAD: {walked} OF {}   PAGES: {} OF {}", CHAPTERS.len(), all.len(), NOTES.len()));
+    ui.list(100, [14, 50, 190, ui.c.h - 72], 16, leaves.len() + all.len(), |ui, n, at, did| {
         ui.plate(at, did.on);
-        ui.c.text(at[0] + 7, at[1] + 4, 1, if did.on { PALE } else { DIM }, NOTES[usize::from(all[n]) % NOTES.len()].title);
+        let (title, ink) = if let Some(l) = leaves.get(n) { (l.0, if did.on { PALE } else { AMBER }) } else { (NOTES[usize::from(all[n - leaves.len()]) % NOTES.len()].title, if did.on { PALE } else { DIM }) };
+        if n < leaves.len() { ui.c.rect(at[0], at[1], 2, at[3], AMBER) }
+        ui.c.text(at[0] + 7, at[1] + 4, 1, ink, title);
         if did.on { desk.note = n }
     });
-    let n = &NOTES[usize::from(all[desk.note.min(all.len() - 1)]) % NOTES.len()];
+    let note = desk.note.min((leaves.len() + all.len()).saturating_sub(1));
+    let (title, words) = if let Some(l) = leaves.get(note) { (l.0, l.1.as_str()) } else if let Some(p) = all.get(note - leaves.len()) { let n = &NOTES[usize::from(*p) % NOTES.len()]; (n.title, n.text) } else { return };
     let (x, w) = (222, (ui.c.w - 222 - 20).min(390));
-    let lines: Vec<String> = n.text.split('\n').flat_map(|p| wrap(p, w - 40)).collect();
+    let lines: Vec<String> = words.split('\n').flat_map(|p| wrap(p, w - 40)).collect();
     let h = 50 + lines.len() as i32 * 13;
     // Paper, with a fold across it.
     ui.c.rect(x + 3, 53, w, h, [0, 0, 0, 160]);
     ui.c.rect(x, 50, w, h, [206, 194, 164, 255]);
     ui.c.rect(x + w / 2, 50, 1, h, [190, 177, 147, 255]);
-    ui.c.text(x + 20, 64, 1, [120, 48, 34, 255], n.title);
-    ui.c.rect(x + 20, 75, canvas::width(n.title), 1, [120, 48, 34, 255]);
+    ui.c.text(x + 20, 64, 1, [120, 48, 34, 255], title);
+    ui.c.rect(x + 20, 75, canvas::width(title), 1, [120, 48, 34, 255]);
     for (i, l) in lines.iter().enumerate() { ui.c.text(x + 20, 84 + i as i32 * 13, 1, [44, 40, 44, 255], l); }
 }
 

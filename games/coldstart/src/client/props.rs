@@ -1,7 +1,7 @@
 //! What things look like that can be carried, driven, put up, opened or met by the road.
 
 use crate::{
-    data::{blades::BladeKind, bodies, guns::Gun, happenings::Prop, recipes::Works, stuff::{Rare, Stuff}},
+    data::{blades::BladeKind, bodies, guns::Gun, happenings::Prop, lore::Scene, recipes::Works, stuff::{Rare, Stuff}},
     sim::{bag::Item, chunk::CarKind},
 };
 use bevy::prelude::*;
@@ -285,5 +285,40 @@ pub fn event(p: Prop) -> BlockModel {
         Prop::Jukebox => b().cube(P::Walnut, [0.0, 0.6, 0.0], [0.95, 1.2, 0.6]).cylinder(P::Walnut, [0.0, 1.2, 0.0], [0.95, 0.6, 0.95]).rotated([90.0, 0.0, 0.0]).cylinder(P::Glow, [0.0, 1.2, -0.02], [0.8, 0.6, 0.8]).rotated([90.0, 0.0, 0.0]).cylinder(P::Dark, [0.0, 1.2, -0.05], [0.6, 0.58, 0.6]).rotated([90.0, 0.0, 0.0]).cylinder(P::Gold, [0.0, 1.2, -0.33], [0.36, 0.02, 0.36]).rotated([90.0, 0.0, 0.0]).cube(P::Aether, [-0.42, 0.62, -0.31], [0.07, 1.0, 0.03]).cube(P::Rose, [0.42, 0.62, -0.31], [0.07, 1.0, 0.03]).cube(P::Steel, [0.0, 0.42, -0.31], [0.6, 0.5, 0.03]).cube(P::Dark, [0.0, 0.42, -0.32], [0.5, 0.4, 0.03]).cube(P::Gold, [0.0, 0.76, -0.33], [0.64, 0.1, 0.06]).cube(P::Coral, [-0.16, 0.77, -0.365], [0.05, 0.04, 0.02]).cube(P::Cream, [0.0, 0.77, -0.365], [0.05, 0.04, 0.02]).cube(P::Coral, [0.16, 0.77, -0.365], [0.05, 0.04, 0.02]),
         Prop::ScrapMan => { let mut m = b().segment(P::Wood, [0.0, 0.0, 0.0], [0.0, 1.9, 0.0], 0.08).segment(P::Wood, [-0.85, 1.42, 0.0], [0.85, 1.42, 0.0], 0.07).cube(P::Navy, [0.0, 1.15, 0.0], [0.5, 0.62, 0.26]).cube(P::Rust, [0.0, 1.2, -0.14], [0.34, 0.4, 0.03]).cylinder(P::Steel, [0.0, 1.72, 0.0], [0.3, 0.34, 0.3]).cube(P::Glow, [-0.07, 1.76, -0.15], [0.06, 0.06, 0.03]).cube(P::Glow, [0.07, 1.76, -0.15], [0.06, 0.06, 0.03]).segment(P::Dark, [-0.09, 1.63, -0.155], [0.09, 1.66, -0.155], 0.02).cylinder(P::Walnut, [0.0, 1.9, 0.0], [0.5, 0.03, 0.5]).cylinder(P::Walnut, [0.0, 1.98, 0.0], [0.28, 0.16, 0.28]).cube(P::Navy, [-0.45, 1.4, 0.0], [0.4, 0.16, 0.18]).cube(P::Navy, [0.45, 1.4, 0.0], [0.4, 0.16, 0.18]); for x in [-0.9_f32, 0.9] { for k in -1..2 { m = m.segment(P::Steel, [x, 1.42, 0.0], [x * 1.16, 1.42 + 0.08 * k as f32, -0.03], 0.02) } } m }
         Prop::Carousel => { let mut m = b().cylinder(P::Planks, [0.0, 0.15, 0.0], [5.0, 0.3, 5.0]).cylinder(P::Gold, [0.0, 1.8, 0.0], [0.5, 3.2, 0.5]).cone(P::Coral, [0.0, 3.8, 0.0], [5.4, 1.2, 5.4]).cylinder(P::Cream, [0.0, 3.2, 0.0], [5.4, 0.2, 5.4]); for i in 0..8 { let a = i as f32 * 0.785; let (x, z) = (a.sin() * 1.9, a.cos() * 1.9); let y = 0.9 + 0.2 * (i % 3) as f32; m = m.cylinder(P::Gold, [x, 1.75, z], [0.05, 2.9, 0.05]).cube([P::Linen, P::Rose, P::Teal, P::Mustard][i % 4], [x, y, z], [0.28, 0.36, 0.8]).rotated([0.0, a.to_degrees() + 90.0, 0.0]).shard(P::Glow, [a.sin() * 2.6, 3.15, a.cos() * 2.6], [0.13, 0.13, 0.13]) } m }
+    }
+}
+
+/// What stands where a chapter of the long story ends. MARROW themself is a body, and not one of these.
+pub fn scene(s: Scene) -> BlockModel {
+    match s {
+        Scene::Letter => {
+            let chair = b().cube(P::Oak, [0.0, 0.45, 0.0], [0.46, 0.05, 0.46]).cube(P::Oak, [0.0, 0.82, 0.21], [0.46, 0.7, 0.05]);
+            let chair = [(-0.19, -0.19), (0.19, -0.19), (-0.19, 0.19), (0.19, 0.19)].into_iter().fold(chair, |m, (x, z)| m.cube(P::Oak, [x, 0.22, z], [0.05, 0.44, 0.05]));
+            // The coat, over the back of it, with one arm down to the floor.
+            chair.cube(P::Rust, [0.0, 0.92, 0.25], [0.56, 0.56, 0.05]).cube(P::Rust, [0.0, 1.18, 0.2], [0.54, 0.07, 0.16]).cube(P::Rust, [-0.31, 0.62, 0.22], [0.11, 0.84, 0.10]).cube(P::Rust, [0.31, 0.78, 0.22], [0.11, 0.62, 0.10]).cube(P::Coral, [0.05, 1.0, 0.16], [0.12, 0.5, 0.03])
+                // A stove with a pot on it.
+                .cube(P::Iron, [-0.95, 0.22, -0.1], [0.5, 0.44, 0.44]).cube(P::Glow, [-0.95, 0.2, -0.325], [0.3, 0.14, 0.02]).cylinder(P::Steel, [-0.95, 0.56, -0.1], [0.34, 0.24, 0.34]).cylinder(P::Awning, [-0.95, 0.67, -0.1], [0.29, 0.03, 0.29]).cube(P::Oak, [-0.86, 0.78, -0.1], [0.03, 0.3, 0.03])
+                // And the letter, where nobody could miss it.
+                .cube(P::Cream, [0.0, 0.485, -0.04], [0.21, 0.012, 0.28]).cube(P::Coral, [0.04, 0.495, 0.03], [0.05, 0.01, 0.05])
+        }
+        Scene::Lookout => {
+            let mut m = b().cylinder(P::Iron, [0.0, 1.35, 0.0], [0.36, 0.44, 0.36]).rotated([90.0, 0.0, 0.0]).cylinder(P::Glow, [0.0, 1.35, 0.235], [0.3, 0.02, 0.3]).rotated([90.0, 0.0, 0.0]).cube(P::Coral, [0.0, 1.62, 0.0], [0.06, 0.14, 0.2]);
+            for i in 0..3 { let a = i as f32 * 2.094; m = m.segment(P::Oak, [0.0, 1.25, 0.0], [a.sin() * 0.55, 0.0, a.cos() * 0.55], 0.05) }
+            m.cube(P::Canvas, [0.7, 0.05, -0.5], [0.7, 0.1, 1.6]).cube(P::Olive, [0.7, 0.14, 0.15], [0.5, 0.12, 0.3]).cylinder(P::Steel, [-0.6, 0.06, -0.3], [0.12, 0.12, 0.12])
+        }
+        Scene::Core => b().shard(P::Aether, [0.0, 0.34, 0.0], [0.26, 0.42, 0.26]).cube(P::Iron, [0.0, 0.05, 0.0], [0.5, 0.1, 0.5]).cube(P::Steel, [0.22, 0.16, 0.0], [0.06, 0.2, 0.3]).cube(P::Steel, [-0.22, 0.13, 0.05], [0.06, 0.16, 0.26]).cube(P::Red, [0.24, 0.1, -0.24], [0.05, 0.05, 0.05]),
+        Scene::Counter => {
+            let m = b().cube(P::Iron, [0.0, 0.5, 0.0], [1.5, 1.0, 0.7]).cube(P::Steel, [0.0, 1.45, 0.12], [1.5, 0.94, 0.4]).cube(P::Screen, [0.0, 1.5, -0.09], [1.3, 0.62, 0.03]).cube(P::Walnut, [0.0, 1.0, -0.2], [1.56, 0.06, 0.5]);
+            // The number, with room for one more in front.
+            let m = (0..6).fold(m, |m, i| m.cube(P::Glow, [-0.5 + i as f32 * 0.2, 1.5, -0.11], [0.12, 0.05, 0.01]).cube(P::Glow, [-0.45 + i as f32 * 0.2, 1.58 - 0.16 * (i % 2) as f32, -0.11], [0.03, 0.16, 0.01]));
+            (0..9).fold(m, |m, i| m.cube(if i % 4 == 0 { P::Coral } else { P::Cream }, [-0.56 + i as f32 * 0.14, 1.04, -0.32], [0.09, 0.04, 0.09])).segment(P::Dark, [0.8, 0.1, 0.0], [1.7, 0.03, 0.6], 0.06).segment(P::Dark, [-0.8, 0.1, 0.0], [-1.5, 0.03, 0.9], 0.06)
+        }
+        Scene::Cores => (0..46).fold(b(), |m, i| {
+            // Round, the way seeds lie in a flower.
+            let (a, r) = (i as f32 * 2.4, 0.42 * (i as f32).sqrt());
+            let big = 0.10 + 0.05 * (i % 3) as f32;
+            m.shard([P::Glow, P::Aether, P::Spark][i % 3], [a.sin() * r, big * 0.8, a.cos() * r], [big, big * 1.6, big])
+        }),
+        Scene::Marrow => b(),
     }
 }

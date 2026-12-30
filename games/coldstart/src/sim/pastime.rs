@@ -531,7 +531,7 @@ impl Game {
             c if c < 0.06 => {
                 // It was not letting go because it was holding on.
                 let from = at + Vec3::new(1.2, 0.0, 1.2);
-                let f = self.spawn(Kind::Tick, level, from);
+                let f = self.comes_by(super::arrive::Comes::Out, Kind::Tick, level, from);
                 (f.mood, f.mind.goal) = (Mood::Hunt, Some(at));
                 self.tell(Tell::Toast("SOMETHING HOLDS ON TO THE OTHER END".into()));
                 return;

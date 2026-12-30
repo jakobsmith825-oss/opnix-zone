@@ -20,6 +20,11 @@ struct Number { at: Vec3, words: String, ink: Ink, age: f32, size: i32, drift: f
 struct Line { words: String, ink: Ink, age: f32, many: u32, what: Option<Loot> }
 struct Said { at: Vec3, words: String, age: f32, long: f32 }
 
+/// Seconds something of the long story stays: as long as it takes to be said, and to be read.
+fn tale_seconds(words: &str) -> f32 {
+    3.6 + words.len() as f32 * 0.052
+}
+
 /// What the screen remembers for a moment.
 #[derive(Resource, Default)]
 pub struct Hud {
@@ -34,6 +39,8 @@ pub struct Hud {
     hit: (f32, bool, bool),
     banner: Option<(String, String, f32, Ink)>,
     page: Option<(u16, f32)>,
+    /// What of the long story is still to be told: who says it, what, over the radio, and for how long already.
+    tales: Vec<(&'static str, &'static str, bool, f32)>,
     red: f32,
     shown: (f32, f32),
     lesson: Option<(usize, f32)>,
@@ -180,6 +187,7 @@ impl Hud {
                 }
                 News::Handed { from, what } => self.toast(format!("{} GAVE YOU {}", g.name_of(*from), crate::sim::together::words_for(what)), ink(chart::paint_of(g, *from))),
                 News::Page(n) => self.page = Some((*n, 0.0)),
+                News::Tale { title, words, radio } => self.tales.push((title, words, *radio, 0.0)),
                 News::Paid { tokens, words } => self.banner = Some((words.clone(), format!("{tokens} TOKENS"), 0.0, AMBER)),
                 News::Dawn(d) => { self.banner = Some((format!("DAY {}", d + 1), "THE GREY. YOU ARE STILL HERE.".into(), 0.0, PALE)); self.dawned = 0.0 }
                 News::Siren => { let n = g.tonight(); self.banner = Some((if n == Night::Usual { "THE SIREN" } else { n.facts().name }.into(), n.facts().warning.into(), 0.0, night_ink(n))) }
@@ -226,6 +234,7 @@ impl Hud {
         self.numbers.retain(|n| n.age < 1.0);
         for t in &mut self.toasts { t.age += dt }
         self.toasts.retain(|t| t.age < 4.0);
+        if let Some(t) = self.tales.first_mut().filter(|t| t.3 > 0.0 || self.banner.is_none()) { t.3 += dt; if t.3 > tale_seconds(t.1) { self.tales.remove(0); } }
         for t in &mut self.got { t.age += dt }
         self.got.retain(|t| t.age < 3.6);
         for s in &mut self.said { s.age += dt }
@@ -674,6 +683,22 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.rect(px, 40, 276, ph, [206, 194, 164, 245]);
         c.bold(px + 12, 48, 1, [96, 44, 34, 255], note.title);
         for (i, line) in lines.iter().enumerate() { c.text(px + 12, 63 + i as i32 * 11, 1, [44, 40, 44, 255], line); }
+    }
+
+    if let Some((title, words, radio, t)) = hud.tales.first() {
+        // On the left, out of the way of whatever is being shot at.
+        const WIDE: i32 = 232;
+        let lines = wrap(words, WIDE - 22);
+        let k = (t * 3.0).min((tale_seconds(words) - t) * 2.0).clamp(0.0, 1.0);
+        let (x, tall) = (12 - ((1.0 - k).powi(2) * 40.0) as i32, 26 + lines.len() as i32 * 11);
+        let y = h / 2 - tall / 2 - 8;
+        c.rect(x, y, WIDE, tall, fade(BLACK, 0.68 * k));
+        c.rect(x, y, 2, tall, fade(AMBER, k));
+        c.text(x + 11, y + 7, 1, fade(AMBER, k), title);
+        // A voice from far away has a line that jumps.
+        if *radio { for n in 0..14 { let up = (((now * 13.0 + n as f32 * 1.7).sin() + (now * 7.3 + n as f32 * 2.9).sin()).abs() * if t * 34.0 < words.len() as f32 { 3.4 } else { 0.4 }) as i32; c.rect(x + WIDE - 52 + n * 3, y + 10 - up, 2, 1 + up * 2, fade(AMBER, 0.8 * k)) } }
+        let mut left = (t * 34.0) as usize;
+        for (n, line) in lines.iter().enumerate() { let part: String = line.chars().take(left).collect(); left = left.saturating_sub(line.len()); c.text(x + 11, y + 20 + n as i32 * 11, 1, fade(PALE, k), &part); }
     }
 
     // ---- What a button would do ----

@@ -3,6 +3,7 @@
 //! does not.
 
 use super::{
+    arrive::Comes,
     body::xz,
     foe::Mood,
     game::{Game, News, Tell, Who},
@@ -103,7 +104,9 @@ impl Game {
             // Out of one of the four gates.
             let a = (i % 4) as f32 * TAU / 4.0 + TAU / 8.0 + (i / 4) as f32 * 0.16;
             let at = MIDDLE + Vec3::new(a.cos(), 0.0, a.sin()) * (RING - 2.0) + Vec3::Y * 0.1;
-            let f = self.spawn(k, level, at);
+            // The floor there opens, and something climbs up into the light.
+            let how = if k.aloft() > 0.0 { Comes::Above } else { Comes::Ground };
+            let f = self.comes_by(how, k, level, at);
             (f.mood, f.mind.goal, f.mind.pit) = (Mood::Hunt, Some(MIDDLE), true);
             // What they carry is the house's: it is paid out by the round.
             f.mind.raised = true;

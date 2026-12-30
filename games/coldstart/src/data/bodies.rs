@@ -139,6 +139,17 @@ pub const PAINTS: [Paint; 8] = [Paint::Mustard, Paint::Teal, Paint::Coral, Paint
 /// The same as light, for names and marks: they are told apart by these.
 pub const INKS: [[f32; 3]; 8] = [[1.0, 0.78, 0.30], [0.30, 0.90, 0.85], [1.0, 0.50, 0.40], [0.62, 0.85, 0.36], [0.76, 0.55, 1.0], [0.95, 0.92, 0.84], [0.45, 0.62, 1.0], [1.0, 0.58, 0.74]];
 
+/// MARROW: a coat that has been everywhere, a scarf, and a whole house on their back.
+pub fn marrow() -> Body {
+    let mut n = person(4, 1);
+    add(&mut n, CHEST, b().cube(Paint::Rust, [0.0, 0.18, 0.0], [0.5, 0.62, 0.33]).cube(Paint::Walnut, [0.0, 0.2, -0.168], [0.05, 0.56, 0.01])
+        .cube(Paint::Coral, [0.0, 0.47, 0.0], [0.34, 0.10, 0.32]).cube(Paint::Coral, [0.13, 0.26, -0.18], [0.10, 0.40, 0.03])
+        .cube(Paint::Canvas, [0.0, 0.26, 0.30], [0.44, 0.60, 0.28]).cube(Paint::Olive, [0.0, 0.62, 0.30], [0.60, 0.16, 0.18]).cube(Paint::Olive, [0.0, -0.09, 0.30], [0.56, 0.13, 0.15])
+        .cylinder(Paint::Steel, [0.29, 0.20, 0.30], [0.17, 0.12, 0.17]).cube(Paint::Oak, [-0.27, 0.42, 0.32], [0.05, 0.86, 0.05]).cube(Paint::Glow, [-0.27, 0.92, 0.32], [0.10, 0.13, 0.10]).cube(Paint::Iron, [-0.27, 1.0, 0.32], [0.13, 0.03, 0.13]));
+    for a in [ARM_L, ARM_R] { add(&mut n, a, b().cube(Paint::Rust, [0.0, -0.13, 0.0], [0.15, 0.32, 0.155])) }
+    n
+}
+
 /// Somebody with a name: a screen for a face, and clothes, for the sake of it.
 pub fn person(paint: u8, look: u32) -> Body {
     let cloth = match PAINTS[usize::from(paint) % 8] { Paint::Violet => Paint::Purple, p => p };

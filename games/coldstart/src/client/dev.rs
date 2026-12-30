@@ -54,7 +54,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     // `at:x,z,yaw`: somewhere in particular.
     let place = |g: &mut Game, x: f32, z: f32, yaw: f32| { g.need_land(Vec3::new(x, 0.0, z)); let y = g.places.support(Vec3::new(x, g.places.ground(x, z) + 1.0, z), 0.3, 2.0); g.move_to(Vec3::new(x, y + 0.05, z)); g.hero.yaw = yaw };
     match &*name {
-        "at" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
+        "at" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
         _ => {}
     }
     if let Some(n) = name.strip_prefix("omen").map(|_| at(4, 1.0) as u32) {
@@ -81,6 +81,20 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             e.mind.calm = true;
             e.mind.wait = 1000.0;
         }
+    }
+    // `tale:x,z,yaw,pitch,n`: what stands where a chapter ends, and what is said of it.
+    if &*name == "tale" {
+        g.first_fell = true;
+        g.hero.life.hand = crate::sim::body::Hand::Blade;
+        let n = at(4, 0.0) as usize % crate::data::lore::CHAPTERS.len();
+        let f = face(&g);
+        let p = g.hero.at + Vec3::new(f.x, 0.0, f.y) * at(5, 3.6);
+        let c = &crate::data::lore::CHAPTERS[n];
+        g.chapter = n as u8;
+        g.quests.clear();
+        g.news.clear();
+        g.scene = Some((Vec3::new(p.x, g.places.support(p + Vec3::Y, 0.3, 2.0), p.z), c.scene));
+        g.news.push(if at(6, 0.0) > 0.0 { crate::sim::game::News::Tale { title: "MARROW, ON THE RADIO", words: c.calls[0], radio: true } } else { crate::sim::game::News::Tale { title: c.title, words: c.found, radio: false } });
     }
     // `fire:x,z,yaw,pitch,n`: with so many embers in the great fire.
     if &*name == "fire" { g.embers = at(4, 10.0) as u16; g.first_fell = true }

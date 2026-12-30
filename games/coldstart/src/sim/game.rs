@@ -234,6 +234,8 @@ pub enum Tell {
     /// It was not there any more: what was given for it comes back.
     Refund(Vec<Heap>),
     Quests(Vec<Quest>, u8),
+    /// Something of the long story is told: of which chapter, and what.
+    Tale(u8, super::story::Beat),
     Events(Vec<Event>),
     Shot(Shot),
     Patch(Patch),
@@ -369,6 +371,8 @@ pub enum News {
     Met(crate::data::foes::Kind),
     /// One runs hot.
     Hot,
+    /// The long story goes on: who speaks, what they say, and whether it comes over the radio.
+    Tale { title: &'static str, words: &'static str, radio: bool },
     /// The great fire has had another one.
     Kindled { step: u8, left: u16, more: bool, words: &'static str },
     Reels(u16),
@@ -481,6 +485,10 @@ pub struct Game {
     pub events: Vec<Event>,
     pub quests: Vec<Quest>,
     pub chapter: u8,
+    /// What stands where the last chapter ended, and where that was.
+    pub scene: Option<(Vec3, crate::data::lore::Scene)>,
+    /// How often MARROW has called in this chapter, and which one that is.
+    pub(super) calls: Option<(u8, u8)>,
     pub stash: (Vec<u16>, Vec<Item>),
     pub clock: f64,
     pub news: Vec<News>,
@@ -555,7 +563,7 @@ impl Game {
         let mut places = Places::new(save.seed);
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
-            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), cars: save.cars, drops: Vec::new(), shots: Vec::new(), patches: Vec::new(), events: Vec::new(), quests: save.quests, chapter: save.chapter, stash: save.stash, clock: save.clock,
+            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), cars: save.cars, drops: Vec::new(), shots: Vec::new(), patches: Vec::new(), events: Vec::new(), quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
             news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         let bed = g.bed();
@@ -1155,6 +1163,7 @@ impl Game {
             Tell::Give(l) => self.got(l),
             Tell::Refund(heaps) => for h in heaps { self.hero.life.bag.put(h); },
             Tell::Quests(q, chapter) => (self.quests, self.chapter) = (q, chapter),
+            Tell::Tale(n, beat) => self.tale(n, beat),
             Tell::Events(e) => self.events = e,
             Tell::Shot(s) => self.shots.push(s),
             Tell::Patch(p) => { self.patches.push(p); if p.what == Stuff::Firebomb { self.news.push(News::CueAt(Cue::Burn, p.at)) } }

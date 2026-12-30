@@ -548,7 +548,7 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     let to = if tonight && play.omen.0 == game.tonight() { 1.0 } else { 0.0 };
     play.omen.1 += (to - play.omen.1) * (1.0 - (-0.35 * dt).exp());
     if play.still || !play.on { play.omen.1 = to }
-    eye.far = (62.0 + 78.0 * play.grey) * (1.0 + (play.omen.0.facts().clear - 1.0) * play.omen.1);
+    eye.far = crate::sim::arrive::sees_to(play.grey, 1.0 + (play.omen.0.facts().clear - 1.0) * play.omen.1);
     if !play.on {
         // Slowly past the fire, for as long as nobody goes in.
         let a = 0.5 + 0.35 * (now * 0.05).sin();

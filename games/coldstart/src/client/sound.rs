@@ -315,6 +315,8 @@ fn happened(e: &mut Ears, n: &News, g: &Game, eye: &Eye) {
         News::Level(_) => e.play(Sound::Cue(Cue::LevelUp), NEAR, 0.9, 1.0, 0.0, Bus::Menu),
         News::Learned(..) => e.play(Sound::Cue(Cue::Skill), NEAR, 0.6, 1.0, 0.0, Bus::Menu),
         News::Got(l) => { let c = match l { Loot::Item(i) if i.rare() as u8 >= 4 => Cue::Storied, Loot::Item(i) if i.rare() as u8 >= 2 => Cue::Rare, _ => Cue::Pick }; e.play(Sound::Cue(c), NEAR, 0.7, 1.0, 0.0, Bus::Player) }
+        News::Tale { radio: true, .. } => { e.play(Sound::Cue(Cue::Click), NEAR, 0.7, 1.0, 0.0, Bus::Player); e.play(Sound::Cue(Cue::Zap), Heard { low: 2600.0, ..NEAR }, 0.16, 0.6, 0.05, Bus::Player); e.play(Sound::Cue(Cue::Beep), Heard { low: 3000.0, ..NEAR }, 0.35, 0.8, 0.2, Bus::Player) }
+        News::Tale { .. } => e.play(Sound::Cue(Cue::Page), NEAR, 0.7, 0.9, 0.0, Bus::Player),
         News::Page(_) => e.play(Sound::Cue(Cue::Page), NEAR, 0.7, 1.0, 0.0, Bus::Player),
         News::Paid { .. } => e.play(Sound::Cue(Cue::QuestDone), NEAR, 0.9, 1.0, 0.0, Bus::Menu),
         News::Dawn(_) | News::Arrived | News::Found(_) => e.play(Sound::Cue(Cue::Quest), NEAR, 0.7, 1.0, 0.0, Bus::Menu),

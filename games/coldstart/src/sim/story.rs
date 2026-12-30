@@ -5,13 +5,13 @@ use super::{
     body::xz,
     build::Sort as House,
     foe::{Foe, Side},
-    game::{Game, Tell, Who},
+    game::{Game, News, Tell, Who},
     world::{CHUNK, Land, REGION, World, chunk_of, chunk_seed, level_at, middle_of},
 };
 use crate::data::{
     cues::Cue,
     foes::Kind,
-    lore::{CHAPTERS, Goes},
+    lore::{BY_THE_FIRE, CALLS_AT, CHAPTERS, ENDS, Goes, Scene},
     names,
     stuff::{Heap, Rare, Stuff, heap},
 };
@@ -20,6 +20,8 @@ use oz_core::rng::Rng;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
+/// Parts of a metre in which a place is told.
+const FINE: f32 = 32.0;
 /// How many can be kept in mind.
 pub const MOST_QUESTS: usize = 6;
 
@@ -38,6 +40,28 @@ pub enum Errand {
     /// Take something there.
     Deliver,
 }
+
+/// What is told of a chapter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Beat {
+    /// What it is about.
+    Begins,
+    /// MARROW calls: which of the calls it is.
+    Calls(u8),
+    /// It is done, there: and this is what was found.
+    Found([i32; 3]),
+    /// All of it is done.
+    Ends,
+}
+
+/// The chapter count of whoever has walked the whole way, and of whoever has seen the morning as well.
+pub const WALKED: u8 = CHAPTERS.len() as u8;
+pub const TOLD: u8 = WALKED + 1;
+/// Where MARROW sits from then on, by the great fire.
+pub const BY_THE_HEARTH: Vec3 = Vec3::new(35.4, 0.0, 34.6);
+/// Metres to MARROW from which they speak, and seconds between two things they say.
+const HEARS_MARROW: f32 = 9.0;
+const MARROW_SPEAKS: u64 = 60 * 26;
 
 /// Something to be done.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -189,6 +213,57 @@ impl Game {
         let id = self.new_id();
         self.quests.insert(0, Quest { id, what, name: ch.title.into(), about: ch.text.into(), at, pays: 80 + 40 * n as u16, least: Rare::Great, left: 1, met: false, chapter: Some(n as u8) });
         self.tell_quests();
+        self.tell(Tell::Tale(n as u8, Beat::Begins));
+    }
+
+    /// Something of the long story reaches this machine.
+    pub(super) fn tale(&mut self, n: u8, beat: Beat) {
+        let Some(c) = CHAPTERS.get(usize::from(n)) else {
+            if beat == Beat::Ends { self.chapter = TOLD; self.cue(Cue::Storied); self.news.push(News::Tale { title: ENDS.0, words: ENDS.1, radio: false }) }
+            return;
+        };
+        let (title, words, radio) = match beat {
+            Beat::Begins => (c.title, c.text, false),
+            Beat::Calls(i) => ("MARROW, ON THE RADIO", c.calls[usize::from(i).min(2)], true),
+            Beat::Found(at) => { self.scene = Some((glam::IVec3::from_array(at).as_vec3() / FINE, c.scene)); self.cue(Cue::QuestDone); (c.title, c.found, false) }
+            Beat::Ends => return,
+        };
+        self.news.push(News::Tale { title, words, radio });
+    }
+
+    /// What stands at the end of the chapter one is in, or of the one before: where, and what.
+    pub fn scenes(&self) -> impl Iterator<Item = (Vec3, Scene)> + '_ {
+        let ahead = self.quests.iter().filter_map(|q| CHAPTERS.get(usize::from(q.chapter?)).filter(|c| c.goal != Goes::Slay).map(|c| (q.at, c.scene)));
+        let home = (self.chapter >= WALKED && self.chapter <= TOLD).then_some((BY_THE_HEARTH, Scene::Marrow));
+        self.scene.into_iter().chain(ahead).chain(home)
+    }
+
+    /// MARROW calls while somebody is on the way, and talks by the fire once home.
+    fn marrow_speaks(&mut self) {
+        let all: Vec<Vec3> = self.everybody().collect();
+        let near = |p: Vec3| all.iter().map(|a| xz(*a - p).length()).fold(f32::MAX, f32::min);
+        if self.chapter >= WALKED && self.chapter <= TOLD {
+            if self.chapter == WALKED && self.fire_step() == super::ember::SUNRISE && near(super::ember::HEARTH) < 24.0 {
+                self.chapter = TOLD;
+                self.tell(Tell::Tale(WALKED, Beat::Ends));
+                self.tell_quests();
+            } else if self.steps.is_multiple_of(MARROW_SPEAKS) && near(BY_THE_HEARTH) < HEARS_MARROW {
+                let last = BY_THE_FIRE.len() - 1;
+                let n = if self.chapter == TOLD { last } else { self.rng.below(last) };
+                self.tell(Tell::Speech { at: BY_THE_HEARTH + Vec3::Y * 1.9, words: BY_THE_FIRE[n].into() });
+            }
+            return;
+        }
+        let Some((n, at)) = self.quests.iter().find_map(|q| Some((q.chapter?, q.at))) else { return };
+        let Some(c) = CHAPTERS.get(usize::from(n)) else { return };
+        let share = near(at) / c.away;
+        let due = CALLS_AT.iter().filter(|k| share < **k).count() as u8;
+        // Whoever comes back to a world has heard what was said before.
+        let Some((_, said)) = self.calls.filter(|k| k.0 == n) else { self.calls = Some((n, due)); return };
+        if due > said {
+            self.calls = Some((n, due));
+            self.tell(Tell::Tale(n, Beat::Calls(due - 1)));
+        }
     }
 
     pub(super) fn tell_quests(&mut self) {
@@ -197,6 +272,7 @@ impl Game {
     }
 
     pub(super) fn quests_step(&mut self) {
+        self.marrow_speaks();
         if !self.steps.is_multiple_of(15) { return }
         let all: Vec<Vec3> = self.everybody().collect();
         let near = |p: Vec3, r: f32| all.iter().any(|a| a.distance(p) < r);
@@ -253,9 +329,10 @@ impl Game {
         for _ in 0..self.players() { self.reward(at, 1, q.least) }
         if matches!(q.what, Errand::Find) && q.chapter.is_none() { self.tell(Tell::Speech { at: q.at + Vec3::Y * 1.8, words: "YOU CAME. NOBODY EVER COMES. TAKE THIS, I'LL FIND MY OWN WAY NOW.".into() }) }
         if let Some(c) = q.chapter {
-            let found = CHAPTERS[usize::from(c)].found;
-            self.tell(Tell::Speech { at: q.at + Vec3::Y * 1.8, words: found.into() });
-            self.tell(Tell::Toast(found.into()));
+            self.tell(Tell::Tale(c, Beat::Found((q.at * FINE).as_ivec3().to_array())));
+            // Each of them kept a piece of it. It belongs in the fire at home.
+            // Whoever has their hands full does not lose it: it finds its own way there.
+            if self.carries() >= super::ember::CARRIES { self.kindle(self.me, 1) } else { self.leaves_ember(q.at + Vec3::new(0.9, 0.8, 0.4)) }
             self.chapter = c + 1;
             self.begin_story();
             // The old one goes when there is no next.

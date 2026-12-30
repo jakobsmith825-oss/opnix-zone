@@ -3,10 +3,10 @@
 
 use super::{Play, pastimes, easel::{Easel, key}, fx::Fx, props, scene::Shine, sky::Eye};
 use crate::{
-    data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, recipes::Works, stuff::{Element, Rare, Stuff}},
+    data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, lore::Scene, recipes::Works, stuff::{Element, Rare, Stuff}},
     sim::{
-        Game, body::flat, car::Car, chunk::{CarKind, Job}, director::Stage,
-        foe::{Foe, Mood, Side, turn}, game::{EMOTES_FROM, Mate, Pose, ShotKind}, loot::Loot, world::{CHUNK, chunk_of, train},
+        Game, body::flat, car::Car, chunk::{CarKind, Job}, director::{Event, Stage},
+        arrive::Comes, foe::{Foe, Mood, Side, turn}, game::{EMOTES_FROM, Mate, Pose, ShotKind}, loot::Loot, world::{CHUNK, chunk_of, train},
     },
 };
 use bevy::prelude::*;
@@ -28,8 +28,24 @@ struct Gait {
     /// How far into a stride, and how fast, smoothed.
     phase: f32,
     pace: f32,
+    /// How fast it turns, in radians a second, smoothed, and when it was first shown.
+    turns: f32,
+    since: f32,
     seen: f32,
 }
+
+/// A stance held by somebody is left for the next one this fast, in shares a second; and when a blow lands.
+const EASES: f32 = 15.0;
+const SNAPS: f32 = 38.0;
+/// Metres the feet go for each radian one turns on the spot, and how far one leans into a bend.
+const SHUFFLE: f32 = 0.55;
+const BANKS: f32 = 0.022;
+const BANKS_MOST: f32 = 0.16;
+/// Links left of the chain a chandelier hung on.
+const CHAIN: usize = 7;
+/// Seconds a friend who comes into the world takes, and what stands by the road to come and to go.
+const JOINS: f32 = 0.7;
+const PROP_EASES: f32 = 0.45;
 
 #[derive(Resource, Default)]
 pub struct Cast {
@@ -41,21 +57,46 @@ pub struct Cast {
     flinch: HashMap<u32, (Vec3, f32)>,
     /// What lies about and has been seen.
     known: std::collections::HashSet<u32>,
+    /// How each held itself a moment ago.
+    held: HashMap<u64, Stance>,
+    /// What stands by the road, and how much of it is there.
+    by_road: HashMap<u32, (Event, f32)>,
+}
+
+impl Gait {
+    /// How fast the feet go, in metres a second.
+    fn steps(&self) -> f32 {
+        self.pace.max(self.turns.abs() * SHUFFLE)
+    }
+    /// How far it leans over into the bend it runs through.
+    fn bank(&self) -> f32 {
+        (self.turns * self.pace * BANKS).clamp(-BANKS_MOST, BANKS_MOST)
+    }
 }
 
 impl Cast {
     /// Where somebody is shown, on the way to where they are.
     fn goes(&mut self, id: u64, at: Vec3, yaw: f32, stride: f32, dt: f32, now: f32) -> Gait {
-        let g = self.gaits.entry(id).or_insert(Gait { at, yaw, phase: hash3(id as i32, 1, 2) * TAU, pace: 0.0, seen: now });
+        let g = self.gaits.entry(id).or_insert(Gait { at, yaw, phase: hash3(id as i32, 1, 2) * TAU, pace: 0.0, turns: 0.0, since: now, seen: now });
         let k = 1.0 - (-18.0 * dt).exp();
         let was = g.at;
         if g.at.distance(at) > 5.0 { g.at = at } else { g.at += (at - g.at) * k }
-        g.yaw += turn(g.yaw, yaw) * (1.0 - (-14.0 * dt).exp());
+        let turned = turn(g.yaw, yaw) * (1.0 - (-14.0 * dt).exp());
+        g.yaw += turned;
+        g.turns += ((turned / dt.max(1e-4)).clamp(-9.0, 9.0) - g.turns) * (1.0 - (-9.0 * dt).exp());
         let pace = Vec2::new(g.at.x - was.x, g.at.z - was.z).length() / dt.max(1e-4);
         g.pace += (pace.min(12.0) - g.pace) * (1.0 - (-10.0 * dt).exp());
-        g.phase += g.pace * dt * stride;
+        // Nobody turns on the spot without lifting their feet.
+        g.phase += g.steps() * dt * stride;
         g.seen = now;
         *g
+    }
+
+    /// The stance they get to this frame, from the one they had.
+    fn eased(&mut self, who: u64, to: Stance, fast: f32, dt: f32) -> Stance {
+        let s = self.held.entry(who).or_insert(to);
+        *s = s.toward(&to, 1.0 - (-fast * dt).exp());
+        *s
     }
 }
 
@@ -70,6 +111,30 @@ fn stride(phase: f32, pace: f32, mut s: Stance, arms: f32) -> Stance {
     s.turns[CHEST] *= bend(-a * 0.12 - if pace > 4.5 { 0.16 } else { 0.0 }, phase.sin() * a * 0.14, 0.0);
     s.up.y -= (phase * 2.0).cos().abs() * a * 0.035;
     s
+}
+
+/// What stands by the road is still there.
+fn stays(e: &Event) -> bool {
+    !matches!(e.stage, Stage::Over(_)) || matches!(e.facts().prop, Prop::Grave | Prop::Well | Prop::Statue | Prop::Carousel | Prop::Piano | Prop::Phone | Prop::Vending)
+}
+
+/// Out of the ground: the arms come first and feel for something to hold on to, then it pulls.
+fn climbing(s: Stance, k: f32, now: f32) -> Stance {
+    let feels = (now * 11.0).sin() * 0.35;
+    let reach = s.set(ARM_L, 2.9 + feels, 0.0, -0.25).set(ARM_R, 2.9 - feels, 0.0, 0.25).set(FORE_L, 0.25 - feels, 0.0, 0.0).set(FORE_R, 0.25 + feels, 0.0, 0.0).set(HEAD, 0.45, 0.0, 0.3 * feels);
+    let pull = s.set(CHEST, -0.7, 0.35 * feels, 0.0).set(ARM_L, 1.1 + 0.4 * feels, 0.0, -0.75).set(ARM_R, 1.1 - 0.4 * feels, 0.0, 0.75).set(FORE_L, 0.1, 0.0, 0.0).set(FORE_R, 0.1, 0.0, 0.0).set(HEAD, 0.7, 0.0, 0.0).set(LEG_L, 1.1, 0.0, 0.0).set(SHIN_L, -1.2, 0.0, 0.0);
+    reach.toward(&pull, smooth(((k - 0.35) / 0.25).clamp(0.0, 1.0))).toward(&s, smooth(((k - 0.72) / 0.28).clamp(0.0, 1.0)))
+}
+
+/// The ground round one that climbs out of it.
+fn comes_up(fx: &mut Fx, f: &Foe, k: f32, dt: f32) {
+    let wide = f.kind.facts().wide.max(0.35);
+    let edge = f.at + Vec3::new((k * 90.0).sin(), 0.05, (k * 77.0).cos()) * wide;
+    fx.dust(edge, 0.26 + 0.2 * wide, dt * 20.0 * (1.2 - k));
+    // Clods, thickest where it breaks through.
+    let thick = if k < 0.25 { 34.0 } else { 9.0 };
+    let many = usize::from(hash3((k * 400.0) as i32, f.id as i32, 9) < thick * dt);
+    fx.pieces(edge + Vec3::Y * 0.1, Vec3::Y * 1.6, many * 3, 0.9 + 0.5 * wide, &[Paint::Mud, Paint::Concrete, Paint::Mud], false);
 }
 
 /// How one on two legs holds itself, for what it is doing.
@@ -119,7 +184,7 @@ fn foe_stance(f: &Foe, g: &Gait, now: f32) -> Stance {
     }
     if kind == Kind::Postmaster { s = s.set(ARM_L, 0.55, 0.2, 0.0).set(FORE_L, 1.0, 0.0, 0.0) }
     if kind == Kind::Warden { s = s.set(ARM_L, 0.95, 0.35, 0.0).set(FORE_L, 0.35, 0.0, 0.0).set(ARM_R, 0.5, 0.0, 0.1).set(FORE_R, 0.7, 0.0, 0.0) }
-    s = stride(g.phase, g.pace, s, if armed || f.awake() { 0.25 } else { 0.7 });
+    s = stride(g.phase, g.steps(), s, if armed || f.awake() { 0.25 } else { 0.7 });
     if kind.facts().build == Build::Crawl {
         let p = g.phase * 1.2;
         s = Stance::default().set(HIPS, -1.36, 0.0, 0.06 * p.sin()).set(CHEST, 0.42, 0.0, 0.0).set(HEAD, 0.85, 0.12 * sway, 0.1).set(ARM_L, 2.3 + 0.55 * p.sin(), 0.0, -0.3).set(ARM_R, 2.3 - 0.55 * p.sin(), 0.0, 0.3).set(FORE_L, 0.3 - 0.4 * p.cos(), 0.0, 0.0).set(FORE_R, 0.3 + 0.4 * p.cos(), 0.0, 0.0);
@@ -192,7 +257,7 @@ fn folded(s: Stance) -> Stance {
 
 fn odd_stance(f: &Foe, g: &Gait, now: f32, n: usize) -> Stance {
     let mut s = Stance::default();
-    let (p, a) = (g.phase, (g.pace / 4.0).min(1.0));
+    let (p, a) = (g.phase, (g.steps() / 4.0).min(1.0));
     let wind = if f.mood == Mood::Wind { smooth((f.t / f.attack().map_or(0.6, |a| a.wind)).clamp(0.0, 1.0)) } else { 0.0 };
     let act = if f.mood == Mood::Act { 1.0 } else { 0.0 };
     match f.kind.facts().build {
@@ -274,7 +339,7 @@ fn mate_stance(p: &Pose, g: &Gait, now: f32) -> Stance {
         }
         _ => s = s.set(ARM_R, 0.5, 0.0, 0.1).set(FORE_R, 0.7, 0.0, 0.0),
     }
-    s = stride(g.phase, g.pace, s, if p.gun.is_some() { 0.12 } else { 0.7 });
+    s = stride(g.phase, g.steps(), s, if p.gun.is_some() { 0.12 } else { 0.7 });
     if p.crouch && g.pace < 4.0 {
         s.up.y -= 0.36;
         for (l, k) in [(LEG_L, SHIN_L), (LEG_R, SHIN_R)] { s.turns[l] *= bend(0.95, 0.0, 0.0); s.turns[k] *= bend(-1.55, 0.0, 0.0) }
@@ -332,8 +397,8 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let who = key(("foe", f.id));
         let g = cast.goes(who, f.at, f.yaw, if facts.build == Build::Tripod { 0.9 } else { 2.9 / (facts.tall / 1.8).max(0.5) }, dt, now);
         let b = cast.bodies.entry(looks).or_insert_with(|| if person { bodies::person((look + 3) as u8, look + 2) } else { bodies::of(f.kind, look) });
-        let mut size = if f.twist == Some(Twist::Swollen) { 1.28 } else { 1.0 };
-        let mut at = g.at;
+        let mut size = if f.twist == Some(Twist::Swollen) { 1.28 } else { 1.0 } * f.grown();
+        let mut at = g.at + Vec3::Y * f.lift();
         if f.mood == Mood::Dead && f.side != Side::Friend { let k = ((f.t - (9.0 - SINKS)) / SINKS).clamp(0.0, 1.0); at.y -= 0.6 * k; size *= 1.0 - 0.3 * k }
         if f.kind.aloft() > 0.0 && f.mood == Mood::Dead { at.y = at.y.min(f.at.y) }
         let shakes = if f.mood == Mood::Stagger { Vec3::new((now * 60.0).sin(), 0.0, (now * 71.0).cos()) * 0.015 } else { Vec3::ZERO };
@@ -341,8 +406,20 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let (way, hit) = cast.flinch.get(&f.id).copied().unwrap_or((Vec3::Z, 0.0));
         let lean = if facts.great { 0.06 } else { 0.24 };
         let thrown = Quat::from_axis_angle(Vec3::Y.cross(way).normalize_or(Vec3::X), hit * lean);
-        let root = Transform { translation: at + shakes + Vec3::new(way.x, 0.0, way.z) * hit * 0.09, rotation: thrown * Quat::from_rotation_y(g.yaw), scale: Vec3::new(1.0 + 0.10 * hit, 1.0 - 0.07 * hit, 1.0 + 0.10 * hit) * size };
-        let stance = if bodies::walks_on_two(f.kind) { foe_stance(f, &g, now) } else { odd_stance(f, &g, now, b.limbs.len()) };
+        let root = Transform { translation: at + shakes + Vec3::new(way.x, 0.0, way.z) * hit * 0.09, rotation: thrown * Quat::from_rotation_y(g.yaw) * Quat::from_rotation_z(g.bank()), scale: Vec3::new(1.0 + 0.10 * hit, 1.0 - 0.07 * hit, 1.0 + 0.10 * hit) * size };
+        let two = bodies::walks_on_two(f.kind);
+        let mut stance = if two { foe_stance(f, &g, now) } else { odd_stance(f, &g, now, b.limbs.len()) };
+        if f.comes == Comes::Ground && let Some(k) = f.coming() {
+            if two { stance = climbing(stance, k, now + f.id as f32) }
+            comes_up(&mut fx, f, k, dt);
+        }
+        // From one thing to the next by way of what lies between. What whirls is let be.
+        if facts.build != Build::Flyer {
+            let fast = if f.mood == Mood::Act { SNAPS } else { EASES };
+            stance = match cast.held.get(&who) { Some(s) => s.toward(&stance, 1.0 - (-fast * dt).exp()), None => stance };
+            cast.held.insert(who, stance);
+        }
+        let b = &cast.bodies[&looks];
         let placed = body(easel, meshes, b, who, looks, root, &stance);
         let limb = |n: usize, off: Vec3| placed.get(n).map_or(root.translation, |(p, q)| root.transform_point(*p + *q * (off * b.size)));
         let turned = |n: usize| root.rotation * placed.get(n).map_or(Quat::IDENTITY, |p| p.1);
@@ -390,6 +467,17 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
                     let w = 0.02 + 0.012 * (now * 9.0 + o.id as f32).sin();
                     easel.light(meshes, key((who, "thread", o.id)), key(("cube", Paint::Aether)), Transform { translation: f.middle() + d * 0.5, rotation: Quat::from_rotation_arc(Vec3::Z, d.normalize_or(Vec3::Z)), scale: Vec3::new(w, w, d.length()) }, cube(Paint::Aether));
                 }
+                if f.kind == Kind::Chandelier {
+                    // The chain it once hung on goes with it, and still has a spark in the end.
+                    let mut from = f.middle() + (g.at - f.at) + Vec3::Y * 0.75;
+                    for i in 0..CHAIN {
+                        let sway = (0.10 + 0.05 * i as f32) * Vec3::new((now * 1.7 - i as f32 * 0.5).sin(), 0.0, (now * 1.3 - i as f32 * 0.4).cos());
+                        let to = from + (Vec3::Y * 0.26 + sway * 0.5);
+                        easel.put(meshes, key((who, "chain", i)), key("chain link"), Transform { translation: (from + to) * 0.5, rotation: Quat::from_rotation_arc(Vec3::Y, (to - from).normalize_or(Vec3::Y)) * Quat::from_rotation_y(i as f32 * PI / 2.0), scale: Vec3::ONE }, || BlockModel::new().cube(Paint::Copper, [0.0; 3], [0.07, 0.25, 0.025]));
+                        from = to;
+                    }
+                    fx.sparks(from, Vec3::Y, usize::from(hash3((now * 12.0) as i32, f.id as i32, 3) > 0.82) * 4, [1.0, 0.8, 0.4], 2.6);
+                }
                 shines.push(if f.kind == Kind::Angel { Shine { at: f.middle() + Vec3::Y * 0.5, rgb: [0.6, 0.9, 1.0], power: 0.6, reach: 9.0 } } else { Shine { at: f.middle(), rgb: [1.0, 0.74, 0.36], power: 1.5 + 0.2 * (now * 6.0).sin(), reach: 18.0 } });
             }
             Kind::Magician | Kind::Undertaker => shines.push(Shine { at: head + Vec3::new(f.facing().x, -0.3, f.facing().y) * 0.8, rgb: [0.72, 0.42, 1.0], power: 0.16 + if f.mood == Mood::Wind { f.t } else { 0.0 }, reach: 7.0 }),
@@ -422,11 +510,17 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let who = key(("mate", m.id));
         let looks = key(("mate", m.paint, m.id));
         let g = cast.goes(who, m.at, m.pose.yaw, 2.9, dt, now);
-        let b = cast.bodies.entry(looks).or_insert_with(|| bodies::person(m.paint, u32::from(m.id) * 2 + 1));
+        cast.bodies.entry(looks).or_insert_with(|| bodies::person(m.paint, u32::from(m.id) * 2 + 1));
         let (mut at, mut yaw) = (g.at, g.yaw);
         if let Some((id, seat)) = m.pose.seat && let Some(c) = game.cars.iter().find(|c| c.id == id) { at = c.seat_at(seat) - Vec3::Y * 0.5; yaw = c.yaw }
-        let root = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw));
-        let stance = mate_stance(&m.pose, &g, now);
+        // Whoever comes along comes with a little light, and is not simply there.
+        let here = if film.plays() { 1.0 } else { ((now - g.since) / JOINS).clamp(0.0, 1.0) };
+        if here < 1.0 { fx.mote(at + Vec3::Y * 0.9, [1.0, 0.72, 0.36], dt * 60.0) }
+        let bank = if m.pose.seat.is_some() { 0.0 } else { g.bank() };
+        let root = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw) * Quat::from_rotation_z(bank)).with_scale(Vec3::splat(0.4 + 0.6 * smooth(here)));
+        let to = mate_stance(&m.pose, &g, now);
+        let stance = cast.eased(who, to, if m.pose.doing == 1 { SNAPS } else { EASES }, dt);
+        let b = &cast.bodies[&looks];
         let placed = body(easel, meshes, b, who, looks, root, &stance);
         let (hand, turned) = (root.transform_point(placed[FORE_R].0 + placed[FORE_R].1 * Vec3::new(0.0, -0.3, -0.03)), root.rotation * placed[FORE_R].1);
         if m.pose.seat.is_none() && m.pose.down.is_none() && !m.pose.resting && m.pose.doing < EMOTES_FROM {
@@ -517,16 +611,61 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
     }
 
     // ---- What happens by the road ----
-    for e in game.events.iter().filter(|e| near(e.at, 110.0)) {
-        if matches!(e.stage, Stage::Over(_)) && !matches!(e.facts().prop, Prop::Grave | Prop::Well | Prop::Statue | Prop::Carousel | Prop::Piano | Prop::Phone | Prop::Vending) { continue }
+    // Whatever stands there comes and goes by way of the ground; it is never just gone.
+    for (e, k) in cast.by_road.values_mut() {
+        let still = game.events.iter().any(|o| o.id == e.id && stays(o));
+        *k = (*k + if still { dt } else { -dt } / PROP_EASES).clamp(0.0, 1.0);
+        if !still && *k > 0.0 { fx.dust(e.at + Vec3::Y * 0.2, 0.3, dt * 40.0) }
+    }
+    cast.by_road.retain(|_, (_, k)| *k > 0.0);
+    for e in game.events.iter().filter(|e| stays(e)) { cast.by_road.entry(e.id).and_modify(|o| o.0 = *e).or_insert((*e, 0.01)); }
+    for (e, k) in cast.by_road.values().filter(|(e, _)| near(e.at, 110.0)) {
+        let there = smooth(*k);
         let p = e.facts().prop;
         let wave = if matches!(p, Prop::Stranger | Prop::Small) { 0.04 * (now * 3.0).sin() } else { 0.0 };
-        easel.put(meshes, key(("event", e.id)), key(("prop", p as u8)), Transform::from_translation(e.at).with_rotation(Quat::from_rotation_y(e.yaw) * Quat::from_rotation_z(wave)), || props::event(p));
+        easel.put(meshes, key(("event", e.id)), key(("prop", p as u8)), Transform::from_translation(e.at - Vec3::Y * 0.5 * (1.0 - there)).with_rotation(Quat::from_rotation_y(e.yaw) * Quat::from_rotation_z(wave)).with_scale(Vec3::new(1.0, there.max(0.02), 1.0)), || props::event(p));
         let (rgb, power) = match p { Prop::Camper => ([1.0, 0.5, 0.18], 0.9 + 0.15 * (now * 9.0).sin()), Prop::Television => ([0.7, 0.8, 1.0], 0.5 + 0.2 * hash3((now * 9.0) as i32, 1, 1)), Prop::Phone | Prop::Vending | Prop::Carousel => ([1.0, 0.76, 0.45], 0.7), _ => ([1.0, 0.72, 0.42], 0.3) };
         shines.push(Shine { at: e.at + Vec3::new(0.0, if p == Prop::Phone { 2.2 } else { 0.9 }, 0.0) - Vec3::new(flat(e.yaw + PI).x, 0.0, flat(e.yaw + PI).y) * if p == Prop::Camper { 1.3 } else { 0.7 }, rgb, power, reach: 9.0 });
         if p == Prop::Camper { let f = flat(e.yaw); fx.flame(e.at + Vec3::new(f.x, 0.05, f.y) * 1.3, 0.3, dt) }
         if e.turn == crate::data::happenings::Turn::Rain && matches!(e.stage, Stage::Runs(_)) { shines.push(Shine { at: e.at + Vec3::Y * 5.0, rgb: [1.0, 0.8, 0.4], power: 1.6, reach: 18.0 }); fx.mote(e.at + Vec3::Y * 5.0, [1.0, 0.8, 0.4], dt * 20.0) }
         if let Stage::Race(_) = e.stage { easel.light(meshes, key(("goal", e.id)), key(("cube", Paint::Glow)), Transform::from_translation(e.goal + Vec3::Y * 20.0).with_scale(Vec3::new(0.3, 40.0, 0.3)), cube(Paint::Glow)) }
+    }
+
+    // ---- Where the long story has been, and where it goes ----
+    for (at, what) in game.scenes().filter(|s| near(s.0, 90.0)) {
+        let who = key(("scene", at.x as i32, at.z as i32));
+        let up = |y: f32| at + Vec3::Y * y;
+        match what {
+            Scene::Marrow => {
+                // Whoever comes is seen from far off, waved at, and then looked in the face.
+                let to = game.everybody().min_by(|a, b| a.distance(at).total_cmp(&b.distance(at))).unwrap_or(eye.at) - at;
+                let far = Vec2::new(to.x, to.z).length();
+                let g = cast.goes(who, at, if far < 40.0 { crate::sim::body::toward(Vec2::new(to.x, to.z)) } else { 0.0 }, 2.9, dt, now);
+                let home = at.distance(crate::sim::story::BY_THE_HEARTH) < 1.0;
+                let waves = !home && far > 3.5 && far < 60.0;
+                let mut s = if waves { pastimes::emote_stance(EMOTES_FROM, 0.5 + (now * 0.9).rem_euclid(1.4)) } else { bodies::stands().set(ARM_L, 0.35, 0.0, -0.12).set(FORE_L, 0.9, 0.0, 0.0).set(ARM_R, 0.35 + 0.12 * (now * 1.3).sin(), 0.0, 0.12).set(FORE_R, 0.9 + 0.25 * (now * 2.1).sin(), 0.0, 0.0).set(HEAD, 0.06 * (now * 1.7).sin(), 0.10 * (now * 0.6).sin(), 0.05 * (now * 0.9).sin()) };
+                s.turns[CHEST] *= bend(0.02 * (now * 1.4).sin(), 0.0, 0.0);
+                let s = cast.eased(who, s, EASES, dt);
+                let b = cast.bodies.entry(key("marrow")).or_insert_with(bodies::marrow);
+                body(easel, meshes, b, who, key("marrow"), Transform::from_translation(at).with_rotation(Quat::from_rotation_y(g.yaw)), &s);
+                shines.push(Shine { at: up(2.3) + Vec3::new(g.yaw.sin(), 0.0, g.yaw.cos()) * 0.5, rgb: [1.0, 0.74, 0.38], power: 0.5 + 0.05 * (now * 8.0).sin(), reach: 15.0 });
+            }
+            _ => {
+                // Turned to whoever came first, and then it stays like that.
+                let to = game.hero.at - at;
+                let yaw = cast.gaits.entry(who).and_modify(|g| g.seen = now).or_insert(Gait { at, yaw: crate::sim::body::toward(Vec2::new(to.x, to.z)), phase: 0.0, pace: 0.0, turns: 0.0, since: now, seen: now }).yaw;
+                let q = Quat::from_rotation_y(yaw);
+                let up = |y: f32, off: Vec3| at + Vec3::Y * y + q * off;
+                easel.put(meshes, who, key(("scene", what)), Transform::from_translation(at).with_rotation(q), || props::scene(what));
+                match what {
+                    Scene::Letter => { fx.smoke(up(0.8, Vec3::X * -0.95), 0.07, 0.2, dt * 5.0); shines.push(Shine { at: up(0.9, Vec3::new(-0.4, 0.0, -0.6)), rgb: [1.0, 0.62, 0.28], power: 0.32 + 0.05 * (now * 9.0).sin(), reach: 9.0 }) }
+                    Scene::Lookout => shines.push(Shine { at: up(1.4, Vec3::Z * 0.6), rgb: [1.0, 0.8, 0.5], power: 0.7, reach: 16.0 }),
+                    Scene::Counter => shines.push(Shine { at: up(1.4, Vec3::Z * -0.7), rgb: [1.0, 0.76, 0.4], power: 0.34 + 0.3 * f32::from(u8::from((now * 0.5).fract() < 0.08)), reach: 10.0 }),
+                    Scene::Core => { fx.mote(up(0.4, Vec3::ZERO), [0.5, 1.0, 0.9], dt * 5.0); shines.push(Shine { at: up(0.7, Vec3::ZERO), rgb: [0.5, 1.0, 0.9], power: 0.8 + 0.3 * (now * 1.8).sin(), reach: 9.0 }) }
+                    Scene::Cores | Scene::Marrow => { fx.mote(up(0.3, Vec3::new((now * 3.1).sin(), 0.0, (now * 2.3).cos()) * 2.2), [1.0, 0.8, 0.45], dt * 22.0); shines.push(Shine { at: up(1.4, Vec3::ZERO), rgb: [1.0, 0.8, 0.5], power: 1.5 + 0.5 * (now * 1.8).sin(), reach: 22.0 }) }
+                }
+            }
+        }
     }
 
     // ---- What is in the houses, and what has been done to them ----
@@ -600,6 +739,8 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
 
     if cast.known.len() > 3000 { cast.known.clear() }
     cast.gaits.retain(|_, g| now - g.seen < 3.0);
+    let gaits = &cast.gaits;
+    cast.held.retain(|who, _| gaits.contains_key(who));
     if cast.doors.len() > 600 { cast.doors.clear() }
 }
 
@@ -607,7 +748,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
 fn car(game: &Game, cast: &mut Cast, easel: &mut Easel, meshes: &mut Assets<Mesh>, shines: &mut Vec<Shine>, fx: &mut Fx, c: &Car, dt: f32, now: f32) {
     let who = key(("car", c.id));
     let mine = game.hero.seat.is_some_and(|s| s.0 == c.id);
-    let g = if mine { Gait { at: c.at, yaw: c.yaw, phase: 0.0, pace: 0.0, seen: now } } else { cast.goes(who, c.at, c.yaw, 0.0, dt, now) };
+    let g = if mine { Gait { at: c.at, yaw: c.yaw, phase: 0.0, pace: 0.0, turns: 0.0, since: now, seen: now } } else { cast.goes(who, c.at, c.yaw, 0.0, dt, now) };
     let turned = Quat::from_euler(EulerRot::YXZ, g.yaw, c.pitch, c.roll);
     let runs = c.runs() && c.seats[0].is_some();
     let hum = if runs { Vec3::Y * 0.004 * (now * 95.0).sin() } else { Vec3::ZERO };

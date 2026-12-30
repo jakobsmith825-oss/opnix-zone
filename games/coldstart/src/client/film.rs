@@ -12,7 +12,7 @@ use crate::{
         body::{Hand, Life, flat, toward},
         car::Car,
         chunk::{CarKind, Station},
-        ember, fairground,
+        arrive::Comes, ember, fairground,
         foe::Mood,
         game::{Ask, Blow, DANCES, EMOTES_FROM, FIVES, Mate, News, Page, Pose, WorldSave},
         loot::{self, Loot},
@@ -50,7 +50,16 @@ fn into() -> String {
     std::env::var("COLDSTART_FILM_TO").unwrap_or_else(|_| ".".into())
 }
 
+/// Seconds into the shot of the siren at which the street breaks open.
+const BREAKS_OUT: f32 = 1.75;
+/// Metres a second at which they come to the window that is being boarded up.
+const TO_THE_WINDOW: f32 = 5.5;
+
 impl View {
+    /// Something is being filmed.
+    pub fn plays(&self) -> bool {
+        self.long > 0.0
+    }
     /// Between its first picture and its last.
     pub fn runs(&self) -> bool { self.long > 0.0 && self.now >= 0.0 && self.now < self.long }
 }
@@ -205,7 +214,7 @@ fn set_up(name: &str) -> (Game, View) {
         "sun" => v.words = vec![(0.7, 3.8, 3, "THE SUN WENT OUT.")],
         "street" => { v.words = vec![(0.5, 3.8, 3, "THE PEOPLE DID NOT LAST.")]; for (k, a, r) in [(Kind::Husk, 14.0, -1.6), (Kind::Lamphead, 22.0, 2.4), (Kind::Husk, 27.0, -3.4), (Kind::Crawler, 18.0, 3.0), (Kind::Husk, 33.0, 1.0)] { foe(&mut g, k, a, r, Mood::Walk); } }
         "face" => { v.words = vec![(0.5, 3.8, 3, "THEIR MEMORIES DID.")]; foe(&mut g, Kind::Husk, 6.0, 0.0, Mood::Idle); }
-        "siren" => { v.words = vec![(0.6, 2.9, 3, "WHEN IT SOUNDS, GET INSIDE.")]; v.camera = None; (g.hero.lamp, g.hero.life.hand) = (true, Hand::Blade); foe(&mut g, Kind::Runner, 26.0, 0.8, Mood::Idle); }
+        "siren" => { v.words = vec![(0.6, 2.9, 3, "WHEN IT SOUNDS, GET INSIDE.")]; v.camera = None; (g.hero.lamp, g.hero.life.hand) = (true, Hand::Blade); foe(&mut g, Kind::Runner, 8.5, 0.1, Mood::Hunt); if let Some(f) = g.foes.first_mut() { f.comes = Comes::Ground } }
         "title" => { v.title = true; for n in 0..6 { let a = n as f32 * 0.9 - 2.2; foe(&mut g, Kind::Husk, 9.0 + (n % 2) as f32 * 2.0, a * 3.0, Mood::Walk); } }
         "fight" => { v.camera = None; for (n, (k, a, r)) in [(Kind::Husk, 5.4, 0.4), (Kind::Husk, 7.0, -1.8), (Kind::Lamphead, 8.6, 1.9), (Kind::Runner, 13.0, -1.0), (Kind::Usher, 10.6, 0.4), (Kind::Husk, 11.0, -3.2), (Kind::Runner, 18.0, 2.0), (Kind::Husk, 14.0, 3.0), (Kind::Nurse, 13.0, 1.0), (Kind::Runner, 21.0, -2.0), (Kind::Husk, 17.0, -0.6), (Kind::Runner, 25.0, 0.8), (Kind::Gasman, 19.0, 1.4), (Kind::Runner, 28.0, -1.4), (Kind::Husk, 20.0, 0.2)].into_iter().enumerate() { let id = foe(&mut g, k, a, r, Mood::Idle); if let Some(f) = g.foes.iter_mut().find(|f| f.id == id) { f.health *= 0.7; f.plate = 0.0; f.yaw += n as f32 * 0.1 } } friends(&mut g, &[(2.0, -4.2), (2.4, 4.4)], 0); }
         "blade" => { v.camera = None; g.hero.life.hand = Hand::Blade; for (a, r) in [(3.6, 0.0), (5.4, -0.9), (6.2, 0.8)] { let id = foe(&mut g, Kind::Husk, a, r, Mood::Idle); if let Some(f) = g.foes.iter_mut().find(|f| f.id == id) { f.health *= 0.2; f.plate = 0.0 } } }
@@ -259,7 +268,7 @@ fn set_up(name: &str) -> (Game, View) {
         "revive" => { v.words = vec![(0.1, 2.0, 3, "LEAVE NOBODY BEHIND.")]; friends(&mut g, &[(4.0, 0.2), (7.4, 2.6)], 0); if let Some(m) = g.mates.first_mut() { (m.down, m.pose.down, m.pose.yaw) = (true, Some(20.0), PI * 0.5) } }
         "great1" => { foe(&mut g, Kind::Matron, 6.5, 0.0, Mood::Hunt); }
         "great2" => { foe(&mut g, Kind::Conductor, 5.0, 0.0, Mood::Hunt); }
-        "great3" => { foe(&mut g, Kind::Chandelier, 7.0, 0.0, Mood::Hunt); }
+        "great3" => { foe(&mut g, Kind::Chandelier, 7.0, 0.0, Mood::Hunt); if let Some(f) = g.foes.first_mut() { (f.comes, f.age) = (Comes::Above, 0.0) } }
         "great4" => { foe(&mut g, Kind::Carousel, 6.0, 0.0, Mood::Hunt); }
         "blast" => { friends(&mut g, &[(3.0, -2.2), (3.0, 2.2), (2.0, 0.0)], 0); for n in 0..9 { foe(&mut g, Kind::Husk, 11.0 + (n % 3) as f32 * 2.0, (n as f32 - 4.0) * 1.1, Mood::Walk); } }
         "fire" => { v.words = vec![(0.4, 3.9, 3, "BRING BACK THE SUN.")]; friends(&mut g, &[(2.0, -3.4), (3.0, 0.0), (2.0, 3.4)], 0); for m in &mut g.mates { (m.pose.ember, m.pose.gun) = (true, None) } }
@@ -349,8 +358,10 @@ fn plays(name: &str, play: &mut Play, dt: f32) {
             if once(0.1) { g.news.push(News::Siren) }
             hands.go = Vec2::new(0.0, if t > 0.0 && t < 2.6 { 0.45 } else { 0.0 });
             play.look = Vec2::new(0.28 * (t * 1.1).sin() * (1.0 - ease((t - 2.2) * 2.0)), -0.04);
-            if once(2.75) { wakes(g); if let Some(f) = g.foes.first_mut() { f.at = me + ahead * 9.5; f.mood = Mood::Hunt } g.news.push(News::CueAt(crate::data::cues::Cue::Shriek, me + ahead * 5.0)) }
-            if t > 2.75 && let Some(f) = g.foes.first_mut() { let d = me - f.at; if d.length() > 1.25 { f.at += d.normalize_or_zero() * 9.5 * dt } f.yaw = toward(Vec2::new(d.x, d.z)); if once(3.4) { f.mood = Mood::Act } }
+            if t < BREAKS_OUT { for f in &mut g.foes { f.age = 0.0 } }
+            if once(BREAKS_OUT) { g.news.push(News::CueAt(crate::data::cues::Cue::Dig, me + ahead * 5.0)); g.hero.shake = 0.35 }
+            if once(BREAKS_OUT + 1.15) { wakes(g); g.news.push(News::CueAt(crate::data::cues::Cue::Shriek, me + ahead * 5.0)) }
+            if t > BREAKS_OUT + 1.2 && let Some(f) = g.foes.first_mut() { let d = me - f.at; if d.length() > 1.25 { f.at += d.normalize_or_zero() * 9.5 * dt } f.yaw = toward(Vec2::new(d.x, d.z)); if once(BREAKS_OUT + 1.75) { f.mood = Mood::Act } }
         }
         "title" => {
             view.camera = film(me + Vec3::new(0.0, 1.3, 4.0 - 1.2 * k), me + ahead * 8.0 + up * 2.6, 56.0);
@@ -457,7 +468,7 @@ fn plays(name: &str, play: &mut Play, dt: f32) {
             for n in 0..6_u8 { if once(0.2 + f32::from(n) * 0.3) { let gate = if n < 3 { 31 } else { 32 }; g.settle(g.me, Ask::Board { chunk: c, gate, health: 400.0 }); let at = g.places.chunk(c).gates[usize::from(gate)].mid; g.news.push(News::Flash { at, blinds: false }); g.hero.shake = 0.35; if let Some(m) = g.mates.get_mut(usize::from(n / 3)) { (m.pose.doing, m.pose.t, m.pose.blow) = (1, 0.0, n) } } }
             for m in &mut g.mates { if m.pose.t > 0.32 { m.pose.doing = 0 } }
             // And then somebody wants to come in.
-            if once(2.2) { let all: Vec<_> = g.foes.iter().map(|f| f.id).collect(); for (n, i) in all.into_iter().enumerate() { if let Some(f) = g.foes.iter_mut().find(|f| f.id == i) { f.at.z = 39.6 - 0.2 * n as f32; f.at.x = [81.5, 78.6, 80.0][n % 3] } } }
+            if t > 0.9 { for (n, f) in g.foes.iter_mut().enumerate() { let to = Vec3::new([81.5, 78.6, 80.0][n % 3], f.at.y, 39.6 - 0.2 * n as f32) - f.at; f.at += to.normalize_or_zero() * (TO_THE_WINDOW * dt).min(to.length()) } }
             if each(2.4, 0.36) && t > 2.4 { g.news.push(News::CueAt(crate::data::cues::Cue::Thud, Vec3::new(81.6, 1.7, 40.8))); g.hero.shake = 0.7 }
             view.camera = film(me + right * (0.9 - 0.5 * k) + up * 1.5 - ahead * (0.6 + 0.6 * k), Vec3::new(80.3, 1.6 + me.y, 40.8), 62.0);
         }
@@ -503,6 +514,8 @@ fn plays(name: &str, play: &mut Play, dt: f32) {
             if name == "blast" { for (n, (w, a, r)) in [(0.3, 11.0, -2.0), (0.62, 13.0, 2.4), (0.95, 15.0, 0.0)].into_iter().enumerate() { if once(w) { let p = me + ahead * a + right * r; blasts(g, p + up * 0.4, 5.0 + n as f32, [Element::Fire, Element::Shock, Element::Fire][n]); let all: Vec<u32> = g.foes.iter().filter(|f| f.at.distance(p) < 5.5).map(|f| f.id).collect(); for i in all { falls(g, i, 9.0, flat(yaw) * 8.0) } g.hero.shake = 1.2 } } }
             view.camera = if name == "stand" { film(me + ahead * (3.0 + k) + right * 4.9 + up * 1.0, me + ahead * (4.6 + 0.6 * k) + up * 1.3, 74.0) } else { film(me - ahead * (1.0 + k) + up * 1.1, me + ahead * 10.0 + up * 1.8, 60.0) };
         }
+        // Down out of the dark, and it stops over your head.
+        "great3" if t < 0.0 => for f in &mut g.foes { f.age = 0.85 },
         "great1" | "great2" | "great3" | "great4" => if let Some(f) = g.foes.first() {
             let (h, tall) = (f.head().0, f.kind.facts().tall);
             view.camera = film(f.at + (me - f.at).normalize_or(Vec3::Z) * (tall * 1.15 + 1.4 - 0.7 * k) + right * (0.5 - k) + up * (0.7 + tall * 0.12), Vec3::new(h.x, f.at.y + tall * 0.62, h.z), 58.0);

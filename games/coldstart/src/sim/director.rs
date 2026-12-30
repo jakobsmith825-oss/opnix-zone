@@ -2,6 +2,7 @@
 //! the road. Everything here is only done by the one who keeps the world.
 
 use super::{
+    arrive::Comes,
     body::{toward, xz},
     car::Car,
     foe::{Foe, Mood, Side},
@@ -26,6 +27,12 @@ use std::{collections::HashMap, f32::consts::TAU};
 
 /// The most that are about at once.
 pub const MOST_FOES: usize = 44;
+/// Metres from which a parade comes at the most.
+const PARADE_FROM: i32 = 70;
+/// Squares of land to all sides whose cars are there: as far as anybody sees.
+const CARS_FROM: i32 = 2;
+/// How often a place for something to happen is looked for.
+const EVENT_TRIES: usize = 20;
 /// How near a chunk has to be for whoever lives in it to be there, and how far off they are let go.
 const WAKES: f32 = 62.0;
 const LETS_GO: f32 = 150.0;
@@ -134,21 +141,22 @@ impl Game {
             let near_someone = |g: &Self, p: Vec3, r: f32| g.everybody().any(|e| e.distance(p) < r);
             if let Some(t) = chunk.throne && !quiet && self.quests.iter().all(|q| q.at.distance(t) > 12.0) && !near_someone(self, t, 12.0) {
                 let kind = if chunk.home(t).is_some_and(|h| h.1.sort == super::build::Sort::Hotel) || rng.chance(0.4) { Kind::Concierge } else { Kind::Foreman };
-                let boss = self.spawn(kind, level + 1, t);
+                let boss = self.comes_in(kind, level + 1, t);
                 boss.mind.goal = None;
             }
             let homes = chunk.homes.iter().filter(|h| h.tower).count();
             let share = if quiet { 0.06 } else if first { 0.24 } else { 0.14 } + 0.012 * f32::from(level.min(12));
             for l in &chunk.lairs {
                 let tower = chunk.home(*l).is_some_and(|h| h.1.tower);
-                if !rng.chance(share * if tower && homes > 0 { 0.8 } else { 1.0 }) || self.foes.len() >= MOST_FOES - 8 || near_someone(self, *l, 7.0) { continue }
+                if !rng.chance(share * if tower && homes > 0 { 0.8 } else { 1.0 }) || self.foes.len() >= MOST_FOES - 8 || near_someone(self, *l, 7.0) || self.witnessed(*l) { continue }
                 let kind = loop { let k = who_walks(level, curfew, rng.unit()); if k.fits() { break k } };
                 self.put(kind, level, *l, &mut rng);
             }
             for l in &chunk.open {
                 if !rng.chance(share * 1.15) || self.foes.len() >= MOST_FOES - 6 || near_someone(self, *l, 24.0) { continue }
                 let kind = who_walks(level, curfew, rng.unit());
-                self.put(kind, level, *l, &mut rng);
+                // Behind something, or not at all: a street that is looked at stays as it is.
+                if let Some(l) = self.unseen_near(*l, 22.0) { self.put(kind, level, l, &mut rng) }
             }
         }
     }
@@ -163,7 +171,7 @@ impl Game {
             let a = i as f32 * 2.1;
             let p = at + Vec3::new(a.cos(), 0.0, a.sin()) * if i == 0 { 0.0 } else { 0.9 };
             if i > 0 && self.places.blocked(p + Vec3::Y * 0.1, 0.3, 0.8).is_some() { continue }
-            let f = self.spawn(kind, level, p);
+            let f = self.comes_in(kind, level, p);
             let new = f.clone().twisted(if i == 0 { twist } else { None });
             *f = new;
             f.mind.holds = holds;
@@ -171,9 +179,10 @@ impl Game {
     }
 
     fn bring_cars(&mut self) {
-        let near: Vec<IVec2> = self.everybody().flat_map(|p| { let c = chunk_of(p); (-1..=1).flat_map(move |x| (-1..=1).map(move |z| c + IVec2::new(x, z))) }).collect();
-        for c in near {
-            if self.director.cars.contains_key(&c) { continue }
+        let near: Vec<(IVec2, bool)> = self.everybody().flat_map(|p| { let c = chunk_of(p); (-CARS_FROM..=CARS_FROM).flat_map(move |x| (-CARS_FROM..=CARS_FROM).map(move |z| (c + IVec2::new(x, z), x.abs().max(z.abs()) <= 1))) }).collect();
+        for (c, close) in near {
+            // Further off only where there is land already: nobody waits for it to be made.
+            if self.director.cars.contains_key(&c) || !close && !self.places.made.contains_key(&c) { continue }
             self.director.cars.insert(c, true);
             let chunk = self.places.chunk(c);
             for (n, s) in chunk.cars.iter().enumerate() {
@@ -193,7 +202,8 @@ impl Game {
         let all: Vec<Vec3> = self.everybody().collect();
         let far = |p: Vec3| all.iter().map(|a| xz(*a - p).length()).fold(f32::MAX, f32::min);
         let day = self.day();
-        self.foes.retain(|f| f.side == Side::Friend || f.quest.is_some() && far(f.at) < 260.0 || far(f.at) < LETS_GO * if f.awake() { 0.9 } else { 1.0 });
+        let seen: Vec<u32> = self.foes.iter().filter(|f| far(f.at) >= LETS_GO * 0.9 && self.witnessed(f.at)).map(|f| f.id).collect();
+        self.foes.retain(|f| seen.contains(&f.id) || f.side == Side::Friend || f.quest.is_some() && far(f.at) < 260.0 || far(f.at) < LETS_GO * if f.awake() { 0.9 } else { 1.0 });
         // Land nobody is near is filled again only when there is a new day, unless it was left at once.
         self.director.filled.retain(|_, d| *d == day || *d + 12 > day);
         let gone: Vec<u32> = self.cars.iter().filter(|c| !c.used && far(c.at) > 260.0).map(|c| c.id).collect();
@@ -216,28 +226,28 @@ impl Game {
             // Nobody runs away from you toward you.
             let kind = if kind.has(Habit::Runs) { Kind::Commuter } else { kind };
             let twist = self.rng.chance(0.05).then_some(Twist::Quiet);
-            let f = self.spawn(kind, level, at);
+            let f = self.comes_in(kind, level, at);
             let new = f.clone().twisted(twist);
             *f = new;
             (f.mood, f.mind.hunter, f.mind.goal) = (Mood::Look, true, Some(to));
         }
     }
 
-    /// Somewhere nobody is looking.
+    /// Somewhere nobody is looking, if there is such a place.
     fn out_of_sight(&mut self, to: Vec3, near: f32, far: f32) -> Option<Vec3> {
+        let mut seen = None;
         for _ in 0..14 {
             let (a, r) = (self.rng.range(0.0, TAU), self.rng.range(near, far));
             let p = Vec3::new(to.x + a.cos() * r, 0.0, to.z + a.sin() * r);
-            let c = chunk_of(p);
             if self.places.at(p).is_none() || Self::in_sanctuary(p) { continue }
             let at = Vec3::new(p.x, self.places.ground(p.x, p.z) + 0.05, p.z);
             let inside = self.places.at(p).is_some_and(|k| k.home(at + Vec3::Y * 0.5).is_some());
             if inside || self.places.blocked(at, 0.4, 1.8).is_some() { continue }
-            let _ = c;
-            let seen = r < 38.0 && self.everybody().any(|e| self.places.sees(e + Vec3::Y * 1.6, at + Vec3::Y * 1.4));
-            if !seen { return Some(at) }
+            if !self.witnessed(at) { return Some(at) }
+            seen = Some(at);
         }
-        None
+        // Then somebody sees it come.
+        seen
     }
 
     /// The curfew: more and more of them, and they are looking for you.
@@ -330,15 +340,19 @@ impl Game {
         let ahead = xz(vel);
         let fast = ahead.length();
         let base = if fast > 1.0 { ahead / fast } else { Vec2::from_angle(self.rng.range(0.0, TAU)) };
-        for _ in 0..12 {
-            let turn = self.rng.range(-0.8, 0.8);
+        let fog = self.sight();
+        for n in 0..EVENT_TRIES {
+            // First round the next corner, then further to all sides, then out where the fog begins.
+            let share = n as f32 / EVENT_TRIES as f32;
+            let turn = self.rng.range(-0.8, 0.8) * (1.0 + 2.0 * share);
             let way = Vec2::from_angle(turn).rotate(base);
-            let far = self.rng.range(26.0, 44.0) + fast * 3.0;
+            let far = if share > 0.75 { fog + 4.0 } else { self.rng.range(26.0, 44.0) + fast * 3.0 + 20.0 * share };
             let p = xz(at) + way * far;
             let road = self.places.world.roads_near(p).iter().any(|d| *d < 9.0);
             let y = self.places.ground(p.x, p.y);
             let spot = Vec3::new(p.x, y, p.y);
             if self.places.at(spot).is_none() || self.places.at(spot).is_some_and(|k| k.home(spot + Vec3::Y * 0.5).is_some() || k.people.len() > 3) || self.places.blocked(spot + Vec3::Y * 0.4, 0.8, 1.6).is_some() || Self::in_sanctuary(spot) { continue }
+            if self.witnessed(spot) { continue }
             let chance = self.rng.unit();
             self.begin_event(pick(road, chance), spot, None);
             return;
@@ -436,13 +450,15 @@ impl Game {
         let level = level_at(xz(at)).max(1);
         let kind = [Kind::Usher, Kind::Husk, Kind::Husk, Kind::Nurse, Kind::Hound][self.rng.below(5)];
         let many = 8.min(MOST_FOES.saturating_sub(self.foes.len()));
+        // From behind the next corner, or out of the fog.
+        let begins = (20..PARADE_FROM).step_by(6).map(|m| m as f32).find(|m| !self.witnessed(on(self, -m, 0.0))).unwrap_or(PARADE_FROM as f32);
         for i in 0..many {
             // Two by two, and somebody tall in front.
             let kind = if i == 0 && level >= 3 { Kind::Lineman } else { kind };
-            let p = on(self, -20.0 - (i / 2) as f32 * 1.9, (i % 2) as f32 * 0.32);
+            let p = on(self, -begins - (i / 2) as f32 * 1.9, (i % 2) as f32 * 0.32);
             if self.places.blocked(p + Vec3::Y * 0.1, 0.35, 1.6).is_some() { continue }
             let to = on(self, LONG, (i % 2) as f32 * 0.32);
-            let f = self.spawn(kind, level, p);
+            let f = self.comes_in(kind, level, p);
             (f.mood, f.yaw) = (Mood::Walk, toward(way));
             (f.mind.calm, f.mind.goal) = (true, Some(to));
         }
@@ -480,7 +496,7 @@ impl Game {
                 for i in 0..many {
                     let p = self.out_of_sight(at, 12.0, 22.0).unwrap_or_else(|| behind(self, 11.0));
                     let mut rng = self.rng.fork();
-                    let f = self.spawn(Kind::Rustler, level, p);
+                    let f = self.comes_in(Kind::Rustler, level, p);
                     f.name = Some(crate::data::names::someone(&mut rng));
                     (f.mood, f.mind.goal) = (Mood::Hunt, Some(at));
                     f.mind.target = Some(super::foe::Target::Hero(who));
@@ -490,7 +506,7 @@ impl Game {
             }
             Turn::Mimic => {
                 let chance = self.rng.unit();
-                let f = self.spawn(not_people(level, chance), level + 1, at);
+                let f = self.comes_by(Comes::Out, not_people(level, chance), level + 1, at);
                 f.twist = Some(Twist::Quiet);
                 (f.mood, f.mind.goal) = (Mood::Hunt, Some(at));
                 f.mind.target = Some(super::foe::Target::Hero(who));
@@ -510,7 +526,7 @@ impl Game {
             Turn::Duel => {
                 let mut rng = self.rng.fork();
                 let p = at + Vec3::new(0.0, 0.0, 0.1);
-                let f = self.spawn(Kind::Usher, level + 1, p);
+                let f = self.comes_by(Comes::Out, Kind::Usher, level + 1, p);
                 f.name = Some(crate::data::names::someone(&mut rng));
                 f.most *= 1.8;
                 f.health = f.most;
@@ -545,7 +561,7 @@ impl Game {
             }
             Turn::Rain => stage = Stage::Runs(13.0),
             Turn::Thief => {
-                let f = self.spawn(Kind::Magpie, level + 1, at + Vec3::Y * 0.6);
+                let f = self.comes_by(Comes::Out, Kind::Magpie, level + 1, at + Vec3::Y * 0.6);
                 f.most *= 2.4;
                 f.health = f.most;
                 f.mind.holds = 70 + 12 * u16::from(level);
@@ -595,7 +611,7 @@ impl Game {
 
     /// Somebody comes along.
     pub fn befriend(&mut self, name: String, kind: Kind, level: u8, at: Vec3) {
-        let f = self.spawn(kind, level, at);
+        let f = self.comes_by(Comes::Out, kind, level, at);
         (f.side, f.name) = (Side::Friend, Some(name.clone()));
         f.most *= 1.6;
         f.health = f.most;
@@ -608,14 +624,14 @@ impl Game {
     pub(super) fn bring(&mut self, q: &Quest) {
         let level = level_at(xz(q.at)).max(1);
         match q.what {
-            Errand::Slay(kind) => { let f = self.spawn(kind, level + 1, q.at); f.quest = Some(q.id); f.yaw = toward(Vec2::NEG_Y) }
+            Errand::Slay(kind) => { let f = self.comes_in(kind, level + 1, q.at); f.quest = Some(q.id); f.yaw = toward(Vec2::NEG_Y) }
             Errand::Nest(many) => {
                 let c = self.places.chunk(chunk_of(q.at));
                 let spots: Vec<Vec3> = c.lairs.iter().copied().filter(|l| l.distance(q.at) < 30.0).collect();
                 for i in 0..usize::from(many) {
                     let at = spots.get((i * 7) % spots.len().max(1)).copied().unwrap_or(q.at + Vec3::new((i as f32 * 2.0).cos() * 3.0, 0.1, (i as f32 * 2.0).sin() * 3.0));
                     let kind = [Kind::Husk, Kind::Runner, Kind::Crawler, Kind::Tick, Kind::Husk][i % 5];
-                    let f = self.spawn(kind, level, at);
+                    let f = self.comes_in(kind, level, at);
                     f.quest = Some(q.id);
                 }
             }

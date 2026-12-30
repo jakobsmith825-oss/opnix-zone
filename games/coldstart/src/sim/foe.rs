@@ -2,6 +2,7 @@
 //! machine that keeps the world; everywhere else they are shown as it says.
 
 use super::{
+    arrive::Comes,
     body::{flat, toward, xz},
     game::{Blow, Game, Phase, Shot, ShotKind, Tell, Who, Whose},
     path::{Way, find},
@@ -108,6 +109,9 @@ pub struct Foe {
     pub quest: Option<u32>,
     #[serde(skip)]
     pub mind: Mind,
+    /// How it came into the world, and seconds since.
+    pub comes: Comes,
+    pub age: f32,
     /// Where the other machine says it is, on one that only shows it.
     #[serde(skip)]
     pub told: Option<(Vec3, f32)>,
@@ -124,6 +128,8 @@ const LUNGE_PACE: f32 = 20.0;
 const CHARGE: f32 = 8.0;
 /// Metres to everybody from which a thief has got away with it.
 const AWAY: f32 = 62.0;
+/// Metres further those go who only pass, while somebody still sees them.
+const GOES_ON: f32 = 24.0;
 /// How near one may come to those who are only passing.
 const BUMPED: f32 = 1.5;
 /// What a parcel falls with, in metres a second for each second.
@@ -165,7 +171,7 @@ const NEAR: f32 = 60.0;
 impl Foe {
     pub fn new(id: u32, kind: Kind, level: u8, at: Vec3) -> Self {
         let most = kind.facts().health * 1.15_f32.powi(i32::from(level.max(1)) - 1);
-        Self { id, kind, twist: None, level: level.max(1), side: if kind == Kind::Rustler { Side::Rustler } else { Side::Wild }, at, yaw: 0.0, health: most, most, plate: 1.0, mood: Mood::Idle, t: 0.0, attack: 0, aim: at, ills: [0.0; 5], name: None, quest: None, mind: Mind::default(), told: None }
+        Self { id, kind, twist: None, level: level.max(1), side: if kind == Kind::Rustler { Side::Rustler } else { Side::Wild }, at, yaw: 0.0, health: most, most, plate: 1.0, mood: Mood::Idle, t: 0.0, comes: Comes::Before, age: 0.0, attack: 0, aim: at, ills: [0.0; 5], name: None, quest: None, mind: Mind::default(), told: None }
     }
     pub fn twisted(mut self, twist: Option<Twist>) -> Self {
         self.twist = twist;
@@ -186,7 +192,7 @@ impl Foe {
     }
     pub fn middle(&self) -> Vec3 {
         let f = self.kind.facts();
-        self.at + Vec3::Y * if f.build == Build::Tripod { f.tall - 0.6 } else { f.tall * 0.58 }
+        self.at + Vec3::Y * (self.lift() + if f.build == Build::Tripod { f.tall - 0.6 } else { f.tall * 0.58 })
     }
     pub fn facing(&self) -> Vec2 {
         flat(self.yaw)
@@ -214,7 +220,7 @@ impl Foe {
         let (up, wide) = self.kind.head();
         let ahead = match self.kind.facts().build { Build::Beast => 0.47 * self.kind.facts().tall, Build::Crawl => 0.4, Build::Mite => self.kind.facts().tall * 0.4, _ => 0.05 };
         let f = self.facing() * ahead;
-        (self.at + Vec3::new(f.x, up, f.y), wide)
+        (self.at + Vec3::new(f.x, up + self.lift(), f.y), wide)
     }
     pub fn attack(&self) -> Option<&'static Attack> {
         self.kind.facts().attacks.get(usize::from(self.attack))
@@ -365,7 +371,7 @@ impl Game {
                 let a = i as f32 * TAU / f32::from(many) + at.x;
                 let p = at + Vec3::new(a.sin(), 0.2, a.cos()) * 1.6;
                 let p = if self.places.blocked(p, 0.25, 0.4).is_some() { at + Vec3::Y * 0.2 } else { p };
-                let f = self.spawn(Kind::Tick, level, p);
+                let f = self.comes_by(Comes::Out, Kind::Tick, level, p);
                 (f.mood, f.mind.goal, f.mind.push) = (Mood::Hunt, Some(at), Vec2::new(a.sin(), a.cos()) * 7.0);
                 // There is no end of them, so there is nothing on them.
                 (f.mind.raised, f.mind.again) = (true, true);
@@ -407,6 +413,7 @@ impl Game {
         let k = 1.0 - (-14.0 * dt).exp();
         for f in &mut self.foes {
             f.t += dt;
+            f.age += dt;
             if let Some((at, yaw)) = f.told {
                 // One that is suddenly elsewhere is not seen flying there.
                 if f.at.distance(at) > 7.0 { f.at = at }
@@ -512,13 +519,13 @@ impl Game {
                 let p = at + out * 0.5 + Vec3::Y * 0.2;
                 let p = if self.places.blocked(p, 0.2, 0.4).is_some() { at + Vec3::Y * 0.2 } else { p };
                 let pit = f.mind.pit;
-                let one = self.spawn(what, level, p);
+                let one = self.comes_by(Comes::Out, what, level, p);
                 (one.mood, one.mind.goal, one.mind.push, one.mind.pit, one.mind.raised) = (Mood::Hunt, Some(at), xz(out) * 6.0, pit, pit);
             }
         }
         if f.twist == Some(Twist::Twin) {
             for s in [-1.0, 1.0] {
-                let two = self.spawn(Kind::Crawler, level, at + Vec3::new(s * 0.7, 0.2, 0.0));
+                let two = self.comes_by(Comes::Out, Kind::Crawler, level, at + Vec3::new(s * 0.7, 0.2, 0.0));
                 (two.mood, two.mind.goal) = (Mood::Hunt, Some(at));
             }
         }
@@ -542,6 +549,7 @@ impl Game {
     fn think(&mut self, f: &mut Foe, all: &[Prey], dt: f32, out: &mut Out, paths: &mut i32) {
         let facts = f.kind.facts();
         f.t += dt;
+        f.age += dt;
         if !f.alive() {
             if f.side == Side::Friend && f.t > FRIEND_SITS {
                 (f.mood, f.t, f.health) = (Mood::Idle, 0.0, f.most * 0.6);
@@ -558,6 +566,8 @@ impl Game {
             }
             return;
         }
+        // Whoever is still on the way has no hands free.
+        if f.climbs() { f.t = 0.0; f.mind.push = Vec2::ZERO; return }
         // What clings to it.
         for i in &mut f.ills { *i = (*i - dt).max(0.0) }
         let hot = f.kind.has(Habit::LeavesFire);
@@ -606,7 +616,7 @@ impl Game {
             // Off with it, and never in a straight line.
             f.mood = Mood::Hunt;
             let near = all.iter().filter(|p| matches!(p.who, Target::Hero(_))).map(|p| xz(f.at - p.at)).min_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or(Vec2::X);
-            if near.length() > AWAY { out.gone.push(f.id); return }
+            if near.length() > AWAY && !self.witnessed(f.at) { out.gone.push(f.id); return }
             let weave = (f.t * 1.9 + f.id as f32).sin() * 0.7 + if f.mind.stuck > 0.3 { 1.5 } else { 0.0 };
             go = Vec2::from_angle(weave).rotate(near.normalize_or(Vec2::X)) * facts.run * if near.length() < 14.0 { 1.0 } else { 0.72 };
         } else { match f.mood {
@@ -615,7 +625,11 @@ impl Game {
             Mood::Idle | Mood::Walk => {
                 if f.side == Side::Friend { self.follow(f, all, &mut go, &mut face, paths); }
                 else if let Some(goal) = f.mind.goal {
-                    if self.goes(f, goal, &mut go, paths, dt) { if f.mind.calm { out.gone.push(f.id) } f.mind.goal = None; f.mood = Mood::Idle; f.mind.wait = 2.0 + self.rng.unit() * 6.0 }
+                    if self.goes(f, goal, &mut go, paths, dt) { if f.mind.calm {
+                        // It goes on for as long as anybody looks after it.
+                        if self.witnessed(f.at) { let on = f.facing() * GOES_ON; let p = xz(f.at) + on; f.mind.goal = Some(Vec3::new(p.x, self.places.ground(p.x, p.y), p.y)) } else { out.gone.push(f.id) }
+                        return;
+                    } f.mind.goal = None; f.mood = Mood::Idle; f.mind.wait = 2.0 + self.rng.unit() * 6.0 }
                     go *= facts.walk;
                 } else if facts.walk > 0.0 && f.mind.wait <= 0.0 {
                     // A turn round the room, or the street.
