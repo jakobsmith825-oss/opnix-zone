@@ -577,7 +577,10 @@ impl Game {
         let Some(c) = self.cars.iter().find(|c| c.id == id).cloned() else { return };
         let out = c.half().x + 0.55;
         let ways = [Vec3::new(-out, 0.3, -0.2), Vec3::new(out, 0.3, -0.2), Vec3::new(0.0, 0.3, c.half().z + 0.6), Vec3::new(0.0, 0.3, -c.half().z - 0.6), Vec3::new(0.0, c.half().y * 2.0 + 0.1, 0.0)];
-        let to = ways.iter().map(|w| c.out(*w)).find(|p| self.places.blocked(*p, 0.3, 1.75).is_none()).unwrap_or_else(|| c.out(ways[4]));
+        // Not through the wall it stands at.
+        let from = c.at + Vec3::Y;
+        let open = |p: Vec3| { let d = p + Vec3::Y * 0.7 - from; self.places.ray(from, d.normalize_or(Vec3::Y), d.length()).is_none() };
+        let to = ways.iter().map(|w| c.out(*w)).find(|p| self.places.blocked(*p, 0.3, 1.75).is_none() && open(*p)).unwrap_or_else(|| c.out(ways[4]));
         self.hero.at = to;
         self.hero.vel = Vec3::ZERO;
         self.hero.on_ground = false;
@@ -629,6 +632,23 @@ mod tests {
         assert!(c.yaw < yaw - 0.2, "right is right");
         for _ in 0..60 * 4 { c.drive(&p, 0.0, if c.pace() > 0.3 { 1.0 } else { 0.0 }, 0.0, false, Paint::Slate, 1.0 / 60.0); }
         assert!(c.pace().abs() < 0.6);
+    }
+
+    #[test]
+    fn nobody_gets_out_through_a_wall() {
+        let mut g = Game::open(crate::sim::game::WorldSave::default(), crate::sim::body::Life::new("X"));
+        g.places = open_road().0;
+        let at = IVec2::new(1, 0);
+        let mut k = crate::sim::chunk::Chunk::new(at, crate::sim::world::Land::Farms, 1);
+        let (mid, wide) = (Vec3::new(90.0, 0.0, 30.0), CarKind::Hatch.facts().half.x);
+        // A thin wall right along its left side.
+        k.solid(Vec3::new(mid.x - wide - 0.24, 0.0, 10.0), Vec3::new(mid.x - wide, 3.0, 50.0), 0);
+        k.sort();
+        g.places.made.insert(at, std::sync::Arc::new(k));
+        g.cars = vec![Car::new(7, CarKind::Hatch, mid, 0.0, 1.0)];
+        g.hero.seat = Some((7, 0));
+        g.leave_car();
+        assert!(g.hero.at.x > mid.x, "{}", g.hero.at);
     }
 
     #[test]
