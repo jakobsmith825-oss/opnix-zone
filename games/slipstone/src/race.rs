@@ -1255,8 +1255,7 @@ fn seats(
     mut commands: Commands,
     racers: Query<&Racer>,
     mut rigs: Query<(Entity, &Rig, &mut Camera)>,
-    windows: Query<&Window>,
-    picture: Res<crate::picture::Picture>,
+    pixels: Res<oz_engine::small::Pixels>,
     scene: Res<Scene>,
 ) {
     let count = if *scene == Scene::Edit { 1 } else { racers.iter().filter_map(|r| r.seat).max().map_or(1, |m| m + 1) };
@@ -1271,10 +1270,7 @@ fn seats(
             spawn_camera(&mut commands, seat);
         }
     }
-    let Ok(window) = windows.single() else { return };
-    // (The cameras may be drawing something smaller than the window.)
-    let scale = if picture.scale < 0.99 { picture.scale } else { 1.0 };
-    let whole = (window.physical_size().as_vec2() * scale).as_uvec2();
+    let whole = pixels.0;
     if whole.x < 8 || whole.y < 8 {
         return;
     }
@@ -1302,6 +1298,7 @@ fn seats(
 
 fn spawn_camera(commands: &mut Commands, seat: usize) {
     commands.spawn((
+        oz_engine::small::Small,
         Camera3d::default(),
         Hdr,
         Camera { order: seat as isize, ..default() },

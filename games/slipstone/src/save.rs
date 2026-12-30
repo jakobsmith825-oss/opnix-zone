@@ -69,9 +69,8 @@ pub struct Settings {
     pub quality: u8,
     /// The 3D picture's size against the window's.
     pub sharpness: f32,
-    /// Give up detail when it does not run smoothly, and how many steps so far.
+    /// Fewer pixels for the world while it does not run smoothly.
     pub auto_detail: bool,
-    pub slack: u8,
     pub fullscreen: bool,
     pub vsync: bool,
     pub ghost: bool,
@@ -166,7 +165,6 @@ impl Default for Settings {
             quality: 3,
             sharpness: 1.0,
             auto_detail: true,
-            slack: 0,
             fullscreen: false,
             vsync: true,
             ghost: true,
@@ -271,7 +269,6 @@ impl Settings {
                 "name" => s.name = value.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(NAME).collect(),
                 "room_code" => s.room_code = value.trim().into(),
                 "last_room" => s.last_room = value.trim().into(),
-                "slack" => s.slack = value.parse().unwrap_or(0),
                 "marbles" => s.marbles = four(),
                 "trails" => s.trails = four(),
                 _ => match SETTINGS.iter().find(|o| o.id == key) {
@@ -319,7 +316,7 @@ impl Settings {
         }
         let four = |a: &[u8; 4]| a.map(|n| n.to_string()).join(",");
         let knobs: String = SETTINGS.iter().map(|o| format!("{}={}\n", o.id, (o.get)(self))).collect();
-        let text = format!("version=3\nslack={}\nname={}\nroom_code={}\nlast_room={}\n{knobs}marbles={}\ntrails={}\n{}", self.slack, self.name, self.room_code, self.last_room, four(&self.marbles), four(&self.trails), self.controls.save_lines());
+        let text = format!("version=3\nname={}\nroom_code={}\nlast_room={}\n{knobs}marbles={}\ntrails={}\n{}", self.name, self.room_code, self.last_room, four(&self.marbles), four(&self.trails), self.controls.save_lines());
         write(&path, text.as_bytes());
     }
 }

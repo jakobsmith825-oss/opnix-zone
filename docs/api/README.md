@@ -94,7 +94,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::menu`](oz_client.md#oz_clientmenu): Front end: main menu, join screen, settings, pause and game over.
 * [`oz_client::naming`](oz_client.md#oz_clientnaming): Choosing your name.
 * [`oz_client::objectives`](oz_client.md#oz_clientobjectives): Objective modes on screen (see `oz_sim::objective`).
-* [`oz_client::pace`](oz_client.md#oz_clientpace): Keeps the game smooth on big screens: an ultrawide or 4K monitor has two to four times the pixels of an ordinary one, and every one of them is lit, shaded and glowed over. When frames come too slowly the world is drawn with fewer pixels (the HUD stays sharp), and with more again once there is time for them.
+* [`oz_client::pace`](oz_client.md#oz_clientpace): Keeps the game smooth on big screens and small graphics cards: when frames come too slowly the world is drawn with fewer pixels (the HUD stays sharp), and with more again once there is time for them. How that is decided is in [`oz_engine::pace`].
 * [`oz_client::particles`](oz_client.md#oz_clientparticles): Draws `oz_core::particles` and feeds it from the game.
 * [`oz_client::predict`](oz_client.md#oz_clientpredict): Client-side shot prediction.
 * [`oz_client::qol`](oz_client.md#oz_clientqol): Small things that make the game easier to read:
@@ -193,14 +193,16 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_engine::lod`](oz_engine.md#oz_enginelod): Drawing no more than can be seen.
 * [`oz_engine::pace`](oz_engine.md#oz_enginepace): How much a machine can be asked to draw, found out by watching it.
 * [`oz_engine::present`](oz_engine.md#oz_enginepresent): What is drawn small is shown large, in one go.
-* [`oz_engine::profile`](oz_engine.md#oz_engineprofile): Where a frame's time goes: `cargo run -p hush --features profile` with `OPNIX_PROFILE=5` prints, every five seconds, what each system, render pass and wait took of each frame.
 * [`oz_engine::retro`](oz_engine.md#oz_engineretro): Full-screen ordered colour quantisation, after tonemapping and before UI.
 * [`oz_engine::rig`](oz_engine.md#oz_enginerig): A creature in six sculpted pieces, before it is given bones by [`crate::skeleton`].
 * [`oz_engine::sculpt`](oz_engine.md#oz_enginesculpt): Clay: bodies, cloth and iron shaped by hand rather than put together from blocks.
 * [`oz_engine::skeleton`](oz_engine.md#oz_engineskeleton): Bodies that bend. A sculpted rig is skinned over two dozen joints, every joint is a spring, and a [`Pose`] only says where the joints would like to be: weight, lag and follow-through come from the springs, and the feet find the floor by themselves.
+* [`oz_engine::small`](oz_engine.md#oz_enginesmall): The world drawn smaller than the window, and the words over it still sharp.
 * [`oz_engine::speaker`](oz_engine.md#oz_enginespeaker): `oz_sound` to the ears: [`start`] the mixer once and tell it everything through the channel it gives.
 * [`oz_engine::start`](oz_engine.md#oz_enginestart): What every game begins with: the one window of Opnix Zone, its loading screen, and the engine's own drawing. Leave with `oz_shell::Leave`, never with `AppExit`.
 * [`oz_engine::surfaces`](oz_engine.md#oz_enginesurfaces): Textured surfaces: every [`oz_core::texture::Surface`] baked into two texture arrays (colour detail and normals, with mipmaps) and drawn by one material.
+* [`oz_engine::swift`](oz_engine.md#oz_engineswift): Bevy's own light, without the work nobody sees.
+* [`oz_engine::turns`](oz_engine.md#oz_engineturns): Lamps draw their shadows only when these change, and then one after the other.
 * [`oz_engine::typeface`](oz_engine.md#oz_enginetypeface): The game's own typeface, built in code like everything else.
 * [`oz_engine::warmup`](oz_engine.md#oz_enginewarmup): Whether the renderer has everything it needs. Bevy compiles its pipelines on other threads and draws nothing with one that is not finished, so for the first moments (longer on a slow machine) the picture is black or has holes in it.
 
@@ -254,6 +256,7 @@ settings that are about the player rather than a game ([`shared`]).
 
 * [`oz_shell::curtain`](oz_shell.md#oz_shellcurtain): The way from one place to the next: the picture goes dark, the loading screen says where to, and it opens again once everything there can be drawn. The same screen stands on both sides of the change, so it reads as one.
 * [`oz_shell::frame`](oz_shell.md#oz_shellframe): The one window, and what is in it now.
+* [`oz_shell::profile`](oz_shell.md#oz_shellprofile): Where a frame's time goes, in any game: `cargo run --release -p opnix_zone --features profile -- slipstone` with `OPNIX_PROFILE=5` prints, every five seconds, what each system, render pass and wait took of each frame. `OPNIX_PROFILE_TOP=n` prints only the first n of them.
 * [`oz_shell::shared`](oz_shell.md#oz_shellshared): What a player sets once for every game: their name, how loud it is, and the window.
 * [`oz_shell::typeface`](oz_shell.md#oz_shelltypeface): The game's own typeface, built in code like everything else.
 

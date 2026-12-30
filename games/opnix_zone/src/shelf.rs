@@ -12,7 +12,6 @@ use bevy::{
     input::gamepad::GamepadButton,
     light::ShadowFilteringMethod,
     log::LogPlugin,
-    post_process::bloom::Bloom,
     prelude::*,
     window::{CursorOptions, PrimaryWindow},
 };
@@ -73,7 +72,7 @@ fn shelf() {
     let mut app = App::new();
     // (The shooters' log, since the log can only be set up once.)
     app.add_plugins(oz_shell::frame::plugins(oz_shell::window("Opnix Zone"), LogPlugin { custom_layer: oz_client::debuglog::log_layer, ..default() }))
-        .add_plugins((ShellPlugin, TypefacePlugin, PropsPlugin, MenuPlugin))
+        .add_plugins((ShellPlugin, TypefacePlugin, PropsPlugin, MenuPlugin, oz_engine::swift::SwiftPlugin, oz_engine::frugal::FrugalPlugin, oz_engine::turns::TurnsPlugin))
         .insert_resource(ClearColor(Color::linear_rgb(0.004, 0.005, 0.012)))
         .insert_resource(GlobalAmbientLight::NONE)
         .insert_resource(Cursor::at(stopped.unwrap_or(settings.last)))
@@ -141,10 +140,10 @@ fn floor(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
     commands.spawn((
         Camera3d::default(),
         Hdr,
-        Msaa::Sample4,
+        (Msaa::Off, bevy::anti_alias::fxaa::Fxaa::default()),
         Tonemapping::AcesFitted,
         ShadowFilteringMethod::Gaussian,
-        Bloom { intensity: 0.18, ..Bloom::NATURAL },
+        oz_engine::swift::glow(0.18),
         DistanceFog { color: Color::linear_rgb(0.006, 0.008, 0.020), falloff: FogFalloff::Linear { start: APART * room() * 1.4, end: APART * room() * 4.0 }, ..default() },
         Projection::Perspective(PerspectiveProjection::default()),
         Transform::default(),
