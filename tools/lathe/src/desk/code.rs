@@ -1173,8 +1173,11 @@ impl Desk {
             self.toggle_stop(name, l as u32);
         }
         if let Some(l) = set {
-            self.code.stop_at = pos2(paper.gutter + GUTTER, paper.y(l) + paper.tall * 0.5);
             self.set_stop(name, l as u32);
+        }
+        // However the box was asked for, it hangs below its line.
+        if let Some((_, l)) = self.bug.set.as_ref().filter(|s| s.0 == name) {
+            self.code.stop_at = pos2(paper.gutter + GUTTER, paper.y(*l as usize) + paper.tall * 0.5);
         }
     }
 
@@ -1421,7 +1424,6 @@ impl Desk {
                 put_mark(&r.ctx, id, words, (at, at));
             }
             r.ctx.memory_mut(|m| m.request_focus(id));
-            self.code.stop_at = r.interact_pointer_pos().unwrap_or(r.rect.center());
             let _ = name;
             self.code.todo = Some(d);
         }
@@ -1663,7 +1665,7 @@ mod tests {
         d.show(Shelf::Scripts, "here");
         d.go_to("there", 40);
         let ctx = egui::Context::default();
-        let mut draw = |d: &mut Desk, name: &str| {
+        let draw = |d: &mut Desk, name: &str| {
             let mut words = d.project.scripts[name].clone();
             ctx.run_ui(Default::default(), |ui| d.sheet_of_code(ui, egui::Id::new(name), name, &mut words)).textures_delta.clear();
         };
