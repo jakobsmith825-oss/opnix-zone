@@ -653,12 +653,12 @@ impl Game {
         let snow = self.places.at(self.hero.at).is_some_and(|c| c.land == super::world::Land::Snow);
         let wall_warm = self.home_warmth();
         let resting = self.hero.resting;
+        let insulated = 1.0 / (1.0 + self.hero.perk(Perk::Insulated));
         let h = &mut self.hero;
         let l = &mut h.life;
         let slow = if resting { 0.5 } else { 1.0 };
         l.charge = (l.charge - CHARGE_A_SECOND * dt * slow).max(0.0);
         let coat = h.plate.as_ref().map_or(0.0, |p| p.warm);
-        let insulated = 1.0 / (1.0 + f32::from(u8::from(l.perks.contains(&Perk::Insulated))));
         let warm = h.fire_near;
         if warm {
             l.warmth = (l.warmth + WARM_A_SECOND * dt).min(100.0);
