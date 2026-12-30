@@ -333,6 +333,9 @@ pub struct Vehicle {
     pub leaving: Vec<u8>,
     #[serde(skip)]
     pub home: Option<(Vec3, f32, u8)>,
+    /// The objective it goes with: whoever holds that has it.
+    #[serde(skip)]
+    pub post: Option<u8>,
 }
 
 pub fn ahead(yaw: f32) -> Vec3 {
@@ -367,6 +370,11 @@ fn ride(map: &GameMap, statics: &StaticWorld, spec: &Spec, p: Vec2, yaw: f32, ne
     ((front + back) * 0.5, (front - back) / (spec.half.z * 1.5))
 }
 
+/// How near its own spot a vehicle still counts as parked at its post (metres).
+const AT_POST: f32 = 12.0;
+/// How much of itself a vehicle standing in lava loses in a second.
+const MELTING: f32 = 0.22;
+
 /// The steepest anything drives up (rise over run).
 const STEEPEST: f32 = 0.85;
 /// ...and the tallest kerb.
@@ -376,8 +384,14 @@ impl Vehicle {
     pub fn new(id: u16, kind: Kind, team: u8, pos: Vec3, yaw: f32) -> Self {
         Self {
             id, kind, team, pos, yaw, speed: 0.0, turret: yaw, pitch: 0.0, hp: kind.spec().hp, seats: [EMPTY; SEATS], shots: 0, roof_shots: 0, work: 0, loaded: 1.0, vel: Vec3::ZERO, nose: Vec2::ZERO, aloft: false, power: 0.0, flares: 0.0, crash: 0.0, rounds: kind.spec().seats[0].gun.magazine().map_or(0, |m| m.0),
-            cooldown: [0.0; SEATS], idle: 0.0, burning: 0.0, calm: 99.0, ramming: 0.0, jam: 0.0, stood: pos, roomy: [Some((pos, yaw)), None], fall: 0.0, hurt_by: EMPTY, leaving: Vec::new(), home: Some((pos, yaw, team)),
+            cooldown: [0.0; SEATS], idle: 0.0, burning: 0.0, calm: 99.0, ramming: 0.0, jam: 0.0, stood: pos, roomy: [Some((pos, yaw)), None], fall: 0.0, hurt_by: EMPTY, leaving: Vec::new(), home: Some((pos, yaw, team)), post: None,
         }
+    }
+
+    /// The same one as new, back where it belongs.
+    fn renewed(&self) -> Option<Self> {
+        let (home, yaw, team) = self.home?;
+        Some(Self { post: self.post, ..Self::new(self.id, self.kind, team, home, yaw) })
     }
 
     pub fn spec(&self) -> &'static Spec {
@@ -974,13 +988,27 @@ pub fn wear_vehicles(
                 // Holed: it burns unless somebody sees to it.
                 v.hp -= spec.hp * 0.012 * dt;
             }
+            if v.hp > 0.0 && map.molten(v.pos.xz()).is_some_and(|top| v.pos.y < top) {
+                v.hp -= spec.hp * MELTING * dt;
+                v.calm = 0.0;
+            }
             v.idle = if v.crewed() { 0.0 } else { v.idle + dt };
-            if let Some((home, yaw, team)) = v.home
+            // One at a post belongs to whoever holds the post, until it is driven off.
+            if let Some(owner) = v.post.and_then(|p| state.obj.points.get(usize::from(p))).map(|p| p.owner)
+                && let Some((home, yaw, _)) = v.home
+            {
+                v.home = Some((home, yaw, owner));
+                if v.team != owner && !v.crewed() && v.pos.distance(home) < AT_POST {
+                    v.team = owner;
+                }
+            }
+            if let Some((home, ..)) = v.home
+                && let Some(new) = v.renewed()
                 && v.kind.mobile()
                 && v.idle > 90.0
                 && v.pos.distance(home) > 12.0
             {
-                *v = Vehicle::new(v.id, v.kind, team, home, yaw);
+                *v = new;
             }
             if v.hp > 0.0 {
                 continue;
@@ -1002,12 +1030,12 @@ pub fn wear_vehicles(
         if v.hp < 0.0
             && v.kind.mobile()
             && v.idle > spec.replace
-            && let Some((home, yaw, team)) = v.home
+            && let Some((home, ..)) = v.home
+            && let Some(new) = v.renewed()
         {
             let blocked = state.war.vehicles.iter().any(|o| o.hp >= 0.0 && o.pos.distance(home) < 4.5);
             if !blocked {
-                let v = &mut state.war.vehicles[i];
-                *v = Vehicle::new(v.id, v.kind, team, home, yaw);
+                state.war.vehicles[i] = new;
             }
         }
     }

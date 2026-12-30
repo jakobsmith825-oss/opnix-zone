@@ -63,14 +63,37 @@ pub enum Surface {
     Enamel,
     /// Papered or painted walls: a faint stripe.
     Paper,
+    /// Snow packed by the wind, with a crust.
+    Snowpack,
+    /// Lake ice: smooth, cracked, bubbles under it.
+    Ice,
+    /// Cooled lava: a black crust broken into plates.
+    Basalt,
+    /// Straw or palm leaves laid in rows.
+    Thatch,
+    /// Round logs, one on the other.
+    Logs,
+    /// Rounded paving stones, no two alike.
+    Cobble,
+    /// Polished stone with veins.
+    Marble,
+    /// Short grass and moss.
+    Turf,
+    /// Mud plaster with straw in it, smoothed by hand.
+    Adobe,
+    /// Desert rock in bands, worn by the wind.
+    RedRock,
+    /// Canes side by side, with their joints.
+    Bamboo,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 24] = [
+    pub const ALL: [Surface; 35] = [
         Surface::Plain, Surface::Brick, Surface::Concrete, Surface::Corroded, Surface::Sheet, Surface::Tread, Surface::Panel,
         Surface::Grime, Surface::Planks, Surface::Ground, Surface::Plaster, Surface::Chipped, Surface::Tiles, Surface::Fabric,
         Surface::Foliage, Surface::Stone, Surface::Sandstone, Surface::Glyphs, Surface::Asphalt, Surface::Sand, Surface::Lino,
-        Surface::Grain, Surface::Enamel, Surface::Paper,
+        Surface::Grain, Surface::Enamel, Surface::Paper, Surface::Snowpack, Surface::Ice, Surface::Basalt, Surface::Thatch, Surface::Logs,
+        Surface::Cobble, Surface::Marble, Surface::Turf, Surface::Adobe, Surface::RedRock, Surface::Bamboo,
     ];
 
     /// Its layer in the texture array.
@@ -105,6 +128,15 @@ impl Surface {
             Surface::Grain => 1.6,
             Surface::Enamel => 2.0,
             Surface::Paper => 1.6,
+            Surface::Snowpack | Surface::Ice => 7.0,
+            Surface::Basalt | Surface::RedRock => 6.0,
+            Surface::Thatch => 1.8,
+            Surface::Logs => 1.6,
+            Surface::Cobble => 2.4,
+            Surface::Marble => 4.0,
+            Surface::Turf => 4.0,
+            Surface::Adobe => 3.0,
+            Surface::Bamboo => 1.4,
         }
     }
 
@@ -116,6 +148,9 @@ impl Surface {
             Surface::Sheet => 3.5,
             Surface::Tread | Surface::Panel | Surface::Tiles | Surface::Planks => 4.0,
             Surface::Sand => 2.5,
+            Surface::Basalt | Surface::Logs | Surface::Cobble | Surface::RedRock | Surface::Bamboo | Surface::Thatch => 5.0,
+            Surface::Snowpack => 1.4,
+            Surface::Marble | Surface::Ice => 0.6,
             Surface::Foliage => 3.0,
             Surface::Enamel | Surface::Paper => 0.5,
             Surface::Grain => 1.0,
@@ -182,6 +217,28 @@ fn smooth(edge0: f32, edge1: f32, x: f32) -> f32 {
 fn edge(u: f32, v: f32) -> f32 {
     let (fu, fv) = (u.fract(), v.fract());
     fu.min(1.0 - fu).min(fv).min(1.0 - fv)
+}
+
+/// Irregular cells, `period` across the tile (wrapping): distance to the nearest edge between
+/// two (0 on it), and a number for the cell itself.
+fn cells(u: f32, v: f32, period: i32, seed: u32) -> (f32, f32) {
+    let (x, y) = (u * period as f32, v * period as f32);
+    let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+    let (mut first, mut second, mut id) = (f32::MAX, f32::MAX, 0.0);
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let (cx, cy) = (ix + dx, iy + dy);
+            let (wx, wy) = (cx.rem_euclid(period), cy.rem_euclid(period));
+            let at = (cx as f32 + 0.15 + 0.7 * hash(wx, wy, seed), cy as f32 + 0.15 + 0.7 * hash(wx, wy, seed + 1));
+            let d = ((at.0 - x).powi(2) + (at.1 - y).powi(2)).sqrt();
+            if d < first {
+                (second, first, id) = (first, d, hash(wx, wy, seed + 2));
+            } else if d < second {
+                second = d;
+            }
+        }
+    }
+    (second - first, id)
 }
 
 /// Colour multiplier (1 = unchanged) and height (0..1) at (u, v) in [0, 1).
@@ -376,6 +433,92 @@ fn texel(surface: Surface, u: f32, v: f32) -> (Vec3, f32) {
             let fibre = fbm(u * 0.25, v, 48, 2, 202);
             (grey(0.9 + ring * 0.09 + fibre * 0.12), 0.45 + ring * 0.1 + fibre * 0.1)
         }
+        Surface::Snowpack => {
+            // Drifts, a crust with shallow scoops in it, and here and there a glint.
+            let drift = fbm(u, v, 3, 4, 301);
+            let scoop = fbm(u * 0.6 + drift * 0.2, v, 10, 3, 302);
+            let glint = if hash((u * 128.0) as i32, (v * 128.0) as i32, 303) > 0.985 { 0.1 } else { 0.0 };
+            let blue = smooth(0.35, 0.65, drift);
+            (Vec3::new(0.9, 0.95, 1.02).lerp(Vec3::splat(1.03), blue) * (0.94 + scoop * 0.1) + glint, 0.3 + drift * 0.4 + scoop * 0.25)
+        }
+        Surface::Ice => {
+            let crack = cracks(u, v, 3, 311, 0.012).max(cracks(u, v, 6, 312, 0.008) * 0.6);
+            let bubbles = smooth(0.7, 0.8, noise(u, v, 36, 313)) * smooth(0.5, 0.7, fbm(u, v, 3, 2, 314));
+            let cloud = fbm(u, v, 3, 4, 315);
+            (Vec3::new(0.82, 0.93, 1.0) * (0.85 + cloud * 0.25) + Vec3::splat(crack * 0.35 + bubbles * 0.18), 0.55 - crack * 0.35)
+        }
+        Surface::Basalt => {
+            // Plates of crust with deep seams, their faces pocked by old bubbles.
+            let (seam, id) = cells(u, v, 5, 321);
+            let plate = smooth(0.02, 0.16, seam);
+            let pock = smooth(0.66, 0.76, noise(u, v, 48, 324));
+            let n = fbm(u, v, 12, 3, 325);
+            (grey((0.72 + id * 0.35 + n * 0.25 - pock * 0.2) * (0.45 + 0.55 * plate)), 0.15 + 0.6 * plate + n * 0.2 - pock * 0.25)
+        }
+        Surface::Thatch => {
+            // Rows of straw, the end of each lying over the next.
+            let row = v * 5.0;
+            let (at, k) = (row.fract(), row.floor() as i32);
+            let ragged = noise(u, 0.5, 40, 331 + k as u32) * 0.2;
+            let straw = noise(u, v * 0.06, 90, 334);
+            let lip = smooth(0.0, 0.16, at + ragged - 0.1);
+            let tone = hash((u * 60.0) as i32, k, 335) * 0.22;
+            (Vec3::new(1.0, 0.97, 0.88) * (0.62 + straw * 0.4 + tone) * (0.55 + 0.45 * lip), 0.15 + lip * 0.35 + (1.0 - at) * 0.2 + straw * 0.3)
+        }
+        Surface::Logs => {
+            let log = v * 5.0;
+            let (at, k) = (log.fract() - 0.5, log.floor() as i32);
+            let round = (1.0 - (at * 2.0).powi(2)).max(0.0).sqrt();
+            let grain = fbm(u * 0.3 + hash(k, 3, 341), v * 2.0, 24, 3, 342);
+            let knot = {
+                let c = hash(k, 7, 343);
+                let d = (((u - c) * 7.0).powi(2) + (at * 2.4).powi(2)).sqrt();
+                1.0 - smooth(0.1, 0.32, d)
+            };
+            (Vec3::new(1.0, 0.97, 0.93) * (0.8 + hash(k, 9, 344) * 0.2 + grain * 0.2 - knot * 0.35) * (0.42 + 0.58 * smooth(0.0, 0.55, round)), round * 0.8 + grain * 0.12)
+        }
+        Surface::Cobble => {
+            let (seam, id) = cells(u, v, 9, 351);
+            let stone = smooth(0.04, 0.3, seam);
+            let n = fbm(u, v, 20, 3, 354);
+            (Vec3::new(1.0, 0.99, 0.97).lerp(Vec3::new(0.93, 0.98, 1.05), id) * (0.76 + hash((id * 999.0) as i32, 1, 355) * 0.34 + n * 0.12) * (0.42 + 0.58 * stone), stone * 0.75 + n * 0.12)
+        }
+        Surface::Marble => {
+            let slab = smooth(0.0, 0.008, edge(u * 2.0, v * 2.0));
+            let vein = cracks(u + 0.3 * v, v, 2, 361, 0.03).max(cracks(u, v, 5, 362, 0.014) * 0.6);
+            let cloud = fbm(u, v, 3, 4, 363);
+            (Vec3::new(0.97, 0.98, 1.0) * (0.9 + cloud * 0.14 - vein * 0.32) * (0.72 + 0.28 * slab), 0.5 * slab + 0.1)
+        }
+        Surface::Turf => {
+            // Blades every way, clumps, and moss in the hollows.
+            let blade = noise(u + v * 0.35, v, 100, 371).max(noise(u - v * 0.3, v * 0.6, 84, 372) * 0.95);
+            let clump = fbm(u, v, 7, 4, 373);
+            let dry = smooth(0.58, 0.78, fbm(u, v, 4, 3, 374));
+            (Vec3::new(0.94, 1.03, 0.88).lerp(Vec3::new(1.14, 1.04, 0.8), dry) * (0.62 + blade * 0.34 + clump * 0.3), blade * 0.45 + clump * 0.45)
+        }
+        Surface::Adobe => {
+            let hand = fbm(u * 0.5, v, 5, 4, 381);
+            let straw = cracks(u * 0.4, v, 14, 382, 0.012);
+            let crack = cracks(u, v, 3, 383, 0.008);
+            let worn = smooth(0.66, 0.72, fbm(u, v, 3, 4, 384));
+            (Vec3::new(1.02, 0.99, 0.94) * (0.88 + hand * 0.22 + straw * 0.12 - crack * 0.35) * (1.0 - worn * 0.16), 0.5 + hand * 0.3 - crack * 0.4 - worn * 0.2)
+        }
+        Surface::RedRock => {
+            let warp = fbm(u, v, 3, 3, 391) * 0.16;
+            let k = ((v + warp).rem_euclid(1.0)) * 9.0;
+            let (band, lip) = (hash(k.floor() as i32 % 9, 0, 392), smooth(0.0, 0.14, k.fract()));
+            let n = fbm(u, v, 12, 4, 393);
+            let split = cracks(u * 1.0, v * 0.5, 6, 394, 0.012);
+            (Vec3::new(1.05, 0.9, 0.82).lerp(Vec3::new(1.12, 1.08, 1.0), band) * (0.74 + n * 0.3 - split * 0.3) * (0.7 + 0.3 * lip), 0.2 + band * 0.4 + lip * 0.2 + n * 0.2 - split * 0.3)
+        }
+        Surface::Bamboo => {
+            let cane = u * 10.0;
+            let (at, k) = (cane.fract() - 0.5, cane.floor() as i32);
+            let round = (1.0 - (at * 2.0).powi(2)).max(0.0).sqrt();
+            let joint = ((v * 3.0 + hash(k, 1, 401)).fract() - 0.5).abs();
+            let ring = 1.0 - smooth(0.0, 0.035, joint);
+            (Vec3::new(1.0, 1.0, 0.92) * (0.82 + hash(k, 2, 402) * 0.24 + fbm(u, v * 0.3, 30, 2, 403) * 0.1 - ring * 0.32) * (0.4 + 0.6 * smooth(0.0, 0.5, round)), round * 0.75 + ring * 0.2)
+        }
         Surface::Enamel => (grey(0.98 + fbm(u, v, 3, 3, 211) * 0.04), 0.5),
         Surface::Paper => {
             let stripe = smooth(0.42, 0.5, (u * 8.0).fract()) * (1.0 - smooth(0.92, 1.0, (u * 8.0).fract()));
@@ -403,6 +546,12 @@ fn puddles(u: f32, v: f32) -> f32 {
 fn gloss(surface: Surface, u: f32, v: f32, height: f32) -> f32 {
     match surface {
         Surface::Plain => 0.1,
+        Surface::Ice => 0.85 * smooth(0.35, 0.5, height),
+        Surface::Marble => 0.7 * smooth(0.3, 0.5, height),
+        Surface::Snowpack => 0.18,
+        Surface::Thatch | Surface::Logs | Surface::Turf | Surface::Adobe | Surface::RedRock => 0.0,
+        Surface::Basalt | Surface::Bamboo => 0.22 * smooth(0.4, 0.7, height),
+        Surface::Cobble => 0.25 * smooth(0.5, 0.8, height),
         // Glazed tiles shine, the grout (low) does not.
         Surface::Tiles => 0.75 * smooth(0.45, 0.6, height),
         // Bare metal shines where it is not rusted or grimed.
@@ -553,7 +702,7 @@ mod tests {
             assert!(row_gap < 40.0, "{surface:?} shows a seam: {row_gap}");
         }
         assert_eq!(Surface::Plain.layer(), 0);
-        assert_eq!(Surface::Paper.layer() as usize, Surface::ALL.len() - 1);
+        assert_eq!(Surface::Bamboo.layer() as usize, Surface::ALL.len() - 1);
         // Glazed tiles and puddles shine; plaster does not.
         let shine = |s: Surface| generate(s).detail.iter().map(|p| p[3] as f32).sum::<f32>() / (SIZE * SIZE) as f32;
         assert!(shine(Surface::Tiles) > 80.0 && shine(Surface::Plaster) < 20.0 && shine(Surface::Asphalt) > shine(Surface::Concrete));

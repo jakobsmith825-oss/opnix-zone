@@ -1072,16 +1072,22 @@ fn has_room(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transform, &S
 pub fn depenetrate(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transform, &Solid), Without<Player>>, feet: Vec3, height: f32) -> Option<Vec3> {
     let mut candidates: Vec<Vec3> = Vec::new();
     for (transform, solid) in solids.iter() {
-        // (A turned one is a shut horde door: it never swings onto anybody.)
-        if solid.yaw != 0.0 || !crate::breakables::body_overlaps(feet, height, BODY_RADIUS, transform.translation, solid.half) {
+        // (One standing at an angle: worked out as if it were square, and turned back.)
+        let c = solid.center(transform);
+        let turn = |p: Vec3, yaw: f32| {
+            let d = oz_core::collide::turned(Vec2::new(p.x - c.x, p.z - c.z), yaw);
+            Vec3::new(c.x + d.x, p.y, c.z + d.y)
+        };
+        let feet = turn(feet, -solid.yaw);
+        if !crate::breakables::body_overlaps(feet, height, BODY_RADIUS, transform.translation, solid.half) {
             continue;
         }
-        let c = solid.center(transform);
         for extra in [0.03, 0.3, 0.6] {
             let (dx, dz) = (solid.half.x + BODY_RADIUS + extra, solid.half.z + BODY_RADIUS + extra);
-            candidates.extend([Vec3::new(c.x - dx, feet.y, feet.z), Vec3::new(c.x + dx, feet.y, feet.z), Vec3::new(feet.x, feet.y, c.z - dz), Vec3::new(feet.x, feet.y, c.z + dz)]);
+            let beside = [Vec3::new(c.x - dx, feet.y, feet.z), Vec3::new(c.x + dx, feet.y, feet.z), Vec3::new(feet.x, feet.y, c.z - dz), Vec3::new(feet.x, feet.y, c.z + dz)];
             // Round the corners, for a body with a wall on its other side.
-            candidates.extend([(-dx, -dz), (dx, -dz), (-dx, dz), (dx, dz)].map(|(x, z)| Vec3::new(c.x + x, feet.y, c.z + z)));
+            let corners = [(-dx, -dz), (dx, -dz), (-dx, dz), (dx, dz)].map(|(x, z)| Vec3::new(c.x + x, feet.y, c.z + z));
+            candidates.extend(beside.into_iter().chain(corners).map(|p| turn(p, solid.yaw)));
         }
     }
     if candidates.is_empty() {
@@ -1394,7 +1400,10 @@ pub fn move_players(
         let step = if swims {
             let at = transform.translation;
             let deep = map.water - map.height(at.x, at.z);
-            let pull = map.ashore(at.xz()) * (0.7 + 3.0 * ((deep - 4.0) / 5.0).clamp(0.0, 1.0)) * dt;
+            // (Round the great islands the sea goes on for half a kilometre: a strong current there.)
+            const CURRENT: f32 = 7.0;
+            let far = ((map.offshore(at.xz()) - 10.0) / 100.0).clamp(0.0, 1.0);
+            let pull = map.ashore(at.xz()) * (0.7 + 3.0 * ((deep - 4.0) / 5.0).clamp(0.0, 1.0) + CURRENT * far) * dt;
             step * 0.5 + Vec3::new(pull.x, 0.0, pull.y)
         } else {
             step

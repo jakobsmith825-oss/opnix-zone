@@ -643,14 +643,56 @@ pub struct Noises(pub Vec<Noise>);
 
 /// Does a line of sight pass through leaves? Leaves around the looker do not count:
 /// you can see out of the bush you are hiding in.
-pub fn leaves_between(foliage: &[(Vec3, f32)], from: Vec3, to: Vec3) -> bool {
+pub fn leaves_between<'a>(foliage: impl IntoIterator<Item = &'a (Vec3, f32)>, from: Vec3, to: Vec3) -> bool {
     let span = to - from;
     let length = span.length();
     if length < 1e-3 {
         return false;
     }
     let dir = span / length;
-    foliage.iter().any(|(center, radius)| center.distance(from) > *radius && crate::combat::ray_sphere(from, dir, *center, *radius).is_some_and(|d| d < length))
+    foliage.into_iter().any(|(center, radius)| center.distance(from) > *radius && crate::combat::ray_sphere(from, dir, *center, *radius).is_some_and(|d| d < length))
+}
+
+/// Crowns and bushes by where they are, so that a forest of them can be asked about.
+#[derive(Default)]
+struct Thicket {
+    squares: bevy::platform::collections::HashMap<(i32, i32), Vec<(Vec3, f32)>>,
+}
+
+impl Thicket {
+    /// How wide its squares are: more than any crown reaches.
+    const SQUARE: f32 = 12.0;
+
+    fn of(leaves: impl IntoIterator<Item = (Vec3, f32)>) -> Self {
+        let mut squares = bevy::platform::collections::HashMap::<(i32, i32), Vec<(Vec3, f32)>>::default();
+        for (at, radius) in leaves {
+            squares.entry(Self::key(at.xz())).or_default().push((at, radius));
+        }
+        Self { squares }
+    }
+
+    fn key(p: Vec2) -> (i32, i32) {
+        ((p.x / Self::SQUARE).floor() as i32, (p.y / Self::SQUARE).floor() as i32)
+    }
+
+    fn about(&self, p: Vec2) -> impl Iterator<Item = &(Vec3, f32)> {
+        let (x, z) = Self::key(p);
+        (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| (x + dx, z + dz))).filter_map(|key| self.squares.get(&key)).flatten()
+    }
+
+    /// See [`leaves_between`].
+    fn between(&self, from: Vec3, to: Vec3) -> bool {
+        if self.squares.is_empty() {
+            return false;
+        }
+        let steps = (from.xz().distance(to.xz()) / Self::SQUARE).ceil().max(1.0) as i32;
+        let mut last = None;
+        (0..=steps).any(|k| {
+            let p = from.lerp(to, k as f32 / steps as f32).xz();
+            let key = Self::key(p);
+            last.replace(key) != Some(key) && leaves_between(self.about(p), from, to)
+        })
+    }
 }
 
 /// How far footsteps carry for a given stance and speed.
@@ -921,8 +963,8 @@ struct Body {
 
 #[derive(Default)]
 pub(crate) struct BotMapSenses {
-    foliage: Vec<(Vec3, f32)>,
-    bushes: Vec<(Vec3, f32)>,
+    foliage: Thicket,
+    bushes: Thicket,
     ladders: Vec<Vec3>,
 }
 
@@ -1356,11 +1398,10 @@ pub(crate) fn drive_bots(
     }
     let dt = sim_dt(&time);
     if map.is_changed() {
-        senses.foliage = map.foliage();
-        senses.bushes = map.props.iter()
+        senses.foliage = Thicket::of(map.foliage());
+        senses.bushes = Thicket::of(map.props.iter()
             .filter(|prop| prop.kind == oz_core::worldgen::PropKind::Bush)
-            .map(|prop| (prop.pos, (0.75 * prop.scale + 0.25).powi(2)))
-            .collect();
+            .map(|prop| (prop.pos, (0.75 * prop.scale + 0.25).powi(2))));
         senses.ladders = map.ladders.iter().flat_map(|ladder| [ladder.foot, Vec3::new(ladder.foot.x, ladder.top, ladder.foot.z)]).collect();
     }
     let foliage = &senses.foliage;
@@ -1427,7 +1468,7 @@ pub(crate) fn drive_bots(
         let mut radius = footstep_radius(input.stance, mover.speed) * crate::player::footstep_volume(&content, player.perk);
         // Pushing through a bush rustles: it carries much further than a footstep.
         let at = transform.translation;
-        if radius > 0.0 && senses.bushes.iter().any(|(pos, reach)| pos.xz().distance_squared(at.xz()) < *reach && (pos.y - at.y).abs() < 1.2) {
+        if radius > 0.0 && senses.bushes.about(at.xz()).any(|(pos, reach)| pos.xz().distance_squared(at.xz()) < *reach && (pos.y - at.y).abs() < 1.2) {
             radius = radius.max(18.0);
         }
         if radius > 0.0 {
@@ -1683,7 +1724,7 @@ pub(crate) fn drive_bots(
                 distance < sight
                     && clear_shot(&map, &statics, &solids, from, chest)
                     && !crate::combat::smoke_between(smokes, from, chest)
-                    && (distance < 4.0 || !leaves_between(foliage, from, chest))
+                    && (distance < 4.0 || !foliage.between(from, chest))
             };
             let (sentry, alert) = (bot.sentry, bot.alert > 0.0);
             let facing_dir = Vec2::new(-input.yaw.sin(), -input.yaw.cos());

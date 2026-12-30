@@ -333,7 +333,7 @@ fn place(rules: &Rules) -> String {
     match rules.recipe.layout {
         Layout::Town => format!("{} {}", rules.recipe.biome.look().title, Theme::from_seed(rules.recipe.seed).title()),
         Layout::SmallTown | Layout::MediumTown => format!("{} {}", rules.recipe.biome.look().title, rules.recipe.layout.title()),
-        layout @ (Layout::Battlefield | Layout::BrokenCoast) => layout.title().to_string(),
+        layout if layout.is_war() => layout.title().to_string(),
         Layout::Archipelago => rules.recipe.biome.look().title.to_string(),
         layout => format!("{} {}", layout.title(), rules.recipe.biome.look().title),
     }

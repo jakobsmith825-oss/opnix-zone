@@ -131,6 +131,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::war::machines`](oz_client.md#oz_clientwarmachines): What vehicles and mounted guns look like, piece by piece.
 * [`oz_client::war::menu`](oz_client.md#oz_clientwarmenu): The field menu: put works up, buy kit, and the battle map with everywhere you can deploy. It opens on its key in play, and on the map by itself while you are down.
 * [`oz_client::war::models`](oz_client.md#oz_clientwarmodels): What field works look like (vehicles and guns are in `machines`).
+* [`oz_client::woods`](oz_client.md#oz_clientwoods): Woods and undergrowth: tens of thousands of trees, and grass, ferns and crops wherever somebody is.
 * [`oz_client::wreck`](oz_client.md#oz_clientwreck): Robots coming apart.
 * [`oz_client::zombies_hud`](oz_client.md#oz_clientzombies_hud): Horde mode on screen: the husks' shambling rigs, the map's furniture (chalk wall buys, perk machines, the salvage crate, the reforge, the generator, arc grates, relay beacons, doors and boards), power-ups, and the HUD - the round in the corner, everyone's points with +10 popups, perk badges, what Use would do here, and the down / revive bars.
 
@@ -171,6 +172,8 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::worldgen`](oz_core.md#oz_coreworldgen): Procedural maps.
 * [`oz_core::worldgen::battlefield`](oz_core.md#oz_coreworldgenbattlefield): Iron Valley: the battlefield. One fixed map, an island 600 m across, made for big teams and vehicles.
 * [`oz_core::worldgen::battlefield::coast`](oz_core.md#oz_coreworldgenbattlefieldcoast): The Broken Coast: a battlefield a mile across, six times the size of Iron Valley.
+* [`oz_core::worldgen::battlefield::picture`](oz_core.md#oz_coreworldgenbattlefieldpicture): A battlefield from straight above, for the lobby and for telling the maps apart: drawn from the lie of the land alone, without building anything.
+* [`oz_core::worldgen::battlefield::theatre`](oz_core.md#oz_coreworldgenbattlefieldtheatre): The great battlefields: islands four kilometres across, no two alike.
 
 ## [`oz_engine`](oz_engine.md)
 

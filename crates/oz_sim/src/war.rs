@@ -637,6 +637,9 @@ pub fn war_orders(
     }
 }
 
+/// What standing in lava costs in a second.
+const LAVA_BURN: f32 = 70.0;
+
 /// What a bullet does to a work, against what it does to a person.
 const CHIP: f32 = 0.35;
 
@@ -661,7 +664,9 @@ pub fn run_war(
             for pad in map.war.iter().flat_map(|w| &w.pads) {
                 let id = state.war.next_id();
                 let at = map.ground(pad.at.x, pad.at.y);
-                state.war.vehicles.push(Vehicle::new(id, pad.kind.into(), pad.team, at, pad.yaw));
+                // (One at a post is nobody's until somebody holds the post.)
+                let team = if pad.post.is_some() { crate::objective::NEUTRAL } else { pad.team };
+                state.war.vehicles.push(Vehicle { post: pad.post, ..Vehicle::new(id, pad.kind.into(), team, at, pad.yaw) });
             }
         }
         traces.clear();
@@ -678,6 +683,14 @@ pub fn run_war(
     for (player, ..) in &players {
         if !state.war.funds.iter().any(|(p, _)| *p == player.id) {
             state.war.funds.push((player.id, START_FUNDS));
+        }
+    }
+
+    // Nobody stands in lava for long.
+    for (mut player, mut health, at, ..) in &mut players {
+        if health.alive() && map.molten(at.translation.xz()).is_some_and(|top| at.translation.y < top) {
+            player.protect = 0.0;
+            crate::player::damage_player(&mut health, &mut player, LAVA_BURN * dt, None, state, &mut fx);
         }
     }
 

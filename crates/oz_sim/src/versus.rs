@@ -126,7 +126,7 @@ pub const COOP_SQUAD: u8 = 4;
 
 /// Battlefield has set maps of its own ([`Layout::WAR`], from this number on); they are not
 /// among the versus [`MAPS`].
-pub const BATTLE_MAP: u8 = 250;
+pub const BATTLE_MAP: u8 = 200;
 
 pub fn is_battle_map(choice: u8) -> bool {
     choice >= BATTLE_MAP

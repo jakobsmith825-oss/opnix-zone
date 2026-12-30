@@ -265,7 +265,7 @@ impl World {
                     let _ = across;
                     let at = if along_x { Vec2::new(p.x.clamp(lo.x + 2.5, hi.x - 2.5), to) } else { Vec2::new(to, p.y.clamp(lo.y + 2.5, hi.y - 2.5)) };
                     let turned = if c.kind == ClutterKind::Car { along_x } else { !along_x };
-                    tries.push(Clutter { kind: c.kind, pos: Vec3::new(at.x, self.height(at.x, at.y), at.y), turned });
+                    tries.push(Clutter { kind: c.kind, pos: Vec3::new(at.x, self.height(at.x, at.y), at.y), turned, yaw: 0.0 });
                 }
             }
             tries.sort_by(|a, b| a.pos.distance_squared(c.pos).total_cmp(&b.pos.distance_squared(c.pos)));
@@ -311,5 +311,5 @@ impl World {
 
 /// The footprint of a clutter item at `pos`, for placing it.
 pub(crate) fn half_at(kind: ClutterKind, turned: bool) -> Vec3 {
-    Clutter { kind, pos: Vec3::ZERO, turned }.half()
+    Clutter { kind, pos: Vec3::ZERO, turned, yaw: 0.0 }.half()
 }

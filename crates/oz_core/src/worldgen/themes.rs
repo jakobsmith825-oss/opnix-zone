@@ -320,14 +320,14 @@ impl World {
                 // Parked at the kerb outside.
                 let p = Vec2::new(street_edge + toward * 1.25, g.y);
                 if !self.occupied(p, 1.2) && self.clutter.iter().all(|c| Vec2::new(c.pos.x, c.pos.z).distance(p) > 5.0) {
-                    self.clutter.push(Clutter { kind: ClutterKind::Car, pos: Vec3::new(p.x, self.ground_at(p), p.y), turned: false });
+                    self.clutter.push(Clutter { kind: ClutterKind::Car, pos: Vec3::new(p.x, self.ground_at(p), p.y), turned: false, yaw: 0.0 });
                 }
             }
         }
         // A path to the front door is the street side; a mailbox at the kerb.
         let m = Vec2::new(street_edge - toward * 0.6, lot.y - 5.0);
         if !self.occupied(m, 0.6) {
-            self.clutter.push(Clutter { kind: ClutterKind::Mailbox, pos: Vec3::new(m.x, self.ground_at(m), m.y), turned: false });
+            self.clutter.push(Clutter { kind: ClutterKind::Mailbox, pos: Vec3::new(m.x, self.ground_at(m), m.y), turned: false, yaw: 0.0 });
         }
         // Fences: along the back and between the yards, with a gate in each.
         let back = lot.x - toward * 7.4;
@@ -378,7 +378,7 @@ impl World {
         self.trim_part(crate::model::Shape::Cube, Paint::Mustard, Vec3::new(pg.x - 3.9, (tower + y) * 0.5, pg.y), Vec3::new(2.4, 0.06, 0.7), glam::Quat::from_rotation_z(((tower - y) / 2.0).atan()));
         for (dx, dz) in [(-6.0, 3.0), (6.0, -3.0), (-3.0, -14.0), (3.0, 14.0)] {
             let p = c + Vec2::new(dx, dz);
-            self.clutter.push(Clutter { kind: ClutterKind::Bench, pos: Vec3::new(p.x, self.ground_at(p), p.y), turned: dx.abs() < 4.0 });
+            self.clutter.push(Clutter { kind: ClutterKind::Bench, pos: Vec3::new(p.x, self.ground_at(p), p.y), turned: dx.abs() < 4.0, yaw: 0.0 });
         }
         for _ in 0..10 {
             let p = c + Vec2::new(rng.range(-16.0, 16.0), rng.range(-19.0, 19.0));
@@ -463,7 +463,7 @@ impl World {
         for _ in 0..6 {
             let p = Vec2::new(rng.range(-90.0, 90.0), rng.range(-95.0, 95.0));
             if !self.occupied(p, 3.0) && self.base_clear(p, 3.0) && !self.near_road(p, 2.0) && self.ground_at(p) > 0.8 {
-                self.clutter.push(Clutter { kind: ClutterKind::Car, pos: Vec3::new(p.x, self.ground_at(p), p.y), turned: rng.chance(0.5) });
+                self.clutter.push(Clutter { kind: ClutterKind::Car, pos: Vec3::new(p.x, self.ground_at(p), p.y), turned: rng.chance(0.5), yaw: 0.0 });
             }
         }
         for _ in 0..50 {
@@ -476,7 +476,7 @@ impl World {
 
     /// The fort: walls above head height with gates on every side, a wall-walk behind the north
     /// and south walls, corner towers, an HQ, a water tower.
-    fn fort(&mut self, rng: &mut Rng, c: Vec2) {
+    pub(super) fn fort(&mut self, rng: &mut Rng, c: Vec2) {
         let (hx, hz, t, high) = (19.0, 15.0, 0.6, 2.8);
         let paint = Paint::Sand;
         // North and south walls run along X with a gate in the middle; west and east the same.
@@ -860,7 +860,7 @@ impl World {
                         for row in [-4.5, 4.5] {
                             if rng.chance(0.5) {
                                 let p = c + Vec2::new(-8.0 + i as f32 * 3.2, row);
-                                self.clutter.push(Clutter { kind: ClutterKind::Car, pos: Vec3::new(p.x, self.ground_at(p), p.y), turned: false });
+                                self.clutter.push(Clutter { kind: ClutterKind::Car, pos: Vec3::new(p.x, self.ground_at(p), p.y), turned: false, yaw: 0.0 });
                             }
                         }
                     }
@@ -981,7 +981,7 @@ impl World {
     }
 
     /// The lodge: a big two-storey timber hall with a porch along the front and a chimney.
-    fn lodge(&mut self, rng: &mut Rng, c: Vec2) {
+    pub(super) fn lodge(&mut self, rng: &mut Rng, c: Vec2) {
         let half = Vec2::new(10.0, 6.5);
         let mut plan = Plan { walls: Some(Paint::Wood), trim: Some(Paint::Dark), roof: Roof::Gable(Paint::Shell), furnish: Furnish::Home, random_doors: false, chimney: true, ..Plan::default() };
         plan.doors[0] = Some((c.x + 2.5, DOOR_WIDTH));
@@ -1078,7 +1078,7 @@ impl World {
                 if self.ground_at(p) < 0.5 {
                     continue;
                 }
-                self.clutter.push(Clutter { kind, pos: Vec3::new(p.x, self.ground_at(p), p.y), turned: along_x });
+                self.clutter.push(Clutter { kind, pos: Vec3::new(p.x, self.ground_at(p), p.y), turned: along_x, yaw: 0.0 });
                 placed += 1;
             }
         }

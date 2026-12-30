@@ -60,9 +60,16 @@ pub fn surface_uv(paint: Paint) -> [f32; 2] {
     [surface.layer() as f32, 1.0 / surface.tile()]
 }
 
-/// UV for a terrain vertex: rippled sand in the desert, earth everywhere else.
+/// UV for a terrain vertex: rippled sand in the desert, snow in the north, earth elsewhere.
 pub fn ground_uv(layout: oz_core::worldgen::Layout) -> [f32; 2] {
-    let surface = if layout == oz_core::worldgen::Layout::Necropolis { Surface::Sand } else { Surface::Ground };
+    use oz_core::worldgen::Layout;
+    let surface = match layout {
+        Layout::Necropolis | Layout::DustBasin => Surface::Sand,
+        Layout::WhiteRidge => Surface::Snowpack,
+        Layout::CinderBay => Surface::Basalt,
+        Layout::CoralRing | Layout::TwinCities => Surface::Turf,
+        _ => Surface::Ground,
+    };
     [surface.layer() as f32, 1.0 / surface.tile()]
 }
 

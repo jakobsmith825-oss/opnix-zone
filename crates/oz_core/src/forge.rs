@@ -463,7 +463,7 @@ impl ForgeObject {
                 shape.boxes.push((Aabb::span(Vec3::new(lo.x, base, lo.y), Vec3::new(hi.x, top, hi.y)), paint));
             }
         }
-        shape.ramps.push(Ramp { min, max, bottom: low.min(base), top: high, planes: vec![Vec3::new(up.x * grade, up.y * grade, low - (start.x * up.x + start.y * up.y) * grade)] });
+        shape.ramps.push(Ramp { min, max, bottom: low.min(base), top: high, planes: vec![Vec3::new(up.x * grade, up.y * grade, low - (start.x * up.x + start.y * up.y) * grade)], yaw: 0.0 });
     }
 
     /// The lights it carries, in the world.
@@ -570,7 +570,7 @@ impl ForgeMap {
             let Some(prop) = object.prop() else { continue };
             let clutter = prop.fixtures.iter().find_map(|f| if let Fixture::Clutter(kind) = f { Some(*kind) } else { None });
             if let Some(kind) = clutter {
-                world.clutter.push(Clutter { kind, pos: object.position(), turned: !(object.turn / QUARTER).is_multiple_of(2) });
+                world.clutter.push(Clutter { kind, pos: object.position(), turned: !(object.turn / QUARTER).is_multiple_of(2), yaw: 0.0 });
                 continue;
             }
             let shape = object.shape();
@@ -581,8 +581,8 @@ impl ForgeMap {
             for fixture in &prop.fixtures {
                 let along_x = (object.turn / QUARTER).is_multiple_of(2);
                 match *fixture {
-                    Fixture::Door(at, width, height) => world.doors.push(DoorSpec { center: object.out(at), along_x, width, height }),
-                    Fixture::Window(at, width, height) => world.windows.push(WindowSpec { center: object.out(at), along_x, width, height, vehicle: None }),
+                    Fixture::Door(at, width, height) => world.doors.push(DoorSpec { center: object.out(at), along_x, width, height, yaw: 0.0 }),
+                    Fixture::Window(at, width, height) => world.windows.push(WindowSpec { center: object.out(at), along_x, width, height, vehicle: None, yaw: 0.0 }),
                     Fixture::Ladder(..) => world.ladders.extend(object.ladders()),
                     Fixture::Clutter(_) => {}
                 }

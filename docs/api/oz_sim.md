@@ -197,7 +197,11 @@ pub struct Noises(pub Vec<Noise>);
 Noises made since the bots last listened (authority only).
 
 ```rust
-pub fn leaves_between(foliage: &[(Vec3, f32)], from: Vec3, to: Vec3) -> bool
+pub fn leaves_between<'a>(
+    foliage: impl IntoIterator<Item = &'a (Vec3, f32)>,
+    from: Vec3,
+    to: Vec3,
+) -> bool
 ```
 
 Does a line of sight pass through leaves? Leaves around the looker do not count:
@@ -333,6 +337,8 @@ pub fn door_pose(spec: &DoorSpec, open: bool) -> (Vec3, Vec3)
 ```
 
 Where a door panel sits (bottom centre) and its half extents, closed or swung open.
+
+(The panel is turned with the building it is in, by [`DoorSpec::yaw`].)
 
 ```rust
 pub fn door_leaf(spec: &DoorSpec, status: u8) -> (Vec3, Vec3)
@@ -6860,7 +6866,7 @@ pub const COOP_SQUAD: u8 = 4;
 Co-op modes in the lobby: at most this many in the squad.
 
 ```rust
-pub const BATTLE_MAP: u8 = 250;
+pub const BATTLE_MAP: u8 = 200;
 ```
 
 Battlefield has set maps of its own ([`Layout::WAR`], from this number on); they are not
@@ -7528,6 +7534,12 @@ pub const CEILING: f32 = 115.0;
 Nothing flies higher than this (above the water).
 
 ```rust
+pub fn ceiling(map: &GameMap) -> f32
+```
+
+How high machines can climb on a map.
+
+```rust
 pub const STALL: f32 = 24.0;
 ```
 
@@ -7788,6 +7800,8 @@ pub struct Vehicle {
     pub hurt_by: u8,
     pub leaving: Vec<u8>,
     pub home: Option<(Vec3, f32, u8)>,
+    /// The objective it goes with: whoever holds that has it.
+    pub post: Option<u8>,
 }
 ```
 

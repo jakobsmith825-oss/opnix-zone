@@ -30,6 +30,7 @@ mod station;
 mod street;
 mod themes;
 mod transport;
+mod turn;
 mod zombie_maps;
 
 pub use audit::Finding;
@@ -206,6 +207,17 @@ pub enum Layout {
     Battlefield,
     /// A battlefield six times the size, by the sea: a city, a harbour, towns and a railway.
     BrokenCoast,
+    /// A great battlefield (see `battlefield::theatre`): snowbound, split by mountains with
+    /// three passes, fjords cutting in from both ends.
+    WhiteRidge,
+    /// A great battlefield: desert, a white salt pan in a ring of red table mountains.
+    DustBasin,
+    /// A great battlefield: a black horseshoe round a bay, a volcano pouring lava into it.
+    CinderBay,
+    /// A great battlefield: a wreath of palm islands round a lagoon, a green peak in the middle.
+    CoralRing,
+    /// A great battlefield: two cities in autumn woods, a winding channel between them.
+    TwinCities,
     /// Forge: a flat square of grass with nothing on it but two bases.
     ProvingField,
     /// Forge: one enormous empty hall with a steel floor, walls and a roof.
@@ -247,7 +259,40 @@ impl Layout {
     pub const HORDE: [Layout; 5] = [Layout::CinderWorks, Layout::Blackfen, Layout::Necropolis, Layout::Hospital, Layout::Isle];
 
     /// The Battlefield mode's maps.
-    pub const WAR: [Layout; 2] = [Layout::Battlefield, Layout::BrokenCoast];
+    pub const WAR: [Layout; 7] = [Layout::Battlefield, Layout::BrokenCoast, Layout::WhiteRidge, Layout::DustBasin, Layout::CinderBay, Layout::CoralRing, Layout::TwinCities];
+
+    /// Whether this is one of the Battlefield mode's maps.
+    pub fn is_war(self) -> bool {
+        Self::WAR.contains(&self)
+    }
+
+    /// What loose rocks and crags are made of here.
+    pub fn stone(self) -> Paint {
+        match self {
+            Layout::DustBasin => Paint::RedRock,
+            Layout::CinderBay => Paint::Basalt,
+            Layout::CoralRing => Paint::Cobble,
+            _ => Paint::Rock,
+        }
+    }
+
+    /// The leaves of a tree or bush here, light and dark; `roll` (any whole number) picks one of
+    /// the kinds that grow together.
+    pub fn leaves(self, roll: i32) -> [Paint; 2] {
+        match self {
+            // Autumn.
+            Layout::TwinCities => [[Paint::Mustard, Paint::Thatch], [Paint::Coral, Paint::Rust], [Paint::Brick, Paint::Rust], [Paint::LeafLight, Paint::Moss]][roll.rem_euclid(4) as usize],
+            Layout::CoralRing => [Paint::LeafLight, Paint::Moss],
+            Layout::DustBasin => [Paint::Olive, Paint::Moss],
+            Layout::CinderBay => [Paint::Olive, Paint::Moss],
+            _ => [Paint::LeafLight, Paint::Leaf],
+        }
+    }
+
+    /// The battlefields four kilometres across.
+    pub fn is_great(self) -> bool {
+        matches!(self, Layout::WhiteRidge | Layout::DustBasin | Layout::CinderBay | Layout::CoralRing | Layout::TwinCities)
+    }
 
     /// Every horde map, or just the one named in `OZ_MAP` (for testing one while working on it).
     pub fn horde_maps() -> impl Iterator<Item = Self> {
@@ -285,7 +330,7 @@ impl Layout {
         match self {
             Layout::SmallTown | Layout::Crossroads | Layout::Dockyard | Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::ShipyardSmall | Layout::TrainStationSmall | Layout::ProvingField | Layout::Hangar | Layout::OpenSea => MapSize::Small,
             Layout::MediumTown | Layout::OfficeTower | Layout::SpaceStation | Layout::Shipyard | Layout::TrainStation => MapSize::Medium,
-            Layout::Town | Layout::Mountainside | Layout::Archipelago | Layout::ShipyardLarge | Layout::TrainStationLarge | Layout::Metropolis | Layout::Battlefield | Layout::BrokenCoast => MapSize::Large,
+            Layout::Town | Layout::Mountainside | Layout::Archipelago | Layout::ShipyardLarge | Layout::TrainStationLarge | Layout::Metropolis | Layout::Battlefield | Layout::BrokenCoast | Layout::WhiteRidge | Layout::DustBasin | Layout::CinderBay | Layout::CoralRing | Layout::TwinCities => MapSize::Large,
         }
     }
 
@@ -306,6 +351,11 @@ impl Layout {
             Layout::Metropolis => "NEON CITY",
             Layout::Battlefield => "IRON VALLEY",
             Layout::BrokenCoast => "BROKEN COAST",
+            Layout::WhiteRidge => "WHITE RIDGE",
+            Layout::DustBasin => "DUST BASIN",
+            Layout::CinderBay => "CINDER BAY",
+            Layout::CoralRing => "CORAL RING",
+            Layout::TwinCities => "TWIN CITIES",
             Layout::ProvingField => "PROVING FIELD",
             Layout::Hangar => "THE HANGAR",
             Layout::OpenSea => "OPEN SEA",
@@ -404,6 +454,7 @@ impl WorldRecipe {
             Layout::Archipelago => self.main_radius,
             Layout::Battlefield => battlefield::ARENA,
             Layout::BrokenCoast => battlefield::coast::ARENA,
+            layout if layout.is_great() => battlefield::theatre::ARENA,
             Layout::Crossroads | Layout::Dockyard | Layout::SmallTown => 58.0,
             Layout::MediumTown => 58.0 * MEDIUM_TOWN_SCALE,
             Layout::ProvingField | Layout::OpenSea => 60.0,
@@ -427,6 +478,12 @@ impl WorldRecipe {
         if layout == Layout::BrokenCoast {
             use battlefield::coast;
             return Self { half_extent: coast::HALF_EXTENT, main_radius: coast::ARENA, cell: battlefield::CELL, ..Self::preset(layout, biome, weather) };
+        }
+        if layout.is_great() {
+            use battlefield::theatre;
+            // (Each has a sky and a sea of its own, whatever was asked for.)
+            let biome = theatre::biome(layout).unwrap_or(biome);
+            return Self { half_extent: theatre::HALF_EXTENT, main_radius: theatre::ARENA, cell: theatre::CELL, ..Self::preset(layout, biome, weather) };
         }
         Self::battlefield(biome, weather)
     }
@@ -452,6 +509,7 @@ impl WorldRecipe {
             Layout::Mountainside => 0x3077_7A15,
             Layout::Battlefield => 0xBA77_1E00,
             Layout::BrokenCoast => 0xC0A5_7000,
+            layout if layout.is_great() => 0x4EA7_0000,
             Layout::CinderWorks => 0xC1D3_0005,
             Layout::Blackfen => 0xB1AC_F3E0,
             Layout::Necropolis => 0xD05C_FA11,
@@ -503,6 +561,10 @@ pub enum PropKind {
     Crate,
     /// A broadleaf tree: trunk and a blocky crown.
     Tree,
+    /// A fir: tiers of boughs, snow on them where it lies.
+    Pine,
+    /// A tree with nothing left on it.
+    Bare,
     /// Waist-high shrubs: hide in them, they stop nothing.
     Bush,
     /// A lamp post.
@@ -530,6 +592,8 @@ impl Prop {
             PropKind::Pylon => Some(Vec3::new(0.7, 1.9 * s, 0.7)),
             PropKind::Crate => Some(Vec3::new(0.62, 0.55, 0.62)),
             PropKind::Tree => Some(Vec3::new(0.3, s * 0.5, 0.3)),
+            PropKind::Pine => Some(Vec3::new(0.27, s * 0.42, 0.27)),
+            PropKind::Bare => Some(Vec3::new(0.22, s * 0.5, 0.22)),
             PropKind::Bush => None,
             // Too thin to hide behind: walk through it.
             PropKind::Lamp => None,
@@ -583,6 +647,44 @@ pub struct DoorSpec {
     pub along_x: bool,
     pub width: f32,
     pub height: f32,
+    /// How far the whole building is turned about the vertical (as [`Aabb::yaw`]).
+    pub yaw: f32,
+}
+
+/// The two ways of a wall that runs along X (or Z) in a building turned by `yaw`: along it and
+/// across it.
+fn wall_ways(along_x: bool, yaw: f32) -> (Vec3, Vec3) {
+    let turn = |v: Vec2| {
+        let v = crate::collide::turned(v, yaw);
+        Vec3::new(v.x, 0.0, v.y)
+    };
+    if along_x { (turn(Vec2::X), turn(Vec2::Y)) } else { (turn(Vec2::Y), turn(Vec2::X)) }
+}
+
+impl DoorSpec {
+    /// Which way the wall runs, and which way leads through the door.
+    pub fn ways(&self) -> (Vec3, Vec3) {
+        wall_ways(self.along_x, self.yaw)
+    }
+
+    /// Where `p` would be if the building stood square to the world, turned about this door.
+    pub fn squared(&self, p: Vec3) -> Vec3 {
+        about(self.center, p, -self.yaw)
+    }
+
+    /// The other way round: from the square building to where it really is.
+    pub fn placed(&self, p: Vec3) -> Vec3 {
+        about(self.center, p, self.yaw)
+    }
+}
+
+/// `p` turned about the upright line through `middle`.
+fn about(middle: Vec3, p: Vec3, yaw: f32) -> Vec3 {
+    if yaw == 0.0 {
+        return p;
+    }
+    let d = crate::collide::turned(Vec2::new(p.x - middle.x, p.z - middle.z), yaw);
+    Vec3::new(middle.x + d.x, p.y, middle.z + d.y)
 }
 
 /// A glazed window opening.
@@ -594,6 +696,8 @@ pub struct WindowSpec {
     pub height: f32,
     /// The car (an index into [`World::clutter`]) this is a window of, if it is one.
     pub vehicle: Option<u16>,
+    /// How far what it is in is turned about the vertical (as [`Aabb::yaw`]).
+    pub yaw: f32,
 }
 
 /// A car's windows in its own frame (+Y up, -Z forward, origin at its feet): (bottom centre,
@@ -611,7 +715,18 @@ impl WindowSpec {
     /// The box a shot must pass through to break this pane: the glass, and for a car's window
     /// everything between the glass and the car's skin on that side (a round that hits the car
     /// over the bonnet goes on into the windscreen).
+    /// (Turned about its own middle by [`Self::yaw`].)
     pub fn hit_box(&self, clutter: &[Clutter]) -> (Vec3, Vec3) {
+        let (at, half) = self.square_box(clutter);
+        (about(self.center, at, self.yaw), half)
+    }
+
+    /// Which way the wall runs, and which way leads through the window.
+    pub fn ways(&self) -> (Vec3, Vec3) {
+        wall_ways(self.along_x, self.yaw)
+    }
+
+    fn square_box(&self, clutter: &[Clutter]) -> (Vec3, Vec3) {
         let center = self.center + Vec3::Y * self.height * 0.5;
         let along = if self.along_x { Vec3::new(self.width * 0.5, self.height * 0.5, 0.0) } else { Vec3::new(0.0, self.height * 0.5, self.width * 0.5) };
         let axis = if self.along_x { 2 } else { 0 };
@@ -620,7 +735,7 @@ impl WindowSpec {
             half[axis] = 0.2;
             return (center, half);
         };
-        let (cc, ch) = (car.center(), car.half());
+        let (cc, ch) = (about(self.center, car.center(), -self.yaw), car.half());
         let side = (center[axis] - cc[axis]).signum();
         let edge = cc[axis] + side * (ch[axis] + 0.1);
         let (a, b) = (center[axis] - side * 0.06, edge);
@@ -686,10 +801,12 @@ pub struct Clutter {
     pub pos: Vec3,
     /// Turned a quarter: its X and Z extents swap.
     pub turned: bool,
+    /// Turned besides that about the vertical (as [`Aabb::yaw`]).
+    pub yaw: f32,
 }
 
 impl Clutter {
-    /// World-axis collision half-extents.
+    /// Collision half-extents, before [`Self::yaw`].
     pub fn half(&self) -> Vec3 {
         let h = self.kind.half();
         if self.turned { Vec3::new(h.z, h.y, h.x) } else { h }
@@ -867,6 +984,8 @@ pub struct World {
     street_spots: Vec<Vec2>,
     side: usize,
     heights: Vec<f32>,
+    /// No ground is higher than this.
+    peak: f32,
     /// Maps cut into the land (see `land`): its shape, how far into the rock each ground point
     /// is, and how many cells at a time each square of ground is drawn in (0: one by one).
     pub land: Option<Box<Land>>,
@@ -933,6 +1052,10 @@ impl World {
         } else {
             (0..side).flat_map(row).collect()
         };
+        world.peak = world.heights.iter().fold(world.peak, |a, b| a.max(*b));
+        if recipe.layout.is_great() {
+            world.ease_country();
+        }
         // Whole towns set down in the country (built apart, put in once the rest is done).
         let towns = if recipe.layout == Layout::BrokenCoast { world.settle_towns() } else { Vec::new() };
 
@@ -977,6 +1100,11 @@ impl World {
         for (town, at, reach) in towns {
             world.annex(town, at, reach);
         }
+        if recipe.layout.is_great() {
+            for guest in world.theatre_guests() {
+                world.seat(guest);
+            }
+        }
         world
     }
 
@@ -1002,6 +1130,7 @@ impl World {
             lights: Vec::new(),
             side: 0,
             heights: Vec::new(),
+            peak: 60.0,
             land: None,
             rock: Vec::new(),
             coarse: Vec::new(),
@@ -1115,9 +1244,10 @@ impl World {
         World { recipe, side, heights, arena: half, war: self.war.as_ref().map(|_| Default::default()), roads: self.roads.iter().map(|(a, b, w)| (*a - at, *b - at, *w)).collect(), ..World::bare(recipe) }
     }
 
-    /// Draws the open country in bigger squares where nothing is lost by it (`plain` says how
+    /// Draws the open country in bigger squares where nothing is lost by it (`slack`: how many times
+    /// what goes unseen may be lost; `plain` says how
     /// many cells at a time a spot may be drawn in), and levels it to just what is drawn.
-    fn simplify(&mut self, plain: impl Fn(Vec2) -> u8) {
+    fn simplify(&mut self, slack: f32, plain: impl Fn(Vec2) -> u8) {
         const N: usize = land::COARSE;
         let (cell, half, side) = (self.recipe.cell, self.recipe.half_extent, self.side);
         let blocks = (side - 1) / N;
@@ -1138,7 +1268,7 @@ impl World {
                 };
                 let spots = || (0..=N).flat_map(|dz| (0..=N).map(move |dx| (dx, dz)));
                 let off = spots().map(|(dx, dz)| (level(&self.heights, dx, dz) - self.heights[(bz * N + dz) * side + bx * N + dx]).abs()).fold(0.0, f32::max);
-                if off > 0.012 * (step * step) as f32 * if least == 8 { 9.0 } else { 1.0 } {
+                if off > 0.012 * slack * (step * step) as f32 * if least == 8 { 9.0 } else { 1.0 } {
                     continue;
                 }
                 self.coarse[bz * blocks + bx] = step as u8;
@@ -1175,7 +1305,7 @@ impl World {
                 let local = Vec3::from(at);
                 // Turned a quarter (as the client turns its model): local x runs along world z.
                 let (offset, along_x) = if car.turned { (Vec3::new(local.z, local.y, -local.x), !along_x) } else { (local, along_x) };
-                self.windows.push(WindowSpec { center: car.pos + offset, along_x, width, height, vehicle: Some(index as u16) });
+                self.windows.push(WindowSpec { center: about(car.pos, car.pos + offset, car.yaw), along_x, width, height, vehicle: Some(index as u16), yaw: car.yaw });
             }
         }
     }
@@ -1187,7 +1317,7 @@ impl World {
         match self.recipe.layout {
             Layout::Town | Layout::Metropolis => return self.themed_height(x, z),
             Layout::Mountainside => return self.mountain_height(x, z),
-            layout @ (Layout::Battlefield | Layout::BrokenCoast) => return battlefield::height(layout, x, z),
+            layout if layout.is_war() => return battlefield::height(layout, x, z),
             Layout::ProvingField | Layout::Hangar => return self.canvas_height(x, z),
             Layout::OpenSea => return SEABED,
             Layout::OfficeTower | Layout::SpaceStation | Layout::TrainStation | Layout::TrainStationSmall | Layout::TrainStationLarge => return self.square_land(x, z),
@@ -1289,12 +1419,14 @@ impl World {
         let props = self.props.iter().filter_map(|p| {
             let half = p.solid_half()?;
             let material = match p.kind {
-                PropKind::Palm | PropKind::Tree | PropKind::Crate => Material::Wood,
+                PropKind::Palm | PropKind::Tree | PropKind::Pine | PropKind::Bare | PropKind::Crate => Material::Wood,
                 PropKind::Pylon | PropKind::Lamp => Material::Metal,
                 PropKind::Bush => Material::Vegetation,
                 PropKind::Rock | PropKind::Ruin => Material::Masonry,
             };
-            Some((Aabb::new(p.pos + Vec3::Y * half.y, half), material))
+            // (Boxes and walls stand as they are turned; round things need no turning.)
+            let yaw = if matches!(p.kind, PropKind::Crate | PropKind::Ruin) { p.yaw } else { 0.0 };
+            Some((Aabb::new(p.pos + Vec3::Y * half.y, half).turned(yaw), material))
         });
         architecture.chain(props)
     }
@@ -1318,10 +1450,16 @@ impl World {
             .iter()
             .filter_map(|p| match p.kind {
                 PropKind::Tree => Some((p.pos + Vec3::Y * p.scale * 0.9, p.scale * 0.42)),
+                PropKind::Pine => Some((p.pos + Vec3::Y * p.scale * 0.5, p.scale * 0.2)),
                 PropKind::Bush => Some((p.pos + Vec3::Y * 0.45 * p.scale, 0.65 * p.scale)),
                 _ => None,
             })
             .collect()
+    }
+
+    /// The surface of the lava at `p`, if there is any: whoever is below it burns.
+    pub fn molten(&self, p: Vec2) -> Option<f32> {
+        battlefield::molten(self.recipe.layout, p)
     }
 
     pub fn ground(&self, x: f32, z: f32) -> Vec3 {
@@ -1348,9 +1486,36 @@ impl World {
     /// Which way the nearest shore lies from out in deep water, as the bed of it rises.
     pub fn ashore(&self, p: Vec2) -> Vec2 {
         const FAR: f32 = 5.0;
+        // (The great islands have rocks and coves off their shores: straight to the nearest land.)
+        if self.offshore(p) > 0.0 {
+            const WAYS: usize = 16;
+            let dry = |way: Vec2, far: f32| self.offshore(p + way * far) == 0.0;
+            // Of the ways that lead ashore, the shortest.
+            let land = [3.0, 6.0, 12.0, 24.0, 48.0, 90.0, 160.0, 260.0, 400.0f32].into_iter().find_map(|far| {
+                (0..WAYS)
+                    .map(|k| Vec2::from_angle(k as f32 * std::f32::consts::TAU / WAYS as f32))
+                    .filter(|way| dry(*way, far))
+                    .map(|way| {
+                        let (mut wet, mut land) = (0.0, far);
+                        for _ in 0..5 {
+                            let middle = (wet + land) * 0.5;
+                            if dry(way, middle) { land = middle } else { wet = middle }
+                        }
+                        (land, way)
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, way)| way)
+            });
+            return land.unwrap_or(-p.normalize_or_zero());
+        }
         let bed = |d: Vec2| self.height(p.x + d.x, p.y + d.y);
         let rise = Vec2::new(bed(Vec2::X * FAR) - bed(Vec2::NEG_X * FAR), bed(Vec2::Y * FAR) - bed(Vec2::NEG_Y * FAR));
         if rise.length() > 0.12 { rise.normalize() } else { -p.normalize_or_zero() }
+    }
+
+    /// How far out from the shore of a great battlefield `p` is (0 ashore, and on other maps).
+    pub fn offshore(&self, p: Vec2) -> f32 {
+        if self.recipe.layout.is_great() { battlefield::offshore(self.recipe.layout, p) } else { 0.0 }
     }
 
     /// How much of the open sea's surf reaches the water here: none up a river or on a lake,
@@ -1387,7 +1552,7 @@ impl World {
             if p.y <= ground {
                 return d;
             }
-            if dir.y >= 0.0 && p.y > 60.0 {
+            if dir.y >= 0.0 && p.y > self.peak {
                 return max;
             }
             d += (0.3 + d * 0.012).min((p.y - ground).max(0.3));
@@ -1460,6 +1625,7 @@ impl World {
             Layout::Mountainside => return self.mountainside(rng),
             Layout::Battlefield => return self.battlefield(rng),
             Layout::BrokenCoast => return self.broken_coast(rng),
+            layout if layout.is_great() => return self.theatre(rng),
             Layout::CinderWorks => return self.cinder_works(rng),
             Layout::Blackfen => return self.blackfen(rng),
             Layout::Necropolis => return self.necropolis(rng),
@@ -1744,7 +1910,7 @@ impl World {
             });
         }
         self.doors.retain(|d| {
-            let across = if d.along_x { Vec3::Z } else { Vec3::X };
+            let across = d.ways().1;
             let mid = d.center + Vec3::Y * 1.0;
             !inside(mid + across * 0.75, 0.2) && !inside(mid - across * 0.75, 0.2)
         });
@@ -1882,10 +2048,10 @@ impl World {
             let center = if along_x { Vec3::new(mid, base + y0, across) } else { Vec3::new(across, base + y0, mid) };
             if y0 <= 0.0 {
                 if u1 - u0 <= DOOR_WIDTH + 0.05 {
-                    self.doors.push(DoorSpec { center, along_x, width: u1 - u0, height: y1 - y0 });
+                    self.doors.push(DoorSpec { center, along_x, width: u1 - u0, height: y1 - y0, yaw: 0.0 });
                 }
             } else {
-                self.windows.push(WindowSpec { center, along_x, width: u1 - u0, height: y1 - y0, vehicle: None });
+                self.windows.push(WindowSpec { center, along_x, width: u1 - u0, height: y1 - y0, vehicle: None, yaw: 0.0 });
             }
         }
         // Skirting along the foot of every run of wall on both faces: floors meet walls on a line.
@@ -2448,7 +2614,7 @@ impl World {
                 if p.x.abs() > 54.0 * s || p.length() < 6.0 || self.occupied(p, reach) || self.clutter.iter().any(|c| Vec2::new(c.pos.x, c.pos.z).distance(p) < reach + 1.5) {
                     continue;
                 }
-                self.clutter.push(Clutter { kind, pos: Vec3::new(p.x, self.height(p.x, p.y), p.y), turned });
+                self.clutter.push(Clutter { kind, pos: Vec3::new(p.x, self.height(p.x, p.y), p.y), turned, yaw: 0.0 });
                 placed += 1;
             }
         }
@@ -2569,6 +2735,31 @@ impl World {
         let (sand, grass, high) = self.ground_colors();
         // Where the bare rock starts: on the mountain the terraces stay green.
         let (low, top) = if self.recipe.layout == Layout::Mountainside { (0.74, 34.0) } else { (0.74, 3.3) };
+        // Every corner has a colour of its own and the faces run from one to the next, so that sand
+        // goes over into grass, and grass into rock, by degrees.
+        let mix = |a: [f32; 3], b: [f32; 3], t: f32| Vec3::from(a).lerp(Vec3::from(b), t).to_array();
+        let soft = |t: f32| { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+        let tone = |ix: usize, iz: usize, k: usize| -> [f32; 3] {
+            let last = self.side - 1;
+            let (cell, half) = (self.recipe.cell, self.recipe.half_extent);
+            let h = |x: usize, z: usize| self.heights[z * self.side + x];
+            let (l, r, n, f) = (ix.saturating_sub(k), (ix + k).min(last), iz.saturating_sub(k), (iz + k).min(last));
+            let up = Vec3::new((h(l, iz) - h(r, iz)) / ((r - l) as f32 * cell), 1.0, (h(ix, n) - h(ix, f)) / ((f - n) as f32 * cell)).normalize().y;
+            let (p, y) = (Vec2::new(ix as f32 * cell - half, iz as f32 * cell - half), h(ix, iz));
+            let base = if let Some(land) = &self.land {
+                land.color(self.rock(p), p, y, up, self.water)
+            } else if self.war.is_some() {
+                battlefield::color(self.recipe.layout, p, y, up, self.water)
+            } else {
+                let ragged = 0.35 * crate::noise::fbm(self.recipe.seed ^ 0xb1e, p.x * 0.11, p.y * 0.11, 2);
+                let c = mix(sand, grass, soft((y - low + ragged) / 0.7 + 0.5));
+                mix(c, high, soft((y - top + ragged * 2.0) / 1.6 + 0.5).max(soft((0.86 - up) / 0.09)))
+            };
+            let deep = if y < self.water { 0.72 } else { 1.0 };
+            base.map(|ch| srgb_to_linear((ch * deep).clamp(0.0, 1.0)))
+        };
+        let wide = chunk_cells + 1;
+        let mut tones: Vec<Option<[f32; 3]>> = vec![None; wide * wide];
         let mut out = TerrainChunk::default();
         let mut rng = Rng::new(self.recipe.seed ^ ((cx as u64) << 20) ^ cz as u64);
         let (cell, half) = (self.recipe.cell, self.recipe.half_extent);
@@ -2587,29 +2778,16 @@ impl World {
                 let (a, b, c, d) = (p(0, 0), p(1, 0), p(0, 1), p(1, 1));
                 for [a, b, c] in [[a, c, b], [b, c, d]] {
                     let normal = (b - a).cross(c - a).normalize();
-                    let y = (a.y + b.y + c.y) / 3.0;
-                    let base = if let Some(land) = &self.land {
-                        let mid = Vec2::new(a.x + b.x + c.x, a.z + b.z + c.z) / 3.0;
-                        land.color(self.rock(mid), mid, y, normal.y, self.water)
-                    } else if self.war.is_some() {
-                        // (A big square drawn from afar is what all of it comes to, not the one
-                        // furrow or wheel rut in its middle.)
-                        let mid = (a + b + c) / 3.0;
-                        let of = |p: Vec3| Vec3::from(battlefield::color(self.recipe.layout, Vec2::new(p.x, p.z), y + (p.y - mid.y), normal.y, self.water));
-                        if k == 1 { of(mid).to_array() } else { ((of(mid) + [a, b, c].map(|p| of(mid.lerp(p, 0.62))).iter().sum::<Vec3>()) / 4.0).to_array() }
-                    } else if y < low {
-                        sand
-                    } else if y > top || normal.y < 0.82 {
-                        high
-                    } else {
-                        grass
-                    };
-                    let shade = (1.0 + rng.range(-0.12, 0.10) / k as f32) * if y < self.water { 0.72 } else { 1.0 };
-                    let linear = base.map(|ch| srgb_to_linear((ch * shade).clamp(0.0, 1.0)));
+                    // (A little off from face to face, for the grain of it.)
+                    let shade = 1.0 + rng.range(-0.07, 0.06) / k as f32;
                     for point in [a, b, c] {
                         out.positions.push(point.to_array());
                         out.normals.push(normal.to_array());
-                        out.colors.push([linear[0], linear[1], linear[2], 1.0]);
+                        let corner = |v: f32| ((v + half) / cell).round() as usize;
+                        let (px, pz) = (corner(point.x), corner(point.z));
+                        let own = (pz - cz * chunk_cells) * wide + px - cx * chunk_cells;
+                        let [r, g, b] = *tones[own].get_or_insert_with(|| tone(px, pz, k));
+                        out.colors.push([r * shade, g * shade, b * shade, 1.0]);
                     }
                 }
             }
