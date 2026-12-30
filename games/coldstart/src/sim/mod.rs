@@ -8,6 +8,7 @@ pub mod body;
 pub mod build;
 pub mod car;
 pub mod chunk;
+pub mod cover;
 pub mod deeds;
 pub mod director;
 pub mod ember;

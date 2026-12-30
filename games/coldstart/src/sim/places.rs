@@ -128,6 +128,9 @@ pub enum What {
     Wall,
     Gate(IVec2, u16),
     Placed(IVec2, u32),
+    /// These two are found by `Game::line` only.
+    Car(u32),
+    Wagon,
 }
 
 /// The part of the world that is in memory.

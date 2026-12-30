@@ -84,9 +84,9 @@ impl Default for Pace {
 pub fn flavour(what: usize) -> Flavour {
     match HAPPENINGS[what % HAPPENINGS.len()].prop {
         Prop::Stranger | Prop::Pinned | Prop::Camper | Prop::Small => Flavour::People,
-        Prop::Body | Prop::Phone | Prop::Grave | Prop::Television => Flavour::Story,
-        Prop::Crate | Prop::Parachute | Prop::Vending | Prop::Suitcase => Flavour::Loot,
-        Prop::Gramophone | Prop::Well | Prop::Statue | Prop::Carousel | Prop::Balloon => Flavour::Wonder,
+        Prop::Body | Prop::Phone | Prop::Grave | Prop::Television | Prop::Radio => Flavour::Story,
+        Prop::Crate | Prop::Parachute | Prop::Vending | Prop::Suitcase | Prop::Bike => Flavour::Loot,
+        Prop::Gramophone | Prop::Well | Prop::Statue | Prop::Carousel | Prop::Balloon | Prop::Door => Flavour::Wonder,
         Prop::Cage | Prop::Nest | Prop::Engine | Prop::ScrapMan => Flavour::Danger,
         Prop::Piano | Prop::Pram | Prop::Feast | Prop::Jukebox => Flavour::Humour,
     }

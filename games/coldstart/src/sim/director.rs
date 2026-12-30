@@ -108,7 +108,7 @@ impl Event {
     }
     /// How it makes itself heard while it waits.
     pub fn cue(&self) -> Cue {
-        match self.facts().prop { Prop::Phone => Cue::Phone, Prop::Pinned => Cue::Scream, _ => Cue::Bell }
+        self.facts().cue()
     }
 }
 
@@ -290,7 +290,10 @@ impl Game {
         if hunters as f32 >= most { return }
         // Who cannot be seen is not found by many.
         let many = (1.0 + level * 0.14 + 0.8 * (self.players() - 1) as f32) * (0.6 + 1.3 * seen) * f.many;
+        let before = self.foes.len();
         self.wave(at, (many.round() as usize).clamp(1, 9), 42.0, 70.0);
+        // They know that somebody is about here. Where, the light and the noise say.
+        for i in before..self.foes.len() { let to = self.guess(at, seen); self.foes[i].mind.goal = Some(to) }
     }
 
     /// What sort of night this day ends in.
@@ -373,7 +376,7 @@ impl Game {
             let spot = Vec3::new(p.x, y, p.y);
             if self.places.at(spot).is_none() || self.places.at(spot).is_some_and(|k| k.home(spot + Vec3::Y * 0.5).is_some() || k.people.len() > 3) || self.places.blocked(spot + Vec3::Y * 0.4, 0.8, 1.6).is_some() || Self::in_sanctuary(spot) { continue }
             if self.witnessed(spot) { continue }
-            let what = (0..DRAWS).map(|_| pick(road, self.rng.unit())).find(|w| fits(*w))?;
+            let what = (0..DRAWS).map(|_| pick(road, self.rng.unit())).find(|w| fits(*w) && (!HAPPENINGS[*w].night || self.phase().curfew()))?;
             self.begin_event(what, spot, None);
             return Some(what);
         }
@@ -507,6 +510,7 @@ impl Game {
         // For those on foot it is something that comes down right here: everybody answers for themselves.
         let shot = Shot { id: self.new_shot_id(), whose: Whose::Foe(0), at: at + Vec3::Y * 0.3, vel: Vec3::NEG_Y * 30.0, gravity: 0.0, kind: ShotKind::Parcel, harm, reach, element: Element::Fire, left: 1.0, level: level_at(xz(at)) };
         self.tell(Tell::Shot(shot));
+        self.breaks(at + Vec3::Y * 0.3, reach);
         self.heard(at, 80.0);
         let near: Vec<u32> = self.foes.iter().filter(|f| f.alive() && f.at.distance(at) < reach).map(|f| f.id).collect();
         for id in near { self.struck_by(Whose::Foe(0), &Blow { foe: id, harm: harm * 3.0, shake: 9.0, element: Element::Fire, takes: true, push: Vec2::ZERO, head: false, at, blade: false }) }
@@ -523,7 +527,7 @@ impl Game {
         }
         self.worth_telling(e.at);
         let level = level_at(xz(e.at));
-        let words = turned(e.turn);
+        let words = turned(e.turn, e.facts().prop);
         let mut words = words[self.rng.below(words.len())].to_string();
         let mut stage = Stage::Over(5.0);
         let at = e.at;
@@ -591,9 +595,10 @@ impl Game {
             Turn::Follows => {
                 let friends = self.foes.iter().filter(|f| f.side == Side::Friend).count();
                 if friends >= 2 { words = "YOU HAVE ENOUGH TO LOOK AFTER. TAKE THIS INSTEAD.".into(); self.reward(at, 1, Rare::Good) } else {
-                    let dog = matches!(e.facts().prop, crate::data::happenings::Prop::Cage) || self.rng.chance(0.3);
+                    let dog = matches!(e.facts().prop, Prop::Cage) || self.rng.chance(0.3);
                     let mut rng = self.rng.fork();
                     let name = crate::data::names::someone(&mut rng);
+                    if dog { words = "IT SEEMS YOU HAVE A FRIEND.".into() }
                     let name = if dog { name.split(' ').next().unwrap_or("PATCH").to_string() } else { name };
                     self.befriend(name, if dog { Kind::Hound } else { Kind::Usher }, level.max(self.party_level()), at);
                 }
@@ -629,13 +634,13 @@ impl Game {
                 if self.quests.len() >= super::story::MOST_QUESTS { words = "COME BACK WHEN YOU ARE LESS BUSY. TAKE THIS.".into(); self.reward(at, 1, Rare::Good) } else { self.settle(who, Ask::Accept { quest }) }
             }
             Turn::Wheels => {
-                let kind = if e.facts().name.contains("BIKE") { CarKind::Bike } else { [CarKind::Hatch, CarKind::Pickup, CarKind::Bike, CarKind::Van][self.rng.below(4)] };
+                let kind = if e.facts().prop == Prop::Bike { CarKind::Bike } else { [CarKind::Hatch, CarKind::Pickup, CarKind::Bike, CarKind::Van][self.rng.below(4)] };
                 let near = [Vec3::new(3.5, 0.0, 0.0), Vec3::new(-3.5, 0.0, 0.0), Vec3::new(0.0, 0.0, 3.5), Vec3::new(0.0, 0.0, -3.5)];
                 let spot = near.into_iter().map(|d| at + d).find(|p| self.places.blocked(*p + Vec3::Y * 0.5, 1.3, 1.0).is_none()).unwrap_or(at + near[0]);
                 let id = self.new_id();
                 let yaw = self.rng.range(0.0, TAU);
                 let mut car = Car::new(id, kind, Vec3::new(spot.x, self.places.ground(spot.x, spot.z) + 0.2, spot.z), yaw, 0.9);
-                (car.fuel, car.used, car.lamps) = (car.kind.facts().tank * 0.7, true, true);
+                (car.fuel, car.used, car.lamps) = (car.kind.facts().tank, true, true);
                 self.cars.push(car);
                 self.show_car(id);
                 self.tell(Tell::Cue { cue: Cue::CarHorn, at: spot });
