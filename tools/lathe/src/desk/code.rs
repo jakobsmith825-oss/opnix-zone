@@ -763,6 +763,8 @@ impl Desk {
         });
         if let Some(i) = go {
             let (script, line, _) = all.swap_remove(i);
+            let t = &self.project.scripts[&script];
+            self.code.find.now = text::finds(t, &self.code.find.words, self.code.find.exact).iter().position(|r| line_of(t, r.start) == line).unwrap_or(0);
             self.go_to(&script, line);
         }
     }
@@ -1012,8 +1014,10 @@ impl Desk {
         if ui.input_mut(|i| i.consume_key(M::COMMAND, K::Space)) {
             self.code.away = false;
         }
-        let go = self.code.line.take();
-        let see = go.or(self.code.see.take());
+        // (Whoever was sent to another script a moment ago is still here for this one picture.)
+        let stays = self.opened(Shelf::Scripts).as_deref() == Some(name);
+        let go = if stays { self.code.line.take() } else { None };
+        let see = go.or(if stays { self.code.see.take() } else { None });
         let clip = ui.available_rect_before_wrap();
         let mut area = egui::ScrollArea::both().auto_shrink(false).id_salt(name);
         let shown = egui::Id::new(("shown lines", name));
@@ -1646,6 +1650,28 @@ mod tests {
         assert_eq!(names("hero")[0], "hero");
         assert_eq!(names("hrt"), ["hurt(by)"]);
         assert_eq!(names("zzz"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_jump_waits_for_the_script_it_goes_to() {
+        let mut d = Desk::new();
+        let mut p = oz_lathe::project::Project::fresh("TRY");
+        let text = "local x = 1\n".repeat(60);
+        p.scripts.insert("here".into(), text.clone());
+        p.scripts.insert("there".into(), text);
+        d.project = Arc::new(p);
+        d.show(Shelf::Scripts, "here");
+        d.go_to("there", 40);
+        let ctx = egui::Context::default();
+        let mut draw = |d: &mut Desk, name: &str| {
+            let mut words = d.project.scripts[name].clone();
+            ctx.run_ui(Default::default(), |ui| d.sheet_of_code(ui, egui::Id::new(name), name, &mut words)).textures_delta.clear();
+        };
+        // The one being left is drawn once more, and must not take it.
+        draw(&mut d, "here");
+        assert_eq!(d.code.line, Some(40));
+        draw(&mut d, "there");
+        assert_eq!(d.code.line, None);
     }
 
     #[test]
