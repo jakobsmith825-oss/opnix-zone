@@ -323,7 +323,9 @@ pub fn draw(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, 
     for (cloud, mesh) in &clouds {
         let Some(mut mesh) = meshes.get_mut(&mesh.0) else { continue };
         let (mut at, mut ink) = (Vec::new(), Vec::new());
-        let mut quad = |p: [Vec3; 4], c: [f32; 4]| for i in [0, 1, 2, 0, 2, 3] { at.push(p[i].to_array()); ink.push(c) };
+        let drawn = std::cell::RefCell::new((&mut at, &mut ink));
+        let corner = |p: Vec3, c: [f32; 4]| { let mut d = drawn.borrow_mut(); d.0.push(p.to_array()); d.1.push(c) };
+        let quad = |p: [Vec3; 4], c: [f32; 4]| for i in [0, 1, 2, 0, 2, 3] { corner(p[i], c) };
         for b in fx.bits.iter().filter(|b| b.glows == cloud.glows) {
             let k = b.age / b.long;
             let s = b.size * (1.0 + b.grows * k).max(0.05);
@@ -351,12 +353,17 @@ pub fn draw(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, 
                 let on = |i: usize, r: f32| { let a = i as f32 / 28.0 * std::f32::consts::TAU; h.at + (h.across[0] * a.sin() + h.across[1] * a.cos()) * r };
                 for i in 0..28 { quad([on(i, r), on(i + 1, r), on(i + 1, (r - wide).max(0.0)), on(i, (r - wide).max(0.0))], [c[0], c[1], c[2], 1.0]) }
             }
+            let mut sheet: Vec<(Vec3, [f32; 4])> = Vec::new();
             for two in fx.edges.windows(2) {
                 let (a, b) = (two[0], two[1]);
                 if a.0.distance(b.0) > EDGE_BREAKS { continue }
                 let k = (1.0 - b.2 / EDGE_STAYS).max(0.0).powi(2);
-                quad([a.0, a.1, b.1, b.0], [b.3[0] * k, b.3[1] * k, b.3[2] * k, 1.0]);
+                // Bright along the edge, and nothing toward the hand.
+                let (ka, kb) = ((1.0 - a.2 / EDGE_STAYS).max(0.0).powi(2), k);
+                let lit = |k: f32| [b.3[0] * k, b.3[1] * k, b.3[2] * k, 1.0];
+                sheet.extend([(a.0, lit(ka)), (a.1, lit(0.0)), (b.1, lit(0.0)), (a.0, lit(ka)), (b.1, lit(0.0)), (b.0, lit(kb))]);
             }
+            for (p, c) in sheet { corner(p, c) }
             for l in &fx.lines {
                 let k = 1.0 - l.age / l.long;
                 let side = (l.b - l.a).cross(l.a - eye.at).normalize_or(right) * l.wide * k;
