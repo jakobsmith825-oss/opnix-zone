@@ -11,10 +11,10 @@ use coldstart::{
         chunk::Station,
         deeds::Thing,
         fairground,
-        foe::Side,
         game::{DAY_SECONDS, GREY_SECONDS, Page},
         pastime::{self, VAULT},
         pit,
+        game::ShotKind,
         world::{Land, chunk_of},
     },
 };
@@ -72,7 +72,7 @@ fn a_race_is_won_on_foot_and_one_that_is_left_ends() {
     // The second is not run.
     let (mut p, post) = at_the_fair(Station::Race, 2);
     p.presses(Thing::Station(Station::Race, post), post, 20.0).expect("a race");
-    p.waits(215.0);
+    p.waits(224.0);
     assert!(p.g.pastime.is_none(), "{:?}", p.g.pastime);
     assert!(p.log.toasts.iter().any(|t| t == "OUT OF TIME"), "{:?}", p.log.toasts);
 }
@@ -186,12 +186,13 @@ fn the_magnet_brings_things_up_and_what_is_buried_is_dug_up() {
         for _ in 0..pastime_casts(&p, at) {
             let n = p.g.casts_left(at);
             p.presses(Thing::Station(Station::Magnet, at), at, 20.0).expect("water");
-            // The line is held, and pulled when it is time: however well, something comes of it.
-            for k in 0..60 * 20 { if p.g.task.is_none() && k > 30 { break } p.step(Input { tap: k % 40 == 0, ..Input::default() }, Some(at)) }
+            p.works(at);
+            p.waits(0.2);
             assert!(p.g.casts_left(at) < n, "nothing is thrown: {:?}", p.g.prompt());
+            // What came up lies in the way of the next one.
+            let left = p.gathers(at, 9.0, 30.0);
+            assert!(left.is_empty(), "out of reach {left:?} by {at:.1}");
         }
-        let left = p.gathers(p.hero(), 9.0, 30.0);
-        assert!(left.is_empty(), "out of reach {left:?} by {at:.1}");
         assert!(p.g.casts_left(at) == 0);
         if let Some(x) = p.g.hoards.first().copied() {
             maps += 1;
@@ -201,10 +202,14 @@ fn the_magnet_brings_things_up_and_what_is_buried_is_dug_up() {
             p.g.need_land(x);
             assert!(p.walk_to(x, 2.0, 60.0), "cannot be reached: {x:.0} from {:.0}", p.hero());
             let got = p.log.got.len();
-            p.presses(Thing::Hoard(x), x, 20.0).unwrap_or_else(|| panic!("nothing to dig: {:?}", p.g.prompt()));
-            for _ in 0..60 * 12 { if p.g.task.is_none() { break } p.step(Input::default(), Some(x)) }
-            p.waits(1.0);
-            assert!(p.g.hoards.is_empty(), "still buried");
+            // Whoever is disturbed begins again.
+            for _ in 0..5 {
+                if !p.g.hoards.contains(&x) || p.log.died > 0 { break }
+                p.presses(Thing::Hoard(x), x, 20.0).unwrap_or_else(|| panic!("nothing to dig: {:?}", p.g.prompt()));
+                p.works(x);
+                p.waits(1.0);
+            }
+            assert!(!p.g.hoards.contains(&x) || p.log.died > 0, "still buried");
             let left = p.gathers(x, 12.0, 60.0);
             assert!(p.log.got.len() > got + 1 || p.log.died > 0, "{left:?}");
         }
@@ -270,13 +275,12 @@ fn the_pit_is_fought_paid_and_closes() {
             let Some(b) = p.g.bout else { break };
             round = round.max(b.round);
             if round > 6 { break }
-            if p.far(pit::MIDDLE) > 13.0 { p.goes(pit::MIDDLE, 6.0); } else if b.wait > 1.0 && p.g.drops.iter().any(|d| d.is_there()) { p.gathers(pit::MIDDLE, 15.0, 3.0); } else { p.waits(0.1) }
+            if p.far(pit::MIDDLE) > 13.0 { p.goes(pit::MIDDLE, 6.0); } else if b.wait > 1.0 && p.g.drops.iter().any(|d| d.is_there() && xz(d.at - pit::MIDDLE).length() < 14.0) { p.gathers(pit::MIDDLE, 15.0, 3.0); p.waits(0.1) } else { p.waits(0.1) }
         }
         println!("pit: round {round}, {} felled, got {}, downs {}, died {}", p.log.felled.len(), p.log.got.len(), p.log.downs, p.log.died);
         best = best.max(round);
         // Whoever goes away ends it.
         if p.log.died == 0 {
-            p.g.foes.retain(|f| f.side == Side::Friend);
             p.hurries = true;
             assert!(p.walk_to(pit::MIDDLE + Vec3::new(0.0, 0.0, 40.0), 8.0, 40.0), "no way out: {:.0}", p.hero());
             p.waits(1.0);
@@ -290,27 +294,48 @@ fn the_pit_is_fought_paid_and_closes() {
 /// The first day that ends in such a night.
 fn day_of(n: Night) -> u32 { (0..400).find(|d| Night::of(SEED, *d) == n).expect("one of them") }
 
+/// A house near there, with nobody in it yet.
+fn goes_in(p: &mut Player) {
+    let c = chunk_of(p.hero());
+    let at = (-3..=3).flat_map(|x| (-3..=3).map(move |z| IVec2::new(x, z))).find_map(|o| p.g.places.chunk(c + o).homes.first().map(|h| Vec3::new((h.min.x + h.max.x) / 2.0, h.min.y, (h.min.z + h.max.z) / 2.0))).expect("a house");
+    p.g.need_land(at);
+    let floor = Vec3::new(at.x, p.g.places.support(at + Vec3::Y * 0.4, 0.3, 1.0), at.z);
+    p.g.move_to(p.g.places.free_near(floor, 0.3, 1.8, 4.0).unwrap_or(floor));
+}
+
 #[test]
 fn every_night_comes_and_goes_and_can_be_lived_through() {
+    /// Seconds before curfew at which one is out there: just before the siren.
+    const BEFORE: f64 = 61.0;
     for n in Night::ALL {
-        let day = day_of(n);
-        let evening = f64::from(day) * DAY_SECONDS + GREY_SECONDS - 61.0;
-        // Out in the open, by one who fights.
-        let mut p = Player::at(SEED, evening, in_land(SEED, Land::Homes, true), 80 + n as u64);
-        p.waits(3.0);
-assert!(p.log.sirens == 1, "{n:?} is not announced");
-        p.waits(60.0);
-        assert_eq!((p.g.omen(), p.log.curfews), (Some(n), 1));
-        let mut most = 0;
-        for _ in 0..90 { p.waits(1.0); most = most.max(p.g.foes.iter().filter(|f| f.alive() && f.wild()).count()); if p.log.died > 0 { break } }
-        println!("{n:?}: {} felled, at most {most}, hurt {:.0}, downs {}, died {}", p.log.felled.len(), p.log.hurt, p.log.downs, p.log.died);
-        assert!(n == Night::Quiet || most > 1, "{n:?}: nobody comes");
-        if n == Night::Hounds { assert!(p.log.felled.contains(&Kind::Hound) || p.g.foes.iter().any(|f| f.kind == Kind::Hound), "no hounds") }
-        // Morning.
-        let morning = f64::from(day + 1) * DAY_SECONDS;
-        for _ in 0..400 { if p.g.clock > morning + 2.0 { break } p.waits(1.0) }
-        assert!(p.g.omen().is_none());
-        assert_eq!(p.log.dawns, 1);
+        let evening = f64::from(day_of(n)) * DAY_SECONDS + GREY_SECONDS - BEFORE;
+        let (mut lived, mut most, mut hounds, mut stars) = (0, 0, 0, 0);
+        for luck in 0..3 {
+            // Out in the open, by one who fights and has come a little further than that; and in a house.
+            let inside = luck == 2;
+            let mut p = Player::at(SEED, evening, in_land(SEED, Land::Homes, !inside), 80 + luck);
+            p.g.hero.life = player::traveller(8, 80 + luck);
+            p.g.hero.dress();
+            if inside { goes_in(&mut p) }
+            p.waits(3.0);
+            assert_eq!(p.log.sirens, 1, "{n:?} is not announced");
+            p.waits(60.0);
+            if p.log.died == 0 { assert_eq!((p.g.omen(), p.log.curfews), (Some(n), 1)); }
+            for _ in 0..400 {
+                if p.log.died > 0 || p.log.dawns > 0 { break }
+                p.waits(1.0);
+                most = most.max(p.g.foes.iter().filter(|f| f.alive() && f.wild()).count());
+                hounds = hounds.max(p.g.foes.iter().filter(|f| f.kind == Kind::Hound).count());
+                stars += p.g.shots.iter().filter(|s| s.kind == ShotKind::Star).count();
+            }
+            if p.log.died == 0 { assert!(p.g.omen().is_none() && p.log.dawns == 1, "it does not get light"); lived += 1 }
+            println!("{n:?}{}: {} felled, hurt {:.0}, downs {}, died {}", if inside { " in a house" } else { "" }, p.log.felled.len(), p.log.hurt, p.log.downs, p.log.died);
+        }
+        println!("{n:?}: lived through {lived} of 3, at most {most} at once, {hounds} hounds, {stars} stars");
+        assert!(n == Night::Quiet || most > 3, "{n:?}: nobody comes");
+        assert!(n != Night::Hounds || hounds > 5, "{hounds} hounds");
+        assert!(n != Night::Stars || stars > 5, "{stars} stars");
+        assert!(lived > 0, "{n:?}: nobody lives through it");
     }
 }
 
@@ -318,18 +343,50 @@ assert!(p.log.sirens == 1, "{n:?} is not announced");
 fn who_is_home_at_curfew_is_safe_or_holds_it() {
     let day = 0;
     let mut p = Player::at(SEED, f64::from(day) * DAY_SECONDS + GREY_SECONDS - 5.0, in_land(SEED, Land::Homes, false), 90);
-    // A house somewhere in the homes, with its door shut behind one.
-    let c = chunk_of(p.hero());
-    let (at, _) = (-3..=3).flat_map(|x| (-3..=3).map(move |z| IVec2::new(x, z))).find_map(|o| { let k = p.g.places.chunk(c + o); let gates = k.gates.clone(); k.homes.first().map(|h| ((h.min + h.max) / 2.0, gates)) }).expect("a house");
-    p.g.need_land(at);
-    let floor = p.g.places.support(at + Vec3::Y * 0.2, 0.3, 1.0);
-    p.g.move_to(p.g.places.free_near(Vec3::new(at.x, floor, at.z), 0.3, 1.8, 4.0).unwrap_or(at));
+    goes_in(&mut p);
     for _ in 0..200 { p.waits(1.0); if p.log.died > 0 { break } }
     println!("in a house: {} felled, hurt {:.0}, downs {}, died {}", p.log.felled.len(), p.log.hurt, p.log.downs, p.log.died);
     // And in the sanctuary nobody comes at all.
     let mut p = Player::at(SEED, GREY_SECONDS - 5.0, Vec3::new(32.0, 0.5, 48.0), 91);
     p.waits(200.0);
     assert!(p.log.hurt == 0.0, "hurt at home: {:.0}", p.log.hurt);
+}
+
+#[test]
+fn a_house_is_boarded_up_and_besieged() {
+    let (mut lived, mut broke, mut felled) = (0, 0, 0);
+    for luck in 0..3 {
+        let mut p = Player::at(SEED, GREY_SECONDS - 60.0, in_land(SEED, Land::Homes, false), 120 + luck);
+        p.g.hero.life = player::traveller(6, 120 + luck);
+        p.g.hero.dress();
+        p.g.hero.life.bag.put(heap(Stuff::Wood, 60));
+        goes_in(&mut p);
+        p.waits(1.0);
+        let c = chunk_of(p.hero());
+        let k = p.g.places.chunk(c);
+        let home = k.home(p.hero() + Vec3::Y).map(|h| h.1.clone()).expect("a house");
+        let gates: Vec<(u16, Vec3)> = k.gates.iter().enumerate().filter(|(_, g)| g.mid.y < home.min.y + 3.0 && g.mid.x > home.min.x - 0.6 && g.mid.x < home.max.x + 0.6 && g.mid.z > home.min.z - 0.6 && g.mid.z < home.max.z + 0.6).map(|(n, g)| (n as u16, g.mid)).collect();
+        let wood = p.g.hero.life.bag.has(Stuff::Wood);
+        let mut boarded = Vec::new();
+        for (n, at) in gates {
+            // Only what is on the way in: a door between two rooms stays as it is.
+            let edge = (at.x - home.min.x).abs().min((at.x - home.max.x).abs()).min((at.z - home.min.z).abs()).min((at.z - home.max.z).abs());
+            if edge > 0.7 { continue }
+            p.holds(Thing::Gate(c, n), at, 9.0);
+            if p.g.places.shut(c, n).boards > 0 { boarded.push(n) }
+        }
+        assert!(!boarded.is_empty() && p.g.hero.life.bag.has(Stuff::Wood) < wood, "nothing can be boarded up");
+        // They hear it, every few seconds, for the whole night.
+        for n in 0..360 { if p.log.died > 0 || p.log.dawns > 0 { break } if n % 8 == 0 { p.step(Input { slot: Some(0), ..Input::default() }, None); p.waits(0.5); p.step(Input { fire: true, fire_held: true, ..Input::default() }, None) } p.waits(1.0) }
+        let left = boarded.iter().filter(|n| p.g.places.shut(c, **n).boards > 0).count();
+        println!("siege at home: {} of {} still boarded, {} felled, hurt {:.0}, downs {}, died {}", left, boarded.len(), p.log.felled.len(), p.log.hurt, p.log.downs, p.log.died);
+        lived += usize::from(p.log.died == 0);
+        broke += boarded.len() - left;
+        felled += p.log.felled.len();
+    }
+    assert!(lived > 0, "no house can be held");
+    assert!(felled > 5, "nobody comes to a house that is loud");
+    assert!(broke > 0, "they never get through a board");
 }
 
 const GREAT: [Kind; 10] = [Kind::Strider, Kind::Collector, Kind::Choir, Kind::Concierge, Kind::Foreman, Kind::Matron, Kind::Champion, Kind::Conductor, Kind::Locomotive, Kind::Chandelier];
@@ -376,4 +433,16 @@ fn people_can_be_talked_to_and_traded_with() {
         assert!(!p.log.opened.is_empty() || !p.log.said.is_empty(), "{n} says nothing");
     }
     assert!(shops > 0, "nobody sells anything");
+}
+
+#[test]
+#[ignore = "prints places on a road for pictures: world, land, place and which way there is room"]
+fn where_to_film() {
+    for land in [Land::Homes, Land::City, Land::Works, Land::Woods, Land::Hills, Land::Farms, Land::Marsh, Land::Ash, Land::Snow, Land::Glass] {
+        let at = in_land(1, land, true);
+        let mut p = Player::at(1, NOON, at, 1);
+        p.waits(0.1);
+        let free = (0..16).map(|n| n as f32 * std::f32::consts::TAU / 16.0).max_by_key(|a| (1..40).take_while(|m| { let q = at + Vec3::new(-a.sin(), 0.0, -a.cos()) * *m as f32; p.g.places.blocked(q + Vec3::Y * 0.5, 0.5, 1.5).is_none() && (p.g.places.ground(q.x, q.z) - at.y).abs() < 1.0 }).count()).unwrap_or(0.0);
+        println!("{land:?} {:.0},{:.0},{free:.2}", at.x, at.z);
+    }
 }

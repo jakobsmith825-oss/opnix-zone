@@ -408,6 +408,18 @@ impl Player {
         None
     }
 
+    /// The same, held down: what takes longer.
+    pub fn holds(&mut self, thing: Thing, at: Vec3, seconds: f32) -> Option<Prompt> {
+        for _ in 0..(seconds / STEP) as u32 {
+            if self.log.died > 0 { return None }
+            if self.far(at) > 1.7 { self.goes(at, 1.6); continue }
+            let p = self.g.prompt().filter(|p| p.what == thing);
+            if p.is_some() { for _ in 0..60 { self.step(Input { hold: true, ..Input::default() }, Some(at)) } self.step(Input::default(), Some(at)); return p }
+            self.step(Input::default(), Some(at));
+        }
+        None
+    }
+
     /// Picks up all that lies there, and says what it could not get.
     pub fn gathers(&mut self, at: Vec3, wide: f32, seconds: f32) -> Vec<String> {
         let end = self.n + (seconds / STEP) as u64;
@@ -440,6 +452,15 @@ impl Player {
             if self.threat().is_none() && let Some(t) = see { let look = self.fights(t, &mut i); self.step(i, Some(look)) } else { self.goes(at, 2.0); }
         }
         false
+    }
+
+    /// Presses whenever the needle is where it should be, until the work is done or lost.
+    pub fn works(&mut self, look: Vec3) {
+        for _ in 0..60 * 40 {
+            let Some(t) = &self.g.task else { return };
+            let tap = t.since > 0.25 && (t.needle - t.spot).abs() < t.room * 0.3;
+            self.step(Input { tap, ..Input::default() }, Some(look));
+        }
     }
 
     /// Drives for a while, wherever the road goes.

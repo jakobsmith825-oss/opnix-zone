@@ -245,7 +245,7 @@ impl Game {
     pub fn wave(&mut self, to: Vec3, many: usize, near: f32, far: f32) {
         let level = level_at(xz(to));
         for _ in 0..many {
-            if self.foes.len() >= MOST_FOES { return }
+            if self.foes.len() >= MOST_FOES && !self.makes_room() { return }
             let Some(at) = self.out_of_sight(to, near, far) else { continue };
             let chance = self.rng.unit();
             let kind = who_walks(level, true, chance);
@@ -259,6 +259,19 @@ impl Game {
             *f = new;
             (f.mood, f.mind.hunter, f.mind.goal) = (Mood::Look, true, Some(to));
         }
+    }
+
+    /// Whoever sleeps furthest from everybody goes, for those who are coming. False when nobody can be spared.
+    fn makes_room(&mut self) -> bool {
+        /// Nearer than this (m) nobody disappears.
+        const MISSED: f32 = 34.0;
+        let all: Vec<Vec3> = self.everybody().collect();
+        let far = |f: &Foe| all.iter().map(|a| a.distance(f.at)).fold(f32::MAX, f32::min);
+        let mut can: Vec<(f32, u32)> = self.foes.iter().filter(|f| f.alive() && f.side == Side::Wild && !f.awake() && !f.mind.calm && !f.mind.pit && !f.mind.hunter && f.quest.is_none() && f.name.is_none() && !f.kind.facts().great).map(|f| (far(f), f.id)).filter(|f| f.0 > MISSED).collect();
+        can.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let Some((_, id)) = can.into_iter().find(|(_, id)| self.foes.iter().find(|f| f.id == *id).is_some_and(|f| !self.witnessed(f.at))) else { return false };
+        self.foes.retain(|f| f.id != id);
+        true
     }
 
     /// Somewhere nobody is looking, if there is such a place.
