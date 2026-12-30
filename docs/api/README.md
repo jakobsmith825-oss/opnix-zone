@@ -100,6 +100,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::qol`](oz_client.md#oz_clientqol): Small things that make the game easier to read:
 * [`oz_client::props`](oz_client.md#oz_clientprops): How the breakable parts of a map look: doors on their hinges, window glass, and street clutter - and what it looks like when they break. The simulation (`oz_sim::breakables`) decides what breaks; this module dresses the pieces and plays the moment they go.
 * [`oz_client::punch`](oz_client.md#oz_clientpunch): Combat punch: the loud, chunky layer of feedback on top of [`crate::fx`] and [`crate::juice`]. Everything here is client-side and cosmetic: it only reads `FxEvent`s and replicated components, so it works the same for the host, offline and online clients, and never touches the simulation.
+* [`oz_client::reel`](oz_client.md#oz_clientreel): A film camera for trailers: `OPNIX_REEL=shots.txt` films a match by a list of shots, frame by frame (however long each takes to draw), with the sounds the game makes, then quits.
 * [`oz_client::reconnect`](oz_client.md#oz_clientreconnect): Getting back into a match after the connection drops.
 * [`oz_client::retro`](oz_client.md#oz_clientretro): Full-screen ordered colour quantisation, after tonemapping and before UI.
 * [`oz_client::scene`](oz_client.md#oz_clientscene): The static world: terrain, sea, props, sky, and the day/night lighting.
