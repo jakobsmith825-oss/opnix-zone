@@ -464,18 +464,24 @@ degrees (`oz_core::worldgen::cover`).
   look, call out what they see to each other, and fire back at gunshots
   they hear. They never respawn; the squad shares five lives. Clear the town
   to win.
-* **Horde** - round-based co-op survival against scrap husks on five fixed
+* **Horde** - round-based co-op survival against scrap husks on seven fixed
   maps: **Cinder Works** (a foundry at night), **Blackfen Station** (a swamp
   lab in fog), **Duskfall Pyramid** (a temple compound in the desert, with
   a stepped pyramid you can climb - stairs up two faces, a passage and burial
   chamber through its base, and the reforge on the summit), **Hollowmere
   Hospital** (an abandoned hospital over two floors and a rooftop, with
-  wards, a morgue, a boiler room, surgery, isolation cells and a chapel) and
+  wards, a morgue, a boiler room, surgery, isolation cells and a chapel),
   **Wraithwater Isle** (a squad-sized pirate island: a fishing village,
   smugglers' dock, tavern, gallows square, chapel and pirates' graveyard, a
   mangrove bog, the governor's manor, a fort with ramparts and a bastion, a
   lighthouse, a skull cavern and a beached galleon you fight through hold
-  and deck, with ghost ships drifting offshore). Buy doors open,
+  and deck, with ghost ships drifting offshore), **Hollowmoon Fair** (a travelling
+  fair left standing in an autumn wood: a midway of stalls, a striped big
+  top, a hall of mirrors, a ghost train, a roundabout and a big wheel under
+  strings of coloured bulbs) and **Whiteout Lodge** (a mountain hotel cut off
+  by the snow: a cable car station, a frozen lake with a lit fir in the
+  middle, a great hall round an open hearth, a chapel, hot baths, a sledge
+  run and a cave of glowing ice). Buy doors open,
   board up windows, buy guns off the walls, drink perks, roll the salvage
   crate, crank the generator, switch on the relay network, run the arc
   grates, and fit weapon mods at the mod bench (heavy, capacitor, arc,
@@ -503,7 +509,7 @@ degrees (`oz_core::worldgen::cover`).
   * **No safe perches**: you can only vault or climb onto places husks can
     walk to. Get onto anything they can't reach and you slide back off it.
   * **Atmosphere**: each map has its own close fog, drifting ground mist,
-    embers, spores or dust in the air, and far-off moans, creaks and clangs
+    embers, spores, dust, falling leaves or snow in the air, and far-off moans, creaks and clangs
     in the dark.
   * **Crate-only weapons**: the salvage crate can roll guns found nowhere
     else - the **Solar Lance** (a burning beam), the **Arc Caster** (chain
@@ -511,20 +517,23 @@ degrees (`oz_core::worldgen::cover`).
     **Photon Repeater** (a ray pistol firing plasma darts) and the **Nova
     Scatter** (an energy shotgun) - plus one gun unique to each map: the
     **Furnace Bellows** (Cinder Works), **Wisp Lantern** (Blackfen),
-    **Scarab Repeater** (Duskfall), **Bonesaw Laser** (Hollowmere) and
-    **Spectral Blunderbuss** (Wraithwater). Energy guns burn in their own
+    **Scarab Repeater** (Duskfall), **Bonesaw Laser** (Hollowmere),
+    **Spectral Blunderbuss** (Wraithwater), **Calliope** (Hollowmoon) and
+    **Avalanche Gun** (Whiteout). Energy guns burn in their own
     colour: tinted beams, tracers and glowing bolts with comet trails that
     burst in a flash of coloured light and sparks.
   * **Wonder weapons**: each map hides three parts (the core, the focus and
     the grip) in three different rooms. Carry all three to the map's altar
     and buy the weapon there: the **Cinder Heart** on Cinder Works, the
     **Mire Tempest** on Blackfen, the **Duskfall Sunstaff** on the
-    pyramid, the **Lazarus Engine** in the hospital and the **Wraithfire
-    Culverin** on the island. The HUD tracks the parts found.
+    pyramid, the **Lazarus Engine** in the hospital, the **Wraithfire
+    Culverin** on the island, the **Grand Finale** at the fair and
+    **Winter's Heart** at the lodge. The HUD tracks the parts found.
   * **Secrets**: every map hides three little curios on top of crates,
     shelves and cabinets in far-apart rooms - slag idols in the foundry,
     specimen jars at Blackfen, golden scarabs in the pyramid, doll's heads
-    in the hospital and candlelit skulls on the island. Shoot all three and
+    in the hospital, candlelit skulls on the island, sprung jack-in-the-boxes at
+    the fair and snow globes at the lodge. Shoot all three and
     the map pays the whole squad and drops a full load and double scrap.
     Then the map's altar wakes: hold USE on it to **begin the ritual**, and
     keep someone within 5 m of it for 45 seconds while a bigger horde comes

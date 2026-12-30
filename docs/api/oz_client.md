@@ -2625,6 +2625,7 @@ Horde atmosphere: the things that make the dark feel occupied without getting in
 * **Ground mist**: big, faint, slow particles breathed out low over open ground around you,
   fading in and out so nothing ever pops. Never thick enough to block aim.
 * **Motes**: embers rising off the foundry, spores in the fen, dust over the dunes,
+  leaves and snow coming down,
   floating through the light round the camera.
 * **Distant sounds**: every so often, far off in the dark, a husk moans, metal creaks or
   something heavy drops. Quiet, spaced out, and never on top of you.
@@ -2636,10 +2637,36 @@ pub struct DreadPlugin;
 ```
 
 ```rust
-pub fn air(layout: Layout) -> (Vec3, f32, Paint, bool)
+pub enum Drift {
+    /// Up, as sparks do.
+    Rise,
+    /// Nowhere in particular, as dust does.
+    Hang,
+    /// Down, out of the sky only: snow, leaves. How fast, in metres a second.
+    Fall { speed: f32 },
+}
 ```
 
-What each horde map's air carries: (mist tint, mist strength, mote paint, motes rise?).
+Which way the motes in the air go.
+
+```rust
+pub struct Air {
+    pub mist: Vec3,
+    pub mist_strength: f32,
+    pub mote: Paint,
+    /// How long and wide the largest is, and how thick, in metres.
+    pub mote_size: Vec2,
+    pub drift: Drift,
+}
+```
+
+What a horde map's air carries.
+
+```rust
+pub fn air(layout: Layout) -> Air
+```
+
+What each horde map's air carries.
 
 
 ## `oz_client::statics`

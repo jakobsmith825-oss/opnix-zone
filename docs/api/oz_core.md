@@ -3532,6 +3532,7 @@ Zone 0 is where the squad starts.
 * `pub fn distance(&self, p: Vec2) -> f32` - How far outside this zone's floor plan `p` is (0 or less inside).
 * `pub fn contains(&self, p: Vec2) -> bool` - Is `p` over this zone's floor plan (at any height)?
 * `pub fn within(&self, p: Vec2, margin: f32) -> bool` - Is `p` over this zone or within `margin` of it?
+* `pub fn roofed(&self, p: Vec2) -> bool` - Is `p` in one of its rooms?
 * `pub fn point(&self, across: f32, along: f32) -> Vec2` - The point a fraction (0..1) of the way across the zone, both ways (of its room, else across its open ground stroke by stroke, and along each).
 * `pub fn holds(&self, p: Vec3) -> bool` - Is `p` in this zone: over its floor plan, and on its storey?
 
@@ -3814,13 +3815,17 @@ pub enum Layout {
     Greenfall,
     /// Extraction: a dark crater where giant mushrooms glow, a fallen ship in the middle.
     GlowcapDeep,
+    /// Horde: a travelling fair left standing in an autumn wood.
+    HollowFair,
+    /// Horde: a mountain hotel cut off by the snow, round a frozen lake.
+    WhiteoutLodge,
 }
 ```
 
 Which generator builds the map.
 
 * `pub fn is_town(self) -> bool` - Built as a town (flat ground, streets, team bases).
-* `pub const HORDE: [Layout; 5]` - Horde (round survival) maps.
+* `pub const HORDE: [Layout; 7]` - Horde (round survival) maps.
 * `pub const WAR: [Layout; 7]` - The Battlefield mode's maps.
 * `pub fn is_war(self) -> bool` - Whether this is one of the Battlefield mode's maps.
 * `pub fn stone(self) -> Paint` - What loose rocks and crags are made of here.

@@ -250,6 +250,10 @@ pub enum Layout {
     Greenfall,
     /// Extraction: a dark crater where giant mushrooms glow, a fallen ship in the middle.
     GlowcapDeep,
+    /// Horde: a travelling fair left standing in an autumn wood.
+    HollowFair,
+    /// Horde: a mountain hotel cut off by the snow, round a frozen lake.
+    WhiteoutLodge,
 }
 
 /// How big a versus map is: the lobby's MAP SIZE setting picks from the maps of one size.
@@ -278,11 +282,11 @@ impl MapSize {
 impl Layout {
     /// Built as a town (flat ground, streets, team bases).
     pub fn is_town(self) -> bool {
-        !matches!(self, Layout::Archipelago | Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle)
+        !matches!(self, Layout::Archipelago | Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::HollowFair | Layout::WhiteoutLodge)
     }
 
     /// Horde (round survival) maps.
-    pub const HORDE: [Layout; 5] = [Layout::CinderWorks, Layout::Blackfen, Layout::Necropolis, Layout::Hospital, Layout::Isle];
+    pub const HORDE: [Layout; 7] = [Layout::CinderWorks, Layout::Blackfen, Layout::Necropolis, Layout::Hospital, Layout::Isle, Layout::HollowFair, Layout::WhiteoutLodge];
 
     /// The Battlefield mode's maps.
     pub const WAR: [Layout; 7] = [Layout::Battlefield, Layout::BrokenCoast, Layout::WhiteRidge, Layout::DustBasin, Layout::CinderBay, Layout::CoralRing, Layout::TwinCities];
@@ -300,12 +304,21 @@ impl Layout {
     /// The leaves of a tree or bush here, light and dark; `roll` (any whole number) picks one of
     /// the kinds that grow together.
     pub fn leaves(self, roll: i32) -> [Paint; 2] {
+        /// What turns together in the wood round the fair.
+        const AUTUMN: [[Paint; 2]; 4] = [[Paint::Amber, Paint::Maple], [Paint::Maple, Paint::Rust], [Paint::Mustard, Paint::Amber], [Paint::Amber, Paint::Moss]];
+        if self == Layout::HollowFair {
+            return AUTUMN[roll.rem_euclid(AUTUMN.len() as i32) as usize];
+        }
         battlefield::theatre::leaves(self, roll).unwrap_or([Paint::LeafLight, Paint::Leaf])
     }
 
     /// What is underfoot here, and so what grows.
     pub fn floor(self) -> Floor {
-        battlefield::theatre::floor(self).unwrap_or(Floor::Meadow)
+        match self {
+            Layout::HollowFair => Floor::Autumn,
+            Layout::WhiteoutLodge => Floor::Snow,
+            _ => battlefield::theatre::floor(self).unwrap_or(Floor::Meadow),
+        }
     }
 
     /// The small maps made as open country: organic ground, winding paths, woods and undergrowth.
@@ -350,7 +363,7 @@ impl Layout {
     }
 
     pub fn is_horde(self) -> bool {
-        matches!(self, Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle)
+        matches!(self, Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::HollowFair | Layout::WhiteoutLodge)
     }
 
     /// Versus map choices: the random town, then the fixed maps, then the smaller random towns.
@@ -378,7 +391,7 @@ impl Layout {
     pub fn size(self) -> MapSize {
         match self {
             layout if layout.is_wild() => MapSize::Large,
-            Layout::SmallTown | Layout::Crossroads | Layout::Dockyard | Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::ShipyardSmall | Layout::TrainStationSmall | Layout::ProvingField | Layout::Hangar | Layout::OpenSea | Layout::Meadow => MapSize::Small,
+            Layout::SmallTown | Layout::Crossroads | Layout::Dockyard | Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::HollowFair | Layout::WhiteoutLodge | Layout::ShipyardSmall | Layout::TrainStationSmall | Layout::ProvingField | Layout::Hangar | Layout::OpenSea | Layout::Meadow => MapSize::Small,
             Layout::MediumTown | Layout::OfficeTower | Layout::SpaceStation | Layout::Shipyard | Layout::TrainStation => MapSize::Medium,
             Layout::Town | Layout::Mountainside | Layout::Archipelago | Layout::ShipyardLarge | Layout::TrainStationLarge | Layout::Metropolis | Layout::Battlefield | Layout::BrokenCoast | Layout::WhiteRidge | Layout::DustBasin | Layout::CinderBay | Layout::CoralRing | Layout::TwinCities => MapSize::Large,
             // (All of them wild, seen to above.)
@@ -400,6 +413,8 @@ impl Layout {
             Layout::Necropolis => "DUSKFALL PYRAMID",
             Layout::Hospital => "HOLLOWMERE HOSPITAL",
             Layout::Isle => "WRAITHWATER ISLE",
+            Layout::HollowFair => "HOLLOWMOON FAIR",
+            Layout::WhiteoutLodge => "WHITEOUT LODGE",
             Layout::Metropolis => "NEON CITY",
             Layout::Battlefield => "IRON VALLEY",
             Layout::BrokenCoast => "BROKEN COAST",
@@ -559,7 +574,7 @@ impl WorldRecipe {
             Layout::SpaceStation => 86.0,
             Layout::Shipyard | Layout::TrainStation => 74.0,
             Layout::ShipyardSmall | Layout::TrainStationSmall => 60.0,
-            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle => 110.0,
+            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::HollowFair | Layout::WhiteoutLodge => 110.0,
             _ => 112.0,
         }
     }
@@ -591,6 +606,8 @@ impl WorldRecipe {
             Layout::Necropolis => Self::preset(layout, Biome::EmberAtoll, Weather::Clear),
             Layout::Hospital => Self::preset(layout, Biome::IronShoals, Weather::Fog),
             Layout::Isle => Self::preset(layout, Biome::BlackwaterCaldera, Weather::Fog),
+            Layout::HollowFair => Self::preset(layout, Biome::IronShoals, Weather::Clear),
+            Layout::WhiteoutLodge => Self::preset(layout, Biome::IronShoals, Weather::Overcast),
             _ => Self::preset(Layout::CinderWorks, Biome::BlackwaterCaldera, Weather::Overcast),
         }
     }
@@ -616,6 +633,8 @@ impl WorldRecipe {
             Layout::Necropolis => 0xD05C_FA11,
             Layout::Hospital => 0x4057_1DAE,
             Layout::Isle => 0x151E_DEAD,
+            Layout::HollowFair => 0xFA12_3007,
+            Layout::WhiteoutLodge => 0x5110_3D6E,
             Layout::ProvingField => 0xF1E1_D000,
             Layout::Meadow => 0x6EAD_0000,
             Layout::Hangar => 0x4A26_A500,
@@ -634,7 +653,7 @@ impl WorldRecipe {
             Layout::ShipyardSmall | Layout::TrainStationSmall => (80.0, 66.0),
             Layout::ShipyardLarge | Layout::TrainStationLarge => (144.0, 120.0),
             // The horde maps are cut into the land, with cliffs and coast all round them.
-            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital => (126.0, 110.0),
+            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::HollowFair | Layout::WhiteoutLodge => (126.0, 110.0),
             Layout::Isle => (138.0, 110.0),
             Layout::ProvingField | Layout::OpenSea | Layout::Meadow => (92.0, 76.0),
             Layout::Hangar => (72.0, 62.0),
@@ -1195,6 +1214,7 @@ impl World {
                     Layout::Necropolis => Paint::Glow,
                     Layout::Hospital => Paint::White,
                     Layout::Isle => Paint::Green,
+                    Layout::HollowFair | Layout::WhiteoutLodge => Paint::Glow,
                     _ => Paint::Spark,
                 };
                 world.lights.push(MapLight { at: lamp.pos + Vec3::Y * 2.8 * lamp.scale, paint, intensity: 85_000.0, range: 11.0, ..Default::default() });
@@ -1443,7 +1463,7 @@ impl World {
             Layout::OpenSea => return SEABED,
             Layout::OfficeTower | Layout::SpaceStation | Layout::TrainStation | Layout::TrainStationSmall | Layout::TrainStationLarge => return self.square_land(x, z),
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => return self.shipyard_height(x, z),
-            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle => return zombie_maps::ground(self.recipe.layout),
+            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::HollowFair | Layout::WhiteoutLodge => return zombie_maps::ground(self.recipe.layout),
             _ => {}
         }
         let mut best = SEABED + 0.25 * noise::fbm(seed ^ 0xbed, x * 0.03, z * 0.03, 2);
@@ -1776,6 +1796,8 @@ impl World {
             Layout::Necropolis => return self.necropolis(rng),
             Layout::Hospital => return self.hospital(rng),
             Layout::Isle => return self.isle(rng),
+            Layout::HollowFair => return self.hollow_fair(rng),
+            Layout::WhiteoutLodge => return self.whiteout_lodge(rng),
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => return self.shipyard(rng),
             Layout::TrainStation | Layout::TrainStationSmall | Layout::TrainStationLarge => return self.train_station(rng),
             _ => return self.themed_town(rng),

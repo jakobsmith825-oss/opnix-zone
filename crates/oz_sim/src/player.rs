@@ -1155,7 +1155,7 @@ pub fn enforce_headroom(statics: Res<Statics>, mut players: Query<(&Transform, &
 pub const BODY_GAP: f32 = BODY_RADIUS * 2.0 + 0.06;
 
 /// Robots are solid to one another: the ones this machine moves are eased apart from every
-/// other standing robot they overlap (never into a wall), so squadmates no longer walk into,
+/// other standing robot they overlap (never into a wall or a cliff), so squadmates no longer walk into,
 /// through or on top of each other. Bots give way fully; a player is only nudged.
 pub fn separate_robots(
     time: Res<Time>,
@@ -1200,7 +1200,8 @@ pub fn separate_robots(
         // Along each axis on its own, so a body against a wall slides along it.
         for axis in [Vec2::new(step.x, 0.0), Vec2::new(0.0, step.y)] {
             let to = transform.translation + Vec3::new(axis.x, 0.0, axis.y);
-            if map.in_bounds(to.x, to.z) && !statics.blocked(to.x, to.z, to.y, 1.0, BODY_RADIUS * 0.9) {
+            // (Nor up into the rock: nobody is shoved through the foot of a cliff.)
+            if map.in_bounds(to.x, to.z) && !statics.blocked(to.x, to.z, to.y, 1.0, BODY_RADIUS * 0.9) && !map.cliff_stops(transform.translation.xz(), to.xz(), to.y) {
                 transform.translation = to;
             }
         }

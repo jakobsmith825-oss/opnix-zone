@@ -255,6 +255,10 @@ pub fn grade(layout: Layout, daylight: f32, weather: Weather) -> Grade {
         Layout::Hospital => Some(g([0.92, 1.02, 1.03], [0.98, 1.03, 1.0], 0.72, 1.12, 0.06)),
         // Sea-teal shadows.
         Layout::Isle => Some(g([0.88, 1.0, 1.08], [1.0, 1.02, 0.95], 0.9, 1.06, 0.05)),
+        // Midnight blue shadows, toffee-apple lights.
+        Layout::HollowFair => Some(g([0.96, 0.94, 1.1], [1.1, 0.99, 0.9], 1.12, 1.08, 0.04)),
+        // Blue snow, lamplight.
+        Layout::WhiteoutLodge => Some(g([0.9, 0.98, 1.12], [1.05, 1.0, 0.94], 0.95, 1.05, 0.035)),
         _ => None,
     };
     if let Some(grade) = horde {
@@ -313,6 +317,10 @@ pub fn murk(layout: Layout) -> Option<Murk> {
         Layout::Hospital => m([0.055, 0.065, 0.065], 9.0, 60.0, [0.62, 0.74, 0.86], [0.34, 0.42, 0.50]),
         // A drowned teal moon over the sea.
         Layout::Isle => m([0.04, 0.07, 0.075], 12.0, 78.0, [0.48, 0.76, 0.86], [0.26, 0.42, 0.52]),
+        // A harvest moon through thin mist.
+        Layout::HollowFair => m([0.06, 0.05, 0.085], 14.0, 84.0, [0.92, 0.78, 0.58], [0.44, 0.38, 0.52]),
+        // A blizzard's own light: everything is a little blue, and nothing is far off.
+        Layout::WhiteoutLodge => m([0.13, 0.17, 0.25], 10.0, 72.0, [0.62, 0.76, 1.0], [0.40, 0.48, 0.64]),
         // Ember-lit smoke.
         Layout::CinderWorks => m([0.075, 0.045, 0.04], 13.0, 76.0, [0.80, 0.58, 0.50], [0.46, 0.34, 0.36]),
         _ => None,
@@ -322,7 +330,7 @@ pub fn murk(layout: Layout) -> Option<Murk> {
 /// How each map's own fixtures behave when the map left them steady.
 pub fn mood(layout: Layout) -> Flicker {
     match layout {
-        Layout::Hospital | Layout::Blackfen => Flicker::Failing,
+        Layout::Hospital | Layout::Blackfen | Layout::HollowFair => Flicker::Failing,
         Layout::CinderWorks => Flicker::Fire,
         Layout::Necropolis | Layout::Isle => Flicker::Gutter,
         Layout::SpaceStation => Flicker::Buzz,
@@ -472,7 +480,7 @@ mod tests {
 
     #[test]
     fn grades_stay_gentle() {
-        for layout in [Layout::Town, Layout::CinderWorks, Layout::Blackfen, Layout::Necropolis, Layout::Hospital, Layout::Isle, Layout::SpaceStation] {
+        for layout in [Layout::Town, Layout::CinderWorks, Layout::Blackfen, Layout::Necropolis, Layout::Hospital, Layout::Isle, Layout::HollowFair, Layout::WhiteoutLodge, Layout::SpaceStation] {
             for day in [0.0, 0.5, 1.0] {
                 let g = grade(layout, day, Weather::Rain);
                 assert!(g.shadows.iter().chain(&g.highlights).all(|c| (0.8..=1.15).contains(c)));

@@ -3740,7 +3740,7 @@ Clients spawn the same components the host has (`Enemy`, `Structure`,
 ...), so the presentation layer does not know or care which side it is on.
 
 ```rust
-pub const PROTOCOL: u32 = 42;
+pub const PROTOCOL: u32 = 43;
 ```
 
 ```rust
@@ -5360,7 +5360,7 @@ pub fn separate_robots(
 ```
 
 Robots are solid to one another: the ones this machine moves are eased apart from every
-other standing robot they overlap (never into a wall), so squadmates no longer walk into,
+other standing robot they overlap (never into a wall or a cliff), so squadmates no longer walk into,
 through or on top of each other. Bots give way fully; a player is only nudged.
 
 ```rust
