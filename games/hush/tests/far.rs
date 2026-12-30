@@ -693,3 +693,28 @@ fn a_door_in_the_air_is_for_everyone_up_and_back() {
         assert!(t.game.floor.find(|p| p == Prop::Portal).is_none(), "it shut behind them");
     }
 }
+
+#[test]
+fn a_mark_on_the_map_is_seen_by_everyone_until_it_is_taken_away() {
+    for wire in [GOOD, BAD] {
+        let mut t = Table::new(wire, 1);
+        t.host.foes.clear();
+        t.wait(1.0);
+        let (host, guest) = (t.host.me, t.game.me);
+        // Far enough off that nobody is there yet: that would take it away.
+        let (theirs, ours) = (t.host.body.at + Vec2::X * 9.0, t.game.body.at + Vec2::X * 9.0 + Vec2::Y);
+        t.host.set_flag(Some(theirs));
+        t.game.set_flag(Some(ours));
+        t.wait(2.0);
+        for game in [&t.host, &t.game] {
+            let of = |who: u8| game.flags.iter().find(|f| f.by == who).map(|f| f.at);
+            assert!(of(host).is_some_and(|at| at.distance(theirs) < 0.1), "the host's is not where it was put");
+            assert!(of(guest).is_some_and(|at| at.distance(ours) < 0.1), "the guest's is not where it was put");
+        }
+        t.game.set_flag(None);
+        t.wait(2.0);
+        for game in [&t.host, &t.game] {
+            assert!(game.flags.iter().all(|f| f.by == host) && game.flags.len() == 1, "it is still there");
+        }
+    }
+}
