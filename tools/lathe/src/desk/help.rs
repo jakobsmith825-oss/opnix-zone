@@ -29,8 +29,8 @@ const STEPS: &[(&str, &str)] = &[
     ("Waiting", "`wait(2)` waits two seconds, right in the middle of a function. The rest of the game goes on."),
     ("Things on the screen", "A Label with the text `{coins}` shows the variable `coins` of the script around it, always as it is."),
     ("While it runs", "Press PLAY and change whatever you like: a color, a number, a script. The game goes on with it at once."),
-    ("Making things", "MODEL builds from simple forms, melts them together and makes them move. SPRITE draws pixels, SOUND makes noises from a few waves, SONG writes music. TILES are what a Grid is laid with."),
-    ("Showing it", "WHOLE GAME plays it with menus, settings and friends. LATHE > MAKE A PROGRAM OF IT gives one file that anybody can start."),
+    ("Making things", "MODEL builds from simple forms, melts them together and makes them move. PAPER makes a flat one. SPRITE draws pixels, and PUPPET makes a model of them. SOUND makes noises from a few waves, SONG writes music. TILES are what a Grid is laid with."),
+    ("Showing it", "WHOLE GAME plays it with menus, settings and friends. LATHE > MAKE A PROGRAM OF IT gives one file that anybody can start, on Windows and Linux too."),
 ];
 
 impl Help {

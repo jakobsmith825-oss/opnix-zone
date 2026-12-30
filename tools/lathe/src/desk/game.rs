@@ -41,6 +41,7 @@ impl Desk {
                     row(ui, "most players", "How many can play together. 1 is alone.", false, |ui| { ui.add(egui::Slider::new(&mut a.most, 1..=8)); });
                     row(ui, "begins with", "The scene it begins with.", false, |ui| { if let Some(s) = name_of(ui, &self.project, "start", Shelf::Scenes, &a.start) { a.start = s; } });
                     row(ui, "song", "Plays in its menus.", false, |ui| { if let Some(s) = name_of(ui, &self.project, "menu song", Shelf::Songs, &a.song) { a.song = s; } });
+                    row(ui, "own menu", "For a game with a main menu of its own: it begins at once. The menu every game gets, with friends and settings, comes when one leaves.", false, |ui| { theme::tick(ui, &mut a.own_menu); });
                     ui.add_space(10.0);
                     theme::head(ui, "LEVELS");
                     ui.label(theme::dim("Scenes that can be chosen before playing, in this order. None: it always begins at the start."));

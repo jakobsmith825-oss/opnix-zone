@@ -485,6 +485,8 @@ impl Session {
     pub fn still(&mut self, dt: f32, easel: &mut Easel, sparks: &mut Sparks) {
         const FAR: f32 = 13.0;
         const TURNS: f32 = 0.05;
+        /// A flat world is only swayed before, so far and at such a pace.
+        const SWAY: (f32, f32) = (0.1, 0.3);
         self.clock += dt;
         self.cues.clear();
         let stage = self.engine.stage();
@@ -494,8 +496,10 @@ impl Session {
             self.heads[0].eye.see(&stage, stage.me, 0.0, 0.0, 1.0, dt)
         } else {
             let around = stage.lives.values().find(|l| l.node.kind == Kind::Start).map_or(Vec3::ZERO, |l| l.spot.at) + Vec3::Y * 1.6;
-            let turn = Quat::from_euler(EulerRot::YXZ, 0.5 + self.clock * TURNS, -0.24, 0.0);
-            Sight { at: around + turn * Vec3::Z * FAR, turn, ..Sight::default() }
+            let flat = stage.lives.values().any(|l| l.node.kind == Kind::Sky && l.node.on("flat"));
+            let (yaw, pitch, beside) = if flat { ((self.clock * SWAY.1).sin() * SWAY.0, -0.05, Vec3::X * FAR * 0.3) } else { (0.5 + self.clock * TURNS, -0.24, Vec3::ZERO) };
+            let turn = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
+            Sight { at: around + beside + turn * Vec3::Z * FAR, turn, ..Sight::default() }
         };
         self.drawer.draw(&stage, &self.sight, How { k: 1.0, dt }, easel, sparks);
     }

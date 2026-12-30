@@ -6,6 +6,7 @@
 
 pub mod curtain;
 pub mod frame;
+pub mod outside;
 pub mod shared;
 pub mod typeface;
 

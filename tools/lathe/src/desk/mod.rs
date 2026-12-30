@@ -21,6 +21,7 @@ mod build;
 mod output;
 mod pad;
 mod seek;
+mod ship;
 mod song;
 mod sound;
 mod sprite;
@@ -128,6 +129,7 @@ pub struct Desk {
     screen: screen::Screen,
     /// The box that finds everything.
     seek: Option<seek::Seek>,
+    ship: ship::Ship,
     cost: seek::Cost,
     /// What is asked for belongs to one pull of a brush.
     stroke: bool,
@@ -161,7 +163,7 @@ impl Desk {
         Self {
             project: Arc::new(Project::fresh("MY GAME")), folder: None, history: History::default(), queue: Vec::new(), unsaved: None, space: Space::Scene, scene: "main".into(), chosen: Vec::new(), open: BTreeMap::new(), stage: None,
             drawer: Drawer::default(), orbit: Orbit::default(), gizmo: Gizmo { step: 0.5, ..Gizmo::default() }, pane: egui::Rect::NOTHING, window: egui::Vec2::ONE, boxed: false, session: None, halted: false, held: false, log: Vec::new(), note: None, hear: Vec::new(), tune: None,
-            leave: None, clipboard: Vec::new(), tree: Default::default(), view: Default::default(), arrange: Default::default(), screen: Default::default(), seek: None, cost: Default::default(), stroke: false, code: Default::default(), bug: Default::default(), model: Default::default(), sprite: Default::default(), sound: Default::default(), song: Default::default(), tiles: Default::default(),
+            leave: None, clipboard: Vec::new(), tree: Default::default(), view: Default::default(), arrange: Default::default(), screen: Default::default(), seek: None, ship: Default::default(), cost: Default::default(), stroke: false, code: Default::default(), bug: Default::default(), model: Default::default(), sprite: Default::default(), sound: Default::default(), song: Default::default(), tiles: Default::default(),
             game: Default::default(), help: Default::default(), home: Default::default(), pad: Default::default(), clock: 0.0, dressed: false, output: false,
         }
     }
@@ -726,6 +728,7 @@ fn face(mut contexts: EguiContexts, mut desk: NonSendMut<Desk>, menu: Res<Menu>,
         });
     }
     d.seek_box(&ctx);
+    d.ship_box(&ctx);
     d.boxed = d.tree.boxed() || d.seek.is_some() || egui::Popup::is_any_open(&ctx);
     d.adder(&ctx);
     d.namer(&ctx);
@@ -899,14 +902,8 @@ impl Desk {
             self.save_now();
         }
         self.versions_menu(ui);
-        if ui.button("MAKE A PROGRAM OF IT").on_hover_text("One file that anybody can start, without LATHE").clicked() {
-            self.settle(false);
-            self.save();
-            let name = self.folder.as_ref().and_then(|f| f.file_name()).map_or_else(|| "game".into(), |n| n.to_string_lossy().into_owned());
-            match crate::export::export(&self.project, &name) {
-                Ok(file) => self.say(format!("IT IS IN {}", file.display()), false),
-                Err(e) => self.say(format!("THAT DID NOT WORK: {e}"), true),
-            }
+        if ui.button("MAKE A PROGRAM OF IT").on_hover_text("One file that anybody can start, for Windows, Linux or this computer").clicked() {
+            self.ship();
         }
         if ui.button("OPEN ANOTHER GAME").clicked() {
             self.settle(false);

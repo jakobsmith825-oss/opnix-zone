@@ -1259,6 +1259,7 @@ A thing in 3D: pieces, limbs and movements.
 * `pub fn soft(mut self, soft: f32) -> Self` - Melting together.
 * `pub fn skin(mut self) -> Self` - Its clay is one skin that bends at the joints.
 * `pub fn bounds(&self) -> (Vec3, Vec3)` - The lowest and the highest corner of the box around it.
+* `pub fn center(&mut self)` - All of it on the ground, in the middle it turns around: pieces, joints and paint alike. What is the same on both sides, and what is flat, stays where it is from side to side.
 * `pub fn meets(&self, from: Vec3, to: Vec3) -> bool` - Whether a line from one place to another, both seen from the model, goes through any of its parts as they stand at rest.
 * `pub fn hanging(&self, limb: &str) -> Vec<String>` - Everything that hangs from a limb over any number of others, and the limb itself.
 * `pub fn tip(&self, limb: &str) -> Option<Vec3>` - The far end of a limb: a hand of an arm, the foot of a leg. In metres, at rest.
@@ -1505,7 +1506,7 @@ A whole game as data, and the folder it is kept in: one readable file for each s
 sound and script, so that other editors and version control get on with it.
 
 ```rust
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 ```
 
 Goes up when files of before, or players with the last version, would not be understood.
@@ -1553,6 +1554,8 @@ pub struct About {
     pub levels: Vec<String>,
     /// The song of its menus.
     pub song: String,
+    /// It has a main menu of its own: it begins at once. The usual menu comes when one leaves.
+    pub own_menu: bool,
     /// What the buttons do.
     pub actions: Vec<Action>,
 }

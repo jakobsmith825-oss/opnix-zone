@@ -44,6 +44,7 @@ const DEEDS: &[(&str, &str, Icon, fn(&mut Desk))] = &[
     ("WHOLE GAME", "", Icon::Whole, |d| d.play_whole()),
     ("SAVE", "Ctrl+S", Icon::Folder, |d| d.save_now()),
     ("KEEP THIS VERSION", "", Icon::Folder, |d| d.keep_version()),
+    ("MAKE A PROGRAM OF IT (EXPORT)", "", Icon::Folder, |d| d.ship()),
     ("LAY OUT THE SCREEN", "B", Icon::Kind(Kind::Menu), |d| { d.space = Space::Scene; d.screen.on = !d.screen.on; }),
     ("UNDO", "Ctrl+Z", Icon::Undo, |d| d.undo(false)),
     ("REDO", "Ctrl+Y", Icon::Redo, |d| d.undo(true)),

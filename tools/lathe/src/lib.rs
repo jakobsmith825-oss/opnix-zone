@@ -30,6 +30,16 @@ pub fn play_carried() -> bool {
     true
 }
 
+/// A demo of that name, or the project in that folder.
+fn game_at(name: &str) -> Result<oz_lathe::project::Project, String> {
+    if let Some(d) = demos::find(name) {
+        return Ok((d.make)());
+    }
+    let (project, wrong) = oz_lathe::project::Project::load(&PathBuf::from(name)).map_err(|e| format!("there is no game at {name}: {e}"))?;
+    wrong.iter().for_each(|w| eprintln!("{w}"));
+    Ok(project)
+}
+
 /// What was asked for on the command line; gives the number the program ends with.
 pub fn order(args: &[String]) -> i32 {
     if play_carried() {
@@ -38,18 +48,12 @@ pub fn order(args: &[String]) -> i32 {
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => run(),
         ["play", name, from @ ..] => {
-            let mut project = match demos::find(name) {
-                Some(d) => (d.make)(),
-                None => match oz_lathe::project::Project::load(&PathBuf::from(name)) {
-                    Ok((p, wrong)) => {
-                        wrong.iter().for_each(|w| eprintln!("{w}"));
-                        p
-                    }
-                    Err(e) => {
-                        eprintln!("there is no game at {name}: {e}");
-                        return 1;
-                    }
-                },
+            let mut project = match game_at(name) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return 1;
+                }
             };
             // Straight to one of its scenes, to try that.
             if let Some(scene) = from.first().filter(|s| project.scenes.contains_key(**s)) {
@@ -57,6 +61,29 @@ pub fn order(args: &[String]) -> i32 {
             }
             player::hand_over(player::Ticket { project: Arc::new(project), ..Default::default() });
             player::run();
+        }
+        // A program of a game, from the command line: for whoever builds theirs by a script.
+        ["make", name, system @ ..] => {
+            let Some(target) = export::Target::named(system.first().unwrap_or(&"here")) else {
+                eprintln!("a program is made for: here, windows, linux");
+                return 2;
+            };
+            let project = match game_at(name) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return 1;
+                }
+            };
+            let short = PathBuf::from(name).file_name().map_or_else(|| "game".into(), |n| n.to_string_lossy().into_owned());
+            match export::export(&project, &short, target) {
+                Ok(file) => println!("{}", file.display()),
+                Err(e) => {
+                    let folder = export::bases().unwrap_or_default();
+                    eprintln!("{e}. Fetch it in the desk, or put it into {}", folder.display());
+                    return 1;
+                }
+            }
         }
         ["docs"] => {
             let folder = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/lathe"));
@@ -68,7 +95,7 @@ pub fn order(args: &[String]) -> i32 {
             }
         }
         _ => {
-            eprintln!("lathe                 the desk, to make games at\nlathe play <name>     plays a demo or a project folder; add a scene to begin there\nlathe docs            writes the manual from the code, into docs/lathe\n\ndemos:");
+            eprintln!("lathe                 the desk, to make games at\nlathe play <name>     plays a demo or a project folder; add a scene to begin there\nlathe make <name> [here|windows|linux]  makes a program of one\nlathe docs            writes the manual from the code, into docs/lathe\n\ndemos:");
             demos::DEMOS.iter().for_each(|d| eprintln!("  {:<14} {}", d.id, d.kind.to_lowercase()));
             return 2;
         }

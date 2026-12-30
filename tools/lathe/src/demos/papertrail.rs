@@ -214,6 +214,7 @@ pub fn make() -> Project {
     ];
     p.about.start = "trail".into();
     p.about.levels = Vec::new();
+    p.about.own_menu = true;
     sprites(&mut p);
     keeper(&mut p);
     let ready = |name: &str| STARTERS.iter().find(|s| s.0 == name).map(|s| (s.1)()).unwrap_or_default();

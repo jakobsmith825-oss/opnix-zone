@@ -405,10 +405,8 @@ impl Desk {
         if hit(M::NONE, K::L) {
             self.lock_or_not();
         }
-        if !self.boxed && hit(M::NONE, K::Escape) {
-            if self.arrange.scatter.take().is_none() && self.arrange.repeat.take().is_none() {
-                self.chosen.clear();
-            }
+        if !self.boxed && hit(M::NONE, K::Escape) && self.arrange.scatter.take().is_none() && self.arrange.repeat.take().is_none() {
+            self.chosen.clear();
         }
     }
 

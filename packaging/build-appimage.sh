@@ -82,6 +82,8 @@ APPRUN
   rm -f "$image"
   mksquashfs "$dir" "$image" -root-owned -noappend -comp zstd -quiet
   cat "$RUNTIME" "$image" > "dist/$name-x86_64.AppImage"
+  # Which files its LATHE can play, where LATHE looks for it: inside the image it is squeezed (see tools/lathe/src/export.rs).
+  grep -aoE -m1 'LATHE-PLAYS-FILE:[0-9]{4};' "$dir/usr/bin/$game" | head -n1 | tr -d '\n' >> "dist/$name-x86_64.AppImage" || true
   chmod +x "dist/$name-x86_64.AppImage"
   echo "built dist/$name-x86_64.AppImage"
 done

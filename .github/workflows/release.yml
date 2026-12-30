@@ -38,6 +38,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
+        env:
+          # The C and C++ libraries go into the program: not every Windows has them.
+          RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --release -p opnix_zone -p iron_town -p slipstone -p nightpatch -p reflex -p ledge -p starbreak -p hush -p gapworks -p lathe -p sluice --bins
       - name: Package
         shell: pwsh

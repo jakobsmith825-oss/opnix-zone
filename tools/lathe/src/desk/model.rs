@@ -353,6 +353,13 @@ impl Desk {
     /// on the other side when the pieces are there too.
     pub(super) fn rig(&mut self, m: &mut Model, what: &str) {
         let mine = self.model.parts.clone();
+        // (Legs and tails of paper lie behind everything else, and a pair of them on both sides of it.)
+        if m.flat && matches!(moves::role(what), Some(moves::Role::Leg | moves::Role::Shin | moves::Role::Tail)) {
+            for (i, p) in m.parts.iter_mut().enumerate() {
+                let x = if mine.contains(&i) { PAPER } else { p.at.x.abs() + PAPER };
+                (p.at.x, p.mirror) = (if p.at.x < 0.0 { -x } else { x }, true);
+            }
+        }
         let some = Model::of(mine.iter().filter_map(|i| m.parts.get(*i)).map(|p| Part { mirror: false, carve: false, ..p.clone() }).collect());
         if some.parts.is_empty() {
             return;
@@ -420,6 +427,9 @@ impl Desk {
                     if theme::press(ui, None, "ALL", Press::Quiet).on_hover_text("Chooses all of them (Ctrl+A)").clicked() {
                         self.model.parts = (0..m.parts.len()).collect();
                         self.model.limb = None;
+                    }
+                    if theme::press(ui, None, "CENTER", Press::Quiet).on_hover_text("Sets the whole model on the ground, in the middle it turns around").clicked() {
+                        m.center();
                     }
                 });
             });
@@ -541,6 +551,22 @@ impl Desk {
         self.hear.push(Hear::Click(2));
     }
 
+    /// The names of limbs, to hang what is chosen on one.
+    fn hang(&mut self, ui: &mut egui::Ui, words: &str, m: &mut Model) -> egui::Response {
+        theme::menu(ui, Icon::Plus, words, |ui| {
+            ui.set_max_width(230.0);
+            ui.label(theme::dim("The chosen pieces turn around a joint of their own. A name from here knows how to walk, fly or roll by itself."));
+            for names in [["head", "neck", "jaw"], ["arm", "hand", "wing"], ["leg", "shin", "tail"], ["fore", "hind", "ear"], ["wheel", "rotor", "limb"]] {
+                ui.horizontal(|ui| for n in names {
+                    if theme::press_wide(ui, None, &n.to_uppercase(), Press::Plain, vec2(70.0, 0.0)).clicked() {
+                        self.rig(m, n);
+                        ui.close();
+                    }
+                });
+            }
+        })
+    }
+
     fn part_side(&mut self, ui: &mut egui::Ui, m: &mut Model) {
         let Some(i) = self.model.parts.last().copied().filter(|i| *i < m.parts.len()) else { return };
         let many = self.model.parts.len();
@@ -554,6 +580,9 @@ impl Desk {
                 }
                 if theme::sign(ui, Icon::Plus, "One more beside it (Ctrl+D)").clicked() {
                     self.double_parts(m);
+                }
+                if m.parts[i].limb.is_empty() {
+                    self.hang(ui, "LIMB", m).on_hover_text("Hangs it on a limb: it turns around a joint, and can be moved");
                 }
             });
         });
@@ -712,18 +741,7 @@ impl Desk {
             ui.label(theme::dim(m.limbs.len().to_string()));
             let can = !self.model.parts.is_empty();
             ui.add_enabled_ui(can, |ui| {
-                theme::menu(ui, Icon::Plus, "HANG IT ON A LIMB", |ui| {
-                    ui.set_max_width(230.0);
-                    ui.label(theme::dim("The chosen pieces turn around a joint of their own. A name from here knows how to walk, fly or roll by itself."));
-                    for names in [["head", "neck", "jaw"], ["arm", "hand", "wing"], ["leg", "shin", "tail"], ["fore", "hind", "ear"], ["wheel", "rotor", "limb"]] {
-                        ui.horizontal(|ui| for n in names {
-                            if theme::press_wide(ui, None, &n.to_uppercase(), Press::Plain, vec2(70.0, 0.0)).clicked() {
-                                self.rig(m, n);
-                                ui.close();
-                            }
-                        });
-                    }
-                }).on_disabled_hover_text("Choose pieces first");
+                self.hang(ui, "HANG IT ON A LIMB", m).on_disabled_hover_text("Choose pieces first");
             });
         });
         if m.limbs.is_empty() {

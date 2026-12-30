@@ -253,6 +253,7 @@ scripts and co-op, without a screen. The design is in `docs/LATHE.md`.
 `oz_net` - a small host/client message transport over UDP.
 
 * [`oz_net::doorway`](oz_net.md#oz_netdoorway): Finding each other for programs that bring their own transport.
+* [`oz_net::fetch`](oz_net.md#oz_netfetch): A large file from the web, onto the disk, on a thread of its own.
 * [`oz_net::lan`](oz_net.md#oz_netlan): Finding games and getting reachable without any cloud service.
 * [`oz_net::meet`](oz_net.md#oz_netmeet): Everything it takes for two players to find each other, in one place: a game opens a [`Lobby`] or an [`Attempt`], polls it every frame, and is handed a working connection.
 * [`oz_net::rendezvous`](oz_net.md#oz_netrendezvous): Join codes, and message boards of one's own as a second way for them to work.
@@ -278,6 +279,7 @@ settings that are about the player rather than a game ([`shared`]).
 
 * [`oz_shell::curtain`](oz_shell.md#oz_shellcurtain): The way from one place to the next: the picture goes dark, the loading screen says where to, and it opens again once everything there can be drawn. The same screen stands on both sides of the change, so it reads as one.
 * [`oz_shell::frame`](oz_shell.md#oz_shellframe): The one window, and what is in it now.
+* [`oz_shell::outside`](oz_shell.md#oz_shelloutside): Handing things to the system: opening a file with its program, showing it in its folder, an address in the browser. Never through a shell, so a strange name is only ever a name.
 * [`oz_shell::shared`](oz_shell.md#oz_shellshared): What a player sets once for every game: their name, how loud it is, and the window.
 * [`oz_shell::typeface`](oz_shell.md#oz_shelltypeface): The game's own typeface, built in code like everything else.
 

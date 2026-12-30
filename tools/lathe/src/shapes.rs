@@ -439,7 +439,7 @@ pub fn holders(model: &Model) -> Holders {
         let away: Vec<f32> = (0..many).map(|i| far(i, v)).collect();
         let own = (0..many).min_by(|a, b| away[*a].total_cmp(&away[*b])).unwrap_or(0);
         let mut held: Vec<(u16, f32)> = vec![(own as u16, 1.0)];
-        held.extend(next[own].iter().filter_map(|(i, wide)| { let k = 1.0 - (away[*i] - away[own]) / wide; (k > 0.0).then(|| (*i as u16, k * k * (3.0 - 2.0 * k))) }));
+        held.extend(next[own].iter().filter_map(|(i, wide)| { let k = 1.0 - (away[*i] - away[own]) / wide; (k > 0.0).then_some((*i as u16, k * k * (3.0 - 2.0 * k))) }));
         held.sort_by(|a, b| b.1.total_cmp(&a.1));
         let mut out = [(0, 0.0); 4];
         let whole: f32 = held.iter().take(4).map(|h| h.1).sum();

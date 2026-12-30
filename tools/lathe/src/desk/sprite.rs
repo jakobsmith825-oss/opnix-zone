@@ -220,8 +220,10 @@ impl Desk {
             let own = if pieces.len() == 1 { name.to_string() } else { self.project.free_name(Shelf::Sprites, &format!("{name}_{}", i + 1)) };
             let (pw, ph) = one.size();
             let ahead = (*x as f32 + (pw as f32 - w as f32) * 0.5) * pixel;
-            let mut p = oz_lathe::assets::Part::sheet(&own, one, [0.0, (h as f32 - *y as f32 - ph as f32 * 0.5) * pixel, -ahead], pixel);
+            let mut p = oz_lathe::assets::Part::sheet(&own, one, [if pieces.len() > 1 { oz_lathe::model::PAPER * (i + 1) as f32 } else { 0.0 }, (h as f32 - *y as f32 - ph as f32 * 0.5) * pixel, -ahead], pixel);
             p.name.clone_from(&own);
+            // (Each on a layer of its own, and the same from both sides.)
+            p.mirror = pieces.len() > 1;
             m.parts.push(p);
             if own != name {
                 edits.push(Edit::Thing { shelf: Shelf::Sprites, name: own, text: serde_json::to_string_pretty(one).ok() });
@@ -291,7 +293,7 @@ impl Desk {
                 for (word, set) in PALETTES {
                     let inks: Vec<glam::Vec3> = set.iter().filter_map(|c| oz_lathe::value::color(c)).collect();
                     let r = ui.horizontal(|ui| {
-                        let r = theme::press(ui, None, *word, theme::Press::Quiet);
+                        let r = theme::press(ui, None, word, theme::Press::Quiet);
                         for c in &inks {
                             let (q, _) = ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
                             ui.painter().rect_filled(q, 0.0, theme::paint(*c));

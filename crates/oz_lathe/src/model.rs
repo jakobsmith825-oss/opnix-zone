@@ -781,6 +781,19 @@ impl Model {
         }
         if lo.x > hi.x { (Vec3::splat(-0.5), Vec3::splat(0.5)) } else { (lo, hi) }
     }
+    /// All of it on the ground, in the middle it turns around: pieces, joints and paint alike. What is
+    /// the same on both sides, and what is flat, stays where it is from side to side.
+    pub fn center(&mut self) {
+        let (lo, hi) = self.bounds();
+        let sided = self.flat || self.parts.iter().any(|p| p.mirror) || self.paint.iter().any(|s| s.mirror);
+        let by = -Vec3::new(if sided { 0.0 } else { (lo.x + hi.x) * 0.5 }, lo.y, (lo.z + hi.z) * 0.5);
+        for p in &mut self.parts {
+            p.at += by;
+            p.hub += by;
+        }
+        self.limbs.iter_mut().for_each(|l| l.joint += by);
+        self.paint.iter_mut().flat_map(|s| &mut s.line).for_each(|p| *p += by);
+    }
     /// Whether a line from one place to another, both seen from the model, goes through any of its
     /// parts as they stand at rest.
     pub fn meets(&self, from: Vec3, to: Vec3) -> bool {
@@ -938,6 +951,17 @@ mod tests {
         let m = Model::of(vec![stair]);
         assert_eq!(m.all_parts().len(), 8);
         assert!((m.bounds().1.y - 0.7).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_model_is_set_on_its_feet_in_the_middle() {
+        let ring = Part::new(Form::Block, [3.0, 2.0, 5.0], [0.2; 3], "red").ring(4, 1, [2.0, 2.0, 5.0]);
+        let mut m = Model::of(vec![ring]).limb("arm", "", [2.0, 2.0, 5.0]);
+        let before = m.bounds();
+        m.center();
+        let (lo, hi) = m.bounds();
+        assert!(((hi - lo) - (before.1 - before.0)).length() < 1e-4, "it keeps its form");
+        assert!(lo.y.abs() < 1e-4 && (lo + hi).with_y(0.0).length() < 1e-4 && m.limbs[0].joint.with_y(0.0).length() < 1e-4, "{lo} {hi} {}", m.limbs[0].joint);
     }
 
     #[test]

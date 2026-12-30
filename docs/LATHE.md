@@ -67,7 +67,7 @@ tools/lathe       the program
   session   who plays, hears and sees what;  shapes, look, tune - models, light and sound of it
   shelf     how it stands among all games
   demos     the games it comes with, each to show a different side of it
-  export    a game as one program of its own
+  export    a game as one program of its own, for this and other systems
 ```
 
 ## Any kind of game
@@ -114,6 +114,59 @@ the tests, all but two of them until it is won.
   with choices to one player and waits for the answer.
 * A model in a walker plays its own `idle`, `run`, `walk` and `jump` when they exist; clips melt
   into each other. `Land` draws a road along points and flattens the ground under it.
+
+## Models, rigs and movements
+
+MODEL makes figures and things in a few steps, and each step can be done again later:
+
+1. **Shapes.** Drag them over the model: a piece lies against whatever is under the pointer. READY
+   PARTS has heads, hands, wheels, doors. DRAW draws a tube in space; THE LATHE and THE OUTLINE turn
+   and cut a line you draw. Pieces cut holes, go round in rings, melt together as CLAY. BOTH makes
+   everything on the other side as well.
+2. **Color.** PAINT brushes over whatever is there; every piece has a color, a surface and a glow.
+3. **Limbs.** Choose the pieces of an arm, HANG IT ON A LIMB, and put its joint where it bends. A
+   READY rig knows people, birds and beasts.
+4. **Movements.** `+ MOVEMENT` makes such a rig walk, run, wave or strike at once. Then pull a hand
+   where it should be: the arm bends with it, and that is a key. GHOSTS shows the pictures before and
+   after, FEET STAY keeps feet on the ground, a CUE tells a script when a step or a blow lands.
+
+**Flat models.** PAPER (or the starters *paper hero* and *paper bird*) turns the bench to the side:
+pieces are cut out of paper and lie in layers (`[` and `]`), with the same limbs and movements. A piece
+can be a sprite, and a key can change its PICTURE: a blink, an open mouth. Draw the pieces of a figure
+apart on one sprite and press PUPPET to get them as pieces of a new flat model.
+
+From a script, all of it is a line each: `self:play("attack", "arm_right")`, `self:reach("hand_left",
+lever.at)`, `self:aim("head", player.at)`, `self:bend("tail", ...)`; see [Model](lathe/scripts.md).
+
+## Tile maps
+
+TILES says what a tile is: a form and a color, or a sprite (`picture`), which gets an edge where no tile is beside
+it. Choose a `Grid` to lay them: LAY, BOX, FILL, TAKE, PICK, and STAMP, which lifts a piece of a map
+and sets it down elsewhere; R turns what is in hand. LAYER BEHIND adds a grid to look at only.
+
+## Menus and what is on the screen
+
+SCREEN in the scene's bar lays them out on the picture of the game itself. READY MADE has a main menu,
+options, a pause menu, a bag, a shop, a talk, bars and counters, to be changed like anything else. They are made of `Menu`,
+`Stack`, `Button`, `Switch`, `Slider`, `Field`, `Tabs`, `Slots`, `Dial`, `Radar`, `Bar`, `Label` and `Picture`, all
+listed in [nodes](lathe/nodes.md). `{coins}` in a text is the variable of the script around it. Every menu
+works with a controller, keys and mouse by itself.
+
+## Making a program of a game
+
+LATHE > MAKE A PROGRAM OF IT writes one file for this computer, for Windows (`.exe`) or for Linux
+(`.AppImage`), whichever of them you are on, and says first what would go wrong: a script with a
+mistake, a level nobody can begin in. The same without the desk, for a script of yours:
+
+```bash
+lathe make path/to/game windows
+```
+
+Such a program is LATHE for that system with the game behind it. The one for another system is looked
+for beside LATHE, in `dist/`, and in the folder `bases` of LATHE's own; FETCH gets it from the
+releases of this repository. It has to know the same files (`VERSION` in `crates/oz_lathe/src/project.rs`), or it is
+not taken. To build them yourself: `packaging/build-windows.sh lathe`, `packaging/build-appimage.sh lathe`.
+A program has the icon of LATHE, and is not signed: Windows asks before it starts one it has not seen.
 
 ## Writing scripts
 

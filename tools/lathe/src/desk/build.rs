@@ -292,13 +292,16 @@ impl Desk {
             None => (meets(ray, Vec3::ZERO, Vec3::Y).filter(|p| p.length() < hi.length() + 2.0).or_else(|| meets(ray, (lo + hi) * 0.5, lens.ahead())).unwrap_or(ray.0 + ray.1 * 3.0), Vec3::Y, String::new()),
         };
         let wide = (hi.x - lo.x).max(0.1);
-        let mut both = self.model.both && at.x.abs() > wide * MIDDLE;
+        // (There is one tail and one jaw: they go to the middle, however far beside it one points.)
+        let single = |piece: &kit::Piece| { let l = (piece.make)().limbs; !l.is_empty() && l.iter().all(|l| model::across(&l.name) == l.name) };
+        let single = matches!(&carry, Carry::Kit(p) if single(p));
+        let mut both = self.model.both && at.x.abs() > wide * MIDDLE && !single;
         if self.model.both && !both {
             (at.x, normal) = (0.0, (normal * Vec3::new(0.0, 1.0, 1.0)).normalize_or(Vec3::Y));
         }
         if m.flat && let Some(on) = meets(ray, Vec3::ZERO, Vec3::X) {
             let (x, two) = self.front(m);
-            (at, normal, both) = (on.with_x(x), Vec3::ZERO, two);
+            (at, normal, both) = (on.with_x(x), Vec3::ZERO, two && !single);
         }
         let stance = self.stance(m, &limb);
         let (own_at, own_turn) = (stance.inward(at), stance.turn.inverse());
@@ -322,7 +325,6 @@ impl Desk {
                 let size = if m.parts.is_empty() { 1.0 } else { fit * (1.0f32).min(1.6 / (b - a).max_element().max(0.1)) };
                 let size = if piece.leans { size.min(under * 0.9 / (b - a).max_element().max(0.05)) } else { size };
                 let turn = if piece.leans { on_face(normal) } else { Quat::IDENTITY };
-                both &= !made.limbs.iter().all(|l| model::across(&l.name) == l.name) || made.limbs.is_empty();
                 kit::place(&mut next, made, own_at, own_turn * turn, size, &limb, both);
             }
         }

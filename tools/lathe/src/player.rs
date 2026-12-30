@@ -19,7 +19,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::{Arc, Mutex}};
 /// The network port of everything made with LATHE.
 pub const PORT: u16 = 27_675;
 /// Goes up when old and new programs would not understand each other.
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 /// Under this name its settings are kept and rooms on the local network are found.
 pub const ID: &str = "lathe";
 /// How long the words at the end stand before the page comes, in seconds.
@@ -135,6 +135,8 @@ struct Table {
     here: usize,
     /// Pads and what they did last, of those beside the first.
     others: Vec<(Entity, Play)>,
+    /// It has begun by itself, or did not have to.
+    begun: bool,
     round: u32,
     /// How the last game ended.
     last: Option<(bool, String)>,
@@ -322,6 +324,11 @@ fn round(mut t: ResMut<Table>, mut running: NonSendMut<Running>, mut room: ResMu
             }
             let _ = room.news::<News>();
         }
+        if t.about().own_menu && t.ticket.join.is_none() && !t.begun && room.seats().is_empty() {
+            room.alone(&kit.settings);
+            room.start(AT_ONCE);
+        }
+        t.begun = true;
         t.others.clear();
         kit.beside.0.clear();
         (shell.free, shell.claims) = (false, false);
@@ -408,6 +415,9 @@ fn round(mut t: ResMut<Table>, mut running: NonSendMut<Running>, mut room: ResMu
     }
 }
 
+/// Seconds until a game with a main menu of its own is seen.
+const AT_ONCE: f64 = 0.1;
+
 /// Behind the menus: the game's first scene, standing, seen from slowly around it.
 fn back(t: &mut Table, session: &mut Option<Session>, kit: &mut Kit, dt: f32) {
     kit.speaker.song = if t.ticket.project.songs.contains_key(&t.about().song) { SHELF.songs + t.ticket.project.songs.keys().position(|s| *s == t.about().song).unwrap_or(0) } else { 0 };
@@ -434,7 +444,7 @@ pub fn run() {
         let mut work = Workshop::default();
         work.follow(&ticket.project, SHELF, &mut app.world_mut().resource_mut::<Speaker>());
         app.insert_resource(work)
-            .insert_resource(Table { ticket, mark, theirs: 0, ask_in: 0.0, level: 0, here: 1, others: Vec::new(), round: u32::MAX, last: None, pointer: Vec2::ZERO })
+            .insert_resource(Table { ticket, mark, theirs: 0, ask_in: 0.0, level: 0, here: 1, others: Vec::new(), begun: false, round: u32::MAX, last: None, pointer: Vec2::ZERO })
             .init_non_send::<Running>()
             .add_systems(Update, round.in_set(GameSet));
         let mut words = oz_arcade::script::Words::default();

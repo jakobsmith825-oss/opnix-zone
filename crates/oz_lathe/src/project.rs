@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeMap, fs, io, path::Path};
 
 /// Goes up when files of before, or players with the last version, would not be understood.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 /// The most buttons a game can have of its own.
 pub const MOST_ACTIONS: usize = 16;
 
@@ -55,6 +55,9 @@ pub struct About {
     /// The song of its menus.
     #[serde(default)]
     pub song: String,
+    /// It has a main menu of its own: it begins at once. The usual menu comes when one leaves.
+    #[serde(default)]
+    pub own_menu: bool,
     /// What the buttons do.
     pub actions: Vec<Action>,
 }
@@ -70,6 +73,7 @@ impl Default for About {
             start: "main".into(),
             levels: Vec::new(),
             song: String::new(),
+            own_menu: false,
             actions: vec![
                 Action::new("jump", "JUMP", "UP, AND OVER THINGS", &["SPACE"], "south"),
                 Action::new("use", "USE", "WHATEVER IS IN FRONT OF YOU", &["E", "MOUSE_LEFT"], "west"),

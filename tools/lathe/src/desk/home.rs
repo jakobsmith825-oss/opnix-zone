@@ -235,9 +235,7 @@ pub const WORDS: [(&str, fn(&mut World, &[f32])); 11] = [
     ("choose", |w, n| w.non_send_mut::<Desk>().chosen = n.iter().map(|k| *k as u32).collect()),
     ("run", |w, _| w.non_send_mut::<Desk>().play(false)),
     ("program", |w, _| {
-        let d = w.non_send::<Desk>();
-        let made = crate::export::export(&d.project, &d.project.about.title);
-        println!("{made:?}");
+        w.non_send_mut::<Desk>().ship();
     }),
     // `stopat 12` stops the open script at that line, `go 0..3` goes on, over, into and out, and
     // `line 12` puts the cursor there.

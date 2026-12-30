@@ -1043,7 +1043,11 @@ join are sent the game. Scripts are [Luau](docs/lathe/scripts.md). Hovering anyt
 **F1** says what it does, and [the same manual](docs/lathe/README.md) is generated from the code.
 The script editor completes, warns and finds its way; the debugger stops on any line, steps, and
 shows and changes what everything is.
-**MAKE A PROGRAM OF IT** gives you your game as one file to pass on.
+Models are built from shapes, clay, drawn lines and paint, hung on limbs, and walk at the press of a
+button; they can also be flat, puppets of paper or of your sprites. There are tile maps, an editor for
+menus and what is on the screen, sprites, sounds and songs.
+**MAKE A PROGRAM OF IT** gives you your game as one file to pass on: an `.exe`, an `.AppImage`, or one for
+the computer you are on.
 
 ```bash
 cargo run --release -p lathe -- play lanternwood

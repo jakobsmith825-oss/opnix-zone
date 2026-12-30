@@ -10,13 +10,26 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TARGET=x86_64-pc-windows-gnu
-export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
-mkdir -p dist
+mkdir -p dist target/windows-static
+# The C++ of LATHE's scripts goes into the program: its library is on no Windows, and a program that
+# wants it does not even start. In this folder there is only the static kind, and it is looked in first.
+STATIC=$PWD/target/windows-static
+for lib in libstdc++.a libwinpthread.a; do
+  cp "$(x86_64-w64-mingw32-g++ -print-file-name=$lib)" "$STATIC/" 2>/dev/null || true
+done
+# (It has the name of the compiler: by that rustc knows how to speak to it.)
+LINKER=$STATIC/x86_64-w64-mingw32-gcc
+printf '#!/bin/sh\nexec "%s" -L"%s" "$@"\n' "$(command -v x86_64-w64-mingw32-gcc)" "$STATIC" > "$LINKER"
+chmod +x "$LINKER"
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$LINKER
 for pair in opnix_zone:OpnixZone: iron_town:IronTown:iron_server slipstone:Slipstone: nightpatch:Nightpatch: reflex:Reflex: ledge:Ledge: starbreak:Starbreak: hush:Hush: gapworks:Gapworks: lathe:Lathe: sluice:Sluice:; do
   IFS=: read -r game name server <<< "$pair"
   if [ $# -gt 0 ] && [[ " $* " != *" $game "* ]]; then continue; fi
   cargo build --release --target $TARGET -p "$game" --bins
   out="target/$TARGET/release"
+  if x86_64-w64-mingw32-objdump -p "$out/$game.exe" | grep -iE "libstdc|libgcc|winpthread"; then
+    echo "$game.exe wants a library that Windows does not have" >&2; exit 1
+  fi
   x86_64-w64-mingw32-strip "$out/$game.exe" ${server:+"$out/$server.exe"} || true
   cp "$out/$game.exe" "dist/$name.exe"
   stage="target/windows-zip/$name"
