@@ -1,0 +1,389 @@
+//! Plays small games through without a screen.
+
+use glam::{Vec2, Vec3};
+use oz_lathe::{
+    edit::Edit,
+    eye::Eye,
+    kinds::Kind,
+    net::{self, Mirror},
+    project::Project,
+    scene::{Node, Scene},
+    script::{Engine, facts},
+    stage::{Hands, Person, Show, Stage},
+    value::{Cell, Value},
+};
+use std::{collections::BTreeMap, sync::Arc};
+
+fn hands(x: f32, y: f32) -> Hands {
+    Hands { step: Vec2::new(x, y), ..Hands::default() }
+}
+/// The usual project with more in its main scene.
+fn with(change: impl FnOnce(&mut Project, &mut Scene)) -> Engine {
+    let mut p = Project::fresh("TRY");
+    let mut main = p.scenes["main"].clone();
+    change(&mut p, &mut main);
+    p.scenes.insert("main".into(), main);
+    let mut e = Engine::new(Arc::new(p), 1, BTreeMap::new());
+    e.stage_mut().join(Person::new(0, "ANN", Vec3::ONE));
+    e.open("main");
+    assert_eq!(e.said(), vec![]);
+    e
+}
+fn run(e: &mut Engine, steps: usize) {
+    (0..steps).for_each(|_| e.step());
+}
+fn at(e: &Engine, name: &str) -> Vec3 {
+    let s = e.stage();
+    let id = s.find(0, name).unwrap_or_else(|| panic!("no {name}"));
+    s.lives[&id].spot.at
+}
+fn var(e: &Engine, name: &str, what: &str) -> String {
+    let id = e.stage().find(0, name).unwrap();
+    e.variables(id).into_iter().find(|v| v.0 == what).map_or("nil".into(), |v| v.1)
+}
+
+#[test]
+fn a_walker_walks_jumps_and_lands() {
+    let mut e = with(|_, _| {});
+    run(&mut e, 30);
+    let from = at(&e, "Hero");
+    assert!(from.y.abs() < 0.05, "it stands on the ground: {from}");
+    e.hands(0, hands(0.0, 1.0));
+    run(&mut e, 60);
+    let to = at(&e, "Hero");
+    assert!((from.z - to.z - 5.6).abs() < 0.6, "about 6 metres a second: {from} {to}");
+    let mut h = hands(0.0, 0.0);
+    (h.held, h.taps[0]) = (1, 1);
+    e.hands(0, h);
+    let mut top: f32 = 0.0;
+    for _ in 0..80 {
+        e.step();
+        top = top.max(at(&e, "Hero").y);
+    }
+    assert!((top - 2.0).abs() < 0.2, "two metres high: {top}");
+    assert!(at(&e, "Hero").y < 0.05);
+}
+
+#[test]
+fn walkers_go_up_stairs_and_ramps_along_walls_and_never_stick() {
+    let mut e = with(|_, m| {
+        for i in 0..8 {
+            m.add(1, Node::new(Kind::Solid, format!("Stair{i}")).put(0.0, 0.15 + i as f32 * 0.3, 2.0 - i as f32 * 0.4).with("size", [4.0, 0.3, 0.4]));
+        }
+        m.add(1, Node::new(Kind::Solid, "Top").put(0.0, 2.25, -4.0).with("size", [4.0, 0.3, 5.7]));
+        m.add(1, Node::new(Kind::Solid, "Ramp").put(6.0, 1.0, 0.0).with("shape", "ramp").with("size", [4.0, 2.0, 6.0]));
+        m.add(1, Node::new(Kind::Solid, "Wall").put(12.0, 1.0, 0.0).with("size", [1.0, 2.0, 30.0]));
+    });
+    // Up the stairs.
+    run(&mut e, 20);
+    e.hands(0, hands(0.0, 1.0));
+    run(&mut e, 75);
+    assert!(at(&e, "Hero").y > 2.3, "{}", at(&e, "Hero"));
+    // Up the ramp, evenly.
+    let put = |e: &mut Engine, to: Vec3| {
+        let id = e.stage().find(0, "Hero").unwrap();
+        e.stage_mut().put(id, Some(to), None);
+    };
+    put(&mut e, Vec3::new(6.0, 0.02, 5.0));
+    let mut last = 5.0;
+    for i in 0..60 {
+        e.step();
+        let h = at(&e, "Hero");
+        assert!(i < 20 || last - h.z > 0.07, "sticks at {h} in step {i}");
+        last = h.z;
+    }
+    // Along the wall, pushing into it, for a long time.
+    put(&mut e, Vec3::new(10.9, 0.02, 14.0));
+    e.hands(0, hands(1.0, 1.0));
+    last = 14.0;
+    for i in 0..240 {
+        e.step();
+        let h = at(&e, "Hero");
+        assert!(i < 20 || last - h.z > 0.05, "sticks at {h} in step {i}");
+        assert!(h.x < 11.17);
+        last = h.z;
+    }
+}
+
+#[test]
+fn bodies_fall_and_roll_and_are_pushed() {
+    let mut e = with(|_, m| {
+        m.add(1, Node::new(Kind::Body, "Ball").put(0.0, 3.0, 0.0).with("shape", "ball"));
+        m.add(1, Node::new(Kind::Body, "Crate").put(0.0, 0.5, 3.0));
+    });
+    run(&mut e, 120);
+    let b = at(&e, "Ball");
+    assert!((b.y - 0.5).abs() < 0.05, "{b}");
+    let c = at(&e, "Crate");
+    e.hands(0, hands(0.0, 1.0));
+    run(&mut e, 60);
+    assert!(at(&e, "Crate").z < c.z - 0.5, "pushed: {} {}", c, at(&e, "Crate"));
+}
+
+#[test]
+fn a_mover_carries_who_stands_on_it() {
+    let mut e = with(|_, m| {
+        m.add(1, Node::new(Kind::Mover, "Lift").put(0.0, 0.2, 6.0).with("size", [3.0, 0.4, 3.0]).with("path", vec![Vec3::ZERO, Vec3::new(5.0, 3.0, 0.0)]).with("rest", 1.0).with("way", "once"));
+        m.nodes.iter_mut().find(|n| n.name == "Start").unwrap().place.at.y = 0.6;
+    });
+    run(&mut e, 300);
+    let h = at(&e, "Hero");
+    let _ = &h;
+    assert!(h.distance(Vec3::new(5.0, 3.4, 6.0)) < 0.3, "{h}");
+}
+
+#[test]
+fn scripts_see_what_happens_and_labels_show_it() {
+    let mut e = with(|p, m| {
+        p.scripts.insert("coin".into(), "--- A coin.\nworth = export(\"worth\", 1, \"What it is worth\")\nfunction enter(other)\n  if other.player then\n    local w = world.find(\"Main\")\n    w.score += worth\n    other.player.coins = (other.player.coins or 0) + 1\n    sound.play(\"coin\", self.at)\n    self:remove()\n  end\nend".into());
+        p.scripts.insert("rules".into(), "score = 0\ntold = \"\"\nfunction joined(p) told = p.name end\nfunction hurt(n) score -= n return score end\nfunction start() wait(0.5) told = told .. \"!\" end".into());
+        m.nodes[0].script = "rules".into();
+        for i in 0..3 {
+            m.add(1, Node::new(Kind::Zone, format!("Coin{i}")).put(0.0, 0.8, 4.0 - i as f32).runs("coin").var("worth", 10.0));
+        }
+        m.add(1, Node::new(Kind::Label, "Score").with("text", "SCORE {score}"));
+    });
+    assert_eq!(var(&e, "Main", "told"), "ANN");
+    e.hands(0, hands(0.0, 1.0));
+    run(&mut e, 80);
+    assert_eq!(e.said(), vec![]);
+    assert_eq!((var(&e, "Main", "score"), var(&e, "Main", "told")), ("30".into(), "ANN!".into()));
+    assert!(e.stage().find(0, "Coin1").is_none());
+    let label = e.stage().find(0, "Score").unwrap();
+    assert_eq!(e.stage().lives[&label].shown.as_deref(), Some("SCORE 30"));
+    assert_eq!(e.stage().cues.iter().filter(|c| matches!(&c.what, Show::Sound(n, ..) if n == "coin")).count(), 3);
+    assert_eq!(e.run(0, "world.find(\"Main\"):hurt(5)"), Ok("25".into()));
+}
+
+#[test]
+fn what_goes_wrong_is_said_with_its_line_and_the_rest_goes_on() {
+    let mut e = with(|_, _| {});
+    let set = |e: &mut Engine, text: &str| {
+        let mut p = (*e.stage().project).clone();
+        p.scripts.insert("bad".into(), text.into());
+        let mut main = p.scenes["main"].clone();
+        main.nodes[0].script = "bad".into();
+        p.scenes.insert("main".into(), main);
+        *e = Engine::new(Arc::new(p), 1, BTreeMap::new());
+        e.stage_mut().join(Person::new(0, "ANN", Vec3::ONE));
+        e.open("main");
+        run(e, 5);
+        e.said()
+    };
+    let one = |said: Vec<oz_lathe::script::Said>| {
+        assert_eq!(said.len(), 1, "{said:?}");
+        (said[0].text.clone(), said[0].place.clone().unwrap_or_default())
+    };
+    let (text, place) = one(set(&mut e, "x = 1\nfunction tick()\n  nothing.at = 3\nend"));
+    assert!(place == ("bad".into(), 3) && text.contains("nil"), "{text} {place:?}");
+    let (text, place) = one(set(&mut e, "function start()\n  while true do end\nend"));
+    assert!(place == ("bad".into(), 2) && text.contains("never ends"), "{text} {place:?}");
+    let (text, place) = one(set(&mut e, "function start(\n  x = = 3\nend"));
+    assert!(place.0 == "bad" && !text.is_empty(), "{text} {place:?}");
+    let (text, _) = one(set(&mut e, "function start() self.hidden = true sound.play(\"nope\") end"));
+    assert!(text.contains("no sound \"nope\""), "{text}");
+    let (text, _) = one(set(&mut e, "function tick() wait(1) end"));
+    assert!(text.contains("wait"), "{text}");
+    let (text, _) = one(set(&mut e, "function start() world.find(\"Ground\").surface = \"cheese\" end"));
+    assert!(text.contains("surface"), "{text}");
+    assert_eq!(set(&mut e, "function start() assert(io == nil and require == nil and loadstring == nil) end"), vec![]);
+}
+
+#[test]
+fn waiting_tweens_timers_and_every_go_on_together() {
+    let mut e = with(|p, m| {
+        p.scripts.insert("t".into(), "n = 0 rung = 0 heard = 0\nfunction start()\n  every(0.1, function() n += 1 return n < 5 end)\n  local door = world.find(\"Door\")\n  door:tween(\"at\", vec(0, 9, 0), 0.5, \"bounce\")\n  door:tween(\"color\", \"red\", 0.5)\n  world.find(\"Clock\"):on(\"done\", function() rung += 1 end)\n  self:on(\"ping\", function(a) heard += a end)\n  wait(1)\n  self:send(\"ping\", 4)\nend".into());
+        m.nodes[0].script = "t".into();
+        m.add(1, Node::new(Kind::Solid, "Door"));
+        m.add(1, Node::new(Kind::Timer, "Clock").with("seconds", 0.25));
+    });
+    run(&mut e, 90);
+    assert_eq!(e.said(), vec![]);
+    assert_eq!((var(&e, "Main", "n"), var(&e, "Main", "rung"), var(&e, "Main", "heard")), ("5".into(), "6".into(), "4".into()));
+    assert!((at(&e, "Door").y - 9.0).abs() < 1e-3);
+    let door = e.stage().find(0, "Door").unwrap();
+    assert_eq!(e.stage().lives[&door].node.vec("color"), oz_lathe::value::color("red").unwrap());
+}
+
+#[test]
+fn a_script_changed_while_it_runs_keeps_what_it_knew() {
+    let mut e = with(|p, m| {
+        p.scripts.insert("t".into(), "n = 0 step = 1\nfunction tick() n += step end".into());
+        m.nodes[0].script = "t".into();
+    });
+    run(&mut e, 10);
+    let mut p = (*e.stage().project).clone();
+    p.scripts.insert("t".into(), "n = 0 step = 5\nfunction tick() n += step end".into());
+    let mut ground = p.scenes["main"].nodes.iter().find(|n| n.name == "Ground").unwrap().clone();
+    ground.set("color", "red");
+    *p.scenes.get_mut("main").unwrap().node_mut(ground.id).unwrap() = ground.clone();
+    e.renew(Arc::new(p), &[Edit::Node { scene: "main".into(), node: Box::new(ground), before: None }]);
+    run(&mut e, 2);
+    assert_eq!(var(&e, "Main", "n"), "20", "10 and twice 5");
+    let g = e.stage().find(0, "Ground").unwrap();
+    assert_eq!(e.stage().lives[&g].node.vec("color"), oz_lathe::value::color("red").unwrap());
+}
+
+#[test]
+fn walkers_find_their_way_around_a_wall() {
+    let mut e = with(|p, m| {
+        let mut foe = Scene::new(Node::new(Kind::Walker, "Foe").with("moves", "script").runs("foe").of("foes"));
+        foe.add(1, Node::new(Kind::Robot, "Robot"));
+        p.scenes.insert("foe".into(), foe);
+        p.scripts.insert("foe".into(), "there = false\nfunction start() found = self:go(vec(0, 0, -8)) end\nfunction arrived() there = true end".into());
+        m.add(1, Node::new(Kind::Solid, "Wall").put(0.0, 1.0, -4.0).with("size", [12.0, 2.0, 1.0]));
+        m.add(1, Node::new(Kind::Scene, "Foe").put(0.0, 0.0, 0.0).with("scene", "foe"));
+    });
+    // (The scene's node stands around it and has its name too.)
+    run(&mut e, 60 * 8);
+    let foe = e.stage().group("foes")[0];
+    let there = e.variables(foe).into_iter().find(|v| v.0 == "there").unwrap().1;
+    assert_eq!(there, "true", "it is at {}", e.stage().lives[&foe].spot.at);
+}
+
+#[test]
+fn spawners_zones_grids_and_choices() {
+    let mut e = with(|p, m| {
+        let mut foe = Scene::new(Node::new(Kind::Body, "Rock").of("rocks"));
+        foe.add(1, Node::new(Kind::Lamp, "Lamp"));
+        p.scenes.insert("rock".into(), foe);
+        p.scripts.insert("t".into(), "chosen = \"\" seen = 0\nfunction start()\n  local g = world.find(\"Blocks\")\n  g:put(vec(0, 0, 0), \"grass\") g:take(vec(3, 0, 0))\n  first = g:tile(vec(0, 0, 0))\n  local c = world.find(\"Ask\")\n  c:on(\"choose\", function(i, item, who) chosen = item .. i .. who.name end)\n  world.find(\"Rocks\"):on(\"spawned\", function() seen += 1 end)\nend".into());
+        m.nodes[0].script = "t".into();
+        m.add(1, Node::new(Kind::Spawner, "Rocks").put(8.0, 3.0, 0.0).with("scene", "rock").with("every", 0.1).with("most", 3.0).with("spread", 2.0));
+        m.add(1, Node::new(Kind::Grid, "Blocks").put(-9.0, 0.0, 0.0).with("cells", vec![Cell { at: [3, 0, 0], tile: 0, turn: 0 }]));
+        m.add(1, Node::new(Kind::Choices, "Ask").with("items", "TEA | COFFEE"));
+    });
+    let time = e.stage().time;
+    run(&mut e, 60);
+    assert!(e.stage().waiting && e.stage().group("rocks").is_empty() && e.stage().time > time, "everybody waits");
+    let ask = e.stage().find(0, "Ask").unwrap();
+    e.choose(ask, 1, 0);
+    run(&mut e, 90);
+    assert_eq!(e.said(), vec![]);
+    assert_eq!((var(&e, "Main", "chosen"), var(&e, "Main", "seen"), var(&e, "Main", "first")), ("COFFEE2ANN".into(), "3".into(), "grass".into()));
+    assert_eq!(e.stage().group("rocks").len(), 3);
+    let blocks = e.stage().find(0, "Blocks").unwrap();
+    assert_eq!(e.stage().lives[&blocks].laid.as_ref().unwrap().len(), 1);
+}
+
+#[test]
+fn whoever_falls_comes_back() {
+    let mut e = with(|_, _| {});
+    e.hands(0, hands(1.0, 0.0));
+    let mut low: f32 = 0.0;
+    for _ in 0..500 {
+        e.step();
+        low = low.min(at(&e, "Hero").y);
+    }
+    assert!(low < -20.0, "it fell to {low}");
+    e.hands(0, hands(0.0, 0.0));
+    run(&mut e, 200);
+    assert!(at(&e, "Hero").y.abs() < 0.1);
+}
+
+#[test]
+fn every_way_of_looking_sees_the_player() {
+    for view in ["follow", "behind", "eyes", "side", "above"] {
+        for flat in [false, true] {
+            let mut e = with(|p, _| {
+                let hero = p.scenes.get_mut("hero").unwrap();
+                let c = hero.nodes.iter_mut().find(|n| n.kind == Kind::Camera).unwrap();
+                c.set("view", view);
+                c.set("flat", flat);
+            });
+            let mut eye = Eye::default();
+            e.hands(0, hands(1.0, 0.0));
+            let mut seen = Default::default();
+            for _ in 0..90 {
+                e.step();
+                seen = eye.see(&e.stage(), 0, 0.0, 0.0, 1.0, 1.0 / 60.0);
+            }
+            let me = at(&e, "Hero") + Vec3::Y;
+            let way = (me - seen.at).normalize_or_zero();
+            assert!(view == "eyes" || way.dot(seen.turn * Vec3::NEG_Z) > 0.97, "{view} {flat}: {seen:?} {me}");
+            assert!(seen.at.is_finite() && seen.turn.is_finite());
+        }
+    }
+}
+
+#[test]
+fn a_guest_sees_what_the_host_does_and_walks_at_once() {
+    let mut e = with(|p, m| {
+        p.scripts.insert("t".into(), "score = 0\nfunction start() every(0.5, function() score += 1 end) wait(1) world.spawn(\"rock\", vec(3, 4, 0)) world.find(\"Old\"):remove() world.find(\"Ground\").color = \"red\" end".into());
+        p.scenes.insert("rock".into(), Scene::new(Node::new(Kind::Body, "Rock")));
+        m.nodes[0].script = "t".into();
+        m.add(1, Node::new(Kind::Solid, "Old").put(9.0, 1.0, 0.0));
+        m.add(1, Node::new(Kind::Mover, "Lift").put(6.0, 1.0, 0.0));
+        m.add(1, Node::new(Kind::Label, "Score"));
+    });
+    e.join(Person::new(1, "BOB", Vec3::X));
+    let mut guest = Stage::new(e.stage().project.clone(), 1);
+    guest.me = 1;
+    let mut mirror = Mirror::default();
+    let mut step = 0u32;
+    // What is on its way: six steps each way, a tenth of a second.
+    let (mut up, mut down): (Vec<(usize, u32, Hands)>, Vec<(usize, f64, net::Report)>) = (Vec::new(), Vec::new());
+    let (mut had, mut most_off) = (0u32, 0.0f32);
+    for i in 0..400 {
+        let now = i as f64 / 60.0;
+        for (_, s, h) in up.extract_if(.., |u| u.0 <= i) {
+            had = s;
+            e.hands(1, h);
+        }
+        e.step();
+        if i % 5 == 0 {
+            down.push((i + 6, now, net::report(&e.stage(), 1, vec![(1, had)])));
+        }
+        for (_, t, r) in down.extract_if(.., |d| d.0 <= i) {
+            let bytes = serde_json::to_vec(&r).unwrap();
+            assert!(bytes.len() < 4000, "{}", bytes.len());
+            mirror.hear(&mut guest, 1, t, r);
+        }
+        mirror.show(&mut guest, 1, now - 0.1);
+        if mirror.act == 0 {
+            continue;
+        }
+        step += 1;
+        let h = if (60..200).contains(&i) { hands(1.0, 0.5) } else { hands(0.0, 0.0) };
+        up.push((i + 6, step, h));
+        if let Some(p) = guest.person_mut(1) {
+            p.hands = h;
+        }
+        guest.step();
+        mirror.stepped(&mut guest, 1, step);
+        if i == 70 {
+            let me = guest.person(1).unwrap().node;
+            assert!(guest.lives[&me].velocity.length() > 3.0, "it goes at once: {}", guest.lives[&me].velocity);
+        }
+        if i > 90 && i < 200 {
+            let me = guest.person(1).unwrap().node;
+            // The host is where I was some steps ago.
+            if std::env::var_os("SEE").is_some() { eprintln!("{i} {} {}", guest.lives[&me].spot.at, e.stage().lives[&me].spot.at); }
+            most_off = most_off.max(guest.lives[&me].spot.at.distance(e.stage().lives[&me].spot.at));
+        }
+    }
+    assert!(most_off < 1.4, "{most_off}");
+    let host = e.stage();
+    for name in ["Hero", "Rock", "Ground"] {
+        let (a, b) = (host.find(0, name).unwrap(), guest.find(0, name).unwrap());
+        assert_eq!(a, b);
+        assert!(host.lives[&a].spot.at.distance(guest.lives[&b].spot.at) < 0.05, "{name}: {} {}", host.lives[&a].spot.at, guest.lives[&b].spot.at);
+    }
+    let me = guest.person(1).unwrap().node;
+    assert!(host.lives[&me].spot.at.distance(guest.lives[&me].spot.at) < 0.05);
+    let (lift, g) = (host.find(0, "Lift").unwrap(), host.find(0, "Ground").unwrap());
+    assert!(host.lives[&lift].spot.at.distance(guest.lives[&lift].spot.at) < 1.0);
+    assert!(guest.find(0, "Old").is_none());
+    assert_eq!(guest.lives[&g].node.vec("color"), oz_lathe::value::color("red").unwrap());
+    let label = guest.find(0, "Score").unwrap();
+    assert!(guest.lives[&label].shown.as_ref().is_some_and(|s| s.starts_with("SCORE 1")), "{:?}", guest.lives[&label].shown);
+}
+
+#[test]
+fn a_script_says_what_it_is() {
+    let f = facts("--- An enemy.\n--- It bites.\n\nexport(\"speed\", 5, \"How fast\", 0, 20)\nlocal c = export(\"tint\", color(\"red\"), \"Its color, more or less\")\nexport(\"drops\", \"coin\", \"What it leaves\", \"scene\")\nsignal(\"bitten\", \"It bit someone\", \"who: Player\")\n\n--- Takes some health.\nfunction hurt(amount: number, by)\nend\n");
+    assert_eq!(f.about, "An enemy.\nIt bites.");
+    assert_eq!(f.exports.iter().map(|e| (e.name.as_str(), e.usual.clone())).collect::<Vec<_>>(), vec![("speed", Value::Number(5.0)), ("tint", oz_lathe::value::color("red").unwrap().into()), ("drops", "coin".into())]);
+    assert_eq!(f.signals[0].0, "bitten");
+    assert_eq!((f.functions[0].0.as_str(), f.functions[0].2.as_str(), f.functions[0].3), ("hurt", "Takes some health.", 10));
+}

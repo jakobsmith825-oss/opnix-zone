@@ -1,0 +1,1439 @@
+//! A game that runs: its nodes, what is solid, who plays. [`crate::script`] gives it its mind;
+//! without scripts it still walks, falls, rolls and notices.
+//!
+//! One step is a sixtieth of a second, whatever the machine. What happens is put down in
+//! [`Stage::events`] for scripts and in [`Stage::cues`] for eyes and ears.
+
+use crate::{
+    kinds::Kind,
+    land::Relief,
+    project::Project,
+    scene::{Id, Node, Place, Spot, degrees, spin},
+    stride::{Gait, Strider},
+    value::{Cell, Value, tidy},
+};
+use glam::{IVec3, Quat, Vec2, Vec3};
+use oz_core::rng::Rng;
+use rapier3d::{
+    prelude::{
+        Collider, ColliderBuilder, FixedJointBuilder, GenericJoint, ImpulseJointHandle, PhysicsWorld, Pose, PrismaticJointBuilder, QueryFilter, Ray, RevoluteJointBuilder, RigidBodyBuilder, RigidBodyHandle,
+        RigidBodyType, RopeJointBuilder, Rotation, SharedShape, SphericalJointBuilder, SpringJointBuilder, TriMeshFlags, Vector,
+    },
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::{BTreeMap, HashMap, VecDeque}, sync::Arc};
+
+/// Seconds one step takes.
+pub const DT: f32 = 1.0 / 60.0;
+/// Scenes inside scenes inside scenes: no deeper than this.
+const DEEPEST: usize = 12;
+/// More nodes than this are not made: something puts them in without end.
+pub const MOST_NODES: usize = 12_000;
+/// A jump asked for this long before landing, or after walking off an edge, still counts.
+const FORGIVING: f32 = 0.11;
+/// Letting go of the button early makes a jump this much lower.
+const CUT: f32 = 0.45;
+
+fn v(a: Vec3) -> Vector {
+    Vector::new(a.x, a.y, a.z)
+}
+fn g(a: Vector) -> Vec3 {
+    Vec3::new(a.x, a.y, a.z)
+}
+fn pose(at: Vec3, turn: Quat) -> Pose {
+    Pose::from_parts(v(at), Rotation::from_xyzw(turn.x, turn.y, turn.z, turn.w))
+}
+fn turn_of(r: &Rotation) -> Quat {
+    Quat::from_xyzw(r.x, r.y, r.z, r.w)
+}
+
+/// What stands on a collider besides the number of its node.
+const ONE_WAY: u128 = 1 << 40;
+const GHOST: u128 = 1 << 41;
+const PLAYERS: u128 = 1 << 42;
+
+/// What somebody's hands do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Hands {
+    /// Right and forward, at most 1 long.
+    pub step: Vec2,
+    /// Where they look: radians to the left, and up.
+    pub yaw: f32,
+    /// Radians up.
+    pub pitch: f32,
+    /// The buttons that are down, a bit each in the order of the project's actions.
+    pub held: u16,
+    /// How often each has been pressed, going round at 256: none is lost on the way.
+    pub taps: [u8; crate::project::MOST_ACTIONS],
+}
+
+/// Somebody who plays, or a bot.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Person {
+    /// Their number: 0 is the host.
+    pub id: u8,
+    /// Their name.
+    pub name: String,
+    /// Their color, as on the screen.
+    pub color: Vec3,
+    /// Which team, if there are any.
+    pub team: u8,
+    /// What they are in the world, if anything.
+    pub node: Id,
+    /// Moved by a script.
+    pub bot: bool,
+    /// What their hands do.
+    pub hands: Hands,
+    /// The hands of the step before.
+    pub before: Hands,
+}
+
+impl Person {
+    /// Somebody new.
+    pub fn new(id: u8, name: &str, color: Vec3) -> Self {
+        Self { id, name: name.into(), color, team: 0, node: 0, bot: false, hands: Hands::default(), before: Hands::default() }
+    }
+}
+
+/// Something that happened to a node, for its script.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    /// To whom.
+    pub to: Id,
+    /// Which signal.
+    pub name: String,
+    /// What is told with it.
+    pub args: Vec<Told>,
+}
+
+/// What a signal can tell.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Told {
+    /// A node.
+    Node(Id),
+    /// Somebody who plays.
+    Person(u8),
+    /// A number, words, a place.
+    Value(Value),
+}
+
+/// Something to be seen, heard or felt at once, on every machine or on one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cue {
+    /// Only for this one; none is for all.
+    pub only: Option<u8>,
+    /// What.
+    pub what: Show,
+}
+
+/// What a [`Cue`] can be.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Show {
+    /// A sound, from a place or from everywhere.
+    Sound(String, Option<Vec3>, f32, f32),
+    /// Flies apart: where, what color, how many, how fast.
+    Burst(Vec3, Vec3, u16, f32),
+    /// Fire, smoke and pieces: where, what color, how large.
+    Blast(Vec3, Vec3, f32),
+    /// Smoke or dust.
+    Puff(Vec3, Vec3, u16, f32),
+    /// A ring running outward.
+    Hoop(Vec3, Vec3, f32),
+    /// Lightning, or a straight line of light: from, to, color, crooked.
+    Bolt(Vec3, Vec3, Vec3, bool),
+    /// A light, there and gone.
+    Flare(Vec3, Vec3, f32),
+    /// A line of words for a few seconds.
+    Toast(String, Vec3),
+    /// The view shakes.
+    Shake(f32),
+    /// The controller shakes: how hard, how long.
+    Rumble(f32, f32),
+    /// The whole screen lights up.
+    Flash(Vec3, f32),
+    /// Another song.
+    Song(String),
+    /// How much of its drums is heard.
+    Heat(f32),
+    /// Cells of a grid are laid, or taken.
+    Lay(Id, Vec<(Cell, bool)>),
+    /// The scene is another from now on.
+    Scene(String),
+    /// It is over: whether it was won, and words about it.
+    End(bool, String),
+}
+
+/// How a walker is getting on.
+#[derive(Clone, Debug, Default)]
+pub struct Walk {
+    /// Stands on something.
+    pub grounded: bool,
+    /// Seconds since it last did.
+    pub airborne: f32,
+    /// Jumps it has made since then.
+    pub jumped: u32,
+    /// Seconds since a jump was asked for.
+    asked: f32,
+    /// Rising from a jump whose button is still down.
+    rising: bool,
+    /// The way a script wants it to go, at most 1 long.
+    pub push: Vec3,
+    /// Where it is going by itself.
+    pub path: Vec<Vec3>,
+    /// The node it stands on.
+    on: Id,
+    /// Degrees it looks around, turned to smoothly.
+    pub facing: f32,
+    /// Speed forward, for those that drive.
+    roll: f32,
+    /// What it touches, and for how many steps more that is remembered.
+    touching: HashMap<Id, u8>,
+}
+
+/// How far a mover is along its path.
+#[derive(Clone, Debug, Default)]
+struct Trip {
+    /// Where it stood at first; its path is counted from there.
+    home: Option<Vec3>,
+    /// Between which of its places: this one and the next.
+    leg: usize,
+    /// On the way back.
+    back: bool,
+    /// How far between them, 0 to 1.
+    along: f32,
+    /// Seconds it still waits.
+    rest: f32,
+}
+
+/// A node that is in play.
+#[derive(Clone, Debug)]
+pub struct Live {
+    /// What it is.
+    pub node: Node,
+    /// What stands in it.
+    pub kids: Vec<Id>,
+    /// Where it is in the world.
+    pub spot: Spot,
+    /// Where it was one step ago.
+    pub was: Spot,
+    /// The scene it came from, and its number there.
+    pub from: (Arc<str>, Id),
+    /// Whose it is, if it is part of a player.
+    pub owner: Option<u8>,
+    /// Metres a second.
+    pub velocity: Vec3,
+    /// Seconds since its movement began, or since its timer did.
+    pub clock: f32,
+    /// How it walks, if it does.
+    pub walk: Walk,
+    /// How many of a spawner's have come so far; whether a sound has been heard.
+    pub count: f32,
+    trip: Trip,
+    /// Labels and bars: what their variables make of them.
+    pub shown: Option<String>,
+    /// Grids: every cell that is laid now.
+    pub laid: Option<BTreeMap<[i16; 3], (u8, u8)>>,
+    /// Goes up when what it looks like has to be made anew.
+    pub look: u32,
+    inside: Vec<Id>,
+    body: Option<RigidBodyHandle>,
+    joint: Option<ImpulseJointHandle>,
+    shape: Option<SharedShape>,
+    spawned: Vec<Id>,
+    stale: bool,
+}
+
+/// How something came to an end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct End {
+    /// Whether it was won.
+    pub won: bool,
+    /// Words about it.
+    pub words: String,
+}
+
+/// A game that runs.
+pub struct Stage {
+    /// What it is made from.
+    pub project: Arc<Project>,
+    /// The scene it is in.
+    pub scene: String,
+    /// All nodes in play.
+    pub lives: BTreeMap<Id, Live>,
+    /// The one on top.
+    pub top: Id,
+    /// Seconds since this scene began.
+    pub time: f32,
+    /// How fast time goes; 1 is as usual.
+    pub pace: f32,
+    /// Who plays.
+    pub people: Vec<Person>,
+    /// What happened, for scripts.
+    pub events: VecDeque<Event>,
+    /// What there is to see, hear and feel.
+    pub cues: Vec<Cue>,
+    /// Another scene is wanted.
+    pub go_to: Option<String>,
+    /// It is over.
+    pub ended: Option<End>,
+    /// Chance.
+    pub dice: Rng,
+    /// Something is open that everybody waits for.
+    pub waiting: bool,
+    /// Shows what another machine worked out: nothing here decides anything.
+    pub mirror: bool,
+    /// With `mirror`: who sits here. Their own walker moves at once.
+    pub me: u8,
+    /// Nodes with smaller numbers belong to the scene as it was made; the rest came later.
+    pub built: Id,
+    /// How strongly things fall.
+    pub gravity: f32,
+    /// Nothing leaves the plane it stands on.
+    pub flat: bool,
+    /// Below this, things are gone.
+    pub floor: f32,
+    next: Id,
+    world: PhysicsWorld,
+}
+
+impl Stage {
+    /// An empty one for a project; [`Stage::open`] puts a scene on it.
+    pub fn new(project: Arc<Project>, seed: u64) -> Self {
+        Self {
+            project, scene: String::new(), lives: BTreeMap::new(), top: 0, time: 0.0, pace: 1.0, people: Vec::new(), events: VecDeque::new(), cues: Vec::new(), go_to: None, ended: None, dice: Rng::new(seed),
+            waiting: false, mirror: false, me: 0, built: 1, gravity: 22.0, flat: false, floor: -30.0, next: 1, world: PhysicsWorld::new(),
+        }
+    }
+
+    /// Clears the stage and puts a scene on it; players come in at its starts. Gives the new nodes.
+    pub fn open(&mut self, scene: &str) -> Vec<Id> {
+        // (Counted from 1 each time: a guest who opens the same scene has the same numbers.)
+        self.next = 1;
+        self.lives.clear();
+        self.world = PhysicsWorld::new();
+        self.events.clear();
+        (self.time, self.pace, self.waiting, self.scene, self.go_to, self.ended) = (0.0, 1.0, false, scene.into(), None, None);
+        self.top = self.grow(scene, Place::default(), 0, None, 0).unwrap_or(0);
+        self.built = self.next;
+        self.weather();
+        if !self.mirror {
+            for i in 0..self.people.len() {
+                self.people[i].node = 0;
+                self.bring(self.people[i].id);
+            }
+        }
+        self.settle(self.top, Spot::default());
+        self.lives.keys().copied().collect()
+    }
+
+    /// Takes over what the sky says of the world.
+    fn weather(&mut self) {
+        if let Some(sky) = self.lives.values().find(|l| l.node.kind == Kind::Sky) {
+            (self.gravity, self.flat, self.floor) = (sky.node.number("gravity"), sky.node.on("flat"), sky.node.number("floor"));
+            let (song, heat) = (sky.node.text("song"), sky.node.number("heat"));
+            if !self.mirror {
+                self.tell(None, Show::Heat(heat));
+                if !song.is_empty() {
+                    self.tell(None, Show::Song(song));
+                }
+            }
+        } else {
+            (self.gravity, self.flat, self.floor) = (22.0, false, -30.0);
+        }
+        self.world.gravity = v(Vec3::NEG_Y * self.gravity);
+    }
+
+    /// Something to see, hear or feel.
+    pub fn tell(&mut self, only: Option<u8>, what: Show) {
+        if self.cues.len() < 400 {
+            self.cues.push(Cue { only, what });
+        }
+    }
+    /// Something happened to a node.
+    pub fn signal(&mut self, to: Id, name: &str, args: Vec<Told>) {
+        if self.events.len() < 20_000 {
+            self.events.push_back(Event { to, name: name.into(), args });
+        }
+    }
+
+    // ---- Nodes ------------------------------------------------------------------------------
+
+    /// Puts in a scene: all of its nodes, in `parent`. Gives the one on top.
+    pub fn grow(&mut self, scene: &str, place: Place, parent: Id, owner: Option<u8>, deep: usize) -> Option<Id> {
+        let project = self.project.clone();
+        let made = project.scenes.get(scene)?;
+        if deep > DEEPEST || self.lives.len() + made.nodes.len() > MOST_NODES {
+            return None;
+        }
+        let from: Arc<str> = scene.into();
+        let mut known: HashMap<Id, Id> = HashMap::new();
+        let mut top = None;
+        for n in &made.nodes {
+            let mut node = n.clone();
+            let inside = if n.parent == 0 { parent } else { *known.get(&n.parent)? };
+            if n.parent == 0 {
+                node.place = Place { at: place.at + place.spin() * (place.size * node.place.at), turn: degrees(place.spin() * node.place.spin()), size: place.size * node.place.size };
+            }
+            let id = self.plant(node, inside, (from.clone(), n.id), owner);
+            known.insert(n.id, id);
+            top.get_or_insert(id);
+            if n.kind == Kind::Scene && n.text("scene") != scene {
+                self.grow(&n.text("scene"), Place::default(), id, owner, deep + 1);
+            }
+        }
+        top
+    }
+
+    /// Puts in one node.
+    pub fn plant(&mut self, node: Node, parent: Id, from: (Arc<str>, Id), owner: Option<u8>) -> Id {
+        let id = self.next;
+        self.next += 1;
+        self.plant_as(id, node, parent, from, owner);
+        id
+    }
+
+    /// The same with a number somebody else gave it.
+    pub fn plant_as(&mut self, id: Id, mut node: Node, parent: Id, from: (Arc<str>, Id), owner: Option<u8>) {
+        self.next = self.next.max(id + 1);
+        (node.id, node.parent) = (id, parent);
+        let on = self.lives.get(&parent).map_or(Spot::default(), |p| p.spot);
+        let spot = node.place.upon(&on);
+        let laid = (node.kind == Kind::Grid).then(|| node.get("cells").cells().iter().map(|c| (c.at, (c.tile, c.turn))).collect());
+        let walk = Walk { facing: degrees(spot.turn).y, asked: 9.0, airborne: 0.0, ..Walk::default() };
+        if let Some(p) = self.lives.get_mut(&parent) {
+            p.kids.push(id);
+        }
+        self.lives.insert(id, Live {
+            node, kids: Vec::new(), spot, was: spot, from, owner, velocity: Vec3::ZERO, clock: 0.0, walk, count: 0.0, trip: Trip::default(), shown: None, laid, look: 0, inside: Vec::new(), body: None, joint: None, shape: None,
+            spawned: Vec::new(), stale: true,
+        });
+    }
+
+    /// Takes a node away, with everything in it.
+    pub fn remove(&mut self, id: Id) {
+        let Some(parent) = self.lives.get(&id).map(|l| l.node.parent) else { return };
+        if let Some(p) = self.lives.get_mut(&parent) {
+            p.kids.retain(|k| *k != id);
+        }
+        for gone in self.branch(id) {
+            if let Some(l) = self.lives.remove(&gone) {
+                if let Some(b) = l.body {
+                    self.world.remove_body(b);
+                }
+            }
+            for p in self.people.iter_mut().filter(|p| p.node == gone) {
+                p.node = 0;
+            }
+        }
+    }
+
+    /// A node and everything in it.
+    pub fn branch(&self, id: Id) -> Vec<Id> {
+        let mut out = vec![id];
+        let mut i = 0;
+        while i < out.len() {
+            if let Some(l) = self.lives.get(&out[i]) {
+                out.extend(&l.kids);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The first of that name in a node, those nearest first; 0 looks everywhere.
+    pub fn find(&self, inside: Id, name: &str) -> Option<Id> {
+        let top = if inside == 0 { self.top } else { inside };
+        self.branch(top).into_iter().skip((inside != 0) as usize).find(|id| self.lives.get(id).is_some_and(|l| l.node.name == name))
+    }
+    /// The one of that name nearest to a node in the tree: beside it, then further up.
+    pub fn near(&self, id: Id, name: &str) -> Option<Id> {
+        let mut at = id;
+        while at != 0 {
+            if let Some(found) = self.find(at, name) {
+                return Some(found);
+            }
+            at = self.lives.get(&at)?.node.parent;
+        }
+        None
+    }
+    /// All of a group.
+    pub fn group(&self, group: &str) -> Vec<Id> {
+        self.lives.iter().filter(|(_, l)| l.node.groups.iter().any(|g| g == group)).map(|(id, _)| *id).collect()
+    }
+    /// Somebody who plays.
+    pub fn person(&self, id: u8) -> Option<&Person> {
+        self.people.iter().find(|p| p.id == id)
+    }
+    /// The same, to be changed.
+    pub fn person_mut(&mut self, id: u8) -> Option<&mut Person> {
+        self.people.iter_mut().find(|p| p.id == id)
+    }
+    /// The button of that name.
+    pub fn action(&self, name: &str) -> Option<usize> {
+        self.project.about.actions.iter().position(|a| a.id == name)
+    }
+    /// Is a button of theirs down; has it just been pressed?
+    pub fn button(&self, person: u8, name: &str) -> (bool, bool, bool) {
+        let (Some(p), Some(i)) = (self.person(person), self.action(name)) else { return (false, false, false) };
+        let held = |h: &Hands| h.held >> i & 1 == 1;
+        (held(&p.hands), p.hands.taps[i] != p.before.taps[i], !held(&p.hands) && held(&p.before))
+    }
+
+    /// Puts a node somewhere else in the world, at once.
+    pub fn put(&mut self, id: Id, at: Option<Vec3>, turn: Option<Quat>) {
+        let Some(l) = self.lives.get(&id) else { return };
+        let on = self.lives.get(&l.node.parent).map_or(Spot::default(), |p| p.spot);
+        let mut place = l.node.place;
+        if let Some(at) = at.filter(|a| a.is_finite()) {
+            place.at = on.inward(at);
+        }
+        if let Some(turn) = turn.filter(|t| t.is_finite()) {
+            place.turn = degrees(on.turn.inverse() * turn);
+        }
+        self.place(id, place);
+    }
+
+    /// Puts a node somewhere else, seen from what it stands in.
+    pub fn place(&mut self, id: Id, place: Place) {
+        let Some(l) = self.lives.get_mut(&id) else { return };
+        if !(place.at.is_finite() && place.turn.is_finite() && place.size.is_finite()) || l.node.place == place {
+            return;
+        }
+        let (resized, turned) = (l.node.place.size != place.size, l.node.place.turn != place.turn);
+        l.node.place = place;
+        if turned {
+            l.walk.facing = place.turn.y;
+        }
+        let parent = l.node.parent;
+        let on = self.lives.get(&parent).map_or(Spot::default(), |p| p.spot);
+        self.settle(id, on);
+        for i in self.branch(id) {
+            let Some(l) = self.lives.get_mut(&i) else { continue };
+            l.stale |= resized;
+            if let Some(b) = l.body.and_then(|b| self.world.bodies.get_mut(b)) {
+                b.set_position(pose(l.spot.at, l.spot.turn), true);
+            }
+        }
+    }
+
+    /// Changes a property. False if there is none like that.
+    pub fn set(&mut self, id: Id, name: &str, value: Value) -> bool {
+        let Some(l) = self.lives.get_mut(&id) else { return false };
+        let was = l.node.props.get(name).cloned();
+        if !l.node.set(name, value) {
+            return false;
+        }
+        if l.node.props.get(name) == was.as_ref() {
+            return true;
+        }
+        match (l.node.kind, name) {
+            (_, "clip") => l.clock = 0.0,
+            (Kind::Timer | Kind::Spawner | Kind::Mover, _) if name == "on" => l.clock = 0.0,
+            (Kind::Sky, _) => {
+                l.look += 1;
+                self.weather();
+            }
+            (Kind::Choices, "open") => {}
+            (k, "shape" | "size" | "model" | "grip" | "bounce" | "mass" | "drag" | "turn_drag" | "weight" | "upright" | "quick" | "one_way" | "tall" | "wide" | "ghost") if k.solid() || k == Kind::Walker || k == Kind::Zone => l.stale = true,
+            (Kind::Grid | Kind::Land, _) => {
+                if name == "cells" {
+                    l.laid = Some(l.node.get("cells").cells().iter().map(|c| (c.at, (c.tile, c.turn))).collect());
+                }
+                l.look += 1;
+                l.stale = true;
+            }
+            (Kind::Joint, _) => {
+                if let Some(j) = l.joint.take() {
+                    self.world.remove_impulse_joint(j);
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Lays a cell of a grid, or takes it. `None` takes.
+    pub fn lay(&mut self, id: Id, at: IVec3, tile: Option<(u8, u8)>) {
+        let Some(l) = self.lives.get_mut(&id) else { return };
+        let Some(laid) = &mut l.laid else { return };
+        let Ok(at) = at.to_array().map(i16::try_from).into_iter().collect::<Result<Vec<_>, _>>() else { return };
+        let at = [at[0], at[1], at[2]];
+        let was = match tile {
+            Some(t) => laid.insert(at, t),
+            None => laid.remove(&at),
+        };
+        if was != tile {
+            l.look += 1;
+            l.stale = true;
+            let (t, turn) = tile.unwrap_or((0, 0));
+            self.tell(None, Show::Lay(id, vec![(Cell { at, tile: t, turn }, tile.is_some())]));
+        }
+    }
+
+    /// Works out where a branch is in the world.
+    pub fn settle(&mut self, id: Id, on: Spot) {
+        let mut todo = vec![(id, on)];
+        while let Some((id, on)) = todo.pop() {
+            let Some(l) = self.lives.get_mut(&id) else { continue };
+            l.spot = l.node.place.upon(&on);
+            let spot = l.spot;
+            todo.extend(l.kids.iter().map(|k| (*k, spot)));
+        }
+    }
+
+    // ---- Players ----------------------------------------------------------------------------
+
+    /// Puts a player into the world at a start, or back there. Gives the node.
+    pub fn bring(&mut self, person: u8) -> Option<Id> {
+        let p = self.person(person)?;
+        let (team, old) = (p.team as f32, p.node);
+        let starts: Vec<Id> = self.lives.iter().filter(|(_, l)| l.node.kind == Kind::Start && [0.0, team].contains(&l.node.number("team"))).map(|(id, _)| *id).collect();
+        let start = *starts.get(person as usize % starts.len().max(1))?;
+        let l = &self.lives[&start];
+        let (scene, spot, apart) = (l.node.text("scene"), l.spot, l.node.number("apart"));
+        // Beside one another: 0, 1, -1, 2, -2...
+        let n = (person as usize / starts.len()) as f32;
+        let side = if n % 2.0 == 1.0 { (n + 1.0) * 0.5 } else { -n * 0.5 };
+        let at = spot.at + spot.turn * Vec3::X * side * apart;
+        if self.lives.contains_key(&old) {
+            self.put(old, Some(at), Some(spot.turn));
+            if let Some(l) = self.lives.get_mut(&old) {
+                (l.velocity, l.walk.airborne, l.walk.on) = (Vec3::ZERO, 0.0, 0);
+                l.was = l.spot;
+            }
+            return Some(old);
+        }
+        let id = self.grow(&scene, Place { at, turn: degrees(spot.turn), size: Vec3::ONE }, self.top, Some(person), 0)?;
+        if let Some(l) = self.lives.get_mut(&id) {
+            l.was = l.spot;
+        }
+        self.person_mut(person)?.node = id;
+        Some(id)
+    }
+    /// Somebody comes in while it runs, or is there from the start.
+    pub fn join(&mut self, person: Person) -> Option<Id> {
+        let id = person.id;
+        self.people.retain(|p| p.id != id);
+        self.people.push(person);
+        self.people.sort_by_key(|p| p.id);
+        if self.top != 0 && !self.mirror { self.bring(id) } else { None }
+    }
+    /// Somebody goes.
+    pub fn leave(&mut self, person: u8) {
+        if let Some(node) = self.person(person).map(|p| p.node) {
+            self.remove(node);
+        }
+        self.people.retain(|p| p.id != person);
+    }
+
+    // ---- What is solid ----------------------------------------------------------------------
+
+    /// The form of something solid, and where its middle is seen from the node.
+    fn form(&self, node: &Node, size: Vec3) -> Option<(SharedShape, Vec3)> {
+        let whole = (node.vec("size") * size).abs().max(Vec3::splat(0.01));
+        let half = whole * 0.5;
+        Some(match node.text("shape").as_str() {
+            "ball" => (SharedShape::ball(whole.max_element() * 0.5), Vec3::ZERO),
+            "can" => (SharedShape::cylinder(half.y, half.x.max(half.z)), Vec3::ZERO),
+            "capsule" => {
+                let r = half.x.max(half.z);
+                (SharedShape::capsule_y((half.y - r).max(0.01), r), Vec3::ZERO)
+            }
+            "ramp" => {
+                let h = half;
+                let corners = [[-h.x, -h.y, -h.z], [h.x, -h.y, -h.z], [-h.x, -h.y, h.z], [h.x, -h.y, h.z], [-h.x, h.y, -h.z], [h.x, h.y, -h.z]].map(|c| v(c.into()));
+                (SharedShape::convex_hull(&corners)?, Vec3::ZERO)
+            }
+            "model" => {
+                let (lo, hi) = self.project.models.get(&node.text("model"))?.bounds();
+                let half = ((hi - lo) * size * 0.5).abs().max(Vec3::splat(0.01));
+                (SharedShape::cuboid(half.x, half.y, half.z), (hi + lo) * 0.5 * size)
+            }
+            _ => (SharedShape::cuboid(half.x, half.y, half.z), Vec3::ZERO),
+        })
+    }
+
+    /// Everything of a grid that is solid.
+    fn tiles(&self, l: &Live) -> Vec<Collider> {
+        let (set, size) = (self.project.tiles_of(&l.node.text("tiles")), l.node.number("cell") * l.spot.size);
+        let laid = l.laid.iter().flatten();
+        let middle = |at: &[i16; 3]| (Vec3::new(at[0] as f32, at[1] as f32, at[2] as f32) + 0.5) * size;
+        let (mut full, mut out) = (Vec::new(), Vec::new());
+        for (at, (tile, turn)) in laid {
+            let Some(t) = set.tiles.get(*tile as usize).filter(|t| t.solid) else { continue };
+            let quarter = Quat::from_rotation_y(*turn as f32 * std::f32::consts::FRAC_PI_2);
+            match t.form {
+                crate::assets::Lay::Full => full.push(rapier3d::math::IVector::new(at[0] as i32, at[1] as i32, at[2] as i32)),
+                crate::assets::Lay::Ramp => {
+                    let h = size * 0.5;
+                    let corners = [[-h.x, -h.y, -h.z], [h.x, -h.y, -h.z], [-h.x, -h.y, h.z], [h.x, -h.y, h.z], [-h.x, h.y, -h.z], [h.x, h.y, -h.z]].map(|c| v(c.into()));
+                    out.extend(ColliderBuilder::convex_hull(&corners).map(|c| c.position(pose(middle(at), quarter)).build()));
+                }
+                form => {
+                    let (mid, fills) = form.fills();
+                    let h = fills * size * 0.5;
+                    out.push(ColliderBuilder::cuboid(h.x, h.y, h.z).position(pose(middle(at) + quarter * (mid * size), quarter)).build());
+                }
+            }
+        }
+        if !full.is_empty() {
+            out.push(ColliderBuilder::voxels(v(size), &full).build());
+        }
+        out
+    }
+
+    /// Makes what is solid about a node anew.
+    fn harden(&mut self, id: Id) {
+        let Some(l) = self.lives.get_mut(&id) else { return };
+        l.stale = false;
+        let (old, kind) = (l.body.take(), l.node.kind);
+        let was = old.and_then(|b| self.world.remove_body(b));
+        let l = &self.lives[&id];
+        let (n, spot) = (&l.node, l.spot);
+        let mut mark = id as u128;
+        let mut shape = None;
+        let mut parts: Vec<Collider> = Vec::new();
+        let builder = match kind {
+            Kind::Solid | Kind::Mover | Kind::Body => {
+                let Some((form, mid)) = self.form(n, spot.size) else { return };
+                if n.on("one_way") {
+                    mark |= ONE_WAY;
+                }
+                let mut c = ColliderBuilder::new(form.clone()).translation(v(mid)).friction(n.number("grip")).restitution(n.number("bounce"));
+                if kind == Kind::Body {
+                    c = c.mass(n.number("mass"));
+                }
+                parts.push(c.build());
+                shape = Some(form);
+                match kind {
+                    Kind::Body => {
+                        let mut b = RigidBodyBuilder::dynamic().linear_damping(n.number("drag")).angular_damping(n.number("turn_drag")).gravity_scale(n.number("weight")).ccd_enabled(n.on("quick"));
+                        let (velocity, turning) = was.as_ref().map_or((l.velocity, Vec3::ZERO), |w| (g(w.linvel()), g(w.angvel())));
+                        b = b.linvel(v(velocity)).angvel(v(turning));
+                        if n.on("upright") {
+                            b = b.enabled_rotations(false, true, false);
+                        }
+                        if self.flat {
+                            b = b.enabled_translations(true, true, false).enabled_rotations(false, false, !n.on("upright"));
+                        }
+                        if self.mirror { RigidBodyBuilder::kinematic_position_based() } else { b }
+                    }
+                    Kind::Mover => RigidBodyBuilder::kinematic_position_based(),
+                    _ => RigidBodyBuilder::fixed(),
+                }
+            }
+            Kind::Walker => {
+                let (tall, wide) = ((n.number("tall") * spot.size.y).max(0.05), (n.number("wide") * spot.size.x).max(0.02));
+                let r = wide.min(tall * 0.5 - 0.001);
+                let form = SharedShape::capsule_y((tall * 0.5 - r).max(0.001), r);
+                if n.on("ghost") {
+                    mark |= GHOST;
+                }
+                if l.owner.is_some() {
+                    mark |= PLAYERS;
+                }
+                parts.push(ColliderBuilder::new(form.clone()).translation(v(Vec3::Y * tall * 0.5)).friction(0.2).build());
+                shape = Some(form);
+                RigidBodyBuilder::kinematic_position_based()
+            }
+            Kind::Zone => {
+                let form = self.form(n, spot.size).map(|f| f.0);
+                if let Some(l) = self.lives.get_mut(&id) {
+                    l.shape = form;
+                }
+                return;
+            }
+            Kind::Grid => {
+                parts = self.tiles(l);
+                RigidBodyBuilder::fixed()
+            }
+            Kind::Land => {
+                let relief = Relief::of(n);
+                let points = (0..relief.points * relief.points).map(|i| v(relief.point(i % relief.points, i / relief.points) * spot.size)).collect();
+                parts.extend(ColliderBuilder::trimesh_with_flags(points, relief.triangles().collect(), TriMeshFlags::FIX_INTERNAL_EDGES).ok().map(|c| c.build()));
+                RigidBodyBuilder::fixed()
+            }
+            _ => return,
+        };
+        let body = self.world.insert_body(builder.pose(pose(spot.at, spot.turn)).user_data(mark));
+        for mut c in parts {
+            c.user_data = mark;
+            self.world.insert_collider(c, Some(body));
+        }
+        if let Some(l) = self.lives.get_mut(&id) {
+            (l.body, l.shape) = (Some(body), shape);
+        }
+    }
+
+    /// Bodies are held together once both are there.
+    fn tie(&mut self, id: Id) {
+        let l = &self.lives[&id];
+        let n = &l.node;
+        let whom = |name: String, or: Id| if name.is_empty() { Some(or) } else { self.near(id, &name) };
+        let (Some(a), Some(b)) = (whom(n.text("a"), n.parent), whom(n.text("b"), 0)) else { return };
+        let Some(first) = self.lives.get(&a).and_then(|l| l.body) else { return };
+        let second = if b == 0 { None } else { self.lives.get(&b).and_then(|l| l.body) };
+        if b != 0 && second.is_none() {
+            return;
+        }
+        let (spot, axis) = (l.spot, l.spot.turn * n.vec("axis").normalize_or(Vec3::Z));
+        let from = |s: &Spot| (s.turn.inverse() * (spot.at - s.at), s.turn.inverse() * axis);
+        let sa = self.lives[&a].spot;
+        let sb = if b == 0 { Spot { at: spot.at, ..Spot::default() } } else { self.lives[&b].spot };
+        let ((pa, xa), (pb, xb)) = (from(&sa), from(&sb));
+        let (power, motor, length) = (n.number("power"), n.number("motor"), n.number("length"));
+        let unit = |x: Vec3| v(x).normalize();
+        let mut joint: GenericJoint = match n.text("how").as_str() {
+            "ball" => SphericalJointBuilder::new().local_anchor1(v(pa)).local_anchor2(v(pb)).build().into(),
+            "spring" => SpringJointBuilder::new(length, power, power.sqrt()).local_anchor1(v(pa)).local_anchor2(v(pb)).build().into(),
+            "slide" => {
+                let j = PrismaticJointBuilder::new(unit(xa)).local_anchor1(v(pa)).local_anchor2(v(pb)).limits([-length, length]);
+                if motor != 0.0 { j.motor_velocity(motor, power) } else { j }.build().into()
+            }
+            "rope" => RopeJointBuilder::new(length).local_anchor1(v(pa)).local_anchor2(v(pb)).build().into(),
+            "stiff" => FixedJointBuilder::new().local_frame1(pose(pa, sa.turn.inverse())).local_frame2(pose(pb, sb.turn.inverse())).build().into(),
+            _ => {
+                let j = RevoluteJointBuilder::new(unit(xa)).local_anchor1(v(pa)).local_anchor2(v(pb));
+                if motor != 0.0 { j.motor_velocity(motor, power) } else { j }.build().into()
+            }
+        };
+        if n.is("how", "hinge") || n.is("how", "slide") {
+            // Each side has its own idea of the axle.
+            joint.set_local_axis1(unit(xa));
+            joint.set_local_axis2(unit(xb));
+        }
+        joint.contacts_enabled = false;
+        let second = second.unwrap_or_else(|| self.world.insert_body(RigidBodyBuilder::fixed().translation(v(spot.at))));
+        let made = self.world.insert_impulse_joint(first, second, joint);
+        if let Some(l) = self.lives.get_mut(&id) {
+            l.joint = Some(made);
+        }
+    }
+
+    /// Whether a walker, whose feet are here and who rises or falls so, passes through that.
+    fn passes(&self, me: Id, players: bool, feet: f32, rising: bool, c: &Collider) -> bool {
+        let mark = c.user_data;
+        let id = mark as u32;
+        if id == me || mark & GHOST != 0 || (players && mark & PLAYERS != 0) {
+            return true;
+        }
+        if mark & ONE_WAY != 0 {
+            let top = c.compute_aabb().maxs.y;
+            return rising || feet < top - 0.12;
+        }
+        false
+    }
+
+    /// What a line first meets: the node, how far, and which way that looks.
+    pub fn ray(&self, from: Vec3, way: Vec3, far: f32, but: &[Id], only: Option<&str>) -> Option<(Id, f32, Vec3)> {
+        let way = way.normalize_or_zero();
+        if way == Vec3::ZERO || !from.is_finite() {
+            return None;
+        }
+        let ok = |_, c: &Collider| {
+            let id = c.user_data as u32;
+            !but.contains(&id) && only.is_none_or(|g| self.lives.get(&id).is_some_and(|l| l.node.groups.iter().any(|x| x == g)))
+        };
+        let (c, hit) = self.world.cast_ray_and_get_normal(&Ray::new(v(from), v(way)), far, true, QueryFilter::default().predicate(&ok))?;
+        Some((self.world.colliders.get(c)?.user_data as u32, hit.time_of_impact, g(hit.normal)))
+    }
+
+    /// Walkers and bodies within so far of a place, nearest first.
+    pub fn around(&self, at: Vec3, far: f32) -> Vec<Id> {
+        let mut out: Vec<(f32, Id)> = self.lives.iter().filter(|(_, l)| matches!(l.node.kind, Kind::Walker | Kind::Body)).map(|(id, l)| (self.middle(l).distance(at), *id)).filter(|(d, _)| *d <= far).collect();
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// The middle of something; a walker is measured from its feet.
+    pub fn middle(&self, l: &Live) -> Vec3 {
+        if l.node.kind == Kind::Walker { l.spot.at + Vec3::Y * l.node.number("tall") * l.spot.size.y * 0.5 } else { l.spot.at }
+    }
+
+    /// Pushes a body or a walker: metres a second it gets at once.
+    pub fn shove(&mut self, id: Id, push: Vec3, at: Option<Vec3>) {
+        let Some(l) = self.lives.get_mut(&id) else { return };
+        if !push.is_finite() {
+            return;
+        }
+        l.velocity += push;
+        if let Some(b) = l.body.and_then(|b| self.world.bodies.get_mut(b)).filter(|b| b.is_dynamic()) {
+            let mass = b.mass();
+            match at {
+                Some(at) => b.apply_impulse_at_point(v(push * mass), v(at), true),
+                None => b.apply_impulse(v(push * mass), true),
+            }
+        } else if push.y > 0.0 {
+            l.walk.grounded = false;
+            l.walk.on = 0;
+            l.walk.rising = false;
+        }
+    }
+    /// Gives a body or a walker this speed.
+    pub fn fling(&mut self, id: Id, velocity: Vec3) {
+        let Some(l) = self.lives.get_mut(&id) else { return };
+        if !velocity.is_finite() {
+            return;
+        }
+        if velocity.y > 0.0 {
+            (l.walk.grounded, l.walk.on, l.walk.rising) = (false, 0, false);
+        }
+        l.velocity = velocity;
+        if let Some(b) = l.body.and_then(|b| self.world.bodies.get_mut(b)).filter(|b| b.is_dynamic()) {
+            b.set_linvel(v(velocity), true);
+        }
+    }
+    /// How a body turns, in radians a second; and giving it that.
+    pub fn turning(&mut self, id: Id, to: Option<Vec3>) -> Vec3 {
+        let Some(b) = self.lives.get(&id).and_then(|l| l.body).and_then(|b| self.world.bodies.get_mut(b)) else { return Vec3::ZERO };
+        if let Some(t) = to.filter(|t| t.is_finite() && b.is_dynamic()) {
+            b.set_angvel(v(t), true);
+        }
+        g(b.angvel())
+    }
+    /// Makes a walker jump, if it has a jump left or `anyway`.
+    pub fn jump(&mut self, id: Id, high: Option<f32>, anyway: bool) -> bool {
+        let gravity = self.gravity;
+        let Some(l) = self.lives.get_mut(&id).filter(|l| l.node.kind == Kind::Walker) else { return false };
+        let high = high.unwrap_or_else(|| l.node.number("jump"));
+        let left = if l.walk.grounded || l.walk.airborne < FORGIVING && l.walk.jumped == 0 { true } else { l.walk.jumped.max(1) < l.node.number("jumps") as u32 };
+        if !(left || anyway) || high <= 0.0 {
+            return false;
+        }
+        let fall = (gravity * l.node.number("weight")).abs().max(1.0);
+        l.velocity.y = (2.0 * fall * high).sqrt() * (gravity * l.node.number("weight")).signum();
+        let first = l.walk.grounded || l.walk.airborne < FORGIVING && l.walk.jumped == 0;
+        l.walk.jumped = if first { 1 } else { l.walk.jumped.max(1) + 1 };
+        (l.walk.grounded, l.walk.rising, l.walk.asked, l.walk.on) = (false, true, 9.0, 0);
+        self.signal(id, "jumped", vec![]);
+        true
+    }
+
+    fn harden_all(&mut self) -> bool {
+        let stale: Vec<Id> = self.lives.iter().filter(|(_, l)| l.stale).map(|(id, _)| *id).collect();
+        stale.iter().for_each(|id| self.harden(*id));
+        !stale.is_empty()
+    }
+    /// Makes what is new solid at once, so that it can be asked for before the next step.
+    pub fn solidify(&mut self) {
+        /// So little that nothing moves.
+        const NOTHING: f32 = 1e-5;
+        if self.harden_all() {
+            self.world.integration_parameters.dt = NOTHING;
+            self.world.step();
+        }
+    }
+
+    // ---- A step -----------------------------------------------------------------------------
+
+    /// One step of [`DT`].
+    pub fn step(&mut self) {
+        let dt = DT * self.pace.clamp(0.0, 4.0);
+        self.time += dt;
+        for l in self.lives.values_mut() {
+            l.was = l.spot;
+        }
+        self.waiting = self.lives.values().any(|l| l.node.kind == Kind::Choices && l.node.on("open") && !l.node.hidden);
+        if self.waiting || self.ended.is_some() {
+            return;
+        }
+        self.clocks(dt);
+        self.settle(self.top, Spot::default());
+        self.harden_all();
+        // What is moved by hand carries its solid along; and it becomes one that can push.
+        for l in self.lives.values() {
+            let Some(b) = l.body.filter(|_| l.node.kind != Kind::Body && l.node.kind != Kind::Walker && l.spot != l.was).and_then(|b| self.world.bodies.get_mut(b)) else { continue };
+            if b.is_fixed() {
+                b.set_body_type(RigidBodyType::KinematicPositionBased, true);
+            }
+            b.set_next_kinematic_position(pose(l.spot.at, l.spot.turn));
+        }
+        let ids: Vec<Id> = self.lives.keys().copied().collect();
+        for id in &ids {
+            let l = &self.lives[id];
+            match l.node.kind {
+                Kind::Walker => self.walk(*id, dt),
+                Kind::Joint if l.joint.is_none() && !self.mirror => self.tie(*id),
+                _ => {}
+            }
+        }
+        if dt > 0.0 {
+            self.world.integration_parameters.dt = dt;
+            self.world.step();
+        }
+        if !self.mirror {
+            self.bodies(&ids);
+        }
+        self.settle(self.top, Spot::default());
+        if !self.mirror {
+            self.notice(&ids);
+            self.fallen(&ids);
+        }
+    }
+
+    /// Timers, spawners, movers and movements.
+    fn clocks(&mut self, dt: f32) {
+        let ids: Vec<Id> = self.lives.iter().filter(|(_, l)| matches!(l.node.kind, Kind::Timer | Kind::Spawner | Kind::Mover | Kind::Model | Kind::Sprite | Kind::Picture | Kind::Sound)).map(|(id, _)| *id).collect();
+        for id in ids {
+            let Some(l) = self.lives.get_mut(&id) else { continue };
+            let was = l.clock;
+            l.clock += dt * if l.node.kind == Kind::Model { l.node.number("pace") } else { 1.0 };
+            let n = &l.node;
+            match n.kind {
+                Kind::Timer if !self.mirror => {
+                    if !n.on("on") {
+                        l.clock = 0.0;
+                    } else if l.clock >= n.number("seconds") {
+                        l.clock -= n.number("seconds");
+                        if !n.on("again") {
+                            l.node.set("on", false);
+                        }
+                        self.signal(id, "done", vec![]);
+                    }
+                }
+                Kind::Spawner if !self.mirror => self.spawn(id),
+                Kind::Mover if !self.mirror => self.travel(id, dt),
+                Kind::Model if !self.mirror && !n.is("clip", "") => {
+                    let clip = n.text("clip");
+                    let ends = self.project.models.get(&n.text("model")).and_then(|m| m.clips.iter().find(|c| c.name == clip)).filter(|c| !c.again).map(|c| c.seconds);
+                    if ends.is_some_and(|e| was < e && l.clock >= e) {
+                        self.signal(id, "clip_done", vec![Told::Value(clip.into())]);
+                    }
+                }
+                Kind::Sound if !self.mirror => {
+                    let (again, now) = (n.number("again"), n.on("now"));
+                    if now && !n.hidden && (l.count == 0.0 || again > 0.0 && l.clock >= again) {
+                        (l.count, l.clock) = (1.0, 0.0);
+                        let (sound, at, volume, pitch) = (n.text("sound"), (!n.on("everywhere")).then_some(l.spot.at), n.number("volume"), n.number("pitch"));
+                        self.tell(None, Show::Sound(sound, at, volume, pitch));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn spawn(&mut self, id: Id) {
+        let l = &self.lives[&id];
+        let n = &l.node;
+        let (total, most, spread, spot, scene) = (n.number("total"), n.number("most") as usize, n.number("spread"), l.spot, n.text("scene"));
+        let alive: Vec<Id> = l.spawned.iter().copied().filter(|s| self.lives.contains_key(s)).collect();
+        let over = total > 0.0 && l.count >= total;
+        let emptied = over && !l.spawned.is_empty() && alive.is_empty();
+        let due = n.on("on") && l.clock >= n.number("every") && alive.len() < most && !over;
+        let wait = !due && alive.len() >= most;
+        if let Some(l) = self.lives.get_mut(&id) {
+            l.spawned = alive;
+            if due || wait {
+                l.clock = 0.0;
+            }
+        }
+        if emptied {
+            self.signal(id, "empty", vec![]);
+        }
+        if due {
+            let (a, r) = (self.dice.range(0.0, std::f32::consts::TAU), spread * self.dice.unit().sqrt());
+            let off = if self.flat { Vec3::X * self.dice.range(-spread, spread) } else { Vec3::new(a.cos() * r, 0.0, a.sin() * r) };
+            if let Some(new) = self.grow(&scene, Place { at: spot.at + off, turn: degrees(spot.turn), size: Vec3::ONE }, self.top, None, 0) {
+                if let Some(l) = self.lives.get_mut(&id) {
+                    l.spawned.push(new);
+                    l.count += 1.0;
+                }
+                self.signal(id, "spawned", vec![Told::Node(new)]);
+            }
+        }
+    }
+
+    /// Movers go along their paths and turn.
+    fn travel(&mut self, id: Id, dt: f32) {
+        let Some(l) = self.lives.get_mut(&id).filter(|l| l.node.on("on")) else { return };
+        let (n, t) = (&mut l.node, &mut l.trip);
+        let turning = n.vec("spin");
+        if turning != Vec3::ZERO {
+            // Around y or z alone the degrees just go up; else it has to be worked out.
+            let simple = turning.x == 0.0 && (turning.y == 0.0 || turning.z == 0.0);
+            n.place.turn = if simple { (n.place.turn + turning * dt) % 360.0 } else { degrees(n.place.spin() * spin(turning * dt)) };
+        }
+        let points = n.get("path").points().to_vec();
+        let speed = n.number("speed");
+        if points.len() < 2 || speed <= 0.0 {
+            return;
+        }
+        let home = *t.home.get_or_insert(n.place.at);
+        if t.rest > 0.0 {
+            t.rest -= dt;
+            return;
+        }
+        let round = n.is("way", "round");
+        let legs = if round { points.len() } else { points.len() - 1 };
+        let (from, to) = if t.back { (t.leg + 1, t.leg) } else { (t.leg, t.leg + 1) };
+        let (a, b) = (points[from % points.len()], points[to % points.len()]);
+        t.along += dt * speed / a.distance(b).max(1e-3);
+        let k = t.along.min(1.0);
+        n.place.at = home + a.lerp(b, if n.on("soft") { k * k * (3.0 - 2.0 * k) } else { k });
+        if k < 1.0 {
+            return;
+        }
+        (t.along, t.rest) = (0.0, n.number("rest"));
+        let mut over = false;
+        if t.back {
+            if t.leg == 0 { t.back = false } else { t.leg -= 1 }
+        } else if t.leg + 1 < legs {
+            t.leg += 1;
+        } else if round {
+            t.leg = 0;
+        } else if n.is("way", "once") {
+            over = true;
+        } else {
+            t.back = true;
+        }
+        if over {
+            n.set("on", false);
+            *t = Trip::default();
+        }
+        self.signal(id, "arrive", vec![Told::Value(((to % points.len()) as f32 + 1.0).into())]);
+    }
+
+    /// Where a walker's player, its script or its path wants it to go: metres a second.
+    fn will(&mut self, id: Id, dt: f32) -> Vec3 {
+        let l = &self.lives[&id];
+        let n = &l.node;
+        let (speed, moves) = (n.number("speed"), n.text("moves"));
+        let me = l.owner.and_then(|o| self.person(o)).filter(|p| p.node == id || n.parent == p.node).map(|p| p.hands);
+        let mut want = l.walk.push;
+        let mut path = l.walk.path.clone();
+        let mut arrived = false;
+        if let Some(next) = path.first().copied() {
+            let mut to = next - l.spot.at;
+            if moves != "fly" {
+                to.y = 0.0;
+            }
+            if to.length() < (speed * dt * 1.5).max(0.25) {
+                path.remove(0);
+                arrived = path.is_empty();
+            }
+            want = to.normalize_or_zero();
+        }
+        let mut facing = None;
+        let mut roll = l.walk.roll;
+        if let Some(h) = me.filter(|_| moves != "script") {
+            let around = Quat::from_rotation_y(h.yaw);
+            let step = h.step.clamp_length_max(1.0);
+            want = match moves.as_str() {
+                "side" => Vec3::X * step.x,
+                "fly" => {
+                    let look = around * Quat::from_rotation_x(h.pitch);
+                    let up = self.action(&n.text("jump_with")).is_some_and(|i| h.held >> i & 1 == 1);
+                    look * Vec3::new(step.x, 0.0, -step.y) + Vec3::Y * up as u32 as f32
+                }
+                "drive" => {
+                    roll += (step.y * speed - roll) * (1.0 - (-n.number("snap") * 0.15 * dt).exp());
+                    let hold = (roll / speed.max(0.1)).clamp(-1.0, 1.0);
+                    facing = Some(l.walk.facing - step.x * hold.signum() * hold.abs().sqrt() * 130.0 * dt);
+                    spin(Vec3::Y * l.walk.facing) * Vec3::NEG_Z * roll / speed.max(0.1)
+                }
+                _ => around * Vec3::new(step.x, 0.0, -step.y),
+            };
+            if moves == "look" {
+                facing = Some(h.yaw.to_degrees());
+            }
+        }
+        let faces = n.on("faces") && moves != "look" && moves != "drive";
+        let Some(l) = self.lives.get_mut(&id) else { return Vec3::ZERO };
+        if faces && want.with_y(0.0).length() > 0.05 {
+            let to = (-want.x).atan2(-want.z).to_degrees();
+            let off = (to - l.walk.facing + 180.0).rem_euclid(360.0) - 180.0;
+            facing = Some(l.walk.facing + off * (1.0 - (-14.0 * dt).exp()));
+        }
+        if let Some(f) = facing {
+            l.walk.facing = f;
+            l.node.place.turn.y = f;
+        }
+        l.walk.roll = roll;
+        l.walk.path = path;
+        if arrived {
+            self.signal(id, "arrived", vec![]);
+        }
+        want.clamp_length_max(1.0) * speed
+    }
+
+    /// Moves a walker. This also runs on a guest's own machine for their own walker, so it uses
+    /// nothing a guest does not know.
+    pub fn walk(&mut self, id: Id, dt: f32) {
+        let l = &self.lives[&id];
+        if self.mirror && l.owner.is_none_or(|o| o != self.me) {
+            return;
+        }
+        let (Some(shape), Some(body)) = (l.shape.clone(), l.body) else { return };
+        let mine = l.owner.is_some_and(|o| self.person(o).is_some_and(|p| p.node == id));
+        // What it stands on takes it along.
+        let mut carried = Vec3::ZERO;
+        let mut swung = 0.0;
+        if let Some(on) = self.lives.get(&l.walk.on).filter(|on| on.spot != on.was) {
+            carried = on.spot.point(on.was.inward(l.spot.at)) - l.spot.at;
+            swung = degrees(on.spot.turn * on.was.turn.inverse()).y;
+        }
+        let jump = l.node.text("jump_with");
+        let (held, hit) = match l.owner.filter(|_| mine) {
+            Some(o) => {
+                let b = self.button(o, &jump);
+                (b.0, b.1)
+            }
+            None => (true, false),
+        };
+        let want = self.will(id, dt);
+        let gravity = self.gravity;
+        let Some(l) = self.lives.get_mut(&id) else { return };
+        l.walk.facing += swung;
+        l.node.place.turn.y += swung;
+        let n = &l.node;
+        let flies = n.is("moves", "fly");
+        let hold = 1.0 - (-n.number("snap") * if l.walk.grounded || flies { 1.0 } else { n.number("air") } * dt).exp();
+        l.walk.asked = if hit { 0.0 } else { l.walk.asked + dt };
+        let weight = n.number("weight");
+        let drops = gravity * weight;
+        if flies {
+            l.velocity += (want - l.velocity) * hold;
+        } else {
+            let flat = l.velocity.with_y(0.0);
+            l.velocity = (flat + (want.with_y(0.0) - flat) * hold).with_y(l.velocity.y - drops * dt);
+            if l.walk.rising && !held && l.velocity.y * drops > 0.0 {
+                l.velocity.y *= CUT;
+                l.walk.rising = false;
+            }
+        }
+        let (asked, jumps) = (l.walk.asked < FORGIVING, n.number("jump") > 0.0 && !flies && !n.is("moves", "drive"));
+        if asked && jumps && mine {
+            self.jump(id, None, false);
+        }
+        let flat_world = self.flat;
+        let Some(l) = self.lives.get(&id) else { return };
+        let n = &l.node;
+        let tall = n.number("tall") * l.spot.size.y;
+        let players = l.owner.is_some();
+        let (feet, rising) = (l.spot.at.y, l.velocity.y > 0.1);
+        let step = n.number("step");
+        let ok = |_, c: &Collider| !self.passes(id, players, feet, rising, c);
+        let queries = self.world.query_pipeline_with_filter(QueryFilter::default().exclude_rigid_body(body).predicate(&ok));
+        // (Everything solid still is where it was; what carries it is added at the end.)
+        let from = l.spot.at;
+        let wanted = l.velocity * dt;
+        let mut met: Vec<(Id, Vec3)> = Vec::new();
+        let moved = if n.on("ghost") && n.is("moves", "fly") {
+            wanted
+        } else {
+            let middle = from + Vec3::Y * tall * 0.5;
+            let came = Strider { world: queries, shape: shape.clone() }.go(middle, wanted, &Gait { step, grounded: l.walk.grounded, rising, flies });
+            met.extend(came.met.iter().filter_map(|(c, n)| Some((self.world.colliders.get(*c)?.user_data as u32, *n))));
+            let grounded = came.grounded && !rising;
+            let moved = came.at - middle;
+            let Some(l) = self.lives.get_mut(&id) else { return };
+            let fell = -l.velocity.y;
+            if grounded && !l.walk.grounded && l.walk.airborne > 0.06 {
+                self.signal(id, "landed", vec![Told::Value(fell.max(0.0).into())]);
+            }
+            let Some(l) = self.lives.get_mut(&id) else { return };
+            if grounded {
+                (l.walk.airborne, l.walk.jumped, l.walk.rising) = (0.0, 0, false);
+                l.velocity.y = l.velocity.y.max(-1.0);
+            } else {
+                l.walk.airborne += dt;
+                // A head against the ceiling.
+                if wanted.y > 1e-4 && moved.y < wanted.y * 0.4 {
+                    l.velocity.y = 0.0;
+                }
+            }
+            l.walk.grounded = grounded;
+            // Running into a wall takes the speed.
+            for a in [0, 2] {
+                if wanted[a].abs() > 1e-4 && (moved[a] / wanted[a]) < 0.25 {
+                    l.velocity[a] *= 0.5;
+                }
+            }
+            moved
+        };
+        let mut at = from + moved + carried;
+        if flat_world {
+            // Nobody leaves their plane.
+            at.z = self.lives[&id].spot.at.z;
+        }
+        // What it stands on: straight below.
+        let on = if self.lives[&id].walk.grounded { self.ray(at + Vec3::Y * 0.2, Vec3::NEG_Y, 0.6, &[id], None).map(|h| h.0).filter(|o| self.lives.get(o).is_some_and(|l| l.node.kind != Kind::Body)) } else { None };
+        let on = on.or_else(|| self.lives[&id].walk.grounded.then(|| met.iter().map(|m| m.0).find(|m| self.lives.get(m).is_some_and(|l| matches!(l.node.kind, Kind::Mover | Kind::Solid)))).flatten());
+        let parent = self.lives[&id].node.parent;
+        let base = self.lives.get(&parent).map_or(Spot::default(), |p| p.spot);
+        let turn = Quat::from_rotation_y(self.lives[&id].walk.facing.to_radians());
+        let push = self.lives[&id].node.number("push");
+        if let Some(l) = self.lives.get_mut(&id) {
+            l.walk.on = on.unwrap_or(0);
+            l.node.place.at = base.inward(at);
+            l.spot = Spot { at, turn: if l.node.place.turn.x == 0.0 && l.node.place.turn.z == 0.0 { base.turn * turn } else { base.turn * l.node.place.spin() }, size: l.spot.size };
+            if let Some(b) = self.world.bodies.get_mut(body) {
+                b.set_next_kinematic_position(pose(l.spot.at, l.spot.turn));
+            }
+        }
+        if self.mirror {
+            return;
+        }
+        for (other, normal) in met {
+            self.meet(id, other);
+            // Bodies in the way are pushed.
+            let away = -normal.with_y(normal.y.min(0.0) * 0.2);
+            let speed = want.length().max(0.5) * push;
+            let Some(b) = self.lives.get(&other).filter(|l| l.node.kind == Kind::Body).and_then(|l| l.body).and_then(|b| self.world.bodies.get_mut(b)) else { continue };
+            let already = g(b.linvel()).dot(away.normalize_or_zero());
+            if normal.y < 0.7 && already < speed {
+                // A person of 70 kg pushes a light thing along and a heavy one hardly.
+                let share = 70.0 / (70.0 + b.mass());
+                b.apply_impulse(v(away.normalize_or_zero() * (speed - already) * b.mass() * share * 0.35), true);
+            }
+        }
+        if let Some(l) = self.lives.get_mut(&id) {
+            l.walk.touching.retain(|_, t| {
+                *t -= 1;
+                *t > 0
+            });
+        }
+    }
+
+    /// Two that touch hear of it once, not every step.
+    fn meet(&mut self, a: Id, b: Id) {
+        let Some(l) = self.lives.get_mut(&a) else { return };
+        if l.walk.touching.insert(b, 8).is_none() {
+            let speed = l.velocity.length();
+            self.signal(a, "touch", vec![Told::Node(b), Told::Value(speed.into())]);
+            self.signal(b, "touch", vec![Told::Node(a), Told::Value(speed.into())]);
+        }
+    }
+
+    /// Takes over where the physics has put the bodies.
+    fn bodies(&mut self, ids: &[Id]) {
+        let mut hits: Vec<(Id, Id, f32)> = Vec::new();
+        for id in ids {
+            let Some(l) = self.lives.get(id).filter(|l| l.node.kind == Kind::Body) else { continue };
+            let Some((h, b)) = l.body.and_then(|h| Some((h, self.world.bodies.get(h)?))) else { continue };
+            let (at, turn, velocity) = (g(b.translation()), turn_of(b.rotation()), g(b.linvel()));
+            let base = self.lives.get(&l.node.parent).map_or(Spot::default(), |p| p.spot);
+            let before = l.velocity;
+            let mut now = Vec::new();
+            if !b.is_sleeping() {
+                for c in self.world.bodies[h].colliders() {
+                    for pair in self.world.contact_pairs_with(*c).filter(|p| p.has_any_active_contact()) {
+                        let other = if pair.collider1 == *c { pair.collider2 } else { pair.collider1 };
+                        now.extend(self.world.colliders.get(other).map(|o| o.user_data as u32));
+                    }
+                }
+            }
+            let Some(l) = self.lives.get_mut(id) else { continue };
+            l.node.place.at = base.inward(at);
+            l.node.place.turn = degrees(base.turn.inverse() * turn);
+            l.velocity = velocity;
+            let speed = before.distance(velocity);
+            for o in now {
+                if l.walk.touching.insert(o, 6).is_none() {
+                    hits.push((*id, o, speed));
+                }
+            }
+            l.walk.touching.retain(|_, t| {
+                *t -= 1;
+                *t > 0
+            });
+        }
+        for (a, b, speed) in hits {
+            self.signal(a, "touch", vec![Told::Node(b), Told::Value(speed.into())]);
+            if self.lives.get(&b).is_some_and(|l| l.node.kind != Kind::Body) {
+                self.signal(b, "touch", vec![Told::Node(a), Told::Value(speed.into())]);
+            }
+        }
+    }
+
+    /// Zones see who is in them.
+    fn notice(&mut self, ids: &[Id]) {
+        for id in ids {
+            let Some(l) = self.lives.get(id).filter(|l| l.node.kind == Kind::Zone && !l.stale) else { continue };
+            let Some(shape) = &l.shape else { continue };
+            let (only, walls) = (l.node.text("only"), l.node.on("walls"));
+            let mut now: Vec<Id> = Vec::new();
+            if !l.node.hidden {
+                let at = pose(l.spot.at, l.spot.turn);
+                let queries = self.world.query_pipeline();
+                now = queries.intersect_shape(at, &*shape.0).map(|(_, c)| c.user_data as u32).filter(|o| self.lives.get(o).is_some_and(|o| {
+                    (walls || matches!(o.node.kind, Kind::Walker | Kind::Body)) && (only.is_empty() || o.node.groups.contains(&only) || (walls && !matches!(o.node.kind, Kind::Walker | Kind::Body)))
+                })).collect();
+                now.sort();
+                now.dedup();
+            }
+            let was = l.inside.clone();
+            if was == now {
+                continue;
+            }
+            for o in now.iter().filter(|o| !was.contains(o)) {
+                self.signal(*id, "enter", vec![Told::Node(*o)]);
+            }
+            for o in was.iter().filter(|o| !now.contains(o) && self.lives.contains_key(o)).copied().collect::<Vec<_>>() {
+                self.signal(*id, "leave", vec![Told::Node(o)]);
+            }
+            if let Some(l) = self.lives.get_mut(id) {
+                l.inside = now;
+            }
+        }
+    }
+    /// Who is in a zone.
+    pub fn inside(&self, id: Id) -> Vec<Id> {
+        self.lives.get(&id).map_or(Vec::new(), |l| l.inside.iter().copied().filter(|i| self.lives.contains_key(i)).collect())
+    }
+
+    /// Whoever fell off the world comes back, if somebody plays them, or is gone.
+    fn fallen(&mut self, ids: &[Id]) {
+        for id in ids {
+            let Some(l) = self.lives.get(id).filter(|l| matches!(l.node.kind, Kind::Walker | Kind::Body) && l.spot.at.y < self.floor) else { continue };
+            let owner = l.owner;
+            self.signal(*id, "fell", vec![]);
+            match owner {
+                Some(p) => {
+                    self.bring(p);
+                }
+                None => {
+                    // (Its script hears of it first.)
+                    self.signal(*id, "#remove", vec![]);
+                }
+            }
+        }
+    }
+
+    /// The way on foot from one place to another, around what is solid. Empty if there is none.
+    pub fn path(&self, from: Vec3, to: Vec3, wide: f32, step: f32) -> Vec<Vec3> {
+        crate::way::find(self, from, to, wide, step)
+    }
+    /// The highest ground under a place that is no more than `reach` below it.
+    pub fn ground(&self, at: Vec3, reach: f32) -> Option<f32> {
+        let still = |_, c: &Collider| self.lives.get(&(c.user_data as u32)).is_some_and(|l| !matches!(l.node.kind, Kind::Walker | Kind::Body));
+        self.world.cast_ray(&Ray::new(v(at), v(Vec3::NEG_Y)), reach, true, QueryFilter::default().predicate(&still)).map(|(_, t)| at.y - t)
+    }
+    /// Whether somebody so wide and tall has room with their feet here.
+    pub fn room(&self, feet: Vec3, wide: f32, tall: f32) -> bool {
+        let still = |_, c: &Collider| self.lives.get(&(c.user_data as u32)).is_some_and(|l| !matches!(l.node.kind, Kind::Walker | Kind::Body | Kind::Mover)) && c.user_data & ONE_WAY == 0;
+        let shape = SharedShape::capsule_y((tall * 0.5 - wide).max(0.01), wide);
+        self.world.query_pipeline_with_filter(QueryFilter::default().predicate(&still)).intersect_shape(pose(feet + Vec3::Y * (tall * 0.5 + 0.08), Quat::IDENTITY), &*shape.0).next().is_none()
+    }
+
+    /// A node's words with its variables put in: `{score}` becomes what `find` says it is.
+    pub fn fill(text: &str, find: impl Fn(&str) -> Option<Value>) -> String {
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(a) = rest.find('{') {
+            let Some(b) = rest[a..].find('}').map(|b| a + b) else { break };
+            out.push_str(&rest[..a]);
+            match find(rest[a + 1..b].trim()) {
+                Some(Value::Number(n)) => out.push_str(&tidy(n)),
+                Some(Value::Text(t)) => out.push_str(&t),
+                Some(Value::Flag(f)) => out.push_str(if f { "YES" } else { "NO" }),
+                Some(Value::Vec(p)) => out.push_str(&format!("{} {} {}", tidy(p.x), tidy(p.y), tidy(p.z))),
+                _ => {}
+            }
+            rest = &rest[b + 1..];
+        }
+        out + rest
+    }
+}
+

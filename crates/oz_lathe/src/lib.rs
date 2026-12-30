@@ -1,0 +1,30 @@
+//! `oz_lathe` - the heart of LATHE, the program games are made with: projects, nodes, physics,
+//! scripts and co-op, without a screen. The design is in `docs/LATHE.md`.
+//!
+//! * [`doc`], [`value`] - what a documented thing is, and what a property can hold.
+//! * [`kinds`], [`scene`] - every kind of node, and the trees they stand in.
+//! * [`assets`], [`project`] - models, sprites, sounds, songs, tiles; a whole game and its folder.
+//! * [`edit`] - changes as messages: undo, and building together.
+//! * [`stage`], [`stride`], [`land`], [`way`] - a game that runs, how walkers go, its ground, and
+//!   finding the way over it.
+//! * [`eye`] - what each player sees it from.
+//! * [`api`], [`script`] - what scripts can call, and the engine that runs them.
+//! * [`net`] - what goes between the host and guests.
+//! * [`book`] - the manual, made from all of the above.
+
+pub mod api;
+pub mod assets;
+pub mod book;
+pub mod doc;
+pub mod edit;
+pub mod eye;
+pub mod kinds;
+pub mod land;
+pub mod net;
+pub mod project;
+pub mod scene;
+pub mod script;
+pub mod stage;
+pub mod stride;
+pub mod value;
+pub mod way;
