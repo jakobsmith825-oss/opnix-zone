@@ -125,6 +125,9 @@ pub enum Slot {
     Bag(usize),
 }
 
+/// What is said to whoever can carry no more things.
+pub const BAG_FULL: &str = "YOUR BAG IS FULL. SELL OR STORE SOMETHING.";
+
 /// What a trader gives for so much of something. Less than it costs to make it again from what they sell:
 /// nobody gets rich between two counters.
 pub fn heap_fetches(what: Stuff, many: u16) -> u16 {
@@ -347,7 +350,7 @@ impl Game {
                 if let Some(h) = asks && !self.hero.life.bag.pay(&[h]) { self.lack(&[h]); return }
                 self.ask(Ask::Answer { event });
             }
-            Thing::Drop(id) => self.ask(Ask::Grab { id }),
+            Thing::Drop(id) => if self.hero.life.bag.is_full() { self.toast(BAG_FULL); self.cue(Cue::Deny) } else { self.ask(Ask::Grab { id }) },
             Thing::Page(chunk, page) => self.ask(Ask::Page { chunk, page }),
             Thing::Mess(chunk, mess) => {
                 self.ask(Ask::Clear { chunk, mess });
@@ -777,6 +780,12 @@ impl Game {
         let mut s = self.places.shut(c, n);
         let Some(g) = self.places.made.get(&c).map(|k| k.gates[usize::from(n)]) else { return };
         if s.boards >= BOARDS { self.tell_one(who, Tell::Refund(vec![board_price(!g.door)])); return }
+        // What was outermost until now is kept for when it is that again.
+        if s.boards > 0 {
+            let below = self.boarded.entry((c.x, c.y, n)).or_default();
+            below.resize(usize::from(s.boards) - 1, BOARD_HEALTH);
+            below.push(s.health);
+        }
         s.boards += 1;
         s.open = false;
         s.health = health.clamp(1.0, BOARD_HEALTH * 6.0);
@@ -784,12 +793,20 @@ impl Game {
         self.tell(Tell::Cue { cue: Cue::Hammer, at: g.mid });
         self.did_deed(super::pastime::Deed::Board, 1);
     }
+    /// How much the board holds that is outermost now, when so many are left.
+    fn board_below(&mut self, c: IVec2, n: u16, left: u8) -> f32 {
+        let Some(below) = self.boarded.get_mut(&(c.x, c.y, n)) else { return BOARD_HEALTH };
+        below.truncate(usize::from(left));
+        let holds = if below.len() == usize::from(left) { below.pop() } else { None };
+        if below.is_empty() { self.boarded.remove(&(c.x, c.y, n)); }
+        holds.unwrap_or(BOARD_HEALTH)
+    }
     pub(super) fn unboard(&mut self, who: Who, c: IVec2, n: u16) {
         let mut s = self.places.shut(c, n);
         let Some(g) = self.places.made.get(&c).map(|k| k.gates[usize::from(n)]) else { return };
         if s.boards == 0 { return }
         s.boards -= 1;
-        s.health = BOARD_HEALTH;
+        s.health = self.board_below(c, n, s.boards);
         self.change(c, |k| { k.gates.insert(n, s); });
         self.tell(Tell::Cue { cue: Cue::WoodBreak, at: g.mid });
         self.tell_one(who, Tell::Refund(vec![heap(Stuff::Wood, 1)]));
@@ -802,7 +819,7 @@ impl Game {
         s.health -= harm;
         let mut cue = Cue::WoodHit;
         if s.health <= 0.0 {
-            if s.boards > 0 { s.boards -= 1; s.health = if s.boards > 0 { BOARD_HEALTH } else { 20.0 }; cue = Cue::WoodBreak; if s.boards == 0 && !g.door { s.broken = true } } else { s.broken = true; s.health = 0.0; cue = if g.door { Cue::WoodBreak } else { Cue::Glass } }
+            if s.boards > 0 { s.boards -= 1; s.health = if s.boards > 0 { self.board_below(c, n, s.boards) } else { 20.0 }; cue = Cue::WoodBreak; if s.boards == 0 && !g.door { s.broken = true } } else { s.broken = true; s.health = 0.0; cue = if g.door { Cue::WoodBreak } else { Cue::Glass } }
         } else if !g.door && s.boards == 0 { cue = Cue::Glass }
         self.change(c, |k| { k.gates.insert(n, s); });
         self.tell(Tell::Cue { cue, at: g.mid });
