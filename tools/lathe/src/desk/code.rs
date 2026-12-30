@@ -142,6 +142,16 @@ fn lead(before: &str) -> (usize, String) {
     (gone, if opens(last) { stays + &" ".repeat(STEP) } else { stays })
 }
 
+/// Puts the line before `at` and the new one that begins there in their places. Returns where the
+/// new line stops now, and how many letters the cursor moves.
+fn enter(text: &mut String, at: usize) -> (usize, isize) {
+    let (gone, deeper) = lead(&text[..at - 1]);
+    let start = text[..at - 1].rfind('\n').map_or(0, |i| i + 1);
+    text.insert_str(at, &deeper);
+    text.replace_range(start..start + gone, "");
+    (at - gone + deeper.len(), deeper.len() as isize - gone as isize)
+}
+
 fn byte(text: &str, chars: usize) -> usize {
     text.char_indices().nth(chars).map_or(text.len(), |c| c.0)
 }
@@ -353,7 +363,7 @@ impl Desk {
                         painter.text(egui::pos2(gutter.right() - 10.0, y), Align2::RIGHT_CENTER, l, theme::code(11.5), if wrong { BAD } else if now == Some(l) { HOT } else { Color32::from_rgb(78, 86, 102) });
                     }
                     let Some(c) = cursor else { return };
-                    let at = byte(&text, c.into());
+                    let mut at = byte(&text, c.into());
                     ui.data_mut(|d| d.insert_temp("word".into(), word_at(&text, at).to_string()));
                     if ui.input_mut(|i| i.consume_key(M::NONE, K::F1)) {
                         self.help.open(word_at(&text, at));
@@ -361,12 +371,10 @@ impl Desk {
                     }
                     // A new line begins where the last one did, and further in after what opens a block.
                     if text != was && text.len() == was.len() + 1 && text[..at].ends_with('\n') && take.is_none() {
-                        let (gone, deeper) = lead(&text[..at - 1]);
-                        let start = text[..at - 1].rfind('\n').map_or(0, |i| i + 1);
-                        text.insert_str(at, &deeper);
-                        text.replace_range(start..start + gone, "");
+                        let step;
+                        (at, step) = enter(&mut text, at);
                         let mut s = out.state.clone();
-                        s.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(usize::from(c) + deeper.chars().count() - gone))));
+                        s.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(usize::from(c).saturating_add_signed(step)))));
                         s.store(ui.ctx(), id);
                     }
                     if text != was {
@@ -462,11 +470,10 @@ mod tests {
         let mut text = String::new();
         for l in lines {
             text.push_str(l);
-            let (gone, deeper) = lead(&text);
-            let start = text.rfind('\n').map_or(0, |i| i + 1);
-            text.replace_range(start..start + gone, "");
             text.push('\n');
-            text.push_str(&deeper);
+            let at = text.len();
+            let (now, step) = enter(&mut text, at);
+            assert_eq!((now, at.saturating_add_signed(step)), (text.len(), text.len()), "the cursor is at the end again");
         }
         text
     }

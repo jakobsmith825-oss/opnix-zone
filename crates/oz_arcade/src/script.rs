@@ -79,8 +79,9 @@ struct Script {
     hand: Option<(Vec2, Vec2, u32, u32)>,
     pointer: Vec2,
     typing: VecDeque<char>,
-    /// Ctrl is down, and comes up in the next frame: whoever listens asks once a frame whether it is.
-    ctrl: bool,
+    /// The letter that Ctrl is held for, and in how many frames Ctrl comes up again. It goes down
+    /// a frame before the letter and up a frame after: whoever listens asks once a frame.
+    ctrl: Option<(Key, u32)>,
 }
 
 pub fn install(app: &mut App) {
@@ -91,7 +92,7 @@ pub fn install(app: &mut App) {
     // (Nobody is looking at the window, but the frames still have to come.)
     app.insert_resource(bevy::winit::WinitSettings { focused_mode: bevy::winit::UpdateMode::Continuous, unfocused_mode: bevy::winit::UpdateMode::Continuous });
     let step = if std::env::var_os("OZ_REAL").is_some() { TimeUpdateStrategy::Automatic } else { TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 30.0)) };
-    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), buttons: Vec::new(), lift: Vec::new(), glide: (Vec2::ZERO, 0), dir, monkey: (0, 1), pad: None, bench: None, hand: None, pointer: Vec2::ZERO, typing: VecDeque::new(), ctrl: false })
+    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), buttons: Vec::new(), lift: Vec::new(), glide: (Vec2::ZERO, 0), dir, monkey: (0, 1), pad: None, bench: None, hand: None, pointer: Vec2::ZERO, typing: VecDeque::new(), ctrl: None })
         .insert_resource(step)
         .add_systems(PreUpdate, play.after(InputSystems).before(crate::controls::read).before(bevy::ui::UiSystems::Focus));
 }
@@ -115,8 +116,12 @@ fn step(world: &mut World, script: &mut Script) {
         point(world, script.pointer);
         script.hand = (gone < many).then_some((from, to, many, gone));
     }
-    if std::mem::take(&mut script.ctrl) {
-        send(world, Key::Control, ButtonState::Released);
+    if let Some((letter, left)) = script.ctrl.take() {
+        match left {
+            0 => send(world, Key::Control, ButtonState::Released),
+            _ => strike(world, letter.clone()),
+        }
+        script.ctrl = left.checked_sub(1).map(|left| (letter, left));
     }
     // (A letter every other frame, as quick as a quick typist.)
     if script.wait.is_multiple_of(2) && let Some(c) = script.typing.pop_front() {
@@ -215,9 +220,8 @@ fn step(world: &mut World, script: &mut Script) {
         // `with a`: a letter with Ctrl held.
         "with" => {
             send(world, Key::Control, ButtonState::Pressed);
-            strike(world, Key::Character(word(1).into()));
-            script.ctrl = true;
-            script.wait = 3;
+            script.ctrl = Some((Key::Character(word(1).into()), 1));
+            script.wait = 5;
         }
         "film" => {
             let dir = script.dir.join(word(1));
