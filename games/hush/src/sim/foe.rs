@@ -125,6 +125,8 @@ pub struct Foe {
     pub loot: u32,
     /// It has no quarrel with anybody, until somebody has one with it.
     pub tame: bool,
+    /// Whose gold it has run off with.
+    pub robbed: u8,
     /// Another of them it has a quarrel with, and is busy with.
     pub(super) quarrel: Option<u32>,
     /// It is on the delvers' side. Nothing they do harms it.
@@ -168,7 +170,7 @@ impl Foe {
         Self {
             id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: bite / 100.0 * usual_life(level) * hardened(level), level, stance: f.sturdy, stance_wait: 0.0,
             state: State::Idle, next: 0, part: 0, wait: 0.6, struck: 9.0, burn: 0.0, chill: 0.0, bleed: 0.0, toll: 0.0, slow: (1.0, 0.0), shove: Vec2::ZERO,
-            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, great: false, loot: 0, tame: false, quarrel: None, ally: false, blink: 2.0, whom: 0, sore: 0, dared: (0, 0.0), ended: None,
+            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, great: false, loot: 0, robbed: 0, tame: false, quarrel: None, ally: false, blink: 2.0, whom: 0, sore: 0, dared: (0, 0.0), ended: None,
             smug: 0, feat_wait: lords::FIRST_FEAT, storm: 2.0, feats: 0, circle: if id.is_multiple_of(2) { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
         }
     }
@@ -287,6 +289,9 @@ impl Foe {
         })
     }
 }
+
+/// How much more there is on a thief who is caught with somebody's gold, for everyone.
+const CAUGHT: f32 = 4.0;
 
 impl Game {
     pub(super) fn foes_step(&mut self, dt: f32) {
@@ -1089,7 +1094,7 @@ impl Game {
             if kind.can(Able::Steals) {
                 let tenth = (self.save.gold / 10).max(1).min(self.save.gold);
                 self.save.gold -= tenth;
-                self.foes[i].loot = tenth.max(1);
+                (self.foes[i].loot, self.foes[i].robbed) = (tenth.max(1), self.me);
                 self.foes[i].state = State::Hunt;
                 self.note(format!("THE TAXMAN TOOK {tenth} GOLD. CATCH HIM."));
             }
@@ -1331,7 +1336,14 @@ impl Game {
         }
         let small = self.foes[i].small;
         let stolen = if kind.can(Able::Steals) { self.foes[i].loot } else { 0 };
-        self.foe_leaves(kind, at, level, small, stolen);
+        self.foe_leaves(kind, at, level, small, stolen > 0);
+        if stolen > 0 {
+            // Theirs again, and nobody else's: what the others get for catching him is no part of it.
+            let whose = self.foes[i].robbed;
+            if self.bodies().any(|(id, ..)| id == whose) {
+                self.drop_for(whose, at, Loot::Gold(stolen));
+            }
+        }
         if self.foes[i].great {
             let name = self.foes[i].name();
             self.banner("", format!("{name} IS DEAD. IT HAD BEEN KEEPING SOMETHING."));
@@ -1351,11 +1363,12 @@ impl Game {
         }
     }
 
-    fn foe_leaves(&mut self, kind: Kind, at: Vec2, level: f32, small: bool, stolen: u32) {
+    /// `thief`: it had somebody's gold on it.
+    fn foe_leaves(&mut self, kind: Kind, at: Vec2, level: f32, small: bool, thief: bool) {
         let size = kind.facts().hits * if small { 0.3 } else { 1.0 };
         self.teach(size * 4.0 * (1.0 + 0.25 * (level - 1.0)) * if kind.is_lord() { 1.6 } else { 1.0 });
-        let gold = (size * (0.8 + level * 0.32) * self.rng.range(0.7, 1.3) * if self.strange() == Some(super::omen::Strange::RedHour) { 2.0 } else { 1.0 }) as u32 + stolen * 3 / 2;
-        if gold > 0 && (kind.is_lord() || stolen > 0 || self.rng.chance(0.65)) {
+        let gold = (size * (0.8 + level * 0.32) * self.rng.range(0.7, 1.3) * if self.strange() == Some(super::omen::Strange::RedHour) { 2.0 } else { 1.0 } * if thief { CAUGHT } else { 1.0 }) as u32;
+        if gold > 0 && (kind.is_lord() || thief || self.rng.chance(0.65)) {
             for _ in 0..if kind.is_lord() { 6 } else { 1 } {
                 self.drop_loot(at, Loot::Gold(gold.max(1) / if kind.is_lord() { 3 } else { 1 }));
             }

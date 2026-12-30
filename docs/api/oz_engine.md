@@ -244,7 +244,8 @@ unless it is asked for:
 
 * `OPNIX_SHOT=file.png` takes a picture and closes. `OPNIX_FRAMES=40,60,80` says after how many
   frames, and may name several; each frame is then a thirtieth of a second of the game, however
-  long it takes to draw.
+  long it takes to draw. `40-400` is every one of them, for a film, and `OPNIX_FPS=60` makes each a
+  sixtieth. With `OPNIX_HEAR=film.wav` what is heard meanwhile is written down, in step with them.
 * `OPNIX_BENCH=60` times that many frames, prints what was in them and closes. With
   `OPNIX_BENCH_WHO=1` it says what weighs most.
 * `OPNIX_SIZE=1920x1080` is how large the window begins.
@@ -267,6 +268,18 @@ pub fn save_ppm(path: String) -> impl FnMut(On<ScreenshotCaptured>)
 
 Saves a screenshot as a plain PPM (no image encoders needed); `path` ends in `.png` for
 readability and is written as `.ppm` beside it.
+
+```rust
+pub struct Rolling(pub bool);
+```
+
+Whether a film is being made just now: from its first picture to its last.
+
+```rust
+pub fn pictures_a_second() -> f64
+```
+
+How many frames of the game make a second while pictures are taken.
 
 
 ## `oz_engine::clipboard`
@@ -1015,7 +1028,8 @@ Panics where some of its skin hangs on nothing. For the tests of games that scul
 ## `oz_engine::speaker`
 
 `oz_sound` to the ears: [`start`] the mixer once and tell it everything through the channel it
-gives.
+gives. With `OPNIX_HEAR=film.wav` it goes into that file instead, in step with the pictures
+[`crate::capture`] takes.
 
 ```rust
 pub struct SpeakerPlugin;

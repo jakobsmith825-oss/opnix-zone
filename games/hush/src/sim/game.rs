@@ -189,8 +189,26 @@ pub struct Field {
 pub enum Loot {
     Gold(u32),
     Use(Use),
-    Thing(What, u8, Vec<Trait>, Option<u8>),
+    /// What, its tier, its traits, its name, and how often the forge has bettered it.
+    Thing(What, u8, Vec<Trait>, Option<u8>, u8),
     Book(Spell),
+}
+
+impl Loot {
+    /// The most gold that is handed over at once.
+    const MOST_GOLD: u32 = 1_000_000;
+
+    /// The same, as far as there can be such a thing. For what another machine says there is.
+    pub(super) fn made_sound(self) -> Self {
+        match self {
+            Loot::Gold(gold) => Loot::Gold(gold.min(Self::MOST_GOLD)),
+            Loot::Thing(what, tier, traits, named, plus) => {
+                let t = crate::data::gear::Thing { id: 0, what, tier, plus, traits, named, fresh: false, kept: false }.made_sound();
+                Loot::Thing(t.what, t.tier, t.traits, t.named, t.plus)
+            }
+            other => other,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -344,6 +362,8 @@ pub struct Game {
     /// Who is trading with whom, and what is on the table.
     pub trades: Vec<super::trade::Trade>,
     pub sitting: Option<super::trade::Sitting>,
+    /// This delver, on a machine that is not the host's, has agreed and not heard back.
+    pub(super) sworn: bool,
     /// Trades that are done, for the machines of those who gave: who, which things, how much gold.
     pub settled: Vec<(u8, Vec<u32>, u32)>,
     /// The floor that was left to go up for a while, as it was; and which it is.
@@ -396,7 +416,7 @@ impl Game {
         Self {
             body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
             fields: Vec::new(), perils: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), night: Default::default(), quiet: 0, pages: Vec::new(),
-            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, met: Vec::new(), ids: 1, leave: None, drafts: Vec::new(), dying: None, shelves: Vec::new(), mark: Default::default(), settings: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, flowing: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, vigil: None, glory: Default::default(), beside: Vec::new(), lives: Vec::new(), ways: Default::default(), dread: Default::default(), flags: Vec::new(), way_secs: 0.0, lands: Vec::new(),
+            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, met: Vec::new(), ids: 1, leave: None, drafts: Vec::new(), dying: None, shelves: Vec::new(), mark: Default::default(), settings: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, flowing: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, sworn: false, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, vigil: None, glory: Default::default(), beside: Vec::new(), lives: Vec::new(), ways: Default::default(), dread: Default::default(), flags: Vec::new(), way_secs: 0.0, lands: Vec::new(),
         }
     }
 
@@ -805,7 +825,7 @@ impl Game {
         let floor = self.depth();
         self.everyone(|g| {
             let (what, tier, traits, named) = g.save.roll(&mut g.rng, floor, luck);
-            g.drop_for(g.me, at, Loot::Thing(what, tier, traits, named));
+            g.drop_for(g.me, at, Loot::Thing(what, tier, traits, named, 0));
         });
     }
 

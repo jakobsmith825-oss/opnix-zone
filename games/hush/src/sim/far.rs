@@ -808,9 +808,10 @@ impl Hosting {
                 let open = match page {
                     // The row may have moved since they saw it: only what is asked of the host.
                     Page::Talk(who) => game.is_quest(who, at),
-                    Page::Event { prop, .. } => game.floor.props.get(prop).is_some_and(|p| !p.used),
-                    Page::MaeChoice | Page::EndChoice | Page::Pause | Page::SetOut | Page::Nights | Page::Goals | Page::Tally { .. } => false,
-                    _ => true,
+                    Page::Event { event, prop } => game.floor.props.get(prop).is_some_and(|p| !p.used && p.prop == super::map::Prop::Event(event)),
+                    // These are in the town and nowhere else.
+                    Page::Rope | Page::Sleep => game.in_town(),
+                    _ => page.is_the_hosts(),
                 };
                 if open {
                     game.with(id, |g| {
@@ -823,7 +824,13 @@ impl Hosting {
                     game.with(id, |g| g.note("SOMEBODY WAS THERE BEFORE YOU."));
                 }
             }
-            Want::Leave(left) => game.with(id, |g| g.leave_here(left)),
+            Want::Leave(left) => {
+                let left = match left {
+                    super::held::Left::Thing(t) => super::held::Left::Thing(t.made_sound()),
+                    left => left,
+                };
+                game.with(id, |g| g.leave_here(left));
+            }
             Want::Climb => game.with(id, Game::climb),
             Want::Return => game.with(id, Game::go_back),
             Want::Trade(say) => game.with(id, |g| g.trade_said(say)),
@@ -832,7 +839,7 @@ impl Hosting {
                 let to = if game.ids().contains(&to) && !game.hushed.contains(&to) { to } else { id };
                 let at = game.bodies().find(|(who, ..)| *who == to).map(|(_, b, _)| b.at);
                 if let Some(at) = at {
-                    game.with(id, |g| g.hand_over(to, at, loot));
+                    game.with(id, |g| g.hand_over(to, at, loot.made_sound()));
                 }
             }
             Want::Home => game.with(id, |g| g.swallow(crate::data::gear::Use::Bellcord)),
@@ -844,17 +851,26 @@ impl Hosting {
                     game.enter_hatch();
                 }
             }
-            Want::Crawl(secs) => game.crawl = game.crawl.max(secs.min(1.0)),
+            Want::Crawl(secs) => {
+                if secs.is_finite() {
+                    game.crawl = game.crawl.max(secs.min(1.0));
+                }
+            }
             Want::Gone(shot) => {
                 game.shots.retain(|s| s.id != shot);
             }
             Want::Shot(mut shot) => {
-                (shot.theirs, shot.whose) = (false, id);
-                game.shots.push(shot);
+                let numbers = [shot.at.x, shot.at.y, shot.way.x, shot.way.y, shot.high, shot.rise, shot.harm, shot.shake, shot.left, shot.blast];
+                if numbers.iter().all(|n| n.is_finite()) {
+                    (shot.theirs, shot.whose) = (false, id);
+                    game.shots.push(shot);
+                }
             }
             Want::Field(mut field) => {
-                (field.theirs, field.whose, field.id) = (false, id, 0);
-                game.fields.push(field);
+                if [field.at.x, field.at.y, field.radius, field.harm, field.left, field.tick].iter().all(|n| n.is_finite()) {
+                    (field.theirs, field.whose, field.id) = (false, id, 0);
+                    game.fields.push(field);
+                }
             }
             Want::Dealt(seq, all) => {
                 self.seats[n].heard = seq;
@@ -865,7 +881,9 @@ impl Hosting {
                     }
                 });
             }
-            Want::Fx(all) => {
+            Want::Fx(mut all) => {
+                // What there is to see and hear, and nothing that says what the world does.
+                all.retain(|fx| fx.is_shared() && !matches!(fx, Fx::Enter | Fx::Changed | Fx::Saved));
                 for o in game.others.iter_mut().filter(|o| o.id != id) {
                     o.fx.extend(all.iter().cloned());
                     o.shared = o.fx.len();
@@ -1160,7 +1178,8 @@ impl Game {
         let Some(i) = self.foes.iter().position(|f| f.id == d.id) else { return };
         let me = self.me;
         let foe = &mut self.foes[i];
-        if !foe.solid() || foe.ally || !d.life.is_finite() || !d.shove.is_finite() {
+        let numbers = [d.life, d.stance, d.burn, d.chill, d.bleed, d.toll, d.shove.x, d.shove.y, d.slow.map_or(0.0, |s| s.0 + s.1)];
+        if !foe.solid() || foe.ally || !numbers.iter().all(|n| n.is_finite()) {
             return;
         }
         if d.woke {
@@ -1179,7 +1198,9 @@ impl Game {
         foe.bleed += d.bleed;
         foe.toll += d.toll;
         foe.shove += d.shove;
-        foe.loot = foe.loot.max(d.loot);
+        if d.loot > foe.loot {
+            (foe.loot, foe.robbed) = (d.loot, me);
+        }
         foe.cracked |= d.cracked;
         if d.fence {
             foe.fence = 2.4;
@@ -1300,9 +1321,11 @@ impl Guest {
             // Only how deep they came, and what they won, is kept of a vigil.
             return self.home.after_the_vigil(&game.save);
         }
-        let (mut save, mut home) = (game.save.clone(), self.home.clone());
+        let (mut save, mut home) = (game.as_written(), self.home.clone());
         save.trade_tale(&mut home);
-        (save.life, save.spirit) = (game.body.life.max(1.0), game.body.spirit);
+        if game.dying.is_none() {
+            (save.life, save.spirit) = (game.body.life.max(1.0), game.body.spirit);
+        }
         save
     }
 
@@ -1572,7 +1595,7 @@ impl Guest {
     fn speak(&mut self, game: &mut Game, act_held: bool) {
         let shown = Shown::of(&game.body, &game.save, game.down);
         // Their things, when they have changed and stayed so a moment, or are needed now.
-        let needs = game.wants.iter().any(|w| matches!(w, Want::Act(_) | Want::Pick { .. } | Want::Home));
+        let needs = game.wants.iter().any(|w| matches!(w, Want::Act(_) | Want::Pick { .. } | Want::Home | Want::Trade(_) | Want::Portal));
         if needs || self.step - self.sent_for > 30 {
             self.sent_for = self.step;
             let old = self.sent.as_ref();
@@ -1738,6 +1761,9 @@ impl Guest {
     }
 }
 
+/// More than this do not fall in one telling.
+const MOST_AT_ONCE: u32 = 1000;
+
 fn take_gift(game: &mut Game, g: &Gift) {
     let s = &mut game.save;
     let add = |n: u32, more: i64| (i64::from(n) + more).max(0) as u32;
@@ -1783,7 +1809,7 @@ fn take_gift(game: &mut Game, g: &Gift) {
         }
     }
     for (kind, n) in &g.felled {
-        for _ in 0..*n {
+        for _ in 0..(*n).min(MOST_AT_ONCE) {
             s.fell(*kind);
         }
     }

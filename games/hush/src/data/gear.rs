@@ -398,7 +398,37 @@ pub static NAMED: [Named; 114] = [
     n("BOTTOMLESS", Arm(Weapon::Greatblade), None, &[(Ghostblow, 1), (Quake, 1), (Leech, 4), (Might, 28)], "DROP A STONE ALONG THE EDGE OF IT AND LISTEN. KEEP LISTENING."),
 ];
 
+/// As good as anything is ever made, how often the forge betters a thing, and how many traits one has.
+pub const MOST_TIER: u8 = 30;
+pub const MOST_PLUS: u8 = 9;
+pub const MOST_TRAITS: usize = 3;
+
+/// What something plain of a tier is worth.
+fn plain_worth(tier: f32) -> f32 {
+    let t = tier + 1.0;
+    12.0 * t * t + 18.0 * t
+}
+
+/// What a lucky find on a floor is worth on the average to somebody who buys, and rather more:
+/// no gamble that costs this can be lived on.
+pub fn worth_of_luck(floor: u16) -> u32 {
+    const RATHER_MORE: f32 = 1.2;
+    let tier = f32::from(floor.max(1) - 1) / 3.0 + 0.5;
+    (plain_worth(tier.min(f32::from(MOST_TIER))) * RATHER_MORE) as u32
+}
+
 impl Thing {
+    /// The same, as far as there can be such a thing. For what another machine says there is.
+    pub fn made_sound(mut self) -> Self {
+        if let What::Charm(c) = &mut self.what {
+            *c %= CHARMS.len() as u8;
+        }
+        self.tier = self.tier.min(MOST_TIER);
+        self.plus = self.plus.min(MOST_PLUS);
+        self.traits.truncate(MOST_TRAITS);
+        self
+    }
+
     pub fn name(&self) -> String {
         let plus = if self.plus > 0 { format!(" +{}", self.plus) } else { String::new() };
         if let Some(named) = self.named {

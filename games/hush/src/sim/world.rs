@@ -497,6 +497,8 @@ impl Game {
     pub(super) fn fall(&mut self) {
         let long = self.dying.map_or(0.0, |t| t + STEP);
         if self.dying.is_none() {
+            // Written down at once: leaving now changes nothing about it.
+            self.fx.push(Fx::Saved);
             self.sound(Snd::Fall);
             self.fx.push(Fx::Rumble(1.0, 1.0, 0.5));
             self.keys = 0;
@@ -526,8 +528,7 @@ impl Game {
             story::WOKEN[(save.falls as usize - 1) % story::WOKEN.len()]
         };
         self.everyone(|g| {
-            g.save.second_wind = true;
-            g.save.gold = if g.sum.has(Perk::Carried) { g.save.gold } else if alone { 0 } else { g.save.gold - g.save.gold / 2 };
+            g.save.pay_for_a_fall(g.sum.has(Perk::Carried), alone);
             g.down = None;
             (g.body.life, g.body.spirit) = (g.body.max_life, g.body.max_spirit);
         });
@@ -538,6 +539,18 @@ impl Game {
         }
         self.fx.push(Fx::Saved);
         self.tell("", &[&[words][..], learned.as_deref().as_slice()].concat(), Then::Nothing);
+    }
+
+    /// The delver as they are to be written down. Whoever leaves while they are falling has fallen.
+    pub fn as_written(&self) -> super::save::Save {
+        let mut save = self.save.clone();
+        if self.dying.is_some() && self.vigil.is_none() {
+            save.falls += 1;
+            save.nights += 1;
+            save.pay_for_a_fall(self.sum.has(Perk::Carried), save.beaten.contains(&24) && !save.mae_spared);
+            (save.life, save.spirit) = (self.body.max_life, self.body.max_spirit);
+        }
+        save
     }
 
     pub fn teach(&mut self, lesson: f32) {
@@ -669,7 +682,7 @@ impl Game {
         let floor = self.depth();
         self.everyone(|g| {
             let (what, tier, traits, named) = g.save.roll_spoils(&mut g.rng, floor);
-            g.drop_for(g.me, at, Loot::Thing(what, tier, traits, named));
+            g.drop_for(g.me, at, Loot::Thing(what, tier, traits, named, 0));
         });
         if kind == Kind::Miremaw {
             self.drop_find(at, 14);
@@ -972,8 +985,8 @@ impl Game {
                 let new_named: Vec<u8> = (0..gear::NAMED.len() as u8).filter(|n| super::save::Save::named(*n).from.is_some_and(|r| r <= region + 1) && !self.save.named_found.contains(n)).collect();
                 let new_charm: Vec<u8> = (0..charms::CHARMS.len() as u8).filter(|c| charms::CHARMS[usize::from(*c)].from.is_some_and(|r| r <= region + 1) && !self.save.pack.iter().any(|t| t.what == What::Charm(*c))).collect();
                 let loot = match gift {
-                    Gift::Named => self.rng.pick(&new_named).map(|n| Loot::Thing(super::save::Save::named(*n).what, (depth / 3) as u8, Vec::new(), Some(*n))),
-                    Gift::Charm => self.rng.pick(&new_charm).map(|c| Loot::Thing(What::Charm(*c), 0, Vec::new(), None)),
+                    Gift::Named => self.rng.pick(&new_named).map(|n| Loot::Thing(super::save::Save::named(*n).what, (depth / 3).min(gear::MOST_TIER.into()) as u8, Vec::new(), Some(*n), 0)),
+                    Gift::Charm => self.rng.pick(&new_charm).map(|c| Loot::Thing(What::Charm(*c), 0, Vec::new(), None, 0)),
                     _ => None,
                 };
                 match loot {
@@ -1219,7 +1232,7 @@ impl Game {
         for loot in taken {
             match loot {
                 Loot::Gold(gold) => {
-                    self.save.gold += gold;
+                    self.save.gold = self.save.gold.saturating_add(gold);
                     self.sound(Snd::Gold);
                     self.gold_rings();
                 }
@@ -1234,8 +1247,11 @@ impl Game {
                     self.sound(Snd::Find);
                 }
                 Loot::Book(spell) => self.learn_spell(spell),
-                Loot::Thing(what, tier, traits, named) => {
+                Loot::Thing(what, tier, traits, named, plus) => {
                     let id = self.save.gain(what, tier, traits, named);
+                    if let Some(new) = self.save.pack.iter_mut().find(|t| t.id == id) {
+                        new.plus = plus;
+                    }
                     self.thin_pack();
                     if let Some(thing) = self.save.thing(id) {
                         let name = thing.name();

@@ -178,6 +178,13 @@ pub enum Page {
     Tally { night: u8, level: u16, felled: u32, secs: u32, before: u16, won: Vec<u8> },
 }
 
+impl Page {
+    /// Whether what is chosen on it is for the host to do: a guest asks, and may ask for these only.
+    pub(super) fn is_the_hosts(&self) -> bool {
+        matches!(self, Page::Rope | Page::Doors { .. } | Page::Event { .. } | Page::Riddle { .. } | Page::Free(_) | Page::Sleep)
+    }
+}
+
 /// What a line of the trade does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Put {
@@ -562,7 +569,8 @@ impl Game {
             out.push((format!("WHAT ELSE IS THERE?  {price} GOLD"), TalkPick::Restock(price), price));
         }
         if who == Who::Odd {
-            let price = self.dear(70, 30);
+            // Never less than what comes out of it sells for.
+            let price = self.dear(70, 30).max(gear::worth_of_luck(self.save.deepest));
             out.push((format!("PUT A HAND IN THE BARREL  {price} GOLD"), TalkPick::Barrel(price), price));
         }
         for (i, (whose, call, does, ..)) in super::save::FAVOURS.iter().enumerate().filter(|(_, f)| f.0 == who) {
@@ -652,6 +660,7 @@ impl Game {
                     return;
                 }
                 self.sound(Snd::Accept);
+                self.sworn |= self.away && !agreed;
                 return self.trade_says(super::trade::TradeSay::Agree(!agreed, turn));
             }
             Put::Gold => s.gold = if alt { s.gold.saturating_sub(PURSE) } else if s.gold + PURSE <= have { s.gold + PURSE } else { 0 },
@@ -693,7 +702,7 @@ impl Game {
     }
 
     fn forge_price(t: &Thing) -> Option<u32> {
-        (t.plus < 9).then(|| (28 + 24 * u32::from(t.tier)) * (u32::from(t.plus) + 1))
+        (t.plus < gear::MOST_PLUS).then(|| (28 + 24 * u32::from(t.tier)) * (u32::from(t.plus) + 1))
     }
 
     /// What one needs to know of a thing: what it does, and against what is on.
@@ -1550,9 +1559,13 @@ impl Game {
     }
 
     pub(super) fn choose_on(&mut self, page: Page, at: usize, alt: bool) {
+        let parts = matches!(page, Page::Shop { .. } | Page::Talk(_) | Page::Forge | Page::Recast | Page::Give(_) | Page::Book(_) | Page::Doors { .. } | Page::Event { .. });
+        if parts && self.is_sworn() {
+            return;
+        }
         if self.away && !alt {
             let asks = match &page {
-                Page::Rope | Page::Doors { .. } | Page::Event { .. } | Page::Riddle { .. } | Page::Free(_) | Page::Sleep => true,
+                page if page.is_the_hosts() => true,
                 Page::Talk(who) => matches!(self.talk_rows(*who).get(at), Some((_, TalkPick::Quest(_)))),
                 _ => false,
             };
@@ -1843,7 +1856,7 @@ impl Game {
                 } else {
                     let Some(i) = self.givable().get(at - 1).and_then(|id| self.save.pack.iter().position(|t| t.id == *id)) else { return };
                     let t = self.save.pack.remove(i);
-                    super::game::Loot::Thing(t.what, t.tier, t.traits, t.named)
+                    super::game::Loot::Thing(t.what, t.tier, t.traits, t.named, t.plus)
                 };
                 self.give_to(to, loot);
                 self.fx.push(Fx::Saved);

@@ -262,6 +262,9 @@ impl Game {
         self.trades.retain(|t| t.sides(id).is_none());
         self.call.take_if(|c| c.by == id);
         self.flags.retain(|f| f.by != id);
+        // Nor does somebody else's wager pay out to them.
+        self.ways.next.stakes.retain(|s| s.0 != id);
+        self.ways.now.stakes.retain(|s| s.0 != id);
         if let Some(place) = &mut self.place {
             place.forget(id);
         }

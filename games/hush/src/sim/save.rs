@@ -499,6 +499,15 @@ impl Save {
         [Who::Rook, Who::Vex, Who::Orin].iter().all(|w| self.freed.contains(w)) && self.mae_spared && self.bells.len() >= regions::COUNT
     }
 
+    /// What a night down there costs whoever did not walk out of it: half their gold, or all of it
+    /// if they woke with nobody left to carry them.
+    pub(super) fn pay_for_a_fall(&mut self, carried: bool, alone: bool) {
+        self.second_wind = true;
+        if !carried {
+            self.gold -= if alone { self.gold } else { self.gold / 2 };
+        }
+    }
+
     pub fn fell(&mut self, kind: Kind) {
         match self.felled.iter_mut().find(|(k, _)| *k == kind) {
             Some((_, n)) => *n += 1,
@@ -510,7 +519,7 @@ impl Save {
     pub fn roll(&self, rng: &mut Rng, floor: u16, luck: u32) -> (What, u8, Vec<Trait>, Option<u8>) {
         let region = regions::of(floor) as u8 + 1;
         // Things past the ninth region are as strong as the floor is deep.
-        let tier = (f32::from(floor.max(1) - 1) / 3.0 + rng.range(-0.2, 0.75)).clamp(0.0, 30.0) as u8;
+        let tier = (f32::from(floor.max(1) - 1) / 3.0 + rng.range(-0.2, 0.75)).clamp(0.0, f32::from(crate::data::gear::MOST_TIER)) as u8;
         let luck = luck + self.sum().get(Perk::Find).max(0) as u32;
         let chance = |base: f32| base * (1.0 + luck as f32 * 0.35);
         if rng.chance(chance(0.045).min(0.5)) {

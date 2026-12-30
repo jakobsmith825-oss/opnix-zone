@@ -409,7 +409,7 @@ pub fn act(
     for (n, left) in game.floor.left.iter().enumerate() {
         let Some(p) = lies(n) else { continue };
         let loot = match left {
-            crate::sim::held::Left::Thing(t) => Loot::Thing(t.what, t.tier, t.traits.clone(), t.named),
+            crate::sim::held::Left::Thing(t) => Loot::Thing(t.what, t.tier, t.traits.clone(), t.named, t.plus),
             crate::sim::held::Left::Use(u) => Loot::Use(*u),
         };
         bits.beam(v3(p.at, 0.0), 0.8, [0.80, 0.74, 0.60], 0.07);
@@ -722,7 +722,7 @@ fn rarity(loot: &Loot) -> Option<u8> {
     match loot {
         Loot::Gold(_) | Loot::Use(_) => None,
         Loot::Book(_) => Some(2),
-        Loot::Thing(_, _, traits, named) => Some(if named.is_some() { 4 } else { traits.len().min(3) as u8 }),
+        Loot::Thing(_, _, traits, named, _) => Some(if named.is_some() { 4 } else { traits.len().min(3) as u8 }),
     }
 }
 
@@ -763,7 +763,7 @@ fn looks(loot: &Loot) -> (String, Shape) {
             s.ember(v(0.0, 0.0, -0.055), 0.016, 0x9a_60_c0);
             "book".into()
         }
-        Loot::Thing(What::Arm(w), tier, traits, named) => {
+        Loot::Thing(What::Arm(w), tier, traits, named, _) => {
             let does = crate::data::gear::Thing { id: 0, what: What::Arm(*w), tier: *tier, traits: traits.clone(), named: *named, plus: 0, kept: false, fresh: false }.element();
             s = steel::weapon(*w);
             super::garb::touched(&mut s, does);
@@ -786,7 +786,7 @@ fn looks(loot: &Loot) -> (String, Shape) {
             }
             format!("{slot:?}")
         }
-        Loot::Thing(what @ What::Piece(suit, slot), tier, traits, named) => {
+        Loot::Thing(what @ What::Piece(suit, slot), tier, traits, named, _) => {
             let quality = crate::data::gear::Thing { id: 0, what: *what, tier: *tier, traits: traits.clone(), named: *named, plus: 0, kept: false, fresh: false }.quality();
             s = super::armour::lying(*suit, *slot, quality);
             format!("{suit:?}{slot:?}{quality:?}")

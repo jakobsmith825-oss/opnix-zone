@@ -49,6 +49,7 @@ fn veteran(floor: u16) -> Save {
 
 #[derive(Default)]
 pub struct Script {
+    pilot: Pilot,
     t: f32,
     begun: bool,
     frames: u32,
@@ -171,6 +172,11 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             let id = save.gain(What::Arm(Weapon::Sword), 1, Vec::new(), None);
             save.wear(id);
         }
+        if let Some(w) = std::env::var("HUSH_ARM").ok().and_then(|n| Weapon::ALL.into_iter().find(|w| w.facts().name.replace(' ', "") == n)) {
+            // `HUSH_ARM`: what is in the hand, where the scene is about something else.
+            let id = save.gain(What::Arm(w), 2, Vec::new(), None);
+            save.wear(id);
+        }
         // `HUSH_OFF`: what the other hand holds: a weapon, a shield, or nothing.
         // `HUSH_ON=tier`: dressed in that from head to foot. `HUSH_DOES=trait`: what the weapon has on it.
         // `HUSH_SUIT=NAME[:how well made, 0 to 4[:places left bare]]`: a whole suit of armour.
@@ -234,7 +240,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             g.enter(floor);
         }
         pose(g, name, &what);
-        if name == "friends" {
+        if matches!(name, "friends") || std::env::var_os("HUSH_WITH").is_some() {
             // The three others, doing something each: `friends:4` or `friends:4:FIGHT`, `DOWN`, `WALK`.
             place(g);
             for (i, (who, w, suit)) in [("TOBIAS", Weapon::Greatblade, Suit::Redhand), ("ILSE", Weapon::Handbell, Suit::Crowfather), ("PERRIN", Weapon::Axe, Suit::Scrap)].into_iter().enumerate() {
@@ -355,12 +361,26 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             _ => {}
         }
     }
+    if (name == "play" || name == "lord" && what == "FIGHT") && let Some(g) = &mut play.game {
+        let steer = s.pilot.steer(g, name == "play", time.delta_secs());
+        play.look = steer.look;
+        (eye.yaw, eye.pitch) = steer.look;
+        for bind in steer.press {
+            d.release(bind);
+            d.press(bind);
+            s.held.push(bind);
+        }
+        // What it still holds is let go of a frame later.
+        s.pilot.after = std::mem::take(&mut s.held);
+    }
     let press = |d: &mut Devices, held: &mut Vec<Bind>, bind: Bind| {
         d.press(bind);
         held.push(bind);
     };
-    for b in std::mem::take(&mut s.held) {
-        d.release(b);
+    if s.pilot.after.is_empty() {
+        for b in std::mem::take(&mut s.held) {
+            d.release(b);
+        }
     }
     let s = &mut *s;
     let every = |t: f32, gap: f32| (t / gap) as i32 != ((t - time.delta_secs()) / gap) as i32;
@@ -598,6 +618,11 @@ fn pose(g: &mut Game, name: &str, what: &str) {
                 if let Some((act, long)) = act {
                     g.foes[i].state = State::Show { act, t: 0.0, long };
                 }
+                if what == "FIGHT" {
+                    // Past the entrance, and in the second part of it.
+                    g.foes[i].state = State::Hunt;
+                    g.foes[i].part = 1;
+                }
                 if what == "DIES" {
                     g.foes[i].state = State::Dead { t: 0.0 };
                 }
@@ -627,6 +652,7 @@ fn pose(g: &mut Game, name: &str, what: &str) {
                 g.foes = vec![f];
             }
         }
+        "play" => place(g),
         "row" | "won" | "ends" => {
             // `ends:` is the same row, and a second later all of it is struck down.
             // Several, side by side and still: `row:floor:GHOUL+DROWNLING`.
@@ -681,6 +707,144 @@ fn pose(g: &mut Game, name: &str, what: &str) {
                     // Someone who will stand there and take it.
                     (g.body.life, g.body.max_life) = (1.0e6, 1.0e6);
                 }
+            }
+        }
+    }
+}
+
+/// Somebody who plays for the camera: `play:4:GHOUL+RATTLEBONE` against more and more of those, and
+/// `lord:12:FIGHT` against a guardian. Whoever is with them (`HUSH_WITH=1`) fights beside them. They
+/// cannot die of it; everything else is as it is when anybody plays.
+#[derive(Default)]
+struct Pilot {
+    t: f32,
+    look: Option<(f32, f32)>,
+    next: f32,
+    more: f32,
+    sent: usize,
+    blows: u32,
+    side: f32,
+    /// What was pressed, to be let go of.
+    after: Vec<Bind>,
+}
+
+struct Steer {
+    look: (f32, f32),
+    press: Vec<Bind>,
+}
+
+impl Pilot {
+    /// How many come at once, and seconds between one and the next.
+    const CROWD: usize = 5;
+    const NEXT_IN: f32 = 0.7;
+
+    fn steer(&mut self, g: &mut Game, more: bool, dt: f32) -> Steer {
+        self.t += dt;
+        self.next -= dt;
+        self.more -= dt;
+        g.body.life = g.body.max_life * 0.86;
+        g.body.breath = g.body.max_breath;
+        g.body.spirit = g.body.max_spirit;
+        let (at, yaw) = (g.body.at, g.body.yaw);
+        if more && self.more <= 0.0 && g.foes.iter().filter(|f| f.alive() && f.at.distance(at) < 14.0).count() < Self::CROWD {
+            self.more = Self::NEXT_IN;
+            let kinds: Vec<Kind> = scene().and_then(|s| s.split(':').nth(2).map(str::to_uppercase)).unwrap_or_default().split('+').filter_map(|w| Kind::all().find(|k| k.facts().name.replace(' ', "") == w)).collect();
+            if let Some(kind) = kinds.get(self.sent % kinds.len().max(1)) {
+                let turn = yaw + [0.0, 0.35, -0.35, 0.7, -0.7][self.sent % 5];
+                let far = if self.sent < 4 { 4.6 } else { 7.5 };
+                if let Some(to) = (0..6).map(|n| at + ahead(turn) * (far - n as f32 * 0.7)).find(|to| g.floor.clear(at, *to, 0.5)) {
+                    let level = g.level();
+                    g.add_foe(*kind, to, level);
+                    let f = g.foes.last_mut().expect("it was just added");
+                    f.yaw = toward(at - to);
+                    f.hidden = false;
+                    f.life = f.life.min(f.max * 0.55);
+                    f.wake();
+                }
+            }
+            self.sent += 1;
+        }
+        self.friends(g, dt);
+        let mut press = Vec::new();
+        let foe = g.foes.iter().filter(|f| f.alive() && !f.tame && g.floor.sees(at, f.at)).min_by(|a, b| {
+            // The nearest, but rather one that is in front already.
+            let cost = |f: &crate::sim::foe::Foe| f.at.distance(at) + crate::sim::map::turn(yaw, toward(f.at - at)).abs() * 1.4;
+            cost(a).total_cmp(&cost(b))
+        });
+        let (mut to, mut pitch) = (yaw, -0.03);
+        if let Some(f) = foe {
+            to = toward(f.at - at);
+            let gap = f.at.distance(at) - f.wide() - 0.42;
+            pitch = ((f.tall() * 0.62 - super::eye::HIGH) / (gap + 1.0)).atan().clamp(-0.45, 0.30);
+            let reach = g.weapon().facts().reach;
+            let coming = g.foes.iter().filter(|f| f.at.distance(at) < 5.0).filter_map(|f| f.omen()).any(|(_, _, left)| left < 0.13 && left > 0.0) || g.perils.iter().filter_map(|p| p.strikes_in(at)).any(|left| left < 0.16);
+            if coming && self.next < 0.25 {
+                self.side = -self.side.signum();
+                press.push(Bind::Key(if self.side > 0.0 { KeyCode::KeyA } else { KeyCode::KeyD }));
+                press.push(Bind::Key(KeyCode::Space));
+                self.next = 0.32;
+            } else {
+                if gap > reach * 0.6 {
+                    press.push(Bind::Key(KeyCode::KeyW));
+                    if gap > reach * 2.5 {
+                        press.push(Bind::Key(KeyCode::ShiftLeft));
+                    }
+                }
+                if self.next <= 0.0 && gap < 9.0 {
+                    self.blows += 1;
+                    let near = gap < reach;
+                    let (bind, wait) = match self.blows % 11 {
+                        7 if near => { g.body.art = 1.0; (Bind::Key(KeyCode::KeyT), 1.0) }
+                        4 => (Bind::Key(KeyCode::KeyQ), 0.55),
+                        9 if near => (Bind::Key(KeyCode::KeyR), 0.75),
+                        _ if near => (Bind::Mouse(MouseButton::Left), 0.30),
+                        _ => { self.blows -= 1; (Bind::Key(KeyCode::KeyW), 0.05) }
+                    };
+                    press.push(bind);
+                    self.next = wait;
+                }
+            }
+        } else {
+            press.push(Bind::Key(KeyCode::KeyW));
+        }
+        // A head turns quickly, and not at once.
+        let look = self.look.get_or_insert((yaw, pitch));
+        let k = 1.0 - (-9.0 * dt).exp();
+        look.0 += crate::sim::map::turn(look.0, to) * k;
+        look.1 += (pitch - look.1) * k * 0.7;
+        Steer { look: *look, press }
+    }
+
+    /// The others go for whoever is nearest to them, and take turns at it.
+    fn friends(&mut self, g: &mut Game, dt: f32) {
+        use crate::sim::hero::Do;
+        const PACE: f32 = 4.2;
+        const BLOW: f32 = 0.62;
+        for i in 0..g.others.len() {
+            let (at, id) = (g.others[i].body.at, i as f32);
+            let Some(n) = (0..g.foes.len()).filter(|n| g.foes[*n].alive() && !g.foes[*n].tame).min_by(|a, b| {
+                let side = g.body.at + ahead(g.body.yaw + 0.8 * (1.0 - id)) * 4.0;
+                g.foes[*a].at.distance(side).total_cmp(&g.foes[*b].at.distance(side))
+            }) else {
+                g.others[i].body.now = Do::Stand;
+                continue;
+            };
+            let to = g.foes[n].at - at;
+            let gap = to.length() - g.foes[n].wide() - 1.1;
+            if gap > 0.2 {
+                let next = g.floor.slide(at + to.normalize_or_zero() * PACE * dt.min(gap), 0.4, false);
+                // Not through whoever is looking.
+                if next.distance(g.body.at) > 1.3 {
+                    g.others[i].body.at = next;
+                }
+            }
+            let (before, now) = (((self.t - dt) + id * 0.21).rem_euclid(BLOW), (self.t + id * 0.21).rem_euclid(BLOW));
+            g.others[i].body.yaw = toward(to);
+            let blow = ((self.t + id * 0.21) / BLOW) as usize % 3;
+            (g.others[i].body.now, g.others[i].body.t) = (Do::Strike { blow, heavy: false, landed: now > 0.2 }, now);
+            if gap < 0.8 && before < 0.2 && now >= 0.2 {
+                let harm = g.foes[n].max * if g.foes[n].kind.is_lord() { 0.004 } else { 0.22 };
+                g.harm_foe(n, crate::sim::hero::Hit { harm, shake: 1.0, element: crate::data::arms::Element::None, from: at, by_hand: false, heavy: false, last: false });
             }
         }
     }

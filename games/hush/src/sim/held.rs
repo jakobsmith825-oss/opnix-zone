@@ -64,7 +64,7 @@ impl Game {
             self.sound(Snd::Deny);
             return false;
         }
-        if self.is_quiet(None) {
+        if self.is_quiet(None) || self.is_sworn() {
             return false;
         }
         let thing = self.save.pack.remove(i);

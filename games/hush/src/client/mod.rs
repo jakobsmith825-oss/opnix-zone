@@ -264,7 +264,7 @@ impl Play {
             let save = match (&self.visit, &self.own) {
                 (Some(visit), _) => visit.keep(game),
                 (None, Some(own)) => own.after_the_vigil(&game.save),
-                (None, None) => game.save.clone(),
+                (None, None) => game.as_written(),
             };
             if let Err(error) = save.write(&options::home(), self.slot) {
                 warn!("Could not save: {error}");
