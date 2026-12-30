@@ -496,6 +496,8 @@ struct Hops {
     held: f32,
     /// Buttons are being chosen with a D-pad or keys, not pointed at.
     by_hand: bool,
+    /// Enter holds the button down.
+    entered: bool,
     screen: Option<Screen>,
     /// Frames that a new screen's buttons still have to stay where they are, to be in place.
     settling: u8,
@@ -512,13 +514,14 @@ fn hop(game: Res<Game>, time: Res<Time<Real>>, mut hops: Local<Hops>, motion: Re
     let hops = &mut *hops;
     if motion.delta != Vec2::ZERO { hops.by_hand = false }
     if keys.get_just_pressed().next().is_some() || pads.iter().any(|g| g.get_just_pressed().next().is_some()) { hops.by_hand = true }
+    // (Wherever the press has led: what is never let go cannot be pressed again.)
+    if hops.entered && !keys.pressed(KeyCode::Enter) { hops.entered = false; mouse.release(MouseButton::Left) }
     if game.building() || game.driving() || game.making() || game.listen.is_some() || game.bind.is_some() { return }
     let typing = game.screen() == Screen::Typing;
     let pad = |b: GamepadButton| pads.iter().any(|g| g.just_pressed(b));
     let key = |k: KeyCode| !typing && keys.just_pressed(k);
     if !typing && !matches!(game.screen(), Screen::Results | Screen::Room) {
-        if key(KeyCode::Enter) { mouse.press(MouseButton::Left) }
-        if keys.just_released(KeyCode::Enter) { mouse.release(MouseButton::Left) }
+        if key(KeyCode::Enter) { mouse.press(MouseButton::Left); hops.entered = true }
     }
     let down = |b: GamepadButton, k: KeyCode| (pads.iter().any(|g| g.pressed(b)) || !typing && keys.pressed(k)) as i32 as f32;
     let fresh = [GamepadButton::DPadRight, GamepadButton::DPadLeft, GamepadButton::DPadDown, GamepadButton::DPadUp].into_iter().any(pad) || [KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowDown, KeyCode::ArrowUp].into_iter().any(key);
@@ -540,8 +543,9 @@ fn hop(game: Res<Game>, time: Res<Time<Real>>, mut hops: Local<Hops>, motion: Re
     let seen = || all.iter().filter(|(_, at, clip, see, _)| see.get() && clip.is_none_or(|c| c.contains_point(at.translation)));
     let spots: Vec<Vec2> = seen().map(|(_, at, ..)| at.translation).collect();
     let over = seen().any(|(node, at, ..)| ((from - at.translation).abs() * 2.0).cmple(node.size()).all());
-    // (The way back is never what one came for.)
-    let first = || first_spot(&seen().filter(|b| b.4.0 != Act::Back).map(|b| b.1.translation).collect::<Vec<_>>()).or_else(|| first_spot(&spots));
+    // (BACK in the heading is never what one came for. CARRY ON further down goes back too, and is.)
+    let heading = first_spot(&seen().filter(|b| b.4.0 == Act::Back).map(|b| b.1.translation).collect::<Vec<_>>());
+    let first = || first_spot(&spots.iter().copied().filter(|p| Some(*p) != heading).collect::<Vec<_>>()).or(heading);
     let next = if arrived { hops.left_at.get(&screen).copied().filter(|p| spots.contains(p)).or_else(first) } else if over { next_spot(from, way, &spots) } else { first() };
     if let Some(p) = next {
         hops.left_at.insert(screen, p);

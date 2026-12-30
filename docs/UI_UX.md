@@ -145,6 +145,10 @@ xdotool key Return; import -window root /tmp/now.png
 - [ ] With the connection gone, the file missing, the controller pulled out.
 - [ ] Every press is heard. BACK goes one step back.
 
+Walking through all games with only the keyboard once found, in an hour: a game without its name on its
+first screen, a menu that did not know the arrow keys, and an Enter that worked once and never again.
+None of them shows in a test or in a picture of one screen. Press more than one key.
+
 ## Known to be wrong
 
 Fix one when you pass it, and take it off the list.
