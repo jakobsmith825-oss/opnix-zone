@@ -122,7 +122,7 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
     let now = time.elapsed_secs();
     if let Some(game) = &play.game {
         // While a guardian shows itself there is nothing else to look at.
-        let shown = matches!(game.lord_shows(), Some((_, Act::Entrance, ..)));
+        let shown = matches!(game.lord_shows(), Some((_, Act::Entrance, ..))) || play.staged();
         if !shown && !game.paused() && !play.panel.open && !play.photo {
             marks(s, game, &eye, &o, now);
             hud(s, game, &o, &d, now, dt);
@@ -214,6 +214,9 @@ fn hear(s: &mut Sheet, play: &Play, dt: f32) {
     }
     if let Some((_, t)) = &mut s.learned {
         *t += dt;
+    }
+    if play.staged() {
+        s.banner = None;
     }
     if let Some(b) = &mut s.banner {
         // Not now, if something is coming.
@@ -731,7 +734,7 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
     }
     // Whoever's hall this is.
     let lord = game.lord.and_then(|id| game.foes.iter().find(|f| f.id == id));
-    if let Some(f) = lord.filter(|f| !matches!(f.state, State::Show { act: Act::Entrance, .. })) {
+    if let Some(f) = lord.filter(|f| f.alive() && !matches!(f.state, State::Show { act: Act::Entrance, .. })) {
         s.lord = if s.lord <= 0.0 || s.lord < f.life { f.life } else { s.lord + (f.life - s.lord) * (1.0 - (-2.5 * dt).exp()) };
         let long = (w * 5 / 9).min(380);
         let (x, y) = (w / 2 - long / 2, 26);
@@ -751,6 +754,15 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
 
 /// A guardian's name, large, between two bars of dark, for as long as it takes to say.
 fn card(s: &mut Sheet, game: &Game, enough: Option<String>) {
+    if let Some((_, t)) = game.lord_ends().filter(|_| enough.is_some()) {
+        // Between the same two bars, when it ends.
+        let k = (t / 0.4).min((lords::BURST + lords::SEEN_OUT - t) / 0.4).clamp(0.0, 1.0);
+        let (w, h) = (s.c.w, s.c.h);
+        let bar = (h as f32 * 0.11 * k) as i32;
+        s.c.rect(0, 0, w, bar, [0, 0, 0, 255]);
+        s.c.rect(0, h - bar, w, bar, [0, 0, 0, 255]);
+        return;
+    }
     let Some((f, Act::Entrance, t, long)) = game.lord_shows() else { return };
     let Some(e) = lords::entrance(f.kind) else { return };
     let part = |from: f32, over: f32| ((t - from) / over).clamp(0.0, 1.0);
@@ -762,15 +774,15 @@ fn card(s: &mut Sheet, game: &Game, enough: Option<String>) {
     s.c.rect(0, h - bar, w, bar, [0, 0, 0, 255]);
     let name = f.kind.facts().name;
     let size = (1..=4).rev().find(|n| width(name) * n < w - 60).unwrap_or(1);
-    let (a, y) = (ease(part(long * 0.24, 0.6)) * away, h * 5 / 7);
+    let (a, y) = (ease(part(long * 0.58, 0.6)) * away, h * 5 / 7);
     s.c.centred(w / 2 + 1, y + 1, size, fade([0, 0, 0, 255], a * 0.8), name);
     s.c.centred(w / 2, y, size, fade(PALE, a), name);
-    let half = ((width(name) * size / 2 + 26) as f32 * ease(part(long * 0.24, 0.9))) as i32;
+    let half = ((width(name) * size / 2 + 26) as f32 * ease(part(long * 0.58, 0.9))) as i32;
     let under = y + 8 * size + 5;
     s.c.rect(w / 2 - half, under, half * 2, 1, fade(RED, a));
-    s.c.centred(w / 2, under + 6, 1, fade(AMBER, ease(part(long * 0.36, 0.5)) * away), e.title);
+    s.c.centred(w / 2, under + 6, 1, fade(AMBER, ease(part(long * 0.68, 0.5)) * away), e.title);
     if long > lords::MET {
-        let a = ease(part(long * 0.06, 0.5)) * (1.0 - ease(part(long * 0.62, 0.4)));
+        let a = ease(part(long * 0.06, 0.5)) * (1.0 - ease(part(long * 0.52, 0.4)));
         for (i, line) in wrap(e.says, 330).iter().enumerate() {
             s.c.centred(w / 2, h / 5 + i as i32 * LEAD, 1, fade(mix(DIM, PALE, 0.6), a), line);
         }

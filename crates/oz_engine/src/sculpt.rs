@@ -58,6 +58,10 @@ impl Skin {
     pub fn places(&self) -> impl Iterator<Item = (Vec3, bool)> + '_ {
         self.at.iter().enumerate().map(|(i, p)| (Vec3::from(*p), self.held.get(i).copied().unwrap_or(false)))
     }
+    /// The three corners of each face, by their place in [`Skin::places`].
+    pub fn faces(&self) -> impl Iterator<Item = [u32; 3]> + '_ {
+        self.index.as_chunks::<3>().0.iter().copied()
+    }
     pub fn skinned(&self, by: &[[(usize, f32); 4]]) -> Option<Mesh> {
         self.mesh().map(|m| {
             m.with_inserted_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, VertexAttributeValues::Uint16x4(by.iter().map(|w| w.map(|(j, _)| j as u16)).collect()))

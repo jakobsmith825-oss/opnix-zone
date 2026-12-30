@@ -110,7 +110,7 @@ pub(super) fn dress(s: &mut Shaper, floor: &Floor, high: f32, vaulted: bool) {
 pub(super) fn high_lamp(floor: &Floor, high: f32, lord: Option<&Entrance>) -> Option<Lamp> {
     let (middle, _, _) = plan(floor)?;
     let color = lord.map_or([0.8, 0.8, 0.9], |e| e.light.map(|c| 0.25 + 0.75 * c));
-    Some(Lamp { at: v3(Floor::middle(middle), high + DOME * 0.6), color, power: 1.8, reach: 20.0 })
+    Some(Lamp { at: v3(Floor::middle(middle), high + DOME * 0.6), color, power: 3.2, reach: 28.0 })
 }
 
 /// A tongue of fire, or of light: broad at the foot, turned to whoever looks, never still.
@@ -207,7 +207,7 @@ fn bowls(bits: &mut Bits, shines: &mut Shines, game: &Game, c: [f32; 3], last: b
         }
         tongue(bits, bowl, 0.6, 0.30, c.map(|c| 0.6 + 0.4 * c), 0.9, seed + 9.0, o);
         let flick = 1.0 + 0.12 * (now * 11.0 + seed).sin() * (now * 7.3 + seed).sin();
-        shines.0.push(Lamp { at: bowl + Vec3::Y * 0.5, color: c, power: if last { 0.8 } else { 0.35 } * flick, reach: 9.0 });
+        shines.0.push(Lamp { at: bowl + Vec3::Y * 0.5, color: c, power: if last { 1.5 } else { 0.95 } * flick, reach: 13.0 });
         for _ in 0..ticks(now + seed, dt, 5.0) {
             let r = |k: i32| hash3((now * 60.0) as i32, i as i32, k) - 0.5;
             bits.push_air(Bit { at: bowl + Vec3::new(r(1) * 0.4, 0.3, r(2) * 0.4), pace: Vec3::new(r(3) * 0.5, 1.3 + r(4), r(5) * 0.5), life: 1.1, size: 0.035, color: c, fall: -0.7, ..Bit::default() });

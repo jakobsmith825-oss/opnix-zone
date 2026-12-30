@@ -21,6 +21,9 @@ cargo run --release -p hush
   the last of them led by somebody with a name.
 * **A map worth opening.** Mark a place on it and find it on the compass along the top and as a
   light in the dark; friends see your mark too. The small map shows all the large one does.
+* **Nothing merely falls over.** Flesh goes limp and is thrown by the blow, bones and brass come
+  apart and clatter, crawlers curl up on their backs, shadows go into themselves, and what is left
+  goes to embers where it lies (`src/client/ends.rs`, on `oz_engine::skeleton::Fallen`).
 * **Guardians** at the end of every region, each in a hall of its own that takes fire as they
   get up. They leap, call down light and send rings across the floor; what they are about to
   strike is lit first. They change twice before they fall.
@@ -49,7 +52,7 @@ Settings and saves live in the user's config folder under `opnix-zone/hush`, or 
 | `guide` | The guide book, laid out from the game's own tables. Its README says how to print it. |
 
 For whoever works on it: `HUSH_SHOW=<scene> OPNIX_SHOT=<file.png>` plays a scene, takes its
-picture and closes (`src/client/dev.rs` lists the scenes; `lord:3` is a guardian getting up,
+picture and closes (`src/client/dev.rs` lists the scenes; `ends:12:GHOUL+DROWNLING` shows how they fall; `lord:3` is a guardian getting up,
 `lord:3:RAIN` one of its feats, `vigil:4:WAVE` and `camp:3` the endless vigil, and `OPNIX_FRAMES=60,90,120` takes several); `OPNIX_BENCH=60` times it instead.
 
 ### Guardian models

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 /// Both sides must have been built from rules that say the same things.
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 /// Seconds without a word before a line is called quiet. Something is said four times in each.
 const QUIET: f32 = 1.5;
 /// And before it is given up: by the host, who then has an empty seat, and by a guest, who

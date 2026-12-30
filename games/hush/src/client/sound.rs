@@ -1,6 +1,7 @@
 //! What reaches the ears: this listens to the rules as the picture does, and tells the mixer
 //! ([`crate::sound`]) what was heard, from where, and through how many walls.
 
+use oz_engine::skeleton::Manner;
 use super::{Play, eye::Eye, options::{Options, Set}};
 use crate::{
     data::{foes::Kind, regions::REGIONS},
@@ -137,7 +138,7 @@ fn side(pan: f32) -> &'static str {
 }
 
 #[allow(clippy::too_many_lines)]
-fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, mut ears: ResMut<Ears>, mut dread: ResMut<super::watchers::Dread>) {
+fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, mut ears: ResMut<Ears>, mut dread: ResMut<super::watchers::Dread>, mut bits: ResMut<super::actors::Bits>) {
     let dt = time.delta_secs().min(0.1);
     let (play, e) = (&mut *play, &mut *ears);
     let levels = [Set::Volume, Set::Music, Set::Voices].map(|s| o.n(s));
@@ -149,6 +150,16 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
     }
     let Play { game, behind, fx, later, panel, .. } = play;
     let floor = game.as_ref().map_or(&*behind, |g| &g.floor);
+    for l in bits.landed.drain(..) {
+        let h = from_here(&eye, Some(floor), Vec2::new(l.at.x, l.at.z));
+        let loud = (l.hard / 5.0).clamp(0.2, 1.0);
+        let pitch = 1.12 - loud * 0.25;
+        if matches!(l.stuff, crate::sound::cues::Stuff::Flesh | crate::sound::cues::Stuff::Cloth) {
+            e.play(Cue::Fall, &h, 0.75 * loud, pitch, 0.0, Bus::Player);
+        } else {
+            e.play(Cue::Struck(l.stuff, false), &h, 0.5 * loud, pitch * 0.85, 0.0, Bus::Player);
+        }
+    }
     let layout = REGIONS[floor.region].layout;
     let town = floor.number == 0;
     let (room, bed, ground, about) = place(town, layout);
@@ -223,7 +234,10 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
                         if let Some(f) = who {
                             e.foe(f, Act::Die, &h, 0.9, 0.05);
                         }
-                        e.play(Cue::Fall, &h, 0.7, 1.0, 0.62, Bus::Player);
+                        // The rest are heard when they land, wherever that is.
+                        if who.is_none_or(|f| super::ends::manner(f.kind) == Manner::Still) {
+                            e.play(Cue::Fall, &h, 0.7, 1.0, 0.42, Bus::Player);
+                        }
                         e.tell(Command::Duck(if lord { 0.9 } else { 0.35 }));
                     }
                     Snd::Swing | Snd::BigSwing if own => {

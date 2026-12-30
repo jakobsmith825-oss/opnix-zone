@@ -8,6 +8,7 @@ mod signs;
 mod book;
 pub mod cover;
 mod dev;
+mod ends;
 mod eye;
 mod friends;
 mod garb;
@@ -89,10 +90,11 @@ pub struct Play {
 }
 
 impl Play {
-    /// Whether a guardian has the picture to itself: the first time it is met, until it shouts.
+    /// Whether a guardian has the picture to itself: the first time it is met, until it shouts;
+    /// and when it ends.
     pub fn staged(&self) -> bool {
         use crate::{data::lords, sim::foe::Act};
-        !self.seen_enough && self.game.as_ref().is_some_and(|g| !g.paused() && g.down.is_none() && g.dying.is_none() && matches!(g.lord_shows(), Some((_, Act::Entrance, t, long)) if long > lords::MET && t < long - lords::SHOUT))
+        !self.seen_enough && self.game.as_ref().is_some_and(|g| !g.paused() && g.down.is_none() && g.dying.is_none() && (matches!(g.lord_shows(), Some((_, Act::Entrance, t, long)) if long > lords::MET && t < long - lords::SHOUT) || g.lord_ends().is_some()))
     }
 }
 
@@ -620,13 +622,14 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     }
     // Alone, nothing goes on behind somebody's back.
     new.pause |= went && game.alone() && !game.paused() && game.dying.is_none();
-    if !matches!(game.lord_shows(), Some((_, crate::sim::foe::Act::Entrance, ..))) {
+    let ends = game.lord_ends().map(|(_, t)| t);
+    if !matches!(game.lord_shows(), Some((_, crate::sim::foe::Act::Entrance, ..))) && ends.is_none() {
         play.seen_enough = false;
     } else if staged {
         // Nobody walks about while they cannot see where; any of these is enough of it.
         let enough = new.light || new.heavy || new.dodge || new.act || new.cast;
         new = Input { yaw: new.yaw, pitch: new.pitch, pause: new.pause, menu: new.menu, ..Input::default() };
-        if enough && matches!(game.lord_shows(), Some((_, _, t, _)) if t > crate::data::lords::HEARD_OUT) {
+        if enough && ends.or(game.lord_shows().map(|(_, _, t, _)| t)).is_some_and(|t| t > crate::data::lords::HEARD_OUT) {
             play.seen_enough = true;
             if !game.away {
                 game.hurry_on();

@@ -282,7 +282,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             (eye.yaw, eye.pitch) = look;
         }
         play.black = 0.0;
-        play.still = name == "row";
+        play.still = matches!(name, "row" | "ends");
     }
     if photo() && name == "row" && let Some(g) = &play.game && let Some(f) = g.foes.first() {
         // The whole of them in the picture, and not what hangs above their heads.
@@ -400,6 +400,16 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             let from = g.body.at + (g.body.ahead().perp() - g.body.ahead() * 0.6) * 1.5;
             g.take_blow(None, 12.0, true, from, false);
         },
+        "ends" if every(s.t, 1.0) && s.t < 1.5 => {
+            play.still = false;
+            if let Some(g) = &mut play.game {
+                for i in 0..g.foes.len() {
+                    g.foe_dies(i, true, false);
+                }
+                // It is the fall that is looked at, and not how the world holds its breath.
+                (g.hitstop, g.crawl) = (0.0, 0.0);
+            }
+        }
         "die" if every(s.t, 0.3) => if let Some(g) = &mut play.game {
             g.body.life = 0.0;
         },
@@ -617,7 +627,8 @@ fn pose(g: &mut Game, name: &str, what: &str) {
                 g.foes = vec![f];
             }
         }
-        "row" | "won" => {
+        "row" | "won" | "ends" => {
+            // `ends:` is the same row, and a second later all of it is struck down.
             // Several, side by side and still: `row:floor:GHOUL+DROWNLING`.
             place(g);
             let kinds: Vec<Kind> = what.split('+').filter_map(|w| Kind::all().find(|k| k.facts().name.replace(' ', "") == w)).collect();
@@ -626,6 +637,8 @@ fn pose(g: &mut Game, name: &str, what: &str) {
             // Close enough to fill the picture, if it is a portrait.
             let (near, back) = if photo() { (1.5, 1.05) } else { (2.6, 1.35) };
             let far = kinds.iter().fold(near, |f: f32, k| f.max(k.facts().tall * back + k.facts().wide));
+            // Room for them to fall in.
+            let far = if name == "ends" { far * 1.45 } else { far };
             let total: f32 = kinds.iter().map(|k| k.facts().wide * 2.0 + 0.55).sum();
             let mut x = -total / 2.0;
             for k in kinds {

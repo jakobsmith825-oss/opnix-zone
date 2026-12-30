@@ -4,7 +4,7 @@
 use glam::Vec2;
 use hush::{
     data::foes::{Kind, Omen},
-    sim::{Game, Input, feat::Shape, foe::State, hero::Do, map::{Floor, Tile, toward, turn}, menu::MenuInput},
+    sim::{Game, Input, foe::State, hero::Do, map::{Floor, Tile, toward, turn}, menu::MenuInput},
 };
 
 pub struct Bot {
@@ -58,8 +58,8 @@ impl Bot {
                     input.dodge = true;
                     input.light = false;
                 }
-                if matches!(p.shape, Shape::Circle { .. }) {
-                    let turned = toward((at - p.at).normalize_or(Vec2::X)) - yaw;
+                if let Some(out) = p.way_out(at) {
+                    let turned = toward(out) - yaw;
                     walk = Vec2::new(-turned.sin(), turned.cos());
                     input.light = false;
                 }

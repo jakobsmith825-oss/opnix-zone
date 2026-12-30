@@ -740,6 +740,7 @@ pub struct Skin { /* private fields */ }
 
 * `pub fn is_empty(&self) -> bool`
 * `pub fn places(&self) -> impl Iterator<Item = (Vec3, bool)> + '_` - Every corner of it, and whether it is held.
+* `pub fn faces(&self) -> impl Iterator<Item = [u32; 3]> + '_` - The three corners of each face, by their place in [`Skin::places`].
 * `pub fn skinned(&self, by: &[[(usize, f32); 4]]) -> Option<Mesh>`
 
 ```rust
@@ -818,6 +819,40 @@ and a [`Pose`] only says where the joints would like to be: weight, lag and foll
 come from the springs, and the feet find the floor by themselves.
 
 ```rust
+pub enum Manner {
+    /// As flesh does: every joint gives, and the bones stay on each other.
+    Limp,
+    /// As bones, armour and stone do: every piece falls by itself. Wants a hide made to come
+    /// apart, see [`super::Hide::parts`].
+    Apart,
+    /// As shadows do: into the middle of itself, and gone.
+    Drawn,
+    /// It stays as it is, and is only worn away.
+    Still,
+}
+```
+
+How something ends.
+
+```rust
+pub type Thud = (Vec3, f32);
+```
+
+Something that landed: where (in the space of the body), and how hard in metres a second.
+
+```rust
+pub struct Fallen { /* private fields */ }
+```
+
+A body on its way down, and after.
+
+* `pub fn new(doll: &Puppet, manner: Manner, pace: Vec3, blow: Vec3, ground: f32, size: f32, seed: u32) -> Self` - Lets go of a body as it stands. `pace` is how it was moving and `blow` what it was given on top, both in metres a second as the body sees them (turned with it); `ground` is how far below its feet the floor is, and `size` how much larger the world sees it than it was made.
+* `pub fn age(&self) -> f32` - The seconds since it was let go.
+* `pub fn middle(&self) -> Vec3` - Where its middle is now, in the space of the body.
+* `pub fn go(&mut self, dt: f32, open: impl Fn(Vec3) -> bool, thuds: &mut Vec<Thud>)` - Goes on for `dt` seconds. `open` says whether a place, in the space of the body, is not inside a wall. What landed hard is put into `thuds`.
+* `pub fn put(&self, doll: &Puppet, worn: f32, edges: &mut Vec<Vec3>, mut put: impl FnMut(Entity, Transform))` - Puts the joints where they are. `worn` from 0 to 1 is how much of it is no longer there: the ends of it go first. Where it is going just now is put into `edges`.
+
+```rust
 pub const JOINTS: usize = 24;
 ```
 
@@ -890,11 +925,17 @@ Where the joints of a body are, standing at rest.
 ```rust
 pub struct Hide {
     pub scale: f32,
+    /// How high its back is, in metres before it is scaled: what it would lie on, turned over.
+    pub back: f32,
+    /// The same skin cut at the joints, lit and glowing, for what comes apart: see [`Hide::cut`].
+    pub parts: Option<[Option<Handle<Mesh>>; 2]>,
     // and private fields
 }
 ```
 
 A rig with its skin on, shared by everyone who looks like that.
+
+* `pub fn cut(mut self, rig: &Rig, meshes: &mut Assets<Mesh>) -> Self` - Makes the skin that comes apart too: every face of it goes with one joint alone.
 
 ```rust
 pub fn hide(
@@ -937,6 +978,8 @@ pub struct Puppet {
     pub root: Entity,
     pub skins: Vec<(Entity, bool)>,
     pub scale: f32,
+    /// As [`Hide::back`].
+    pub back: f32,
     // and private fields
 }
 ```
