@@ -6,8 +6,8 @@ use super::{
     world::{CELL, CHUNK, Corners, HIGHWAY, Land, ROAD_HALF, SIDE, World, chunk_seed, level_at, middle_of},
 };
 use crate::data::{bodies, names, stuff::Rare};
-use glam::{IVec2, Vec2, Vec3};
-use oz_core::{model::{BlockModel, Paint}, noise::{fbm, smooth}, rng::Rng};
+use glam::{IVec2, Mat3, Vec2, Vec3};
+use oz_core::{model::{BlockModel, Paint, Shape}, noise::{fbm, smooth}, rng::Rng};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// How far the pavement reaches from the middle of the street.
@@ -40,6 +40,7 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
         super::tableaux::tell(world, &mut c, &mut Rng::new(chunk_seed(world.seed ^ 0x7e11, at)));
         pastimes(world, &mut c, &mut Rng::new(chunk_seed(world.seed ^ 0x9a57, at)));
     }
+    harden(&mut c);
     c.sort();
     // Nobody is found standing inside of something.
     let stand = |c: &Chunk, p: &Vec3| !c.near(Vec2::new(p.x - 0.4, p.z - 0.4), Vec2::new(p.x + 0.4, p.z + 0.4)).any(|s| s.min.y < p.y + 1.6 && s.max.y > p.y + 0.4 && s.min.x < p.x + 0.4 && s.max.x > p.x - 0.4 && s.min.z < p.z + 0.4 && s.max.z > p.z - 0.4);
@@ -47,6 +48,46 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
     let (lairs, open) = (keep(&c.lairs), keep(&c.open));
     (c.lairs, c.open) = (lairs, open);
     c
+}
+
+/// What stands about and is at least this tall (m) is walked round, not through, and is this wide.
+const HARD_TALL: f32 = 0.6;
+const HARD_WIDE: f32 = 0.3;
+/// A foot goes over what is lower than this.
+const STEPPED_OVER: f32 = 0.45;
+/// Higher over the ground than this nobody's head is.
+const HEADS: f32 = 2.0;
+/// Metres: what is turned or leans is made hard in pieces of this size, so that they fit it.
+const PIECE: f32 = 0.45;
+/// Metres round a door or a window that stay free.
+const DOORWAY: f32 = 0.9;
+
+/// Makes hard whatever can be seen standing in the way and was not made so by whoever put it there.
+fn harden(c: &mut Chunk) {
+    let corner = c.corner();
+    let gates: Vec<_> = c.solids.iter().filter(|s| s.gate > 0).copied().collect();
+    let mut new: Vec<(Vec3, Vec3)> = Vec::new();
+    for p in c.layers.iter().flat_map(|l| &l.model.parts) {
+        let turn = Mat3::from_quat(p.rot);
+        let reach = |size: Vec3| (turn.x_axis.abs() * size.x + turn.y_axis.abs() * size.y + turn.z_axis.abs() * size.z) / 2.0;
+        let (at, whole) = (p.pos + corner, reach(p.size));
+        let ground = c.height(at.x, at.z);
+        if whole.y * 2.0 < HARD_TALL || whole.x.max(whole.z) * 2.0 < HARD_WIDE || at.y - whole.y > ground + HARD_TALL || at.y + whole.y < ground + HARD_TALL { continue }
+        let many = if p.rot.is_near_identity() { Vec3::ONE } else { (p.size / PIECE).ceil().max(Vec3::ONE) };
+        // Round things do not fill their corners.
+        let piece = p.size / many;
+        let half = reach(piece * if p.shape == Shape::Cube { 0.9 } else { 0.75 });
+        for i in 0..(many.x * many.y * many.z) as usize {
+            let (x, y) = (many.x as usize, many.y as usize);
+            let n = Vec3::new((i % x) as f32, (i / x % y) as f32, (i / (x * y)) as f32);
+            let mid = at + turn * ((n + 0.5) * piece - p.size / 2.0);
+            if mid.y + half.y < ground + STEPPED_OVER || mid.y - half.y > ground + HEADS { continue }
+            if gates.iter().any(|g| (mid + half + DOORWAY).cmpge(g.min).all() && (mid - half - DOORWAY).cmple(g.max).all()) { continue }
+            if c.solids.iter().any(|s| s.min.cmple(mid + 0.1).all() && s.max.cmpge(mid - 0.1).all()) { continue }
+            new.push((mid - half, mid + half));
+        }
+    }
+    for (min, max) in new { c.solid(min, max, 0) }
 }
 
 /// A place out in the country with something in it.

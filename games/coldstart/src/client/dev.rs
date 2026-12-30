@@ -258,7 +258,8 @@ fn types(d: &mut Devices, frame: u32) {
         if way.is_some() { if n == 0 { d.nav.step = way } return }
         match word { "WAIT" => return, "LOOK" => { d.mouse.x += LOOKS; return } "BACK" => { d.mouse.x -= LOOKS; return } _ => {} }
         let Some(bind) = oz_input::hands::Bind::parse(word) else { warn!("No such button: {word}"); return };
-        if n + 1 < long { d.press(bind) } else { d.release(bind) }
+        // Held, it is not pressed anew each frame.
+        if n + 1 == long { d.release(bind) } else if n == 0 { d.press(bind) } else { d.hold(bind) }
         return;
     }
 }

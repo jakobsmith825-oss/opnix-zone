@@ -83,12 +83,13 @@ fn what_is_hard_is_seen_and_what_is_seen_is_hard() {
                 let seen = parts.iter().any(|(a, b, ..)| a.cmple(s.max).all() && b.cmpge(s.min).all()) || k.scenery.iter().any(|t| Vec2::new(t.at.x - mid.x, t.at.z - mid.z).length() < 1.5) ;
                 if !seen { *unseen.entry(format!("{:?} {:.1}", k.land, s.max - s.min)).or_default() += 1 }
             }
-            for (a, b, what, _) in parts.iter().filter(|p| p.3) {
+            for (a, b, what, _) in parts.iter() {
                 let (size, mid) = (*b - *a, (*a + *b) / 2.0);
                 let ground = k.height(mid.x, mid.z);
-                // Large, upright, and where a body would walk into it.
-                if size.y < 1.2 || size.x.min(size.z) < 0.7 || a.y > ground + 0.5 || b.y < ground + 1.0 { continue }
-                if !k.solids.iter().any(|s| s.min.cmple(mid + 0.3).all() && s.max.cmpge(mid - 0.3).all()) { *ghosts.entry(format!("{what} {size:.1}")).or_default() += 1 }
+                // Knee-high or more, and where a body would walk into it. Doors that stand open are let be.
+                if size.y < 0.6 || size.x.max(size.z) < 0.4 || size.x.min(size.z) < 0.25 || a.y > ground + 0.5 || b.y < ground + 0.8 { continue }
+                if k.solids.iter().any(|s| s.gate > 0 && s.min.cmple(*b + 0.9).all() && s.max.cmpge(*a - 0.9).all()) { continue }
+                if !k.solids.iter().any(|s| s.min.cmple(mid + 0.4).all() && s.max.cmpge(mid - 0.4).all() || s.min.cmple(*b - 0.1).all() && s.max.cmpge(*a + 0.1).all()) { *ghosts.entry(format!("{what} {size:.1}")).or_default() += 1 }
             }
         }
     }
