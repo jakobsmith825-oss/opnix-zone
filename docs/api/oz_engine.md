@@ -21,13 +21,15 @@ Showing them, quickly:
 * [`eye`] - a camera that looks after its own size and detail.
 * [`present`] - a small picture of the world, and what lies over it, on the screen in one go.
 * [`lean`] - the light on everything; [`retro`] - few colours, grain and outlines.
+* [`swift`] - Bevy's own light for less, in every game that is drawn with `StandardMaterial`.
+* `small` (feature `ui`) - the world drawn with fewer pixels, under words that stay sharp.
 * [`lod`], [`pace`] - no more detail than can be seen, or than the machine can manage.
 * [`frugal`] - what the graphics card is spared; [`warmup`] - when everything can be drawn.
 
 And:
 * [`speaker`] - what `oz_sound` makes, to the ears.
 * [`files`], [`clipboard`] - what is the user's.
-* [`capture`], [`profile`] - pictures, timings, and where a frame goes.
+* [`capture`] - pictures and timings. Where a frame goes: `oz_shell`'s feature `profile`.
 
 
 ## `oz_engine::art`
@@ -504,6 +506,9 @@ How much a machine can be asked to draw, found out by watching it.
 for less: first for less detail, and when that is not enough, for larger pixels. One that
 has kept up easily for a good while is asked for more, more warily each time it was wrong.
 
+[`Pace`] is the other way to go about it: what is drawn stays as it was chosen, and only the
+number of pixels follows the machine, for as long as that helps. ([`crate::small`] draws so.)
+
 ```rust
 pub struct Worth {
     pub level: usize,
@@ -521,6 +526,26 @@ How much is worth drawing just now: nought is least and two is most.
 * `pub fn lamp_shadows(&self) -> bool` - The hand lamp's shadows are what makes a corridor frightening. They go last.
 * `pub fn mist(&self) -> usize`
 * `pub fn watch(&mut self, ask: Option<usize>, dt: f32) -> bool` - `ask` is what somebody has chosen, 0 to 2; with nothing chosen the frame decides. Says whether anything is different.
+
+```rust
+pub struct Pace {
+    pub share: f32,
+    // and private fields
+}
+```
+
+The share of the wanted resolution the world is drawn at, each way.
+
+* `pub fn fit(&mut self, size: f32)` - A window of `size` pixels, all told.
+* `pub fn rest(&mut self)` - Nothing worth measuring is drawn just now: a pause, or another window in front.
+* `pub fn frame(&mut self, dt: f32, goal: f32)` - One frame that took `dt` seconds, when `goal` seconds would do.
+
+```rust
+pub fn goal(monitors: &Query<&Monitor>) -> f32
+```
+
+Seconds a frame may take: as many frames as the screen shows, within reason. (The least of
+several screens': the window may be on any of them.)
 
 
 ## `oz_engine::present`
@@ -597,22 +622,6 @@ pub struct PresentOverPlugin;
 ```
 
 The same, for a game with an [`Over`] camera and no sheet.
-
-
-## `oz_engine::profile`
-
-Where a frame's time goes: `cargo run -p hush --features profile` with `OPNIX_PROFILE=5`
-prints, every five seconds, what each system, render pass and wait took of each frame.
-
-Bevy marks these for itself when it is built with `trace`; this adds them up, so nothing
-else has to be installed. Times are of the wall clock, and systems run beside one another:
-they do not add up to a frame.
-
-```rust
-pub fn layer(app: &mut App) -> Option<BoxedLayer>
-```
-
-For `LogPlugin::custom_layer`.
 
 
 ## `oz_engine::retro`
@@ -761,6 +770,7 @@ Something finished: what takes the light, and what gives it.
 * `pub fn alight(&self, hex: u32) -> Shape` - The same, giving light instead of taking it.
 * `pub fn front(&self, x: f32, y: f32) -> Vec3` - The nearest place to the front of a face, `x` across and `y` up.
 * `pub fn many(&self) -> usize` - How many triangles there are to it.
+* `pub fn patch(&mut self, cols: usize, rows: usize, sample: impl Fn(f32, f32) -> (Vec3, Stain))` - Sample a smooth patch on the unit square. The row direction crossed with the column direction points out. Neighbouring cells share vertices.
 * `pub fn tube(&mut self, path: &[(Vec3, f32)], sides: usize, stain: Stain) -> &mut Self` - A tube through these places, so thick at each.
 * `pub fn bow(&mut self, a: Vec3, b: Vec3, c: Vec3, from: f32, to: f32, stain: Stain) -> &mut Self` - A tube bent through three places.
 * `pub fn blade(&mut self, path: &[(f32, f32, f32, f32)], stain: Stain, nicks: f32) -> &mut Self` - A blade along -z, its edges up and down: at each place how far each edge is from the middle, and how thick it is there. `nicks`: how hard a life it has had.
@@ -966,6 +976,71 @@ pub fn check(rig: &Rig, body: Body)
 Panics where some of its skin hangs on nothing. For the tests of games that sculpt their own.
 
 
+## `oz_engine::small`
+
+The world drawn smaller than the window, and the words over it still sharp.
+
+What a pixel costs is most of a frame on a weak graphics card, and the world bears being drawn
+with fewer of them far better than words do. For games with Bevy's UI: put [`Small`] on the
+cameras that draw the world and [`Words`] on the 2D camera the UI belongs to ([`words`] makes
+one), and set [`Share`]. At a share of one the cameras draw straight to the window, and nothing
+of this costs anything.
+
+The small picture is said to be as large as the window, only coarser. So `world_to_viewport`
+and `viewport_to_world` go on speaking of the same places as the pointer and the UI, and no
+game has to know how small its world is just now.
+
+[`keep_pace`] changes the share by itself, for as long as the frames come too slowly.
+`OPNIX_SHARE=0.5` draws every game's world so, whatever is set: to look at it, and to measure.
+
+```rust
+pub struct Small;
+```
+
+A camera that draws the world, and may draw it small.
+
+```rust
+pub struct Words;
+```
+
+The camera the UI belongs to.
+
+```rust
+pub struct Share {
+    /// What somebody chose.
+    pub chosen: f32,
+    /// Fewer pixels while the machine cannot keep up. Off: always as chosen.
+    pub auto: bool,
+}
+```
+
+How large the world is drawn, each way, against the window.
+
+```rust
+pub fn words(order: isize) -> impl Bundle
+```
+
+A camera for the UI, over whatever other cameras draw on the window. (With a picture of its own
+that is blended over theirs, so theirs may be smoothed and hers need not.)
+
+```rust
+pub fn keep_pace(
+    time: Res<Time<Real>>,
+    share: Res<Share>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    monitors: Query<&Monitor>,
+    mut pace: ResMut<Pace>,
+)
+```
+
+Watches the frames, and draws fewer pixels while there is no time for all of them. A game runs
+this only while it is being played: a loading level says nothing about pixels.
+
+```rust
+pub struct SmallPlugin;
+```
+
+
 ## `oz_engine::speaker`
 
 `oz_sound` to the ears: [`start`] the mixer once and tell it everything through the channel it
@@ -1078,6 +1153,80 @@ UV for a terrain vertex: rippled sand in the desert, earth everywhere else.
 ```rust
 pub struct SurfacesPlugin;
 ```
+
+
+## `oz_engine::swift`
+
+Bevy's own light, without the work nobody sees.
+
+Every lit surface in every game goes through one function of Bevy's, `apply_pbr_lighting`:
+`StandardMaterial` and every material that extends it. It looks up the shadow of a lamp before it
+asks whether the lamp reaches, and works out the highlight of a sun that is behind the wall. This
+puts another in its place that comes to the same picture ([`Light::Swift`], for every quality),
+or a plainer and quicker one ([`Light::Short`], for computers with hardly a graphics card).
+
+Unlike [`crate::lean`], which draws less, this keeps everything a `StandardMaterial` can have:
+normal and roughness pictures, skies that light the scene, baked light, occlusion. What few
+things have (clear coats, glass, brushed metal, light maps) still goes through Bevy's own.
+
+What it knows nothing of, because no game has it: rectangular lights, pictures thrown by a lamp,
+contact shadows. A game that wants one of those sets [`Light::Whole`].
+
+It is done on the text of Bevy's shader. Should a new Bevy have changed that, nothing is put in
+place, a warning says so, and all that is lost is speed; the tests here say so sooner.
+
+```rust
+pub enum Light {
+    /// As Bevy does it, to compare with.
+    Whole,
+    /// The same picture for less work.
+    Swift,
+    /// No shadows, and highlights only on what is smooth: about half the work again.
+    Short,
+}
+```
+
+How the light on things is worked out. Change it whenever; what is drawn with it is made anew.
+
+```rust
+pub fn glow(strength: f32) -> Bloom
+```
+
+The soft shine around what glows, for less: made of a third fewer lines, which nobody can tell
+from more of them, for it is all blur.
+
+```rust
+pub struct SwiftPlugin;
+```
+
+For every game that is drawn with `StandardMaterial`, or with something that extends it.
+(`OPNIX_LIGHT=whole` keeps Bevy's own, to compare pictures and times.)
+
+
+## `oz_engine::turns`
+
+Lamps draw their shadows only when these change, and then one after the other.
+
+Bevy draws everything a lamp shines on again for every shadow in every frame, though a room mostly
+stands still. With this, a lamp's shadows are drawn when something moves in its light, when it
+turns itself, and now and then in any case; and when many are due, only a few in each frame,
+those that have waited longest first. A shadow that comes a frame or two late is not seen.
+
+For round lamps and spots. A sun's shadows follow the eye, so they are new in every frame.
+Things that a shader moves (grass in the wind) are not noticed to have moved; with many of those
+in a lamp's light, do without this.
+
+```rust
+pub struct Turns(pub usize);
+```
+
+How many lamps may draw their shadows in one frame.
+
+```rust
+pub struct TurnsPlugin;
+```
+
+For games whose lamps throw shadows. [`Turns`] says how many in one frame.
 
 
 ## `oz_engine::typeface`

@@ -83,7 +83,8 @@ pub fn plugin(app: &mut App) {
     game.dev = std::env::var_os("GAPWORKS_DEV").is_some();
     app.insert_resource(game).init_resource::<table::Tints>().init_resource::<panels::Icons>()
         .insert_resource(View { pad: false, help: false, pretty: true, bench: Orbit { yaw: -0.5, pitch: 0.62, far: 38.0, focus: vec3(1.0, 1.0, 0.0) }, drive: Orbit { yaw: -0.75, pitch: 0.38, far: 62.0, focus: Vec3::ZERO }, make: Orbit { yaw: -0.45, pitch: 0.55, far: 95.0, focus: vec3(8.0, 0.0, 0.0) }, set: None, room: 1.0, lift: 0.0, pointer: Vec2::ZERO, cover: 1.0, waited: 0.0, scene: "Gapworks".into(), way: 0, nose: Vec3::X, turned: 0, lens: String::new() })
-        .add_systems(Startup, (crate::font::install, tags::setup))
+        .add_systems(Startup, (crate::font::install, tags::setup, words))
+        .add_systems(Update, (keep_smooth, oz_engine::small::keep_pace.run_if(|v: Res<View>| v.cover <= 0.0)).chain())
         .add_systems(PreUpdate, (stick_pointer, hop).chain().after(oz_shell::Deaf).before(UiSystems::Focus))
         .add_systems(PostUpdate, fresh.before(TransformSystems::Propagate))
         .add_systems(Update, (tags::curtain, tags::counter, lobby::tick, picture, outlines))
@@ -445,15 +446,29 @@ fn dress_set(mut commands: Commands, game: Res<Game>, mut v: ResMut<View>, mut k
     lens_up(&mut commands, &mut b, s, v.pretty, place, want == Set::Table || making);
 }
 
+/// The camera for everything that is written, which stays sharp whatever the world is drawn with.
+fn words(mut commands: Commands) {
+    commands.spawn(oz_engine::small::words(20));
+}
+
+fn keep_smooth(game: Res<Game>, mut share: ResMut<oz_engine::small::Share>) {
+    let want = oz_engine::small::Share { chosen: 1.0, auto: game.settings.keep_smooth };
+    share.set_if_neq(want);
+}
+
 fn lens_up(commands: &mut Commands, b: &mut Bench, s: &Settings, pretty: bool, place: Place, working: bool) {
     let soft = if working { s.miniature.min(0.12) } else { s.miniature };
-    let eye = scene::eye(b, &scenery::mood(place), Quality { bloom: if s.bloom { 1.0 } else { 0.0 }, miniature: soft, shade: s.quality > 1 }, 40.0);
-    let camera = commands.spawn((Stage, Camera3d::default(), Projection::Perspective(PerspectiveProjection { fov: s.fov.to_radians(), near: 0.5, far: 5000.0, ..default() }), Transform::default(), eye)).id();
-    let best = s.smoothing == 2;
-    if !pretty || s.quality == 0 { commands.entity(camera).remove::<(DepthOfField, ScreenSpaceAmbientOcclusion)>().insert(Msaa::Sample4); }
-    else if best { commands.entity(camera).remove::<ScreenSpaceAmbientOcclusion>().insert(Msaa::Sample4); }
-    else if !s.contact_shadows { commands.entity(camera).remove::<ScreenSpaceAmbientOcclusion>(); }
-    if s.smoothing == 1 && pretty { commands.entity(camera).insert(bevy::anti_alias::fxaa::Fxaa::default()); }
+    let eye = scene::eye(b, &scenery::mood(place), Quality { bloom: if s.bloom { 1.0 } else { 0.0 }, miniature: soft }, 40.0);
+    let camera = commands.spawn((Stage, oz_engine::small::Small, Camera3d::default(), Projection::Perspective(PerspectiveProjection { fov: s.fov.to_radians(), near: 0.5, far: 5000.0, ..default() }), Transform::default(), eye)).id();
+    let mut camera = commands.entity(camera);
+    let (plain, finest) = (!pretty || s.quality == 0, s.smoothing == 2);
+    if plain { camera.remove::<DepthOfField>(); }
+    if plain || finest || !s.contact_shadows { camera.remove::<ScreenSpaceAmbientOcclusion>(); }
+    match s.smoothing {
+        0 => {}
+        1 => { camera.insert(bevy::anti_alias::fxaa::Fxaa::default()); }
+        _ => { camera.insert(Msaa::Sample4); }
+    }
 }
 
 /// Picture settings that can change without a new camera.

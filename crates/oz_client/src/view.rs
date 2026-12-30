@@ -60,6 +60,7 @@ pub(crate) fn glow() -> bevy::post_process::bloom::Bloom {
         high_pass_frequency: 0.8,
         prefilter: BloomPrefilter { threshold: 1.3, threshold_softness: 0.4 },
         composite_mode: BloomCompositeMode::Additive,
+        max_mip_dimension: 360,
         ..Bloom::NATURAL
     }
 }

@@ -1959,19 +1959,9 @@ pub struct ObjectivesPlugin;
 
 ## `oz_client::pace`
 
-Keeps the game smooth on big screens: an ultrawide or 4K monitor has two to four times the
-pixels of an ordinary one, and every one of them is lit, shaded and glowed over. When frames
-come too slowly the world is drawn with fewer pixels (the HUD stays sharp), and with more
-again once there is time for them.
-
-```rust
-pub struct Pace {
-    pub share: f32,
-    // and private fields
-}
-```
-
-The share of the wanted resolution the world is drawn at, each way.
+Keeps the game smooth on big screens and small graphics cards: when frames come too slowly the
+world is drawn with fewer pixels (the HUD stays sharp), and with more again once there is time
+for them. How that is decided is in [`oz_engine::pace`].
 
 ```rust
 pub struct PacePlugin;
@@ -2292,9 +2282,9 @@ pub struct Settings {
     pub pixel_size: u32,
     /// Share of the screen's resolution the world is drawn at, smoothly enlarged. Lower = faster.
     pub render_scale: f32,
-    /// Smooth the stair-steps off edges (FXAA).
     /// Draws the world with fewer pixels when frames come too slowly.
     pub auto_resolution: bool,
+    /// Smooth the stair-steps off edges (FXAA).
     pub antialias: bool,
     /// The graphics were chosen (by the player, or for this machine on its first run).
     pub graphics_chosen: bool,

@@ -6,6 +6,8 @@
 
 pub mod curtain;
 pub mod frame;
+#[cfg(feature = "profile")]
+pub mod profile;
 pub mod shared;
 pub mod typeface;
 

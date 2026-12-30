@@ -25,9 +25,8 @@ use bevy::{
     prelude::*,
 };
 use oz_core::{
-    collide::StaticWorld,
     synth::{self, Sfx, Space},
-    worldgen::{Weather, World},
+    worldgen::Weather,
 };
 use oz_sim::prelude::*;
 use std::sync::{

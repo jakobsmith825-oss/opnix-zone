@@ -830,7 +830,11 @@ keeps you off the enemy radar; unsuppressed fire shows you on it.
 
 ## Performance
 
-The engine is built for weak hardware:
+The best settings are meant for weak hardware, in every game. When a computer cannot keep up, the
+world is drawn with fewer pixels until it can, and words stay sharp: KEEP IT SMOOTH in the settings
+(AUTO RESOLUTION in Iron Town). Numbers and what was learned: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+In the shooters:
 
 * The world renders to a low-resolution target (window size / **PIXEL SIZE**)
   and is scaled up, so the GPU shades a fraction of the pixels. Raising pixel
@@ -992,8 +996,8 @@ times, a hidden relic, and ghosts of your best run and of the platinum one.
   * A race shows who is ahead and by how much, and names over the marbles. Home first? The camera
     goes to whoever is still rolling; turn left or right for another.
   * A line that breaks is mended by itself, and points are kept.
-* **Weak machines.** Detail goes down by itself when it does not run smoothly. SETTINGS, PICTURE has
-  QUALITY and SHARPNESS to do it by hand.
+* **Weak machines.** When it does not run smoothly the world gets fewer pixels by itself, and
+  everything else stays as it was set (KEEP IT SMOOTH). SETTINGS, PICTURE has QUALITY and SHARPNESS too.
 * **Music.** Every song and sound is made by the game when it starts or is first needed. SETTINGS,
   SOUND picks a song.
 

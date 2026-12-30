@@ -140,7 +140,7 @@ impl Plugin for ClientPlugin {
             reconnect::ReconnectPlugin,
             cover::CoverPlugin,
             (art::ArtPlugin, surfaces::SurfacesPlugin, dread::DreadPlugin, particles::ParticlesPlugin),
-            (view::ViewPlugin, pace::PacePlugin),
+            (view::ViewPlugin, pace::PacePlugin, oz_engine::swift::SwiftPlugin, oz_engine::frugal::FrugalPlugin),
             (scene::ScenePlugin, sky::SkyPlugin, statics::StaticsPlugin, lod::LodPlugin, lighting::LightingPlugin),
             actors::ActorsPlugin,
             fx::FxPlugin,

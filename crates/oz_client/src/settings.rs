@@ -25,9 +25,9 @@ pub struct Settings {
     pub pixel_size: u32,
     /// Share of the screen's resolution the world is drawn at, smoothly enlarged. Lower = faster.
     pub render_scale: f32,
-    /// Smooth the stair-steps off edges (FXAA).
     /// Draws the world with fewer pixels when frames come too slowly.
     pub auto_resolution: bool,
+    /// Smooth the stair-steps off edges (FXAA).
     pub antialias: bool,
     /// The graphics were chosen (by the player, or for this machine on its first run).
     pub graphics_chosen: bool,

@@ -280,24 +280,43 @@ column tangent gives the outward normal, so reverse one axis for a lining.
 
 ## Drawing smoothly, at any size of screen
 
-These parts of `oz_engine` keep a game quick on a weak machine and on a very
-wide screen. HUSH uses them. The shooter still has its own way of doing this in `oz_client`.
+These parts of `oz_engine` keep a game quick on a weak machine and on a very wide screen. How to
+measure, what each thing costs and what was learned is in [`PERFORMANCE.md`](PERFORMANCE.md).
+
+There are two ways to go. HUSH takes all of the picture into its own hands (`present`, `lean`,
+`retro`, `lod`). Every other game is drawn with Bevy's cameras and `StandardMaterial`, and gets
+`swift`, `small`, `turns` and `frugal`:
+
+* **`swift`**: puts a quicker function in the place of Bevy's `apply_pbr_lighting`, which every
+  `StandardMaterial` and every material that extends one goes through. The picture is the same.
+  `Light::Short` is a plainer one for the lowest quality. `swift::glow` is bloom for less.
+* **`small`**: the world drawn with fewer pixels than the window, and Bevy's UI over it sharp. A
+  world camera carries `Small`, the UI belongs to a camera made with `small::words`, `Share` says
+  how small, and `keep_pace` lets the machine decide. Pointer and world still speak of the same
+  places; a `Viewport` has to be counted in `small::Pixels`. The shooters do the same in `oz_client::view`, with their own picture and `pace::Pace`.
+* **`turns`**: a lamp's shadows are drawn only when something moved in its light, and only `Turns`
+  lamps in each frame. For lamps, not for suns.
+
+These are HUSH's, or for both:
 
 * **`present`**: the world is drawn to a small image, and that image and what
   lies over it go on the screen in a single pass, so each screen pixel is
   written once. `PresentPlugin` is for a game that draws its own sheet of words
   (HUSH): `Picture::lay` sends only the rows that have changed.
-  `PresentOverPlugin` is for one whose words are Bevy UI (Iron
-  Town): `present::over` makes the camera the UI belongs to.
+  `PresentOverPlugin` is for one whose words are Bevy UI (none so far:
+  they use `small`): `present::over` makes the camera the UI belongs to.
 * **`pace`**: `Worth::watch` is told how long each frame took. When a machine
   falls behind what its screen can show it lowers the level of detail, then
   makes the pixels larger; it goes back up warily once there is time to spare.
+  `Pace` never touches the detail, only the number of pixels, and stops when
+  that does not help: this is what `small` and the shooters follow.
 * **`lod`**: each mesh gets plainer copies of itself, made on other threads,
   and is drawn with the one that suits how large it is on the screen. What is
   smaller than a pixel is not drawn. Meshes that are rewritten as the game runs
   must carry `AsItIs`.
 * **`frugal`**: draws directly and sorts lights on the processor, which is
-  cheaper than Bevy's way for scenes of this size. `LodPlugin` adds it.
+  cheaper than Bevy's way for scenes of this size. `LodPlugin` adds it; every
+  other game adds it itself.
 * **`warmup`**: says when every pipeline has been made, so that nothing is
   shown, photographed or timed too soon.
 * **`lod`, for whoever makes the meshes**:
@@ -314,6 +333,6 @@ wide screen. HUSH uses them. The shooter still has its own way of doing this in 
 * **`retro`**: put a `Palette` in as a resource to hold the picture to a few
   colours. The nearest of them to every colour is worked out once, on loading.
 
-To see where a frame goes, build a game with `--features profile` and run it with
+To see where a frame goes, build with `--features profile` and run any game with
 `OPNIX_PROFILE=5`: every five seconds it prints what each system and each pass
-on the graphics card took (`oz_engine::profile`).
+on the graphics card took (`oz_shell::profile`). `tools/bench.sh` does that for all games.
