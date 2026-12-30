@@ -82,6 +82,10 @@ impl Code {
     pub fn go(&mut self, line: usize) {
         self.line = Some(line);
     }
+    /// Makes letters larger or smaller.
+    pub fn zoom(&mut self, by: f32) {
+        self.size = (self.size * by).clamp(SMALL, LARGE);
+    }
     /// Shows a line and leaves the cursor where it is.
     pub fn show_line(&mut self, line: usize) {
         self.see = Some(line);
@@ -838,7 +842,7 @@ impl Desk {
             }
             let zoom = ctx.input(|i| i.zoom_delta());
             if zoom != 1.0 && self.code.over.is_some() {
-                self.code.size = (self.code.size * zoom).clamp(SMALL, LARGE);
+                self.code.zoom(zoom);
             }
         }
         let mut mark = mark_of(ctx, id, words);
@@ -936,7 +940,7 @@ impl Desk {
                 self.step_find(ctx, id, words, if deed == Deed::Next { 1 } else { -1 });
             }
             Deed::Seek => self.code.seek = Some(Seek::default()),
-            Deed::Made => self.go_made(&word_at(words, mark.1).to_string()),
+            Deed::Made => self.go_made(word_at(words, mark.1)),
             Deed::Back | Deed::Ahead => {
                 let here = self.here();
                 let (from, to) = if deed == Deed::Back { (&mut self.code.back, &mut self.code.ahead) } else { (&mut self.code.ahead, &mut self.code.back) };
@@ -1302,8 +1306,8 @@ impl Desk {
         let Some((piece, _)) = piece.cloned() else {
             // (Over nothing, but over the text: letters can be made larger here.)
             self.code.over = r.hovered().then_some((0..0, 0.0));
-            if r.secondary_clicked() && let Some(at) = place {
-                self.code.asked = at;
+            if r.secondary_clicked() && let Some(p) = hand {
+                self.code.asked = paper.near(words, p);
             }
             return self.menu_of(r, name, words, id);
         };
@@ -1365,7 +1369,8 @@ impl Desk {
         }
         let word = if at < words.len() { word_at(words, at + words[at..].chars().next().map_or(0, char::len_utf8)) } else { "" };
         // (Just behind a word is still on it.)
-        let word = if word.is_empty() { word_at(words, at) } else { word }.to_string();
+        let word = if word.is_empty() { word_at(words, at) } else { word };
+        let word = if KEYWORDS.contains(&word) || matches!(word, "true" | "false" | "nil") { String::new() } else { word.to_string() };
         let mut deed = None;
         let mut watch = false;
         r.context_menu(|ui| {
@@ -1498,6 +1503,13 @@ impl Paper {
         let y = self.y(line_of(text, r.start));
         Rect::from_min_max(pos2(x(r.start), y - self.tall * 0.5), pos2(x(r.end), y + self.tall * 0.5))
     }
+    /// The place in the text nearest to a point: behind a line, its end.
+    fn near(&self, text: &str, p: egui::Pos2) -> usize {
+        let from = start_of(text, self.line(p.y).min(text.matches('\n').count() + 1));
+        let words = text[from..].split('\n').next().unwrap_or("");
+        let n = ((p.x - self.origin.x) / self.wide).max(0.0) as usize;
+        from + words.char_indices().nth(n).map_or(words.len(), |c| c.0)
+    }
     /// The letter under a point, if there is one.
     fn place(&self, text: &str, p: egui::Pos2) -> Option<usize> {
         let line = self.line(p.y);
@@ -1591,6 +1603,19 @@ mod tests {
         assert_eq!(put("world.sp|", "spawn", "world.spawn(what: string)"), "world.spawn(|)");
         assert_eq!(put("x = self:ju|(3)", "jump", "node:jump(high)"), "x = self:jump|(3)");
         assert_eq!(put("function ti|", "tick(dt: number)", "function tick(dt: number)"), "function tick(dt: number)\n    |\nend");
+    }
+
+    #[test]
+    fn a_point_beside_the_words_belongs_to_its_line() {
+        let paper = Paper { origin: pos2(10.0, 20.0), tall: 10.0, wide: 5.0, clip: Rect::EVERYTHING, gutter: 0.0 };
+        let text = "one\n\nü three";
+        let at = |x: f32, y: f32| (paper.near(text, pos2(x, y)), paper.place(text, pos2(x, y)));
+        assert_eq!(at(16.0, 25.0), (1, Some(1)));
+        assert_eq!(at(300.0, 25.0), (3, None));
+        assert_eq!(at(40.0, 35.0), (4, None));
+        assert_eq!(at(21.0, 45.0), (8, Some(8)));
+        assert_eq!(at(0.0, 45.0).0, 5);
+        assert_eq!(at(300.0, 900.0), (text.len(), None));
     }
 
     #[test]

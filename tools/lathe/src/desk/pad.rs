@@ -133,10 +133,13 @@ pub(super) fn steer(mut desk: NonSendMut<Desk>, mut inputs: Query<&mut EguiInput
         press(out, K::Escape);
     }
     let over = d.folder.is_some() && !d.boxed && d.pane.contains(at) && matches!(d.space, Space::Scene | Space::Bench(oz_lathe::doc::Shelf::Models));
+    let near = (held(G::RightTrigger2) as i32 - held(G::LeftTrigger2) as i32) as f32;
+    if near != 0.0 && d.space == Space::Bench(oz_lathe::doc::Shelf::Scripts) {
+        d.code.zoom((near * dt).exp());
+    }
     if over {
         // In the view the right stick turns it, and the triggers go near and far.
         let by = glam::Vec2::new(r.x, -r.y) * 2.4 * dt;
-        let near = (held(G::RightTrigger2) as i32 - held(G::LeftTrigger2) as i32) as f32;
         d.turn_view(by, near * 1.6 * dt);
     } else if r != glam::Vec2::ZERO {
         out.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(-r.x, r.y) * 900.0 * dt, modifiers: M::NONE, phase: egui::TouchPhase::Move });

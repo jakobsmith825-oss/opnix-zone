@@ -36,9 +36,7 @@ const STEPS: &[(&str, &str)] = &[
 impl Help {
     /// Opens a page: a kind of node, a home of functions, or the one something is explained on.
     pub fn open(&mut self, what: &str) {
-        let page = if book::libraries().contains(&what) {
-            what.to_string()
-        } else if Kind::named(what).is_some() || what == FIRST {
+        let page = if book::libraries().contains(&what) || Kind::named(what).is_some() || what == FIRST {
             what.to_string()
         } else {
             let e = book::find(what).first().copied();
