@@ -114,6 +114,9 @@ pub struct Play {
     /// The wheel is turned over: gestures instead of words.
     pub gestures: bool,
     pub gives_up: f32,
+    /// How far a gun is up to the eye as it is drawn, and how far into a run the hands are.
+    pub aims: f32,
+    pub runs: f32,
     pub taught: bool,
     /// How dark the screen is, coming in and going out.
     pub black: f32,
@@ -152,7 +155,7 @@ impl Play {
     fn new() -> Self {
         Self {
             game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, gestures: false, gives_up: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, film: film::View::default(), slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, film: film::View::default(), slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -309,6 +312,12 @@ impl Play {
     }
 }
 
+/// From this pace on (m/s) it is a run; how quickly hands go into one, and up to the eye; and how
+/// many degrees more one sees.
+const RUNS_FROM: f32 = 6.0;
+const RUNS_QUICK: f32 = 8.0;
+const AIMS_QUICK: f32 = 15.0;
+const RUNS_WIDE: f32 = 5.0;
 /// How much of a gun's kick has to be pulled back by hand; the rest settles by itself.
 const KICK_STAYS: f32 = 0.6;
 const LOOKS_UP: f32 = 1.42;
@@ -481,7 +490,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
         if flick.back < COMES_BACK { (new.fire, new.fire_held, new.aim) = (false, false, false) }
         if o.once(Set::RunHolds, d.is_pad()) { flick.run = (flick.run != hit(Do::Run)) && new.go.length() > 0.3 && !hit(Do::Crouch); new.run = flick.run }
         if o.once(Set::CrouchHolds, d.is_pad()) { flick.crouch = (flick.crouch != hit(Do::Crouch)) && !new.run && !new.jump; new.crouch = flick.crouch }
-        if o.once(Set::AimHolds, d.is_pad()) { flick.aim = (flick.aim != hit(Do::Aim)) && !new.run; new.aim = flick.aim }
+        if o.once(Set::AimHolds, d.is_pad()) { flick.aim = (flick.aim != hit(Do::Aim)) && !hit(Do::Run); new.aim = flick.aim }
         game.hero.mercy = [0.45, 0.72, 1.0, 1.4][o.n(Set::Hard).clamp(0, 3) as usize];
         if game.hero.seat.is_some() && hit(Do::Crouch) { let to = 1 - o.n(Set::Seat); o.set(Set::Seat, to); o.save() }
         // Pointing, and shouting for who holds on.
@@ -546,7 +555,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
 
 /// How the eye goes along with the body.
 #[derive(Resource, Default)]
-struct Gait { glide: glide::Glide, step: f32, stride: f32, shake: f32, land: f32, fell: f32, high: f32, lean: f32, punch: f32, wide: f32, back: f32, rush: f32, sits: Vec2 }
+struct Gait { glide: glide::Glide, step: f32, stride: f32, shake: f32, land: f32, fell: f32, high: f32, lean: f32, punch: f32, back: f32, rush: f32, sits: Vec2 }
 
 /// Metres off at which the lamp on one's head is as bright as it gets.
 const LAMP_WHOLE: f32 = 9.0;
@@ -601,10 +610,13 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     g.punch = g.punch * (-9.0 * dt).exp() + h.kick.y * (1.0 - KICK_STAYS) * play.steps as f32;
     let side = h.vel.x * -flat(h.yaw).y + h.vel.z * flat(h.yaw).x;
     g.lean += ((-side * 0.0022).clamp(-0.03, 0.03) * sway - g.lean) * ease(8.0);
-    let (aim, run) = (h.arms.aim, h.run && pace > 6.0);
+    let run = h.run && pace > RUNS_FROM;
+    let handling = h.gun().map_or(1.0, |(g, _)| g.stats.handling.max(0.4));
+    play.aims += (f32::from(u8::from(h.arms.aims)) - play.aims) * ease(AIMS_QUICK * handling);
+    play.runs += (f32::from(u8::from(run)) - play.runs) * ease(RUNS_QUICK);
+    let aim = play.aims;
     let scope = h.gun().map_or(1.0, |(g, _)| g.narrows());
-    g.wide += (f32::from(u8::from(run)) * 5.0 - g.wide) * ease(6.0);
-    let mut fov = (o.n(Set::View) as f32 + g.wide) * (1.0 + (scope - 1.0) * oz_core::noise::smooth(aim));
+    let mut fov = o.n(Set::View) as f32 * (1.0 + (scope - 1.0) * aim) + RUNS_WIDE * play.runs * (1.0 - aim);
     let feet = g.glide.to(h.at, play.steps, play.between);
     let mut at = feet + Vec3::Y * (g.high - g.land + (g.step * 2.0).cos() * 0.022 * g.stride * sway * (1.0 - aim * 0.8));
     // Whoever sits in something is turned with it as it is drawn, not as the last step left it.

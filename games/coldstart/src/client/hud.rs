@@ -417,8 +417,8 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     let seated = hero.seat.is_some_and(|s| s.1 == 0);
     if hero.down.is_none() && !hero.resting && !seated && g.task.is_none() && play.build.is_none() {
         let gun = matches!(l.hand, Hand::Gun(_)) && hero.gun().is_some();
-        if gun && hero.arms.aim > THROUGH_TUBE && hero.gun().is_some_and(|(g, _)| g.has_tube()) { tube(c, (hero.arms.aim - THROUGH_TUBE) / (1.0 - THROUGH_TUBE)) } else if gun {
-            let aim = hero.arms.aim;
+        if gun && play.aims > THROUGH_TUBE && hero.gun().is_some_and(|(g, _)| g.has_tube()) { tube(c, (play.aims - THROUGH_TUBE) / (1.0 - THROUGH_TUBE)) } else if gun {
+            let aim = play.aims;
             let r = ((g.spread().tan() / (eye.fov.to_radians() / 2.0).tan()) * h as f32 / 2.0).max(2.0) as i32 + 2;
             let i = fade(PALE, 0.85 * (1.0 - aim * 1.2).max(0.0));
             for (dx, dy, vw, vh) in [(-r - 4, 0, 4, 1), (r + 1, 0, 4, 1), (0, -r - 4, 1, 4), (0, r + 1, 1, 4)] { c.rect(mx + dx + 1, my + dy + 1, vw, vh, fade(BLACK, 0.5 * (1.0 - aim))); c.rect(mx + dx, my + dy, vw, vh, i) }

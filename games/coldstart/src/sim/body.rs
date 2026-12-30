@@ -18,8 +18,18 @@ use glam::{Vec2, Vec3};
 use oz_core::{arsenal::Resolved, model::Paint};
 use serde::{Deserialize, Serialize};
 
-pub const WALK: f32 = 5.0;
-pub const RUN: f32 = 8.0;
+pub const WALK: f32 = 5.4;
+pub const RUN: f32 = 8.2;
+/// How much slower one goes with a gun at the eye.
+const AIMING_SLOWS: f32 = 0.4;
+/// Seconds after a shot before one runs again.
+const SHOT_WALKS: f32 = 0.22;
+/// How much of a pace is left in a blow before it lands, and after; and how much hold the feet have.
+const STRIKES_AT: (f32, f32) = (0.35, 0.55);
+const STRIKE_GRIP: f32 = 6.0;
+const GRIP: f32 = 13.0;
+const STOPS: f32 = 16.0;
+const AIR_GRIP: f32 = 2.6;
 const CREEP: f32 = 2.5;
 const JUMP: f32 = 6.2;
 pub const GRAVITY: f32 = 15.0;
@@ -180,6 +190,8 @@ pub struct Arms {
     pub drawn: f32,
     /// How far up it is to the eye, from 0 to 1.
     pub aim: f32,
+    /// Whether it is on its way there.
+    pub aims: bool,
     pub bloom: f32,
     pub fresh: bool,
     /// Rounds that fill themselves in, by parts.
@@ -260,6 +272,8 @@ pub struct Hero {
     /// Health everybody has more, for what the great fire is.
     pub hearth: f32,
     pub swing_heavy_after: bool,
+    /// How long this blow's wind-up is, as a share of the usual one.
+    pub quick: f32,
 }
 
 impl Hero {
@@ -268,7 +282,7 @@ impl Hero {
         let mut h = Self {
             life, at, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: true, crouch: false, run: false, now: Do::Stand, t: 0.0, asked: [9.0; 5], next: 0, idle: 9.0, answer: 0.0, block: None, light_for: 0.0, arms: Arms::default(), built: [None, None], blade, plate: None, core: None,
             guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, rides: None, emote: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
-            mending: 0.0, ills: [0.0; 5], hold: 0.0, since_hurt: 9.0, thrown_wait: 0.0, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false,
+            mending: 0.0, ills: [0.0; 5], hold: 0.0, since_hurt: 9.0, thrown_wait: 0.0, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false, quick: 1.0,
         };
         h.dress();
         h.guard = h.guard_most();
@@ -502,7 +516,9 @@ impl Game {
         }
         let stride = 1.0 + 0.10 * h.perk(Perk::LongStride);
         let slowed = if h.ills[4] > 0.0 { 0.6 } else { 1.0 };
-        let can_run = input.run && input.go.y > 0.3 && !h.crouch && !laden && h.breath > 0.0 && h.block.is_none() && h.arms.aim < 0.4;
+        // Aiming and firing end a run at once, and it goes on by itself after them.
+        let shoots = matches!(h.life.hand, Hand::Gun(_)) && (input.fire_held && h.loaded() > 0 || h.arms.since < SHOT_WALKS);
+        let can_run = input.run && input.go.y > 0.3 && !h.crouch && !laden && h.breath > 0.0 && h.block.is_none() && !input.aim && !shoots && matches!(h.now, Do::Stand | Do::Dodge { .. });
         h.run = can_run && go.length() > 0.4;
         if h.run && h.on_ground && h.hot <= 0.0 {
             h.breath -= RUN_BREATH * dt / stride;
@@ -510,9 +526,9 @@ impl Game {
         }
         let striking = matches!(h.now, Do::Strike { .. });
         let mut pace = if h.crouch { CREEP } else if h.run { RUN } else { WALK } * stride * slowed * h.spirits().max(0.75) * (1.0 + super::ember::WARM_PACE * h.heat / 100.0);
-        if h.arms.aim > 0.4 { pace *= 0.62 }
+        pace *= 1.0 - AIMING_SLOWS * h.arms.aim;
         if h.block.is_some() { pace *= 0.6 }
-        if striking { pace *= 0.55 }
+        if let Do::Strike { landed, .. } = h.now { pace *= if landed { STRIKES_AT.1 } else { STRIKES_AT.0 } }
         if laden { pace *= 0.55 }
         if matches!(h.now, Do::Stagger { .. }) { pace *= 0.25 }
 
@@ -531,7 +547,8 @@ impl Game {
         if let Do::Dodge { way } = h.now {
             flat_vel = way * (DODGE_PACE * (1.0 - h.t / DODGE * DODGE_SLOWS * 0.72)).max(2.0);
         } else {
-            let grip = if h.on_ground { 13.0 } else { 2.6 };
+            // The step into a blow is the feet's own: little changes it.
+            let grip = if !h.on_ground { AIR_GRIP } else if striking { STRIKE_GRIP } else if go == Vec2::ZERO { STOPS } else { GRIP };
             flat_vel += (go * pace - flat_vel) * (1.0 - (-grip * dt).exp());
         }
         if h.on_ground && !matches!(h.now, Do::Dodge { .. } | Do::Stagger { .. }) && h.asked[Asked::Jump as usize] < REMEMBER {

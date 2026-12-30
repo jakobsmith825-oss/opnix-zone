@@ -70,6 +70,9 @@ struct Piece {
 /// The most of those there are, at each level of detail, and how many holes are left in walls.
 const PIECES: [usize; 3] = [24, 60, 110];
 const HOLES: usize = 70;
+/// Seconds the light of an edge stays in the air, and how far it may go between two places.
+const EDGE_STAYS: f32 = 0.11;
+const EDGE_BREAKS: f32 = 0.5;
 /// Seconds a hole stays.
 const HOLE_STAYS: f32 = 40.0;
 
@@ -82,6 +85,8 @@ pub struct Cloud {
 pub struct Fx {
     bits: Vec<Bit>,
     lines: Vec<Line>,
+    /// Where an edge has been: its end, a place nearer the hand, how old, and in what light.
+    edges: Vec<(Vec3, Vec3, f32, [f32; 3])>,
     ash: Vec<Vec3>,
     hoops: Vec<Hoop>,
     pieces: Vec<Piece>,
@@ -95,7 +100,7 @@ pub struct Fx {
 
 impl Default for Fx {
     fn default() -> Self {
-        Self { bits: Vec::new(), lines: Vec::new(), ash: Vec::new(), hoops: Vec::new(), pieces: Vec::new(), holes: Vec::new(), rng: Rng::new(77), owed: 0.0, flashes: Vec::new() }
+        Self { bits: Vec::new(), lines: Vec::new(), edges: Vec::new(), ash: Vec::new(), hoops: Vec::new(), pieces: Vec::new(), holes: Vec::new(), rng: Rng::new(77), owed: 0.0, flashes: Vec::new() }
     }
 }
 
@@ -225,6 +230,15 @@ impl Fx {
         let rgb = if e == Element::None { [3.6, 2.3, 1.0] } else { e.rgb().map(|c| c * 3.6) };
         self.lines.push(Line { a, b, age: 0.0, long: 0.09, wide: 0.011 * thick, rgb });
     }
+    /// A blade is there now: between this place and the last one it leaves a sheet of light.
+    pub fn edge(&mut self, end: Vec3, near: Vec3, e: Element, bright: f32) {
+        let rgb = if e == Element::None { [0.55, 0.62, 0.72] } else { e.rgb() };
+        self.edges.push((end, near, 0.0, rgb.map(|c| c * bright)));
+    }
+    /// The blow is over: the next one leaves a sheet of its own.
+    pub fn edge_ends(&mut self) {
+        if let Some(e) = self.edges.last_mut() { e.2 = e.2.max(EDGE_STAYS * 0.999) }
+    }
     pub fn struck(&mut self, at: Vec3, normal: Vec3, soft: bool) {
         if !soft { self.sparks(at, normal, 7, [1.0, 0.7, 0.35], 4.5); self.flash(at + normal * 0.15, [1.0, 0.7, 0.4], 0.18, 0.05) }
         self.hole(at, normal, if soft { 0.028 } else { 0.036 });
@@ -285,6 +299,8 @@ pub fn draw(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, 
     if over > 0 { fx.bits.drain(..over); }
     for l in &mut fx.lines { l.age += dt }
     fx.lines.retain(|l| l.age < l.long);
+    for e in &mut fx.edges { e.2 += dt }
+    fx.edges.retain(|e| e.2 < EDGE_STAYS);
     for h in &mut fx.hoops { h.age += dt }
     fx.hoops.retain(|h| h.age < h.long);
     for h in &mut fx.holes { h.3 += dt }
@@ -334,6 +350,12 @@ pub fn draw(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, 
                 let c = h.rgb.map(|c| c * (1.0 - k).powi(2) * 0.5);
                 let on = |i: usize, r: f32| { let a = i as f32 / 28.0 * std::f32::consts::TAU; h.at + (h.across[0] * a.sin() + h.across[1] * a.cos()) * r };
                 for i in 0..28 { quad([on(i, r), on(i + 1, r), on(i + 1, (r - wide).max(0.0)), on(i, (r - wide).max(0.0))], [c[0], c[1], c[2], 1.0]) }
+            }
+            for two in fx.edges.windows(2) {
+                let (a, b) = (two[0], two[1]);
+                if a.0.distance(b.0) > EDGE_BREAKS { continue }
+                let k = (1.0 - b.2 / EDGE_STAYS).max(0.0).powi(2);
+                quad([a.0, a.1, b.1, b.0], [b.3[0] * k, b.3[1] * k, b.3[2] * k, 1.0]);
             }
             for l in &fx.lines {
                 let k = 1.0 - l.age / l.long;

@@ -29,6 +29,15 @@ const ANSWER: f32 = 1.6;
 const ANSWERED: f32 = 1.6;
 /// Which part of the rest after a blow the next one may begin in.
 const CHAIN: f32 = 0.48;
+/// A blow out of a dodge comes this much sooner.
+const OUT_OF_DODGE: f32 = 0.78;
+/// How long the world holds still for a blow that lands, for one that kills and for a heavy one, for a
+/// blow of this wind-up; a slow one holds it longer.
+const HOLDS: (f32, f32, f32) = (0.045, 0.085, 0.11);
+const HOLDS_WIND: f32 = 0.17;
+/// How far off somebody may be for the feet to carry a blow to them, and how much farther they step.
+const CARRIED_FROM: f32 = 1.8;
+const CARRIED_ON: f32 = 1.2;
 /// The string begins again after so many seconds.
 const FORGETS: f32 = 0.55;
 /// Holding the button for so long makes the next one heavy.
@@ -69,7 +78,7 @@ impl Game {
         h.thrown_wait = (h.thrown_wait - dt).max(0.0);
         h.kick = Vec2::ZERO;
         if h.down.is_some() || h.resting {
-            h.arms.aim = 0.0;
+            (h.arms.aim, h.arms.aims) = (0.0, false);
             h.block = None;
             return;
         }
@@ -84,7 +93,7 @@ impl Game {
         self.strike_step(input, dt);
         // From a car: passengers shoot, drivers drive.
         if self.hero.seat.is_some_and(|s| s.1 == 0) {
-            self.hero.arms.aim = 0.0;
+            (self.hero.arms.aim, self.hero.arms.aims) = (0.0, false);
             return;
         }
         self.gun_step(input, dt);
@@ -123,7 +132,7 @@ impl Game {
             return;
         }
         h.life.hand = if to == 2 { Hand::Blade } else { Hand::Gun(to) };
-        h.arms = super::body::Arms { drawn: 0.0, cool: SWAP, since: 9.0, aim: 0.0, ..h.arms };
+        h.arms = super::body::Arms { drawn: 0.0, cool: SWAP, since: 9.0, aim: 0.0, aims: false, ..h.arms };
         (h.arms.reload, h.arms.burst, h.arms.jammed) = (None, 0, false);
         self.cue(Cue::Swap);
     }
@@ -153,14 +162,15 @@ impl Game {
     fn gun_step(&mut self, input: &Input, dt: f32) {
         let h = &mut self.hero;
         let Hand::Gun(_) = h.life.hand else {
-            h.arms.aim = 0.0;
+            (h.arms.aim, h.arms.aims) = (0.0, false);
             return;
         };
         let Some((gun, _)) = h.gun() else { return };
         let gun = gun.clone();
         let handling = gun.stats.handling.max(0.4);
         let ready = matches!(h.now, Do::Stand) && h.arms.drawn > SWAP;
-        let wants_aim = input.aim && ready && h.arms.reload.is_none() && !h.run;
+        let wants_aim = input.aim && ready && h.arms.reload.is_none();
+        h.arms.aims = wants_aim;
         let by = dt / (TO_THE_EYE / handling * (1.0 + gun.stats.weight * 0.05));
         h.arms.aim = (h.arms.aim + if wants_aim { by } else { -by * 1.2 }).clamp(0.0, 1.0);
         h.arms.held = if input.fire_held && h.loaded() > 0 { h.arms.held + dt } else { 0.0 };
@@ -207,7 +217,6 @@ impl Game {
         }
         h.asked[Asked::Fire as usize] = 9.0;
         h.asked[Asked::Light as usize] = 9.0;
-        if h.run { h.run = false }
         if let Action::Burst(n) = gun.def.action {
             h.arms.burst = n - 1;
             h.arms.burst_in = gun.stats.interval;
@@ -231,7 +240,7 @@ impl Game {
         }
         let h = &mut self.hero;
         let Some(t) = h.arms.reload else { return };
-        if matches!(h.now, Do::Strike { .. } | Do::Dodge { .. }) || h.run && t < 0.05 {
+        if matches!(h.now, Do::Strike { .. } | Do::Dodge { .. }) {
             h.arms.reload = None;
             return;
         }
@@ -478,19 +487,6 @@ impl Game {
         if let Do::Strike { n, heavy, landed } = h.now {
             let (blow, wind, rest) = self.timing(n, heavy);
             let h = &mut self.hero;
-            if !landed {
-                // It carries whoever swings it toward what they mean to hit.
-                let reach = h.blade.facts().reach;
-                let (from, yaw) = (h.at, h.yaw);
-                let ahead = super::body::flat(yaw);
-                let near = self.foes.iter().filter(|f| f.alive() && f.wild()).map(|f| (xz(f.at - from), f.kind.facts().wide)).filter(|(d, w)| d.length() - w < reach + 1.8 && ahead.dot(d.normalize_or_zero()) > 0.75).min_by(|a, b| a.0.length().total_cmp(&b.0.length()));
-                let step = near.map_or(blow.step, |(d, w)| (d.length() - w - reach * 0.55).clamp(0.0, 1.8 + blow.step));
-                let way = near.map_or(ahead, |(d, _)| d.normalize_or_zero());
-                let pace = step / wind.max(0.05) * 1.5 * (1.0 - self.hero.t / wind).max(0.0) * 1.3;
-                let (at, _) = self.places.walk(self.hero.at, way * pace * dt, super::body::WIDE, super::body::TALL, super::places::STEP);
-                self.hero.at = at;
-            }
-            let h = &mut self.hero;
             if !landed && h.t >= wind {
                 h.now = Do::Strike { n, heavy, landed: true };
                 self.blow_lands(blow, heavy);
@@ -512,7 +508,8 @@ impl Game {
     /// The blow, and how long it takes to come and to be over.
     pub fn timing(&self, n: u8, heavy: bool) -> (&'static Blow, f32, f32) {
         let h = &self.hero;
-        h.blade.blow(usize::from(n), heavy, h.spirits() * if h.answer > 0.0 { 1.15 } else { 1.0 })
+        let (blow, wind, rest) = h.blade.blow(usize::from(n), heavy, h.spirits() * if h.answer > 0.0 { 1.15 } else { 1.0 });
+        (blow, wind * h.quick, rest)
     }
 
     fn may_strike(&mut self, with_blade: bool) {
@@ -525,6 +522,7 @@ impl Game {
         let breath = h.blade.facts().breath * if heavy { 1.7 } else { 1.0 };
         if !h.spend(breath) { return }
         let n = h.next;
+        h.quick = if matches!(h.now, Do::Dodge { .. }) { OUT_OF_DODGE } else { 1.0 };
         h.begin(Do::Strike { n, heavy, landed: false });
         h.next = if heavy { 0 } else { (n + 1) % h.blade.facts().string.len() as u8 };
         h.block = None;
@@ -532,6 +530,21 @@ impl Game {
         h.swing_heavy_after = !heavy;
         let big = heavy || h.blade.facts().harm > 35.0;
         self.cue(if big { Cue::WhooshBig } else { Cue::Whoosh });
+        self.steps_in(n, heavy);
+    }
+
+    /// The feet carry a blow to whoever it is meant for. Out of a run, all of the run goes into it.
+    fn steps_in(&mut self, n: u8, heavy: bool) {
+        let (blow, wind, _) = self.timing(n, heavy);
+        let h = &mut self.hero;
+        if !h.on_ground { return }
+        let (at, ahead, reach) = (h.at, super::body::flat(h.yaw), h.blade.facts().reach);
+        let near = self.foes.iter().filter(|f| f.alive() && f.wild()).map(|f| (xz(f.at - at), f.kind.facts().wide)).filter(|(to, wide)| to.length() - wide < reach + CARRIED_FROM && ahead.dot(to.normalize_or_zero()) > 0.8).min_by(|a, b| a.0.length().total_cmp(&b.0.length()));
+        let (way, pace) = match near {
+            Some((to, wide)) => (to.normalize_or_zero(), (to.length() - wide - reach * 0.6).clamp(0.0, blow.step + CARRIED_ON) / wind.max(0.1) * 1.5),
+            None => (ahead, (blow.step * 0.6 / wind.max(0.1) * 1.5).max(xz(h.vel).dot(ahead))),
+        };
+        (h.vel.x, h.vel.z) = (way.x * pace, way.y * pace);
     }
 
     fn blow_lands(&mut self, blow: &'static Blow, heavy: bool) {
@@ -565,6 +578,7 @@ impl Game {
         struck.sort_by(|a, b| a.3.total_cmp(&b.3));
         let many = if blow.special == Special::None && !heavy { 3 } else { 9 };
         let behind = f.name == "KITCHEN KNIFE";
+        let mut killed = false;
         for (id, head, mid, _) in struck.iter().take(many).copied().collect::<Vec<_>>() {
             let Some(foe) = self.foes.iter().find(|e| e.id == id) else { continue };
             let way = xz(foe.at - at).normalize_or_zero();
@@ -574,6 +588,7 @@ impl Game {
             if back || !foe.awake() { harm *= if behind { 3.0 } else { 1.7 } }
             let push = way * match blow.special { Special::Shove => 9.0, _ if heavy => 6.0, _ => 3.0 };
             let dead = foe.health <= harm;
+            killed |= dead;
             self.land(Hit { foe: id, harm, shake: shake * if blow.special == Special::Ground { 1.3 } else { 1.0 }, element, takes: rng.chance(takes), push, head, at: mid, blade: true });
             self.warms(super::ember::Warms::Blow);
             self.learn(Skill::Blades, 1.0 + harm.min(200.0) * 0.02);
@@ -585,7 +600,9 @@ impl Game {
         }
         if hit_any {
             self.hero.answer = 0.0;
-            self.hero.hitstop = self.hero.hitstop.max(if heavy { 0.09 } else { 0.05 });
+            let holds = if heavy { HOLDS.2 } else if killed { HOLDS.1 } else { HOLDS.0 };
+            let (_, wind, _) = self.timing(self.hero.next, heavy);
+            self.hero.hitstop = self.hero.hitstop.max(holds * (wind / HOLDS_WIND).sqrt().clamp(0.7, 1.8));
             self.hero.shake = self.hero.shake.max(if heavy { 0.4 } else { 0.2 });
             self.cue(if f.harm > 35.0 || heavy { Cue::Crunch } else { Cue::Thud });
             if let Some(w) = self.hero.life.blade.wear_mut() { *w = (*w + BLOW_WEARS).min(1.0) }

@@ -4,7 +4,7 @@
 //! the window's size times the render scale, smoothed as it is enlarged, or, with retro
 //! pixels on, a fraction of it blown up with hard edges.
 
-use crate::avatar::Spring;
+use oz_core::spring::Spring;
 use crate::{ClientSet, art::Art, retro::Retro, scene::Sky, settings::Settings, tactical::{GearAppearance, PickupModels}};
 use bevy::{
     camera::RenderTarget,
