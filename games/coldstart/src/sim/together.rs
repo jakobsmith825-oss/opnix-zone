@@ -354,7 +354,7 @@ impl Game {
     pub fn sell_junk(&mut self) {
         let all = self.junk();
         if all.is_empty() { self.toast("NOTHING IS MARKED AS JUNK"); self.cue(Cue::Deny); return }
-        let worth: u32 = all.iter().map(|n| self.hero.life.bag.items[*n].worth()).sum();
+        let worth: u32 = all.iter().map(|n| u32::from(super::deeds::item_fetches(&self.hero.life.bag.items[*n]))).sum();
         let many = all.len();
         for n in all { self.sell(n) }
         self.toast(format!("{many} SOLD FOR {worth} TOKENS"));
