@@ -489,7 +489,7 @@ pub fn war_orders(
                     deny("GET OUT TO BUILD");
                     continue;
                 }
-                if spot.distance(at) > def.foot.y + PLACE_AHEAD + 3.0 {
+                if !spot.is_finite() || spot.distance(at) > def.foot.y + PLACE_AHEAD + 3.0 {
                     continue;
                 }
                 let yaw = turn as f32 / 256.0 * std::f32::consts::TAU;

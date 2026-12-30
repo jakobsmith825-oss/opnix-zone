@@ -201,7 +201,7 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_engine::sculpt`](oz_engine.md#oz_enginesculpt): Clay: bodies, cloth and iron shaped by hand rather than put together from blocks.
 * [`oz_engine::skeleton`](oz_engine.md#oz_engineskeleton): Bodies that bend. A sculpted rig is skinned over two dozen joints, every joint is a spring, and a [`Pose`] only says where the joints would like to be: weight, lag and follow-through come from the springs, and the feet find the floor by themselves.
 * [`oz_engine::small`](oz_engine.md#oz_enginesmall): The world drawn smaller than the window, and the words over it still sharp.
-* [`oz_engine::speaker`](oz_engine.md#oz_enginespeaker): `oz_sound` to the ears: [`start`] the mixer once and tell it everything through the channel it gives.
+* [`oz_engine::speaker`](oz_engine.md#oz_enginespeaker): `oz_sound` to the ears: [`start`] the mixer once and tell it everything through the channel it gives. With `OPNIX_HEAR=film.wav` it goes into that file instead, in step with the pictures [`crate::capture`] takes.
 * [`oz_engine::start`](oz_engine.md#oz_enginestart): What every game begins with: the one window of Opnix Zone, its loading screen, and the engine's own drawing. Leave with `oz_shell::Leave`, never with `AppExit`.
 * [`oz_engine::surfaces`](oz_engine.md#oz_enginesurfaces): Textured surfaces: every [`oz_core::texture::Surface`] baked into two texture arrays (colour detail and normals, with mipmaps) and drawn by one material.
 * [`oz_engine::swift`](oz_engine.md#oz_engineswift): Bevy's own light, without the work nobody sees.
@@ -311,6 +311,7 @@ settings that are about the player rather than a game ([`shared`]).
 * [`oz_sim::player::flags`](oz_sim.md#oz_simplayerflags): Presentation bits in [`Player::flags`], replicated so others see what you are doing.
 * [`oz_sim::player::part`](oz_sim.md#oz_simplayerpart): Where a hit landed.
 * [`oz_sim::player::limb`](oz_sim.md#oz_simplayerlimb): Bits of [`Player::lost`].
+* [`oz_sim::referee`](oz_sim.md#oz_simreferee): The host's referee: what a guest's machine says is only taken if a body could have done it.
 * [`oz_sim::replay`](oz_sim.md#oz_simreplay): Bounded, versioned recordings taken from the authoritative simulation.
 * [`oz_sim::replay::archive`](oz_sim.md#oz_simreplayarchive): Stream an authoritative match to a replay file on a background writer.
 * [`oz_sim::revival`](oz_sim.md#oz_simrevival): Optional teammate revives for casual matches. The authority owns the timer, line-of-sight check and final score. Clients use the same crawl restrictions.

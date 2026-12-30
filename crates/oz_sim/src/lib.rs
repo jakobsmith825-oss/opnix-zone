@@ -50,6 +50,7 @@ pub mod objective;
 pub mod orders;
 pub mod player;
 mod profile;
+pub mod referee;
 pub mod replay;
 pub mod revival;
 pub mod session;

@@ -3737,6 +3737,7 @@ pub struct HordeLayout {
 Everything the horde mode needs to know about a map besides its blocks.
 
 * `pub fn zone_at(&self, p: Vec2) -> Option<u8>` - The zone over a point of the floor plan, if any (the lowest storey, where zones stack).
+* `pub fn shut_off(&self, p: Vec3, open: u64) -> bool` - Whether a point is well inside an area whose way in is still closed, with doors `open`.
 * `pub fn zone_of(&self, p: Vec3) -> Option<u8>` - The zone a point is in, storey and all.
 * `pub fn machines(&self) -> impl Iterator<Item = &HordeMachine>` - Every machine on the map: perks, crate spots, the reforge, the generator, trap panels and relays.
 * `pub fn open_zones(&self, open: u64) -> u64` - Zones that are open with doors `open` (a bitmask of door indices) open.

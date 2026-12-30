@@ -46,8 +46,12 @@ co-op modes are planned:
 * **Thrown gear is predicted, not reconciled.** Your own grenades and rockets
   fly at once on your screen; the host's copy decides where they land, and
   the two can differ slightly when spread or a moving target is involved.
-* **Movement is owner-authoritative.** It feels instant but trusts clients;
-  there is no anti-cheat.
+* **Movement is owner-authoritative.** It feels instant. The host turns down what
+  cannot be (`oz_sim::referee`), but small gains, say running a few per cent too
+  fast, slip under its tolerance.
+* **Guests are told where everybody is.** Their machines need it to draw them, so a
+  changed program could show enemies through walls, and one that aims by itself looks
+  like a good shot. Nothing here can tell.
 * **No relay.** Join codes punch through ordinary home routers, but two
   players both behind symmetric NAT need a forwarded UDP port or a VPN. A
   relay fallback would need a public server.
