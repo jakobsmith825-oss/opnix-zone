@@ -102,6 +102,8 @@ time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n
 To play it from the start as anybody does, use `COLDSTART_SHOW=title` with keys, for instance
 `COLDSTART_KEYS='WAIT*8,ENTER,WAIT*8,ENTER,WAIT*8,UP,WAIT*4,ENTER,WAIT*50,LOOK*25,W*70,E'`. `*` holds a key for
 that many frames, `LOOK` and `BACK` turn right and left, and `COLDSTART_SEED=44` picks the new world.
+`COLDSTART_BOT=7` then lets a bot play on by itself, the number being its luck; `tools/playtest/record.sh` films it
+and finds what flickers. Buttons can be held together: `W+LSHIFT+MOUSE2*20`.
 `tests/loose.rs` plays too: it runs into everything in many worlds, and nobody may get stuck or end up
 inside a wall, and what is seen must be hard.
 

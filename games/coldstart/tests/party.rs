@@ -83,8 +83,11 @@ fn two_share_a_world() {
     let near = p.host.hero.at;
     p.host.hurt(500.0, near);
     p.until("down", |_, g| g.mates[0].down);
-    p.guest().ask(Ask::Raise { who: 0, by: 1.1, more: false });
+    // As the hands do it, a little at a time: at once is more than is believed of anybody.
+    let deaths = p.host.hero.life.deaths;
+    for _ in 0..5 { p.guest().ask(Ask::Raise { who: 0, by: 0.22, more: false }) }
     p.until("up", |h, g| h.hero.down.is_none() && !g.mates[0].down);
+    assert_eq!(p.host.hero.life.deaths, deaths, "they were not helped, they died");
 }
 
 #[test]

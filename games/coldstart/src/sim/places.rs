@@ -382,6 +382,12 @@ impl Places {
         }
     }
 
+    /// How high the topmost thing over a spot is, be it a roof, a bridge or the ground: what comes out
+    /// of the sky ends there, and below it is dry.
+    pub fn dry_below(&self, x: f32, z: f32) -> f32 {
+        self.support(Vec3::new(x, 0.0, z), 0.0, f32::INFINITY)
+    }
+
     /// There is a roof overhead.
     pub fn roofed(&self, at: Vec3) -> bool {
         self.ray(at + Vec3::Y * 1.2, Vec3::Y, 9.0).is_some()
@@ -476,6 +482,29 @@ mod tests {
         println!("{rooms} rooms, {reached} reached, {seen_tower} towers, {seen:?}");
         assert!(seen_tower >= 5);
         assert!(reached as f32 > rooms as f32 * 0.975, "{reached} of {rooms}");
+    }
+
+    #[test]
+    fn it_is_dry_in_every_room_and_wet_in_the_street() {
+        let (mut rooms, mut wet) = (0, Vec::new());
+        for seed in 0..5_u64 {
+            let mut places = Places::new(seed);
+            let d = places.world.downtown;
+            for c in [d, d + IVec2::X, d + IVec2::Y, IVec2::X, IVec2::new(-1, 1), IVec2::ZERO] {
+                let chunk = places.chunk(c);
+                for h in &chunk.homes {
+                    for p in chunk.lairs.iter().filter(|p| p.cmpge(h.min).all() && p.cmple(h.max).all()) {
+                        rooms += 1;
+                        if places.dry_below(p.x, p.z) < p.y + 1.5 { wet.push((seed, c, h.name.clone(), *p)) }
+                    }
+                }
+            }
+        }
+        assert!(rooms > 100 && wet.is_empty(), "of {rooms} it rains into {}: {:?}", wet.len(), wet.first());
+        let mut places = Places::new(5);
+        let out = Vec3::new(700.0, 0.0, 480.0);
+        places.chunk(crate::sim::world::chunk_of(out));
+        assert!(places.dry_below(out.x, out.z) < places.ground(out.x, out.z) + 0.5);
     }
 
     #[test]
