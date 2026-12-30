@@ -12,18 +12,25 @@ pub mod look;
 pub mod player;
 pub mod session;
 pub mod shapes;
+pub mod shelf;
 pub mod tune;
 
 use std::{path::PathBuf, sync::Arc};
 
 pub use desk::{place as desk_place, run};
 
+/// A game that was made into a program of its own plays itself: whether that is so here. Every
+/// program the desk runs in asks this first, for the made program is a copy of it.
+pub fn play_carried() -> bool {
+    let Some(project) = export::carried() else { return false };
+    player::hand_over(player::Ticket { project: Arc::new(project), ..Default::default() });
+    player::run();
+    true
+}
+
 /// What was asked for on the command line; gives the number the program ends with.
 pub fn order(args: &[String]) -> i32 {
-    // A game that was made into a program of its own plays itself.
-    if let Some(project) = export::carried() {
-        player::hand_over(player::Ticket { project: Arc::new(project), ..Default::default() });
-        player::run();
+    if play_carried() {
         return 0;
     }
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {

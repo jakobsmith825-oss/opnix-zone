@@ -806,11 +806,6 @@ const SPACES: &[(Space, &str, &str)] = &[
     (Space::Game, "GAME", "Its name, buttons, levels and players"),
     (Space::Help, "HELP", "Everything there is, explained (F1)"),
 ];
-
-/// Words that take up all that is left of a line, cut off where it ends.
-fn cut(ui: &mut egui::Ui, text: RichText) -> egui::Response {
-    ui.add(egui::Label::new(text).truncate())
-}
 fn empty(ui: &mut egui::Ui, words: &str) {
     ui.add_space(ui.available_height() * 0.35);
     ui.vertical_centered(|ui| ui.label(RichText::new(words).color(DIM).size(15.0)));

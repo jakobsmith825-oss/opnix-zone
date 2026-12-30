@@ -239,7 +239,7 @@ impl Gizmo {
         self.grip.is_some()
     }
     /// Lets go.
-    pub fn drop(&mut self) {
+    pub fn let_go(&mut self) {
         self.grip = None;
     }
     /// The axes they lie along.

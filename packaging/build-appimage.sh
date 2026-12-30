@@ -14,7 +14,7 @@
 # it they need a glibc as new as the build machine's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-GAMES=("${@:-opnix_zone iron_town slipstone nightpatch reflex ledge starbreak hush gapworks sluice}")
+GAMES=("${@:-opnix_zone iron_town slipstone nightpatch reflex ledge starbreak hush gapworks lathe sluice}")
 read -ra GAMES <<< "${GAMES[*]}"
 mkdir -p dist target/appimage
 BUILT=${CARGO_TARGET_DIR:-target} # where cargo puts what it builds
@@ -39,9 +39,11 @@ for game in "${GAMES[@]}"; do
     # (No server: whoever opens a game is one of its players.)
     hush)        title="Hush";        name=Hush;       server="";           blurb="A dark first-person roguelike under a town that does not dream" ;;
     gapworks)    title="Gapworks";    name=Gapworks;   server="";           blurb="Build machines from bricks and drive them over the gap, alone or with friends" ;;
+    lathe)       title="LATHE";       name=Lathe;      server="";           blurb="Make your own games, and play them with friends" ;;
     sluice)      title="Sluice";      name=Sluice;     server="";           blurb="Share files with friends, straight from computer to computer" ;;
     *) echo "unknown game: $game" >&2; exit 1 ;;
   esac
+  if [ "$game" = lathe ]; then kind="Development;Game;"; fi
   if [ "$game" = sluice ]; then kind="Network;FileTransfer;"; fi
   if command -v cargo-zigbuild >/dev/null; then
     # Only the sonames of ALSA / udev / wayland are linked; the player's own copies load at run time.

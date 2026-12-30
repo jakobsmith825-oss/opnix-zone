@@ -35,6 +35,7 @@ fn models(p: &mut Project) {
     ]));
     add("rock", Model::of(vec![Part::new(F::Ball, [0.0, 0.5, 0.0], [2.2, 1.7, 1.9], "#a8644a").of("stone"), Part::new(F::Ball, [0.9, 0.3, 0.5], [1.2, 1.0, 1.2], "#94563e").of("stone")]));
     add("mesa", Model::of(vec![Part::new(F::Tower, [0.0, 0.5, 0.0], [1.0, 1.0, 1.0], "#b86a48").of("sandstone").taper(0.72), Part::new(F::Tower, [0.0, 1.0, 0.0], [0.74, 0.06, 0.74], "#d88a5a").of("sandstone").taper(0.96)]));
+    add("dash", Model::of(vec![Part::new(F::Block, [0.0, 0.0, 0.0], [0.24, 0.05, 1.7], "#ffd88a").lit(0.5)]));
     add("arrow", Model::of(vec![Part::new(F::Rod, [0.0, 0.7, 0.0], [0.12, 1.4, 0.12], "#e8e8e8"), Part::new(F::Block, [0.0, 1.6, 0.0], [1.5, 0.7, 0.10], "#ff4a3a").of("panel"), Part::new(F::Block, [0.0, 1.6, -0.06], [0.9, 0.16, 0.04], "#ffffff").lit(1.2)]));
 }
 
@@ -93,10 +94,10 @@ pub fn make() -> Project {
         s.add(TOP, n(K::Sparks, "Dust").put(0.0, 0.2, 1.3).with("look", "dust").with("color", "#e0b088").with("rate", 24.0).with("spread", 1.0).with("on", false));
     }));
     p.scenes.insert("main".into(), scene(n(K::Group, "Rally").runs("race"), |s| {
-        s.add(TOP, n(K::Sky, "Sky").with("look", "day").with("song", "rally").with("haze", 260.0).with("sun_height", 27.0).with("sun_turn", 250.0).with("fill", 1.2).with("heat", 0.5));
+        s.add(TOP, n(K::Sky, "Sky").with("look", "day").with("song", "rally").with("haze", 260.0).with("sun_height", 38.0).with("sun_turn", 60.0).with("fill", 1.2).with("heat", 0.5));
         let mut closed = way.clone();
         closed.push(way[0]);
-        s.add(TOP, n(K::Land, "Desert").with("wide", 220.0).with("high", 13.0).with("apart", 38.0).with("flat", 0.0).with("seed", 21.0).with("low", "#c87a50").with("top", "#e8a870").with("surface", "sand").with("road", closed).with("road_wide", ROAD_WIDE).with("road_color", "#4a4650"));
+        s.add(TOP, n(K::Land, "Desert").with("wide", 220.0).with("high", 13.0).with("apart", 38.0).with("flat", 0.0).with("seed", 21.0).with("low", "#c87a50").with("top", "#e8a870").with("surface", "sand").with("road", closed).with("road_wide", ROAD_WIDE).with("road_color", "#24222a"));
         for (i, (x, z, w, h)) in [(-32.0, 12.0, 20.0, 24.0), (30.0, -22.0, 22.0, 30.0), (26.0, 16.0, 16.0, 20.0), (-20.0, -46.0, 26.0, 34.0), (-86.0, -30.0, 34.0, 44.0), (84.0, -60.0, 36.0, 40.0), (-80.0, 62.0, 30.0, 32.0), (10.0, 82.0, 46.0, 38.0), (88.0, 40.0, 30.0, 36.0)].into_iter().enumerate() {
             s.add(TOP, n(K::Model, &format!("Mesa {}", i + 1)).with("model", "mesa").put(x, -2.0, z).turned(0.0, x * 7.0, 0.0).sized(w, h, w));
         }
@@ -114,6 +115,10 @@ pub fn make() -> Project {
                 s.add(TOP, n(K::Model, "Plant").runs("sits").with("model", if i % 9 == 0 { "rock" } else { "cactus" }).put(out.x, at.y, out.z).turned(0.0, i as f32 * 70.0, 0.0));
             }
         }
+        for (i, at) in way.iter().enumerate().step_by(2) {
+            let ahead = way[(i + 1) % way.len()] - *at;
+            s.add(TOP, n(K::Model, "Dash").runs("sits").var("lift", 0.03).with("model", "dash").with("shadow", false).put(at.x, at.y + 0.03, at.z).turned((ahead.y / ahead.length()).asin().to_degrees(), (-ahead.x).atan2(-ahead.z).to_degrees(), 0.0));
+        }
         let gate = s.add(TOP, n(K::Group, "Finish").put(way[0].x, way[0].y, way[0].z));
         for x in [-6.0, 6.0] {
             s.add(gate, block("Post", [0.5, 6.0, 0.5], "#e8e8e8", "panel").put(0.0, 3.0, x));
@@ -125,6 +130,6 @@ pub fn make() -> Project {
         s.add(TOP, n(K::Start, "Start").put(way[way.len() - 5].x, way[0].y + 0.2, way[way.len() - 5].z).turned(0.0, 90.0, 0.0).with("scene", "car").with("apart", 3.0));
         s.add(TOP, n(K::Label, "Go").with("text", "{big}").with("anchor", "middle").with("offset", [0.0, -90.0, 0.0]).with("tall", 90.0).with("loud", true).with("color", "#ffd23c"));
     }));
-    p.scripts.insert("sits".into(), "--- Stands on the ground, however high that is here.\nfunction start()\n    local y = world.ground(self.at + vec(0, 30, 0))\n    if y then self.at = vec(self.at.x, y - 0.1, self.at.z) end\nend\n".into());
+    p.scripts.insert("sits".into(), "--- Stands on the ground, however high that is here.\nlocal lift = export(\"lift\", -0.1, \"How far above it.\", -1, 1)\nfunction start()\n    local y = world.ground(self.at + vec(0, 30, 0))\n    if y then self.at = vec(self.at.x, y + lift, self.at.z) end\nend\n".into());
     p
 }

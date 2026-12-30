@@ -83,8 +83,7 @@ pub fn make() -> Project {
     p.scenes.insert("hero".into(), scene(n(K::Walker, "Hero").runs("hero").of("players").with("speed", 7.0).with("jump", 2.4).with("jumps", 2.0), |s| {
         s.add(TOP, n(K::Robot, "Robot"));
         s.add(TOP, n(K::Camera, "Camera").with("view", "behind").with("far", 7.5).with("lift", 1.7));
-        let trail = s.add(TOP, n(K::Sparks, "Trail").put(0.0, 0.5, 0.3).with("look", "magic").with("rate", 90.0).with("on", false));
-        let _ = trail;
+        s.add(TOP, n(K::Sparks, "Trail").put(0.0, 0.5, 0.3).with("look", "magic").with("rate", 90.0).with("on", false));
         s.add(TOP, n(K::Label, "Coins").with("text", "{coins}").with("anchor", "top left").with("offset", [74.0, 38.0, 0.0]).with("tall", 34.0).with("color", "#ffd76a").with("loud", true));
         s.add(TOP, n(K::Panel, "Plate").with("anchor", "top left").with("offset", [18.0, 14.0, 0.0]).with("measure", [150.0, 50.0, 0.0]).with("cover", 0.5));
         s.add(TOP, n(K::Label, "Sign").with("text", "O").with("anchor", "top left").with("offset", [36.0, 38.0, 0.0]).with("tall", 30.0).with("color", "#ffc531"));

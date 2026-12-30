@@ -395,7 +395,7 @@ fn balls_on_a_grid_come_to_rest() {
         let cells: Vec<Cell> = (-8..8).flat_map(|x| (-8..8).map(move |z| Cell { at: [x, 0, z], tile: 0, turn: 0 })).collect();
         main.add(1, Node::new(Kind::Grid, "Ground").with("cells", cells));
         for i in 0..40 {
-            main.add(1, Node::new(Kind::Body, &format!("Ball {i}")).with("shape", "ball").with("size", [0.4; 3]).put((i % 7) as f32 * 0.5 - 1.5, 2.0 + i as f32 * 0.3, (i % 5) as f32 * 0.5 - 1.0));
+            main.add(1, Node::new(Kind::Body, format!("Ball {i}")).with("shape", "ball").with("size", [0.4; 3]).put((i % 7) as f32 * 0.5 - 1.5, 2.0 + i as f32 * 0.3, (i % 5) as f32 * 0.5 - 1.0));
         }
     });
     run(&mut e, 600);

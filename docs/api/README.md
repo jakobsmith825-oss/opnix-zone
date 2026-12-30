@@ -220,6 +220,28 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_input::rumble`](oz_input.md#oz_inputrumble): Short rumble pulses.
 * [`oz_input::stick`](oz_input.md#oz_inputstick): Turning raw stick positions into something pleasant to steer with.
 
+## [`oz_lathe`](oz_lathe.md)
+
+`oz_lathe` - the heart of LATHE, the program games are made with: projects, nodes, physics,
+scripts and co-op, without a screen. The design is in `docs/LATHE.md`.
+
+* [`oz_lathe::api`](oz_lathe.md#oz_latheapi): Every function a script can call. **A new one is one entry here**: its `///` lines, its arguments and what it gives, in Rust's own types, and what it does. The manual, the help in the editor and completion while typing are made of the same entries.
+* [`oz_lathe::assets`](oz_lathe.md#oz_latheassets): What is made besides nodes, as data: models, sprites, sounds, songs and tiles. How they are drawn and played is the program's business; how they move and what they measure is here.
+* [`oz_lathe::book`](oz_lathe.md#oz_lathebook): The manual, made from the same entries the program runs on: every kind of node with its properties and signals, every function, and what a script can hold. Hovering, F1, the HELP tab, completion while typing and `docs/lathe` are all views of [`entries`].
+* [`oz_lathe::doc`](oz_lathe.md#oz_lathedoc): What a documented thing is. Nothing a maker of games can use exists without its line of explanation: the macros that declare properties, signals and functions ask for one.
+* [`oz_lathe::edit`](oz_lathe.md#oz_latheedit): Changes to a project, as messages. Making one gives the ones that take it back, which is undo; sending them to friends is building together.
+* [`oz_lathe::eye`](oz_lathe.md#oz_latheeye): What each player sees the world from: follows whoever a camera follows, softly, and never from inside a wall.
+* [`oz_lathe::kinds`](oz_lathe.md#oz_lathekinds): Every kind of node there is. **A new kind is one entry here**, and code in [`crate::stage`] or in the drawing that does something with it: the inspector, the files, the scripts, the network and the manual read the entry.
+* [`oz_lathe::land`](oz_lathe.md#oz_latheland): The shape of the land, the same for whoever draws it and whoever walks on it.
+* [`oz_lathe::net`](oz_lathe.md#oz_lathenet): What goes between the host and guests: a guest's hands one way, and the other way a report of everything that is no longer as the scene was made. A guest opens the same scene, so what never moved is never sent.
+* [`oz_lathe::project`](oz_lathe.md#oz_latheproject): A whole game as data, and the folder it is kept in: one readable file for each scene, model, sound and script, so that other editors and version control get on with it.
+* [`oz_lathe::scene`](oz_lathe.md#oz_lathescene): Nodes, and the trees they stand in.
+* [`oz_lathe::script`](oz_lathe.md#oz_lathescript): The engine that gives a stage its mind. Each node with a script has a world of its own in which the script runs: `self` is the node, and what it writes without `local` can be read and called by others as `node.name` and `node:name()`.
+* [`oz_lathe::stage`](oz_lathe.md#oz_lathestage): A game that runs: its nodes, what is solid, who plays. [`crate::script`] gives it its mind; without scripts it still walks, falls, rolls and notices.
+* [`oz_lathe::stride`](oz_lathe.md#oz_lathestride): How a walker gets from one place to the next: slides along walls, goes up steps and slopes, stays on the ground downhill. It keeps a hair's breadth from everything ([`SKIN`]), because whoever touches the ground exactly is caught by it.
+* [`oz_lathe::value`](oz_lathe.md#oz_lathevalue): What a property can hold.
+* [`oz_lathe::way`](oz_lathe.md#oz_latheway): Finding the way on foot: a search over half-metre squares, each as high as the ground there. It looks at the world while it searches, so doors that opened and walls that were built are simply so.
+
 ## [`oz_net`](oz_net.md)
 
 `oz_net` - a small host/client message transport over UDP.

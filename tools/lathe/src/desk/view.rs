@@ -2,12 +2,12 @@
 //! things into it.
 
 use super::{Desk, Hear, gizmo::{self, Lens, Pull, Tool, edges, hits, meets}, theme, tree::{Carried, nice}};
-use bevy_egui::egui::{self, Align2, Color32, Key as K, Modifiers as M, PointerButton as B, Pos2, Rect, RichText, Sense, Stroke, vec2};
+use bevy_egui::egui::{self, Align2, Color32, Key as K, Modifiers as M, PointerButton as B, Pos2, Rect, Sense, Stroke, vec2};
 use glam::{Quat, Vec2, Vec3};
 use oz_lathe::{
     doc::{Shelf, Sort},
     kinds::Kind,
-    scene::{Id, Node, Place, Scene, Spot, degrees},
+    scene::{Id, Node, Place, Spot, degrees},
     stage::Live,
     value::{Cell, Value},
 };
@@ -89,6 +89,7 @@ impl Desk {
         hit.or_else(|| meets(ray, Vec3::ZERO, Vec3::Y).filter(|m| m.distance(self.orbit.at) < 400.0))
     }
     /// Brings what is chosen into the view.
+    /// Brings the view to what is chosen, with room around it.
     pub(super) fn find_chosen(&mut self) {
         let mut low = Vec3::MAX;
         let mut high = Vec3::MIN;
@@ -102,7 +103,7 @@ impl Desk {
             }
         }
         if low.x <= high.x {
-            self.orbit.go((low + high) * 0.5, (high - low).length().max(1.5));
+            self.orbit.go((low + high) * 0.5, (high - low).length().max(1.5) * ROOM);
         }
     }
 
@@ -570,12 +571,10 @@ impl Desk {
     }
 }
 
+/// How much more than a thing itself the view shows when it is found.
+const ROOM: f32 = 2.2;
+
 /// Without the crumbs of reckoning.
 fn tidy(v: Vec3) -> Vec3 {
     (v * 1000.0).round() / 1000.0 + Vec3::ZERO
-}
-
-#[allow(dead_code)]
-fn note(ui: &mut egui::Ui, s: &Scene) {
-    ui.label(RichText::new(format!("{} NODES", s.nodes.len())));
 }

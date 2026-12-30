@@ -88,7 +88,7 @@ pub fn make() -> Project {
         s.add(TOP, n(K::Lamp, "Glow").put(0.0, 1.0, 0.0).with("color", "#ff5a6a").with("power", 120.0).with("reach", 5.0));
     }));
     p.scenes.insert("main".into(), scene(n(K::Group, "Yard").runs("waves"), |s| {
-        s.add(TOP, n(K::Sky, "Sky").with("look", "night").with("song", "watch").with("heat", 0.1).with("haze", 75.0).with("fill", 1.3).with("sun_height", 34.0));
+        s.add(TOP, n(K::Sky, "Sky").with("look", "night").with("song", "watch").with("heat", 0.1).with("haze", 75.0).with("fill", 2.2).with("sun_height", 34.0));
         s.add(TOP, block("Ground", [HALF * 2.0, 1.0, HALF * 2.0], "#6a7078", "concrete").put(0.0, -0.5, 0.0));
         for (name, x, z, w, d) in [("North wall", 0.0, -HALF, HALF * 2.0, 1.0), ("South wall", 0.0, HALF, HALF * 2.0, 1.0), ("West wall", -HALF, 0.0, 1.0, HALF * 2.0), ("East wall", HALF, 0.0, 1.0, HALF * 2.0)] {
             s.add(TOP, block(name, [w, HIGH, d], "#8a7a74", "brick").put(x, HIGH * 0.5, z));

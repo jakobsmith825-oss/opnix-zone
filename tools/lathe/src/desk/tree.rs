@@ -1,7 +1,7 @@
 //! The scene as a tree, the shelves with everything else of the project, and the two boxes that
 //! come up over them: what to add, and what to call it.
 
-use super::{Desk, Hear, Space, cut, theme};
+use super::{Desk, Hear, Space, theme};
 use bevy_egui::egui::{self, Key as K, Modifiers as M, RichText, Sense, vec2};
 use oz_lathe::{
     assets::{Form, Model, Part, Song, Sound, Sprite, Tiles},
@@ -391,7 +391,7 @@ impl Desk {
                                 let r = ui.horizontal(|ui| {
                                     theme::kind_sign(ui, *k);
                                     let lit = Some(k) == first && !words.is_empty();
-                                    ui.add(egui::Button::selectable(lit, f.name).min_size(vec2(ui.available_width(), 20.0)))
+                                    ui.add(egui::Button::selectable(lit, f.name).right_text("").min_size(vec2(ui.available_width(), 20.0)))
                                 }).inner;
                                 let r = r.on_hover_ui(|ui| {
                                     ui.set_max_width(330.0);
@@ -416,7 +416,7 @@ impl Desk {
                                 ui.add_space(4.0);
                                 ui.label(RichText::new(word).font(theme::heavy(11.0)).color(HOT));
                                 for name in names {
-                                    if ui.add(egui::Button::selectable(false, name.as_str()).min_size(vec2(ui.available_width(), 20.0))).clicked() {
+                                    if ui.add(egui::Button::selectable(false, name.as_str()).right_text("").min_size(vec2(ui.available_width(), 20.0))).clicked() {
                                         made = Some(Node::new(kind, nice(&name)).with(prop, name));
                                     }
                                 }
@@ -453,7 +453,9 @@ impl Desk {
         let under = if at.is_some() { top } else { self.node().map_or(top, |n| n.id) };
         let on = scene.spot(under);
         if let Some(at) = at.or_else(|| (under == top && node.kind.facts().group != Group::Screen).then(|| self.orbit_ground())) {
-            node.place.at = on.inward(at);
+            // Boxes have their place in the middle; new ones stand on the ground all the same.
+            let half = if matches!(node.kind, Kind::Solid | Kind::Body | Kind::Zone | Kind::Mover) { node.vec("size").y * 0.5 } else { 0.0 };
+            node.place.at = on.inward(at + glam::Vec3::Y * half);
         }
         self.plant(vec![node], under);
         self.hear.push(Hear::Click(1));
@@ -550,13 +552,14 @@ impl Desk {
                 self.edit(edits);
                 self.settle(false);
                 self.show(Shelf::Scripts, &name);
+                // (So that one can type at once.)
+                self.code.go(1);
             }
             Named::SceneOf(id) => {
                 let Some(s) = self.sheet().cloned() else { return };
                 let Some(n) = s.node(id).filter(|n| n.parent != 0).cloned() else { return self.say("THE TOP IS A SCENE ALREADY", true) };
                 let name = self.project.free_name(Shelf::Scenes, &name);
-                let mut new = Scene::default();
-                new.nodes = s.branch(id).iter().filter_map(|i| s.node(*i).cloned()).collect();
+                let mut new = Scene { nodes: s.branch(id).iter().filter_map(|i| s.node(*i).cloned()).collect() };
                 new.nodes[0].parent = 0;
                 new.nodes[0].place = Default::default();
                 let there = Node { id, parent: n.parent, name: n.name.clone(), place: n.place, ..Node::new(Kind::Scene, "") }.with("scene", name.clone());
@@ -634,10 +637,4 @@ fn starter(n: &Node) -> String {
         _ => "function start()\n    wait(1)\n    print(\"a second has passed\")\nend\n",
     };
     format!("--- What {} does.\n\n{what}", n.name)
-}
-
-/// A line cut off where the panel ends.
-#[allow(dead_code)]
-fn line(ui: &mut egui::Ui, words: &str) {
-    cut(ui, RichText::new(words));
 }

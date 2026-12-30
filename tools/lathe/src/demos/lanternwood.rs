@@ -425,15 +425,14 @@ fn living(p: &mut Project) {
         s.add(TOP, n(K::Lamp, "Heart").put(0.0, 2.2, -0.9).with("color", "#ffa050").with("power", 260.0).with("reach", 12.0).with("flicker", 0.3));
         s.add(TOP, n(K::Sparks, "Souls").put(0.0, 1.0, 0.0).with("look", "magic").with("color", "#b06aff").with("rate", 26.0).with("spread", 1.0));
     }));
-    for (id, title, who, lines, trade, needs, holds) in [
-        ("marn", "OLD MARN", "marn", "WHEN I WAS YOUNG WE HAD NO LANTERNS EITHER. WE HAD MORE FOXES.|REST AT THE FLAME WHEN YOU ARE HURT. IT COSTS NOTHING.", "none", "", ""),
-        ("isa", "ISA THE HEALER", "isa", "ROLL WHEN THEY RAISE THEIR ARMS. NOT BEFORE.|FIRE HITS ALL AROUND. FROST BUYS YOU TIME.", "none", "", ""),
-        ("bron", "BRON THE SMITH", "bron", "NO HAMMER, NO STEEL.|I CAN HEAR THE RAIDERS LAUGH FROM HERE.", "steel", "hammer", "hammer"),
-        ("wick", "WICK", "wick", "", "potions", "", ""),
+    for (id, title, who, lines, trade, needs) in [
+        ("marn", "OLD MARN", "marn", "WHEN I WAS YOUNG WE HAD NO LANTERNS EITHER. WE HAD MORE FOXES.|REST AT THE FLAME WHEN YOU ARE HURT. IT COSTS NOTHING.", "none", ""),
+        ("isa", "ISA THE HEALER", "isa", "ROLL WHEN THEY RAISE THEIR ARMS. NOT BEFORE.|FIRE HITS ALL AROUND. FROST BUYS YOU TIME.", "none", ""),
+        ("bron", "BRON THE SMITH", "bron", "NO HAMMER, NO STEEL.|I CAN HEAR THE RAIDERS LAUGH FROM HERE.", "steel", "hammer"),
+        ("wick", "WICK", "wick", "", "potions", ""),
     ] {
         p.scenes.insert(id.into(), scene(n(K::Walker, title).runs("npc").with("moves", "script").with("push", 0.0).var("who", who).var("title", title).var("lines", lines).var("trade", trade).var("needs", needs), |s| {
-            let look = s.add(TOP, n(K::Model, "Look").with("model", id));
-            let _ = (look, holds);
+            s.add(TOP, n(K::Model, "Look").with("model", id));
             s.add(TOP, n(K::Words, "Mark").put(0.0, 2.25, 0.0).with("text", "{mark}").with("tall", 0.62).with("color", "gold").with("glow", 2.6).with("facing", "camera"));
         }));
     }

@@ -4800,6 +4800,7 @@ dependencies = [
  "gapworks",
  "hush",
  "iron_town",
+ "lathe",
  "ledge",
  "nightpatch",
  "oz_arcade",

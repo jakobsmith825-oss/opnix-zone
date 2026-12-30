@@ -2601,6 +2601,12 @@ Paths of points on a grid, two digits each (`x` 0-4, `y` 0-6 up from the baselin
 `a` = one below it), parted by spaces.
 
 ```rust
+pub const SMALL: &[(char, &str)];
+```
+
+Small letters, and signs only code has: [`build_plain`] uses them.
+
+```rust
 pub fn paths(ch: char) -> Option<impl Iterator<Item = Vec<Vec2>>>
 ```
 
@@ -2618,6 +2624,13 @@ pub fn build(family: &str, weight: f32, lean: f32) -> Vec<u8>
 ```
 
 `weight`: stroke width in font units. `lean`: sideways per unit of height.
+
+```rust
+pub fn build_plain(family: &str, weight: f32, even: bool) -> Vec<u8>
+```
+
+Letters for reading rather than for show: small ones too. `even`: all as wide as each other,
+as code wants them.
 
 
 ## `oz_core::synth`

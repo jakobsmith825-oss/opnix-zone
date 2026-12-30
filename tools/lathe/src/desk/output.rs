@@ -4,7 +4,7 @@ use super::{Desk, Space, theme};
 use bevy_egui::egui::{self, RichText};
 use oz_arcade::controls::Menu;
 use oz_lathe::{doc::Shelf, script::Said};
-use theme::{BAD, DIM, GO, INK};
+use theme::{BAD, GO, INK};
 
 impl Desk {
     /// The bar at the bottom: hints, how much has been said, and all of it when it is open.
@@ -73,6 +73,5 @@ impl Desk {
             self.show(Shelf::Scripts, &script);
             self.code.go(line as usize);
         }
-        let _ = DIM;
     }
 }

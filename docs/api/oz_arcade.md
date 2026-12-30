@@ -100,6 +100,7 @@ pub struct Play {
 
 What the player does this frame. Nothing while a menu is open or something is typed.
 
+* `pub fn of(hands: Hands, settings: &Settings, before: &Play, dt: f32) -> Play` - What one pad does, or everything somebody has in their hands. `before` is what they did a frame ago, and `dt` how long that was.
 * `pub fn held(&self, action: Do) -> bool`
 * `pub fn hit(&self, action: Do) -> bool` - Pressed this frame.
 * `pub fn off(&self, action: Do) -> bool` - Let go this frame.
@@ -129,6 +130,13 @@ Menu input this frame, and how to talk about buttons.
 * `pub fn prompt(&self, settings: &Settings, action: Do) -> String` - What to press for this, on what is in hand.
 
 ```rust
+pub struct Beside(pub Vec<Entity>);
+```
+
+Pads that others hold who play on this same machine. They move nobody else, but every pad
+still steers the menus. The game reads them with [`Play::of`].
+
+```rust
 pub struct Shakes(pub Vec<(f32, f32)>);
 ```
 
@@ -144,6 +152,7 @@ pub fn read(
     pads: Query<(Entity, &Gamepad, Option<&Name>)>,
     settings: Res<Settings>,
     shell: Res<Shell>,
+    beside: Option<Res<Beside>>,
     time: Res<Time<Real>>,
     mut families: Local<HashMap<Entity, Family>>,
 )
@@ -180,6 +189,8 @@ A shape put together from simple ones, each with a color, a surface, or its own 
 * `pub fn of(&mut self, surface: Surface) -> &mut Self` - What follows is made of this.
 * `pub fn glow(&mut self, power: f32) -> &mut Self` - What follows shines this many times as bright as white.
 * `pub fn plain(&mut self) -> &mut Self` - What follows is plain and does not shine.
+* `pub fn skin(&mut self, mesh: Mesh, at: Transform) -> &mut Self` - Something with colors of its own, a triangle at a time.
+* `pub fn net(&mut self, places: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, colors: Vec<[f32; 4]>, triangles: Vec<u32>) -> &mut Self` - Bare triangles: places, the way each looks, a color each, and which three belong together.
 * `pub fn add(&mut self, mesh: Mesh, at: Transform, tint: Vec3) -> &mut Self`
 * `pub fn block(&mut self, centre: Vec3, size: Vec3, tint: Vec3) -> &mut Self`
 * `pub fn block_at(&mut self, at: Transform, size: Vec3, tint: Vec3) -> &mut Self`
@@ -216,10 +227,16 @@ The color light needs to still look like `c` on the screen: what is bright washe
 starts out deeper, and very bright light is held back a little.
 
 ```rust
+pub type Sky = Arc<dyn Fn(Vec3) -> Vec3 + Send + Sync>;
+```
+
+What is seen in a direction: how much of each light comes from there.
+
+```rust
 pub struct Air {
-    /// Two airs with the same name are the same; skies are kept by it.
+    /// Two skies with the same name are the same; they are kept by it.
     pub name: String,
-    pub sky: fn(Vec3) -> Vec3,
+    pub sky: Sky,
     pub sun_from: Vec3,
     pub sun: Vec3,
     pub lux: f32,
@@ -254,12 +271,19 @@ pub struct Easel {
     pub fov: f32,
     /// 0..1: brightness of the picture, for fades.
     pub dim: f32,
+    /// The part of the window the world is drawn in, as shares of it: its corner and its size.
+    /// None is all of it.
+    pub frame: Option<Rect>,
+    /// So many metres from top to bottom and nothing smaller with distance, as on a drawing.
+    /// None sees as eyes do.
+    pub flat: Option<f32>,
     // and private fields
 }
 ```
 
 * `pub fn shape(&mut self, name: impl Into<String>, sculpt: Sculpt)` - Gives a shape a name. Do this once.
 * `pub fn knows(&self, name: &str) -> bool`
+* `pub fn forget(&mut self, name: &str)` - This shape is not needed any more.
 * `pub fn put(&mut self, name: &str, at: Transform, paint: Paint)` - This frame, that shape stands here.
 * `pub fn put_light(&mut self, name: &str, at: Transform, paint: Paint)` - The same without a shadow, for small or bright things.
 * `pub fn beam(&mut self, from: Vec3, to: Vec3, thick: f32, paint: Paint)` - A bar of light between two points.
@@ -437,10 +461,14 @@ Where a thing hangs; its offset goes right and down from there.
 pub struct Hud {
     /// Size of the area in the units everything is given in.
     pub area: Vec2,
+    /// The part of the window it is laid over, as shares of it; none is all of it.
+    pub frame: Option<Rect>,
     // and private fields
 }
 ```
 
+* `pub fn grow(&self) -> f32` - How much larger everything is drawn than it is asked for. Things hung from an [`At::Share`] are not, so whoever hangs them multiplies by this.
+* `pub fn over(&self, at: At, off: Vec2, size: Vec2, point: Vec2) -> bool` - Is this point of the window over that area? In the units of [`Hud::area`].
 * `pub fn word(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, text: impl Into<String>)`
 * `pub fn loud(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, text: impl Into<String>)`
 * `pub fn write(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, alpha: f32, text: impl Into<String>, loud: bool)`
@@ -672,6 +700,7 @@ pub struct Room {
 * `pub fn tell<T: Serialize>(&mut self, what: &T)` - The host: to everyone, me too.
 * `pub fn news<T: DeserializeOwned>(&mut self) -> Vec<T>`
 * `pub fn pose<T: Serialize>(&mut self, what: &T)` - Where my player is. Call every frame; it is sent as often as it needs to be.
+* `pub fn newest<T: DeserializeOwned>(&self) -> Vec<(u8, T)>` - The last that each of the others sent with [`Room::pose`], as it came.
 * `pub fn others<T: Blend + DeserializeOwned>(&self) -> Vec<(u8, T)>` - Everyone else, smoothed.
 * `pub fn publish<T: Serialize>(&mut self, all: impl FnOnce() -> T)` - The host: all there is to know. Asked for only when it is time to send it.
 * `pub fn learn<T: DeserializeOwned>(&mut self) -> Option<(f32, T)>` - A guest: the newest of those, once each, and how old it is.
@@ -871,6 +900,10 @@ pub struct Shell {
     /// A page of the game's own that comes up when this round is over.
     pub results: Option<u8>,
     pub accent: Vec3,
+    /// A desk with buttons of its own is open: the pointer stays free, and no page comes up here.
+    pub desk: bool,
+    /// While playing there is something to click on.
+    pub free: bool,
     // and private fields
 }
 ```
@@ -1164,6 +1197,8 @@ pub struct Speaker {
 }
 ```
 
+* `pub fn learn(&mut self, sound: usize, wav: Vec<u8>)` - A sound made while the game runs, as the file [`wav`] makes. Numbers from the end of the game's own list on; one learnt again is another from now on.
+* `pub fn learn_song(&mut self, song: usize, what: Song)` - A song made while the game runs, or changed.
 * `pub fn play(&mut self, sound: usize)`
 * `pub fn play_as(&mut self, sound: usize, volume: f32, pitch: f32)`
 * `pub fn at(&mut self, sound: usize, at: Vec3, volume: f32, pitch: f32)` - Somewhere: quieter far off, and from its side.

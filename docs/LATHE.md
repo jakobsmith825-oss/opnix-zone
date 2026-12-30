@@ -7,6 +7,7 @@ controller prompts, lighting, music and rooms with a join code before its maker 
 
     cargo run --release -p lathe            # the editor
     cargo run --release -p lathe -- play coin_dash
+    cargo run --release -p lathe -- play lanternwood crypt   # begins in one of its scenes
     cargo run -p lathe -- docs              # writes docs/lathe from the code
 
 [`docs/lathe`](lathe/README.md) is the reference for whoever makes a game. It is generated.
@@ -38,7 +39,8 @@ walker is moved at once on their machine and corrected gently. Friends need not 
 is sent to them when they join. Extra controllers on one machine are more players on one screen.
 
 **5. An edit is a message.** Whatever changes a project is an `Edit`, and applying one gives the
-edit that undoes it. That one idea is undo, redo, and building the same game together in a room.
+edit that undoes it. That one idea is undo, redo, and changing a game while it runs. (Building one
+game together in a room could be the same messages sent to friends; that is not made yet.)
 
 **6. No screen in the core.** `crates/oz_lathe` knows nothing of Bevy: projects, nodes, physics,
 scripts, co-op. Whole games are played through in tests. `tools/lathe` draws it and is the editor.
@@ -60,7 +62,9 @@ crates/oz_lathe   no Bevy
 tools/lathe       the program
   draw      a stage or a scene, drawn with oz_arcade's easel
   player    a project as an oz_arcade game: menus, rooms, settings
-  editor    the desk: tree, inspector, view, script, model, sprite, sound, song, help
+  desk      where games are made: tree, inspector, view, script, model, sprite, sound, song, help
+  session   who plays, hears and sees what;  shapes, look, tune - models, light and sound of it
+  shelf     how it stands among all games
   demos     the games it comes with, each to show a different side of it
   export    a game as one program of its own
 ```
@@ -77,6 +81,53 @@ tools/lathe       the program
 | Puzzle, board, cards | nodes moved by `node:tween`, `Choices`, `wait` |
 | Building, voxels | `Grid`, `grid:put`, `grid:take` |
 | Tower defence, survival | `Spawner`, `walker:go` (finds its way), groups |
+
+## The games it comes with
+
+Open them from the desk's first page, change them, take them apart. A bot plays each of them in
+the tests, all but two of them until it is won.
+
+| Game | Kind | Shows |
+|---|---|---|
+| `coin_dash` | 3D platformer | players, zones, movers, co-op |
+| `lanternwood` | open world role-playing game | quests, talking, shops, a bag, levels, spells, a crypt, a boss, saving |
+| `emberhop` | pixel side-scroller | sprites, a flat world, tiles |
+| `last_watch` | first-person shooter | `view: eyes`, a rifle, waves, enemies that find their way |
+| `swarm` | hundreds against you | crowds, one script for many, choosing what grows |
+| `topple` | physics toy | bodies, towers, a cannon |
+| `moonboxes` | puzzle | a board of cells, taking back, no physics |
+| `dust_rally` | racing | land with a road, cars, rivals |
+
+## Good to know
+
+* `wait` works anywhere but in `tick` and what `tick` calls: say `run(function() ... end)` there.
+* A placed scene *is* its top node: its script, its properties and its variables are reached
+  through the node that stands there. A function of another node (`door:open()`) runs on its own,
+  so it may wait and does not hold up who called it.
+* What stands in a `Camera` with `view: eyes` goes along with the eye: a rifle, a lamp, a cockpit.
+* `save.put` takes tables, so a whole bag or a map of quests is one line. `ask` puts a question
+  with choices to one player and waits for the answer.
+* A model in a walker plays its own `idle`, `run`, `walk` and `jump` when they exist; clips melt
+  into each other. `Land` draws a road along points and flattens the ground under it.
+
+## What it can carry
+
+Measured with `cargo run --release -p oz_lathe --example weigh`, in milliseconds for one step of
+1/60 s (there are 16.7 of them) on one core of a rented server. This is the game itself: physics,
+scripts, finding the way. The picture comes on top, and has only been seen without a real
+graphics card so far.
+
+| | ms a step |
+|---|---|
+| 3000 blocks that stand still | 0.5 |
+| 1000 boxes falling into a heap | 2.5 (the slowest twentieth: 3.5 and up) |
+| 1000 boxes apart, at rest | 0.5 |
+| 300 walkers hunting a player by script | 2.7 (3.5 when they have all reached them) |
+| 2000 coins, each turned by its own script | 7.7 |
+
+What makes it so: blocks that stand still cost next to nothing, bodies fall
+asleep, a walker who stands still does not feel around, and no step goes over all nodes to find
+the few that have something to do.
 
 ## Using it with a controller
 

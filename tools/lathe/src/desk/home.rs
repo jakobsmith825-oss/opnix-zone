@@ -206,8 +206,8 @@ impl Desk {
 }
 
 /// Words for scripts that take pictures: `demo 0` opens a copy of one, `space 3` a workspace,
-/// `choose 5` a node, `run`, `halt`.
-pub const WORDS: [(&str, fn(&mut World, &[f32])); 6] = [
+/// `choose 5` a node, `run`, `halt`; `program` makes the game one file of its own.
+pub const WORDS: [(&str, fn(&mut World, &[f32])); 7] = [
     ("demo", |w, n| {
         let p = (DEMOS[n.first().map_or(0, |k| *k as usize).min(DEMOS.len() - 1)].make)();
         w.non_send_mut::<Desk>().found(&p);
@@ -222,6 +222,10 @@ pub const WORDS: [(&str, fn(&mut World, &[f32])); 6] = [
     }),
     ("choose", |w, n| w.non_send_mut::<Desk>().chosen = n.iter().map(|k| *k as u32).collect()),
     ("run", |w, _| w.non_send_mut::<Desk>().play(false)),
+    ("program", |w, _| {
+        let made = crate::export::export(&w.non_send::<Desk>().project);
+        println!("{made:?}");
+    }),
     ("halt", |w, _| w.non_send_mut::<Desk>().stop()),
     ("open", |w, n| {
         let mut d = w.non_send_mut::<Desk>();

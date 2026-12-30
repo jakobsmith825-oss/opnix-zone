@@ -3,7 +3,7 @@
 use super::{Desk, inspector::row, theme};
 use bevy_egui::egui::{self, Align2, Color32, PointerButton as B, Rect, Sense, Stroke, vec2};
 use oz_lathe::{assets::{BEATS, LEADS, PADS, SCALES, Song}, doc::Shelf};
-use theme::{DIM, HOT, INK};
+use theme::{HOT, INK};
 
 /// Dice for dreaming.
 #[derive(Default)]
@@ -131,7 +131,6 @@ impl Desk {
                     }
                 }
             });
-            let _ = DIM;
         });
         if s != was {
             self.put(Shelf::Songs, &name, &s);

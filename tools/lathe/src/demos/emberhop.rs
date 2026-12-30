@@ -113,8 +113,13 @@ fn level(name: &str, look: &str, rows: &[&str]) -> Scene {
             }
         }
     }
-    for x in (-14..0).chain(wide..wide + 14) {
-        (0..3).for_each(|y| cells.push(Cell { at: [x, y, -1], tile: 1, turn: 0 }));
+    // Earth at both ends and far down, so that the eye never sees where the level stops.
+    const DEEP: i16 = 9;
+    for x in -14..wide + 14 {
+        let ends = x < 0 || x >= wide;
+        for y in -DEEP..if ends { 3 } else { 0 } {
+            (if ends && y == 2 { -1..=1 } else { 1..=1 }).for_each(|z| cells.push(Cell { at: [x, y, z], tile: if y == 2 { 0 } else { 1 }, turn: 0 }));
+        }
     }
     scene(n(K::Group, name).runs("cave"), |s| {
         s.add(TOP, n(K::Sky, "Sky").with("look", look).with("flat", true).with("song", "cave").with("floor", -6.0).with("sun_height", 34.0).with("sun_turn", 330.0).with("haze", 90.0).with("fill", 1.5).with("gravity", 34.0));
@@ -161,7 +166,7 @@ pub fn make() -> Project {
         p.sounds.insert(name.into(), Sound::preset(name, 11));
     }
     p.songs.insert("cave".into(), Song { arp: [0, 3, 1, 3, 2, 3, 1, 3], arp_voice: "chip".into(), grit: 0.4, pump: true, ..Song::new(128.0, 45, "dorian", [1, 1, 4, 4, 6, 7, 1, 1], ["1.3.5.3.", "b-a-5---", "4.6.b.6.", "a-6-4---", "6.b.c.b.", "7.b.d.b.", "e-d-b-a-", "5-------"], "chip", "funk") });
-    let set = vec![Tile::new("moss", Lay::Full, "#5f9a52", "ground"), Tile::new("earth", Lay::Full, "#6a4c44", "ground"), Tile::new("brick", Lay::Full, "#a86a52", "brick"), Tile::new("lava", Lay::Full, "#ff5a1a", "plain").lit(2.6).air(), Tile::new("back", Lay::Full, "#3c3450", "stone").air()];
+    let set = vec![Tile::new("moss", Lay::Full, "#5f9a52", "ground"), Tile::new("earth", Lay::Full, "#6a4c44", "ground"), Tile::new("brick", Lay::Full, "#a86a52", "brick"), Tile::new("lava", Lay::Full, "#ff9a30", "plain").lit(1.5).air(), Tile::new("back", Lay::Full, "#3c3450", "stone").air()];
     p.tiles.insert("cave".into(), Tiles { tiles: set });
 
     p.scenes.insert("ember".into(), scene(n(K::Walker, "Ember").runs("ember").of("players").with("moves", "side").with("speed", 7.5).with("jump", 3.3).with("tall", 0.85).with("wide", 0.32).with("faces", false).with("step", 0.2).with("air", 0.8), |s| {

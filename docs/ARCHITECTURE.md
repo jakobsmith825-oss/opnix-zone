@@ -13,6 +13,7 @@ crates/
   oz_brick    rapier3d, no Bevy    machines made of brick parts: catalog, building, physics, levels, autopilots that prove them
   oz_client   Bevy render/UI       everything seen, heard and touched
   oz_arcade   on oz_net + oz_core  the shell small games share: rooms, menus, settings, drawing by asking, songs, scripts
+  oz_lathe    rapier3d + Luau, no Bevy   games made of nodes and scripts: projects, the stage they run on, co-op, the manual
 games/
   iron_town    content + deathmatch director
   slipstone    a marble racing game of its own on oz_core, oz_net, oz_input, oz_shell and oz_arcade
@@ -22,6 +23,7 @@ games/
   gapworks     build a machine and drive it over the gap, on oz_brick, oz_net, oz_input and oz_shell
   opnix_zone   every game in one program, and the shelf to pick them from
 tools/
+  lathe        the program to make such games with, and to play them (docs/LATHE.md)
   sluice       rooms for sharing files; on the shelf like a game (its README says how it works)
 vendor/
   bevy_winit   Bevy's own, plus handing the window from one app to the next

@@ -117,7 +117,7 @@ impl Part {
     pub fn other_side(&self) -> Part {
         let mut p = self.clone();
         p.at.x = -p.at.x;
-        p.turn = p.turn * Vec3::new(1.0, -1.0, -1.0);
+        p.turn *= Vec3::new(1.0, -1.0, -1.0);
         p.limb = across(&p.limb);
         p.mirror = false;
         p

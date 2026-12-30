@@ -10,7 +10,7 @@ use oz_lathe::{
     doc::Shelf,
     scene::{Spot, degrees, spin},
 };
-use theme::{BAD, DIM, HOT, INK};
+use theme::{HOT, INK};
 
 /// What is chosen, and where in time one is.
 #[derive(Default)]
@@ -491,7 +491,6 @@ impl Desk {
                 });
             }
         });
-        let _ = (BAD, DIM);
     }
 }
 

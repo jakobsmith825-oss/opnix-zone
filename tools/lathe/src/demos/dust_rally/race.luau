@@ -10,6 +10,8 @@ local over = false
 local list = {}
 
 function start()
+    -- How many rivals there are depends on who came.
+    while #players() == 0 do wait(0) end
     for i = 1, math.max(0, rivals - #players() + 1) do
         local k = (#track.road - 1 - math.floor((i - 1) / 2)) % #track.road + 1
         local at, to = track.road[k], track.road[k % #track.road + 1]

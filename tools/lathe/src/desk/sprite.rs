@@ -1,7 +1,7 @@
 //! Where sprites are drawn: pixels, pictures one after another, and the movements they make.
 
 use super::{Desk, theme};
-use bevy_egui::egui::{self, Color32, Key as K, Modifiers as M, PointerButton as B, Rect, RichText, Sense, Stroke, pos2, vec2};
+use bevy_egui::egui::{self, Color32, Key as K, Modifiers as M, PointerButton as B, Rect, Sense, Stroke, pos2, vec2};
 use oz_lathe::{assets::{INKS, Reel, Sprite}, doc::Shelf};
 use theme::{DIM, HOT};
 
@@ -321,7 +321,6 @@ impl Desk {
         if s != was {
             self.put(Shelf::Sprites, &name, &s);
         }
-        let _ = RichText::new("");
     }
 }
 
