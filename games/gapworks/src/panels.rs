@@ -171,7 +171,7 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
         p.plate(padded(row(4.0), 8.0, 7.0), PLATE, |p| for (i, t) in Tool::ALL.into_iter().enumerate() {
             p.button(Act::Tool(t), Node { flex_direction: FlexDirection::Column, width: px(62.0), height: px(46.0), ..default() }, if b.tool == t { YELLOW } else { NONE }, |p| {
                 p.text(t.name(), 16.0, INK);
-                p.text(((i + 1) % 10).to_string(), 12.0, SOFT);
+                p.text(((i + 1) % 10).to_string(), 14.0, SOFT);
             });
         });
         p.plate(padded(row(8.0), 8.0, 7.0), PLATE, |p| {
@@ -208,7 +208,7 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
                 let icon = l.icons.part(l.images, kind(emblem(f)));
                 p.button(Act::Drawer(f), Node { flex_direction: FlexDirection::Column, width: px(86.0), height: px(55.0), ..default() }, if b.drawer == f && g.find.is_empty() { YELLOW } else { NONE }, |p| {
                     p.node(Node { width: px(33.0), height: px(33.0), ..default() }, ImageNode::new(icon), |_| {});
-                    p.text(f.name(), 13.0, INK);
+                    p.text(f.name(), 15.0, INK);
                 });
             });
             p.node(column(8.0), (), |p| {
@@ -487,7 +487,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                                 let stars = g.slot().map_or(0, |s| s.record(n).stars);
                                 p.button(Act::Level(n), Node { flex_direction: FlexDirection::Column, width: px(66.0), height: px(52.0), ..default() }, if picked == n { YELLOW } else if open { DIM } else { NONE }, |p| {
                                     p.text(n.to_string(), 20.0, if open { INK } else { SOFT });
-                                    if stars > 0 { p.text("★".repeat(stars as usize), 13.0, GOLD); }
+                                    if stars > 0 { p.text("★".repeat(stars as usize), 15.0, GOLD); }
                                 });
                             }
                         });
@@ -533,7 +533,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                     p.node(column(2.0), (), |p| {
                         p.text(q.name, 18.0, if mine { INK } else { SOFT });
                         let locked = format!("From level {}", pieces::unlock(&build));
-                        p.lines(if mine { q.say } else if allowed { locked.as_str() } else { "Not in this puzzle" }, 13.0, SOFT, 166.0);
+                        p.lines(if mine { q.say } else if allowed { locked.as_str() } else { "Not in this puzzle" }, 15.0, SOFT, 166.0);
                     });
                 });
             });
@@ -637,7 +637,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                 let icon = l.icons.part(l.images, *k);
                 p.node(Node { width: px(240.0), ..row(8.0) }, (), |p| {
                     p.node(Node { width: px(72.0), height: px(72.0), flex_shrink: 0.0, ..default() }, ImageNode::new(icon), |_| {});
-                    p.node(column(2.0), (), |p| { p.lines(def(*k).name, 17.0, INK, 155.0); p.lines(def(*k).blurb, 13.0, SOFT, 155.0); });
+                    p.node(column(2.0), (), |p| { p.lines(def(*k).name, 17.0, INK, 155.0); p.lines(def(*k).blurb, 15.0, SOFT, 155.0); });
                 });
             });
         }
@@ -749,7 +749,7 @@ fn places(p: &mut Pen, sport: Sport, picked: usize, wide: f32) {
             let l = levels::number(*n);
             p.button(Act::Level(*n), Node { flex_direction: FlexDirection::Column, width: px(wide), height: px(50.0), ..default() }, if picked == *n { YELLOW } else { DIM }, |p| {
                 p.text(l.name.clone(), 17.0, INK);
-                p.text(l.place.name(), 13.0, SOFT);
+                p.text(l.place.name(), 15.0, SOFT);
             });
         });
     }
@@ -772,8 +772,8 @@ fn puzzle(p: &mut Pen, i: usize, picked: usize, stars: u8, wide: f32) {
     let (l, n) = (&levels::puzzles::all()[i], levels::puzzles::FIRST + i);
     p.button(Act::Level(n), Node { flex_direction: FlexDirection::Column, width: px(wide), height: px(74.0), ..default() }, if picked == n { YELLOW } else { DIM }, |p| {
         p.text(format!("{}.  {}", i + 1, l.name), 18.0, INK);
-        p.text(if l.limit.say.is_empty() { l.place.name() } else { l.limit.say }, 13.0, SOFT);
-        if stars > 0 { p.text("★".repeat(stars as usize), 13.0, GOLD); }
+        p.text(if l.limit.say.is_empty() { l.place.name() } else { l.limit.say }, 15.0, SOFT);
+        if stars > 0 { p.text("★".repeat(stars as usize), 15.0, GOLD); }
     });
 }
 

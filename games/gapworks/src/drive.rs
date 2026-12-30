@@ -1,6 +1,7 @@
 //! The app around the game: which 3D set is up, where the camera is, and what mouse, keyboard
 //! and controller mean on each screen. Decisions are all `Game::act`.
 
+use oz_shell::fit::{fit, set_scale};
 use crate::{
     game::{Act, Dev, Field, Game, Mode, Screen},
     bench::Tool,
@@ -461,12 +462,12 @@ fn lens_up(commands: &mut Commands, b: &mut Bench, s: &Settings, pretty: bool, p
     let eye = scene::eye(b, &scenery::mood(place), Quality { bloom: if s.bloom { 1.0 } else { 0.0 }, miniature: soft }, 40.0);
     let camera = commands.spawn((Stage, oz_engine::small::Small, Camera3d::default(), Projection::Perspective(PerspectiveProjection { fov: s.fov.to_radians(), near: 0.5, far: 5000.0, ..default() }), Transform::default(), eye)).id();
     let mut camera = commands.entity(camera);
-    let (plain, finest) = (!pretty || s.quality == 0, s.smoothing == 2);
+    let (plain, finest) = (!pretty || s.quality == save::QUALITY_LOW, s.smoothing == save::edges::BEST);
     if plain { camera.remove::<DepthOfField>(); }
     if plain || finest || !s.contact_shadows { camera.remove::<ScreenSpaceAmbientOcclusion>(); }
     match s.smoothing {
-        0 => {}
-        1 => { camera.insert(bevy::anti_alias::fxaa::Fxaa::default()); }
+        save::edges::OFF => {}
+        save::edges::FAST => { camera.insert(bevy::anti_alias::fxaa::Fxaa::default()); }
         _ => { camera.insert(Msaa::Sample4); }
     }
 }
@@ -488,8 +489,29 @@ fn outlines(mut commands: Commands, game: Res<Game>, fresh: Query<Entity, Added<
     for e in &fresh { commands.entity(e).insert(Outline::new(px(2.0), px(-2.0), if game.settings.contrast { ui::INK } else { Color::NONE })); }
 }
 
-/// In menus the D-pad and arrow keys jump from button to button; Enter presses.
-fn hop(game: Res<Game>, time: Res<Time<Real>>, mut held: Local<f32>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut window: Single<&mut Window, With<PrimaryWindow>>, all: Query<(&ComputedNode, &UiGlobalTransform, Option<&CalculatedClip>, &InheritedVisibility), With<ui::Does>>) {
+/// Where one was among the buttons.
+#[derive(Default)]
+struct Hops {
+    /// Until a held direction goes on.
+    held: f32,
+    /// Buttons are being chosen with a D-pad or keys, not pointed at.
+    by_hand: bool,
+    screen: Option<Screen>,
+    /// Frames that a new screen's buttons still have to stay where they are, to be in place.
+    settling: u8,
+    spots: Vec<Vec2>,
+    arriving: bool,
+    /// What was chosen on each screen, to be there again on the way back.
+    left_at: std::collections::HashMap<Screen, Vec2>,
+}
+
+/// In menus the D-pad and arrow keys jump from button to button; Enter presses. A new screen has
+/// one chosen already.
+fn hop(game: Res<Game>, time: Res<Time<Real>>, mut hops: Local<Hops>, motion: Res<AccumulatedMouseMotion>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut window: Single<&mut Window, With<PrimaryWindow>>, all: Query<(&ComputedNode, &UiGlobalTransform, Option<&CalculatedClip>, &InheritedVisibility, &ui::Does)>) {
+    const SETTLING: u8 = 3;
+    let hops = &mut *hops;
+    if motion.delta != Vec2::ZERO { hops.by_hand = false }
+    if keys.get_just_pressed().next().is_some() || pads.iter().any(|g| g.get_just_pressed().next().is_some()) { hops.by_hand = true }
     if game.building() || game.driving() || game.making() || game.listen.is_some() || game.bind.is_some() { return }
     let typing = game.screen() == Screen::Typing;
     let pad = |b: GamepadButton| pads.iter().any(|g| g.just_pressed(b));
@@ -501,16 +523,28 @@ fn hop(game: Res<Game>, time: Res<Time<Real>>, mut held: Local<f32>, mut v: ResM
     let down = |b: GamepadButton, k: KeyCode| (pads.iter().any(|g| g.pressed(b)) || !typing && keys.pressed(k)) as i32 as f32;
     let fresh = [GamepadButton::DPadRight, GamepadButton::DPadLeft, GamepadButton::DPadDown, GamepadButton::DPadUp].into_iter().any(pad) || [KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowDown, KeyCode::ArrowUp].into_iter().any(key);
     let way = vec2(down(GamepadButton::DPadRight, KeyCode::ArrowRight) - down(GamepadButton::DPadLeft, KeyCode::ArrowLeft), down(GamepadButton::DPadDown, KeyCode::ArrowDown) - down(GamepadButton::DPadUp, KeyCode::ArrowUp));
-    if way == Vec2::ZERO { *held = 0.0; return }
+    let screen = game.screen();
+    if hops.screen != Some(screen) { (hops.screen, hops.settling) = (Some(screen), SETTLING) }
+    if hops.settling > 0 {
+        let spots: Vec<Vec2> = all.iter().map(|b| b.1.translation).collect();
+        if spots == hops.spots { hops.settling -= 1 } else { (hops.settling, hops.spots) = (SETTLING, spots) }
+    }
+    let arrived = hops.by_hand && std::mem::replace(&mut hops.arriving, hops.settling > 0) && hops.settling == 0;
+    let held = &mut hops.held;
+    if way == Vec2::ZERO { *held = 0.0; if !arrived { return } }
     // Held down it goes on by itself, after a moment.
     *held = if fresh { 0.42 } else { *held - time.delta_secs() };
-    if !fresh && *held > 0.0 { return }
-    if !fresh { *held = 0.11 }
+    if !fresh && !arrived && *held > 0.0 { return }
+    if !fresh && !arrived { *held = 0.11 }
     let from = window.physical_cursor_position().unwrap_or(window.physical_size().as_vec2() * vec2(0.5, 0.1));
-    let seen = || all.iter().filter(|(_, at, clip, see)| see.get() && clip.is_none_or(|c| c.contains_point(at.translation)));
+    let seen = || all.iter().filter(|(_, at, clip, see, _)| see.get() && clip.is_none_or(|c| c.contains_point(at.translation)));
     let spots: Vec<Vec2> = seen().map(|(_, at, ..)| at.translation).collect();
     let over = seen().any(|(node, at, ..)| ((from - at.translation).abs() * 2.0).cmple(node.size()).all());
-    if let Some(p) = if over { next_spot(from, way, &spots) } else { first_spot(&spots) } {
+    // (The way back is never what one came for.)
+    let first = || first_spot(&seen().filter(|b| b.4.0 != Act::Back).map(|b| b.1.translation).collect::<Vec<_>>()).or_else(|| first_spot(&spots));
+    let next = if arrived { hops.left_at.get(&screen).copied().filter(|p| spots.contains(p)).or_else(first) } else if over { next_spot(from, way, &spots) } else { first() };
+    if let Some(p) = next {
+        hops.left_at.insert(screen, p);
         let p = p / window.scale_factor();
         v.pointer = p;
         window.set_cursor_position(Some(p));
@@ -666,13 +700,16 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
     }
 }
 
+/// What menus are drawn for, and the benches, where three panels stand side by side.
+const DRAWN_FOR: Vec2 = Vec2::new(1360.0, 800.0);
+const BENCH_DRAWN_FOR: Vec2 = Vec2::new(1600.0, 900.0);
+
 /// Settings that belong to the window.
 fn window(game: Res<Game>, mut window: Single<&mut Window, With<PrimaryWindow>>, mut scale: ResMut<UiScale>) {
-    let fit = (window.height() / 900.0).min(window.width() / 1600.0).max(0.5) * game.settings.ui_scale;
-    if (scale.0 - fit).abs() > 0.01 { scale.0 = fit }
+    let drawn_for = if game.building() || game.making() { BENCH_DRAWN_FOR } else { DRAWN_FOR };
+    set_scale(&mut scale, fit(&window, drawn_for) * game.settings.ui_scale);
     let sync = if game.settings.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
     if window.present_mode != sync { window.present_mode = sync }
-    let _ = Mode::Story;
 }
 
 #[cfg(test)]
