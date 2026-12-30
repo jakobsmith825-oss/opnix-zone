@@ -204,8 +204,8 @@ impl Project {
         }
         match shelf {
             Shelf::Scenes => read(&mut self.scenes, name, text, Scene::sane),
-            Shelf::Models => read(&mut self.models, name, text, |m| m),
-            Shelf::Sprites => read(&mut self.sprites, name, text, |s| s),
+            Shelf::Models => read(&mut self.models, name, text, Model::sane),
+            Shelf::Sprites => read(&mut self.sprites, name, text, Sprite::sane),
             Shelf::Sounds => read(&mut self.sounds, name, text, |s| s),
             Shelf::Songs => read(&mut self.songs, name, text, Song::sane),
             Shelf::Tiles => read(&mut self.tiles, name, text, |t| t),
@@ -223,6 +223,8 @@ impl Project {
     pub fn sane(mut self) -> Self {
         self.scenes = self.scenes.into_iter().map(|(n, s)| (n, s.sane())).collect();
         self.songs = self.songs.into_iter().map(|(n, s)| (n, s.sane())).collect();
+        self.models = self.models.into_iter().map(|(n, m)| (n, m.sane())).collect();
+        self.sprites = self.sprites.into_iter().map(|(n, s)| (n, s.sane())).collect();
         self.about.actions.truncate(MOST_ACTIONS);
         self.about.most = self.about.most.clamp(1, 8);
         self
@@ -269,9 +271,11 @@ impl Project {
             for name in &names {
                 put(&dir.join(format!("{name}.{ending}")), &self.text(shelf, name).unwrap_or_default())?;
             }
-            // What was taken away goes; what is none of ours stays.
+            // What was taken away goes; what is none of ours stays, and so does what could not be
+            // read: somebody may still want to mend it.
+            let readable = |file: &Path| fs::read_to_string(file).is_ok_and(|t| Self::default().put(shelf, "file", Some(&t)).is_ok());
             for file in fs::read_dir(&dir)?.flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == ending)) {
-                if file.file_stem().is_some_and(|n| !names.contains(&n.to_string_lossy().into_owned())) {
+                if file.file_stem().is_some_and(|n| !names.contains(&n.to_string_lossy().into_owned())) && readable(&file) {
                     fs::remove_file(file)?;
                 }
             }
@@ -317,5 +321,20 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(Project::unpack(&p.pack()), Some(p.clone()));
         assert!(Project::unpack(&p.pack()[..40]).is_none() && Project::unpack(b"hello").is_none());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_said_and_left_alone() {
+        let p = Project::fresh("TRY");
+        let dir = std::env::temp_dir().join(format!("lathe-broken-{}", std::process::id()));
+        p.save(&dir).unwrap();
+        let broken = dir.join(Shelf::Models.folder()).join("mine.json");
+        fs::create_dir_all(broken.parent().unwrap()).unwrap();
+        fs::write(&broken, "{ half of it").unwrap();
+        let (back, wrong) = Project::load(&dir).unwrap();
+        assert_eq!(wrong.len(), 1);
+        back.save(&dir).unwrap();
+        assert_eq!(fs::read_to_string(&broken).unwrap(), "{ half of it");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

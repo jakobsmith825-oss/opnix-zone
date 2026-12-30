@@ -1,6 +1,9 @@
 //! Drives a game from a script, for pictures and for checking it without hands:
 //! `OZ_SCRIPT="wait 1; key Enter; shot title" OZ_SHOTS=dir reflex`. One frame is a thirtieth of
 //! a second here however long it takes to draw. A game adds words of its own with [`Words`].
+//!
+//! `film name` keeps every picture from then on until `cut`, in a folder of that name, with a
+//! list beside them ([`Film`]) of what was heard and where the pointer was: all a trailer needs.
 
 use crate::{easel::Easel, options, room::Room, save::Settings, shell::Shell};
 use bevy::{
@@ -8,11 +11,13 @@ use bevy::{
         InputSystems,
         gamepad::{GamepadConnection, GamepadConnectionEvent, RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent},
         keyboard::{Key, KeyboardInput},
-        mouse::AccumulatedMouseMotion,
+        ButtonState,
+        mouse::{AccumulatedMouseMotion, MouseButtonInput},
     },
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
+    window::WindowEvent,
 };
 use oz_input::bind::KEYS;
 use std::{collections::VecDeque, path::PathBuf, time::Duration};
@@ -20,6 +25,43 @@ use std::{collections::VecDeque, path::PathBuf, time::Duration};
 /// A game's own words for scripts.
 #[derive(Resource, Default)]
 pub struct Words(pub Vec<(&'static str, fn(&mut World, &[f32]))>);
+
+/// What is being filmed: `00001.ppm` and so on, and `film.txt`, a line for each thing that
+/// happened. `sound FRAME NUMBER LEFT RIGHT PITCH` is a sound from `sound_NUMBER.wav`, and
+/// `pointer FRAME X Y DOWN` where the mouse was.
+#[derive(Resource, Default)]
+pub struct Film {
+    dir: Option<PathBuf>,
+    frame: u32,
+    list: String,
+}
+
+impl Film {
+    /// Whether it is running.
+    pub fn on(&self) -> bool {
+        self.dir.is_some()
+    }
+    /// A sound is heard; `wav` is what it is.
+    pub fn heard(&mut self, sound: usize, wav: &[u8], [left, right]: [f32; 2], pitch: f32) {
+        let Some(dir) = &self.dir else { return };
+        let file = dir.join(format!("sound_{sound}.wav"));
+        if !file.exists() && let Err(e) = std::fs::write(&file, wav) {
+            error!("{}: {e}", file.display());
+        }
+        self.list += &format!("sound {} {sound} {left:.3} {right:.3} {pitch:.3}\n", self.frame);
+    }
+    fn begin(&mut self, dir: PathBuf) {
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            error!("{}: {e}", dir.display());
+        }
+        *self = Self { dir: Some(dir), ..Self::default() };
+    }
+    fn cut(&mut self) {
+        if let Some(dir) = self.dir.take() && let Err(e) = std::fs::write(dir.join("film.txt"), &self.list) {
+            error!("{}: {e}", dir.display());
+        }
+    }
+}
 
 #[derive(Resource)]
 struct Script {
@@ -33,17 +75,21 @@ struct Script {
     monkey: (u32, u32),
     pad: Option<Entity>,
     bench: Option<(String, u32, std::time::Instant)>,
+    /// The pointer on its way: from, to, how many frames in all and how many are gone.
+    hand: Option<(Vec2, Vec2, u32, u32)>,
+    pointer: Vec2,
+    typing: VecDeque<char>,
 }
 
 pub fn install(app: &mut App) {
-    app.init_resource::<Words>();
+    app.init_resource::<Words>().init_resource::<Film>();
     let Ok(script) = std::env::var("OZ_SCRIPT") else { return };
     let steps = script.split(';').map(|s| s.split_whitespace().map(String::from).collect::<Vec<_>>()).filter(|s| !s.is_empty()).collect();
     let dir = std::env::var_os("OZ_SHOTS").map_or_else(|| PathBuf::from("."), PathBuf::from);
     // (Nobody is looking at the window, but the frames still have to come.)
     app.insert_resource(bevy::winit::WinitSettings { focused_mode: bevy::winit::UpdateMode::Continuous, unfocused_mode: bevy::winit::UpdateMode::Continuous });
     let step = if std::env::var_os("OZ_REAL").is_some() { TimeUpdateStrategy::Automatic } else { TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 30.0)) };
-    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), buttons: Vec::new(), lift: Vec::new(), glide: (Vec2::ZERO, 0), dir, monkey: (0, 1), pad: None, bench: None })
+    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), buttons: Vec::new(), lift: Vec::new(), glide: (Vec2::ZERO, 0), dir, monkey: (0, 1), pad: None, bench: None, hand: None, pointer: Vec2::ZERO, typing: VecDeque::new() })
         .insert_resource(step)
         .add_systems(PreUpdate, play.after(InputSystems).before(crate::controls::read).before(bevy::ui::UiSystems::Focus));
 }
@@ -54,12 +100,24 @@ fn play(world: &mut World) {
 
 fn step(world: &mut World, script: &mut Script) {
     // Drawing is most of the work, and long waits have nobody to look at them.
-    let draw = script.wait < 8 || script.bench.is_some();
+    let draw = script.wait < 8 || script.bench.is_some() || world.resource::<Film>().on();
     for mut camera in world.query::<&mut Camera>().iter_mut(world) {
         if camera.is_active != draw {
             camera.is_active = draw;
         }
     }
+    if let Some((from, to, many, gone)) = script.hand {
+        let gone = gone + 1;
+        let k = gone as f32 / many as f32;
+        script.pointer = from.lerp(to, k * k * (3.0 - 2.0 * k));
+        point(world, script.pointer);
+        script.hand = (gone < many).then_some((from, to, many, gone));
+    }
+    // (A letter every other frame, as quick as a quick typist.)
+    if script.wait.is_multiple_of(2) && let Some(c) = script.typing.pop_front() {
+        strike(world, if c == '|' { Key::Enter } else { Key::Character(c.to_string().into()) });
+    }
+    roll(world, script);
     // What was pressed comes up again.
     for i in (0..script.held.len()).rev() {
         script.held[i].1 = script.held[i].1.saturating_sub(1);
@@ -70,7 +128,9 @@ fn step(world: &mut World, script: &mut Script) {
     for i in (0..script.buttons.len()).rev() {
         script.buttons[i].1 = script.buttons[i].1.saturating_sub(1);
         if script.buttons[i].1 == 0 {
-            world.resource_mut::<ButtonInput<MouseButton>>().release(script.buttons.remove(i).0);
+            let button = script.buttons.remove(i).0;
+            world.resource_mut::<ButtonInput<MouseButton>>().release(button);
+            clicked(world, button, ButtonState::Released);
         }
     }
     if let Some(pad) = script.pad {
@@ -127,16 +187,38 @@ fn step(world: &mut World, script: &mut Script) {
         "click" => {
             let b = match word(1) { "right" => MouseButton::Right, "middle" => MouseButton::Middle, _ => MouseButton::Left };
             world.resource_mut::<ButtonInput<MouseButton>>().press(b);
-            script.buttons.push((b, (number(2) * 30.0) as u32 + 1));
+            clicked(world, b, ButtonState::Pressed);
+            script.buttons.push((b, (number(2) * 30.0) as u32 + 2));
         }
         "mouse" => {
             let to = Vec2::new(number(1), number(2));
-            for mut w in world.query::<&mut Window>().iter_mut(world) {
-                w.set_cursor_position(Some(to));
-            }
-            world.resource_mut::<AccumulatedMouseMotion>().delta = Vec2::ONE;
+            point(world, to);
+            script.pointer = to;
             script.wait = 2;
         }
+        // `glide 200 300 0.5`: the pointer goes there as a hand would, in so long.
+        "glide" => {
+            let n = (number(3) * 30.0).max(1.0) as u32;
+            script.hand = Some((script.pointer, Vec2::new(number(1), number(2)), n, 0));
+            script.wait = n + 1;
+        }
+        // `write print("HI")|`: letter by letter; `|` is a new line.
+        "write" => {
+            script.typing = step[1..].join(" ").chars().collect();
+            script.wait = script.typing.len() as u32 * 2 + 2;
+        }
+        // `with a`: a letter with Ctrl held.
+        "with" => {
+            send(world, Key::Control, ButtonState::Pressed);
+            strike(world, Key::Character(word(1).into()));
+            send(world, Key::Control, ButtonState::Released);
+            script.wait = 3;
+        }
+        "film" => {
+            let dir = script.dir.join(word(1));
+            world.resource_mut::<Film>().begin(dir);
+        }
+        "cut" => world.resource_mut::<Film>().cut(),
         // `look 200 0 1`: so many pixels in so long.
         "look" => {
             let n = (number(3) * 30.0).max(1.0);
@@ -144,14 +226,10 @@ fn step(world: &mut World, script: &mut Script) {
             script.wait = n as u32;
         }
         "type" => {
-            let window = world.query_filtered::<Entity, With<Window>>().iter(world).next().unwrap_or(Entity::PLACEHOLDER);
-            let mut send = |logical_key: Key| {
-                world.write_message(KeyboardInput { key_code: KeyCode::F24, logical_key, state: bevy::input::ButtonState::Pressed, text: None, repeat: false, window });
-            };
             for c in word(1).chars() {
-                send(Key::Character(c.to_string().into()));
+                strike(world, Key::Character(c.to_string().into()));
             }
-            send(Key::Enter);
+            strike(world, Key::Enter);
             script.wait = 2;
         }
         // `host`, and on the other machine `join 127.0.0.1:27671`; then `begin` on the first.
@@ -210,17 +288,7 @@ fn step(world: &mut World, script: &mut Script) {
             script.wait = number(2).max(2.0) as u32;
         }
         "shot" => {
-            // (A plain bitmap: the game itself never needs a picture format.)
-            let path = script.dir.join(format!("{}.ppm", word(1)));
-            world.spawn(Screenshot::primary_window()).observe(move |shot: On<ScreenshotCaptured>| {
-                let Ok(picture) = shot.image.clone().try_into_dynamic() else { return };
-                let picture = picture.to_rgb8();
-                let mut bytes = format!("P6 {} {} 255\n", picture.width(), picture.height()).into_bytes();
-                bytes.extend(picture.as_raw());
-                if let Err(e) = std::fs::write(&path, bytes) {
-                    error!("{}: {e}", path.display());
-                }
-            });
+            photograph(world, script.dir.join(format!("{}.ppm", word(1))));
             script.wait = 4;
         }
         other => match world.resource::<Words>().0.iter().find(|w| w.0 == other).map(|w| w.1) {
@@ -231,6 +299,65 @@ fn step(world: &mut World, script: &mut Script) {
             None => error!("the script has no {other:?}"),
         },
     }
+}
+
+/// Keeps what is seen now as a plain bitmap: the game itself never needs a picture format.
+fn photograph(world: &mut World, path: PathBuf) {
+    world.spawn(Screenshot::primary_window()).observe(move |shot: On<ScreenshotCaptured>| {
+        let Ok(picture) = shot.image.clone().try_into_dynamic() else { return };
+        let picture = picture.to_rgb8();
+        let mut bytes = format!("P6 {} {} 255\n", picture.width(), picture.height()).into_bytes();
+        bytes.extend(picture.as_raw());
+        if let Err(e) = std::fs::write(&path, bytes) {
+            error!("{}: {e}", path.display());
+        }
+    });
+}
+
+/// The next picture of the film, if one is made.
+fn roll(world: &mut World, script: &Script) {
+    let mut film = world.resource_mut::<Film>();
+    let Some(dir) = film.dir.clone() else { return };
+    film.frame += 1;
+    let frame = film.frame;
+    let (at, down) = (script.pointer, !script.buttons.is_empty() as u8);
+    film.list += &format!("pointer {frame} {:.1} {:.1} {down}\n", at.x, at.y);
+    photograph(world, dir.join(format!("{frame:05}.ppm")));
+}
+
+fn window(world: &mut World) -> Entity {
+    world.query_filtered::<Entity, With<Window>>().iter(world).next().unwrap_or(Entity::PLACEHOLDER)
+}
+
+/// The pointer is there.
+fn point(world: &mut World, to: Vec2) {
+    for mut w in world.query::<&mut Window>().iter_mut(world) {
+        w.set_cursor_position(Some(to));
+    }
+    let window = window(world);
+    let moved = CursorMoved { window, position: to, delta: None };
+    world.write_message(WindowEvent::from(moved.clone()));
+    world.write_message(moved);
+    world.resource_mut::<AccumulatedMouseMotion>().delta = Vec2::ONE;
+}
+
+/// Tells those who read messages rather than what is held, as the desk of LATHE does.
+fn clicked(world: &mut World, button: MouseButton, state: ButtonState) {
+    let window = window(world);
+    let pressed = MouseButtonInput { button, state, window };
+    world.write_message(WindowEvent::from(pressed));
+    world.write_message(pressed);
+}
+
+fn send(world: &mut World, logical_key: Key, state: ButtonState) {
+    let window = window(world);
+    world.write_message(KeyboardInput { key_code: KeyCode::F24, logical_key, state, text: None, repeat: false, window });
+}
+
+/// A key goes down and up.
+fn strike(world: &mut World, key: Key) {
+    send(world, key.clone(), ButtonState::Pressed);
+    send(world, key, ButtonState::Released);
 }
 
 fn named(name: &str) -> Option<KeyCode> {

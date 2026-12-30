@@ -1,8 +1,8 @@
 //! What is known of the chosen node, each with a fitting control. The controls come from the
 //! kind's own entry in `oz_lathe::kinds`; there is no second list here.
 
-use super::{Desk, Space, theme, tree::Carried};
-use bevy_egui::egui::{self, Color32, RichText, vec2};
+use super::{Desk, Space, icons::{self, Icon}, theme, tree::Carried};
+use bevy_egui::egui::{self, RichText, vec2};
 use glam::Vec3;
 use oz_lathe::{
     doc::{Shelf, Sort},
@@ -59,7 +59,7 @@ pub fn control(ui: &mut egui::Ui, p: &Project, nodes: &[String], salt: &str, sor
     match sort {
         Sort::Flag => {
             let mut on = v.on();
-            ui.checkbox(&mut on, "").changed().then_some(Value::Flag(on))
+            theme::tick(ui, &mut on).changed().then_some(Value::Flag(on))
         }
         Sort::Number(lo, hi, step) => {
             let mut n = v.number();
@@ -128,12 +128,12 @@ pub fn control(ui: &mut egui::Ui, p: &Project, nodes: &[String], salt: &str, sor
                 for (i, p) in all.iter_mut().enumerate() {
                     ui.push_id(i, |ui| {
                         changed |= three(ui, p, 0.05);
-                        if theme::sign(ui, "x", "Takes this place out").clicked() {
+                        if theme::sign(ui, Icon::Cross, "Takes this place out").clicked() {
                             gone = Some(i);
                         }
                     });
                 }
-                if ui.button("+ PLACE").clicked() {
+                if theme::press(ui, Icon::Plus, "PLACE", theme::Press::Plain).clicked() {
                     let last = all.last().copied().unwrap_or(Vec3::ZERO);
                     all.push(last + Vec3::X * 3.0);
                     changed = true;
@@ -158,13 +158,16 @@ pub fn row(ui: &mut egui::Ui, name: &str, about: &str, own: bool, add: impl FnOn
     let mut back = false;
     let whole = ui.available_width();
     ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
         let left = (whole * 0.37).max(74.0);
         ui.allocate_ui_with_layout(vec2(left, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_width(left);
-            if own && ui.add(egui::Button::new(RichText::new("<").font(theme::heavy(10.0)).color(HOT)).frame(false)).on_hover_text("Back to what is usual").clicked() {
-                back = true;
+            if own {
+                let (rect, r) = ui.allocate_exact_size(vec2(11.0, 20.0), egui::Sense::click());
+                icons::draw(ui.painter(), Icon::Back, rect.center(), 11.0, if r.hovered() { theme::INK } else { HOT });
+                back = r.on_hover_text("Back to what is usual").clicked();
             }
-            let ink = if own { HOT } else { Color32::from_rgb(186, 193, 206) };
+            let ink = if own { HOT } else { theme::SOFT };
             ui.add(egui::Label::new(RichText::new(name.replace('_', " ")).size(12.0).color(ink)).truncate().sense(egui::Sense::hover())).on_hover_ui(|ui| {
                 ui.set_max_width(300.0);
                 ui.label(RichText::new(name).font(theme::code(12.0)).color(HOT));
@@ -196,7 +199,7 @@ impl Desk {
         ui.horizontal(|ui| {
             theme::kind_sign(ui, n.kind);
             theme::head(ui, f.name);
-            if theme::sign(ui, "?", "Everything about this kind of node").clicked() {
+            if theme::sign(ui, Icon::Help, "Everything about this kind of node").clicked() {
                 self.help.open(f.name);
                 self.space = Space::Help;
             }
@@ -206,7 +209,7 @@ impl Desk {
             }
         });
         let mut new = n.clone();
-        ui.add(egui::TextEdit::singleline(&mut new.name).desired_width(f32::INFINITY));
+        ui.add(theme::line(&mut new.name, "ITS NAME"));
         ui.label(theme::dim(f.about.lines().next().unwrap_or("")));
         ui.add_space(2.0);
         let mut nodes: Vec<String> = self.sheet().map(|s| s.nodes.iter().map(|n| n.name.clone()).collect()).unwrap_or_default();
@@ -215,7 +218,7 @@ impl Desk {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_max_width(ui.available_width() - 4.0);
             if !n.kind.flat() {
-                egui::CollapsingHeader::new("PLACE").default_open(true).show_unindented(ui, |ui| {
+                theme::section(ui, "PLACE", true, |ui| {
                     let usual = Place::default();
                     if row(ui, "at", "Where it is, in metres: right, up, toward you.", n.place.at != usual.at, |ui| { three(ui, &mut new.place.at, 0.05); }) {
                         new.place.at = usual.at;
@@ -226,11 +229,11 @@ impl Desk {
                     if row(ui, "scale", "How large it is. 1 is as it was made.", n.place.size != usual.size, |ui| { three(ui, &mut new.place.size, 0.02); }) {
                         new.place.size = usual.size;
                     }
-                    row(ui, "hidden", "Not drawn, and nothing in it either.", false, |ui| { ui.checkbox(&mut new.hidden, ""); });
+                    row(ui, "hidden", "Not drawn, and nothing in it either.", false, |ui| { theme::tick(ui, &mut new.hidden); });
                 });
             }
             if n.kind.props().next().is_some() {
-                egui::CollapsingHeader::new(f.name.to_uppercase()).default_open(true).show_unindented(ui, |ui| {
+                theme::section(ui, &f.name.to_uppercase(), true, |ui| {
                     for p in n.kind.props() {
                         let own = n.props.contains_key(p.name);
                         let mut value = None;
@@ -244,13 +247,15 @@ impl Desk {
                 });
             }
             self.script_part(ui, &n, &mut new, &nodes);
-            egui::CollapsingHeader::new("GROUPS").default_open(!n.groups.is_empty()).show_unindented(ui, |ui| {
+            theme::section(ui, "GROUPS", !n.groups.is_empty(), |ui| {
                 ui.label(theme::dim("Words it can be found by: world.all(\"enemies\")"));
-                let mut words = n.groups.join(", ");
-                if ui.add(egui::TextEdit::singleline(&mut words).hint_text("enemies, red").desired_width(f32::INFINITY)).changed() {
-                    new.groups = words.split(',').map(|w| w.trim().to_string()).filter(|w| !w.is_empty() || words.ends_with(',')).collect();
-                    // (While one is typed, there may be an empty one at the end.)
-                    new.groups.retain(|g| !g.is_empty());
+                let split = |words: &str| words.split(',').map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect::<Vec<_>>();
+                // (What is typed is kept as it is, or the comma after a word would be gone at once.)
+                let id = ui.make_persistent_id(("groups", n.id));
+                let mut words = ui.data(|d| d.get_temp::<String>(id)).filter(|w| split(w) == n.groups).unwrap_or_else(|| n.groups.join(", "));
+                if ui.add(theme::line(&mut words, "enemies, red")).changed() {
+                    new.groups = split(&words);
+                    ui.data_mut(|d| d.insert_temp(id, words));
                 }
             });
             if self.session.is_some() {
@@ -289,22 +294,25 @@ impl Desk {
                 edits.push(oz_lathe::edit::Edit::Node { scene: scene.clone(), node: Box::new(o), before: None });
             }
         }
+        if new.name != was.name {
+            edits.extend(self.follow_node(was, &new.name));
+        }
         edits.push(oz_lathe::edit::Edit::Node { scene, node: Box::new(new), before: None });
         self.edit(edits);
     }
 
     fn script_part(&mut self, ui: &mut egui::Ui, n: &Node, new: &mut Node, nodes: &[String]) {
-        egui::CollapsingHeader::new("SCRIPT").default_open(true).show_unindented(ui, |ui| {
+        theme::section(ui, "SCRIPT", true, |ui| {
             if let Some(s) = name_of(ui, &self.project, "script", Shelf::Scripts, &n.script) {
                 new.script = s;
                 new.vars.clear();
             }
             ui.horizontal(|ui| {
                 if n.script.is_empty() {
-                    if ui.button("+ NEW SCRIPT").clicked() {
+                    if theme::press(ui, Icon::Plus, "NEW SCRIPT", theme::Press::Plain).clicked() {
                         self.name_script(n.id, &n.name);
                     }
-                } else if ui.button("OPEN IT").clicked() {
+                } else if theme::press(ui, Icon::Shelf(Shelf::Scripts), "OPEN IT", theme::Press::Plain).clicked() {
                     self.show(Shelf::Scripts, &n.script);
                 }
             });
@@ -338,7 +346,7 @@ impl Desk {
         };
         let Some(who) = who else { return };
         let all = s.engine.variables(who);
-        egui::CollapsingHeader::new("NOW").default_open(true).show_unindented(ui, |ui| {
+        theme::section(ui, "NOW", true, |ui| {
             for (name, value) in all {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(name).font(theme::code(11.5)).color(DIM));

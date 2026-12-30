@@ -464,3 +464,152 @@ fn a_walker_finds_the_stairs_to_a_deck() {
     let there = at(&e, "Climber");
     assert!(there.distance(Vec3::new(20.0, 1.2, 0.0)) < 1.0, "it is at {there}");
 }
+
+/// The usual game with a script of its own on its top.
+fn scripted(text: &str) -> Engine {
+    with(|p, m| {
+        p.scripts.insert("own".into(), text.into());
+        m.add(1, Node { script: "own".into(), ..Node::new(Kind::Group, "Own") });
+    })
+}
+
+#[test]
+fn an_end_is_told_once_however_much_there_is_to_see() {
+    let mut e = scripted("function tick()\n    for i = 1, 600 do fx.burst(self.at) end\n    game.win(\"DONE\")\n    game.lose(\"NOT DONE\")\nend\n");
+    run(&mut e, 3);
+    assert_eq!(e.stage().ended.as_ref().map(|e| (e.won, e.words.clone())), Some((true, "DONE".into())));
+    let ends: Vec<_> = e.stage().cues.iter().filter(|c| matches!(c.what, Show::End(..))).map(|c| c.what.clone()).collect();
+    assert_eq!(ends, vec![Show::End(true, "DONE".into())]);
+}
+
+#[test]
+fn what_no_file_can_hold_is_not_kept_and_takes_nothing_with_it() {
+    let mut e = scripted("function start()\n    wait()\n    save.set(\"gold\", 7)\n    save.set(\"bad\", 0 / 0)\nend\nfunction tick()\n    save.best(\"worst\", 1 / 0)\nend\n");
+    run(&mut e, 3);
+    let said = e.said();
+    assert_eq!(said.iter().filter(|s| s.wrong).count(), 2, "{said:?}");
+    let kept = e.to_save().unwrap();
+    assert_eq!(kept.keys().collect::<Vec<_>>(), ["gold"]);
+}
+
+#[test]
+fn what_cannot_be_is_said_and_not_done() {
+    for (words, line) in [("no place", "world.spawn(\"other\", vec(0 / 0, 0, 0))"), ("gone", "local n = world.spawn(\"other\", vec(0, 0, 0))\n    n:remove()\n    wait(0.1)\n    world.spawn(\"other\", vec(0, 0, 0), n)")] {
+        let mut e = with(|p, m| {
+            p.scenes.insert("other".into(), Scene::new(Node::new(Kind::Group, "Other")));
+            p.scripts.insert("own".into(), format!("function start()\n    wait()\n    {line}\nend\n"));
+            m.add(1, Node { script: "own".into(), ..Node::new(Kind::Group, "Own") });
+        });
+        run(&mut e, 30);
+        let said = e.said();
+        assert!(said.iter().any(|s| s.wrong && s.text.contains(words)), "{words}: {said:?}");
+    }
+    let mut e = with(|_, _| {});
+    e.hands(0, Hands { step: Vec2::new(f32::NAN, 1e9), yaw: f32::INFINITY, pitch: 99.0, ..Hands::default() });
+    run(&mut e, 60);
+    let hero = at(&e, "Hero");
+    assert!(hero.is_finite() && hero.length() < 20.0, "{hero}");
+}
+
+#[test]
+fn noise_is_from_0_to_1() {
+    let e = scripted("low, high = 1, 0\nfunction start()\n    for i = 1, 2000 do\n        local n = noise(i * 0.37, i * 0.11)\n        low, high = math.min(low, n), math.max(high, n)\n    end\nend\n");
+    let (low, high): (f32, f32) = (var(&e, "Own", "low").parse().unwrap(), var(&e, "Own", "high").parse().unwrap());
+    assert!((0.0..0.35).contains(&low) && (0.65..=1.0).contains(&high), "{low} {high}");
+}
+
+#[test]
+fn a_song_a_script_chose_stays_while_the_sun_goes_down() {
+    let mut e = scripted("function start()\n    wait()\n    sound.song(\"\")\nend\nfunction tick()\n    world.find(\"Sky\").sun_height -= 0.1\nend\n");
+    run(&mut e, 5);
+    assert_eq!(e.said(), vec![]);
+    let songs: Vec<_> = e.stage().cues.iter().filter(|c| matches!(c.what, Show::Song(_))).map(|c| c.what.clone()).collect();
+    assert_eq!(songs.len(), 2, "one as it opens, one by the script: {songs:?}");
+}
+
+#[test]
+fn joints_go_with_their_node_and_hold_again_after_a_change() {
+    let mut e = with(|_, m| {
+        let mut chain = Node::new(Kind::Joint, "Chain").put(0.0, 6.0, 0.0);
+        for (what, of) in [("how", "rope"), ("a", "Weight")] {
+            chain.set(what, of);
+        }
+        chain.set("length", 2.0);
+        m.add(1, chain);
+        m.add(1, Node::new(Kind::Body, "Weight").put(0.0, 4.5, 0.0));
+    });
+    run(&mut e, 120);
+    assert!(at(&e, "Weight").y > 2.3, "it hangs: {}", at(&e, "Weight"));
+    let id = |e: &Engine, n: &str| e.stage().find(0, n).unwrap();
+    let weight = id(&e, "Weight");
+    e.stage_mut().set(weight, "size", Value::Vec(Vec3::splat(0.7)));
+    run(&mut e, 120);
+    assert!(at(&e, "Weight").y > 2.3, "it still hangs when it was made anew: {}", at(&e, "Weight"));
+    let chain = id(&e, "Chain");
+    e.stage_mut().remove(chain);
+    run(&mut e, 180);
+    assert!(at(&e, "Weight").y < 1.2, "it falls without its rope: {}", at(&e, "Weight"));
+}
+
+#[test]
+fn what_a_player_drops_off_the_world_is_gone_and_the_player_stays() {
+    let mut e = with(|p, _| {
+        let mut hero = p.scenes["hero"].clone();
+        let top = hero.top().unwrap().id;
+        hero.add(top, Node::new(Kind::Body, "Hat").put(0.0, 3.0, 0.0));
+        p.scenes.insert("hero".into(), hero);
+    });
+    run(&mut e, 5);
+    e.stage_mut().person_mut(0).unwrap().hands.step = Vec2::ZERO;
+    let (hero, hat) = { let s = e.stage(); (s.person(0).unwrap().node, s.find(0, "Hat").unwrap()) };
+    e.stage_mut().put(hero, Some(Vec3::new(5.0, 0.0, 5.0)), None);
+    e.stage_mut().put(hat, Some(Vec3::new(0.0, -90.0, 0.0)), None);
+    run(&mut e, 10);
+    let s = e.stage();
+    assert!(!s.lives.contains_key(&hat), "it is gone");
+    assert!(s.lives[&hero].spot.at.distance(Vec3::new(5.0, 0.0, 5.0)) < 0.5, "the player is not brought back for it: {}", s.lives[&hero].spot.at);
+}
+
+#[test]
+fn a_guest_keeps_its_own_hands_and_hears_who_drives_and_how_time_goes() {
+    let mut e = with(|_, m| {
+        m.add(1, Node::new(Kind::Walker, "Car").put(6.0, 0.1, 0.0));
+    });
+    e.join(Person::new(1, "BOB", Vec3::X));
+    let car = e.stage().find(0, "Car").unwrap();
+    {
+        let mut s = e.stage_mut();
+        s.lives.get_mut(&car).unwrap().owner = Some(1);
+        s.person_mut(1).unwrap().node = car;
+        s.pace = 0.5;
+    }
+    let mut guest = Stage::new(e.stage().project.clone(), 1);
+    guest.me = 1;
+    let mut mirror = Mirror::default();
+    mirror.hear(&mut guest, 1, 0.0, net::report(&e.stage(), 1, vec![]));
+    mirror.show(&mut guest, 1, 1.0);
+    let mut mine = Hands::default();
+    mine.taps[0] = 3;
+    guest.person_mut(1).unwrap().hands = mine;
+    guest.person_mut(1).unwrap().before = mine;
+    mirror.hear(&mut guest, 1, 2.0, net::report(&e.stage(), 1, vec![]));
+    mirror.show(&mut guest, 1, 3.0);
+    let me = guest.person(1).unwrap();
+    assert_eq!((me.hands.taps[0], me.before.taps[0]), (3, 3), "or it would jump again by itself");
+    assert_eq!((guest.lives[&car].owner, guest.pace), (Some(1), 0.5));
+}
+
+#[test]
+fn many_cells_laid_at_once_all_reach_the_guests() {
+    let e = with(|_, m| {
+        m.add(1, Node::new(Kind::Grid, "Floor"));
+    });
+    let grid = e.stage().find(0, "Floor").unwrap();
+    let mut s = e.stage_mut();
+    s.cues.clear();
+    for i in 0..2_000 {
+        s.lay(grid, glam::IVec3::new(i % 50, 0, i / 50), Some((0, 0)));
+    }
+    let many: usize = s.cues.iter().map(|c| if let Show::Lay(_, cells) = &c.what { cells.len() } else { 0 }).sum();
+    assert_eq!(many, 2_000);
+}

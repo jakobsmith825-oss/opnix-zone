@@ -37,9 +37,10 @@ impl Desk {
         egui::Panel::right("tile").default_size(272.0).show(ui, |ui| {
             ui.add_space(4.0);
             let i = self.tiles.at.min(s.tiles.len().saturating_sub(1));
+            self.tiles.at = i;
             let Some(t) = s.tiles.get_mut(i) else { return };
             theme::head(ui, "THIS TILE");
-            row(ui, "name", "Scripts ask for it by this name.", false, |ui| { ui.text_edit_singleline(&mut t.name); });
+            row(ui, "name", "Scripts ask for it by this name.", false, |ui| { ui.push_id(i, |ui| ui.add(theme::line(&mut t.name, ""))); });
             row(ui, "form", "What it fills of its cell.", false, |ui| {
                 egui::ComboBox::from_id_salt("lay").selected_text(format!("{:?}", t.form)).show_ui(ui, |ui| Lay::ALL.iter().for_each(|f| { ui.selectable_value(&mut t.form, *f, format!("{f:?}")); }));
             });
@@ -48,7 +49,7 @@ impl Desk {
                 egui::ComboBox::from_id_salt("tile surface").selected_text(&t.surface).show_ui(ui, |ui| SURFACES.iter().for_each(|f| { ui.selectable_value(&mut t.surface, f.to_string(), *f); }));
             });
             row(ui, "glow", "How brightly it shines by itself.", t.glow > 0.0, |ui| { ui.add(egui::DragValue::new(&mut t.glow).range(0.0..=12.0).speed(0.05)); });
-            row(ui, "solid", "Whether one bumps into it.", !t.solid, |ui| { ui.checkbox(&mut t.solid, ""); });
+            row(ui, "solid", "Whether one bumps into it.", !t.solid, |ui| { theme::tick(ui, &mut t.solid); });
             row(ui, "model", "A model shown instead, one cell large.", !t.model.is_empty(), |ui| {
                 if let Some(m) = name_of(ui, &self.project, "tile model", Shelf::Models, &t.model) {
                     t.model = m;
@@ -74,7 +75,7 @@ impl Desk {
                             self.tiles.at = i;
                         }
                     }
-                    if s.tiles.len() < 250 && ui.add(egui::Button::new("+ TILE").min_size(vec2(96.0, 104.0))).clicked() {
+                    if s.tiles.len() < 250 && theme::press_wide(ui, super::icons::Icon::Plus, "TILE", theme::Press::Plain, vec2(96.0, 104.0)).clicked() {
                         s.tiles.push(Tile::new(&format!("tile_{}", s.tiles.len() + 1), Lay::Full, "#c0a070", "plain"));
                         self.tiles.at = s.tiles.len() - 1;
                     }

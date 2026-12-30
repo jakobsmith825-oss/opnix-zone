@@ -38,7 +38,7 @@ impl Desk {
         if pad {
             let l = |b| menu.family.label(b);
             use oz_arcade::prelude::GamepadButton as G;
-            return format!("{} CLICK   {} BACK   {} MENU   {}/{} WORKSPACE   {}/{} TURN AND ZOOM THE VIEW", l(G::South), l(G::East), l(G::West), l(G::LeftTrigger), l(G::RightTrigger), l(G::LeftTrigger2), l(G::RightTrigger2));
+            return format!("{} CLICK   {} BACK   {} MENU   {}/{} WORKSPACE   {}/{} ZOOM   HOLD {} CHOOSE MORE", l(G::South), l(G::East), l(G::West), l(G::LeftTrigger), l(G::RightTrigger), l(G::LeftTrigger2), l(G::RightTrigger2), l(G::RightThumb));
         }
         match self.space {
             Space::Scene => "RIGHT MOUSE + WASD FLY   MIDDLE TURN   WHEEL ZOOM   F FIND   Q W E R TOOLS   SHIFT+A ADD".into(),
@@ -51,7 +51,7 @@ impl Desk {
     fn said(&mut self, ui: &mut egui::Ui) {
         let mut go = None;
         let mut wipe = false;
-        egui::Panel::right("wipe").resizable(false).exact_size(64.0).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| wipe = ui.button("CLEAR").clicked());
+        egui::Panel::right("wipe").resizable(false).exact_size(64.0).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| wipe = theme::press(ui, None, "CLEAR", theme::Press::Quiet).clicked());
         egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink(false).show(ui, |ui| {
             if self.log.is_empty() {
                 ui.label(theme::dim("What scripts print, and what went wrong, is shown here."));

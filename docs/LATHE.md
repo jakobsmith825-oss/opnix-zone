@@ -134,3 +134,19 @@ the few that have something to do.
 The desk is dense, as such programs are, so a controller drives a pointer: the left stick moves
 it, South clicks, East goes back or opens a menu, the bumpers change the workspace, the right
 stick scrolls or turns the view, and a keyboard comes up on the screen where text is wanted.
+Holding the right stick down is SHIFT: a click with it held chooses one more thing.
+
+## Keeping what people made
+
+* Renaming a scene, model, script or sprite follows it wherever a project names it, except inside
+  the text of scripts (`world.spawn("old")`), which only its writer can judge.
+* A file that cannot be read is said and left where it is, never written over or removed.
+* A save that is damaged in one place gives back the rest. A number no file can hold (0 / 0) is
+  refused where the script asks for it.
+* Everybody in a room has to have the same version of LATHE (`VERSION` in `tools/lathe/src/player.rs`).
+
+## Filming it
+
+`oz_arcade::script` plays scripts for pictures (`OZ_SCRIPT`, `OZ_SHOTS`, `OZ_SIZE`). `film a` writes
+every picture from there on into the folder `a`, thirty a second whatever the machine can do, with
+a `film.txt` that says when which sound was heard; `cut` ends it.

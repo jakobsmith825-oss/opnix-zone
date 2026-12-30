@@ -29,6 +29,14 @@ function bowl(name)
     end
 end
 
+--- Whether anybody is still on their feet in there.
+local function fights()
+    -- (As far as its corners.)
+    for _, h in world.near(self:find("Ambush").at, 6.5, "players") do
+        if not h.fallen then return true end
+    end
+    return false
+end
 self:find("Ambush"):on("enter", function()
     if book.data.got.ambush or self:find("Ambush").sprung then return end
     self:find("Ambush").sprung = true
@@ -38,12 +46,22 @@ self:find("Ambush"):on("enter", function()
     for wave = 1, 2 do
         local all = {}
         for i = 1, 2 + wave do
-            local at = self:find("Ambush").at + vec(random(-3, 3), 0.3, random(-6, 6))
+            local at = self:find("Ambush").at + vec(random(-3, 3), 0.3, random(-4, 4))
             fx.ring(at, "#c49aff", 1.5)
             table.insert(all, world.spawn(if wave == 2 and i == 1 then "bones_archer" else "bones", at))
         end
         repeat
             wait(0.4)
+            if not fights() then
+                -- They have won. It waits for the next who dares.
+                for _, f in all do
+                    if f.alive then f:remove() end
+                end
+                sound.heat(0.35)
+                self:find("Ambush door"):open()
+                self:find("Ambush").sprung = false
+                return
+            end
             local left = 0
             for _, f in all do
                 if f.alive then left += 1 end

@@ -81,6 +81,9 @@ function start()
         wait(2)
         to(world.find("Key chest").at)
         world.find("Key chest"):used(hero())
+        for _, f in world.all("foes") do
+            if f.breed == "bones" then f:remove() end
+        end
         to(world.find("Ambush").at)
         slay("bones", "ambush", function() return book.data.got.ambush end)
         world.find("Storm chest"):used(hero())

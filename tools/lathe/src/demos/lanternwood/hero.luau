@@ -25,7 +25,8 @@ function start()
     -- Out of the door one went in by.
     local from = world.find("From " .. book.data.came)
     if from then
-        self.at = from.at + vec((self.player.number - 1) * 1.2, 0.3, 0)
+        -- (One behind the other: the crypt begins with a narrow way.)
+        self.at = from:out(vec(0, 0.3, (1 - self.player.number) * 1.2))
         self.turn = from.turn
     end
     dry = self.at
@@ -173,7 +174,7 @@ local function bag()
     local d = book.data
     local names = {}
     for _, s in d.spells do table.insert(names, book.SPELLS[s].name) end
-    local words = "LEVEL " .. d.level .. "   GOLD " .. d.gold .. "   NEXT LEVEL IN " .. math.ceil(book.need(d.level) - d.xp) .. " XP\n"
+    local words = "LEVEL " .. d.level .. "   GOLD " .. d.gold .. (if d.level < book.TOP_LEVEL then "   NEXT LEVEL IN " .. math.ceil(book.need(d.level) - d.xp) .. " XP\n" else "   THERE IS NO HIGHER\n")
         .. book.SWORDS[d.sword].name .. "  (POWER " .. book.power() .. ")\n"
         .. book.COATS[d.coat].name .. "  (GUARD " .. book.COATS[d.coat].guard .. ")\nSPELLS: " .. table.concat(names, ", ")
     local what = ask("YOUR BAG", words, { "RED POTION  x" .. d.red, "BLUE POTION  x" .. d.blue, "CLOSE" })
@@ -253,7 +254,7 @@ function tick(dt)
         elseif p:hit("drink") then drink()
         elseif p:hit("swap") then swap()
         elseif p:hit("bag") then run(bag)
-        elseif p:hit("use") and thing and thing.alive then
+        elseif p:hit("use") and thing and thing.alive and thing:is("usable") then
             local t = thing
             run(function() t:used(self) end)
         end
@@ -276,8 +277,11 @@ function hurt(much, from)
     self.player:rumble(0.7, 0.18)
     if health <= 0 then fall() end
 end
+local falls = 0
 function fall()
     fallen = true
+    falls += 1
+    local this = falls
     self.speed = 0
     look.clip = "fallen"
     self:join("usable")
@@ -285,7 +289,7 @@ function fall()
     sound.play("lose", nil, 0.6)
     screen.say(self.player.name .. " HAS FALLEN", "#ff8a7a")
     after(4, function()
-        if not fallen then return end
+        if not fallen or falls ~= this then return end
         -- Nobody came: awake at the nearest flame, a few coins lighter.
         local lost = book.data.gold // 10
         book.earn(-lost, 0)

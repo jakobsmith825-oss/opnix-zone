@@ -110,6 +110,11 @@ function check()
     wait(1.2)
     game.lose(`{kills} BUGS`)
 end
+--- Whoever leaves does not stand any more.
+function left()
+    wait()
+    check()
+end
 function start()
     wait(0.1)
     while not over do

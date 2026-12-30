@@ -21,6 +21,8 @@ pub struct NodeRef(pub Id);
 pub struct PlayerRef(pub u8);
 /// What stands before a table that is kept as words.
 const TABLE: &str = "\u{1}table:";
+/// No file has a number for these.
+const ENDLESS: &str = "a number that is endless, or none at all, cannot be kept";
 const UNKEPT: &str = "only numbers, words, true or false, and tables of these can be kept";
 
 /// A table as JSON. Lists stay lists.
@@ -34,6 +36,7 @@ fn packed(v: &L, deep: usize) -> mlua::Result<serde_json::Value> {
     Ok(match v {
         L::Boolean(b) => J::Bool(*b),
         L::Integer(n) => J::from(*n),
+        L::Number(n) if !n.is_finite() => return wrong(ENDLESS),
         L::Number(n) => J::from(*n),
         L::String(s) => J::String(s.to_string_lossy()),
         L::Table(t) => {
@@ -282,7 +285,7 @@ pub fn all() -> Vec<Made> {
                 }
             }
             /// A soft hilly number from 0 to 1 for a place: near places give near numbers.
-            fn noise(x: f32, y: Option<f32>, z: Option<f32>) -> f32 { Ok(oz_core::noise::value3(Vec3::new(x, y.unwrap_or(0.0), z.unwrap_or(0.0)))) }
+            fn noise(x: f32, y: Option<f32>, z: Option<f32>) -> f32 { Ok(oz_core::noise::value3(Vec3::new(x, y.unwrap_or(0.0), z.unwrap_or(0.0))) * 0.5 + 0.5) }
             /// Everyone who plays.
             fn players() -> Vec<PlayerRef> { Ok(cx.stage.borrow().people.iter().map(|p| PlayerRef(p.id)).collect()) }
             /// Runs something beside everything else. It may `wait`.
@@ -301,6 +304,8 @@ pub fn all() -> Vec<Made> {
             /// `world.spawn("bullet", self.at + self.ahead)`
             fn spawn(scene: String, at: Option<V>, inside: Option<NodeRef>) -> NodeRef {
                 known(&cx, &scene)?;
+                if at.as_ref().is_some_and(|a| !a.0.is_finite()) { return wrong("that is no place: one of its numbers is endless, or none at all") }
+                if inside.as_ref().is_some_and(|n| !cx.stage.borrow().lives.contains_key(&n.0)) { return wrong("what it should be put into is gone") }
                 let new = { let mut s = cx.stage.borrow_mut(); let top = inside.map_or(s.top, |n| n.0); s.grow(&scene, Place { at: at.map_or(Vec3::ZERO, |a| a.0), ..Place::default() }, top, None, 0) };
                 let Some(new) = new else { return wrong("there are too many nodes already") };
                 cx.born(lua);
@@ -344,9 +349,9 @@ pub fn all() -> Vec<Made> {
         }
         "game" false {
             /// Wins the game, for everybody, with some words about it.
-            fn win(words: Option<String>) -> () { cx.stage.borrow_mut().ended = Some(crate::stage::End { won: true, words: words.unwrap_or_else(|| "YOU MADE IT".into()) }); Ok(()) }
+            fn win(words: Option<String>) -> () { cx.stage.borrow_mut().finish(true, words.unwrap_or_else(|| "YOU MADE IT".into())); Ok(()) }
             /// Loses the game, for everybody, with some words about it.
-            fn lose(words: Option<String>) -> () { cx.stage.borrow_mut().ended = Some(crate::stage::End { won: false, words: words.unwrap_or_else(|| "NOT THIS TIME".into()) }); Ok(()) }
+            fn lose(words: Option<String>) -> () { cx.stage.borrow_mut().finish(false, words.unwrap_or_else(|| "NOT THIS TIME".into())); Ok(()) }
             /// A player moved by a script, to fill empty places. Gives them: `bot:push(way)`, `bot:press("jump")`.
             fn bot(name: Option<String>, color: Option<Ink>) -> PlayerRef {
                 let id = {
@@ -370,10 +375,10 @@ pub fn all() -> Vec<Made> {
                 s.tell(None, Show::Sound(name, at.map(|a| a.0), volume.unwrap_or(1.0), pitch.unwrap_or(1.0)));
                 Ok(())
             }
-            /// Changes the song.
+            /// Changes the song. `""` is silence.
             fn song(name: String) -> () {
                 let mut s = cx.stage.borrow_mut();
-                if !s.project.songs.contains_key(&name) { return wrong(format!("there is no song {name:?}")) }
+                if !name.is_empty() && !s.project.songs.contains_key(&name) { return wrong(format!("there is no song {name:?}")) }
                 s.tell(None, Show::Song(name));
                 Ok(())
             }
@@ -415,6 +420,7 @@ pub fn all() -> Vec<Made> {
                     L::Table(_) => Some(Value::Text(format!("{TABLE}{}", packed(&value, 0)?))),
                     v => Some(value_of(v).filter(|v| matches!(v, Value::Number(_) | Value::Text(_) | Value::Flag(_))).ok_or_else(|| mlua::Error::runtime(UNKEPT))?),
                 };
+                if matches!(v, Some(Value::Number(n)) if !n.is_finite()) { return wrong(ENDLESS) }
                 let mut saves = cx.saves.borrow_mut();
                 match v { Some(v) => saves.0.insert(name, v), None => saves.0.remove(&name) };
                 saves.1 = true;
@@ -431,6 +437,7 @@ pub fn all() -> Vec<Made> {
             }
             /// Keeps a number if it is higher than the one kept. True if it was: a new best.
             fn best(name: String, value: f32) -> bool {
+                if !value.is_finite() { return wrong(ENDLESS) }
                 let mut saves = cx.saves.borrow_mut();
                 let better = saves.0.get(&name).is_none_or(|v| v.number() < value);
                 if better { saves.0.insert(name, value.into()); saves.1 = true; }

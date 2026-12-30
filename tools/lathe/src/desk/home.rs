@@ -1,13 +1,13 @@
 //! The first page: games one has made, new ones, and the demos to open and take apart.
 
-use super::{Desk, Hear, Space, theme};
+use super::{Desk, Hear, Space, icons::{self, Icon}, theme::{self, Press}};
 use crate::{demos::DEMOS, draw::{Drawer, How}, player};
 use bevy::prelude::World;
 use bevy_egui::egui::{self, Color32, RichText, Sense, Stroke, vec2};
 use oz_arcade::prelude::*;
 use oz_lathe::{doc::Shelf, kinds::Kind, project::Project, scene::{Node, Scene}, stage::Stage};
 use std::{path::PathBuf, sync::Arc};
-use theme::{BASE, DIM, HOT, INK};
+use theme::{DIM, HOT, INK};
 
 /// The list, and what stands behind it.
 #[derive(Default)]
@@ -25,12 +25,12 @@ pub fn folder() -> Option<PathBuf> {
 }
 
 /// What a new game can begin with.
-const STARTS: &[(&str, &str, fn(&str) -> Project)] = &[
-    ("3D", "A robot, ground, light, and a camera behind it", Project::fresh),
-    ("FROM THE SIDE", "Flat, with a grid to lay", |t| from(t, "side")),
-    ("FIRST PERSON", "Through your own eyes", |t| from(t, "look")),
-    ("FROM ABOVE", "Seen from high up", |t| from(t, "above")),
-    ("NOTHING", "One empty scene", |t| {
+const STARTS: &[(&str, &str, Icon, fn(&str) -> Project)] = &[
+    ("3D", "A robot, ground, light, and a camera behind it", Icon::Kind(Kind::Model), Project::fresh),
+    ("FROM THE SIDE", "Flat, with a grid to lay", Icon::Kind(Kind::Sprite), |t| from(t, "side")),
+    ("FIRST PERSON", "Through your own eyes", Icon::Eye, |t| from(t, "look")),
+    ("FROM ABOVE", "Seen from high up", Icon::Kind(Kind::Grid), |t| from(t, "above")),
+    ("NOTHING", "One empty scene", Icon::Kind(Kind::Zone), |t| {
         let mut p = Project::fresh(t);
         p.scenes = [("main".to_string(), Scene::new(Node::new(Kind::Group, "Main")))].into();
         p.scripts.clear();
@@ -89,7 +89,7 @@ impl Desk {
                     ui.label(RichText::new("MAKE A GAME").font(theme::heavy(15.0)).color(INK));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(oz_shell::quit_label()).clicked() {
+                    if theme::press(ui, Icon::Leave, oz_shell::quit_label(), Press::Plain).clicked() {
                         self.leave = Some(oz_shell::Leave::Home);
                     }
                 });
@@ -97,31 +97,33 @@ impl Desk {
             let card = egui::Frame::new().fill(Color32::from_rgba_unmultiplied(31, 35, 44, 238)).corner_radius(10).inner_margin(14);
             let tall = ui.available_height() - 34.0;
             ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
                 let third = (page.width() - 24.0) / 3.0 - 28.0;
                 card.show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.set_width(third);
                         ui.set_height(tall);
                         theme::head(ui, "NEW GAME");
-                        ui.add(egui::TextEdit::singleline(&mut self.home.title).hint_text("ITS NAME").font(theme::heavy(17.0)).desired_width(f32::INFINITY));
+                        ui.add(theme::line(&mut self.home.title, "ITS NAME").font(theme::heavy(15.0)).min_size(vec2(0.0, 34.0)));
                         ui.add_space(4.0);
-                        for (i, (name, about, _)) in STARTS.iter().enumerate() {
+                        for (i, (name, about, icon, _)) in STARTS.iter().enumerate() {
                             let (r, hit) = ui.allocate_exact_size(vec2(third, 44.0), Sense::click());
                             let on = self.home.start == i;
-                            ui.painter().rect_filled(r, 6.0, if on { theme::PLATE } else if hit.hovered() { Color32::from_rgb(40, 46, 58) } else { theme::WELL });
+                            ui.painter().rect_filled(r, 6.0, if on { theme::PLATE } else if hit.hovered() { theme::STRIP } else { theme::WELL });
                             if on {
                                 ui.painter().rect_stroke(r, 6.0, Stroke::new(1.5, HOT), egui::StrokeKind::Inside);
                             }
-                            ui.painter().text(r.left_top() + vec2(10.0, 8.0), egui::Align2::LEFT_TOP, name, theme::heavy(13.0), if on { HOT } else { INK });
-                            ui.painter().text(r.left_bottom() + vec2(10.0, -7.0), egui::Align2::LEFT_BOTTOM, about, egui::FontId::proportional(11.0), DIM);
+                            icons::draw(ui.painter(), *icon, r.left_center() + vec2(24.0, 0.0), 22.0, if on { HOT } else { DIM });
+                            ui.painter().text(r.left_top() + vec2(48.0, 8.0), egui::Align2::LEFT_TOP, name, theme::heavy(13.0), if on { HOT } else { INK });
+                            ui.painter().text(r.left_bottom() + vec2(48.0, -7.0), egui::Align2::LEFT_BOTTOM, about, egui::FontId::proportional(11.0), DIM);
                             if hit.clicked() {
                                 self.home.start = i;
                             }
                         }
                         ui.add_space(6.0);
-                        if ui.add(egui::Button::new(RichText::new("MAKE IT").font(theme::heavy(17.0)).color(BASE)).fill(HOT).min_size(vec2(third, 38.0))).clicked() {
+                        if theme::press_wide(ui, Icon::Plus, "MAKE IT", Press::Hot, vec2(third, 36.0)).clicked() {
                             let title = if self.home.title.trim().is_empty() { "MY GAME" } else { self.home.title.trim() };
-                            new = Some((STARTS[self.home.start].2)(&title.to_uppercase()));
+                            new = Some((STARTS[self.home.start].3)(&title.to_uppercase()));
                         }
                     });
                 });
@@ -135,8 +137,9 @@ impl Desk {
                             for (path, title, about) in made {
                                 let (r, hit) = ui.allocate_exact_size(vec2(third - 10.0, 44.0), Sense::click());
                                 ui.painter().rect_filled(r, 6.0, if hit.hovered() { theme::PLATE } else { theme::WELL });
-                                ui.painter().with_clip_rect(r).text(r.left_top() + vec2(10.0, 8.0), egui::Align2::LEFT_TOP, title, theme::heavy(13.0), INK);
-                                ui.painter().with_clip_rect(r).text(r.left_bottom() + vec2(10.0, -7.0), egui::Align2::LEFT_BOTTOM, about, egui::FontId::proportional(10.5), DIM);
+                                icons::draw(ui.painter(), Icon::Folder, r.left_center() + vec2(24.0, 0.0), 20.0, HOT);
+                                ui.painter().with_clip_rect(r).text(r.left_top() + vec2(48.0, 8.0), egui::Align2::LEFT_TOP, title, theme::heavy(13.0), INK);
+                                ui.painter().with_clip_rect(r).text(r.left_bottom() + vec2(48.0, -7.0), egui::Align2::LEFT_BOTTOM, about, egui::FontId::proportional(10.5), DIM);
                                 if hit.on_hover_text(path.display().to_string()).clicked() {
                                     open = Some(path.clone());
                                 }
@@ -162,10 +165,10 @@ impl Desk {
                                     });
                                     ui.add(egui::Label::new(theme::dim(d.teaches)).wrap());
                                     ui.horizontal(|ui| {
-                                        if ui.button("PLAY").clicked() {
+                                        if theme::press(ui, Icon::Play, "PLAY", Press::Plain).clicked() {
                                             play = Some((d.make)());
                                         }
-                                        if ui.button("OPEN A COPY").clicked() {
+                                        if theme::press(ui, Icon::Folder, "OPEN A COPY", Press::Quiet).clicked() {
                                             new = Some((d.make)());
                                         }
                                     });
@@ -223,7 +226,8 @@ pub const WORDS: [(&str, fn(&mut World, &[f32])); 7] = [
     ("choose", |w, n| w.non_send_mut::<Desk>().chosen = n.iter().map(|k| *k as u32).collect()),
     ("run", |w, _| w.non_send_mut::<Desk>().play(false)),
     ("program", |w, _| {
-        let made = crate::export::export(&w.non_send::<Desk>().project);
+        let d = w.non_send::<Desk>();
+        let made = crate::export::export(&d.project, &d.project.about.title);
         println!("{made:?}");
     }),
     ("halt", |w, _| w.non_send_mut::<Desk>().stop()),

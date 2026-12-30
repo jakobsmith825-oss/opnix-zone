@@ -1,7 +1,7 @@
 //! Where models are made: simple forms, pulled into place, melted together, hung on joints, and
 //! moved along a line of time.
 
-use super::{Desk, Hear, gizmo::{self, Pull, Tool, edges, hits}, inspector::{row, three}, theme};
+use super::{Desk, Hear, icons::Icon, gizmo::{self, Pull, Tool, edges, hits}, inspector::{row, three}, theme};
 use bevy_egui::egui::{self, Align2, Color32, Key as K, Modifiers as M, PointerButton as B, RichText, Sense, Stroke, vec2};
 use glam::{Quat, Vec3};
 use oz_arcade::prelude::*;
@@ -10,7 +10,7 @@ use oz_lathe::{
     doc::Shelf,
     scene::{Spot, degrees, spin},
 };
-use theme::{HOT, INK};
+use theme::{HOT, INK, Press};
 
 /// What is chosen, and where in time one is.
 #[derive(Default)]
@@ -50,8 +50,9 @@ impl Desk {
             s.ring(Vec3::NEG_Y * 0.05, Vec3::Y, 3.2, 0.03, Vec3::new(1.0, 0.25, 0.04));
             easel.shape("desk plate", s);
         }
-        easel.put("desk plate", Transform::default(), Paint::Own);
         let Some((name, m)) = self.model() else { return };
+        // (Under it: some things have their middle at zero, and would stand in the plate up to there.)
+        easel.put("desk plate", Transform::from_xyz(0.0, m.bounds().0.y.min(0.0), 0.0), Paint::Own);
         let b = &mut self.model;
         let clip = b.clip.and_then(|c| m.clips.get(c));
         if let Some(c) = clip && b.running {
@@ -96,19 +97,22 @@ impl Desk {
     fn model_view(&mut self, ui: &mut egui::Ui, m: &mut Model) {
         egui::Panel::top("tools").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
                 ui.label(theme::dim("ADD"));
                 for f in Form::ALL {
-                    if ui.button(format!("{f:?}").to_uppercase()).clicked() {
+                    if theme::press(ui, None, &format!("{f:?}").to_uppercase(), Press::Plain).clicked() {
                         self.add_part(m, f);
                     }
                 }
                 ui.separator();
-                for (tool, word) in [(Tool::Move, "MOVE"), (Tool::Turn, "TURN"), (Tool::Size, "SIZE")] {
-                    if theme::choice(ui, self.gizmo.tool == tool, word).clicked() {
+                for (tool, icon, word) in [(Tool::Move, Icon::Move, "MOVE"), (Tool::Turn, Icon::Turn, "TURN"), (Tool::Size, Icon::Size, "SIZE")] {
+                    if theme::tool(ui, self.gizmo.tool == tool, icon, word).clicked() {
                         self.gizmo.tool = tool;
                     }
                 }
-                ui.toggle_value(&mut self.gizmo.snap, "STEPS");
+                if theme::tool(ui, self.gizmo.snap, None, "STEPS").on_hover_text("Everything goes in even steps").clicked() {
+                    self.gizmo.snap = !self.gizmo.snap;
+                }
             });
         });
         let rect = ui.available_rect_before_wrap();
@@ -316,7 +320,7 @@ impl Desk {
                 let mut gone = false;
                 ui.horizontal(|ui| {
                     theme::head(ui, "THIS PIECE");
-                    gone = ui.button("REMOVE").clicked();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| gone = theme::press(ui, Icon::Cross, "REMOVE", Press::Quiet).clicked());
                 });
                 row(ui, "form", "Its form.", false, |ui| {
                     egui::ComboBox::from_id_salt("form").selected_text(format!("{:?}", p.form)).width(ui.available_width() - 8.0).show_ui(ui, |ui| Form::ALL.iter().for_each(|f| { ui.selectable_value(&mut p.form, *f, format!("{f:?}")); }));
@@ -332,7 +336,7 @@ impl Desk {
                 if matches!(p.form, Form::Rod | Form::Tower) {
                     row(ui, "taper", "How wide the top is against the foot.", p.taper != 1.0, |ui| { ui.add(egui::DragValue::new(&mut p.taper).range(0.0..=3.0).speed(0.01)); });
                 }
-                row(ui, "both sides", "Stands on the other side as well. What hangs on x_left hangs there on x_right.", p.mirror, |ui| { ui.checkbox(&mut p.mirror, ""); });
+                row(ui, "both sides", "Stands on the other side as well. What hangs on x_left hangs there on x_right.", p.mirror, |ui| { theme::tick(ui, &mut p.mirror); });
                 row(ui, "limb", "What it moves with.", !p.limb.is_empty(), |ui| {
                     egui::ComboBox::from_id_salt("limb").selected_text(if p.limb.is_empty() { "body" } else { &p.limb }).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
                         ui.selectable_value(&mut p.limb, String::new(), "body");
@@ -346,7 +350,7 @@ impl Desk {
             }
             ui.horizontal(|ui| {
                 theme::head(ui, "LIMBS");
-                if ui.button("+ LIMB").on_hover_text("A joint. Pieces hung on it turn around it. Call them arm_left and arm_right to have both sides").clicked() {
+                if theme::press(ui, Icon::Plus, "LIMB", Press::Plain).on_hover_text("A joint. Pieces hung on it turn around it. Call them arm_left and arm_right to have both sides").clicked() {
                     let name = (1..).map(|i| format!("limb_{i}")).find(|n| !m.limbs.iter().any(|l| l.name == *n)).unwrap_or_default();
                     let joint = self.model.part.and_then(|i| m.parts.get(i)).map_or(Vec3::Y, |p| p.at + Vec3::Y * p.size.y * 0.5);
                     let from = self.model.limb.clone().unwrap_or_default();
@@ -370,7 +374,7 @@ impl Desk {
             if let Some(i) = self.model.limb.as_ref().and_then(|l| m.limbs.iter().position(|o| o.name == *l)) {
                 let was = m.limbs[i].name.clone();
                 let mut name = was.clone();
-                row(ui, "name", "Its name. Those in _left and _right belong together.", false, |ui| { ui.text_edit_singleline(&mut name); });
+                row(ui, "name", "Its name. Those in _left and _right belong together.", false, |ui| { ui.push_id(i, |ui| ui.add(theme::line(&mut name, ""))); });
                 if name != was && !name.is_empty() && !names.contains(&name) {
                     m.parts.iter_mut().filter(|p| p.limb == was).for_each(|p| p.limb = name.clone());
                     m.limbs.iter_mut().filter(|l| l.from == was).for_each(|l| l.from = name.clone());
@@ -379,19 +383,21 @@ impl Desk {
                     self.model.limb = Some(name);
                 }
                 row(ui, "joint", "The point it turns around.", false, |ui| { three(ui, &mut m.limbs[i].joint, 0.01); });
+                // (Never from what hangs from it: that would go round in a ring.)
+                let hold: Vec<&String> = names.iter().filter(|n| !m.hangs(n, &m.limbs[i].name)).collect();
                 let l = &mut m.limbs[i];
                 row(ui, "hangs from", "The limb it hangs from.", false, |ui| {
                     egui::ComboBox::from_id_salt("from").selected_text(if l.from.is_empty() { "body" } else { &l.from }).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
                         ui.selectable_value(&mut l.from, String::new(), "body");
-                        names.iter().filter(|n| **n != l.name).for_each(|n| { ui.selectable_value(&mut l.from, n.clone(), n); });
+                        hold.iter().for_each(|n| { ui.selectable_value(&mut l.from, (*n).clone(), *n); });
                     });
                 });
                 let other = across(&l.name);
                 let (joint, from) = (l.joint, across(&l.from));
-                if other != l.name && !names.contains(&other) && ui.button(format!("+ {}", other.to_uppercase())).on_hover_text("The same on the other side").clicked() {
+                if other != l.name && !names.contains(&other) && theme::press(ui, Icon::Plus, &other.to_uppercase(), Press::Plain).on_hover_text("The same on the other side").clicked() {
                     m.limbs.push(Limb { name: other, from, joint: joint * Vec3::new(-1.0, 1.0, 1.0) });
                 }
-                if ui.button("REMOVE THIS LIMB").clicked() {
+                if theme::press(ui, Icon::Cross, "REMOVE THIS LIMB", Press::Quiet).clicked() {
                     self.cut_part(m);
                 }
             }
@@ -424,7 +430,7 @@ impl Desk {
                     (self.model.clip, self.model.time, self.model.running) = (Some(i), 0.0, true);
                 }
             }
-            ui.menu_button("+ MOVEMENT", |ui| {
+            theme::menu(ui, Icon::Plus, "MOVEMENT", |ui| {
                 ui.label(theme::dim("idle, walk, run and jump play by themselves in a walker"));
                 for n in ["idle", "walk", "run", "jump", "attack", "spin"] {
                     if !m.clips.iter().any(|c| c.name == n) && ui.button(n).clicked() {
@@ -440,7 +446,7 @@ impl Desk {
         };
         let mut gone = false;
         ui.horizontal(|ui| {
-            if ui.button(if self.model.running { "HALT" } else { "> RUN" }).clicked() {
+            if (if self.model.running { theme::press(ui, super::icons::Icon::Halt, "HALT", theme::Press::Plain) } else { theme::press(ui, super::icons::Icon::Play, "RUN", theme::Press::Plain) }).clicked() {
                 self.model.running = !self.model.running;
             }
             let c = &mut m.clips[i];
@@ -448,7 +454,7 @@ impl Desk {
             ui.add(egui::DragValue::new(&mut c.seconds).range(0.1..=20.0).speed(0.02).suffix(" s"));
             ui.checkbox(&mut c.again, "AGAIN AND AGAIN");
             ui.label(RichText::new(format!("{:.2}", self.model.time)).font(theme::code(12.0)).color(HOT));
-            gone = ui.button("REMOVE").clicked();
+            gone = theme::press(ui, Icon::Cross, "REMOVE", Press::Quiet).clicked();
         });
         if gone {
             m.clips.remove(i);

@@ -61,7 +61,8 @@ pub enum Ask {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum News {
     /// To be seen and heard.
-    Cues(Vec<Cue>),
+    /// (And in which of the scenes there have been.)
+    Cues(u32, Vec<Cue>),
     /// The project everybody plays, packed.
     Project(Vec<u8>),
 }
@@ -119,6 +120,8 @@ pub struct Session {
     shake: f32,
     flares: Vec<Flare>,
     cues: Vec<Cue>,
+    /// Cells laid on the grids of a scene that is not shown yet, by its number.
+    unlaid: Vec<(u32, Id, Vec<(oz_lathe::value::Cell, bool)>)>,
     /// Which entry of an open list is lit.
     cursor: usize,
     /// Whether one is open.
@@ -158,7 +161,7 @@ impl Session {
         let act = engine.stage().opened;
         Self {
             engine, project, left: 0.0, act, heads: Vec::new(), drawer: Drawer::default(), mirror: Mirror::default(), step: 0, steps: Vec::new(), seats: Vec::new(), log: Vec::new(), sight: Sight::default(),
-            shake: 0.0, flares: Vec::new(), cues: Vec::new(), cursor: 0, choosing: false, paused: false, over: None, kept: None, song: String::new(), heat: 0.0, clock: 0.0, words: Vec::new(),
+            shake: 0.0, flares: Vec::new(), cues: Vec::new(), unlaid: Vec::new(), cursor: 0, choosing: false, paused: false, over: None, kept: None, song: String::new(), heat: 0.0, clock: 0.0, words: Vec::new(),
         }
     }
 
@@ -236,6 +239,15 @@ impl Session {
                 let off = (l.walk.facing.to_radians() - head.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                 head.yaw += off * (1.0 - (-3.0 * dt).exp());
             }
+            // A script may move whoever sits here, as in films: the eye goes along.
+            if let Some(p) = stage.person(who).filter(|p| p.bot) {
+                /// How quickly it comes round to where they look, a second.
+                const SWIFT: f32 = 9.0;
+                let off = (p.hands.yaw - head.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                let k = 1.0 - (-SWIFT * dt).exp();
+                head.yaw += off * k;
+                head.pitch += (p.hands.pitch - head.pitch) * k;
+            }
             (head.held, head.step) = (input.held, input.step);
             for (i, tap) in head.taps.iter_mut().enumerate() {
                 *tap = tap.wrapping_add((input.hit >> i & 1) as u8);
@@ -280,7 +292,10 @@ impl Session {
         let me = self.me();
         for k in 0..self.heads.len() {
             let hands = self.hands(k);
-            self.engine.hands(me + BESIDE * k as u8, hands);
+            let who = me + BESIDE * k as u8;
+            if !self.engine.stage().person(who).is_some_and(|p| p.bot) {
+                self.engine.hands(who, hands);
+            }
         }
         if guest {
             self.step += 1;
@@ -307,6 +322,8 @@ impl Session {
             self.act = opened;
             self.drawer.fresh();
             self.over = None;
+            // (Laid in the scene before.)
+            self.cues.retain(|c| !matches!(c.what, Show::Lay(..)));
         }
         self.step += 1;
     }
@@ -323,6 +340,13 @@ impl Session {
                 self.mirror.hear(&mut stage, me, now - age as f64, report);
             }
             self.mirror.show(&mut stage, me, now);
+            let shown = self.mirror.act;
+            self.unlaid.retain(|(act, ..)| *act >= shown);
+            let ripe: Vec<_> = self.unlaid.extract_if(.., |(act, ..)| *act == shown).collect();
+            for (_, id, cells) in ripe {
+                cells.into_iter().for_each(|(cell, there)| stage.lay(id, cell.place(), there.then_some((cell.tile, cell.turn))));
+            }
+            stage.cues.clear();
             drop(stage);
             if self.mirror.act != act {
                 self.drawer.fresh();
@@ -350,15 +374,19 @@ impl Session {
             let mut cues = std::mem::take(&mut self.cues);
             cues.append(&mut self.engine.stage_mut().cues);
             if !cues.is_empty() {
-                room.tell(&News::Cues(cues));
+                room.tell(&News::Cues(self.act, cues));
             }
             let (act, steps) = (self.act, self.steps.clone());
             let stage = self.engine.stage();
             room.publish(|| net::report(&stage, act, steps));
         }
         for news in room.news::<News>() {
-            if let News::Cues(cues) = news {
-                self.cues.extend(cues);
+            let News::Cues(act, cues) = news else { continue };
+            for cue in cues {
+                match cue.what {
+                    Show::Lay(id, cells) if self.guest() => self.unlaid.push((act, id, cells)),
+                    _ => self.cues.push(cue),
+                }
             }
         }
     }
@@ -494,17 +522,8 @@ impl Session {
             Show::Flash(color, k) => hud.flash(light(color), k),
             Show::Song(name) => self.song = if name.is_empty() { "-".into() } else { name },
             Show::Heat(k) => self.heat = k,
-            Show::Lay(id, cells) => {
-                if self.guest() {
-                    let mut stage = self.engine.stage_mut();
-                    for (cell, there) in cells {
-                        stage.lay(id, cell.place(), there.then_some((cell.tile, cell.turn)));
-                    }
-                    stage.cues.clear();
-                }
-            }
-            // (Its music comes with a cue of its own.)
-            Show::Scene(_) => self.song = "-".into(),
+            // (The host's grids have them, and a guest's get them in `listen`.)
+            Show::Lay(..) => {}
             Show::End(won, words) => self.over = Some((won, words, 0.0)),
         }
     }

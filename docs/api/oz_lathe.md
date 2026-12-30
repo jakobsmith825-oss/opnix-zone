@@ -265,6 +265,8 @@ pub struct Model {
 
 A thing in 3D: pieces, limbs and movements.
 
+* `pub fn sane(mut self) -> Self` - Made safe to use, whoever wrote it: movements take some time, and limbs hang from one another without going round in a ring.
+* `pub fn hangs(&self, limb: &str, from: &str) -> bool` - Whether a limb is another one, or hangs from it over any number of others.
 * `pub fn of(parts: Vec<Part>) -> Self` - Of these pieces.
 * `pub fn all_parts(&self) -> Vec<Part>` - All pieces, those on the other side too.
 * `pub fn limb(mut self, name: &str, from: &str, joint: [f32; 3]) -> Self` - With a limb.
@@ -307,6 +309,7 @@ pub struct Sprite {
 
 Pictures made of pixels.
 
+* `pub fn sane(mut self) -> Self` - Made safe to use, whoever wrote it: there is at least one picture.
 * `pub fn draw(frames: &[&[&str]]) -> Self` - From rows of letters, one picture after another. (For sprites written in Rust.)
 * `pub fn inks(mut self, inks: &[&str]) -> Self` - With other colors.
 * `pub fn reel(mut self, name: &str, from: usize, to: usize, fps: f32) -> Self` - With a movement.
@@ -788,8 +791,6 @@ pub struct Facts {
     pub group: Group,
     /// What it is called in Godot, for whoever comes from there.
     pub godot: &'static str,
-    /// A letter or sign that stands for it.
-    pub sign: &'static str,
     /// Its properties, in sets that several kinds may share.
     pub props: &'static [&'static [Prop]],
     /// What happens to it.
@@ -1258,7 +1259,7 @@ A game with its scripts: open a scene and step.
 * `pub fn open(&mut self, scene: &str)` - Begins a scene.
 * `pub fn join(&mut self, person: Person)` - Somebody plays from now on.
 * `pub fn leave(&mut self, person: u8)` - Somebody is gone.
-* `pub fn hands(&mut self, person: u8, hands: crate::stage::Hands)` - What somebody's hands do from now on.
+* `pub fn hands(&mut self, person: u8, mut hands: crate::stage::Hands)` - What somebody's hands do from now on.
 * `pub fn choose(&mut self, node: Id, index: usize, person: u8)` - Somebody chose something from a node with `Choices`.
 * `pub fn step(&mut self)` - One step of the game, for the host.
 * `pub fn renew(&mut self, project: Arc<Project>, edits: &[Edit])` - The project has been changed while it runs: scripts are read again and keep their variables, properties change at once. New nodes come with the next start.
@@ -1439,8 +1440,6 @@ pub enum Show {
     Heat(f32),
     /// Cells of a grid are laid, or taken.
     Lay(Id, Vec<(Cell, bool)>),
-    /// The scene is another from now on.
-    Scene(String),
     /// It is over: whether it was won, and words about it.
     End(bool, String),
 }
@@ -1564,6 +1563,7 @@ A game that runs.
 * `pub fn new(project: Arc<Project>, seed: u64) -> Self` - An empty one for a project; [`Stage::open`] puts a scene on it.
 * `pub fn open(&mut self, scene: &str) -> Vec<Id>` - Clears the stage and puts a scene on it; players come in at its starts. Gives the new nodes.
 * `pub fn tell(&mut self, only: Option<u8>, what: Show)` - Something to see, hear or feel.
+* `pub fn finish(&mut self, won: bool, words: String)` - It is over. Only the first time counts.
 * `pub fn signal(&mut self, to: Id, name: &str, args: Vec<Told>)` - Something happened to a node.
 * `pub fn grow(&mut self, scene: &str, place: Place, parent: Id, owner: Option<u8>, deep: usize) -> Option<Id>` - Puts in a scene: all of its nodes, in `parent`. Gives the one on top.
 * `pub fn plant(&mut self, node: Node, parent: Id, from: (Arc<str>, Id), owner: Option<u8>) -> Id` - Puts in one node.

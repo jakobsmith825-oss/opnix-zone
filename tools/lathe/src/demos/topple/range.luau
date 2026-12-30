@@ -5,6 +5,8 @@ shots, idols = ALL, #world.all("idols")
 local over = false
 
 function start()
+    -- (Everybody has to have come in first.)
+    wait()
     shots = ALL * math.max(1, #players())
 end
 function fell_one()

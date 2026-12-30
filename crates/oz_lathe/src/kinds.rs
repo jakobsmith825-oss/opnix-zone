@@ -16,8 +16,6 @@ pub struct Facts {
     pub group: Group,
     /// What it is called in Godot, for whoever comes from there.
     pub godot: &'static str,
-    /// A letter or sign that stands for it.
-    pub sign: &'static str,
     /// Its properties, in sets that several kinds may share.
     pub props: &'static [&'static [Prop]],
     /// What happens to it.
@@ -49,7 +47,7 @@ impl Group {
 }
 
 macro_rules! kinds {
-    ($($(#[doc = $about:literal])+ $name:ident in $group:ident, godot $godot:literal, sign $sign:literal, props [$($props:expr),* $(,)?], signals [$($signals:tt)*];)*) => {
+    ($($(#[doc = $about:literal])+ $name:ident in $group:ident, godot $godot:literal, props [$($props:expr),* $(,)?], signals [$($signals:tt)*];)*) => {
         /// A kind of node.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
         pub enum Kind { $($(#[doc = $about])+ $name),* }
@@ -59,7 +57,7 @@ macro_rules! kinds {
             pub const ALL: &'static [Kind] = &[$(Kind::$name),*];
             /// What there is to know of it.
             pub fn facts(self) -> &'static Facts {
-                static FACTS: &[Facts] = &[$(Facts { name: stringify!($name), about: concat!($($about, "\n"),+).trim_ascii(), group: Group::$group, godot: $godot, sign: $sign, props: &[$($props),*], signals: signals!($($signals)*) }),*];
+                static FACTS: &[Facts] = &[$(Facts { name: stringify!($name), about: concat!($($about, "\n"),+).trim_ascii(), group: Group::$group, godot: $godot, props: &[$($props),*], signals: signals!($($signals)*) }),*];
                 &FACTS[self as usize]
             }
         }
@@ -104,16 +102,16 @@ const HANG: &[Prop] = props! {
 
 kinds! {
     /// Holds other nodes together. Move it and they all move.
-    Group in Order, godot "Node3D", sign "+", props [], signals [];
+    Group in Order, godot "Node3D", props [], signals [];
 
     /// Puts another scene here, as often as you like: a tree, an enemy, a room.
-    Scene in Order, godot "PackedScene", sign "#", props [props! {
+    Scene in Order, godot "PackedScene", props [props! {
         /// Which scene.
         scene: Sort::Of(Shelf::Scenes) => "",
     }], signals [];
 
     /// Air, light and sound of the place, and the rules of its world. One to a scene.
-    Sky in Order, godot "WorldEnvironment", sign "*", props [props! {
+    Sky in Order, godot "WorldEnvironment", props [props! {
         /// What is seen overhead, and the light that comes from it. `own` takes the colors below.
         look: Sort::Pick(&["day", "dusk", "night", "space", "storm", "toxic", "candy", "snow", "own"]) => "day",
         /// With `own`: the color straight up.
@@ -143,7 +141,7 @@ kinds! {
     }], signals [];
 
     /// Shows a model, and plays its movements.
-    Model in Look, godot "MeshInstance3D + AnimationPlayer", sign "M", props [props! {
+    Model in Look, godot "MeshInstance3D + AnimationPlayer", props [props! {
         /// Which model.
         model: Sort::Of(Shelf::Models) => "",
         /// What its colors are multiplied by.
@@ -164,7 +162,7 @@ kinds! {
     ];
 
     /// Shows a picture made of pixels, standing in the world. Give it thickness and it is a toy.
-    Sprite in Look, godot "AnimatedSprite2D / Sprite3D", sign "S", props [props! {
+    Sprite in Look, godot "AnimatedSprite2D / Sprite3D", props [props! {
         /// Which sprite.
         sprite: Sort::Of(Shelf::Sprites) => "",
         /// The movement it makes, from the sprite's own list. Empty shows the first picture.
@@ -184,7 +182,7 @@ kinds! {
     }], signals [];
 
     /// Words that stand in the world.
-    Words in Look, godot "Label3D", sign "T", props [props! {
+    Words in Look, godot "Label3D", props [props! {
         /// What they say.
         text: Sort::Text => "HELLO",
         /// How tall a letter is, in metres.
@@ -198,7 +196,7 @@ kinds! {
     }], signals [];
 
     /// Light from one place. Put it where something seems to shine.
-    Lamp in Look, godot "OmniLight3D", sign "o", props [props! {
+    Lamp in Look, godot "OmniLight3D", props [props! {
         /// Its color.
         color: Sort::Color => "#ffc47a",
         /// How strong it is. A candle is 20, a street lamp 400.
@@ -210,7 +208,7 @@ kinds! {
     }], signals [];
 
     /// Sparks, smoke, rain: many small things that come from here.
-    Sparks in Look, godot "GPUParticles3D", sign ":", props [props! {
+    Sparks in Look, godot "GPUParticles3D", props [props! {
         /// What they are like.
         look: Sort::Pick(&["sparks", "fire", "smoke", "magic", "dust", "fountain", "rain", "snow", "bubbles"]) => "sparks",
         /// Their color. White leaves each look the color it has.
@@ -228,7 +226,7 @@ kinds! {
     }], signals [];
 
     /// The land: hills from a number, with a flat place in the middle to build on if you like.
-    Land in Look, godot "Terrain3D", sign "~", props [props! {
+    Land in Look, godot "Terrain3D", props [props! {
         /// How far it reaches from one side to the other, in metres.
         wide: Sort::Number(8.0, 600.0, 1.0) => 120.0,
         /// How high the hills go, in metres.
@@ -257,7 +255,7 @@ kinds! {
     }], signals [];
 
     /// A sound that is heard from here.
-    Sound in Look, godot "AudioStreamPlayer3D", sign ")", props [props! {
+    Sound in Look, godot "AudioStreamPlayer3D", props [props! {
         /// Which sound.
         sound: Sort::Of(Shelf::Sounds) => "",
         /// Plays it as soon as it is there.
@@ -273,7 +271,7 @@ kinds! {
     }], signals [];
 
     /// A wall, a floor, a crate that does not move. A script may move it, and then it carries what stands on it.
-    Solid in Physics, godot "StaticBody3D / AnimatableBody3D", sign "B", props [SHAPE, DRESS, TOUCH, props! {
+    Solid in Physics, godot "StaticBody3D / AnimatableBody3D", props [SHAPE, DRESS, TOUCH, props! {
         /// Can be jumped through from below, and stood on.
         one_way: Sort::Flag => false,
     }], signals [
@@ -282,7 +280,7 @@ kinds! {
     ];
 
     /// A solid that moves along its path by itself: a lift, a platform, a saw.
-    Mover in Physics, godot "AnimatableBody3D + PathFollow3D", sign "=", props [SHAPE, DRESS, TOUCH, props! {
+    Mover in Physics, godot "AnimatableBody3D + PathFollow3D", props [SHAPE, DRESS, TOUCH, props! {
         /// The places it goes to, counted from where it stands.
         path: Sort::Points => vec![glam::Vec3::ZERO, glam::Vec3::new(4.0, 0.0, 0.0)],
         /// Metres a second.
@@ -307,7 +305,7 @@ kinds! {
     ];
 
     /// Falls, rolls, tips over and is pushed about.
-    Body in Physics, godot "RigidBody3D", sign "O", props [SHAPE, DRESS, TOUCH, props! {
+    Body in Physics, godot "RigidBody3D", props [SHAPE, DRESS, TOUCH, props! {
         /// How heavy it is, in kilograms.
         mass: Sort::Number(0.01, 10000.0, 0.1) => 10.0,
         /// How soon it stops flying by itself.
@@ -326,7 +324,7 @@ kinds! {
     ];
 
     /// Someone who walks, runs and jumps: a player or an enemy. Moves by itself if you say how.
-    Walker in Physics, godot "CharacterBody3D", sign "@", props [props! {
+    Walker in Physics, godot "CharacterBody3D", props [props! {
         /// Who moves it: nobody but the script, or its player: in all directions, only from side
         /// to side, where one looks (first person), like a car, or flying.
         moves: Sort::Pick(&["script", "free", "side", "look", "drive", "fly"]) => "free",
@@ -370,7 +368,7 @@ kinds! {
     ];
 
     /// A place that notices who comes in and goes out: a coin, a door, a finish line.
-    Zone in Physics, godot "Area3D", sign "Z", props [SHAPE, props! {
+    Zone in Physics, godot "Area3D", props [SHAPE, props! {
         /// Only notices things of this group. Empty notices all.
         only: Sort::Text => "",
         /// Notices walls and floors too. For arrows and shots, which are zones that fly.
@@ -383,7 +381,7 @@ kinds! {
     ];
 
     /// A world of cells, painted with tiles: levels from the side, houses, whole block worlds.
-    Grid in Physics, godot "GridMap / TileMapLayer", sign "%", props [props! {
+    Grid in Physics, godot "GridMap / TileMapLayer", props [props! {
         /// The set of tiles it is laid with. Empty is the set every project has.
         tiles: Sort::Of(Shelf::Tiles) => "",
         /// How large one cell is, in metres.
@@ -393,7 +391,7 @@ kinds! {
     }], signals [];
 
     /// Holds two bodies together, and may be a motor.
-    Joint in Physics, godot "HingeJoint3D, ...", sign "J", props [props! {
+    Joint in Physics, godot "HingeJoint3D, ...", props [props! {
         /// How they are held: turning like a wheel, swinging any way, on a spring, sliding, on a rope, or stiff.
         how: Sort::Pick(&["hinge", "ball", "spring", "slide", "rope", "stiff"]) => "hinge",
         /// The first body. Empty is the node this one hangs under.
@@ -411,7 +409,7 @@ kinds! {
     }], signals [];
 
     /// A jointed robot that runs, jumps and falls by itself when it stands in a walker. Wears its player's color.
-    Robot in Play, godot "", sign "R", props [props! {
+    Robot in Play, godot "", props [props! {
         /// Its color. White is the color of its player.
         color: Sort::Color => "white",
         /// What it does. `auto` follows what its walker does.
@@ -421,7 +419,7 @@ kinds! {
     }], signals [];
 
     /// Where players come in. Each gets the scene, on a place of their own beside the others.
-    Start in Play, godot "MultiplayerSpawner", sign "!", props [props! {
+    Start in Play, godot "MultiplayerSpawner", props [props! {
         /// What a player is: a scene, usually with a `Walker` on top.
         scene: Sort::Of(Shelf::Scenes) => "",
         /// How far apart they stand, in metres.
@@ -431,7 +429,7 @@ kinds! {
     }], signals [];
 
     /// Puts a scene in, again and again: enemies, meteors, customers.
-    Spawner in Play, godot "", sign "&", props [props! {
+    Spawner in Play, godot "", props [props! {
         /// Which scene.
         scene: Sort::Of(Shelf::Scenes) => "",
         /// Seconds between two.
@@ -452,7 +450,7 @@ kinds! {
     ];
 
     /// The eye. One that stands in a player's scene is that player's own.
-    Camera in Play, godot "Camera3D + SpringArm3D", sign "C", props [props! {
+    Camera in Play, godot "Camera3D + SpringArm3D", props [props! {
         /// How it looks: from where it stands; after somebody; from behind, turned by hand;
         /// out of their eyes; from the side; from above. What stands in the camera is seen by those
         /// who look out of their eyes too: a gun, a torch.
@@ -476,7 +474,7 @@ kinds! {
     }], signals [];
 
     /// Counts down, and says when it is over.
-    Timer in Play, godot "Timer", sign "t", props [props! {
+    Timer in Play, godot "Timer", props [props! {
         /// How long, in seconds.
         seconds: Sort::Number(0.01, 3600.0, 0.05) => 1.0,
         /// Starts again when it is over.
@@ -489,7 +487,7 @@ kinds! {
     ];
 
     /// Words on the screen.
-    Label in Screen, godot "Label", sign "A", props [HANG, props! {
+    Label in Screen, godot "Label", props [HANG, props! {
         /// What they say. `{score}` shows the variable `score` of this node, or of one it stands in;
         /// `[jump]` shows the key or the pad button that is `jump` for whoever reads it.
         text: Sort::Text => "SCORE {score}",
@@ -504,7 +502,7 @@ kinds! {
     }], signals [];
 
     /// A bar that is more or less full: health, fuel, time.
-    Bar in Screen, godot "ProgressBar", sign "_", props [HANG, props! {
+    Bar in Screen, godot "ProgressBar", props [HANG, props! {
         /// Which variable of this node, or of one it stands in, it shows. Empty shows `full`.
         shows: Sort::Text => "",
         /// How full it is, from 0 to `most`.
@@ -518,7 +516,7 @@ kinds! {
     }], signals [];
 
     /// A plain plate behind other things on the screen.
-    Panel in Screen, godot "Panel", sign "P", props [HANG, props! {
+    Panel in Screen, godot "Panel", props [HANG, props! {
         /// How wide and how high.
         measure: Sort::Vec => [260.0, 80.0, 0.0],
         /// Its color.
@@ -530,7 +528,7 @@ kinds! {
     }], signals [];
 
     /// A sprite on the screen.
-    Picture in Screen, godot "TextureRect", sign "I", props [HANG, props! {
+    Picture in Screen, godot "TextureRect", props [HANG, props! {
         /// Which sprite.
         sprite: Sort::Of(Shelf::Sprites) => "",
         /// The movement it makes. Empty shows the first picture.
@@ -542,7 +540,7 @@ kinds! {
     }], signals [];
 
     /// Things to choose from, with a controller, the keys or the mouse. Everybody waits while it is open.
-    Choices in Screen, godot "VBoxContainer of Buttons", sign "?", props [HANG, props! {
+    Choices in Screen, godot "VBoxContainer of Buttons", props [HANG, props! {
         /// What there is to choose, parted by `|`.
         items: Sort::Text => "YES | NO",
         /// What is written above.

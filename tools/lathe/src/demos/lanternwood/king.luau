@@ -7,9 +7,11 @@ life = ""
 share = 1
 local awake, dead = false, false
 
+--- His room ends at this z: beyond is the door, and whoever stands there has not come to him yet.
+local THRESHOLD = 14
 local function prey()
     for _, h in world.near(self.at, 40, "players") do
-        if not h.fallen then return h end
+        if not h.fallen and h.at.z < THRESHOLD then return h end
     end
 end
 local function mark(at, power, wide)
@@ -65,11 +67,15 @@ end
 
 function start()
     world.find("Boss bar").hidden = true
-    if book.data.quests.king == true then
+    -- (Slain, or slain and told of.)
+    if book.data.quests.king == true or book.data.quests.king == 1 then
         self:remove()
         return
     end
-    repeat wait(0.3) until #world.near(self.at, 11, "players") > 0
+    repeat
+        wait(0.3)
+        local first = prey()
+    until first and self:far(first) < 11
     awake = true
     world.find("Boss bar").hidden = false
     sound.song("king")

@@ -20,6 +20,7 @@ function tick(dt)
             sound.play("coin", self.at, 0.6)
         else
             book.data.red += 1
+            book.keep()
             book.tell()
             sound.play("pick", self.at)
             h.player:say("A RED POTION", "#ff8a8a")

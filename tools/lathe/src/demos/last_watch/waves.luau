@@ -17,6 +17,11 @@ function check()
     wait(1.5)
     game.lose(`{score} POINTS`)
 end
+--- Whoever leaves does not stand any more.
+function left()
+    wait()
+    check()
+end
 function start()
     line = "LISTEN..."
     wait(3)

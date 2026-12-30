@@ -137,7 +137,7 @@ fn awake(settings: &Settings, windows: &Query<&Window>) -> f32 {
 }
 
 #[cfg(feature = "audio")]
-fn play(mut commands: Commands, mut bank: ResMut<Bank>, mut sources: ResMut<Assets<AudioSource>>, mut speaker: ResMut<Speaker>, settings: Res<Settings>, easel: Res<Easel>, windows: Query<&Window>) {
+fn play(mut commands: Commands, mut bank: ResMut<Bank>, mut sources: ResMut<Assets<AudioSource>>, mut speaker: ResMut<Speaker>, mut film: ResMut<crate::script::Film>, settings: Res<Settings>, easel: Res<Easel>, windows: Query<&Window>) {
     let carry = speaker.carry.max(4.0);
     let level = settings.get("sound") * awake(&settings, &windows);
     for (n, bytes) in std::mem::take(&mut speaker.learnt) {
@@ -153,6 +153,10 @@ fn play(mut commands: Commands, mut bank: ResMut<Bank>, mut sources: ResMut<Asse
         let how = PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed: ask.pitch.clamp(0.3, 3.0), spatial: ask.at.is_some(), ..default() };
         // How loud is worked out above; the place only says from which side.
         let way = ask.at.map_or(Vec3::ZERO, |p| (p - easel.eye.translation).normalize_or_zero());
+        if film.on() && let Some(source) = sources.get(clip) {
+            let side = way.dot(*easel.eye.right());
+            film.heard(ask.sound, &source.bytes, [volume * (1.0 - side.max(0.0) * 0.6), volume * (1.0 + side.min(0.0) * 0.6)], how.speed);
+        }
         commands.spawn((AudioPlayer::new(clip.clone()), how, Transform::from_translation(easel.eye.translation + way)));
     }
 }

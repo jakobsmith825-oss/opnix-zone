@@ -792,11 +792,25 @@ Drives a game from a script, for pictures and for checking it without hands:
 `OZ_SCRIPT="wait 1; key Enter; shot title" OZ_SHOTS=dir reflex`. One frame is a thirtieth of
 a second here however long it takes to draw. A game adds words of its own with [`Words`].
 
+`film name` keeps every picture from then on until `cut`, in a folder of that name, with a
+list beside them ([`Film`]) of what was heard and where the pointer was: all a trailer needs.
+
 ```rust
 pub struct Words(pub Vec<(&'static str, fn(&mut World, &[f32]))>);
 ```
 
 A game's own words for scripts.
+
+```rust
+pub struct Film { /* private fields */ }
+```
+
+What is being filmed: `00001.ppm` and so on, and `film.txt`, a line for each thing that
+happened. `sound FRAME NUMBER LEFT RIGHT PITCH` is a sound from `sound_NUMBER.wav`, and
+`pointer FRAME X Y DOWN` where the mouse was.
+
+* `pub fn on(&self) -> bool` - Whether it is running.
+* `pub fn heard(&mut self, sound: usize, wav: &[u8], [left, right]: [f32; 2], pitch: f32)` - A sound is heard; `wav` is what it is.
 
 ```rust
 pub fn install(app: &mut App)

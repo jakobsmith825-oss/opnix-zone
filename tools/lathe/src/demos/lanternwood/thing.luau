@@ -37,18 +37,26 @@ function used(hero)
         opened()
         sound.play("pick", self.at)
         fx.burst(self.at + vec(0, 0.4, 0), "#6ad8ff", 24, 3)
-        if not book.happened("find", "glowcap") then hero.player:say("IT TINGLES. A LITTLE MANA", "#6ad8ff") end
         hero.mana = math.min(book.most_mana(), hero.mana + 20)
-        self:remove()
+        if book.happened("find", "glowcap") then
+            self:remove()
+        else
+            -- Nobody has asked for it yet, so it grows again for when somebody does.
+            hero.player:say("IT TINGLES. A LITTLE MANA", "#6ad8ff")
+            self.hidden = true
+            self:after(30, function()
+                self.hidden = false
+                self:join("usable")
+            end)
+        end
     else
         opened()
         if id ~= "" then book.data.got[id] = true end
         sound.play("chest", self.at)
         fx.burst(self.at + vec(0, 0.8, 0), "gold", 40, 5)
         fx.flash(self.at + vec(0, 1, 0), "gold", 1)
-        book.earn(gold, 0)
         fx.words(self.at + vec(0, 1.4, 0), gold .. " GOLD", "gold")
-        wait(0.4)
+        -- (All of it at once: whoever leaves now has either everything or a shut chest.)
         if book.SPELLS[gives] then
             book.learn(gives)
         elseif gives == "key" then
@@ -58,7 +66,6 @@ function used(hero)
             book.data[gives] += 2
             hero.player:say("TWO " .. string.upper(gives) .. " POTIONS", "white")
         end
-        book.keep()
-        book.tell()
+        book.earn(gold, 0)
     end
 end

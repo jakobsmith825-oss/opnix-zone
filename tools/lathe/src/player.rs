@@ -18,7 +18,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::{Arc, Mutex}};
 /// The network port of everything made with LATHE.
 pub const PORT: u16 = 27_675;
 /// Goes up when old and new programs would not understand each other.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 /// Under this name its settings are kept and rooms on the local network are found.
 pub const ID: &str = "lathe";
 /// How long the words at the end stand before the page comes, in seconds.
@@ -58,6 +58,9 @@ pub struct Ticket {
 }
 
 static NEXT: Mutex<Option<Ticket>> = Mutex::new(None);
+
+/// Seconds until a friend's game is asked for again.
+const ASK_AGAIN: f32 = 8.0;
 
 /// Says what [`run`] plays when it is called.
 pub fn hand_over(ticket: Ticket) {
@@ -124,7 +127,8 @@ struct Table {
     /// A number that stands for the project, and the one of whoever's room this is.
     mark: u64,
     theirs: u64,
-    asked: bool,
+    /// Seconds until theirs is asked for (again): the answer may have been lost.
+    ask_in: f32,
     level: u16,
     /// Players at this machine.
     here: usize,
@@ -162,13 +166,18 @@ fn save_file(p: &Project) -> Option<PathBuf> {
 }
 /// What was kept the last time.
 pub fn load(p: &Project) -> BTreeMap<String, Value> {
-    save_file(p).and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    save_file(p).and_then(|f| std::fs::read_to_string(f).ok()).map(|t| kept(&t)).unwrap_or_default()
 }
-/// Keeps it.
+/// Reads that, one thing after another: a bad one does not take the others with it.
+fn kept(text: &str) -> BTreeMap<String, Value> {
+    let all: BTreeMap<String, serde_json::Value> = serde_json::from_str(text).unwrap_or_default();
+    all.into_iter().filter_map(|(name, v)| Some((name, serde_json::from_value(v).ok()?))).collect()
+}
+/// Keeps it. Written beside and then moved, so that there is always a whole one.
 pub fn keep(p: &Project, what: &BTreeMap<String, Value>) {
     let Some(file) = save_file(p) else { return };
     let text = serde_json::to_string_pretty(what).unwrap_or_default();
-    if file.parent().map(std::fs::create_dir_all).is_none_or(|r| r.is_err()) || std::fs::write(&file, text).is_err() {
+    if file.parent().map(std::fs::create_dir_all).is_none_or(|r| r.is_err()) || std::fs::write(file.with_extension("part"), text).and_then(|()| std::fs::rename(file.with_extension("part"), &file)).is_err() {
         warn!("could not keep {}", file.display());
     }
 }
@@ -282,9 +291,10 @@ fn round(mut t: ResMut<Table>, mut running: NonSendMut<Running>, mut room: ResMu
         shell.show(&[Page::Title]);
     }
     // In somebody's room with another game than theirs: theirs is fetched, and played instead.
-    if !room.hosting() && room.online() && t.theirs != 0 && t.theirs != t.mark {
-        if !t.asked {
-            t.asked = true;
+    if !room.hosting() && room.online() && !room.joining() && t.theirs != 0 && t.theirs != t.mark {
+        t.ask_in -= dt;
+        if t.ask_in <= 0.0 {
+            t.ask_in = ASK_AGAIN;
             room.say(&Ask::Project);
         }
         for news in room.news::<News>() {
@@ -300,6 +310,7 @@ fn round(mut t: ResMut<Table>, mut running: NonSendMut<Running>, mut room: ResMu
         kit.hud.word(At::Middle, Vec2::new(0.0, 60.0), 20.0, Vec3::ONE, "GETTING THE GAME FROM YOUR FRIEND...");
         return;
     }
+    t.ask_in = 0.0;
     if !room.playing() {
         if room.hosting() {
             for (_, ask) in room.hear::<Ask>() {
@@ -373,6 +384,13 @@ fn round(mut t: ResMut<Table>, mut running: NonSendMut<Running>, mut room: ResMu
         keep(&t.ticket.project, &kept);
     }
     if let Some((won, words, since)) = &s.over {
+        if t.last.is_none() {
+            // A script may have gone to another level since.
+            let scene = s.engine.stage().scene.clone();
+            if let Some(level) = t.about().levels.iter().position(|l| *l == scene) {
+                t.level = level as u16;
+            }
+        }
         t.last = Some((*won, words.clone()));
         shell.results = Some(RESULT);
         if *since > SAVOUR && room.hosting() {
@@ -388,8 +406,9 @@ fn back(t: &mut Table, session: &mut Option<Session>, kit: &mut Kit, dt: f32) {
     if session.as_ref().is_none_or(|s| s.over.is_none() && t.round != 0) {
         let scene = t.scene();
         *session = Some(Session::new(t.ticket.project.clone(), &scene, 1, BTreeMap::new(), 0, false));
-        t.round = 0;
     }
+    // (Whatever stands here is never the next round, whose number may be the same in another room.)
+    t.round = 0;
     let Some(s) = session else { return };
     s.paused = true;
     let (song, drive) = (kit.speaker.song, kit.speaker.drive);
@@ -406,7 +425,7 @@ pub fn run() {
         let mut work = Workshop::default();
         work.follow(&ticket.project, SHELF, &mut app.world_mut().resource_mut::<Speaker>());
         app.insert_resource(work)
-            .insert_resource(Table { ticket, mark, theirs: 0, asked: false, level: 0, here: 1, others: Vec::new(), round: u32::MAX, last: None, pointer: Vec2::ZERO })
+            .insert_resource(Table { ticket, mark, theirs: 0, ask_in: 0.0, level: 0, here: 1, others: Vec::new(), round: u32::MAX, last: None, pointer: Vec2::ZERO })
             .init_non_send::<Running>()
             .add_systems(Update, round.in_set(GameSet));
         let mut words = oz_arcade::script::Words::default();
@@ -421,6 +440,18 @@ pub fn run() {
                 let me = stage.me;
                 if let Some(node) = stage.person(me).map(|p| p.node) {
                     stage.put(node, Some(Vec3::new(*x, *y, *z)), None);
+                }
+            }
+        }));
+        // `robot`: from now on scripts of the game move the first player, as they do bots.
+        words.0.push(("robot", |w, _| {
+            if let Some(mut running) = w.get_non_send_mut::<Running>()
+                && let Some(s) = &mut running.0
+            {
+                let mut stage = s.engine.stage_mut();
+                let me = stage.me;
+                if let Some(p) = stage.person_mut(me) {
+                    p.bot = true;
                 }
             }
         }));
@@ -441,5 +472,14 @@ mod tests {
     #[test]
     fn the_menus_sound_right() {
         oz_arcade::speaker::check(game(&Project::fresh("TRY")));
+    }
+
+    #[test]
+    fn one_bad_thing_in_a_save_does_not_take_the_others_with_it() {
+        let good = BTreeMap::from([("gold".to_string(), Value::from(7.0)), ("name".to_string(), Value::from("ANN"))]);
+        let text = serde_json::to_string(&good).unwrap();
+        assert_eq!(kept(&text), good);
+        assert_eq!(kept(&text.replacen('{', "{\"bad\": {\"Number\": null},", 1)), good);
+        assert_eq!(kept("nothing"), BTreeMap::new());
     }
 }

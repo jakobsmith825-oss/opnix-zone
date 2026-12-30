@@ -750,7 +750,11 @@ impl Engine {
         self.cx.faces.borrow_mut().remove(&person);
     }
     /// What somebody's hands do from now on.
-    pub fn hands(&mut self, person: u8, hands: crate::stage::Hands) {
+    pub fn hands(&mut self, person: u8, mut hands: crate::stage::Hands) {
+        // (They may come from another machine, and with them anything.)
+        let whole = |v: f32| if v.is_finite() { v } else { 0.0 };
+        hands.step = glam::Vec2::new(whole(hands.step.x), whole(hands.step.y)).clamp_length_max(1.0);
+        (hands.yaw, hands.pitch) = (whole(hands.yaw), whole(hands.pitch).clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2));
         if let Some(p) = self.cx.stage.borrow_mut().person_mut(person) {
             p.hands = hands;
         }
@@ -803,7 +807,10 @@ impl Engine {
         if cx.handles.borrow().len() + cx.minds.borrow().len() > lives.len() / 2 {
             cx.minds.borrow_mut().retain(|id, _| lives.contains_key(id));
             cx.handles.borrow_mut().retain(|id, _| lives.contains_key(id));
-            cx.hears.borrow_mut().retain(|(id, _), _| lives.contains_key(id));
+            cx.hears.borrow_mut().retain(|(id, _), ears| {
+                ears.retain(|(who, _)| *who == 0 || lives.contains_key(who));
+                lives.contains_key(id) && !ears.is_empty()
+            });
         }
         let to = stage.go_to.take();
         drop(stage);

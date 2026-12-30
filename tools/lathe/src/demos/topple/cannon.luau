@@ -19,6 +19,9 @@ function tick(dt)
     if range.shots > 0 and me:held("fire") then
         holds = true
         force = math.min(1, force + dt * 0.8)
+    elseif holds and range.shots <= 0 then
+        -- Somebody else had the last one.
+        holds, force = false, 0
     elseif holds then
         holds = false
         local ball = world.spawn("ball", mouth())

@@ -29,6 +29,9 @@ pub struct Bench {
     reel: Option<usize>,
     clock: f32,
     seen: String,
+    /// All pictures as they were before their size began to change: what is cut off while a
+    /// number is on its way comes back.
+    whole: Option<Vec<Vec<String>>>,
 }
 
 type Grid = Vec<Vec<char>>;
@@ -126,7 +129,7 @@ impl Desk {
                     ui.label(theme::dim("CHANGES THIS COLOR EVERYWHERE"));
                 }
             });
-            if s.inks.len() < INKS.len() && ui.button("+ COLOR").clicked() {
+            if s.inks.len() < INKS.len() && theme::press(ui, super::icons::Icon::Plus, "COLOR", theme::Press::Plain).clicked() {
                 let c = s.inks.get(b.ink).copied().unwrap_or(glam::Vec3::ONE);
                 s.inks.push(c * 0.8);
                 b.ink = s.inks.len() - 1;
@@ -134,12 +137,17 @@ impl Desk {
             ui.separator();
             let (w, h) = s.size();
             let (mut nw, mut nh) = (w, h);
+            let mut changing = false;
             ui.horizontal(|ui| {
                 theme::head(ui, "SIZE");
-                ui.add(egui::DragValue::new(&mut nw).range(1..=64));
-                ui.add(egui::DragValue::new(&mut nh).range(1..=64));
+                let a = ui.add(egui::DragValue::new(&mut nw).range(1..=64)).on_hover_text("How many pixels wide");
+                let b = ui.add(egui::DragValue::new(&mut nh).range(1..=64)).on_hover_text("How many pixels high");
+                changing = [a, b].iter().any(|r| r.has_focus() || r.dragged() || r.changed());
             });
-            if (nw, nh) != (w, h) {
+            if !changing {
+                b.whole = None;
+            } else if (nw, nh) != (w, h) {
+                s.frames.clone_from(b.whole.get_or_insert_with(|| s.frames.clone()));
                 for f in &mut s.frames {
                     f.resize(nh, String::new());
                     f.iter_mut().for_each(|r| *r = format!("{:.<nw$}", r.chars().take(nw).collect::<String>()));
@@ -153,14 +161,14 @@ impl Desk {
             for (i, r) in s.reels.iter_mut().enumerate() {
                 ui.push_id(i, |ui| {
                     ui.horizontal(|ui| {
-                        if theme::choice(ui, b.reel == Some(i), ">").clicked() {
+                        if theme::tool(ui, b.reel == Some(i), super::icons::Icon::Play, "").on_hover_text("Shows it below").clicked() {
                             b.reel = if b.reel == Some(i) { None } else { Some(i) };
                         }
                         ui.add(egui::TextEdit::singleline(&mut r.name).desired_width(58.0));
                         ui.add(egui::DragValue::new(&mut r.from).range(0..=last)).on_hover_text("Its first picture");
                         ui.add(egui::DragValue::new(&mut r.to).range(0..=last)).on_hover_text("Its last picture");
                         ui.add(egui::DragValue::new(&mut r.fps).range(0.5..=30.0).speed(0.1)).on_hover_text("Pictures a second");
-                        if theme::sign(ui, "x", "Takes it away").clicked() {
+                        if theme::sign(ui, super::icons::Icon::Cross, "Takes it away").clicked() {
                             gone = Some(i);
                         }
                     });
@@ -170,7 +178,7 @@ impl Desk {
                 s.reels.remove(i);
                 b.reel = None;
             }
-            if ui.button("+ MOVEMENT").clicked() {
+            if theme::press(ui, super::icons::Icon::Plus, "MOVEMENT", theme::Press::Plain).clicked() {
                 let name = ["idle", "run", "jump", "attack"].iter().find(|n| !s.reels.iter().any(|r| r.name == **n)).unwrap_or(&"more");
                 s.reels.push(Reel { name: name.to_string(), from: b.frame, to: last, fps: 8.0 });
                 b.reel = Some(s.reels.len() - 1);
@@ -197,16 +205,25 @@ impl Desk {
                         }
                     }
                     ui.vertical(|ui| {
-                        if ui.button("+ COPY").on_hover_text("Another picture like this one, after it").clicked() {
+                        if theme::press(ui, super::icons::Icon::Plus, "COPY", theme::Press::Plain).on_hover_text("Another picture like this one, after it").clicked() {
                             let f = s.frames[b.frame].clone();
                             s.frames.insert(b.frame + 1, f);
+                            // (Movements stay with their pictures, and the new one is part of what it was copied from.)
+                            for r in &mut s.reels {
+                                r.from += (r.from > b.frame) as usize;
+                                r.to += (r.to >= b.frame) as usize;
+                            }
                             b.frame += 1;
                         }
-                        if ui.add_enabled(s.frames.len() > 1, egui::Button::new("REMOVE")).clicked() {
-                            s.frames.remove(b.frame);
+                        if ui.add_enabled_ui(s.frames.len() > 1, |ui| theme::press(ui, super::icons::Icon::Cross, "REMOVE", theme::Press::Quiet)).inner.clicked() {
+                            let gone = b.frame;
+                            s.frames.remove(gone);
                             b.frame = b.frame.min(s.frames.len() - 1);
                             let last = s.frames.len() - 1;
-                            s.reels.iter_mut().for_each(|r| (r.from, r.to) = (r.from.min(last), r.to.min(last)));
+                            for r in &mut s.reels {
+                                r.from = (r.from - (r.from > gone) as usize).min(last);
+                                r.to = r.to.saturating_sub((r.to >= gone) as usize).clamp(r.from, last);
+                            }
                         }
                     });
                 });
@@ -214,24 +231,28 @@ impl Desk {
         });
         egui::Panel::top("tools").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
                 for (t, word, k) in [(Tool::Pen, "PEN", K::B), (Tool::Rub, "RUB OUT", K::E), (Tool::Fill, "FILL", K::G), (Tool::Line, "LINE", K::L), (Tool::Box, "BOX", K::U), (Tool::Ball, "BALL", K::O), (Tool::Take, "TAKE COLOR", K::I)] {
-                    if theme::choice(ui, b.tool == t, word).on_hover_text(k.name()).clicked() || !ui.ctx().text_edit_focused() && ui.input_mut(|i| i.consume_key(M::NONE, k)) {
+                    if theme::tool(ui, b.tool == t, None, word).on_hover_text(k.name()).clicked() || !ui.ctx().text_edit_focused() && ui.input_mut(|i| i.consume_key(M::NONE, k)) {
                         b.tool = t;
                     }
                 }
-                ui.toggle_value(&mut b.mirror, "MIRROR").on_hover_text("Draws on both sides at once");
+                if theme::tool(ui, b.mirror, None, "MIRROR").on_hover_text("Draws on both sides at once").clicked() {
+                    b.mirror = !b.mirror;
+                }
                 ui.separator();
-                let mut whole = |ui: &mut egui::Ui, word: &str, f: &dyn Fn(&Grid) -> Grid| {
-                    if ui.button(word).clicked() {
+                let mut whole = |ui: &mut egui::Ui, icon: Option<super::icons::Icon>, word: &str, about: &str, f: &dyn Fn(&Grid) -> Grid| {
+                    if theme::press(ui, icon, word, theme::Press::Quiet).on_hover_text(about).clicked() {
                         s.frames[b.frame] = text(&f(&grid(&s, b.frame)));
                     }
                 };
-                whole(ui, "FLIP", &|g| g.iter().map(|r| r.iter().rev().copied().collect()).collect());
-                whole(ui, "<", &|g| g.iter().map(|r| { let mut r = r.clone(); r.rotate_left(1); r }).collect());
-                whole(ui, ">", &|g| g.iter().map(|r| { let mut r = r.clone(); r.rotate_right(1); r }).collect());
-                whole(ui, "UP", &|g| { let mut g = g.clone(); g.rotate_left(1); g });
-                whole(ui, "DOWN", &|g| { let mut g = g.clone(); g.rotate_right(1); g });
-                whole(ui, "CLEAR", &|g| g.iter().map(|r| vec!['.'; r.len()]).collect());
+                use super::icons::Icon as I;
+                whole(ui, Some(I::Flip), "", "Left becomes right", &|g| g.iter().map(|r| r.iter().rev().copied().collect()).collect());
+                whole(ui, Some(I::Left), "", "One pixel to the left", &|g| g.iter().map(|r| { let mut r = r.clone(); r.rotate_left(1); r }).collect());
+                whole(ui, Some(I::Right), "", "One pixel to the right", &|g| g.iter().map(|r| { let mut r = r.clone(); r.rotate_right(1); r }).collect());
+                whole(ui, Some(I::Up), "", "One pixel up", &|g| { let mut g = g.clone(); g.rotate_left(1); g });
+                whole(ui, Some(I::Down), "", "One pixel down", &|g| { let mut g = g.clone(); g.rotate_right(1); g });
+                whole(ui, None, "CLEAR", "Rubs out this picture", &|g| g.iter().map(|r| vec!['.'; r.len()]).collect());
             });
         });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BASE)).show(ui, |ui| {

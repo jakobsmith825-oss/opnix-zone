@@ -171,10 +171,17 @@ pub enum Show {
     Heat(f32),
     /// Cells of a grid are laid, or taken.
     Lay(Id, Vec<(Cell, bool)>),
-    /// The scene is another from now on.
-    Scene(String),
     /// It is over: whether it was won, and words about it.
     End(bool, String),
+}
+
+/// Where a joint holds two bodies: the place in the world as it took hold, and for each body
+/// that place and the axle as it sees them, and how it was turned.
+#[derive(Clone, Copy, Debug)]
+struct Grip {
+    at: Vec3,
+    a: (Vec3, Vec3, Quat),
+    b: (Vec3, Vec3, Quat),
 }
 
 /// How a walker is getting on.
@@ -265,7 +272,10 @@ pub struct Live {
     pub look: u32,
     inside: Vec<Id>,
     body: Option<RigidBodyHandle>,
-    joint: Option<ImpulseJointHandle>,
+    /// With what it holds things together, and the body it is nailed to if that is the world.
+    joint: Option<(ImpulseJointHandle, Option<RigidBodyHandle>)>,
+    /// Where it took hold of them. It holds there again when it has to be made anew.
+    grip: Option<Grip>,
     shape: Option<SharedShape>,
     spawned: Vec<Id>,
     stale: bool,
@@ -355,10 +365,12 @@ impl Stage {
         self.crowd.get_mut().fresh = false;
         self.world = PhysicsWorld::new();
         self.events.clear();
+        // (What was laid was laid on the grids of the scene before.)
+        self.cues.retain(|c| !matches!(c.what, Show::Lay(..)));
         (self.time, self.pace, self.waiting, self.scene, self.go_to, self.ended) = (0.0, 1.0, false, scene.into(), None, None);
         self.top = self.grow(scene, Place::default(), 0, None, 0).unwrap_or(0);
         self.built = self.next;
-        self.weather();
+        self.weather(true);
         if !self.mirror {
             for i in 0..self.people.len() {
                 self.people[i].node = 0;
@@ -370,15 +382,14 @@ impl Stage {
     }
 
     /// Takes over what the sky says of the world.
-    fn weather(&mut self) {
+    fn weather(&mut self, opened: bool) {
         if let Some(sky) = self.lives.values().find(|l| l.node.kind == Kind::Sky) {
             (self.gravity, self.flat, self.floor) = (sky.node.number("gravity"), sky.node.on("flat"), sky.node.number("floor"));
             let (song, heat) = (sky.node.text("song"), sky.node.number("heat"));
-            if !self.mirror {
+            // (Only as it opens: a sun that goes down does not bring back a song a script has changed.)
+            if opened && !self.mirror {
                 self.tell(None, Show::Heat(heat));
-                if !song.is_empty() {
-                    self.tell(None, Show::Song(song));
-                }
+                self.tell(None, Show::Song(song));
             }
         } else {
             (self.gravity, self.flat, self.floor) = (22.0, false, -30.0);
@@ -390,6 +401,14 @@ impl Stage {
     pub fn tell(&mut self, only: Option<u8>, what: Show) {
         if self.cues.len() < 400 {
             self.cues.push(Cue { only, what });
+        }
+    }
+    /// It is over. Only the first time counts.
+    pub fn finish(&mut self, won: bool, words: String) {
+        if self.ended.is_none() {
+            self.ended = Some(End { won, words: words.clone() });
+            // (However much is to be seen in this step, this is not left out.)
+            self.cues.push(Cue { only: None, what: Show::End(won, words) });
         }
     }
     /// Something happened to a node.
@@ -466,7 +485,7 @@ impl Stage {
         }
         self.crowd.get_mut().fresh = false;
         self.lives.insert(id, Live {
-            node, kids: Vec::new(), spot, placed: None, was: spot, from, owner, velocity: Vec3::ZERO, clock: 0.0, walk, count: 0.0, trip: Trip::default(), shown: None, laid, look: 0, inside: Vec::new(), body: None, joint: None, shape: None,
+            node, kids: Vec::new(), spot, placed: None, was: spot, from, owner, velocity: Vec3::ZERO, clock: 0.0, walk, count: 0.0, trip: Trip::default(), shown: None, laid, look: 0, inside: Vec::new(), body: None, joint: None, grip: None, shape: None,
             spawned: Vec::new(), stale: true,
         });
     }
@@ -489,6 +508,7 @@ impl Stage {
                 if let Some(b) = l.body {
                     self.world.remove_body(b);
                 }
+                self.untie(l.joint);
             }
             for p in self.people.iter_mut().filter(|p| p.node == gone) {
                 p.node = 0;
@@ -627,7 +647,15 @@ impl Stage {
             (Kind::Timer | Kind::Spawner | Kind::Mover, _) if name == "on" => l.clock = 0.0,
             (Kind::Sky, _) => {
                 l.look += 1;
-                self.weather();
+                self.weather(false);
+                let told = self.lives.get(&id).and_then(|l| match name {
+                    "song" => Some(Show::Song(l.node.text("song"))),
+                    "heat" => Some(Show::Heat(l.node.number("heat"))),
+                    _ => None,
+                });
+                if let Some(told) = told.filter(|_| !self.mirror) {
+                    self.tell(None, told);
+                }
             }
             (Kind::Choices, "open") => {}
             (k, "shape" | "size" | "model" | "grip" | "bounce" | "mass" | "drag" | "turn_drag" | "weight" | "upright" | "quick" | "one_way" | "tall" | "wide" | "ghost") if k.solid() || k == Kind::Walker || k == Kind::Zone => l.stale = true,
@@ -639,9 +667,12 @@ impl Stage {
                 l.stale = true;
             }
             (Kind::Joint, _) => {
-                if let Some(j) = l.joint.take() {
-                    self.world.remove_impulse_joint(j);
+                let tied = l.joint.take();
+                // (Another motor or length is no reason to take hold somewhere else.)
+                if matches!(name, "a" | "b" | "axis") {
+                    l.grip = None;
                 }
+                self.untie(tied);
             }
             _ => {}
         }
@@ -662,7 +693,12 @@ impl Stage {
             l.look += 1;
             l.stale = true;
             let (t, turn) = tile.unwrap_or((0, 0));
-            self.tell(None, Show::Lay(id, vec![(Cell { at, tile: t, turn }, tile.is_some())]));
+            let cell = (Cell { at, tile: t, turn }, tile.is_some());
+            // (Every one of them counts for those who play along, so none is left out for being many.)
+            match self.cues.last_mut() {
+                Some(Cue { what: Show::Lay(grid, cells), .. }) if *grid == id => cells.push(cell),
+                _ => self.cues.push(Cue { only: None, what: Show::Lay(id, vec![cell]) }),
+            }
         }
     }
 
@@ -896,11 +932,12 @@ impl Stage {
         if b != 0 && second.is_none() {
             return;
         }
-        let (spot, axis) = (l.spot, l.spot.turn * n.vec("axis").normalize_or(Vec3::Z));
-        let from = |s: &Spot| (s.turn.inverse() * (spot.at - s.at), s.turn.inverse() * axis);
-        let sa = self.lives[&a].spot;
-        let sb = if b == 0 { Spot { at: spot.at, ..Spot::default() } } else { self.lives[&b].spot };
-        let ((pa, xa), (pb, xb)) = (from(&sa), from(&sb));
+        let grip = l.grip.unwrap_or_else(|| {
+            let (at, axis) = (l.spot.at, l.spot.turn * n.vec("axis").normalize_or(Vec3::Z));
+            let on = |s: &Spot| (s.turn.inverse() * (at - s.at), s.turn.inverse() * axis, s.turn);
+            Grip { at, a: on(&self.lives[&a].spot), b: on(&if b == 0 { Spot { at, ..Spot::default() } } else { self.lives[&b].spot }) }
+        });
+        let Grip { at, a: (pa, xa, ta), b: (pb, xb, tb) } = grip;
         let (power, motor, length) = (n.number("power"), n.number("motor"), n.number("length"));
         let unit = |x: Vec3| v(x).normalize();
         let mut joint: GenericJoint = match n.text("how").as_str() {
@@ -911,7 +948,7 @@ impl Stage {
                 if motor != 0.0 { j.motor_velocity(motor, power) } else { j }.build().into()
             }
             "rope" => RopeJointBuilder::new(length).local_anchor1(v(pa)).local_anchor2(v(pb)).build().into(),
-            "stiff" => FixedJointBuilder::new().local_frame1(pose(pa, sa.turn.inverse())).local_frame2(pose(pb, sb.turn.inverse())).build().into(),
+            "stiff" => FixedJointBuilder::new().local_frame1(pose(pa, ta.inverse())).local_frame2(pose(pb, tb.inverse())).build().into(),
             _ => {
                 let j = RevoluteJointBuilder::new(unit(xa)).local_anchor1(v(pa)).local_anchor2(v(pb));
                 if motor != 0.0 { j.motor_velocity(motor, power) } else { j }.build().into()
@@ -923,10 +960,21 @@ impl Stage {
             joint.set_local_axis2(unit(xb));
         }
         joint.contacts_enabled = false;
-        let second = second.unwrap_or_else(|| self.world.insert_body(RigidBodyBuilder::fixed().translation(v(spot.at))));
+        // (Tied to the world: to something that is only there for that.)
+        let nail = second.is_none().then(|| self.world.insert_body(RigidBodyBuilder::fixed().translation(v(at))));
+        let Some(second) = second.or(nail) else { return };
         let made = self.world.insert_impulse_joint(first, second, joint);
         if let Some(l) = self.lives.get_mut(&id) {
-            l.joint = Some(made);
+            l.joint = Some((made, nail));
+            l.grip = Some(grip);
+        }
+    }
+    /// Undoes what `tie` did.
+    fn untie(&mut self, tied: Option<(ImpulseJointHandle, Option<RigidBodyHandle>)>) {
+        let Some((joint, nail)) = tied else { return };
+        self.world.remove_impulse_joint(joint);
+        if let Some(nail) = nail {
+            self.world.remove_body(nail);
         }
     }
 
@@ -1111,6 +1159,12 @@ impl Stage {
         }
         if !self.mirror {
             for id in self.of(Kind::Joint).to_vec() {
+                // (A body made anew has lost its joints.)
+                let lost = |s: &Self| s.lives[&id].joint.filter(|(j, _)| s.world.impulse_joints.get(*j).is_none());
+                if lost(self).is_some() {
+                    let tied = self.lives.get_mut(&id).and_then(|l| l.joint.take());
+                    self.untie(tied);
+                }
                 if self.lives[&id].joint.is_none() {
                     self.tie(id);
                 }
@@ -1621,10 +1675,16 @@ impl Stage {
             let owner = l.owner;
             self.signal(*id, "fell", vec![]);
             match owner {
-                Some(p) => {
+                Some(p) if self.person(p).is_some_and(|p| p.node == *id) => {
                     self.bring(p);
                 }
-                None => {
+                // What somebody plays may be a group around what falls: then all of it begins anew.
+                Some(p) if self.person(p).and_then(|p| self.lives.get(&p.node).map(|l| (p.node, l.node.kind))).is_some_and(|(top, kind)| kind == Kind::Group && self.branch(top).contains(id)) => {
+                    let top = self.person(p).map_or(0, |p| p.node);
+                    self.remove(top);
+                    self.bring(p);
+                }
+                _ => {
                     // (Its script hears of it first.)
                     self.signal(*id, "#remove", vec![]);
                 }

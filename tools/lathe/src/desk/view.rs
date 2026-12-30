@@ -1,7 +1,7 @@
 //! The view of the scene: looking around, choosing, the handles, laying cells, and dropping
 //! things into it.
 
-use super::{Desk, Hear, gizmo::{self, Lens, Pull, Tool, edges, hits, meets}, theme, tree::{Carried, nice}};
+use super::{Desk, Hear, gizmo::{self, Lens, Pull, Tool, edges, hits, meets}, icons::{self, Icon}, theme, tree::{Carried, nice}};
 use bevy_egui::egui::{self, Align2, Color32, Key as K, Modifiers as M, PointerButton as B, Pos2, Rect, Sense, Stroke, vec2};
 use glam::{Quat, Vec2, Vec3};
 use oz_lathe::{
@@ -12,7 +12,7 @@ use oz_lathe::{
     value::{Cell, Value},
 };
 use std::{f32::consts::{FRAC_PI_2, PI}, sync::Arc};
-use theme::{AXES, DIM, HOT};
+use theme::{AXES, DIM, HOT, Press};
 
 /// What the view remembers.
 pub struct View {
@@ -88,7 +88,6 @@ impl Desk {
         let hit = self.stage.as_ref().and_then(|s| s.2.ray(ray.0, ray.1, 500.0, &[], None)).map(|h| ray.0 + ray.1.normalize() * h.1);
         hit.or_else(|| meets(ray, Vec3::ZERO, Vec3::Y).filter(|m| m.distance(self.orbit.at) < 400.0))
     }
-    /// Brings what is chosen into the view.
     /// Brings the view to what is chosen, with room around it.
     pub(super) fn find_chosen(&mut self) {
         let mut low = Vec3::MAX;
@@ -191,25 +190,32 @@ impl Desk {
 
     fn tools(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            for (tool, word, about) in [(Tool::Pick, "PICK", "Only choose (Q)"), (Tool::Move, "MOVE", "Pull the arrows (W)"), (Tool::Turn, "TURN", "Pull the rings (E)"), (Tool::Size, "SIZE", "Pull the knobs (R)")] {
-                if theme::choice(ui, self.gizmo.tool == tool, word).on_hover_text(about).clicked() {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            for (tool, icon, word, about) in [(Tool::Pick, Icon::Pick, "PICK", "Only choose (Q)"), (Tool::Move, Icon::Move, "MOVE", "Pull the arrows (W)"), (Tool::Turn, Icon::Turn, "TURN", "Pull the rings (E)"), (Tool::Size, Icon::Size, "SIZE", "Pull the knobs (R)")] {
+                if theme::press(ui, icon, word, if self.gizmo.tool == tool { Press::On } else { Press::Quiet }).on_hover_text(about).clicked() {
                     self.gizmo.tool = tool;
                 }
             }
             ui.separator();
-            ui.toggle_value(&mut self.gizmo.own, "OWN AXES").on_hover_text("Along the thing itself, not along the world (T)");
-            ui.toggle_value(&mut self.gizmo.snap, "STEPS").on_hover_text("Everything goes in even steps. Hold Ctrl for the other way");
+            if theme::tool(ui, self.gizmo.own, None, "OWN AXES").on_hover_text("Along the thing itself, not along the world (T)").clicked() {
+                self.gizmo.own = !self.gizmo.own;
+            }
+            if theme::tool(ui, self.gizmo.snap, None, "STEPS").on_hover_text("Everything goes in even steps. Hold Ctrl for the other way").clicked() {
+                self.gizmo.snap = !self.gizmo.snap;
+            }
             ui.add_enabled(self.gizmo.snap, egui::DragValue::new(&mut self.gizmo.step).range(0.05..=10.0).speed(0.05).suffix(" m"));
             ui.separator();
             for (word, yaw, pitch, flat) in [("FREE", 0.6, -0.42, false), ("TOP", 0.0, -FRAC_PI_2, true), ("FRONT", 0.0, 0.0, true), ("SIDE", FRAC_PI_2, 0.0, true)] {
                 let on = self.orbit.flat == flat && (!flat || (self.orbit.yaw - yaw).abs() < 0.01 && (self.orbit.pitch - pitch).abs() < 0.01);
-                if theme::choice(ui, on, word).clicked() {
+                if theme::tool(ui, on, None, word).clicked() {
                     self.orbit.look(yaw, pitch, flat);
                 }
             }
             ui.separator();
-            ui.toggle_value(&mut self.view.marks, "MARKS").on_hover_text("The net on the floor, boxes, and signs of what cannot be seen (G)");
-            if !self.chosen.is_empty() && ui.button("FIND").on_hover_text("Brings what is chosen into the view (F)").clicked() {
+            if theme::press(ui, if self.view.marks { Icon::Eye } else { Icon::Shut }, "MARKS", if self.view.marks { Press::On } else { Press::Quiet }).on_hover_text("The net on the floor, boxes, and signs of what cannot be seen (G)").clicked() {
+                self.view.marks = !self.view.marks;
+            }
+            if !self.chosen.is_empty() && theme::press(ui, Icon::Find, "FIND", Press::Quiet).on_hover_text("Brings what is chosen into the view (F)").clicked() {
                 self.find_chosen();
             }
         });
@@ -313,8 +319,8 @@ impl Desk {
                 }
             }
             if own && unseen(l.node.kind) && let Some(s) = lens.spot(l.spot.at) {
-                painter.circle(s, 9.0, Color32::from_black_alpha(150), Stroke::new(1.5, if on { HOT } else { c }));
-                painter.text(s, Align2::CENTER_CENTER, l.node.kind.facts().sign, theme::heavy(10.0), if on { HOT } else { c });
+                painter.circle(s, 11.0, Color32::from_black_alpha(150), Stroke::new(1.5, if on { HOT } else { c }));
+                icons::draw(painter, Icon::Kind(l.node.kind), s, 12.0, if on { HOT } else { c });
             }
             // The reach of a light, and a path to go.
             if on && l.node.kind == Kind::Lamp {
@@ -366,12 +372,12 @@ impl Desk {
         let at = self.view.point.map_or(spot.at, |i| spot.point(points[i]));
         let (down, pressed, fine) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_pressed() && !i.modifiers.alt, i.modifiers.command));
         let was = self.gizmo.held();
-        let start = self.view.held.first().map(|h| h.3);
+        let start = self.view.held.iter().find(|h| h.0 == n.id).or(self.view.held.last()).map(|h| h.3);
         let turn = start.filter(|_| was).map_or(spot.turn, |s| s.turn);
         let (pull, over) = self.gizmo.show(painter, lens, at, turn, hand, down, pressed && r.contains_pointer(), fine);
         if self.gizmo.held() && !was {
             let size = |n: &Node| if n.kind.prop("size").is_some_and(|p| p.sort == Sort::Vec) { n.get("size") } else { Value::Flag(false) };
-            self.view.held = self.roots().iter().filter_map(|id| Some((*id, self.sheet()?.node(*id)?.place, size(self.sheet()?.node(*id)?), self.live(*id)?.spot))).collect();
+            self.view.held = self.roots().iter().filter_map(|id| Some((*id, self.sheet()?.node(*id)?.place, size(self.sheet()?.node(*id)?), self.sheet()?.spot(*id)))).collect();
             // (With a path's place held, that is what is remembered.)
             if self.view.point.is_some() && let Some(p) = path {
                 self.view.held = vec![(n.id, n.place, n.get(p), spot)];
@@ -379,7 +385,7 @@ impl Desk {
         }
         let Some(pull) = pull else { return over };
         let Some(scene) = self.sheet().cloned() else { return over };
-        let centre = self.view.held.last().map_or(at, |h| h.3.at);
+        let centre = self.view.held.iter().find(|h| h.0 == n.id).or(self.view.held.last()).map_or(at, |h| h.3.at);
         let mut edits = Vec::new();
         for (id, place, size, spot) in &self.view.held {
             let Some(mut n) = scene.node(*id).cloned() else { continue };
@@ -424,7 +430,7 @@ impl Desk {
                 ui.set_max_width(172.0);
                 ui.horizontal_wrapped(|ui| {
                     for (b, word, about) in [(Brush::Off, "MOVE IT", "Choose and move the whole grid"), (Brush::Lay, "LAY", "Click and pull to lay cells (1). Shift takes them"), (Brush::Box, "BOX", "Pull from corner to corner (2)"), (Brush::Take, "TAKE", "Takes cells away (3)")] {
-                        if theme::choice(ui, self.view.brush == b, word).on_hover_text(about).clicked() {
+                        if theme::tool(ui, self.view.brush == b, None, word).on_hover_text(about).clicked() {
                             self.view.brush = b;
                         }
                     }
@@ -446,7 +452,7 @@ impl Desk {
                         }
                     }
                 });
-                if ui.button(format!("TURN  ({})", self.view.turns as u32 * 90)).on_hover_text("Turns what is laid next (R)").clicked() {
+                if theme::press(ui, Icon::Turn, &format!("TURN  ({})", self.view.turns as u32 * 90), Press::Plain).on_hover_text("Turns what is laid next (R)").clicked() {
                     self.view.turns = (self.view.turns + 1) % 4;
                 }
             });

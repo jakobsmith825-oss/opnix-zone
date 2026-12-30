@@ -146,7 +146,7 @@ impl Desk {
                         ui.label(theme::dim(format!("In Godot: {}", f.godot)));
                     }
                     ui.add_space(6.0);
-                    if theme::hot(ui, "ADD ONE TO THE SCENE").clicked() {
+                    if theme::hot(ui, super::icons::Icon::Plus, "ADD ONE TO THE SCENE").clicked() {
                         self.space = Space::Scene;
                         self.add(oz_lathe::scene::Node::new(k, f.name), None);
                     }

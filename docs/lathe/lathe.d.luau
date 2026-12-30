@@ -187,7 +187,7 @@ declare sound: {
     --- Plays a sound: from a place, or everywhere if you name none. Volume and pitch are 1 as made.
     --- `sound.play("coin", self.at)`
     play: (name: string, at: vector?, volume: number?, pitch: number?) -> (),
-    --- Changes the song.
+    --- Changes the song. `""` is silence.
     song: (name: string) -> (),
     --- How much of the song's drums and bass is heard: 0 is calm, 1 is a fight.
     heat: (share: number) -> (),

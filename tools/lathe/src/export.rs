@@ -9,13 +9,16 @@ const MARK: &[u8; 8] = b"OZLATHE1";
 /// The mark and the length before it.
 const TAIL: u64 = 16;
 
-/// Writes the game as a program into the folder for them, and says where.
-pub fn export(project: &Project) -> io::Result<PathBuf> {
+/// Writes the game as a program into the folder for them, and says where. `name` is that of its
+/// project folder, so that two games of one title do not become one program.
+pub fn export(project: &Project, name: &str) -> io::Result<PathBuf> {
     let home = oz_arcade::save::home().ok_or_else(|| io::Error::other("there is no folder for it"))?.join("programs");
     fs::create_dir_all(&home)?;
-    let name = clean(&project.about.title);
-    let file = home.join(format!("{}{}", if name.is_empty() { "game" } else { &name }, std::env::consts::EXE_SUFFIX));
-    write(&std::env::current_exe()?, project, &file)?;
+    let file = home.join(format!("{}{}", clean(name), std::env::consts::EXE_SUFFIX));
+    // (Beside it first: when the disk is full, the one from before is still whole.)
+    let part = file.with_extension("part");
+    write(&std::env::current_exe()?, project, &part)?;
+    fs::rename(&part, &file)?;
     Ok(file)
 }
 

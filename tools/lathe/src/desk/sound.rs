@@ -1,9 +1,12 @@
 //! Where noises are made: a few waves at once, each with its sliders, and dice.
 
-use super::{Desk, Hear, inspector::{control, row}, theme};
-use bevy_egui::egui::{self, Color32, Key as K, Modifiers as M, RichText, Sense, Stroke, pos2, vec2};
+use super::{Desk, Hear, icons::Icon, inspector::{control, row}, theme};
+use bevy_egui::egui::{self, Color32, Key as K, Modifiers as M, Sense, Stroke, pos2, vec2};
 use oz_lathe::{assets::{PRESETS, Sound, TONE, Tone, tone}, doc::Shelf, value::Value};
-use theme::HOT;
+use theme::{HOT, Press};
+
+/// How wide a layer is, in points.
+const LAYER: f32 = 270.0;
 
 /// What was last seen, to play it again after a change.
 #[derive(Default)]
@@ -24,10 +27,10 @@ impl Desk {
         let mut s = was.clone();
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
-                if theme::hot(ui, "> HEAR IT").on_hover_text("Space").clicked() || !ui.ctx().text_edit_focused() && ui.input_mut(|i| i.consume_key(M::NONE, K::Space)) {
+                if theme::hot(ui, Icon::Play, "HEAR IT").on_hover_text("Space").clicked() || !ui.ctx().text_edit_focused() && ui.input_mut(|i| i.consume_key(M::NONE, K::Space)) {
                     self.hear.push(Hear::Named(name.clone()));
                 }
-                if ui.button("SHAKE IT").on_hover_text("A little different: throw the dice until you like it").clicked() {
+                if theme::press(ui, Icon::Dice, "SHAKE IT", Press::Plain).on_hover_text("A little different: throw the dice until you like it").clicked() {
                     self.sound.dice += 1;
                     s = s.shaken(self.sound.dice);
                 }
@@ -36,7 +39,7 @@ impl Desk {
             ui.horizontal_wrapped(|ui| {
                 ui.label(theme::dim("BEGIN WITH"));
                 for p in PRESETS {
-                    if ui.button(p).clicked() {
+                    if theme::press(ui, None, &p.to_uppercase(), Press::Plain).clicked() {
                         self.sound.dice += 1;
                         s = Sound::preset(p, self.sound.dice);
                     }
@@ -60,7 +63,15 @@ impl Desk {
             if r.clicked() {
                 self.hear.push(Hear::Named(name.clone()));
             }
-            row(ui, "echo", "How much the place answers.", s.echo > 0.0, |ui| { ui.add(egui::Slider::new(&mut s.echo, 0.0..=1.0).step_by(0.05)); });
+            ui.scope(|ui| {
+                ui.set_max_width(LAYER);
+                if row(ui, "echo", "How much the place answers.", s.echo > 0.0, |ui| {
+                    ui.spacing_mut().slider_width = ui.available_width() - 56.0;
+                    ui.add(egui::Slider::new(&mut s.echo, 0.0..=1.0).step_by(0.05));
+                }) {
+                    s.echo = 0.0;
+                }
+            });
             ui.separator();
             egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
                 ui.horizontal_top(|ui| {
@@ -70,11 +81,11 @@ impl Desk {
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.push_id(i, |ui| {
                                 ui.vertical(|ui| {
-                                    ui.set_width(236.0);
+                                    ui.set_width(LAYER);
                                     ui.horizontal(|ui| {
                                         theme::head(ui, &format!("LAYER {}", i + 1));
-                                        if many > 1 && ui.button("REMOVE").clicked() {
-                                            gone = Some(i);
+                                        if many > 1 {
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| if theme::sign(ui, Icon::Cross, "Takes this layer away").clicked() { gone = Some(i); });
                                         }
                                     });
                                     for p in TONE {
@@ -93,7 +104,7 @@ impl Desk {
                     if let Some(i) = gone {
                         s.tones.remove(i);
                     }
-                    if s.tones.len() < 6 && ui.button(RichText::new("+ LAYER").size(15.0)).clicked() {
+                    if s.tones.len() < 6 && theme::press(ui, Icon::Plus, "LAYER", Press::Plain).clicked() {
                         s.tones.push(Tone::from([("wave".into(), Value::from("sine")), ("pitch".into(), Value::from(330.0))]));
                     }
                 });

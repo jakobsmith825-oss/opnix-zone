@@ -41,15 +41,15 @@ impl Desk {
             row(ui, "under it", "What lies under it all.", false, |ui| pick(ui, "pad", &mut s.pad, &PADS));
             row(ui, "grit", "How hard the bass bites.", false, |ui| { ui.add(egui::Slider::new(&mut s.grit, 0.0..=1.0)); });
             row(ui, "swing", "How late the notes between the beats come.", false, |ui| { ui.add(egui::Slider::new(&mut s.swing, 0.0..=1.0)); });
-            row(ui, "pump", "The bass between the beats instead of on all of them.", false, |ui| { ui.checkbox(&mut s.pump, ""); });
+            row(ui, "pump", "The bass between the beats instead of on all of them.", false, |ui| { theme::tick(ui, &mut s.pump); });
         });
         egui::CentralPanel::default().show(ui, |ui| {
             let on = self.tune.as_ref() == Some(&name);
             ui.horizontal(|ui| {
-                if theme::hot(ui, if on { "HALT" } else { "> HEAR IT" }).clicked() {
+                if (if on { theme::hot(ui, super::icons::Icon::Halt, "HALT") } else { theme::hot(ui, super::icons::Icon::Play, "HEAR IT") }).clicked() {
                     self.tune = (!on).then(|| name.clone());
                 }
-                if ui.button("DREAM ONE").on_hover_text("A new song by chance. Again until you like it").clicked() {
+                if theme::press(ui, super::icons::Icon::Dice, "DREAM ONE", theme::Press::Plain).on_hover_text("A new song by chance. Again until you like it").clicked() {
                     self.song.dice += 1;
                     s = Song::dream(self.song.dice ^ self.clock.to_bits() as u64);
                     self.tune = Some(name.clone());

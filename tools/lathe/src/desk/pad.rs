@@ -53,7 +53,12 @@ pub(super) fn steer(mut desk: NonSendMut<Desk>, mut inputs: Query<&mut EguiInput
     let held = |b| pads.iter().any(|p| p.pressed(b));
     let tuning = stick::Tuning { deadzone: settings.get("move_deadzone"), curve: 0.6, ..default() };
     let push = |right: bool| pads.iter().map(|p| stick::shape(if right { p.right_stick() } else { p.left_stick() }, tuning)).max_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or_default();
+    // Held, it is SHIFT: a click chooses one more.
+    let more = held(G::RightThumb) && !d.held;
     let out = &mut input.events;
+    if hit(G::RightThumb) || off(G::RightThumb) {
+        out.push(Event::ModifiersChanged(if more { M::SHIFT } else { M::NONE }));
+    }
     if d.held {
         // Playing: START gives the pointer back.
         if hit(G::Start) {
@@ -115,7 +120,7 @@ pub(super) fn steer(mut desk: NonSendMut<Desk>, mut inputs: Query<&mut EguiInput
     for (b, button) in [(G::South, B::Primary), (G::West, B::Secondary)] {
         for (go, pressed) in [(hit(b), true), (off(b), false)] {
             if go {
-                out.push(Event::PointerButton { pos: at, button, pressed, modifiers: M::NONE });
+                out.push(Event::PointerButton { pos: at, button, pressed, modifiers: if more { M::SHIFT } else { M::NONE } });
             }
         }
     }
@@ -126,7 +131,7 @@ pub(super) fn steer(mut desk: NonSendMut<Desk>, mut inputs: Query<&mut EguiInput
     if hit(G::East) {
         press(out, K::Escape);
     }
-    let over = d.pane.contains(at) && matches!(d.space, Space::Scene | Space::Bench(oz_lathe::doc::Shelf::Models));
+    let over = d.folder.is_some() && !d.boxed && d.pane.contains(at) && matches!(d.space, Space::Scene | Space::Bench(oz_lathe::doc::Shelf::Models));
     if over {
         // In the view the right stick turns it, and the triggers go near and far.
         let by = glam::Vec2::new(r.x, -r.y) * 2.4 * dt;

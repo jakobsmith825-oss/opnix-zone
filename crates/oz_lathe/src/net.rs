@@ -62,6 +62,8 @@ pub struct Report {
     people: Vec<Person>,
     /// The last step the host had from each guest: their seat and the step.
     pub steps: Vec<(u8, u32)>,
+    /// How fast time goes.
+    pace: f32,
 }
 
 /// A turn of so many degrees, small.
@@ -84,7 +86,8 @@ pub fn report(stage: &Stage, act: u32, steps: Vec<(u8, u32)>) -> Report {
             props = n.kind.props().enumerate().filter(|(_, p)| p.name != "cells" && n.props.get(p.name) != base.props.get(p.name)).map(|(i, p)| (i as u8, n.get(p.name))).collect();
         }
         let same = n.place == base.place && props.is_empty() && n.hidden == base.hidden && l.shown.is_none();
-        if *id < stage.built && same {
+        // (One that somebody plays is told of, for that is not as it was made.)
+        if *id < stage.built && same && l.owner.is_none() {
             continue;
         }
         let Some(from) = names.iter().position(|s| **s == *l.from.0) else { continue };
@@ -94,7 +97,7 @@ pub fn report(stage: &Stage, act: u32, steps: Vec<(u8, u32)>) -> Report {
         });
     }
     let gone = (1..stage.built).filter(|id| !stage.lives.contains_key(id)).collect();
-    Report { act, scene: stage.scene.clone(), shots, gone, people: stage.people.clone(), steps }
+    Report { act, scene: stage.scene.clone(), shots, gone, people: stage.people.clone(), steps, pace: stage.pace }
 }
 
 /// The grids as they have become, for somebody who comes later.
@@ -231,7 +234,14 @@ fn take(stage: &mut Stage, report: &Report) {
     let built = stage.built;
     let over: Vec<Id> = stage.lives.keys().copied().filter(|id| gone.contains(id) || *id >= built && !there.contains(id)).collect();
     over.into_iter().for_each(|id| stage.remove(id));
+    // What my own hands do I know better than the host, who hears of it later.
+    let me = stage.me;
+    let own = stage.person(me).map(|p| (p.hands, p.before));
     stage.people = report.people.clone();
+    if let (Some((hands, before)), Some(p)) = (own, stage.person_mut(me)) {
+        (p.hands, p.before) = (hands, before);
+    }
+    stage.pace = if report.pace.is_finite() { report.pace } else { 1.0 };
     // What is not told of any more is as it was made.
     let usual: Vec<Id> = stage.lives.keys().copied().filter(|id| !there.contains(id)).collect();
     for id in usual {
@@ -243,6 +253,9 @@ fn take(stage: &mut Stage, report: &Report) {
             if let Some(l) = stage.lives.get_mut(&id) {
                 l.node.hidden = base.hidden;
             }
+        }
+        if let Some(l) = stage.lives.get_mut(&id) {
+            l.owner = None;
         }
     }
     for s in &report.shots {
@@ -258,7 +271,7 @@ fn take(stage: &mut Stage, report: &Report) {
         let mine = stage.me;
         let Some(l) = stage.lives.get_mut(&s.id) else { continue };
         l.node.hidden = s.hidden;
-        l.node.place.size = s.size.unwrap_or(base.place.size);
+        l.owner = s.owner;
         if let Some((speed, grounded)) = s.speed.filter(|_| s.owner != Some(mine)) {
             (l.velocity, l.walk.grounded) = (speed, grounded);
             l.walk.airborne = if grounded { 0.0 } else { 1.0 };
@@ -267,6 +280,9 @@ fn take(stage: &mut Stage, report: &Report) {
             l.clock = s.clock;
         }
         l.shown.clone_from(&s.shown);
+        // (Not put in directly: what is solid about it has to be made anew.)
+        let place = Place { size: s.size.unwrap_or(base.place.size), ..l.node.place };
+        stage.place(s.id, place);
     }
 }
 

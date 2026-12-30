@@ -139,7 +139,7 @@ Plays a sound: from a place, or everywhere if you name none. Volume and pitch ar
  `sound.play("coin", self.at)`
 
 **`sound.song(name: string)`**  
-Changes the song.
+Changes the song. `""` is silence.
 
 **`sound.heat(share: number)`**  
 How much of the song's drums and bass is heard: 0 is calm, 1 is a fight.

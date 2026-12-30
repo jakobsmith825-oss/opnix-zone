@@ -59,7 +59,7 @@ function start()
             over = true
             wait(2)
             local best = 99
-            for i, car in list do if car.player then best = math.min(best, i) end end
+            for i, car in list do if car.alive and car.player then best = math.min(best, i) end end
             local t = world.time() - 2.4
             save.best("wins", if best == 1 then save.get("wins", 0) + 1 else 0)
             if best <= 3 then game.win(`{best}. PLACE`) else game.lose(`{best}. PLACE. THE FIRST THREE COUNT`) end

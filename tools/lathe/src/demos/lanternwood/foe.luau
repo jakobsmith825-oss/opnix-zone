@@ -34,12 +34,15 @@ local function bite()
     -- It draws back first: that is the moment to roll.
     look.clip = "wind"
     wait(0.38)
+    if dead then return end
     look.clip = "strike"
     sound.play("swing", self.at, 0.5, 1.3)
     if way == "leap" then self:push(self.ahead * 5 + vec(0, 3, 0)) end
     wait(0.12)
+    if dead then return end
     if prey.alive and self:far(prey) < reach + 0.7 then prey:hurt(hits * random(0.8, 1.2), self.at) end
     wait(0.25)
+    if dead then return end
     look.clip = ""
     wait(rest * random(0.7, 1.3))
 end
@@ -48,7 +51,7 @@ local function shoot()
     self:look_at(prey)
     look.clip = "wind"
     wait(0.5)
-    if not prey.alive then return end
+    if dead or not prey.alive then return end
     self:look_at(prey)
     look.clip = "strike"
     local from = self:out(vec(0, 1.2, -0.7))
@@ -59,6 +62,7 @@ local function shoot()
     s:look_at(from + to, true)
     sound.play("bow", self.at, 0.6)
     wait(0.3)
+    if dead then return end
     look.clip = ""
     wait(rest * random(0.7, 1.3))
 end

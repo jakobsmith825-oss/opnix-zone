@@ -175,7 +175,7 @@ pub struct Clip {
 impl Clip {
     /// How a limb is turned and shifted at a moment. Eased, so that nothing jerks.
     pub fn pose(&self, limb: &str, at: f32) -> (Quat, Vec3) {
-        let at = if self.again { at.rem_euclid(self.seconds.max(0.01)) } else { at.clamp(0.0, self.seconds) };
+        let at = if self.again { at.rem_euclid(self.seconds.max(0.01)) } else { at.clamp(0.0, self.seconds.max(0.0)) };
         let mut mine: Vec<&Key> = self.keys.iter().filter(|k| k.limb == limb).collect();
         mine.sort_by(|a, b| a.at.total_cmp(&b.at));
         let (Some(first), Some(last)) = (mine.first(), mine.last()) else { return (Quat::IDENTITY, Vec3::ZERO) };
@@ -210,6 +210,33 @@ pub struct Model {
 }
 
 impl Model {
+    /// Made safe to use, whoever wrote it: movements take some time, and limbs hang from one
+    /// another without going round in a ring.
+    pub fn sane(mut self) -> Self {
+        /// The shortest and the longest movement, in seconds.
+        const TIMES: (f32, f32) = (0.05, 600.0);
+        for c in &mut self.clips {
+            c.seconds = if c.seconds.is_finite() { c.seconds.clamp(TIMES.0, TIMES.1) } else { 1.0 };
+        }
+        for i in 0..self.limbs.len() {
+            if self.hangs(&self.limbs[i].from, &self.limbs[i].name) {
+                self.limbs[i].from.clear();
+            }
+        }
+        self
+    }
+    /// Whether a limb is another one, or hangs from it over any number of others.
+    pub fn hangs(&self, limb: &str, from: &str) -> bool {
+        let mut at = limb;
+        for _ in 0..=self.limbs.len() {
+            if at == from && !at.is_empty() {
+                return true;
+            }
+            let Some(l) = self.limbs.iter().find(|l| l.name == at) else { return false };
+            at = &l.from;
+        }
+        false
+    }
     /// Of these pieces.
     pub fn of(parts: Vec<Part>) -> Self {
         Self { parts, ..Self::default() }
@@ -314,6 +341,15 @@ impl Default for Sprite {
 }
 
 impl Sprite {
+    /// Made safe to use, whoever wrote it: there is at least one picture.
+    pub fn sane(mut self) -> Self {
+        if self.frames.is_empty() {
+            self.frames = Self::default().frames;
+        }
+        let last = self.frames.len() - 1;
+        self.reels.iter_mut().for_each(|r| (r.from, r.to) = (r.from.min(last), r.to.min(last)));
+        self
+    }
     /// From rows of letters, one picture after another. (For sprites written in Rust.)
     pub fn draw(frames: &[&[&str]]) -> Self {
         Self { frames: frames.iter().map(|f| f.iter().map(|r| r.to_string()).collect()).collect(), ..Self::default() }
@@ -341,8 +377,8 @@ impl Sprite {
     pub fn frame(&self, clip: &str, seconds: f32) -> usize {
         let last = self.frames.len().saturating_sub(1);
         self.reels.iter().find(|r| r.name == clip).map_or(0, |r| {
-            let many = r.to.max(r.from) - r.from + 1;
-            r.from + (seconds.max(0.0) * r.fps) as usize % many
+            let (from, to) = (r.from.min(last), r.to.min(last));
+            from + (seconds.max(0.0) * r.fps) as usize % (to.max(from) - from + 1)
         }).min(last)
     }
 }
@@ -692,5 +728,17 @@ mod tests {
         for (i, p) in PRESETS.iter().enumerate() {
             assert!(Sound::preset(p, i as u64).tones.iter().flatten().all(|(n, v)| TONE.iter().any(|p| p.name == n && v.clone().fit(p.sort).is_some())), "{p}");
         }
+    }
+
+    #[test]
+    fn whatever_a_file_says_of_models_and_sprites_can_be_shown() {
+        let mut m = Model::of(vec![]).limb("a", "c", [0.0; 3]).limb("b", "a", [0.0; 3]).limb("c", "b", [0.0; 3]).clip("back", -2.0, false, &[(0.5, "a", [0.0; 3])]);
+        m.clips[0].pose("a", 1.0);
+        m = m.sane();
+        assert_eq!(m.pose(m.clips.first(), 1.0).len(), 4, "the body and all three limbs");
+        assert!(m.clips[0].seconds > 0.0);
+        let s = Sprite { frames: Vec::new(), ..Sprite::default() }.reel("far", usize::MAX, 0, 8.0);
+        assert_eq!(s.frame("far", 9.0), 0);
+        assert_eq!(s.sane().frames.len(), 1);
     }
 }

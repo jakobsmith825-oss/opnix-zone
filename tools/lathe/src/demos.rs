@@ -197,4 +197,60 @@ mod tests {
     fn dust_rally_can_be_won() {
         play("dust_rally", include_str!("demos/dust_rally/tour.luau"), 300, 0);
     }
+
+    #[test]
+    fn every_key_and_button_a_game_names_is_there() {
+        for p in DEMOS.iter().map(|d| (d.make)()).chain([Project::fresh("NEW")]) {
+            for a in &p.about.actions {
+                assert!(a.keys.iter().all(|k| oz_input::bind::Bind::parse(k).is_some()), "{} {}: {:?}", p.about.title, a.id, a.keys);
+                assert!(oz_input::pad::button_named(&a.pad).is_some(), "{} {}: {}", p.about.title, a.id, a.pad);
+            }
+        }
+    }
+
+    /// A demo with two players in it, at one of its scenes.
+    fn two(p: Project, scene: &str) -> Engine {
+        let mut e = Engine::new(Arc::new(p.sane()), 1, BTreeMap::new());
+        for who in 0..2 {
+            e.join(Person::new(who, "ANN", glam::Vec3::ONE));
+        }
+        e.open(scene);
+        (0..60).for_each(|_| e.step());
+        e
+    }
+
+    #[test]
+    fn it_is_lost_when_the_last_one_on_their_feet_leaves() {
+        for id in ["last_watch", "swarm"] {
+            let mut p = (DEMOS.iter().find(|d| d.id == id).unwrap().make)();
+            p.scripts.insert("knock".into(), "function start()\n    wait(3.5)\n    local h = players()[1].node\n    for i = 1, 40 do h:hurt(500, h.at) wait(0.05) end\nend\n".into());
+            let scene = p.about.start.clone();
+            p.scenes.get_mut(&scene).unwrap().add(TOP, n(Kind::Group, "Knock").runs("knock"));
+            let mut e = two(p, &scene);
+            (0..240).for_each(|_| e.step());
+            assert!(e.stage().ended.is_none(), "{id}: one still stands");
+            e.leave(1);
+            (0..240).for_each(|_| e.step());
+            assert_eq!(e.stage().ended.as_ref().map(|e| e.won), Some(false), "{id}: {:?}", e.said());
+        }
+    }
+
+    #[test]
+    fn those_who_come_into_the_crypt_together_all_have_room() {
+        let mut p = lanternwood::make();
+        p.scripts.insert("go".into(), "function start()\n    wait(0.2)\n    use(\"book\").data.came = \"vale\"\n    if self.scene ~= \"crypt\" then world.go(\"crypt\") end\nend\n".into());
+        p.scenes.get_mut("vale").unwrap().add(TOP, n(Kind::Group, "Go").runs("go"));
+        let mut e = Engine::new(Arc::new(p.sane()), 1, BTreeMap::new());
+        for who in 0..4 {
+            e.join(Person::new(who, "ANN", glam::Vec3::ONE));
+        }
+        e.open("vale");
+        (0..90).for_each(|_| e.step());
+        let s = e.stage();
+        assert_eq!(s.scene, "crypt");
+        for p in &s.people {
+            let at = s.lives[&p.node].spot.at;
+            assert!(s.room(at + glam::Vec3::Y * 0.1, 0.5, 1.4), "{} stands in the rock at {at}", p.id);
+        }
+    }
 }
