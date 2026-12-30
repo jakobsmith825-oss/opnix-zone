@@ -46,7 +46,7 @@ fn new(id: &'static str, name: &'static str, blurb: &'static str, family: Family
     PartDef {
         id, name, blurb, family, unlock, colour,
         cells: Vec::new(), sockets: Vec::new(), nodes: 1, joints: Vec::new(), gearing: Vec::new(), collide: Vec::new(), looks: Vec::new(),
-        device: None, rim: None, tie: None, density: None, lift: 0.0, sail: 0.0, drag: 0.0, bounce: 0.0, bite: 1.0, cut: 0.0, tough: 1.0, symmetric: 2,
+        device: None, rim: None, tie: None, density: None, lift: 0.0, sail: 0.0, drag: 0.0, bounce: 0.0, bite: 1.0, cut: 0.0, tough: 1.0, symmetric: 2, axle: false,
     }
 }
 
@@ -245,7 +245,8 @@ fn pulley(id: &'static str, name: &'static str, r: f32, unlock: u8) -> PartDef {
 
 fn rod(id: &'static str, name: &'static str, n: i32, unlock: u8) -> PartDef {
     let mid = vec3((n - 1) as f32 * 0.5, 0.0, 0.0);
-    let mut p = new(id, name, "Joins end to end with wheels, gears and shafts. Its sides touch nothing.", Family::Drive, unlock, DARK);
+    let mut p = new(id, name, "Joins end to end with wheels, gears and shafts. Put one on each side of a beam and it turns in the hole.", Family::Drive, unlock, DARK);
+    p.axle = true;
     for x in 0..n {
         p = p.cell(ivec3(x, 0, 0), 0);
     }
@@ -378,7 +379,7 @@ fn make() -> Vec<PartDef> {
             }
             p.hit(0, Solid::Block(vec3(3.0, 1.0, 1.0)), vec3(1.0, 0.0, 0.0), 0.85).hit(0, Solid::Block(vec3(1.0, 2.0, 1.0)), vec3(0.0, 1.5, 0.0), 0.85)
                 .look(0, Prim::Holed(3.0), vec3(1.0, 0.0, 0.0), Tint::Main)
-                .look(0, Prim::Holed(2.0), vec3(0.0, 1.5, 0.0), Tint::Main).turned(Quat::from_rotation_z(FRAC_PI_2))
+                .look(0, Prim::Holed(2.0), vec3(0.0, 1.5, 0.0), Tint::Main).turned(Quat::from_rotation_z(FRAC_PI_2)).without_inner()
         },
         {
             let mut p = new("tee", "Tee", "Three ways out.", Family::Beams, 2, GREY);
@@ -388,7 +389,7 @@ fn make() -> Vec<PartDef> {
             p.symmetric = 2;
             p.hit(0, Solid::Block(vec3(3.0, 1.0, 1.0)), vec3(1.0, 0.0, 0.0), 0.85).hit(0, Solid::Block(vec3(1.0, 2.0, 1.0)), vec3(1.0, 1.5, 0.0), 0.85)
                 .look(0, Prim::Holed(3.0), vec3(1.0, 0.0, 0.0), Tint::Main)
-                .look(0, Prim::Holed(2.0), vec3(1.0, 1.5, 0.0), Tint::Main).turned(Quat::from_rotation_z(FRAC_PI_2))
+                .look(0, Prim::Holed(2.0), vec3(1.0, 1.5, 0.0), Tint::Main).turned(Quat::from_rotation_z(FRAC_PI_2)).without_inner()
         },
         // ---------------------------------------------------------------- bricks
         brick("brick22", "Brick 2x2", 2, 2, 0, RED),
@@ -606,6 +607,8 @@ fn make() -> Vec<PartDef> {
     parts.extend(extra::make());
     parts.extend(odd::make());
     parts.extend(battle::make());
+    // A face against another stud of the same part is no face.
+    parts = parts.into_iter().map(PartDef::without_inner).collect();
     // What is known to be hard or heavy fights that way too.
     for p in &mut parts {
         match p.id {

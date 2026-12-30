@@ -13,6 +13,7 @@
 //!   archipelagos, themed random towns, and fixed maps indoors and out.
 //! * [`arsenal`] - weapons, attachments, mods and the stat pipeline.
 //! * [`content`] - enemy / structure / upgrade definitions and the [`content::Catalog`].
+//! * [`history`] - undo with branches.
 //! * [`kit`] - a ready-made arsenal games can reuse.
 //! * [`economy`] - shared stock and costs.
 //! * [`forge`] - maps players build: the prop catalogue and the map format.
@@ -30,6 +31,7 @@ pub mod content;
 pub mod economy;
 pub mod flush;
 pub mod forge;
+pub mod history;
 pub mod kit;
 pub mod lighting;
 pub mod material;

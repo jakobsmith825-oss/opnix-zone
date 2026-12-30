@@ -173,7 +173,8 @@ pub struct Contact {
 /// What moves with what.
 #[derive(Clone, Debug, Default)]
 pub struct Skeleton {
-    /// Body number of every half of every part.
+    /// Body number of every half of every part. A beam that an axle runs through has one more
+    /// entry for each of its cells: the shaft in that hole, or the beam itself.
     pub body: Vec<Vec<usize>>,
     pub bodies: usize,
     /// Joints as (part, joint index) that still have two different bodies.
@@ -192,6 +193,17 @@ impl Skeleton {
         n
     }
 }
+
+/// An axle through one beam or several side by side.
+struct Hole {
+    /// The halves on either side, which turn as one.
+    ends: [(usize, Node); 2],
+    /// Beams it goes through, and which of their cells.
+    beams: Vec<(usize, usize)>,
+}
+
+/// How hard an axle rubs in a beam's hole: like in an Axle Block.
+const HOLE_DRAG: f32 = 0.6;
 
 struct Union(Vec<usize>);
 impl Union {
@@ -261,16 +273,80 @@ impl Build {
     }
 
     pub fn skeleton(&self) -> Skeleton {
-        self.skeleton_with(&self.touching(), &self.cuts.iter().copied().collect())
+        self.skeleton_with(&self.touching(), &self.cuts.iter().copied().collect(), &[])
+    }
+
+    /// Joint `j` of part `i`: one of its own, or the hole of a beam that an axle turns in.
+    pub fn joint(&self, i: usize, j: usize) -> JointDef {
+        let d = self.parts[i].def();
+        d.joints.get(j).copied().unwrap_or_else(|| {
+            let hole = j - d.joints.len();
+            JointDef { a: d.cells[hole].node, b: d.nodes + hole as Node, at: d.cells[hole].at.as_vec3(), axis: Vec3::Z, kind: JointKind::Spin { drag: HOLE_DRAG } }
+        })
+    }
+
+    /// Every joint a part has, given how many entries [`Skeleton::body`] has for it.
+    pub fn joints_of(&self, i: usize, bodies: usize) -> impl Iterator<Item = JointDef> + '_ {
+        let d = self.parts[i].def();
+        (0..d.joints.len() + bodies.saturating_sub(d.nodes as usize)).map(move |j| self.joint(i, j))
+    }
+
+    /// Axles that run on behind a beam: they turn in its holes instead of being stuck to it.
+    /// Something must be on both sides, in one line, and at least one of the two an axle.
+    fn holes(&self, contacts: &[Contact], cuts: &HashSet<(PartId, PartId)>) -> Vec<Hole> {
+        let shaft = |(i, n): (usize, Node), dir: IVec3| {
+            let p = &self.parts[i];
+            let d = p.def();
+            match d.nodes {
+                1 => matches!(d.family, Family::Drive | Family::Wheels) && d.device.is_none() && p.orient().apply(IVec3::X).dot(dir) != 0,
+                _ => d.joints.iter().any(|j| j.b == n && matches!(j.kind, JointKind::Spin { .. }) && p.orient().applyf(j.axis).dot(dir.as_vec3()).abs() > 0.9),
+            }
+        };
+        // From a face, looking along `dir`: which half is on the other side of it?
+        let mut beyond: HashMap<(IVec3, IVec3), (usize, Node)> = HashMap::new();
+        for c in contacts {
+            let (a, b) = (self.parts[c.a.0].id, self.parts[c.b.0].id);
+            if !cuts.contains(&(a.min(b), a.max(b))) {
+                beyond.insert((c.cell, c.dir), c.a);
+                beyond.insert((c.cell + c.dir, -c.dir), c.b);
+            }
+        }
+        let mut out = Vec::new();
+        for (i, p) in self.parts.iter().enumerate().filter(|(_, p)| p.def().is_axle()) {
+            let n = p.cells().count() as i32;
+            let x = p.orient().apply(IVec3::X);
+            for (from, dir) in [(p.at, -x), (p.at + x * (n - 1), x)] {
+                let mut cell = from;
+                let mut beams = Vec::new();
+                let far = loop {
+                    let Some(next) = beyond.get(&(cell, dir)).copied() else { break None };
+                    cell += dir;
+                    let q = &self.parts[next.0];
+                    if !q.def().is_holed() || q.orient().apply(IVec3::Z).dot(dir) == 0 {
+                        break (!beams.is_empty() && shaft(next, dir)).then_some(next);
+                    }
+                    let Some(hole) = q.cells().position(|(c, _)| c == cell) else { break None };
+                    beams.push((next.0, hole));
+                };
+                let Some(far) = far else { continue };
+                // An axle on both sides finds the same hole twice.
+                if self.parts[far.0].def().is_axle() && far.0 < i { continue }
+                out.push(Hole { ends: [(i, 0), far], beams });
+            }
+        }
+        out
     }
 
     /// The skeleton once these parts have come loose from everything they touched.
     pub fn skeleton_without(&self, broken: &[bool]) -> Skeleton {
-        let left: Vec<Contact> = self.touching().into_iter().filter(|c| !broken[c.a.0] && !broken[c.b.0]).collect();
-        self.skeleton_with(&left, &self.cuts.iter().copied().collect())
+        self.skeleton_with(&self.touching(), &self.cuts.iter().copied().collect(), broken)
     }
 
-    fn skeleton_with(&self, contacts: &[Contact], cuts: &HashSet<(PartId, PartId)>) -> Skeleton {
+    fn skeleton_with(&self, contacts: &[Contact], cuts: &HashSet<(PartId, PartId)>, broken: &[bool]) -> Skeleton {
+        let whole = |i: usize| broken.get(i) != Some(&true);
+        // Found before anything broke: half an axle does not stick to the beam it turned in.
+        let holes = self.holes(contacts, cuts);
+        let turning: HashSet<(usize, usize)> = holes.iter().flat_map(|h| h.ends.iter().flat_map(|e| h.beams.iter().map(|b| (e.0.min(b.0), e.0.max(b.0))))).collect();
         let mut start = Vec::with_capacity(self.parts.len());
         let mut total = 0;
         for p in &self.parts {
@@ -280,9 +356,13 @@ impl Build {
         let mut union = Union((0..total).collect());
         for c in contacts {
             let (a, b) = (self.parts[c.a.0].id, self.parts[c.b.0].id);
-            if !cuts.contains(&(a.min(b), a.max(b))) {
+            if whole(c.a.0) && whole(c.b.0) && !cuts.contains(&(a.min(b), a.max(b))) && !turning.contains(&(c.a.0.min(c.b.0), c.a.0.max(c.b.0))) {
                 union.join(start[c.a.0] + c.a.1 as usize, start[c.b.0] + c.b.1 as usize);
             }
+        }
+        for h in &holes {
+            let [a, b] = h.ends;
+            if whole(a.0) && whole(b.0) { union.join(start[a.0] + a.1 as usize, start[b.0] + b.1 as usize) }
         }
         let mut number = HashMap::new();
         let mut s = Skeleton::default();
@@ -294,6 +374,17 @@ impl Build {
             }).collect());
         }
         s.bodies = number.len();
+        for h in &holes {
+            let end = h.ends.iter().find(|e| whole(e.0)).map(|e| s.body[e.0][e.1 as usize]);
+            for (i, hole) in &h.beams {
+                let d = self.parts[*i].def();
+                let (first, own) = (d.nodes as usize, s.body[*i][d.cells[*hole].node as usize]);
+                if s.body[*i].len() == first { s.body[*i].resize(first + d.cells.len(), own) }
+                let Some(end) = end.filter(|e| *e != own && whole(*i)) else { continue };
+                s.body[*i][first + hole] = end;
+                s.joints.push((*i, d.joints.len() + hole));
+            }
+        }
         for (i, p) in self.parts.iter().enumerate() {
             for (j, joint) in p.def().joints.iter().enumerate() {
                 let same = s.body[i][joint.a as usize] == s.body[i][joint.b as usize];
@@ -307,7 +398,7 @@ impl Build {
     pub fn assemblies(&self, s: &Skeleton) -> Vec<usize> {
         let mut union = Union((0..s.bodies).collect());
         for (i, j) in &s.joints {
-            let d = &self.parts[*i].def().joints[*j];
+            let d = self.joint(*i, *j);
             union.join(s.body[*i][d.a as usize], s.body[*i][d.b as usize]);
         }
         (0..s.bodies).map(|b| union.root(b)).collect()
@@ -340,7 +431,7 @@ impl Build {
         let mut cuts: HashSet<(PartId, PartId)> = self.cuts.iter().copied().collect();
         // Start loose from everything, then lock on one neighbour at a time.
         cuts.extend(near.iter().map(|(n, _)| (*n, id)));
-        let mut before = self.skeleton_with(&contacts, &cuts);
+        let mut before = self.skeleton_with(&contacts, &cuts, &[]);
         for (i, (n, frame)) in near.iter().enumerate() {
             let other = self.index(*n).unwrap();
             if plain && *frame && i > 0 {
@@ -351,7 +442,7 @@ impl Build {
                 }
             }
             cuts.remove(&(*n, id));
-            let after = self.skeleton_with(&contacts, &cuts);
+            let after = self.skeleton_with(&contacts, &cuts, &[]);
             if after.locked.len() > before.locked.len() {
                 cuts.insert((*n, id));
             } else {
