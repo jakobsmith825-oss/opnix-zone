@@ -373,6 +373,19 @@ const LEAVES: f32 = 0.9;
 const FROM_AFAR: f32 = 0.34;
 const FROM_CLOSE: f32 = 0.66;
 
+/// How much of the way in it comes meanwhile, and how many metres to either side have to be free
+/// of pillars for it not to look past one.
+const COMES_IN: f32 = 0.38;
+const LOOKS_PAST: f32 = 1.7;
+
+/// How far off, at most `far`, something can be looked at from with nothing sliding across it on
+/// the way in.
+fn room_to_look(floor: &crate::sim::map::Floor, at: Vec2, way: Vec2, far: f32) -> f32 {
+    let open = |out: f32| [-LOOKS_PAST, 0.0, LOOKS_PAST].iter().all(|side| floor.sees(at, at + way * out + way.perp() * *side));
+    let all_the_way = |far: f32| (0..=8).all(|n| open(far * (1.0 - COMES_IN * n as f32 / 8.0)));
+    (0..12).map(|n| far * (1.0 - n as f32 * 0.06)).find(|far| all_the_way(*far)).unwrap_or(far)
+}
+
 /// Where an entrance is looked at from, and what is looked at, `k` of the way to the shout. First
 /// from high up by the door, the whole hall with the bowls taking fire along it; then close by its
 /// feet, coming up it as it gets up; then from in front, from the floor, so that it stands over
@@ -385,7 +398,8 @@ fn staged(floor: &crate::sim::map::Floor, lord: &crate::sim::foe::Foe, hero: Vec
         // Down and in, slowly.
         let k = smooth(k / FROM_AFAR);
         let far = door.map_or(13.0, |d| d.length() - 4.2);
-        (door.map_or(front, |d| d.normalize_or(front)), far * (1.0 - 0.38 * k), 3.3 - 1.7 * k, tall * (0.75 - 0.10 * k))
+        let way = door.map_or(front, |d| d.normalize_or(front));
+        (way, room_to_look(floor, lord.at, way, far) * (1.0 - COMES_IN * k), 3.3 - 1.7 * k, tall * (0.75 - 0.10 * k))
     } else if k < FROM_CLOSE {
         let k = smooth((k - FROM_AFAR) / (FROM_CLOSE - FROM_AFAR));
         (Vec2::from_angle(2.3 - 1.2 * k).rotate(front), tall * 0.55 + 1.2, 0.25 + tall * 0.55 * k, tall * (0.25 + 0.60 * k))
