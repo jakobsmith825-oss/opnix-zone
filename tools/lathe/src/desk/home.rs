@@ -210,7 +210,7 @@ impl Desk {
 
 /// Words for scripts that take pictures: `demo 0` opens a copy of one, `space 3` a workspace,
 /// `choose 5` a node, `run`, `halt`; `program` makes the game one file of its own.
-pub const WORDS: [(&str, fn(&mut World, &[f32])); 10] = [
+pub const WORDS: [(&str, fn(&mut World, &[f32])); 11] = [
     ("demo", |w, n| {
         let p = (DEMOS[n.first().map_or(0, |k| *k as usize).min(DEMOS.len() - 1)].make)();
         w.non_send_mut::<Desk>().found(&p);
@@ -222,6 +222,15 @@ pub const WORDS: [(&str, fn(&mut World, &[f32])); 10] = [
         if let (Space::Bench(shelf), Some(i)) = (s, n.get(1)) && let Some(name) = d.project.names(shelf).into_iter().nth(*i as usize) {
             d.show(shelf, &name);
         }
+    }),
+    // The lists of the side: a new model of this sort.
+    ("newmodel", |w, n| {
+        let mut d = w.non_send_mut::<Desk>();
+        let (name, make) = oz_lathe::kit::STARTERS[n.first().map_or(0, |k| *k as usize).min(oz_lathe::kit::STARTERS.len() - 1)];
+        let m = make();
+        d.put(Shelf::Models, name, &m);
+        d.settle(false);
+        d.show(Shelf::Models, name);
     }),
     ("choose", |w, n| w.non_send_mut::<Desk>().chosen = n.iter().map(|k| *k as u32).collect()),
     ("run", |w, _| w.non_send_mut::<Desk>().play(false)),

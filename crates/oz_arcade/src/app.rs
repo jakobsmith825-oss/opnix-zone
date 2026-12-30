@@ -54,7 +54,7 @@ pub fn run(game: &'static Game, plugin: impl FnOnce(&mut App)) {
     });
     let mut pane = oz_shell::window(game.title);
     if let Some((w, h)) = size {
-        pane.resolution = WindowResolution::new(w as u32, h as u32).with_scale_factor_override(1.0);
+        pane.resolution = WindowResolution::new(w as u32, h as u32).with_scale_factor_override(std::env::var("OZ_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0));
     }
     (pane.mode, pane.present_mode) = (mode(&settings), present(&settings));
     let mut app = App::new();

@@ -43,7 +43,11 @@ impl Desk {
         match self.space {
             Space::Scene => "RIGHT MOUSE + WASD FLY   MIDDLE TURN   WHEEL ZOOM   F FIND   Q W E R TOOLS   SHIFT+A ADD".into(),
             Space::Bench(Shelf::Scripts) => "CTRL+P GO TO   CTRL+F FIND   F12 WHERE IT IS MADE   F9 STOP HERE   F5 PLAY   RIGHT CLICK FOR MORE".into(),
-            Space::Bench(Shelf::Models) => "SHIFT+A ADD A PIECE   Q W E R TOOLS   F FIND   DEL REMOVE   CTRL+D DOUBLE".into(),
+            Space::Bench(Shelf::Models) => match (self.model.clip.is_some(), self.model.hand) {
+                (true, _) => "PULL HANDS, FEET AND BODY INTO PLACE   E RINGS   SPACE PLAY   , . KEY TO KEY   CTRL+C/V COPY KEYS   DEL REMOVE",
+                (_, super::model::Hand::Shape) => "DRAG PIECES OVER THE MODEL   SHIFT CHOOSE MORE   W E R HANDLES   P DRAW   B PAINT   M BOTH SIDES   CTRL+D ONE MORE   F FIND",
+                _ => "V BACK TO SHAPING   [ ] WIDTH   M BOTH SIDES   RIGHT MOUSE TURNS   CTRL+Z TAKES BACK",
+            }.into(),
             _ => String::new(),
         }
     }

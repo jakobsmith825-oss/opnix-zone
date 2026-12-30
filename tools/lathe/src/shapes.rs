@@ -4,9 +4,9 @@
 //! that was changed is simply another.
 
 use oz_arcade::{easel::Surface, prelude::*};
-use oz_engine::sculpt::{Clay, Shape, Stain};
+use oz_engine::{net::{self, Net}, sculpt::{Clay, Shape, Stain}};
 use oz_lathe::{
-    assets::{Form, Lay, Model, Part, Sprite, Tiles, SURFACES},
+    assets::{Form, Lay, Model, Part, Sprite, Stroke, Tiles, SURFACES},
     land::Relief,
     scene::{Node, spin},
     value::light,
@@ -35,115 +35,382 @@ pub fn surface(name: &str) -> Surface {
     SURFACES.iter().position(|s| *s == name).and_then(|i| Surface::ALL.get(i)).copied().unwrap_or(Surface::Plain)
 }
 
-/// A block cut away along its length: full height behind (-z), nothing in front.
-fn wedge(sculpt: &mut Sculpt, at: Transform, tint: Vec3) {
-    let p = [Vec3::new(-0.5, -0.5, 0.5), Vec3::new(0.5, -0.5, 0.5), Vec3::new(0.5, -0.5, -0.5), Vec3::new(-0.5, -0.5, -0.5), Vec3::new(0.5, 0.5, -0.5), Vec3::new(-0.5, 0.5, -0.5)];
-    solid(sculpt, at, tint, &[&[p[0], p[1], p[4], p[5]], &[p[3], p[2], p[1], p[0]], &[p[2], p[3], p[5], p[4]], &[p[1], p[2], p[4]], &[p[3], p[0], p[5]]]);
+/// Its line with as many places as it needs to look soft, in metres. Of a tube each has the share
+/// of its length that is behind it.
+fn line(p: &Part) -> Vec<Vec3> {
+    /// Steps between two points of a soft line.
+    const STEPS: usize = 6;
+    let fine = if p.curved { net::curve(&p.line, p.form == Form::Outline, STEPS) } else { p.line.clone() };
+    // (What is spun stays on its own side of the middle, however far a curve swings out.)
+    fine.into_iter().map(|v| if p.form == Form::Spun { v.max(Vec3::new(0.0, f32::MIN, f32::MIN)) } else { v * p.size }).collect()
 }
-/// A block whose top is this wide against its foot.
-fn tower(sculpt: &mut Sculpt, at: Transform, taper: f32, tint: Vec3) {
-    let ring = |y: f32, k: f32| [Vec3::new(-0.5 * k, y, 0.5 * k), Vec3::new(0.5 * k, y, 0.5 * k), Vec3::new(0.5 * k, y, -0.5 * k), Vec3::new(-0.5 * k, y, -0.5 * k)];
-    let (f, t) = (ring(-0.5, 1.0), ring(0.5, taper.max(0.0)));
-    let mut faces: Vec<Vec<Vec3>> = (0..4).map(|i| vec![f[i], f[(i + 1) % 4], t[(i + 1) % 4], t[i]]).collect();
-    faces.push(t.to_vec());
-    faces.push(f.iter().rev().copied().collect());
-    let faces: Vec<&[Vec3]> = faces.iter().map(Vec::as_slice).collect();
-    solid(sculpt, at, tint, &faces);
+/// The places of a tube and how thick it is at each, from its middle.
+fn tube(p: &Part) -> Vec<(Vec3, f32)> {
+    let line = line(p);
+    let mut far = vec![0.0];
+    line.windows(2).for_each(|w| far.push(far[far.len() - 1] + w[0].distance(w[1])));
+    let whole = far[far.len() - 1].max(1e-6);
+    line.iter().zip(far).map(|(v, f)| (*v, (p.thick * 0.5 * (1.0 + (p.taper - 1.0) * f / whole)).max(1e-3))).collect()
 }
-/// Flat faces, each with its corners the way round that looks outward.
-fn solid(sculpt: &mut Sculpt, at: Transform, tint: Vec3, faces: &[&[Vec3]]) {
-    let (mut p, mut n, mut i) = (Vec::new(), Vec::new(), Vec::new());
-    let m = at.to_matrix();
-    for face in faces {
-        let c: Vec<Vec3> = face.iter().map(|c| m.transform_point3(*c)).collect();
-        // (A face may have shrunk to a line: take the corners that still span something.)
-        let normal = (0..c.len()).map(|k| (c[(k + 1) % c.len()] - c[k]).cross(c[(k + 2) % c.len()] - c[k])).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).unwrap_or(Vec3::Y).normalize_or(Vec3::Y);
-        let first = p.len() as u32;
-        p.extend(c.iter().map(|c| c.to_array()));
-        n.extend(c.iter().map(|_| normal.to_array()));
-        i.extend((1..c.len() as u32 - 1).flat_map(|k| [first, first + k, first + k + 1]));
+
+/// How far round edges go in, in metres, on something whose shortest side is so long.
+fn rounding(p: &Part, side: f32) -> f32 {
+    p.round.clamp(0.0, 1.0) * side * 0.5
+}
+
+/// A piece as a net, standing around its own middle.
+fn made(p: &Part) -> Net {
+    let size = p.size.max(Vec3::splat(1e-3));
+    let half = Vec3::splat(0.5);
+    // More sides for what is large.
+    let sides = if size.x.max(size.z) > 1.5 { 48 } else { 28 };
+    match p.form {
+        Form::Block => Net::block(size, rounding(p, size.min_element())),
+        Form::Ball => Net::ball(size),
+        Form::Rod | Form::Cone => {
+            let top = if p.form == Form::Cone { 0.0 } else { p.taper.max(0.0) };
+            Net::spun(&[Vec2::new(0.5, -0.5), Vec2::new(0.5 * top, 0.5)], sides).scaled(size)
+        }
+        Form::Gem => {
+            let tips = [Vec3::X, Vec3::NEG_Z, Vec3::NEG_X, Vec3::Z];
+            let faces: Vec<Vec<Vec3>> = (0..4).flat_map(|i| { let (a, b) = (tips[i], tips[(i + 1) % 4]); [vec![a, b, Vec3::Y], vec![b, a, Vec3::NEG_Y]] }).collect();
+            Net::solid(&faces).scaled(size * 0.5)
+        }
+        Form::Ring => Net::ring(size),
+        // Full height behind (-z), nothing in front.
+        Form::Wedge => {
+            let p = [Vec3::new(-0.5, -0.5, 0.5), Vec3::new(0.5, -0.5, 0.5), Vec3::new(0.5, -0.5, -0.5), -half, Vec3::new(0.5, 0.5, -0.5), Vec3::new(-0.5, 0.5, -0.5)];
+            Net::solid(&[vec![p[0], p[1], p[4], p[5]], vec![p[3], p[2], p[1], p[0]], vec![p[2], p[3], p[5], p[4]], vec![p[1], p[2], p[4]], vec![p[3], p[0], p[5]]]).scaled(size)
+        }
+        Form::Tower => {
+            let ring = |y: f32, k: f32| [Vec3::new(-0.5 * k, y, 0.5 * k), Vec3::new(0.5 * k, y, 0.5 * k), Vec3::new(0.5 * k, y, -0.5 * k), Vec3::new(-0.5 * k, y, -0.5 * k)];
+            let (f, t) = (ring(-0.5, 1.0), ring(0.5, p.taper.max(0.0)));
+            let mut faces: Vec<Vec<Vec3>> = (0..4).map(|i| vec![f[i], f[(i + 1) % 4], t[(i + 1) % 4], t[i]]).collect();
+            faces.push(t.to_vec());
+            faces.push(f.iter().rev().copied().collect());
+            Net::solid(&faces).scaled(size)
+        }
+        Form::Spun => Net::spun(&line(p).iter().map(|v| v.truncate()).collect::<Vec<_>>(), sides).scaled(size),
+        Form::Outline => Net::pushed(&line(p).iter().map(|v| v.truncate()).collect::<Vec<_>>(), size.z, rounding(p, size.z)),
+        Form::Tube => Net::tube(&tube(p), 14),
     }
-    let colors = vec![[tint.x, tint.y, tint.z, 1.0]; p.len()];
-    sculpt.net(p, n, colors, i);
+}
+
+/// A piece as it stands in its model, with its colors.
+pub fn stand(p: &Part) -> Net {
+    /// Into so many steps from foot to top is cut what is bent.
+    const STEPS: f32 = 18.0;
+    let mut net = made(p);
+    if p.is_shaped() && (p.bend.abs() > 0.5 || p.twist != 0.0) {
+        let step = p.size.y / STEPS;
+        net = net.finer(|a, b| if (a.y - b.y).abs() > step * 1.01 { 0.0 } else { f32::MAX });
+    }
+    let (foot, top) = (light(p.color), light(p.fade.unwrap_or(p.color)));
+    for (c, at) in net.color.iter_mut().zip(&net.at) {
+        *c = foot.lerp(top, (at.y / p.size.y.max(1e-3) + 0.5).clamp(0.0, 1.0));
+    }
+    if p.is_shaped() {
+        net = net.shaped(|v| p.shaped(v));
+    }
+    net.moved(spin(p.turn), p.at)
+}
+
+/// What a piece is made of comes next.
+fn stuff(sculpt: &mut Sculpt, p: &Part) {
+    if p.glow > 0.0 { sculpt.glow(p.glow) } else if p.metal { sculpt.metal(surface(&p.surface)) } else { sculpt.of(surface(&p.surface)) };
+}
+fn lay(sculpt: &mut Sculpt, net: &Net) {
+    if !net.index.is_empty() {
+        sculpt.skin(net.mesh(), Transform::IDENTITY);
+    }
 }
 
 /// A form of these measures, standing in the middle.
 pub fn form(sculpt: &mut Sculpt, form: Form, at: Transform, size: Vec3, taper: f32, tint: Vec3) {
-    let whole = at * Transform::from_scale(size);
-    match form {
-        Form::Block => { sculpt.block_at(at, size, tint); }
-        Form::Ball => { sculpt.add(Sphere::new(0.5).mesh().uv(28, 16), whole, tint); }
-        Form::Rod | Form::Cone => {
-            let top = if form == Form::Cone { 1e-3 } else { taper.max(1e-3) };
-            let mesh = ConicalFrustum { radius_top: 0.5 * top, radius_bottom: 0.5, height: 1.0 }.mesh().resolution(if size.x.max(size.z) > 1.5 { 40 } else { 24 }).build();
-            sculpt.add(mesh, whole, tint);
-        }
-        Form::Gem => {
-            let was = sculpt.at;
-            sculpt.at = was * at;
-            sculpt.gem(Vec3::ZERO, size * 0.5, tint);
-            sculpt.at = was;
-        }
-        Form::Ring => {
-            // As thick as it is high.
-            let thick = (size.y / size.x.max(1e-3) * 0.5).clamp(0.01, 0.24);
-            let mesh = Torus { minor_radius: thick, major_radius: 0.5 - thick }.mesh().minor_resolution(12).major_resolution(40).build();
-            sculpt.add(mesh, at * Transform::from_scale(Vec3::new(size.x, size.x, size.z)), tint);
-        }
-        Form::Wedge => wedge(sculpt, whole, tint),
-        Form::Tower => tower(sculpt, whole, taper, tint),
-    }
+    let p = Part { size, taper, ..Part::new(form, [0.0; 3], [1.0; 3], "white") };
+    sculpt.skin(made(&p).painted(tint).mesh(), at);
 }
 
-fn part(sculpt: &mut Sculpt, p: &Part) {
-    if p.glow > 0.0 { sculpt.glow(p.glow) } else { sculpt.of(surface(&p.surface)) };
-    form(sculpt, p.form, Transform::from_translation(p.at).with_rotation(spin(p.turn)), p.size, p.taper, light(p.color));
+/// Strokes of the brush as they lie on this limb.
+fn strokes(model: &Model, name: &str) -> Vec<Stroke> {
+    let here = |s: &Stroke| s.limb == name || name.is_empty() && !model.limbs.iter().any(|l| l.name == s.limb);
+    model.paint.iter().flat_map(|s| std::iter::once(s.clone()).chain(s.mirror.then(|| s.other_side()))).filter(here).collect()
+}
+/// Painted over; where the brush was, corners are close enough together to hold its color.
+fn brushed(net: Net, strokes: &[Stroke]) -> Net {
+    /// So many corners from the middle of a stroke to its edge, but none nearer than this, in metres.
+    const FINE: f32 = 4.0;
+    const LEAST: f32 = 0.008;
+    if strokes.is_empty() {
+        return net;
+    }
+    let boxes: Vec<(Vec3, Vec3, f32)> = strokes.iter().map(|s| { let b = s.line.iter().fold((Vec3::MAX, Vec3::MIN), |b, p| (b.0.min(*p), b.1.max(*p))); (b.0 - s.wide, b.1 + s.wide, (s.wide / FINE).max(LEAST)) }).collect();
+    let mut net = net.finer(|a, b| boxes.iter().zip(strokes).filter(|(x, s)| {
+        let (lo, hi) = (a.min(b), a.max(b));
+        if lo.cmpgt(x.1).any() || hi.cmplt(x.0).any() {
+            return false;
+        }
+        // (Long edges may cross a stroke that neither end is near.)
+        let long = a.distance(b) * 0.5;
+        Stroke { wide: s.wide + long, soft: 0.0, line: s.line.clone(), limb: String::new(), ..**s }.on((a + b) * 0.5) > 0.0
+    }).map(|(x, _)| x.2).fold(f32::MAX, f32::min));
+    for (p, c) in net.at.iter().zip(&mut net.color) {
+        for (s, x) in strokes.iter().zip(&boxes) {
+            if p.cmpge(x.0).all() && p.cmple(x.1).all() {
+                *c = c.lerp(light(s.color), s.on(*p));
+            }
+        }
+    }
+    net
+}
+
+/// The pieces of one limb as nets, holes cut and paint put on; and of which piece each is. The
+/// body has no name.
+pub fn nets(model: &Model, name: &str) -> Vec<(Part, Net)> {
+    nets_of(model, name, |_| true)
+}
+/// Only those that are asked for.
+fn nets_of(model: &Model, name: &str, which: impl Fn(&Part) -> bool) -> Vec<(Part, Net)> {
+    let parts = parts_of(model, name);
+    let strokes = strokes(model, name);
+    let boxes: Vec<(Vec3, Vec3)> = parts.iter().map(Part::bounds).collect();
+    let near = |a: usize, b: usize| boxes[a].0.cmple(boxes[b].1).all() && boxes[a].1.cmpge(boxes[b].0).all();
+    (0..parts.len()).filter(|i| !parts[*i].carve && which(&parts[*i])).map(|i| {
+        let p = &parts[i];
+        // A hole goes through what was there before it: a door set into it later stays.
+        let holes: Vec<&Part> = (i + 1..parts.len()).filter(|k| parts[*k].carve && near(i, *k)).map(|k| &parts[k]).collect();
+        let strokes: &[Stroke] = if p.glow > 0.0 { &[] } else { &strokes };
+        let net = kept(mark(&(p, &holes, strokes)), || {
+            let mut net = stand(p);
+            holes.iter().for_each(|h| net.carve(&stand(h)));
+            brushed(net, strokes)
+        });
+        (p.clone(), net)
+    }).collect()
+}
+/// A piece as it is seen, to be pointed at.
+#[derive(Clone)]
+pub struct Solid {
+    /// Which piece of the model it is.
+    pub index: usize,
+    /// The limb it hangs on, or none.
+    pub limb: String,
+    /// It is a hole: only there to be found from inside.
+    pub hole: bool,
+    /// Its form, at rest.
+    pub net: Net,
+    /// The box around it.
+    pub low: Vec3,
+    /// The other corner.
+    pub high: Vec3,
+}
+
+/// Every piece of a model on its own, those there are many of and those on the other side as well.
+pub fn solids(model: &Model) -> Vec<Solid> {
+    let every = |i: usize, p: &Part| std::iter::repeat_n(i, p.copies().len() * if p.mirror { 2 } else { 1 });
+    let from: Vec<(usize, Part)> = model.parts.iter().enumerate().flat_map(|(i, p)| every(i, p)).zip(model.all_parts()).collect();
+    let mut out = Vec::new();
+    for name in std::iter::once("").chain(model.limbs.iter().map(|l| l.name.as_str())) {
+        let here = |p: &Part| p.limb == name || name.is_empty() && !model.limbs.iter().any(|l| l.name == p.limb);
+        let mut add = |index: usize, hole: bool, net: Net| {
+            let (low, high) = net.bounds();
+            out.push(Solid { index, limb: name.into(), hole, net, low, high });
+        };
+        let mine = from.iter().filter(|f| here(&f.1));
+        mine.clone().filter(|f| !f.1.carve).zip(nets(model, name)).for_each(|(f, (_, net))| add(f.0, false, net));
+        mine.filter(|f| f.1.carve).for_each(|f| add(f.0, true, stand(&f.1)));
+    }
+    out
+}
+/// A net that was made before, or made now. While one piece of a model is being changed, all the
+/// others stay as they were.
+fn kept(mark: u64, make: impl FnOnce() -> Net) -> Net {
+    /// How many are remembered.
+    const MANY: usize = 4000;
+    thread_local!(static KEPT: std::cell::RefCell<std::collections::HashMap<u64, Net>> = std::cell::RefCell::default());
+    if let Some(n) = KEPT.with_borrow(|k| k.get(&mark).cloned()) {
+        return n;
+    }
+    let net = make();
+    KEPT.with_borrow_mut(|k| {
+        if k.len() > MANY {
+            k.clear();
+        }
+        k.insert(mark, net.clone());
+    });
+    net
+}
+/// The pieces of one limb, holes too.
+fn parts_of(model: &Model, name: &str) -> Vec<Part> {
+    model.all_parts().into_iter().filter(|p| p.limb == name || (name.is_empty() && !model.limbs.iter().any(|l| l.name == p.limb))).collect()
+}
+
+/// How far a place is from a piece, in metres; for clay. Below zero inside.
+fn felt(p: &Part) -> impl Fn(Vec3) -> f32 + Send + Sync + use<> {
+    let (p, turn) = (p.clone(), spin(p.turn).inverse());
+    let (size, half) = (p.size.max(Vec3::splat(1e-3)), p.size.max(Vec3::splat(1e-3)) * 0.5);
+    let wide = Vec2::new(half.x, half.z);
+    // Lines of what is spun go up one side and down the other, so that they enclose something.
+    let flat: Vec<Vec2> = match p.form {
+        Form::Rod | Form::Cone | Form::Spun => {
+            let up: Vec<Vec2> = if p.form == Form::Spun { line(&p).iter().map(|v| v.truncate()).collect() } else { vec![Vec2::new(0.5, -0.5), Vec2::new(if p.form == Form::Cone { 0.0 } else { 0.5 * p.taper }, 0.5)] };
+            let to = |v: Vec2| v * Vec2::new(half.x.max(half.z) * 2.0, size.y);
+            let mut out: Vec<Vec2> = up.iter().map(|v| to(*v)).collect();
+            out.extend(up.iter().rev().map(|v| to(*v) * Vec2::new(-1.0, 1.0)));
+            out
+        }
+        Form::Outline => line(&p).iter().map(|v| v.truncate()).collect(),
+        _ => Vec::new(),
+    };
+    let tube = if p.form == Form::Tube { tube(&p) } else { Vec::new() };
+    let round = rounding(&p, size.min_element());
+    let shaped = p.is_shaped() || p.form == Form::Tower;
+    // Back to what it was before it was bent, wrung and made narrower.
+    let back = move |v: Vec3, p: &Part| {
+        let mut v = v;
+        if p.bend.abs() > 0.5 {
+            let whole = p.bend.to_radians();
+            let far = size.y / whole;
+            let (x, y) = ((far - v.x) * far.signum(), (v.y + half.y) * far.signum());
+            let a = y.atan2(x) * far.signum();
+            v = Vec3::new(far - x.hypot(y) * far.signum(), a / whole * size.y - half.y, v.z);
+        }
+        let t = (v.y / size.y + 0.5).clamp(0.0, 1.0);
+        if p.twist != 0.0 {
+            v = Quat::from_rotation_y(-(p.twist * t).to_radians()) * v;
+        }
+        if p.taper != 1.0 && !matches!(p.form, Form::Rod | Form::Cone | Form::Tube) {
+            let k = (1.0 + (p.taper - 1.0) * t).max(0.05);
+            (v.x, v.z) = (v.x / k, v.z / k);
+        }
+        v
+    };
+    let slab = move |q: Vec3, r: f32| { let q = q.abs() - half + r; q.max(Vec3::ZERO).length() + q.max_element().min(0.0) - r };
+    move |v| {
+        let v = turn * (v - p.at);
+        let v = if shaped { back(v, &p) } else { v };
+        let d = match p.form {
+            Form::Block | Form::Tower => slab(v, round),
+            Form::Ball => { let (a, b) = ((v / half).length(), (v / (half * half)).length()); if b < 1e-6 { -half.min_element() } else { a * (a - 1.0) / b } }
+            Form::Gem => ((v / half).abs().element_sum() - 1.0) * half.min_element() * 0.6,
+            Form::Rod | Form::Cone | Form::Spun => {
+                let out = Vec2::new(v.x, v.z) / wide * wide.max_element();
+                net::beside(&flat, Vec2::new(out.length(), v.y)) * (wide.min_element() / wide.max_element())
+            }
+            Form::Ring => { let thick = (size.y * 0.5).min(half.x * 0.48); Vec2::new(Vec2::new(v.x, v.z / size.z * size.x).length() - (half.x - thick), v.y).length() - thick }
+            Form::Wedge => slab(v, 0.0).max((v.y * size.z + v.z * size.y) / size.y.hypot(size.z)),
+            Form::Outline => { let q = Vec2::new(net::beside(&flat, v.truncate()), v.z.abs() - half.z) + round * 0.5; q.max(Vec2::ZERO).length() + q.max_element().min(0.0) - round * 0.5 }
+            Form::Tube => tube.windows(2).map(|w| { let d = w[1].0 - w[0].0; let t = ((v - w[0].0).dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0); v.distance(w[0].0 + d * t) - (w[0].1 + (w[1].1 - w[0].1) * t) }).fold(f32::MAX, f32::min),
+        };
+        // (Wrung space is felt too long: carefully.)
+        if shaped { d * 0.7 } else { d }
+    }
 }
 
 /// How finely clay is felt through, against the size of the whole.
 const CLAY_CELLS: f32 = 44.0;
+/// A cell is at most such a share of the thinnest piece, and so much finer than usual for that.
+const THIN_CELLS: f32 = 0.6;
+const FINER: f32 = 2.6;
+
+/// The same as one lump of clay, if there is any to it.
+fn clay(model: &Model, name: &str) -> Option<Shape> {
+    let parts = parts_of(model, name);
+    let parts: Vec<&Part> = parts.iter().filter(|p| p.carve || is_clay(p)).collect();
+    let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
+    let mut clay = Clay::new(model.soft, 0.0);
+    let ink = |c: Vec3| { let c = c.clamp(Vec3::ZERO, Vec3::ONE) * 255.0; Stain((c.x as u32) << 16 | (c.y as u32) << 8 | c.z as u32, 0.0) };
+    for p in parts.iter().copied() {
+        let stain = ink(p.color);
+        let turn = spin(p.turn);
+        let half = p.size * 0.5;
+        let up = turn * Vec3::Y * half.y;
+        let (a, b) = p.bounds();
+        if !p.carve {
+            low = low.min(a);
+            high = high.max(b);
+        }
+        let wide = half.x.min(half.z);
+        match p.form {
+            _ if p.is_shaped() || p.carve => clay.own(felt(p), a, b, stain),
+            Form::Ball | Form::Gem => clay.egg(p.at, half, turn, stain),
+            Form::Rod => clay.bone(p.at - up, p.at + up, wide, wide * p.taper.max(0.05), stain),
+            Form::Cone => clay.bone(p.at - up, p.at + up, wide, wide * 0.05, stain),
+            Form::Block => clay.slab(p.at, half, (model.soft * 0.6).max(rounding(p, half.min_element() * 2.0)).min(half.min_element() * 0.9), turn, stain),
+            _ => clay.own(felt(p), a, b, stain),
+        };
+        if p.carve {
+            // (A hole has a clear edge, whatever it is cut into.)
+            clay.cut();
+        }
+    }
+    (low.x <= high.x).then(|| {
+        // (Finer for what is thin, or it would fall into crumbs; but not without end.)
+        let thin = parts.iter().filter(|p| !p.carve).map(|p| if p.form == Form::Tube { p.thick * p.taper.clamp(0.4, 1.0) } else { p.size.min_element() }).fold(f32::MAX, f32::min);
+        let whole = (high - low).max_element() / (CLAY_CELLS * model.fine);
+        let cell = whole.min((thin * THIN_CELLS).max(whole / FINER)).max(0.006);
+        let mut fired = Shape::default();
+        clay.fire(cell, &mut fired);
+        for p in parts.iter().filter(|p| p.fade.is_some() && !p.carve) {
+            let (far, turn, top) = (felt(p), spin(p.turn).inverse(), ink(p.fade.unwrap_or(p.color)));
+            fired.paint(|v, _| (top, if far(v) < cell { ((turn * (v - p.at)).y / p.size.y.max(1e-3) + 0.5).clamp(0.0, 1.0) } else { 0.0 }));
+        }
+        for s in strokes(model, name) {
+            fired.paint(|v, _| (ink(s.color), s.on(v)));
+        }
+        fired
+    })
+}
+/// What shines is put on as it is.
+fn is_clay(p: &Part) -> bool {
+    p.glow <= 0.0 && !p.carve && !p.hard
+}
+/// Neither clay nor a hole.
+fn is_set_on(p: &Part) -> bool {
+    (p.glow > 0.0 || p.hard) && !p.carve
+}
 
 /// One limb of a model; the body has no name.
 pub fn limb(model: &Model, name: &str) -> Sculpt {
     let mut out = Sculpt::new();
-    let parts: Vec<Part> = model.all_parts().into_iter().filter(|p| p.limb == name || (name.is_empty() && !model.limbs.iter().any(|l| l.name == p.limb))).collect();
     if model.soft <= 0.0 {
-        parts.iter().for_each(|p| part(&mut out, p));
+        for (p, net) in nets(model, name) {
+            stuff(&mut out, &p);
+            lay(&mut out, &net);
+        }
         return out;
     }
-    let mut clay = Clay::new(model.soft, 0.0);
-    let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
-    for p in &parts {
-        // What shines, and what has a hole, is put on as it is.
-        if p.glow > 0.0 || p.form == Form::Ring {
-            part(&mut out, p);
-            continue;
-        }
-        let c = p.color.clamp(Vec3::ZERO, Vec3::ONE) * 255.0;
-        let stain = Stain((c.x as u32) << 16 | (c.y as u32) << 8 | c.z as u32, 0.0);
-        let turn = spin(p.turn);
-        let half = p.size * 0.5;
-        let up = turn * Vec3::Y * half.y;
-        low = low.min(p.at - half.length());
-        high = high.max(p.at + half.length());
-        let wide = half.x.min(half.z);
-        match p.form {
-            Form::Ball | Form::Gem => clay.egg(p.at, half, turn, stain),
-            Form::Rod => clay.bone(p.at - up, p.at + up, wide, wide * p.taper.max(0.05), stain),
-            Form::Cone => clay.bone(p.at - up, p.at + up, wide, wide * 0.05, stain),
-            _ => clay.slab(p.at, half, (model.soft * 0.6).min(half.min_element() * 0.9), turn, stain),
-        };
+    let parts = parts_of(model, name);
+    for (p, net) in nets_of(model, name, is_set_on) {
+        stuff(&mut out, &p);
+        lay(&mut out, &net);
     }
-    if low.x <= high.x {
-        let cell = ((high - low).max_element() / CLAY_CELLS).max(0.008);
-        let mut fired = Shape::default();
-        clay.fire(cell, &mut fired);
+    if let Some(mesh) = clay(model, name).and_then(|c| c.lit.mesh()) {
+        // One lump is made of one thing: what most of it is, if they agree.
         out.plain();
-        if let Some(mesh) = fired.lit.mesh() {
-            out.skin(mesh, Transform::IDENTITY);
+        if let Some(first) = parts.iter().find(|p| is_clay(p)) && parts.iter().filter(|p| is_clay(p)).all(|p| p.surface == first.surface && p.metal == first.metal) {
+            stuff(&mut out, first);
         }
+        out.skin(mesh, Transform::IDENTITY);
     }
     out
+}
+
+/// All of a model as it stands at a moment, as nets: for pictures that are made without a screen.
+pub fn posed(model: &Model, pose: &[(String, Quat, Vec3)]) -> Vec<(Part, Net)> {
+    pose.iter().flat_map(|(limb, turn, at)| {
+        let nets = if model.soft <= 0.0 {
+            nets(model, limb)
+        } else {
+            let parts = parts_of(model, limb);
+            let mut out = nets_of(model, limb, is_set_on);
+            if let (Some(c), Some(p)) = (clay(model, limb), parts.iter().find(|p| is_clay(p))) {
+                out.push((p.clone(), Net::of(&c.lit)));
+            }
+            out
+        };
+        nets.into_iter().map(move |(p, n)| (p, n.moved(*turn, *at)))
+    }).collect()
 }
 
 /// One picture of a sprite, its pixels a metre each, its feet at 0; `thick` in pixels.
@@ -237,7 +504,7 @@ pub fn tiles<'a>(cells: &[([i16; 3], (u8, u8))], laid: &BTreeMap<[i16; 3], (u8, 
             if let Some(m) = own {
                 let was = out.at;
                 out.at = was * turned * Transform::from_translation(Vec3::NEG_Y * cell * 0.5).with_scale(Vec3::splat(cell));
-                m.all_parts().iter().for_each(|q| part(&mut out, q));
+                posed(m, &m.pose(None, 0.0)).iter().for_each(|(p, n)| { stuff(&mut out, p); lay(&mut out, n); });
                 out.at = was;
                 if t.glow > 0.0 { out.glow(t.glow) } else { out.of(surface(&t.surface)) };
                 continue;
@@ -268,9 +535,9 @@ pub fn tiles<'a>(cells: &[([i16; 3], (u8, u8))], laid: &BTreeMap<[i16; 3], (u8, 
                         i.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
                     }
                 }
-                Lay::Ramp => wedge(&mut out, turned * Transform::from_scale(Vec3::splat(cell)), tint * speck),
-                form => {
-                    let (m, size) = form.fills();
+                Lay::Ramp => form(&mut out, Form::Wedge, turned, Vec3::splat(cell), 1.0, tint * speck),
+                lay => {
+                    let (m, size) = lay.fills();
                     out.block_at(turned * Transform::from_translation(m * cell), size * cell, tint * speck);
                 }
             }

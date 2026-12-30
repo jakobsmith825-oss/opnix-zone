@@ -13,6 +13,7 @@ pub mod player;
 pub mod session;
 pub mod shapes;
 pub mod shelf;
+pub mod snap;
 pub mod tune;
 
 use std::{path::PathBuf, sync::Arc};

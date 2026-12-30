@@ -41,10 +41,11 @@ struct Skin {
 /// A shape put together from simple ones, each with a color, a surface, or its own light.
 #[derive(Clone)]
 pub struct Sculpt {
-    /// By surface; the shining parts by themselves.
-    solid: HashMap<u32, (Surface, Skin)>,
+    /// By surface, and whether it is polished metal; the shining parts by themselves.
+    solid: HashMap<(u32, bool), (Surface, Skin)>,
     shine: Skin,
     surface: Surface,
+    metal: bool,
     glow: f32,
     /// Everything added is placed in here first.
     pub at: Transform,
@@ -52,7 +53,7 @@ pub struct Sculpt {
 
 impl Default for Sculpt {
     fn default() -> Self {
-        Self { solid: HashMap::new(), shine: Skin::default(), surface: Surface::Plain, glow: 0.0, at: Transform::IDENTITY }
+        Self { solid: HashMap::new(), shine: Skin::default(), surface: Surface::Plain, metal: false, glow: 0.0, at: Transform::IDENTITY }
     }
 }
 
@@ -63,7 +64,12 @@ impl Sculpt {
 
     /// What follows is made of this.
     pub fn of(&mut self, surface: Surface) -> &mut Self {
-        (self.surface, self.glow) = (surface, 0.0);
+        (self.surface, self.metal, self.glow) = (surface, false, 0.0);
+        self
+    }
+    /// What follows is made of this, and polished: it takes its color from what is around it.
+    pub fn metal(&mut self, surface: Surface) -> &mut Self {
+        (self.surface, self.metal, self.glow) = (surface, true, 0.0);
         self
     }
     /// What follows shines this many times as bright as white.
@@ -84,7 +90,7 @@ impl Sculpt {
         };
         self.add(mesh, at, Vec3::ONE);
         let glow = self.glow;
-        let skin = if glow > 0.0 { &mut self.shine } else { &mut self.solid.entry(self.surface.layer()).or_insert_with(|| (self.surface, Skin::default())).1 };
+        let skin = if glow > 0.0 { &mut self.shine } else { &mut self.solid.entry((self.surface.layer(), self.metal)).or_insert_with(|| (self.surface, Skin::default())).1 };
         if let Some(first) = skin.colors.len().checked_sub(colors.len()) {
             for (to, c) in skin.colors[first..].iter_mut().zip(colors) {
                 let c = Vec3::new(c[0], c[1], c[2]);
@@ -103,7 +109,7 @@ impl Sculpt {
     pub fn add(&mut self, mesh: Mesh, at: Transform, tint: Vec3) -> &mut Self {
         let m = self.at.to_matrix() * at.to_matrix();
         let turn = Mat3::from_mat4(m).inverse().transpose();
-        let skin = if self.glow > 0.0 { &mut self.shine } else { &mut self.solid.entry(self.surface.layer()).or_insert_with(|| (self.surface, Skin::default())).1 };
+        let skin = if self.glow > 0.0 { &mut self.shine } else { &mut self.solid.entry((self.surface.layer(), self.metal)).or_insert_with(|| (self.surface, Skin::default())).1 };
         let (Some(VertexAttributeValues::Float32x3(p)), Some(VertexAttributeValues::Float32x3(n))) = (mesh.attribute(Mesh::ATTRIBUTE_POSITION), mesh.attribute(Mesh::ATTRIBUTE_NORMAL)) else { return self };
         let first = skin.positions.len() as u32;
         skin.positions.extend(p.iter().map(|v| m.transform_point3(Vec3::from(*v)).to_array()));
@@ -205,8 +211,8 @@ impl Sculpt {
         self
     }
 
-    fn meshes(self) -> Vec<(Option<Surface>, Mesh)> {
-        let mut out: Vec<_> = self.solid.into_values().map(|(s, skin)| (Some(s), skin.mesh(s))).collect();
+    fn meshes(self) -> Vec<(Stuff, Mesh)> {
+        let mut out: Vec<_> = self.solid.into_iter().map(|((layer, metal), (s, skin))| (Some(layer | if metal { METAL_BIT } else { 0 }), skin.mesh(s))).collect();
         if !self.shine.positions.is_empty() {
             out.push((None, self.shine.mesh(Surface::Plain)));
         }
@@ -253,7 +259,11 @@ pub enum Paint {
     Metal(Vec3),
 }
 
+/// What part of a shape is made of: a surface's number, with [`METAL_BIT`]; none shines by itself.
+type Stuff = Option<u32>;
 type Key = (u8, [i16; 3], u32);
+/// Set in the number of a surface that is polished metal.
+const METAL_BIT: u32 = 128;
 /// So many steps from see-through to solid.
 const VEILS: f32 = 20.0;
 /// Where these stand in the last number of a [`Key`].
@@ -265,9 +275,9 @@ const WHITE: i16 = SHADES as i16;
 impl Paint {
     /// Colors are rounded so that few materials do for everything; the dark ones less, for eyes
     /// tell those apart better.
-    fn key(self, surface: Option<Surface>) -> Key {
+    fn key(self, stuff: Stuff) -> Key {
         let q = |v: Vec3| v.to_array().map(|c| if c < 1.0 { (c.max(0.0).sqrt() * SHADES).round() as i16 } else { WHITE + ((c - 1.0) * 5.0).round().min(600.0) as i16 });
-        let layer = surface.map_or(99, Surface::layer);
+        let layer = stuff.unwrap_or(99);
         match self {
             Paint::Own => (0, [WHITE; 3], layer),
             Paint::Tint(c) => (0, q(c), layer),
@@ -352,7 +362,7 @@ struct Lit {
     reach: f32,
 }
 
-type Shapes = Vec<(Option<Surface>, Handle<Mesh>)>;
+type Shapes = Vec<(Stuff, Handle<Mesh>)>;
 
 /// Skies being made on another thread, and those that are ready.
 type Desk = Arc<Mutex<Option<(String, SkyMaps)>>>;
@@ -446,6 +456,7 @@ impl Easel {
         let whole = key;
         let (veil, key) = (key.2 >> VEIL_BIT, (key.0, key.1, key.2 & ((1 << VEIL_BIT) - 1)));
         let c = color_of(key);
+        let (metal, key) = (key.2 & METAL_BIT != 0, (key.0, key.1, key.2 & !METAL_BIT));
         let grain = Surface::ALL.get(key.2 as usize).filter(|s| **s != Surface::Plain).map(|s| {
             self.grains
                 .entry(key.2)
@@ -463,6 +474,7 @@ impl Easel {
             (0, 99) | (1, _) => StandardMaterial { base_color: linear(c), unlit: true, fog_enabled: false, ..default() },
             (2, _) => StandardMaterial { base_color: linear(c), unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Add, cull_mode: None, ..default() },
             (3, _) => StandardMaterial { metallic: 0.85, perceptual_roughness: 0.28, ..base },
+            _ if metal => StandardMaterial { cull_mode: Some(Face::Back), metallic: 0.9, perceptual_roughness: 0.30, ..base },
             _ => StandardMaterial { cull_mode: Some(Face::Back), ..base },
         };
         if veil > 0 && key.0 != 2 {

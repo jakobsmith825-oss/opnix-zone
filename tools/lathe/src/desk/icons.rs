@@ -73,6 +73,16 @@ pub enum Icon {
     Move,
     /// Turns.
     Turn,
+    /// Draws.
+    Pen,
+    /// Paints.
+    Brush,
+    /// What is there on both sides.
+    Both,
+    /// The key before.
+    First,
+    /// The key after.
+    Last,
     /// Makes larger.
     Size,
     /// A game one has made.
@@ -154,6 +164,11 @@ fn strokes(icon: Icon) -> &'static [S] {
         Icon::Pick => &[Loop(&[(3.6, 1.8), (12.8, 9.0), (8.6, 9.6), (11.0, 13.8), (9.0, 14.8), (6.8, 10.4), (3.6, 13.0)])],
         Icon::Move => &[Line(&[(8.0, 1.6), (8.0, 14.4)]), Line(&[(1.6, 8.0), (14.4, 8.0)]), Line(&[(6.0, 3.6), (8.0, 1.6), (10.0, 3.6)]), Line(&[(6.0, 12.4), (8.0, 14.4), (10.0, 12.4)]), Line(&[(3.6, 6.0), (1.6, 8.0), (3.6, 10.0)]), Line(&[(12.4, 6.0), (14.4, 8.0), (12.4, 10.0)])],
         Icon::Turn => &[Line(&[(12.8, 5.0), (10.4, 3.0), (7.4, 2.6), (4.4, 4.2), (2.8, 7.4), (3.6, 10.8), (6.2, 13.0), (9.6, 13.2), (12.4, 11.4), (13.4, 9.0)]), Line(&[(13.4, 1.8), (13.0, 5.4), (9.4, 5.2)])],
+        Icon::Pen => &[Loop(&[(10.6, 2.2), (13.8, 5.4), (5.6, 13.6), (2.0, 14.0), (2.4, 10.4)]), Line(&[(8.8, 4.0), (12.0, 7.2)])],
+        Icon::Brush => &[Line(&[(14.0, 2.0), (7.8, 8.4)]), Full(&[(6.2, 7.6), (8.6, 10.0), (6.6, 13.2), (1.8, 14.2), (3.6, 9.4)])],
+        Icon::Both => &[Line(&[(8.0, 1.8), (8.0, 14.2)]), Ring(3.8, 8.0, 2.4), Ring(12.2, 8.0, 2.4)],
+        Icon::First => &[Line(&[(3.6, 3.0), (3.6, 13.0)]), Full(&[(12.6, 3.0), (12.6, 13.0), (5.6, 8.0)])],
+        Icon::Last => &[Line(&[(12.4, 3.0), (12.4, 13.0)]), Full(&[(3.4, 3.0), (3.4, 13.0), (10.4, 8.0)])],
         Icon::Size => &[Loop(&[(2.0, 8.6), (7.4, 8.6), (7.4, 14.0), (2.0, 14.0)]), Line(&[(8.6, 7.4), (13.8, 2.2)]), Line(&[(9.6, 2.2), (13.8, 2.2), (13.8, 6.4)])],
         Icon::Folder => strokes(Icon::Kind(Kind::Group)),
         Icon::Leave => &[Line(&[(9.0, 2.4), (2.6, 2.4), (2.6, 13.6), (9.0, 13.6)]), Line(&[(6.4, 8.0), (14.0, 8.0)]), Line(&[(11.0, 5.0), (14.0, 8.0), (11.0, 11.0)])],
@@ -199,7 +214,7 @@ mod tests {
 
     #[test]
     fn everything_has_a_picture_that_stays_on_its_sheet() {
-        let own = [Icon::Game, Icon::Help, Icon::Play, Icon::Stop, Icon::Halt, Icon::Whole, Icon::Undo, Icon::Redo, Icon::Plus, Icon::Cross, Icon::Eye, Icon::Shut, Icon::Up, Icon::Down, Icon::Right, Icon::Left, Icon::Flip, Icon::Find, Icon::Pick, Icon::Move, Icon::Turn, Icon::Size, Icon::Folder, Icon::Leave, Icon::Back, Icon::Dice, Icon::Over, Icon::Into, Icon::Out];
+        let own = [Icon::Game, Icon::Help, Icon::Play, Icon::Stop, Icon::Halt, Icon::Whole, Icon::Undo, Icon::Redo, Icon::Plus, Icon::Cross, Icon::Eye, Icon::Shut, Icon::Up, Icon::Down, Icon::Right, Icon::Left, Icon::Flip, Icon::Find, Icon::Pick, Icon::Move, Icon::Turn, Icon::Pen, Icon::Brush, Icon::Both, Icon::First, Icon::Last, Icon::Size, Icon::Folder, Icon::Leave, Icon::Back, Icon::Dice, Icon::Over, Icon::Into, Icon::Out];
         for icon in Kind::ALL.iter().map(|k| Icon::Kind(*k)).chain(Shelf::ALL.map(Icon::Shelf)).chain(own) {
             assert!(!strokes(icon).is_empty(), "{icon:?}");
             let on = |v: f32| (0.0..=SHEET).contains(&v);

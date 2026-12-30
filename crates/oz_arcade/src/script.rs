@@ -223,6 +223,24 @@ fn step(world: &mut World, script: &mut Script) {
             script.ctrl = Some((Key::Character(word(1).into()), 1));
             script.wait = 5;
         }
+        // `press Home`, `press p`: a key for those who read messages, down and up.
+        "press" => {
+            let keys = [("End", Key::End), ("Home", Key::Home), ("Down", Key::ArrowDown), ("Up", Key::ArrowUp), ("Left", Key::ArrowLeft), ("Right", Key::ArrowRight), ("Esc", Key::Escape), ("Tab", Key::Tab), ("Back", Key::Backspace), ("Delete", Key::Delete), ("Space", Key::Space), ("Enter", Key::Enter), ("F10", Key::F10), ("F12", Key::F12)];
+            let key = keys.into_iter().find(|k| k.0 == word(1)).map_or_else(|| Key::Character(word(1).into()), |k| k.1);
+            strike(world, key);
+            script.wait = 3;
+        }
+        // The mouse is held from `down` to `up`.
+        "down" => {
+            world.resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+            clicked(world, MouseButton::Left, ButtonState::Pressed);
+            script.buttons.push((MouseButton::Left, u32::MAX));
+            script.wait = 2;
+        }
+        "up" => {
+            script.buttons.iter_mut().for_each(|b| b.1 = b.1.min(1));
+            script.wait = 2;
+        }
         "film" => {
             let dir = script.dir.join(word(1));
             world.resource_mut::<Film>().begin(dir);

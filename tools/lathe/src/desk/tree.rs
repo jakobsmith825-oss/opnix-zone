@@ -4,7 +4,7 @@
 use super::{Desk, Hear, Space, icons::{self, Icon}, theme};
 use bevy_egui::egui::{self, Key as K, Modifiers as M, RichText, Sense, vec2};
 use oz_lathe::{
-    assets::{Form, Model, Part, Song, Sound, Sprite, Tiles},
+    assets::{Song, Sound, Sprite, Tiles},
     doc::{Shelf, Sort},
     edit::Edit,
     kinds::{Group, Kind},
@@ -28,6 +28,8 @@ pub struct Tree {
     /// Which shelf is shown.
     shelf: Option<Shelf>,
     find: String,
+    /// Which whole model a new one begins as.
+    starter: usize,
 }
 
 impl Tree {
@@ -323,7 +325,13 @@ impl Desk {
                     ui.spacing_mut().button_padding.x = 28.0;
                     ui.add(egui::Button::selectable(on, words).right_text("").truncate().min_size(vec2(ui.available_width(), 23.0)).sense(Sense::click_and_drag()))
                 }).inner;
-                icons::draw(ui.painter(), Icon::Shelf(shelf), r.rect.left_center() + vec2(15.0, 0.0), 13.0, if on { HOT } else { DIM });
+                let face = if shelf == Shelf::Models && ui.is_rect_visible(r.rect) { self.face_of(ui, name) } else { None };
+                if let Some(t) = face {
+                    let at = egui::Rect::from_center_size(r.rect.left_center() + vec2(15.0, 0.0), vec2(22.0, 22.0));
+                    ui.painter().image(t, at, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                } else {
+                    icons::draw(ui.painter(), Icon::Shelf(shelf), r.rect.left_center() + vec2(15.0, 0.0), 13.0, if on { HOT } else { DIM });
+                }
                 r.dnd_set_drag_payload(Carried(shelf, name.clone()));
                 if r.dragged() && let Some(p) = ui.ctx().pointer_interact_pos() {
                     ui.ctx().debug_painter().text(p + vec2(14.0, 10.0), egui::Align2::LEFT_TOP, name, theme::heavy(12.0), HOT);
@@ -515,8 +523,12 @@ impl Desk {
         let mut done = false;
         let mut close = false;
         let modal = egui::Modal::new("naming".into()).show(ctx, |ui| {
-            ui.set_width(320.0);
+            let whole = matches!(naming.what, Named::New(Shelf::Models));
+            ui.set_width(if whole { 500.0 } else { 320.0 });
             theme::head(ui, &title);
+            if whole {
+                super::model::starters(ui, &mut self.model.boxes, &mut self.tree.starter);
+            }
             let out = theme::line(&mut naming.text, "ITS NAME").show(ui);
             out.response.response.request_focus();
             if naming.fresh {
@@ -563,7 +575,7 @@ impl Desk {
                 let text = match shelf {
                     Shelf::Scenes => json(&Scene::new(Node::new(Kind::Group, nice(&name)))),
                     Shelf::Scripts => format!("--- What this does.\n\nfunction start()\n    print(\"hello from {name}\")\nend\n"),
-                    Shelf::Models => json(&Model::of(vec![Part::new(Form::Block, [0.0, 0.5, 0.0], [1.0, 1.0, 1.0], "#ff8a30")])),
+                    Shelf::Models => json(&(oz_lathe::kit::STARTERS[self.tree.starter.min(oz_lathe::kit::STARTERS.len() - 1)].1)()),
                     Shelf::Sprites => json(&Sprite::default()),
                     Shelf::Sounds => json(&Sound::preset("coin", self.clock.to_bits() as u64)),
                     Shelf::Songs => json(&Song::dream(self.clock.to_bits() as u64)),
