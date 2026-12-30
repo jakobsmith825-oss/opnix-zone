@@ -336,8 +336,15 @@ impl Game {
 
     fn happen(&mut self) {
         if self.events.iter().filter(|e| e.waits()).count() > self.players() { return }
+        let Some((spot, road)) = self.event_spot() else { return };
+        let chance = self.rng.unit();
+        self.begin_event(pick(road, chance), spot, None);
+    }
+
+    /// Where something could happen now, near somebody and seen by nobody, and whether that is on a road.
+    pub fn event_spot(&mut self) -> Option<(Vec3, bool)> {
         let who: Vec<(Vec3, Vec3)> = std::iter::once((self.hero.at, self.hero.vel)).chain(self.mates.iter().map(|m| (m.at, m.pose.vel))).filter(|p| !Self::in_sanctuary(p.0)).collect();
-        let Some((at, vel)) = self.rng.pick(&who).copied() else { return };
+        let (at, vel) = self.rng.pick(&who).copied()?;
         // Ahead of where they are going, if they are going anywhere.
         let ahead = xz(vel);
         let fast = ahead.length();
@@ -355,10 +362,9 @@ impl Game {
             let spot = Vec3::new(p.x, y, p.y);
             if self.places.at(spot).is_none() || self.places.at(spot).is_some_and(|k| k.home(spot + Vec3::Y * 0.5).is_some() || k.people.len() > 3) || self.places.blocked(spot + Vec3::Y * 0.4, 0.8, 1.6).is_some() || Self::in_sanctuary(spot) { continue }
             if self.witnessed(spot) { continue }
-            let chance = self.rng.unit();
-            self.begin_event(pick(road, chance), spot, None);
-            return;
+            return Some((spot, road));
         }
+        None
     }
 
     /// Puts one of them somewhere.
