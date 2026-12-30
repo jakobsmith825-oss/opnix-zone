@@ -148,7 +148,7 @@ impl Desk {
             Ok((p, wrong)) => {
                 let pad = std::mem::take(&mut self.pad);
                 let clock = self.clock;
-                *self = Desk { project: Arc::new(p), folder: Some(folder), pad, clock, dressed: self.dressed, ..Desk::new() };
+                *self = Desk { project: Arc::new(p), folder: Some(folder), pad, clock, dressed: self.dressed, window: self.window, ..Desk::new() };
                 self.log = wrong.into_iter().map(|w| Said { text: w, wrong: true, place: None, times: 1 }).collect();
                 self.output = !self.log.is_empty();
                 self.scene = self.project.about.start.clone();
