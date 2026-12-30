@@ -141,6 +141,11 @@ pub fn make(
     }
 }
 
+/// How many metres it is from a place, told in a box's own measure from its middle, to the box.
+fn away(from: Vec3, half: Vec3, scales: Vec3) -> f32 {
+    ((from - from.clamp(-half, half)) * scales).length()
+}
+
 /// Each thing as fine as it needs to be from here.
 #[allow(clippy::type_complexity)]
 pub fn choose(
@@ -155,19 +160,18 @@ pub fn choose(
             continue;
         }
         let m = at.affine();
-        let scale = m.matrix3.x_axis.length();
+        // Not everything is as large in one direction as in another.
+        let scales = Vec3::new(m.matrix3.x_axis.length(), m.matrix3.y_axis.length(), m.matrix3.z_axis.length());
+        let scale = scales.max_element();
         let half = Vec3::from(aabb.half_extents);
-        let near = {
-            let p = m.inverse().transform_point3(eye.at) - Vec3::from(aabb.center);
-            (p - p.clamp(-half, half)).length() * scale
-        };
+        let near = away(m.inverse().transform_point3(eye.at) - Vec3::from(aabb.center), half, scales);
         if near > eye.other {
             if *layers != RenderLayers::layer(0) {
                 *layers = RenderLayers::layer(0);
             }
             continue;
         }
-        let small = half.length() * scale < near * pixel * 0.7;
+        let small = (half * scales).length() < near * pixel * 0.7;
         let gone = near > end || small || reach.is_some_and(|r| near > r.0 * eye.reach);
         let want = if gone { RenderLayers::none() } else { RenderLayers::layer(0) };
         if *layers != want {
@@ -370,6 +374,13 @@ pub fn coarser(mesh: &Mesh, cell: f32) -> Option<Mesh> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_flat_thing_is_as_near_as_it_is() {
+        // A cloth two millimetres thick, a third of a metre off.
+        let scales = Vec3::new(0.4, 0.2, 0.002);
+        assert!((away(Vec3::new(0.0, 0.0, 0.3) / scales, Vec3::splat(0.5), scales) - 0.299).abs() < 1e-4);
+    }
 
     #[test]
     fn a_split_box_is_all_there() {

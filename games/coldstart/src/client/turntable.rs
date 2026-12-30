@@ -1,7 +1,7 @@
 //! The thing one is looking at in the pack, held up to the light and turned round: the real one, not a
 //! picture of it. It stands so near the eye that no wall can come between.
 
-use super::{Play, easel::{Easel, key}, pages::Desk, props, scene::Shine, sky::Eye};
+use super::{Play, easel::{Easel, key}, pages::Desk, props, scene::{CLOSE, Shine}, sky::Eye};
 use bevy::prelude::*;
 use oz_core::model::{BlockModel, Paint};
 use std::f32::consts::FRAC_PI_2;
@@ -41,12 +41,12 @@ pub fn turn(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, windows: Que
     let sideways = if size.z > size.x * 1.3 { FRAC_PI_2 } else { 0.0 };
     let turned = eye.turn * Quat::from_rotation_x(0.12 + play.desk.turned.y) * Quat::from_rotation_y(sideways + spun.1.sin() * 0.7 + play.desk.turned.x) * lies;
     let at = off(NEAR) - turned * ((lo + hi) * 0.5 * k);
-    easel.light(&mut meshes, key("held up"), key(("item", item.look())), Transform { translation: at, rotation: turned, scale: Vec3::splat(k) }, || model);
+    easel.whole(&mut meshes, key("held up"), key(("item", item.look())), Transform { translation: at, rotation: turned, scale: Vec3::splat(k) }, || model);
     let wide = tall * CLOTH * play.desk.close;
-    easel.light(&mut meshes, key("cloth"), key("cloth"), Transform { translation: off(CLOTH), rotation: eye.turn, scale: Vec3::new(wide * 0.9, wide * 0.5, 0.002) }, || BlockModel::new().cube(Paint::Dark, [0.0; 3], [1.0; 3]));
+    easel.whole(&mut meshes, key("cloth"), key("cloth"), Transform { translation: off(CLOTH), rotation: eye.turn, scale: Vec3::new(wide * 0.9, wide * 0.5, 0.002) }, || BlockModel::new().cube(Paint::Dark, [0.0; 3], [1.0; 3]));
     let c = item.rare().ink().map(|c| f32::from(c) / 255.0);
     let lamp = |x: f32, y: f32, z: f32| off(NEAR) + eye.turn * Vec3::new(x, y, z);
     play.shines.clear();
-    play.shines.push(Shine { at: lamp(-0.10, 0.12, 0.12), rgb: [1.0, 0.86, 0.68], power: 0.00085, reach: 0.8 });
-    play.shines.push(Shine { at: lamp(0.14, 0.02, -0.03), rgb: [0.3 + c[0] * 0.7, 0.3 + c[1] * 0.7, 0.4 + c[2] * 0.6], power: 0.0006, reach: 0.8 });
+    play.shines.push(Shine { at: lamp(-0.10, 0.12, 0.12), rgb: [1.0, 0.86, 0.68], power: 0.0017, reach: CLOSE });
+    play.shines.push(Shine { at: lamp(0.14, 0.02, -0.03), rgb: [0.3 + c[0] * 0.7, 0.3 + c[1] * 0.7, 0.4 + c[2] * 0.6], power: 0.0009, reach: CLOSE });
 }

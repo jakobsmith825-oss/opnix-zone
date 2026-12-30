@@ -142,6 +142,9 @@ pub struct Shine {
     pub reach: f32,
 }
 
+/// A lamp that reaches no further is for what is held up to the eye, and gets its light before all others.
+pub const CLOSE: f32 = 0.8;
+
 /// There are more lamps than any machine can light by: the nearest ones get the lights there are.
 pub fn shine(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, stage: Res<Stage>, mut lights: Query<(&mut PointLight, &mut Transform)>) {
     let mut all: Vec<Shine> = play.shines.clone();
@@ -164,7 +167,7 @@ pub fn shine(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>,
             }
         }
     }
-    let weight = |s: &Shine| s.at.distance(eye.at) - s.reach * 0.7 - if (s.at - eye.at).dot(eye.dir()) > 0.0 { 4.0 } else { 0.0 };
+    let weight = |s: &Shine| if s.reach <= CLOSE { f32::MIN } else { s.at.distance(eye.at) - s.reach * 0.7 - if (s.at - eye.at).dot(eye.dir()) > 0.0 { 4.0 } else { 0.0 } };
     all.sort_by(|a, b| weight(a).total_cmp(&weight(b)));
     let most = worth.lights();
     let edge = all.get(most).map_or(f32::MAX, weight);

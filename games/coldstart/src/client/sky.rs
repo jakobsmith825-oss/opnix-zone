@@ -84,7 +84,7 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
         CascadeShadowConfigBuilder { num_cascades: 2, maximum_distance: 70.0, first_cascade_far_bound: 16.0, ..default() }.build(), Transform::from_translation(EMBER + Vec3::Y * 0.42).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     commands.spawn((
-        WorldEye { rows: 0, detail: std::env::var("COLDSTART_DETAIL").ok().and_then(|d| d.parse().ok()) }, bevy::camera::Hdr, Projection::Perspective(PerspectiveProjection { fov: 1.2, near: 0.03, far: 380.0, ..default() }),
+        WorldEye { rows: 0, detail: None }, bevy::camera::Hdr, Projection::Perspective(PerspectiveProjection { fov: 1.2, near: 0.03, far: 380.0, ..default() }),
         Bloom { intensity: 0.24, low_frequency_boost: 0.5, high_pass_frequency: 0.8, prefilter: BloomPrefilter { threshold: 1.1, threshold_softness: 0.4 }, composite_mode: BloomCompositeMode::Additive, ..Bloom::NATURAL },
         Retro { levels: 255.0, strength: 0.0, grain: 0.018, ..default() }, DistanceFog { color: Color::BLACK, falloff: FogFalloff::Linear { start: 4.0, end: 120.0 }, ..default() }, Transform::default(),
     )).with_children(|eye| {

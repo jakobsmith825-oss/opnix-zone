@@ -29,6 +29,7 @@ struct Ask {
     shape: u64,
     at: Transform,
     shadow: bool,
+    whole: bool,
 }
 
 #[derive(Resource, Default)]
@@ -42,13 +43,17 @@ pub struct Easel {
 impl Easel {
     /// Asks for something: `id` is the one it is, `shape` what it looks like, drawn once.
     pub fn put(&mut self, meshes: &mut Assets<Mesh>, id: u64, shape: u64, at: Transform, model: impl FnOnce() -> BlockModel) {
-        self.lay(meshes, id, shape, at, true, model);
+        self.lay(meshes, id, shape, at, (true, false), model);
     }
     /// The same for what throws no shadow: hands, and small things.
     pub fn light(&mut self, meshes: &mut Assets<Mesh>, id: u64, shape: u64, at: Transform, model: impl FnOnce() -> BlockModel) {
-        self.lay(meshes, id, shape, at, false, model);
+        self.lay(meshes, id, shape, at, (false, false), model);
     }
-    fn lay(&mut self, meshes: &mut Assets<Mesh>, id: u64, shape: u64, at: Transform, shadow: bool, model: impl FnOnce() -> BlockModel) {
+    /// What is looked at closely: no shadow, and never drawn any coarser than it was made.
+    pub fn whole(&mut self, meshes: &mut Assets<Mesh>, id: u64, shape: u64, at: Transform, model: impl FnOnce() -> BlockModel) {
+        self.lay(meshes, id, shape, at, (false, true), model);
+    }
+    fn lay(&mut self, meshes: &mut Assets<Mesh>, id: u64, shape: u64, at: Transform, (shadow, whole): (bool, bool), model: impl FnOnce() -> BlockModel) {
         if !at.translation.is_finite() { return }
         let frame = self.frame;
         self.shapes.entry(shape).or_insert_with(|| {
@@ -56,7 +61,7 @@ impl Easel {
             b.model(&model());
             ([b.lit, b.glow].map(|m| (!m.is_empty()).then(|| meshes.add(m.build()))), frame)
         }).1 = frame;
-        self.asks.push(Ask { id, shape, at, shadow });
+        self.asks.push(Ask { id, shape, at, shadow, whole });
     }
 }
 
@@ -75,6 +80,7 @@ pub fn hang(mut commands: Commands, mut easel: ResMut<Easel>, stage: Res<Stage>,
             let Some(m) = m else { continue };
             let mut c = commands.spawn((Mesh3d(m.clone()), ChildOf(root), AtMost(2)));
             if i == 0 { c.insert(MeshMaterial3d(surfaces.material.clone())); } else { c.insert((MeshMaterial3d(stage.glow.clone()), AsItIs)); }
+            if a.whole { c.insert(AsItIs); }
             if i == 1 || !a.shadow { c.insert(NotShadowCaster); }
         }
         if let Some(old) = e.shown.insert(a.id, Shown { shape: a.shape, entity: root, now: true }) { commands.entity(old.entity).despawn() }

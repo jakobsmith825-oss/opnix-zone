@@ -38,7 +38,7 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use options::{Do, Options, Set};
-use oz_engine::{clipboard, eye::WorldEye, lod::Looked, pace::Worth, present::{Picture, PresentPlugin}, start::{EnginePlugin, present_mode, window_mode}};
+use oz_engine::{clipboard, eye::WorldEye, pace::Worth, present::{Picture, PresentPlugin}, start::{EnginePlugin, present_mode, window_mode}};
 use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, LookStick, Rumble, nav::Repeat, shape};
 use oz_net::rendezvous::Boards;
 use pages::{Desk, Front, Open, Wants};
@@ -757,16 +757,15 @@ fn bright(o: Res<Options>, mut commands: Commands, eyes: Query<Entity, With<Worl
 }
 
 /// How much is drawn, by what was chosen or by how well the machine keeps up.
-fn weigh(o: Res<Options>, time: Res<Time<Real>>, eye: Res<Eye>, mut looked: ResMut<Looked>, mut w: ResMut<Worth>, screens: Query<&bevy::window::Monitor>, mut point: ResMut<PointLightShadowMap>, mut moon: ResMut<DirectionalLightShadowMap>) {
-    w.screens(screens.iter());
+fn weigh(o: Res<Options>, w: Res<Worth>, mut eyes: Query<&mut WorldEye>, mut point: ResMut<PointLightShadowMap>, mut moon: ResMut<DirectionalLightShadowMap>, mut last: Local<Option<usize>>) {
     let asked = std::env::var("COLDSTART_DETAIL").ok().and_then(|d| d.parse().ok());
-    let changed = w.watch(asked.or_else(|| (o.n(Set::Detail) as usize).checked_sub(1)), time.delta_secs());
-    if changed || w.is_added() {
-        point.size = [256, 512, 1024][w.level.min(2)];
-        moon.size = [512, 1024, 2048][w.level.min(2)];
-    }
+    // The eye watches how the machine keeps up, and is the only one to: it is told what was chosen.
+    for mut e in &mut eyes { e.detail = asked.or_else(|| (o.n(Set::Detail) as usize).checked_sub(1)) }
     let level = w.level.min(2);
-    *looked = Looked { at: eye.at, pixel: 1.37 / 1080.0 * [2.6, 1.6, 1.0][level], end: eye.far, reach: [0.6, 0.85, 1.0][level], ..default() };
+    if last.replace(level) != Some(level) {
+        point.size = [256, 512, 1024][level];
+        moon.size = [512, 1024, 2048][level];
+    }
 }
 
 /// What everything written is written on.
