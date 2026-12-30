@@ -7,7 +7,7 @@
 use crate::{
     arenas::{Arena, Feature, arena, planet},
     kit::{Card, Kit},
-    rules::{Effect, LOW, Trigger, Twist},
+    rules::{BEAT, CALM_SECONDS, COMBO_SECONDS, Effect, LOW, ON_BEAT, Trigger, Twist},
 };
 use bevy::prelude::Vec2;
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,9 @@ pub const LATE: f32 = 45.0;
 pub const NEEDLE: f32 = 1.15;
 pub const RIP_SECONDS: f32 = 4.5;
 const FALL_SECONDS: f32 = 2.4;
+/// The first of these seconds go by at this speed.
+const SLOW_SECONDS: f32 = 0.32;
+const SLOW: f32 = 0.3;
 pub const OVER_SECONDS: f32 = 4.0;
 /// Points to win.
 pub const NEED: u8 = 3;
@@ -74,6 +77,10 @@ pub enum Kind {
     Open,
     /// All together against the BIG ONE, so many times beaten before.
     Giant(u8),
+    /// In a cup: which, and which round of it.
+    Cup(u8, u8),
+    /// On the way down: which floor.
+    Deep(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +145,8 @@ pub struct Tally {
     pub perfects: u16,
     pub powers: u16,
     pub pickups: u16,
+    /// The longest row of blows.
+    pub combo: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -175,6 +184,15 @@ pub struct Top {
     /// Dashes still to come by themselves.
     pub rush: u8,
     pub leap: f32,
+    /// Seconds its lock still rusts.
+    pub rust: f32,
+    /// Blows in a row, and how long until that is forgotten.
+    pub combo: u8,
+    pub combo_left: f32,
+    /// Since somebody last touched it.
+    pub calm: f32,
+    /// The special goes off again in so many seconds.
+    encore: f32,
     pub ripped: bool,
     pub risen: bool,
     pub end: Option<End>,
@@ -215,6 +233,13 @@ pub enum Stuff {
     Echo,
     /// Lightning, soon.
     Bolt,
+    Bloom,
+    Turret,
+    /// What a turret spits.
+    Seed,
+    Hedge,
+    /// A ring that widens.
+    Toll,
 }
 
 /// Something in the dish that is not a top.
@@ -260,6 +285,15 @@ pub enum What {
     Leech,
     Blink,
     Won,
+    /// Time stands still for somebody.
+    Stop,
+    Hook,
+    Toll,
+    Bloom,
+    /// The third blow in a row, or more: how many.
+    Combo,
+    /// Blown out from the middle.
+    Pulse,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -299,7 +333,20 @@ pub struct Battle {
     kits: Vec<std::sync::Arc<Kit>>,
 }
 
-/// What stands in the dish and never moves changes hands without a fuss.
+/// Seeds a pod spits each second, and how fast a ring of sound widens in m/s.
+const TURRET_RATE: f32 = 1.1;
+const TOLL_SPEED: f32 = 3.6;
+/// Every so many floors somebody waits who does not let everybody by.
+pub const BOSS_EVERY: u8 = 10;
+pub fn boss(floor: u8) -> bool {
+    floor > 0 && floor.is_multiple_of(BOSS_EVERY)
+}
+
+/// Whether this moment of a round is on the beat.
+pub fn on_beat(clock: f32) -> bool {
+    clock.rem_euclid(BEAT) < ON_BEAT
+}
+/// The way from one to the other.
 fn toward(from: Vec2, to: Vec2) -> Vec2 {
     (to - from).normalize_or(Vec2::X)
 }
@@ -330,7 +377,7 @@ impl Battle {
             .into_iter()
             .map(|(who, card, team)| Top {
                 who, card, team, hands: Hands::default(), pos: Vec2::ZERO, vel: Vec2::ZERO, y: 0.0, vy: 0.0, spin: 100.0, lock: 0.0, charge: 0.0, wind: 100.0, dash: 0.0, way: Vec2::X, guard: 0.0, slamming: false, stun: 0.0, haste: 0.0, ghost: 0.0, heavy: 0.0, big: 0.0,
-                anchor: 0.0, burn: 0.0, chill: 0.0, might: 0.0, plates: 0, rush: 0, leap: 0.0, ripped: false, risen: false, end: None, ended: 0.0, tally: Tally::default(), cool: Vec::new(), touch: 0.0, dodged: 0.0, past: Vec::new(), by: 255,
+                anchor: 0.0, burn: 0.0, chill: 0.0, might: 0.0, plates: 0, rush: 0, leap: 0.0, rust: 0.0, combo: 0, combo_left: 0.0, calm: 0.0, encore: 0.0, ripped: false, risen: false, end: None, ended: 0.0, tally: Tally::default(), cool: Vec::new(), touch: 0.0, dodged: 0.0, past: Vec::new(), by: 255,
             })
             .collect();
         let mut b = Self { site, arena, kind, stage: Stage::Rip, t: 0.0, clock: 0.0, round: 0, tops, things: Vec::new(), score: [0; 4], log: Vec::new(), count: 0, still: 0.0, pickup: PICKUP_EVERY * 0.6, dice: seed | 1, left: 0.0, kits: Vec::new() };
@@ -365,7 +412,11 @@ impl Battle {
         matches!(self.stage, Stage::Over(_)) && self.t > OVER_SECONDS
     }
     pub fn need(&self) -> u8 {
-        if matches!(self.kind, Kind::Giant(_)) { 1 } else { NEED }
+        match self.kind {
+            Kind::Giant(_) => 1,
+            Kind::Deep(floor) => if boss(floor) { NEED } else { 2 },
+            _ => NEED,
+        }
     }
     /// How far up the needle is, 0..1.
     pub fn needle(&self) -> f32 {
@@ -373,11 +424,15 @@ impl Battle {
     }
     pub fn radius(&self, i: usize) -> f32 {
         let t = &self.tops[i];
-        self.kits[i].radius * if t.big > 0.0 { 1.5 } else { 1.0 } * if t.who == Who::Giant { 2.1 } else { 1.0 }
+        self.kits[i].radius * self.grown(i, 0.006) * if t.big > 0.0 { 1.5 } else { 1.0 } * if t.who == Who::Giant { 2.1 } else { 1.0 }
     }
     fn mass(&self, i: usize) -> f32 {
         let t = &self.tops[i];
-        self.kits[i].mass * if t.heavy > 0.0 { 3.0 } else { 1.0 } * if t.big > 0.0 { 1.4 } else { 1.0 } * if t.who == Who::Giant { 6.0 } else { 1.0 } * if t.guarding() { 2.2 } else { 1.0 }
+        self.kits[i].mass * self.grown(i, 0.022) * if t.heavy > 0.0 { 3.0 } else { 1.0 } * if t.big > 0.0 { 1.4 } else { 1.0 } * if t.who == Who::Giant { 6.0 } else { 1.0 } * if t.guarding() { 2.2 } else { 1.0 }
+    }
+    /// What a sapling has put on by now.
+    fn grown(&self, i: usize, a_second: f32) -> f32 {
+        if self.kits[i].has(Twist::Sapling) { 1.0 + self.clock.min(35.0) * a_second } else { 1.0 }
     }
     /// How far the blast that destroys worlds reaches, and other blasts.
     pub fn reach(power: f32) -> f32 {
@@ -413,6 +468,7 @@ impl Battle {
             (t.pos, t.vel, t.y, t.vy) = (at * r * 0.72, Vec2::ZERO, 0.9, 0.0);
             (t.spin, t.lock, t.wind, t.dash, t.guard, t.slamming) = (spin, 0.0, 100.0, 0.0, 0.0, false);
             (t.stun, t.haste, t.ghost, t.heavy, t.big, t.anchor, t.burn, t.chill, t.might) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            (t.rust, t.combo, t.combo_left, t.calm, t.encore) = (0.0, 0, 0.0, 0.0, 0.0);
             (t.plates, t.rush, t.leap, t.ripped, t.end, t.ended, t.touch, t.dodged, t.by) = (0, 0, 0.0, false, None, 0.0, 0.0, 0.0, 255);
             t.way = -at;
             // What was charged up is worth something in the next round too.
@@ -433,8 +489,13 @@ impl Battle {
 
     // ---- Time ---------------------------------------------------------------------------------
 
+    /// The moment somebody falls, seen slowly.
+    pub fn slow(&self) -> bool {
+        matches!(self.stage, Stage::Fall(..) | Stage::Over(_)) && self.t < SLOW_SECONDS
+    }
+
     pub fn step(&mut self, dt: f32) {
-        self.left += dt;
+        self.left += dt * if self.slow() { SLOW } else { 1.0 };
         for _ in 0..MOST_STEPS {
             if self.left < H {
                 return;
@@ -486,6 +547,10 @@ impl Battle {
             let perfect = self.tops[i].might > 0.0;
             self.tops[i].might = 0.0;
             self.fire(i, Trigger::Launch, None, 0);
+            let own = self.score[self.tops[i].team as usize % 4];
+            if self.score.iter().any(|s| *s > own) {
+                self.fire(i, Trigger::Behind, None, 0);
+            }
             if perfect {
                 self.fire(i, Trigger::Perfect, None, 0);
             }
@@ -581,6 +646,9 @@ impl Battle {
                     self.still = 0.16;
                     self.fx(What::Power, i, at, to, 1.0);
                     self.fire(i, Trigger::Power, None, 0);
+                    if kit.has(Twist::Encore) {
+                        self.tops[i].encore = 1.1;
+                    }
                 }
             }
             Press::Trick => {
@@ -633,15 +701,74 @@ impl Battle {
     }
 
     fn act(&mut self, i: usize, effect: Effect, foe: Option<usize>, deep: u8) {
+        let effect = match effect {
+            Effect::Fire(n) if self.kits[i].has(Twist::Arsonist) => Effect::Fire(n * 1.5),
+            Effect::Burn(s) if self.kits[i].has(Twist::Arsonist) => Effect::Burn(s * 1.5),
+            other => other,
+        };
         let foe = foe.filter(|f| self.tops[*f].up()).or_else(|| self.nearest(i));
         let (at, way, r) = (self.tops[i].pos, self.tops[i].way, self.radius(i));
         let kit = self.kits[i].clone();
         let full = kit.spin * self.tops[i].gift();
+        // (A giant's hands are too large for gardening.)
+        let lasts = if kit.has(Twist::Gardener) { 2.0 } else { 1.0 };
         let thing = |what, left: f32, power: f32, r: f32| Thing { what, owner: i as u8, at, vel: Vec2::ZERO, left, power, r };
         let t = &mut self.tops[i];
         match effect {
             Effect::Spin(n) => t.spin = (t.spin + n).min(full * 1.1),
             Effect::Charge(n) => t.charge = (t.charge + n).min(kit.full),
+            Effect::Bloom(n) => {
+                // (Never where it already is: one has to fetch it.)
+                let turn = Vec2::from_angle(self.roll() * TAU) * (0.7 + self.roll() * 0.5);
+                let at = (at + turn).clamp_length_max(self.arena().radius * 0.75);
+                self.fx(What::Bloom, i, at, at, n);
+                self.throw(Thing { at, ..thing(Stuff::Bloom, 8.0 * lasts, n, 0.26) });
+            }
+            Effect::Turret(n) => {
+                self.fx(What::Bloom, i, at, at, n);
+                self.throw(Thing { at: at - way * (r + 0.1), ..thing(Stuff::Turret, 6.5 * lasts, n, 0.2) });
+            }
+            Effect::Hedge(s) => self.throw(Thing { at: at - way * (r + 0.35), ..thing(Stuff::Hedge, s * lasts, 0.0, 0.3) }),
+            Effect::Stop(s) => {
+                let foes: Vec<usize> = (0..self.tops.len()).filter(|f| self.foes(i, *f)).collect();
+                for f in foes {
+                    let k = if self.tops[f].who == Who::Giant { 0.35 } else { 1.0 };
+                    let t = &mut self.tops[f];
+                    if t.stun <= 0.0 {
+                        (t.stun, t.vel, t.dash, t.rush) = (s * k, Vec2::ZERO, 0.0, 0);
+                        let to = t.pos;
+                        self.fx(What::Stop, i, at, to, s);
+                    }
+                }
+            }
+            Effect::Hook(n) => {
+                if let Some(f) = foe && self.tops[f].ghost <= 0.0 {
+                    let to = self.tops[f].pos;
+                    self.fx(What::Hook, i, at, to, n);
+                    let k = if self.tops[f].who == Who::Giant { 0.2 } else { 1.0 };
+                    self.tops[f].vel = (at - to).clamp_length_max(2.2) * 2.6 * k;
+                    self.tops[f].dash = 0.0;
+                    self.hurt(i, f, n, 0.3, false, deep);
+                }
+            }
+            Effect::Toll(n) => {
+                self.fx(What::Toll, i, at, at, n);
+                self.throw(thing(Stuff::Toll, 0.75, n, 0.3));
+            }
+            Effect::Rust(s) => if let Some(f) = foe { self.tops[f].rust = self.tops[f].rust.max(s) },
+            Effect::Tax(n) => if let Some(f) = foe { self.tops[f].wind = (self.tops[f].wind - n).max(0.0) },
+            Effect::Drain(n) => {
+                if let Some(f) = foe {
+                    let n = n.min(self.tops[f].charge);
+                    self.tops[f].charge -= n;
+                    self.tops[i].charge = (self.tops[i].charge + n * 0.5).min(kit.full);
+                }
+            }
+            Effect::Gamble(n) => {
+                let k = (self.roll() * 6.0) as usize;
+                let what = [Effect::Spin(n), Effect::Charge(n * 3.0), Effect::Might(n * 7.0), Effect::Shield(1.0), Effect::Nova(n * 1.3), Effect::Haste(n * 0.4)][k % 6];
+                self.act(i, what, foe, deep + 1);
+            }
             Effect::Wind(n) => t.wind = (t.wind + n).min(100.0),
             Effect::Mend(n) => t.lock = (t.lock - n).max(0.0),
             Effect::Shield(n) => t.plates = (t.plates + n.round() as u8).min(5),
@@ -713,7 +840,7 @@ impl Battle {
             }
             Effect::Rattle(n) => {
                 if let Some(f) = foe {
-                    self.tops[f].lock += n / self.kits[f].guard;
+                    self.tops[f].lock += n / self.kits[f].guard * if kit.has(Twist::Locksmith) { 1.33 } else { 1.0 };
                     self.check(f, i);
                 }
             }
@@ -763,6 +890,7 @@ impl Battle {
 
     fn bolt(&mut self, i: usize, f: usize, n: f32, deep: u8) {
         let (from, to) = (self.tops[i].pos, self.tops[f].pos);
+        let n = if self.kits[i].has(Twist::Stormcaller) { n * 1.5 } else { n };
         self.fx(What::Bolt, i, from, to, n);
         self.hurt(i, f, n, 0.3, false, deep);
     }
@@ -804,6 +932,9 @@ impl Battle {
         if ki.has(Twist::Glass) { n *= 1.33 }
         if kf.has(Twist::Glass) { n *= 1.33 }
         if me.who == Who::Giant { n *= 1.35 }
+        if ki.has(Twist::Metronome) && on_beat(self.clock) { n *= 1.5 }
+        if ki.has(Twist::Executioner) && self.tops[f].share(&kf) < 0.4 { n *= 1.5 }
+        if ki.has(Twist::Opportunist) && self.tops[f].stun > 0.0 { n *= 1.5 }
         n /= kf.guard;
         if self.tops[f].guarding() {
             n *= if ki.has(Twist::Piercing) { 0.62 } else { 0.28 };
@@ -812,11 +943,15 @@ impl Battle {
             self.tops[f].plates -= 1;
             let at = self.tops[f].pos;
             self.fx(What::Plate, f, at, at, 1.0);
+            if deep < DEEPEST {
+                self.fire(f, Trigger::Plate, Some(i), deep + 1);
+            }
             return 0.0;
         }
         let t = &mut self.tops[f];
         t.spin -= n * (INTO_SPIN * 0.6 + spin);
-        t.lock = (t.lock + n * if hard { 1.0 } else { 0.55 }).min(if hard { 200.0 } else { 99.0 });
+        t.calm = 0.0;
+        t.lock = (t.lock + n * if hard { 1.0 } else { 0.55 } * if ki.has(Twist::Locksmith) { 1.33 } else { 1.0 }).min(if hard { 200.0 } else { 99.0 });
         t.by = i as u8;
         if ki.has(Twist::Vampire) {
             let full = ki.spin * self.tops[i].gift();
@@ -868,7 +1003,7 @@ impl Battle {
         if end == End::Out && by < self.tops.len() && by != f {
             self.tops[by].tally.outs += 1;
         }
-        self.still = if end == End::Stopped { 0.05 } else { 0.22 };
+        self.still = if end == End::Stopped { 0.08 } else { 0.24 };
         self.fx(match end { End::Stopped => What::Stopped, End::Out => What::Out, End::Burst => What::Burst }, f, at, way, 1.0);
         self.things.retain(|x| x.owner != f as u8 || matches!(x.what, Stuff::Pickup(_)));
     }
@@ -926,6 +1061,17 @@ impl Battle {
         let t = &mut self.tops[i];
         for c in &mut t.cool {
             *c -= H;
+        }
+        t.combo_left -= H;
+        if t.combo_left <= 0.0 {
+            t.combo = 0;
+        }
+        let was_calm = t.calm;
+        t.calm += H;
+        let calmed = live && was_calm < CALM_SECONDS && t.calm >= CALM_SECONDS;
+        if calmed {
+            // (And again after as long.)
+            t.calm = 0.0;
         }
         for x in [&mut t.stun, &mut t.haste, &mut t.ghost, &mut t.heavy, &mut t.big, &mut t.anchor, &mut t.chill, &mut t.touch, &mut t.dodged] {
             *x = (*x - H).max(0.0);
@@ -1002,8 +1148,16 @@ impl Battle {
             let calm = if kit.has(Twist::Perpetual) && share > 0.5 { 0.45 } else { 1.0 };
             let late = 1.0 + ((clock - LATE) * 0.06).max(0.0);
             t.spin -= kit.decay * calm * late * H * if t.who == Who::Giant { 0.8 } else { 1.0 };
-            t.lock = (t.lock - 1.0 * H).max(0.0);
-            t.charge = (t.charge + 1.6 * H).min(kit.full);
+            t.lock = (t.lock - if kit.has(Twist::Evergreen) { 3.5 } else { 1.0 } * H).max(0.0);
+            if t.rust > 0.0 {
+                t.rust -= H;
+                t.lock = (t.lock + 5.0 * H / kit.guard).min(99.0);
+            }
+            let was_full = t.charge >= kit.full - 0.01;
+            t.charge = (t.charge + 1.6 * H * if kit.has(Twist::QuickCharge) { 2.5 } else { 1.0 }).min(kit.full);
+            let filled = !was_full && t.charge >= kit.full - 0.01;
+            let encore = t.encore > 0.0 && t.encore <= H;
+            t.encore -= H;
             if t.burn > 0.0 {
                 t.burn -= H;
                 t.spin += if kit.has(Twist::FireEater) { 2.0 } else { -3.2 } * H;
@@ -1021,6 +1175,19 @@ impl Battle {
                     && self.tops[i].cool.get(n).is_some()
                 {
                     self.act(i, r.then, None, 1);
+                }
+            }
+            if filled {
+                self.fire(i, Trigger::Full, None, 0);
+            }
+            if calmed {
+                self.fire(i, Trigger::Calm, None, 0);
+            }
+            if encore {
+                let at = self.tops[i].pos;
+                self.fx(What::Power, i, at, at, 0.5);
+                for r in kit.rules.iter().filter(|r| r.on == Trigger::Power) {
+                    self.act(i, r.then.times(0.5), None, 1);
                 }
             }
             if self.tops[i].share(&kit) < LOW {
@@ -1073,6 +1240,7 @@ impl Battle {
                 t.might = 0.0;
                 t.tally.slams += 1;
                 t.charge = (t.charge + 14.0).min(kit.full);
+                self.row(i, f, at);
                 self.fire(i, Trigger::Slam, Some(f), 0);
             }
             None => {
@@ -1080,6 +1248,22 @@ impl Battle {
                 self.tops[i].stun = self.tops[i].stun.max(0.28);
                 self.fx(What::Land, i, at, at, 1.0);
             }
+        }
+    }
+
+    /// One more blow in a row.
+    fn row(&mut self, i: usize, f: usize, at: Vec2) {
+        let t = &mut self.tops[i];
+        (t.combo, t.combo_left) = (t.combo.saturating_add(1), COMBO_SECONDS);
+        let n = t.combo;
+        t.tally.combo = t.tally.combo.max(n as u16);
+        // (Whoever is struck loses count.)
+        self.tops[f].combo = 0;
+        if n >= 2 {
+            self.fx(What::Combo, i, at, at, n as f32);
+        }
+        if n >= 3 && n.is_multiple_of(3) {
+            self.fire(i, Trigger::Combo, Some(f), 0);
         }
     }
 
@@ -1183,7 +1367,7 @@ impl Battle {
         let went = self.hurt(i, f, SMASH * k, 0.25, !blocked, 0);
         // The attacker is thrown back a little, the other a lot, the more the looser it is.
         let loose = 0.5 + self.tops[f].lock * 0.012;
-        self.push(f, n, if blocked { 0.9 } else { 2.7 * loose * k.min(1.6) * ki.attack.sqrt() });
+        self.push(f, n, if blocked { 0.9 } else { 2.7 * loose * k.min(1.6) * ki.attack.sqrt() * if ki.has(Twist::Bulldozer) { 1.5 } else { 1.0 } });
         self.tops[i].vel = self.tops[i].vel * 0.3 - n * if blocked { 1.6 } else { 0.7 };
         if blocked {
             self.tops[f].wind = (self.tops[f].wind - 14.0).max(0.0);
@@ -1194,8 +1378,9 @@ impl Battle {
             self.fire(f, Trigger::Guard, Some(i), 0);
             return;
         }
-        self.still = self.still.max(0.05 + 0.03 * k);
+        self.still = self.still.max(0.05 + 0.03 * k + 0.02 * self.tops[i].combo.min(4) as f32);
         self.tops[i].tally.smashes += 1;
+        self.row(i, f, at);
         self.tops[i].charge = (self.tops[i].charge + 9.0).min(ki.full);
         self.tops[f].charge = (self.tops[f].charge + 5.0).min(kf.full);
         self.fx(What::Smash, i, at, n, k * (0.7 + went * 0.02));
@@ -1237,6 +1422,65 @@ impl Battle {
                     }
                 }
                 Stuff::Ice => {}
+                Stuff::Bloom => {
+                    let near = |b: &Self, f: usize| b.tops[f].up() && b.tops[f].y < ALOFT && b.tops[f].pos.distance(t.at) < t.r + b.radius(f);
+                    let by = (0..self.tops.len()).find(|f| near(self, *f) && self.tops[*f].team == self.tops[own].team);
+                    if let Some(i) = by.filter(|_| live) {
+                        gone = true;
+                        self.act(i, Effect::Spin(t.power), None, 1);
+                        self.fx(What::Bloom, i, t.at, t.at, t.power);
+                    } else if live && let Some(f) = (0..self.tops.len()).find(|f| near(self, *f) && self.foes(own, *f)) {
+                        // (Others can only trample it.)
+                        gone = true;
+                        self.fx(What::Touch, f, t.at, Vec2::X, 1.0);
+                    }
+                }
+                Stuff::Turret => {
+                    let beat = (t.left * TURRET_RATE) as i32 != ((t.left + H) * TURRET_RATE) as i32;
+                    if live && beat && self.tops[own].up() {
+                        let to = (0..self.tops.len()).filter(|f| self.foes(own, *f)).min_by(|x, y| self.tops[*x].pos.distance(t.at).total_cmp(&self.tops[*y].pos.distance(t.at)));
+                        if let Some(f) = to {
+                            let way = toward(t.at, self.tops[f].pos + self.tops[f].vel * 0.2);
+                            self.throw(Thing { what: Stuff::Seed, at: t.at + way * 0.2, vel: way * 4.2, left: 1.2, power: t.power, r: 0.1, owner: t.owner });
+                        }
+                    }
+                    if live && touched(self, t.at, t.r).is_some_and(|f| self.tops[f].vel.length() > 2.2) {
+                        gone = true;
+                        self.fx(What::Boom, own, t.at, t.at, 1.0);
+                    }
+                }
+                Stuff::Seed => {
+                    t.at += t.vel * H;
+                    gone |= t.at.length() > a.radius;
+                    if let Some(f) = touched(self, t.at, t.r) {
+                        gone = true;
+                        self.fx(What::Touch, own, t.at, t.vel, 1.2);
+                        self.hurt(own, f, t.power, 0.3, false, 1);
+                        self.push(f, t.vel.normalize_or_zero(), 0.5);
+                    }
+                }
+                Stuff::Hedge => {
+                    for f in 0..self.tops.len() {
+                        if self.foes(own, f) && self.tops[f].y < ALOFT && self.tops[f].pos.distance(t.at) < t.r + self.radius(f) {
+                            self.bump(f, t.at, t.r, false);
+                        }
+                    }
+                }
+                Stuff::Toll => {
+                    let was = t.r;
+                    t.r += H * TOLL_SPEED;
+                    if live {
+                        for f in 0..self.tops.len() {
+                            let far = self.tops[f].pos.distance(t.at);
+                            if self.foes(own, f) && self.tops[f].y < ALOFT && far >= was && far < t.r {
+                                let way = toward(t.at, self.tops[f].pos);
+                                self.hurt(own, f, t.power, 0.45, false, 1);
+                                self.push(f, way, 0.8 + t.power * 0.08);
+                                self.fx(What::Touch, own, self.tops[f].pos, way, 1.5);
+                            }
+                        }
+                    }
+                }
                 Stuff::Mine => {
                     if t.left < 13.4 && let Some(_) = touched(self, t.at, t.r) {
                         gone = true;

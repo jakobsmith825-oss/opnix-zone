@@ -77,6 +77,9 @@ fn edge(tribe: Tribe, n: usize, a: f32) -> f32 {
         Tribe::Stone => if u < 0.66 { 0.98 } else { 0.78 },
         Tribe::Gale => 0.64 + 0.36 * (PI * u * u).sin(),
         Tribe::Void => if u < 0.22 { 0.99 } else { 0.56 + 0.40 * ((u - 0.22) / 0.78).powi(3) },
+        // Petals, and the teeth of a clock.
+        Tribe::Bloom => 0.62 + 0.38 * (u * PI).sin().abs().sqrt(),
+        Tribe::Chime => if (0.12..0.40).contains(&((u * 2.0).fract())) { 1.0 } else { 0.80 - 0.10 * tent },
     }
 }
 
@@ -411,6 +414,48 @@ pub fn shapes(easel: &mut Easel) {
             s.gem(d * 0.12 + Vec3::Y * 0.06, Vec3::splat(0.035), Vec3::splat(0.35));
         }
         s.glow(3.0).ball(Vec3::Y * 0.13, Vec3::splat(0.03), Vec3::new(1.0, 0.1, 0.05));
+    });
+    // What grows in a dish: petals around a heart of light.
+    make("flower", &|s| {
+        s.of(Surface::Foliage).rod(Vec3::ZERO, Vec3::Y * 0.10, 0.014, 0.01, Vec3::new(0.10, 0.34, 0.12));
+        for (_, d) in around(3) {
+            s.block_at(Transform::from_translation(d * 0.10 + Vec3::Y * 0.025).looking_to(d + Vec3::Y * 0.3, Vec3::Y), Vec3::new(0.05, 0.01, 0.14), Vec3::new(0.10, 0.36, 0.12));
+        }
+        s.of(Surface::Enamel);
+        for (k, (_, d)) in around(6).into_iter().enumerate() {
+            s.block_at(Transform::from_translation(d * 0.085 + Vec3::Y * 0.125).looking_to(d + Vec3::Y * 0.55, Vec3::Y), Vec3::new(0.075, 0.014, 0.12), if k % 2 == 0 { Vec3::new(0.95, 0.25, 0.50) } else { Vec3::new(0.98, 0.52, 0.66) });
+        }
+    });
+    make("flower light", &|s| {
+        s.glow(2.0).ball(Vec3::Y * 0.13, Vec3::splat(0.04), Vec3::ONE);
+    });
+    // A pod with a mouth, that spits (towards -z).
+    make("pod", &|s| {
+        s.of(Surface::Foliage).rod(Vec3::ZERO, Vec3::new(0.0, 0.13, 0.03), 0.03, 0.022, Vec3::new(0.12, 0.38, 0.12));
+        s.of(Surface::Enamel).ball(Vec3::new(0.0, 0.18, 0.0), Vec3::new(0.095, 0.09, 0.11), Vec3::new(0.55, 0.16, 0.42));
+        s.rod(Vec3::new(0.0, 0.18, -0.07), Vec3::new(0.0, 0.19, -0.15), 0.045, 0.06, Vec3::new(0.70, 0.22, 0.45));
+        for (_, d) in around(4) {
+            s.of(Surface::Foliage).block_at(Transform::from_translation(d * 0.09 + Vec3::Y * 0.02).looking_to(d + Vec3::Y * 0.4, Vec3::Y), Vec3::new(0.07, 0.012, 0.13), Vec3::new(0.12, 0.42, 0.14));
+        }
+    });
+    make("pod light", &|s| {
+        s.glow(1.6).ball(Vec3::new(0.0, 0.19, -0.135), Vec3::new(0.042, 0.042, 0.02), Vec3::ONE);
+        for x in [-0.05, 0.05] {
+            s.ball(Vec3::new(x, 0.235, -0.05), Vec3::splat(0.014), Vec3::ONE);
+        }
+    });
+    // A round hedge, one across and one high; thorns out of it.
+    make("hedge", &|s| {
+        s.of(Surface::Foliage);
+        for k in 0..11 {
+            let a = k as f32 * 2.4;
+            let far = 0.72 * (k as f32 / 11.0).sqrt();
+            s.ball(Vec3::new(a.cos() * far, 0.42 + 0.2 * (k as f32 * 1.7).sin(), a.sin() * far), Vec3::new(0.42, 0.5, 0.42), Vec3::new(0.10 + 0.04 * (k % 3) as f32, 0.40, 0.14));
+        }
+        s.glow(1.2);
+        for (k, (_, d)) in around(8).into_iter().enumerate() {
+            s.ball(d * 0.9 + Vec3::Y * (0.3 + 0.35 * (k % 2) as f32), Vec3::splat(0.07), Vec3::new(1.0, 0.35, 0.6));
+        }
     });
     make("saw", &|s| {
         s.of(Surface::Sheet).add(disc(60, &|a| 0.2 * (0.8 + 0.2 * (a * 10.0 / TAU).fract()), 0.04, 0.08, 0.11, 0.01), Transform::IDENTITY, Vec3::splat(0.7));

@@ -72,6 +72,19 @@ sounds! {
     CUP: 0.3, 0.3, 0.4, |m| m.strike(0.0, 0.3, &[(2210.0, 0.5, 30.0), (3480.0, 0.3, 36.0), (5230.0, 0.15, 44.0)]);
     CRACKLE: 0.3, 0.1, 0.2, |m| for i in 0..4 { m.sweep((i * 7 % 5) as f32 * 0.04, |t| 0.5 * (-t * 160.0).exp(), |_| 1800.0 + (i * 933 % 2500) as f32, 0.6); };
     TRAM: 3.4, 0.4, 1.0, |m| { m.sweep(0.0, |t| 0.5 * (t * 1.2).min(1.0) * ((3.4 - t) * 1.2).clamp(0.0, 1.0), |t| 140.0 + 40.0 * (t * 4.0).sin(), 0.8); for i in 0..6 { m.strike(0.3 + i as f32 * 0.42, 0.25, &[(88.0, 0.8, 22.0), (410.0, 0.2, 30.0)]); m.strike(0.38 + i as f32 * 0.42, 0.2, &[(96.0, 0.8, 22.0)]); } m.bell(0.2, 1320.0, 0.08, 6.0); };
+    // Blows in a row: higher with each of them.
+    COMBO: 0.9, 0.4, 0.8, |m| { for (i, n) in [0.0, 7.0, 12.0].into_iter().enumerate() { m.bell(i as f32 * 0.04, semis(n), 0.22, 6.0); } m.strike(0.0, 0.6, &[(74.0, 1.0, 12.0)]); m.sweep(0.0, |t| 0.4 * (-t * 14.0).exp(), |t| 1800.0 + t * 7000.0, 0.5); };
+    STOP: 1.2, 0.6, 1.4, |m| { m.each(0.0, |t, _| (TAU * (900.0 * t - 330.0 * t * t)).sin() * 0.35 * (-t * 3.4).exp()); for i in 0..3 { m.strike(i as f32 * 0.16, 0.5, &[(1800.0, 0.6, 60.0), (3100.0, 0.3, 80.0)]); } };
+    HOOK: 0.6, 0.25, 0.5, |m| { for i in 0..12 { m.strike(i as f32 * 0.025, 0.3, &[(740.0 - i as f32 * 28.0, 0.5, 60.0), (2100.0, 0.25, 90.0)]); } m.strike(0.3, 0.7, &[(120.0, 0.9, 16.0), (560.0, 0.4, 20.0)]); };
+    TOLL: 2.4, 0.6, 2.0, |m| { m.bell(0.0, 196.0, 0.5, 1.8); m.bell(0.0, 293.7, 0.25, 2.4); m.bell(0.0, 470.0, 0.2, 3.4); m.strike(0.0, 0.6, &[(98.0, 0.8, 4.0), (1240.0, 0.2, 14.0)]); };
+    BLOOM: 0.6, 0.4, 0.8, |m| for (i, n) in [0.0, 3.0, 7.0, 10.0].into_iter().enumerate() { m.each(i as f32 * 0.045, move |t, _| (TAU * semis(n) * 0.5 * t).sin() * 0.22 * (t * 60.0).min(1.0) * (-t * 10.0).exp()); };
+    SPIT: 0.2, 0.1, 0.2, |m| m.each(0.0, |t, _| (TAU * (700.0 * t - 1500.0 * t * t)).sin() * 0.4 * (-t * 26.0).exp());
+    // The street goes wild.
+    ROAR: 3.4, 0.5, 1.6, |m| { for i in 0..60 { let at = (i * 37 % 100) as f32 * 0.016; let hz = 330.0 + (i * 173 % 640) as f32; m.each(at, move |t, _| (TAU * (hz * t + hz * 0.2 * t * t)).sin() * 0.04 * (t * 7.0).min(1.0) * (-t * 1.7).exp()); } m.sweep(0.0, |t| 0.35 * (t * 5.0).min(1.0) * (-t * 1.2).exp(), |t| 900.0 + 300.0 * (t * 9.0).sin(), 0.8); };
+    // Confetti: small pops.
+    POPS: 1.2, 0.3, 0.6, |m| for i in 0..9 { m.strike(i as f32 * 0.09 + (i * 7 % 5) as f32 * 0.02, 0.5, &[(300.0 + (i * 91 % 400) as f32, 0.7, 40.0)]); m.sweep(i as f32 * 0.09, |t| 0.3 * (-t * 60.0).exp(), |_| 3500.0, 0.6); };
+    REEL: 0.35, 0.2, 0.3, |m| for i in 0..9 { m.strike(i as f32 * 0.03, 0.25, &[(1500.0 + (i % 2) as f32 * 300.0, 0.6, 90.0)]); };
+    SPLASH: 0.9, 0.3, 0.7, |m| { m.sweep(0.0, |t| 0.8 * (t * 40.0).min(1.0) * (-t * 7.0).exp(), |t| 700.0 + 2200.0 * (-t * 9.0).exp(), 0.7); for i in 0..6 { let hz = 500.0 + (i * 211 % 700) as f32; m.each(0.1 + i as f32 * 0.07, move |t, _| (TAU * (hz * t + hz * 3.0 * t * t)).sin() * 0.12 * (-t * 22.0).exp()); } };
     ASK: 0.8, 0.4, 0.8, |m| for i in 0..3 { m.bell(i as f32 * 0.13, semis(if i == 2 { 12.0 } else { 7.0 }), 0.22, 9.0); };
     MOVE: 0.06, 0.1, 0.1, |m| m.bell(0.0, 1174.0, 0.14, 60.0);
     ACCEPT: 0.3, 0.2, 0.5, |m| { m.bell(0.0, semis(2.0), 0.2, 16.0); m.bell(0.05, semis(9.0), 0.2, 14.0); };
@@ -196,7 +209,17 @@ pub fn play(r: Res<Town>, p: Res<Pages>, room: Res<Room>, shell: Res<Shell>, sce
             What::Pickup => play(S::PICKUP, 0.7, odd),
             What::Leech => play(S::LEECH, 0.5, odd),
             What::Blink => play(S::BLINK, 0.6, odd),
-            What::Won => {}
+            What::Stop => play(S::STOP, 0.8, odd),
+            What::Hook => play(S::HOOK, 0.8, odd),
+            What::Toll => play(S::TOLL, 0.8, odd),
+            What::Bloom => play(S::BLOOM, 0.6, odd),
+            What::Pulse => play(S::NOVA, 0.6, 0.7),
+            What::Combo => {
+                play(S::COMBO, 0.45 + fx.k.min(5.0) * 0.08, 2f32.powf((fx.k.min(8.0) - 2.0) * 2.0 / 12.0));
+                if fx.k >= 3.0 { play(S::CHEER, 0.4 + fx.k.min(6.0) * 0.08, 1.05) }
+            }
+            // (Only the end of it all is worth a roar.)
+            What::Won => if matches!(b.stage, Stage::Over(_)) { play(S::ROAR, 0.9, 1.0); play(S::POPS, 0.6, 1.0) },
         }
     }
     speaker.song = 1;

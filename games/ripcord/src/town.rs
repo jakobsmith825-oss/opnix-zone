@@ -603,7 +603,7 @@ fn hear(r: &mut Town, n: News, room: &mut Room, profile: &mut Profile, shell: Op
             };
             let win = *team == won;
             let pay = if let Kind::Trainer(foe) = kind { if win { purse::pays(foe, r.eager) } else { 1.0 } } else { 1.0 };
-            let fee = match kind { Kind::Trainer(_) => 1.0, Kind::Friends => 0.8, Kind::Open => 1.1, Kind::Giant(_) => 1.6 };
+            let fee = match kind { Kind::Trainer(_) => 1.0, Kind::Friends => 0.8, Kind::Open => 1.1, Kind::Giant(_) => 1.6, Kind::Cup(..) => 1.2, Kind::Deep(_) => 1.0 };
             let mut last = Last { kind, won: win, reward: purse::settle(profile, win, worth(*team), tally, fee, pay), tally: *tally, prize: Vec::new(), taken: None, badge: None, lost: 0 };
             if let Kind::Trainer(foe) = kind {
                 let (rep, up) = purse::fame(profile, foe, win, r.eager);

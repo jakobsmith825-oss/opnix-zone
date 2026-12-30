@@ -198,6 +198,8 @@ pub fn card_like(level: u8, tribe: Tribe, seed: u64, best: bool) -> Card {
             part_like(slot, rare, tribe, &mut rng)
         }),
         levels: [up; parts::SLOTS],
+        // Whoever is good has been to a workbench.
+        stamps: std::array::from_fn(|_| if level >= 10 && rng.chance(level as f32 / 60.0) { 1 + rng.below(crate::extras::STAMPS.len()) as u8 } else { 0 }),
     };
     let mut talents = [0u8; TALENTS];
     for _ in 1..level {
@@ -205,7 +207,7 @@ pub fn card_like(level: u8, tribe: Tribe, seed: u64, best: bool) -> Card {
         *t = (*t + 1).min(crate::kit::RANKS);
     }
     let known = TRICKS.iter().filter(|t| t.level <= level).count();
-    Card { build, level, talents, trick: rng.below(known) as u8 }
+    Card { build, level, talents, trick: rng.below(known) as u8, boons: [0; crate::extras::CARRIED] }
 }
 
 /// Where somebody is at this moment, which way they look, and how fast they walk. The same on

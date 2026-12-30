@@ -1,16 +1,19 @@
 //! From six parts, a level and what its owner has learned to one top ready to fight.
 
 use crate::{
+    extras::{self, CARRIED, Extra},
     parts::{Id, SLOTS, STATS, Slot},
     rules::{Effect, Rule, Tribe, Trigger, Twist, TWISTS},
 };
 use serde::{Deserialize, Serialize};
 
-/// Six parts, and how far each has been built up (1 to [`MOST_LEVEL`]).
+/// Six parts, how far each has been built up (1 to [`MOST_LEVEL`]), and what is stamped into it (0 for
+/// nothing).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Build {
     pub parts: [Id; SLOTS],
     pub levels: [u8; SLOTS],
+    pub stamps: [u8; SLOTS],
 }
 
 pub const MOST_LEVEL: u8 = 5;
@@ -19,7 +22,7 @@ const STEP: f32 = 0.12;
 
 impl Build {
     pub fn of(places: [usize; SLOTS]) -> Self {
-        Self { parts: std::array::from_fn(|i| Id::new(Slot::ALL[i], places[i])), levels: [1; SLOTS] }
+        Self { parts: std::array::from_fn(|i| Id::new(Slot::ALL[i], places[i])), levels: [1; SLOTS], stamps: [0; SLOTS] }
     }
     pub fn part(&self, slot: Slot) -> Id {
         self.parts[slot as usize]
@@ -39,11 +42,20 @@ impl Build {
                 *o += s as f32 * if s > 0 { grown(level) } else { 1.0 };
             }
         }
+        for s in self.stamps.iter().filter_map(|s| extras::stamp(*s)) {
+            for (o, s) in out.iter_mut().zip(s.stats) {
+                *o += s as f32;
+            }
+        }
         out
+    }
+    /// The duets that sound in it.
+    pub fn duets(&self) -> impl Iterator<Item = usize> + '_ {
+        extras::sounding(&self.parts)
     }
     /// Nothing in it that this version does not know, every part in its own slot.
     pub fn real(&self) -> bool {
-        self.parts.iter().enumerate().all(|(i, p)| p.real() && p.slot() as usize == i) && self.levels.iter().all(|l| (1..=MOST_LEVEL).contains(l))
+        self.parts.iter().enumerate().all(|(i, p)| p.real() && p.slot() as usize == i) && self.levels.iter().all(|l| (1..=MOST_LEVEL).contains(l)) && self.stamps.iter().all(|s| *s as usize <= extras::STAMPS.len())
     }
 }
 
@@ -102,9 +114,15 @@ pub struct Card {
     pub level: u8,
     pub talents: [u8; TALENTS],
     pub trick: u8,
+    /// What was found on the way down, 0 for nothing. It counts only there.
+    pub boons: [u8; CARRIED],
 }
 
 impl Card {
+    /// The same without what was found below, as it is for every other battle.
+    pub fn plain(self) -> Self {
+        Self { boons: [0; CARRIED], ..self }
+    }
     pub fn trick(&self) -> &'static Trick {
         &TRICKS[self.trick as usize % TRICKS.len()]
     }
@@ -118,6 +136,11 @@ impl Card {
         }
         if self.trick().level > self.level {
             self.trick = 0;
+        }
+        for b in &mut self.boons {
+            if *b as usize > extras::BOONS.len() {
+                *b = 0;
+            }
         }
         self.build.real().then_some(self)
     }
@@ -145,7 +168,7 @@ pub struct Kit {
     pub golden: f32,
     pub full: f32,
     pub rules: Vec<Rule>,
-    twists: u32,
+    twists: u64,
 }
 
 /// Metres, for a top of no particular size.
@@ -155,12 +178,18 @@ pub const PARRY: f32 = 0.20;
 
 impl Kit {
     pub fn of(card: &Card) -> Self {
-        let mut twists = 0u32;
+        let mut twists = 0u64;
         let mut rules = Vec::new();
         for (id, level) in card.build.parts.iter().zip(card.build.levels) {
             let part = id.part();
-            part.twists.iter().for_each(|t| twists |= 1 << *t as u32);
+            part.twists.iter().for_each(|t| twists |= 1 << *t as u64);
             rules.extend(part.rules.iter().map(|r| Rule { then: r.then.times(grown(level)), ..*r }));
+        }
+        let duets: Vec<&Extra> = card.build.duets().map(|n| &extras::DUETS[n].wakes).collect();
+        let boons: Vec<&Extra> = card.boons.iter().filter_map(|b| extras::boon(*b)).collect();
+        for e in card.build.stamps.iter().filter_map(|s| extras::stamp(*s)).chain(duets).chain(boons.iter().copied()) {
+            rules.extend_from_slice(e.rules);
+            e.twists.iter().for_each(|t| twists |= 1 << *t as u64);
         }
         for tribe in Tribe::ALL {
             let n = card.build.tribe(tribe);
@@ -174,6 +203,11 @@ impl Kit {
             }
         }
         let mut s = card.build.stats();
+        for b in &boons {
+            for (s, b) in s.iter_mut().zip(b.stats) {
+                *s += b as f32;
+            }
+        }
         for (i, n) in [0, 1, 2, 3].into_iter().enumerate() {
             s[i] += rank(n) * 2.0;
         }
@@ -201,11 +235,11 @@ impl Kit {
         }
     }
     pub fn has(&self, twist: Twist) -> bool {
-        self.twists >> twist as u32 & 1 == 1
+        self.twists >> twist as u64 & 1 == 1
     }
 }
 
-const _: () = assert!(TWISTS <= 32);
+const _: () = assert!(TWISTS <= 64);
 
 #[cfg(test)]
 mod tests {
@@ -213,8 +247,8 @@ mod tests {
 
     #[test]
     fn families_wake_their_gifts() {
-        let build = Build { parts: std::array::from_fn(|i| crate::parts::of_slot(Slot::ALL[i]).find(|p| p.part().tribe == Tribe::Volt).unwrap()), levels: [1; SLOTS] };
-        let card = Card { build, level: 1, talents: [0; TALENTS], trick: 0 };
+        let build = Build { parts: std::array::from_fn(|i| crate::parts::of_slot(Slot::ALL[i]).find(|p| p.part().tribe == Tribe::Volt).unwrap()), levels: [1; SLOTS], stamps: [0; SLOTS] };
+        let card = Card { build, level: 1, talents: [0; TALENTS], trick: 0, boons: [0; CARRIED] };
         let kit = Kit::of(&card);
         assert!(Tribe::Volt.gifts().iter().all(|g| kit.rules.contains(g)));
         assert_eq!(build.main_tribe(), Tribe::Volt);
@@ -222,7 +256,7 @@ mod tests {
 
     #[test]
     fn a_made_up_card_is_cut_down() {
-        let mut card = Card { build: Build::of([0; SLOTS]), level: 200, talents: [9; TALENTS], trick: 7 };
+        let mut card = Card { build: Build::of([0; SLOTS]), level: 200, talents: [9; TALENTS], trick: 7, boons: [200; CARRIED] };
         let ok = card.honest().unwrap();
         assert!(ok.talents.iter().map(|t| *t as u32).sum::<u32>() < ok.level as u32 && ok.talents.iter().all(|t| *t <= RANKS));
         card.level = 1;

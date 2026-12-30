@@ -38,7 +38,22 @@ pub enum Trigger {
     Trick,
     /// It rolled over something lying in the dish.
     Pickup,
+    /// The third blow that lands within [`COMBO_SECONDS`].
+    Combo,
+    /// Its charge is full.
+    Full,
+    /// A round begins, and it is behind on points.
+    Behind,
+    /// One of its plates broke.
+    Plate,
+    /// Nobody touched it for [`CALM_SECONDS`].
+    Calm,
 }
+
+/// Three blows have to land within this for a combo.
+pub const COMBO_SECONDS: f32 = 5.0;
+/// Untouched for so long, a top is calm.
+pub const CALM_SECONDS: f32 = 3.0;
 
 /// Under this share of its spin a top is low.
 pub const LOW: f32 = 0.35;
@@ -62,6 +77,11 @@ impl Trigger {
             Trigger::Power => "SPECIAL".into(),
             Trigger::Trick => "ON A TRICK".into(),
             Trigger::Pickup => "ON A PICKUP".into(),
+            Trigger::Combo => "THIRD BLOW IN A ROW".into(),
+            Trigger::Full => "WHEN CHARGE IS FULL".into(),
+            Trigger::Behind => "LAUNCHED WHILE BEHIND".into(),
+            Trigger::Plate => "WHEN A PLATE BREAKS".into(),
+            Trigger::Calm => "UNTOUCHED FOR 3 S".into(),
         }
     }
 }
@@ -129,6 +149,26 @@ pub enum Effect {
     Rewind,
     /// Trades places with the nearest.
     Swap,
+    /// A flower that gives spin to whoever planted it and rolls over it.
+    Bloom(f32),
+    /// Stands where it is planted and spits at the nearest.
+    Turret(f32),
+    /// A hedge others bounce off, for so long.
+    Hedge(f32),
+    /// Everybody else stands still.
+    Stop(f32),
+    /// Drags the nearest here.
+    Hook(f32),
+    /// A ring that widens and strikes whatever it passes.
+    Toll(f32),
+    /// Their lock comes looser by itself, for so long.
+    Rust(f32),
+    /// Takes their wind.
+    Tax(f32),
+    /// Takes their charge.
+    Drain(f32),
+    /// Something good, nobody knows what.
+    Gamble(f32),
 }
 
 impl Effect {
@@ -169,6 +209,16 @@ impl Effect {
             Leap(n) => format!("LEAPS ON THEM ({n:.0})"),
             Rewind => "BACK TO HOW IT WAS 3 S AGO".into(),
             Swap => "TRADES PLACES WITH THEM".into(),
+            Bloom(n) => format!("A FLOWER GROWS: ROLL OVER IT FOR {n:.0} SPIN"),
+            Turret(n) => format!("PLANTS A POD THAT SPITS AT THEM ({n:.0})"),
+            Hedge(s) => format!("A HEDGE STANDS THERE FOR {s:.0} S"),
+            Stop(s) => format!("TIME STOPS FOR THEM ({s:.1} S)"),
+            Hook(n) => format!("DRAGS THEM HERE ({n:.0})"),
+            Toll(n) => format!("A RING OF SOUND STRIKES ALL IT PASSES ({n:.0})"),
+            Rust(s) => format!("THEIR LOCK RUSTS FOR {s:.0} S"),
+            Tax(n) => format!("TAKES {n:.0} OF THEIR WIND"),
+            Drain(n) => format!("TAKES {n:.0} OF THEIR CHARGE"),
+            Gamble(n) => format!("SOMETHING GOOD, NOBODY KNOWS WHAT ({n:.0})"),
         }
     }
 
@@ -203,6 +253,16 @@ impl Effect {
             Echo(n) => Echo(n * k),
             Rattle(n) => Rattle(n * k),
             Leap(n) => Leap(n * k),
+            Bloom(n) => Bloom(n * k),
+            Turret(n) => Turret(n * k),
+            Hedge(s) => Hedge(s * soft),
+            Stop(s) => Stop(s * soft),
+            Hook(n) => Hook(n * k),
+            Toll(n) => Toll(n * k),
+            Rust(s) => Rust(s * soft),
+            Tax(n) => Tax(n * k),
+            Drain(n) => Drain(n * k),
+            Gamble(n) => Gamble(n * k),
             other => other,
         }
     }
@@ -266,9 +326,31 @@ pub enum Twist {
     Greedy,
     /// Blows go through half of a guard.
     Piercing,
+    /// Every [`BEAT`] seconds there is a moment when it hits half as hard again.
+    Metronome,
+    /// Its lock tightens by itself.
+    Evergreen,
+    /// Heavier and larger with every second of the round.
+    Sapling,
+    Stormcaller,
+    Arsonist,
+    /// What it plants lasts twice as long.
+    Gardener,
+    Locksmith,
+    /// Harder against whoever has little spin left.
+    Executioner,
+    /// Harder against the dazed.
+    Opportunist,
+    Bulldozer,
+    /// The special goes off again a moment later.
+    Encore,
+    QuickCharge,
 }
 
-pub const TWISTS: usize = 24;
+pub const TWISTS: usize = 36;
+/// Seconds from one beat to the next, and how long each lasts.
+pub const BEAT: f32 = 1.6;
+pub const ON_BEAT: f32 = 0.42;
 
 impl Twist {
     pub fn told(self) -> &'static str {
@@ -297,6 +379,18 @@ impl Twist {
             Twist::Patient => "GUARDING COSTS NO WIND",
             Twist::Greedy => "PICKUPS ARE TWICE AS GOOD",
             Twist::Piercing => "BLOWS GO THROUGH HALF OF A GUARD",
+            Twist::Metronome => "GLOWS ON THE BEAT: BLOWS LANDED THEN ARE HALF AS HARD AGAIN",
+            Twist::Evergreen => "ITS LOCK TIGHTENS BY ITSELF",
+            Twist::Sapling => "GROWS HEAVIER THE LONGER A ROUND LASTS",
+            Twist::Stormcaller => "LIGHTNING IS HALF AS STRONG AGAIN",
+            Twist::Arsonist => "FIRE IS HALF AS STRONG AGAIN",
+            Twist::Gardener => "WHAT IT PLANTS LASTS TWICE AS LONG",
+            Twist::Locksmith => "LOOSENS LOCKS A THIRD FASTER",
+            Twist::Executioner => "HITS MUCH HARDER WHOEVER IS LOW ON SPIN",
+            Twist::Opportunist => "HITS HALF AS HARD AGAIN WHOEVER IS DAZED",
+            Twist::Bulldozer => "BLOWS PUSH HALF AS FAR AGAIN",
+            Twist::Encore => "THE SPECIAL GOES OFF AGAIN, AT HALF STRENGTH",
+            Twist::QuickCharge => "CHARGE COMES A THIRD FASTER",
         }
     }
 }
@@ -310,17 +404,21 @@ pub enum Tribe {
     Stone,
     Gale,
     Void,
+    /// What grows below the town.
+    Bloom,
+    /// Bells, clocks and the time between two ticks.
+    Chime,
 }
 
 impl Tribe {
-    pub const ALL: [Tribe; 6] = [Tribe::Ember, Tribe::Frost, Tribe::Volt, Tribe::Stone, Tribe::Gale, Tribe::Void];
+    pub const ALL: [Tribe; 8] = [Tribe::Ember, Tribe::Frost, Tribe::Volt, Tribe::Stone, Tribe::Gale, Tribe::Void, Tribe::Bloom, Tribe::Chime];
 
     pub fn name(self) -> &'static str {
-        ["EMBER", "FROST", "VOLT", "STONE", "GALE", "VOID"][self as usize]
+        ["EMBER", "FROST", "VOLT", "STONE", "GALE", "VOID", "BLOOM", "CHIME"][self as usize]
     }
     /// Its light, linear.
     pub fn color(self) -> Vec3 {
-        [Vec3::new(1.0, 0.28, 0.06), Vec3::new(0.25, 0.75, 1.0), Vec3::new(1.0, 0.85, 0.15), Vec3::new(0.62, 0.45, 0.26), Vec3::new(0.3, 1.0, 0.5), Vec3::new(0.62, 0.22, 1.0)][self as usize]
+        [Vec3::new(1.0, 0.28, 0.06), Vec3::new(0.25, 0.75, 1.0), Vec3::new(1.0, 0.85, 0.15), Vec3::new(0.62, 0.45, 0.26), Vec3::new(0.3, 1.0, 0.5), Vec3::new(0.62, 0.22, 1.0), Vec3::new(1.0, 0.32, 0.62), Vec3::new(0.85, 0.95, 0.75)][self as usize]
     }
     /// With three of its parts, and with five.
     pub fn gifts(self) -> [Rule; 2] {
@@ -333,6 +431,8 @@ impl Tribe {
             Tribe::Stone => [Rule::new(Launch, Shield(1.0), 0.0), Rule::new(Slam, Nova(12.0), 1.5)],
             Tribe::Gale => [Rule::new(Dodge, Haste(1.5), 1.0), Rule::new(Dash, Wave(7.0), 1.8)],
             Tribe::Void => [Rule::new(Hit, Leech(2.0), 1.5), Rule::new(Parry, Well(1.5), 4.0)],
+            Tribe::Bloom => [Rule::new(Every(6.0), Bloom(3.5), 0.0), Rule::new(Calm, Turret(3.5), 6.0)],
+            Tribe::Chime => [Rule::new(Combo, Toll(9.0), 2.0), Rule::new(Parry, Stop(0.7), 5.0)],
         }
     }
 }

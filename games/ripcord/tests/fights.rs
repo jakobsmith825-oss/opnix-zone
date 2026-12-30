@@ -6,6 +6,7 @@ use oz_core::rng::Rng;
 use ripcord::{
     arenas::OWNABLE,
     battle::{Battle, End, Kind, Press, Stage, Who},
+    extras::{BOONS, CARRIED, STAMPS},
     folk,
     kit::{Build, Card, TALENTS},
     parts::{SLOTS, Slot, all, table},
@@ -16,7 +17,7 @@ use ripcord::{
 const STEP: f32 = 1.0 / 60.0;
 
 fn plain(build: Build) -> Card {
-    Card { build, level: 1, talents: [0; TALENTS], trick: 0 }
+    Card { build, level: 1, talents: [0; TALENTS], trick: 0, boons: [0; CARRIED] }
 }
 
 struct Told {
@@ -88,7 +89,7 @@ fn starters_are_even_and_battles_are_lively() {
 fn better_hands_win_and_so_do_better_parts() {
     let count = |a: (Card, f32), b: (Card, f32)| (0..60).filter(|s| fight(0, &[a, b], *s).winner == Some(0)).count();
     let hands = count((starter(1), 1.0), (starter(1), 0.1));
-    let good = |seed| Build { parts: folk::card_like(30, folk::HOMES[3], seed, true).build.parts, levels: [1; SLOTS] };
+    let good = |seed| Build { parts: folk::card_like(30, folk::HOMES[3], seed, true).build.parts, levels: [1; SLOTS], stamps: [0; SLOTS] };
     let parts = (0..6).map(|k| (0..10).filter(|s| fight(0, &[(plain(good(k)), 0.5), (starter(k as usize % 3), 0.5)], *s).winner == Some(0)).count()).sum::<usize>();
     // Skill makes up for parts.
     let both = (0..6).map(|k| (0..10).filter(|s| fight(0, &[(plain(good(k)), 0.05), (starter(k as usize % 3), 1.0)], *s).winner == Some(0)).count()).sum::<usize>();
@@ -113,7 +114,7 @@ fn every_part_and_every_dish_works() {
 fn wild_builds_for_four() {
     let mut rng = Rng::new(8);
     for seed in 0..40 {
-        let cards: Vec<(Card, f32)> = (0..4).map(|_| (Card { build: Build { parts: Slot::ALL.map(|s| ripcord::parts::Id::new(s, rng.below(table(s).len()))), levels: [5; SLOTS] }, level: 40, talents: [3; TALENTS], trick: rng.below(8) as u8 }, 0.9)).collect();
+        let cards: Vec<(Card, f32)> = (0..4).map(|_| (Card { build: Build { parts: Slot::ALL.map(|s| ripcord::parts::Id::new(s, rng.below(table(s).len()))), levels: [5; SLOTS], stamps: std::array::from_fn(|_| rng.below(STAMPS.len() + 1) as u8) }, level: 40, talents: [3; TALENTS], trick: rng.below(8) as u8, boons: std::array::from_fn(|_| rng.below(BOONS.len() + 1) as u8) }, 0.9)).collect();
         assert!(fight((seed % 18) as u8, &cards, seed).winner.is_some());
     }
 }

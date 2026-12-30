@@ -84,6 +84,19 @@ pub struct Scene {
     /// Numbers in the air: where, what, color, age.
     pub pops: Vec<(Vec3, String, Vec3, f32)>,
     pub life: Life,
+    /// How far the last blows threw the camera, and how they drew it nearer.
+    kick: Vec3,
+    punch: f32,
+    /// Scratches that still glow in a dish: where, along what, how long.
+    marks: Vec<(Vec3, Quat, f32)>,
+    /// How much every top had left a moment ago, for the numbers.
+    had: HashMap<(u32, usize), f32>,
+    /// Lost since the last number was shown, and how long ago it began.
+    lost: HashMap<(u32, usize), (f32, f32)>,
+    /// How long it still rains paper, and where.
+    party: (f32, Vec3),
+    /// The view widens for whoever runs.
+    hurry: f32,
 }
 
 /// Where a battle's floor plane is in the world, leaning if it leans.
@@ -129,6 +142,12 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Town>, mut p: ResMut<Pages>, room: Res<
     }
     s.time += dt;
     s.shake = (s.shake - dt * 2.6).max(0.0);
+    s.kick *= (-dt * 11.0).exp();
+    s.punch *= (-dt * 6.0).exp();
+    for m in &mut s.marks {
+        m.2 -= dt;
+    }
+    s.marks.retain(|m| m.2 > 0.0);
     p.age += dt;
     let shaking = settings.get("shake");
     let playing = room.playing();
@@ -204,9 +223,15 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Town>, mut p: ResMut<Pages>, room: Res<
     };
     s.cam = Some(eye);
     let jolt = s.shake * s.shake * shaking * 0.05;
+    let kick = s.kick * shaking;
     let wobble = Vec3::new((s.time * 61.0).sin(), (s.time * 53.0 + 1.0).sin(), (s.time * 47.0 + 2.0).sin()) * jolt;
     easel.eye = eye * Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, wobble.x * 0.4, wobble.y * 0.4, wobble.z * 0.3)).with_translation(wobble);
-    easel.wider = wide;
+    easel.eye.translation += kick;
+    // (Sideways it rolls a little too.)
+    easel.eye.rotate_local_z(kick.dot(*easel.eye.right()) * 0.10);
+    let hurry = if playing && watched.is_none() && !stage { ((r.me.vel.xz().length() - 6.0) * 2.4).clamp(0.0, 9.0) } else { 0.0 };
+    s.hurry += (hurry - s.hurry) * (1.0 - (-dt * 5.0).exp());
+    easel.wider = wide - s.punch * 7.0 * shaking.min(1.0) + s.hurry;
     easel.dim = if mine.is_some() { (r.since * 3.0).clamp(0.05, 1.0) } else { 1.0 };
     // ---- Dishes and what goes on in them -------------------------------------------------------------
     let from = easel.eye.translation;
@@ -227,6 +252,22 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Town>, mut p: ResMut<Pages>, room: Res<
         battle(s, easel, sparks, *id, b, &r, from, dt);
     }
     bits(s, easel, sparks, dt);
+    for (at, turn, left) in &s.marks {
+        let k = (left / MARK_SECONDS).powi(2);
+        easel.put_light("cube", Transform::from_translation(*at).with_rotation(*turn).with_scale(Vec3::new(0.018, 0.004, 0.22 + 0.1 * k)), Paint::Haze(Vec3::new(1.0, 0.30 + 0.4 * k, 0.08 + 0.3 * k) * k * 1.6));
+    }
+    party(s, sparks, dt);
+    if playing && watched.is_none() {
+        // Dust under whoever runs or comes down.
+        let fast = r.me.vel.xz().length();
+        let foot = r.me.at + Vec3::Y * 0.06;
+        if r.me.landed {
+            sparks.puff(foot, Vec3::splat(0.10), 9, 0.22);
+            s.shake = s.shake.max(0.25);
+        } else if fast > 7.5 && r.me.at.y <= 0.0 && sparks.rng.chance(dt * 22.0) {
+            sparks.puff(foot - r.me.vel * 0.04, Vec3::splat(0.07), 1, 0.16);
+        }
+    }
     for (a, b, left, hue) in &mut s.bolts {
         *left -= dt;
         sparks.bolt(*a, *b, *hue, 0.07 * (*left * 6.0).min(1.0));
@@ -324,6 +365,25 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Town>, mut p: ResMut<Pages>, room: Res<
                 }
             }
         }
+    }
+}
+
+/// How long a scratch glows.
+const MARK_SECONDS: f32 = 2.6;
+
+/// It rains colored paper on whoever won.
+fn party(s: &mut Scene, sparks: &mut Sparks, dt: f32) {
+    s.party.0 -= dt;
+    if s.party.0 <= 0.0 {
+        return;
+    }
+    const INKS: [Vec3; 5] = [Vec3::new(1.0, 0.75, 0.2), Vec3::new(1.0, 0.3, 0.4), Vec3::new(0.3, 0.7, 1.0), Vec3::new(0.4, 1.0, 0.5), Vec3::new(0.9, 0.4, 1.0)];
+    for _ in 0..2 {
+        let (a, far) = (sparks.rng.range(0.0, TAU), sparks.rng.range(0.3, 3.6));
+        let ink = INKS[sparks.rng.below(INKS.len())];
+        let side = sparks.way() * 0.8;
+        let at = s.party.1 + Vec3::new(a.cos() * far, 3.4, a.sin() * far);
+        sparks.add(Spark { at, vel: Vec3::new(side.x, -0.7, side.z), color: ink * 0.9, size: 0.045, life: 2.8, fall: 0.5, drag: 0.8, ..default() });
     }
 }
 
@@ -507,11 +567,49 @@ fn battle(s: &mut Scene, easel: &mut Easel, sparks: &mut Sparks, id: u32, b: &Ba
                 easel.put_light("hoop", Transform::from_translation(on(b, t.at, 0.04)).with_scale(Vec3::splat(t.r * (0.4 + t.left))), Paint::Haze(hue * 0.9));
             }
             Stuff::Bolt => {}
+            Stuff::Bloom => {
+                let open = ((8.0 - t.left) * 2.0).clamp(0.2, 1.0).min(fade.max(0.2));
+                easel.put("flower", Transform::from_translation(on(b, t.at, 0.0)).with_rotation(Quat::from_rotation_y(t.at.x * 9.0 + s.time * 0.6)).with_scale(Vec3::splat(open)), Paint::Own);
+                easel.put_light("flower light", Transform::from_translation(on(b, t.at, 0.0)).with_rotation(Quat::from_rotation_y(t.at.x * 9.0 + s.time * 0.6)).with_scale(Vec3::splat(open)), Paint::Light(Vec3::new(1.0, 0.45, 0.75) * 1.6));
+                easel.put_light("ring", Transform::from_translation(on(b, t.at, 0.02)).with_scale(Vec3::splat(t.r)), Paint::Haze(Vec3::new(1.0, 0.35, 0.7) * 0.4));
+                if sparks.rng.chance(0.15) {
+                    sparks.add(Spark { at: on(b, t.at, 0.15), vel: sparks_up(s.time), color: Vec3::new(1.0, 0.7, 0.4), size: 0.03, life: 0.9, ..default() });
+                }
+            }
+            Stuff::Turret => {
+                let foe = b.tops.iter().filter(|o| o.up() && b.tops.get(t.owner as usize).is_some_and(|w| w.team != o.team)).min_by(|x, y| x.pos.distance(t.at).total_cmp(&y.pos.distance(t.at)));
+                let way = foe.map_or(Vec2::X, |f| f.pos - t.at);
+                let puff = 1.0 + (t.left * TAU * 1.1).sin().max(0.0) * 0.18;
+                easel.put("pod", facing(on(b, t.at, 0.0), way.extend(0.0).xzy()).with_scale(Vec3::new(1.0, puff, 1.0) * fade), Paint::Own);
+                easel.put_light("pod light", facing(on(b, t.at, 0.0), way.extend(0.0).xzy()).with_scale(Vec3::new(1.0, puff, 1.0) * fade), Paint::Light(hue * 1.8));
+            }
+            Stuff::Seed => {
+                easel.put_light("gem", facing(on(b, t.at, 0.17), t.vel.extend(0.0).xzy()).with_scale(Vec3::new(0.05, 0.05, 0.10)), Paint::Light(Vec3::new(1.0, 0.8, 0.3) * 2.0));
+                sparks.add(Spark { at: on(b, t.at, 0.17), color: hue, size: 0.04, life: 0.25, ..default() });
+            }
+            Stuff::Hedge => {
+                let k = fade.min(1.0);
+                easel.put("hedge", Transform::from_translation(on(b, t.at, 0.0)).with_rotation(Quat::from_rotation_y(t.at.y * 7.0)).with_scale(Vec3::new(t.r, k * 0.42, t.r)), Paint::Own);
+            }
+            Stuff::Toll => {
+                let k = (t.left / 0.75).clamp(0.0, 1.0);
+                for back in 0..3 {
+                    let r = t.r - back as f32 * 0.16;
+                    if r > 0.0 {
+                        easel.put_light(if back == 0 { "hoop" } else { "ring" }, Transform::from_translation(on(b, t.at, 0.12)).with_scale(Vec3::splat(r)), Paint::Haze(hue * k * (1.8 - back as f32 * 0.6)));
+                    }
+                }
+            }
         }
     }
     for (i, t) in b.tops.iter().enumerate() {
         top(s, easel, sparks, id, b, i, t, r.slip.get(&(id, i)).copied().unwrap_or_default(), dt);
     }
+}
+
+/// Straight up, a little to one side.
+fn sparks_up(t: f32) -> Vec3 {
+    Vec3::new((t * 7.0).sin() * 0.2, 0.6, (t * 5.0).cos() * 0.2)
 }
 
 pub fn gift_color(g: crate::battle::Gift) -> Vec3 {
@@ -545,6 +643,22 @@ fn top(s: &mut Scene, easel: &mut Easel, sparks: &mut Sparks, id: u32, b: &Battl
         return;
     }
     let held = b.stage == Stage::Rip && !t.ripped;
+    // What it loses, as numbers that fly off; small losses are gathered first.
+    let had = s.had.insert((id, i), t.spin).unwrap_or(t.spin);
+    let near = s.cam.is_none_or(|c| c.translation.distance(ground(b).translation) < 16.0);
+    let lost = s.lost.entry((id, i)).or_default();
+    if b.stage == Stage::Fight && had - t.spin > 0.4 {
+        lost.0 += had - t.spin;
+    }
+    lost.1 += dt;
+    if lost.1 > 0.12 {
+        let n = std::mem::take(&mut lost.0);
+        lost.1 = 0.0;
+        if n >= 2.0 && near {
+            let off = sparks.way() * 0.22;
+            s.pops.push((on(b, p, 0.42) + off, format!("{n:.0}"), if n > 9.0 { Vec3::new(1.0, 0.35, 0.2) } else { Vec3::new(1.0, 0.85, 0.6) }, 0.25));
+        }
+    }
     let spin = s.spins.entry((id, i)).or_default();
     let left = if kit.has(Twist::LeftSpin) { -1.0 } else { 1.0 };
     if b.still <= 0.0 && t.end.is_none() && !held {
@@ -581,6 +695,18 @@ fn top(s: &mut Scene, easel: &mut Easel, sparks: &mut Sparks, id: u32, b: &Battl
     // Speed one can see.
     let k = share * (0.35 + (t.vel.length() * 0.05).min(0.4));
     easel.put_light("swirl", at * Transform::from_xyz(0.0, 0.22, 0.0).with_rotation(Quat::from_rotation_y(spin * 0.37)).with_scale(Vec3::splat(RADIUS * 1.2)), Paint::Haze(hue * k * 1.5));
+    if kit.has(Twist::Metronome) && b.stage == Stage::Fight && crate::battle::on_beat(b.clock) {
+        easel.put_light("ring", Transform::from_translation(on(b, p, 0.03)).with_scale(Vec3::splat(0.6 * size)), Paint::Haze(Vec3::new(0.9, 1.0, 0.7) * 2.0));
+    }
+    if t.rust > 0.0 && sparks.rng.chance(0.4) {
+        let off = sparks.way() * 0.25;
+        sparks.add(Spark { at: body + off, vel: Vec3::Y * -0.5, color: Vec3::new(0.8, 0.3, 0.08), size: 0.04, life: 0.5, ..default() });
+    }
+    // Whoever is on a run glows for it.
+    if t.combo >= 2 {
+        let k = t.combo.min(6) as f32 / 6.0;
+        easel.put_light("hoop", Transform::from_translation(body).with_rotation(at.rotation).with_scale(Vec3::splat(RADIUS * size * 1.25)), Paint::Haze(Vec3::new(1.0, 0.5, 0.15) * (0.5 + k) * (0.7 + 0.3 * (s.time * 18.0).sin())));
+    }
     if t.dash > 0.0 || t.haste > 0.0 {
         let back = Vec3::new(t.vel.x, 0.0, t.vel.y).normalize_or_zero();
         for _ in 0..3 {
@@ -659,6 +785,19 @@ fn happen(s: &mut Scene, b: &Battle, id: u32, fx: crate::battle::Fx, sparks: &mu
             sparks.flash(glare(at, 0.5 + fx.k * 0.3), spark * 1.6, 0.5 + fx.k * 0.3, 0.12);
             sparks.spray(at, n, spark * 1.3, 18 + (fx.k * 10.0) as usize, 5.0, 0.8);
             sparks.hoop(at, n, hue * 1.4, 0.7 + fx.k * 0.4, 0.25);
+            // Hot chips that bounce away, and a scratch where it happened.
+            for _ in 0..(4 + (fx.k * 4.0) as usize) {
+                let way = (n + sparks.way() * 0.7) * (2.0 + fx.k * 1.6);
+                sparks.add(Spark { at, vel: way + Vec3::Y * 1.6, color: Vec3::new(1.0, 0.5, 0.15) * 1.8, size: 0.035, life: 0.8, fall: 7.0, tail: 0.08, ..default() });
+            }
+            if s.marks.len() < 60 {
+                let turn = ground(b).rotation * Quat::from_rotation_y(fx.to.x.atan2(fx.to.y) + 0.4);
+                s.marks.push((on(b, fx.at, 0.012), turn, MARK_SECONDS));
+            }
+            if near {
+                s.kick += Vec3::new(fx.to.x, 0.0, fx.to.y).normalize_or_zero() * (0.10 + fx.k * 0.07).min(0.3);
+                s.punch = (s.punch + 0.35 + fx.k * 0.2).min(1.6);
+            }
             shake = 0.5 + fx.k * 0.25;
         }
         What::Block => {
@@ -670,6 +809,7 @@ fn happen(s: &mut Scene, b: &Battle, id: u32, fx: crate::battle::Fx, sparks: &mu
             sparks.hoop(at, Vec3::Y, Vec3::new(0.5, 0.85, 1.0) * 2.0, 1.7, 0.4);
             sparks.burst(at, Vec3::new(0.7, 0.9, 1.0), 30, 4.5);
             pop(s, "PARRY", Vec3::new(0.6, 0.9, 1.0));
+            if near { s.punch = 1.4 }
             shake = 0.9;
         }
         What::Plate => sparks.burst(at, Vec3::new(0.4, 0.7, 1.0), 14, 2.5),
@@ -680,6 +820,10 @@ fn happen(s: &mut Scene, b: &Battle, id: u32, fx: crate::battle::Fx, sparks: &mu
             sparks.hoop(on(b, fx.at, 0.05), Vec3::Y, hue * 1.8, 1.5, 0.35);
             sparks.burst(at, spark, 26, 4.0);
             pop(s, if fx.k > 1.2 { "GUARD BROKEN" } else { "SLAM" }, Vec3::new(1.0, 0.5, 0.2));
+            if near {
+                s.punch = 1.3;
+                s.kick.y -= 0.25;
+            }
             shake = 1.0;
         }
         What::Wall => sparks.spray(at, n, spark, 4 + (fx.k * 8.0) as usize, 2.8, 0.8),
@@ -760,7 +904,52 @@ fn happen(s: &mut Scene, b: &Battle, id: u32, fx: crate::battle::Fx, sparks: &mu
             sparks.burst(at, Vec3::new(0.6, 0.3, 1.0), 14, 2.0);
             sparks.burst(on(b, fx.to, 0.2), Vec3::new(0.6, 0.3, 1.0), 14, 2.0);
         }
-        What::Go | What::Won => {}
+        What::Stop => {
+            let to = on(b, fx.to, 0.25);
+            sparks.hoop(to, Vec3::Y, Vec3::new(0.9, 1.0, 0.8) * 1.8, 0.8, 0.5);
+            sparks.hoop(to, Vec3::X, Vec3::new(0.9, 1.0, 0.8) * 1.2, 0.6, 0.5);
+            if near { pop(s, "STOP", Vec3::new(0.9, 1.0, 0.8)) }
+            shake = 0.3;
+        }
+        What::Hook => {
+            let to = on(b, fx.to, 0.2);
+            s.bolts.push((at, to, 0.28, hue * 1.6));
+            sparks.burst(to, hue, 12, 2.5);
+            shake = 0.4;
+        }
+        What::Toll => sparks.flash(glare(at, 0.6), hue * 1.4, 0.6, 0.15),
+        What::Bloom => sparks.burst(on(b, fx.at, 0.1), Vec3::new(1.0, 0.45, 0.75), 12, 1.8),
+        What::Pulse => {
+            sparks.hoop(on(b, fx.at, 0.05), Vec3::Y, Vec3::new(1.0, 0.7, 0.3) * 1.8, 2.4, 0.5);
+            shake = 0.5;
+        }
+        What::Combo => {
+            let n = fx.k as usize;
+            let ink = [Vec3::new(1.0, 0.85, 0.5), Vec3::new(1.0, 0.6, 0.2), Vec3::new(1.0, 0.3, 0.2), Vec3::new(1.0, 0.3, 0.9)][(n.max(2) - 2).min(3)];
+            let words = match n { 2 => "DOUBLE".to_string(), 3 => "TRIPLE".into(), 4 => "RAMPAGE".into(), n => format!("X{n}") };
+            pop(s, &words, ink);
+            if n >= 3 {
+                sparks.hoop(at, Vec3::Y, ink * 1.8, 1.6, 0.4);
+                sparks.burst(at, ink * 1.3, 20 + n * 4, 5.0);
+                shake = 0.35 + n as f32 * 0.08;
+            }
+        }
+        What::Won => {
+            // (Cameras go off all round the dish.)
+            for k in 0..7 {
+                let a = k as f32 * 0.9 + s.time;
+                let c = ground(b).translation + Vec3::new(a.cos() * 5.6, 1.1 + (k % 3) as f32 * 0.2, a.sin() * 5.6);
+                sparks.flash(c, Vec3::ONE * 1.6, 0.35, 0.10 + k as f32 * 0.05);
+            }
+            if near { s.punch = 2.2 }
+            if matches!(b.stage, Stage::Over(_)) {
+                s.party = (3.2, ground(b).translation);
+            }
+        }
+        What::Go => {
+            sparks.hoop(on(b, Vec2::ZERO, 0.1), Vec3::Y, Vec3::from(b.arena().ink[1]) * 1.6, b.arena().radius, 0.5);
+            if near { s.punch = 1.2 }
+        }
     }
     let _ = id;
     let there = s.cam.map_or(1.0, |c| (1.4 - c.translation.distance(at) / 14.0).clamp(0.0, 1.0));

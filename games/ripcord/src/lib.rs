@@ -11,6 +11,7 @@ pub mod battle;
 pub mod board;
 pub mod build;
 pub mod city;
+pub mod extras;
 pub mod folk;
 pub mod heard;
 pub mod life;

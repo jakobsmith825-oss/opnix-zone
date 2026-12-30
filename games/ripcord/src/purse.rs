@@ -96,6 +96,18 @@ pub fn owned(p: &Profile, slot: Slot) -> Vec<Id> {
 pub fn part_level(p: &Profile, id: Id) -> u8 {
     p.get(&format!("up{}", id.0)).clamp(1, MOST_LEVEL as i64) as u8
 }
+/// The stamp struck into a part, 0 for none.
+pub fn stamp(p: &Profile, id: Id) -> u8 {
+    p.get(&format!("stamp{}", id.0)).clamp(0, crate::extras::STAMPS.len() as i64) as u8
+}
+/// Strikes this stamp into it, over what was there.
+pub fn strike(p: &mut Profile, id: Id, n: u8) -> bool {
+    let Some(cost) = crate::extras::stamp(n).map(|s| s.scrap()).filter(|c| has(p, id) > 0 && stamp(p, id) != n && scrap(p) >= *c) else { return false };
+    p.set("scrap", scrap(p) - cost);
+    p.set(&format!("stamp{}", id.0), n as i64);
+    p.set("stamped", p.get("stamped") + 1);
+    true
+}
 /// Scrap for its next step; none if it is as good as it gets.
 pub fn upgrade_cost(p: &Profile, id: Id) -> Option<i64> {
     let level = part_level(p, id);
@@ -134,7 +146,7 @@ pub fn build(p: &Profile) -> Build {
         let first = Id(p.get(&format!("top0.{i}")) as u16);
         if own(id) { id } else if own(first) { first } else { Id::new(Slot::ALL[i], 0) }
     });
-    Build { parts, levels: parts.map(|id| part_level(p, id)) }
+    Build { parts, levels: parts.map(|id| part_level(p, id)), stamps: parts.map(|id| stamp(p, id)) }
 }
 pub fn fit(p: &mut Profile, id: Id) {
     if has(p, id) > 0 {
@@ -148,7 +160,7 @@ pub fn fit(p: &mut Profile, id: Id) {
     }
 }
 pub fn card(p: &Profile) -> Card {
-    Card { build: build(p), level: level(p).0, talents: talents(p), trick: trick(p) }
+    Card { build: build(p), level: level(p).0, talents: talents(p), trick: trick(p), boons: [0; crate::extras::CARRIED] }
 }
 
 /// Three to begin with: one that pushes, one that stands, one that lasts.

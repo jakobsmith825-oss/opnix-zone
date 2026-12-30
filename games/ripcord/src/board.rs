@@ -30,6 +30,9 @@ pub struct Memo {
     sign: f32,
     /// Spin as the bar shows it: it follows, so a loss is seen.
     spin: Vec<f32>,
+    /// How hard this player was just hit, and how long the last row of blows is still told of.
+    hurt: f32,
+    row: (u8, f32),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -293,6 +296,43 @@ fn map(hud: &mut Hud, r: &Town, room: &Room, p: &Profile) {
 #[allow(clippy::too_many_arguments)]
 fn battle(hud: &mut Hud, easel: &Easel, b: &Battle, me: Option<usize>, room: &Room, r: &Town, ask: &dyn Fn(Do) -> String, tips: bool, m: &mut Memo, dt: f32) {
     m.spin.resize(b.tops.len(), 1.0);
+    m.hurt = (m.hurt - dt * 2.2).max(0.0);
+    m.row.1 -= dt;
+    if let Some(i) = me {
+        use crate::battle::What;
+        for (n, fx) in &r.fx {
+            if r.at(b.site) != Some(*n) {
+                continue;
+            }
+            match fx.what {
+                What::Smash | What::Slam | What::Boom | What::Nova | What::Bolt if fx.who as usize != i => {
+                    let hit = (m.spin[i] - b.tops[i].share(b.kit(i))).clamp(0.0, 0.4);
+                    if hit > 0.01 { m.hurt = (0.35 + hit * 2.5).min(1.0) }
+                }
+                What::Parry if fx.who as usize == i => hud.flash(Vec3::new(0.5, 0.8, 1.0), 0.14),
+                What::Power => hud.flash(b.tops.get(fx.who as usize).map_or(Vec3::ONE, |t| t.card.build.main_tribe().color()), 0.20),
+                What::Burst | What::Out => hud.flash(Vec3::ONE, 0.30),
+                What::Combo if fx.who as usize == i => m.row = (fx.k as u8, 1.6),
+                _ => {}
+            }
+        }
+        if m.hurt > 0.0 {
+            // Red from the sides: it hurts, but the middle stays clear.
+            for k in 0..5 {
+                let wide = 26.0 + k as f32 * 22.0;
+                hud.plate(At::Share(Vec2::ZERO), Vec2::ZERO, Vec2::new(wide, 4000.0), RED, m.hurt * 0.11, 0.0);
+                hud.plate(At::Share(Vec2::X), Vec2::new(-wide, 0.0), Vec2::new(wide, 4000.0), RED, m.hurt * 0.11, 0.0);
+            }
+        }
+        if m.row.1 > 0.0 {
+            let n = m.row.0 as f32;
+            let k = (m.row.1 * 2.0).min(1.0);
+            let pop = ((m.row.1 - 1.4) * 5.0).clamp(0.0, 1.0);
+            let hue = GOLD.lerp(Vec3::new(1.0, 0.25, 0.6), ((n - 2.0) / 5.0).clamp(0.0, 1.0));
+            hud.write(At::Right, Vec2::new(-120.0, -40.0), 54.0 + n.min(8.0) * 5.0 + pop * 40.0, hue, k, format!("X{}", m.row.0), true);
+            hud.write(At::Right, Vec2::new(-120.0, 6.0), 17.0, Vec3::ONE, k, "IN A ROW", true);
+        }
+    }
     // ---- The score -----------------------------------------------------------------------------
     let mut teams: Vec<u8> = b.tops.iter().map(|t| t.team).collect();
     teams.dedup();
@@ -361,7 +401,10 @@ fn battle(hud: &mut Hud, easel: &Easel, b: &Battle, me: Option<usize>, room: &Ro
             } else {
                 let lead = b.tops.iter().position(|t| t.team == team).unwrap_or(0);
                 hud.loud(At::Middle, Vec2::new(0.0, -180.0), 44.0, side_color(b, lead, me), format!("{}  +{points}", name(b.tops[lead].who, room)));
-                hud.word(At::Middle, Vec2::new(0.0, -144.0), 18.0, GREY, "THE ROUND IS THEIRS");
+                // What ended it, large for a moment.
+                let how = b.tops.iter().filter(|t| t.team != team).filter_map(|t| t.end.map(|e| (e, t.ended))).max_by(|x, y| x.1.total_cmp(&y.1)).map_or("", |e| e.0.told());
+                let k = (1.0 - b.t * 1.6).max(0.0);
+                hud.write(At::Middle, Vec2::new(0.0, -120.0), 26.0 + k * 60.0, GOLD, (b.t * 8.0).min(1.0), how, true);
             }
         }
         Stage::Over(team) => {
