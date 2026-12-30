@@ -247,7 +247,7 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oz_lathe::project::Project;
+    use oz_lathe::{edit::Edit, project::Project};
     use std::sync::Arc;
 
     fn desk() -> Desk {
@@ -260,6 +260,26 @@ mod tests {
         d.project = Arc::new(p);
         d.follow_places();
         d
+    }
+
+    #[test]
+    fn an_undo_leaves_what_it_was_about_chosen() {
+        let mut d = desk();
+        let new = |id: Id| Edit::Node { scene: "main".into(), node: Box::new(oz_lathe::scene::Node { id, parent: 1, ..oz_lathe::scene::Node::new(oz_lathe::kinds::Kind::Solid, "B") }), before: None };
+        let step = |d: &mut Desk, e: Edit, chosen: &[Id]| {
+            d.edit(vec![e]);
+            d.settle(false);
+            d.chosen = chosen.to_vec();
+            d.follow_choice();
+        };
+        step(&mut d, new(70), &[70]);
+        step(&mut d, new(71), &[71]);
+        // What was made goes: back to what was chosen before it.
+        d.undo(false);
+        assert_eq!(d.chosen, [70]);
+        // What comes back is chosen.
+        d.undo(true);
+        assert_eq!(d.chosen, [71]);
     }
 
     #[test]

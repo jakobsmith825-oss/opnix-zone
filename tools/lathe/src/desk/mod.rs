@@ -106,6 +106,9 @@ pub struct Desk {
     pub scene: String,
     /// The nodes that are chosen, the last one last.
     pub chosen: Vec<Id>,
+    /// What was chosen before, in which scene, the latest last: an undo goes back to it when what
+    /// was chosen is gone.
+    trail: Vec<(String, Vec<Id>)>,
     /// What is open on each shelf.
     open: BTreeMap<Shelf, String>,
     /// The scene as the view has it.
@@ -188,7 +191,7 @@ impl Drop for Desk {
 impl Desk {
     fn new() -> Self {
         Self {
-            project: Arc::new(Project::fresh("My game")), folder: None, history: History::default(), edition: 0, heard: None, queue: Vec::new(), unsaved: None, space: Space::Scene, scene: "main".into(), chosen: Vec::new(), open: BTreeMap::new(), stage: None,
+            project: Arc::new(Project::fresh("My game")), folder: None, history: History::default(), edition: 0, heard: None, queue: Vec::new(), unsaved: None, space: Space::Scene, scene: "main".into(), chosen: Vec::new(), trail: Vec::new(), open: BTreeMap::new(), stage: None,
             drawer: Drawer::default(), orbit: Orbit::default(), gizmo: Gizmo { step: 0.5, ..Gizmo::default() }, pane: egui::Rect::NOTHING, window: egui::Vec2::ONE, boxed: false, session: None, halted: false, held: false, log: Vec::new(), note: None, hear: Vec::new(), ears: Default::default(), loud: (1.0, None, false),
             leave: None, clipboard: Vec::new(), tree: Default::default(), view: Default::default(), arrange: Default::default(), screen: Default::default(), seek: None, ship: Default::default(), cost: Default::default(), parts: Default::default(), tabs: Default::default(), keys: None, gallery: None, flip: false, words: None, stroke: false, code: Default::default(), bug: Default::default(), model: Default::default(), sprite: Default::default(), sound: Default::default(), song: Default::default(), tiles: Default::default(),
             game: Default::default(), help: Default::default(), home: Default::default(), pad: Default::default(), clock: 0.0, dressed: false, output: false,
@@ -388,12 +391,40 @@ impl Desk {
             self.hear.push(Hear::Click(3));
             return;
         };
+        let there: std::collections::HashSet<Id> = self.sheet().map(|s| s.nodes.iter().map(|n| n.id).collect()).unwrap_or_default();
         let back = self.make(&edits);
         if again { self.history.redid(back) } else { self.history.undid(back) }
         self.changed(&edits);
+        self.choose_after_undo(&there);
         self.hear.push(Hear::Click(2));
         if let Some(w) = what.filter(|w| !w.is_empty()) {
             self.note = Some((format!("{}: {w}", if again { "Again" } else { "Taken back" }), false, NOTE * 0.5));
+        }
+    }
+    /// Remembers what is chosen.
+    fn follow_choice(&mut self) {
+        /// So many choices are remembered.
+        const TRAIL: usize = 40;
+        if !self.chosen.is_empty() && self.trail.last().is_none_or(|(s, c)| *s != self.scene || *c != self.chosen) {
+            self.trail.push((self.scene.clone(), self.chosen.clone()));
+            if self.trail.len() > TRAIL {
+                self.trail.remove(0);
+            }
+        }
+    }
+    /// What came back is chosen; if what was chosen is gone, what was chosen before it. `there` are
+    /// the nodes there were before the step.
+    fn choose_after_undo(&mut self, there: &std::collections::HashSet<Id>) {
+        let Some(sheet) = self.project.scenes.get(&self.scene) else { return };
+        let came = |id: Id| !there.contains(&id);
+        // (Only the topmost of them: what is in them moves along.)
+        let fresh: Vec<Id> = sheet.nodes.iter().filter(|n| came(n.id) && !came(n.parent)).map(|n| n.id).collect();
+        // (A whole scene that came back is not a choice.)
+        if !fresh.is_empty() && !there.is_empty() {
+            self.chosen = fresh;
+        } else if self.chosen.is_empty() {
+            self.chosen = self.trail.iter().rev().filter(|(s, _)| *s == self.scene)
+                .map(|(_, c)| c.iter().copied().filter(|c| sheet.node(*c).is_some()).collect::<Vec<_>>()).find(|c| !c.is_empty()).unwrap_or_default();
         }
     }
     /// The steps so far, to go back to any of them with one click.
@@ -869,6 +900,7 @@ fn face(mut contexts: EguiContexts, mut desk: NonSendMut<Desk>, menu: Res<Menu>,
     d.parts.note("face", began);
     let began = std::time::Instant::now();
     d.settle(more);
+    d.follow_choice();
     d.parts.note("settle", began);
     if !more {
         d.remember();
@@ -1017,9 +1049,9 @@ impl Desk {
                     icons::draw(ui.painter(), Icon::Find, rect.left_center() + egui::vec2(15.0, 0.0), 13.0, DIM);
                     if rect.width() > 150.0 {
                         ui.painter().text(rect.left_center() + egui::vec2(28.0, 0.0), egui::Align2::LEFT_CENTER, "Find anything", egui::FontId::proportional(14.0), DIM);
-                        ui.painter().text(rect.right_center() - egui::vec2(9.0, 0.0), egui::Align2::RIGHT_CENTER, "Ctrl K", egui::FontId::proportional(12.0), theme::FAINT);
+                        ui.painter().text(rect.right_center() - egui::vec2(9.0, 0.0), egui::Align2::RIGHT_CENTER, "Ctrl+Shift+P", egui::FontId::proportional(12.0), theme::FAINT);
                     }
-                    if r.tip("Scenes, nodes, functions, what to do, words of the manual (Ctrl+K)").clicked() {
+                    if r.tip("Scenes, nodes, functions, what to do, words of the manual (Ctrl+Shift+P)").clicked() {
                         self.seek();
                     }
                 }

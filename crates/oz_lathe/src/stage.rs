@@ -278,6 +278,31 @@ struct Ground {
 /// So many steps without anything being filled in, and it is over.
 const CALM: u8 = 2;
 
+/// Lands that have been made solid lately: what they were made of, and what came of it.
+type Lands = std::sync::Mutex<Vec<(Vec<Value>, Vec3, Collider)>>;
+/// The ground of a land. It takes long to make, and is the same whenever a scene begins again or
+/// is opened anew, so the last few are kept.
+fn ground(n: &Node, size: Vec3) -> Option<Collider> {
+    static KEPT: Lands = Lands::new(Vec::new());
+    const MOST: usize = 4;
+    let of: Vec<Value> = ["wide", "high", "apart", "seed", "flat", "road", "road_wide"].map(|p| n.get(p)).into();
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = kept.iter().position(|k| k.0 == of && k.1 == size) {
+        // (The one used last is the last to go.)
+        let k = kept.remove(i);
+        kept.push(k);
+        return kept.last().map(|k| k.2.clone());
+    }
+    let relief = Relief::of(n);
+    let points = (0..relief.points * relief.points).map(|i| v(relief.point(i % relief.points, i / relief.points) * size)).collect();
+    let made = ColliderBuilder::trimesh_with_flags(points, relief.triangles().collect(), TriMeshFlags::FIX_INTERNAL_EDGES).ok()?.build();
+    if kept.len() >= MOST {
+        kept.remove(0);
+    }
+    kept.push((of, size, made.clone()));
+    Some(made)
+}
+
 /// A node that is in play.
 #[derive(Clone, Debug)]
 pub struct Live {
@@ -1136,9 +1161,7 @@ impl Stage {
                 RigidBodyBuilder::fixed()
             }
             Kind::Land => {
-                let relief = Relief::of(n);
-                let points = (0..relief.points * relief.points).map(|i| v(relief.point(i % relief.points, i / relief.points) * spot.size)).collect();
-                parts.extend(ColliderBuilder::trimesh_with_flags(points, relief.triangles().collect(), TriMeshFlags::FIX_INTERNAL_EDGES).ok().map(|c| c.build()));
+                parts.extend(ground(n, spot.size));
                 RigidBodyBuilder::fixed()
             }
             _ => return,

@@ -130,6 +130,29 @@ impl Desk {
         }
         self.hear.push(Hear::Click(3));
     }
+    /// Makes a key of how the chosen limb stands at this moment; of all of them if none is chosen.
+    pub(super) fn key_here(&mut self, m: &mut Model) {
+        if self.model.clip.is_none_or(|c| c >= m.clips.len()) {
+            return;
+        }
+        let limbs: Vec<String> = match &self.model.limb {
+            Some(l) => vec![l.clone()],
+            None => std::iter::once(String::new()).chain(m.limbs.iter().map(|l| l.name.clone())).collect(),
+        };
+        // (All of them as they stand now, before the first key changes anything.)
+        self.model.time = grid(self.model.time);
+        let stands: Vec<_> = limbs.into_iter().map(|l| { let (turn, shift) = self.key_now(m, &l); (l, turn, shift) }).collect();
+        for (l, turn, shift) in stands {
+            self.set_key(m, &l, turn, shift);
+        }
+        self.hear.push(Hear::Click(1));
+    }
+    /// Moves the moment that is shown by so many of the smallest steps.
+    pub(super) fn step_time(&mut self, m: &Model, by: f32) {
+        let Some(c) = self.model.clip.and_then(|c| m.clips.get(c)) else { return };
+        self.model.time = (grid(self.model.time) + by / GRID).clamp(0.0, c.seconds);
+        self.model.running = false;
+    }
     /// How all limbs stand now, as keys at the beginning.
     fn stand_now(&self, m: &Model) -> Vec<Key> {
         let of = |limb: &str| { let (turn, shift) = self.key_now(m, limb); Key { at: 0.0, limb: limb.into(), turn, shift, ease: Ease::Soft, picture: None } };
@@ -203,7 +226,7 @@ impl Desk {
             if theme::sign(ui, Icon::First, "To the key before ( , )").clicked() || ui.input(|i| i.key_pressed(egui::Key::Comma)) && !ui.ctx().text_edit_focused() {
                 (self.model.time, self.model.running) = (all.iter().copied().rfind(|k| *k < t - SAME).unwrap_or(0.0), false);
             }
-            if theme::press(ui, if self.model.running { Icon::Halt } else { Icon::Play }, if self.model.running { "Halt" } else { "Play" }, Press::Plain).tip("Space").clicked() {
+            if theme::press(ui, if self.model.running { Icon::Halt } else { Icon::Play }, if self.model.running { "Halt" } else { "Play" }, Press::Plain).tip("Space; Ctrl+Left and Right go one step").clicked() {
                 self.model.running = !self.model.running;
             }
             if theme::sign(ui, Icon::Last, "To the key after ( . )").clicked() || ui.input(|i| i.key_pressed(egui::Key::Period)) && !ui.ctx().text_edit_focused() {
@@ -446,6 +469,23 @@ mod tests {
 
     fn key(at: f32, limb: &str, x: f32) -> Key {
         Key { at, limb: limb.into(), turn: Vec3::new(x, 10.0, 0.0), shift: Vec3::X, ease: Ease::Soft, picture: None }
+    }
+
+    #[test]
+    fn a_key_is_made_where_the_line_of_time_stands_and_changes_nothing() {
+        let mut d = Desk::new();
+        let mut m = oz_lathe::kit::STARTERS.iter().map(|s| (s.1)()).find(|m| !m.clips.is_empty()).expect("one that moves");
+        (d.model.clip, d.model.time) = (Some(0), 0.26);
+        d.step_time(&m, 1.0);
+        assert!((d.model.time - 0.3).abs() < 1e-4);
+        let limb = m.limbs[0].name.clone();
+        let before = d.key_now(&m, &limb);
+        d.model.limb = Some(limb.clone());
+        d.key_here(&mut m);
+        assert!(m.clips[0].keys.iter().any(|k| k.limb == limb && same(k.at, 0.3)));
+        assert!((d.key_now(&m, &limb).0 - before.0).length() < 0.1);
+        d.step_time(&m, -99.0);
+        assert_eq!(d.model.time, 0.0);
     }
 
     #[test]

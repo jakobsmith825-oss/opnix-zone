@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn notes_are_laid_moved_and_lifted() {
-        let mut s = Song { tune: vec!["1---3---".into(), "--......".into()], ..Default::default() };
+        let s = Song { tune: vec!["1---3---".into(), "--......".into()], ..Default::default() };
         let mut t = read(&s);
         assert_eq!(notes(&t), vec![Note { at: 0, long: 4, step: 0 }, Note { at: 4, long: 6, step: 2 }]);
         // Laid into the middle of a held one: that one ends there, and does not go on after it.

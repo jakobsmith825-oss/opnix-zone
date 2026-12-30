@@ -737,6 +737,23 @@ fn a_scene_that_is_only_looked_at_follows_changes_in_place() {
 }
 
 #[test]
+fn a_land_is_kept_for_the_next_time_but_never_mixed_up_with_another() {
+    let high = |tall: f32| {
+        let mut p = Project::fresh("T");
+        let mut main = Scene::new(Node::new(Kind::Group, "All"));
+        main.add(1, Node::new(Kind::Land, "Land").with("high", tall).with("flat", 0.0));
+        p.scenes.insert("main".into(), main);
+        let mut s = Stage::new(Arc::new(p), 1);
+        s.open("main");
+        s.solidify();
+        [3.0, 17.0, 31.0].map(|x| s.ray(Vec3::new(x, 90.0, x), Vec3::NEG_Y, 200.0, &[], None).expect("there is ground").1)
+    };
+    let (low, tall) = (high(2.0), high(20.0));
+    assert_ne!(low, tall);
+    assert_eq!((high(2.0), high(20.0)), (low, tall));
+}
+
+#[test]
 fn a_scene_that_does_not_run_can_be_felt() {
     use oz_lathe::stage::Stage;
     let p = std::sync::Arc::new(Project::fresh("T"));

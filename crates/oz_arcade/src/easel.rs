@@ -601,6 +601,19 @@ impl Easel {
     pub fn build(&mut self, sculpt: Sculpt) {
         self.building.push(sculpt);
     }
+    /// Throws away what waits to be drawn and says how many things that were: for weighing a
+    /// game where there is no screen.
+    pub fn sweep(&mut self) -> usize {
+        // (They are known from now on, as if they had been made.)
+        for (name, _) in std::mem::take(&mut self.fresh) {
+            self.shapes.insert(name, Shapes::default());
+        }
+        self.lamps.clear();
+        let many = self.queue.len() + self.bent.len();
+        self.queue.clear();
+        self.bent.clear();
+        many
+    }
     pub fn sky_ready(&self) -> bool {
         self.air.as_ref().is_none_or(|a| self.wearing.as_ref() == Some(&a.name))
     }

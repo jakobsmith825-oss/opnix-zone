@@ -807,6 +807,14 @@ impl Desk {
         if hit(M::NONE, K::Space) && self.model.clip.is_some() {
             self.model.running = !self.model.running;
         }
+        if hit(M::NONE, K::K) {
+            self.key_here(m);
+        }
+        for (k, by) in [(K::ArrowLeft, -1.0), (K::ArrowRight, 1.0)] {
+            if hit(M::COMMAND, k) {
+                self.step_time(m, by);
+            }
+        }
         if hit(M::NONE, K::Escape) {
             if self.model.parts.is_empty() && self.model.limb.is_none() {
                 self.model.hand = Hand::Shape;
