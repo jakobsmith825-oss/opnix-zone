@@ -3,6 +3,7 @@
 //! network and the manual read the entry.
 
 use crate::{doc::{Prop, Shelf, Signal, Sort}, props, signals, value::Value};
+use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 
 /// What there is to know of a kind.
@@ -557,6 +558,13 @@ impl Kind {
     /// One of them.
     pub fn prop(self, name: &str) -> Option<&'static Prop> {
         self.props().find(|p| p.name == name)
+    }
+    /// What a property is unless somebody changes it, without making it anew each time.
+    pub fn usual(self, name: &str) -> &'static Value {
+        static ALL: OnceLock<Vec<Vec<(&'static str, Value)>>> = OnceLock::new();
+        static NONE: Value = Value::Number(0.0);
+        let all = ALL.get_or_init(|| Kind::ALL.iter().map(|k| k.props().map(|p| (p.name, p.usual())).collect()).collect());
+        all[self as usize].iter().find(|p| p.0 == name).map_or(&NONE, |p| &p.1)
     }
     /// Lies flat on the screen and has no place in the world.
     pub fn flat(self) -> bool {

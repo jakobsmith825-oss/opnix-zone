@@ -3,7 +3,7 @@
 use crate::{kinds::Kind, value::Value};
 use glam::{EulerRot, Quat, Vec3};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// The number of a node within its scene, or within a stage. 0 is none.
 pub type Id = u32;
@@ -126,42 +126,44 @@ impl Node {
     pub fn new(kind: Kind, name: impl Into<String>) -> Self {
         Self { id: 0, parent: 0, name: name.into(), kind, place: Place::default(), hidden: false, props: BTreeMap::new(), script: String::new(), vars: BTreeMap::new(), groups: Vec::new() }
     }
-    /// A property as it is, or as it usually is.
+    /// A property as it is, or as it usually is, to look at.
+    pub fn look(&self, name: &str) -> &Value {
+        self.props.get(name).unwrap_or_else(|| self.kind.usual(name))
+    }
+    /// A property as it is, or as it usually is, to keep.
     pub fn get(&self, name: &str) -> Value {
-        self.props.get(name).cloned().or_else(|| self.kind.prop(name).map(|p| p.usual())).unwrap_or(Value::Number(0.0))
+        self.look(name).clone()
     }
     /// Is that flag on?
     pub fn on(&self, name: &str) -> bool {
-        self.get(name).on()
+        self.look(name).on()
     }
     /// That number.
     pub fn number(&self, name: &str) -> f32 {
-        self.get(name).number()
+        self.look(name).number()
     }
     /// That vector or color.
     pub fn vec(&self, name: &str) -> Vec3 {
-        self.get(name).vec()
+        self.look(name).vec()
     }
     /// Those words.
     pub fn text(&self, name: &str) -> String {
-        match self.props.get(name) {
-            Some(v) => v.text().to_string(),
-            None => self.get(name).text().to_string(),
-        }
+        self.word(name).to_string()
+    }
+    /// Those words, to look at.
+    pub fn word(&self, name: &str) -> &str {
+        self.look(name).text()
     }
     /// Are the words of that property these?
     pub fn is(&self, name: &str, word: &str) -> bool {
-        match self.props.get(name) {
-            Some(v) => v.text() == word,
-            None => self.get(name).text() == word,
-        }
+        self.word(name) == word
     }
     /// Sets a property; what is as usual is not kept. False if it has none of that name, or it
     /// cannot be that.
     pub fn set(&mut self, name: &str, value: impl Into<Value>) -> bool {
         let Some(p) = self.kind.prop(name) else { return false };
         let Some(v) = value.into().fit(p.sort) else { return false };
-        if v == p.usual() {
+        if v == *self.kind.usual(name) {
             self.props.remove(name);
         } else {
             self.props.insert(name.into(), v);
@@ -249,12 +251,14 @@ impl Scene {
     }
     /// A name nobody has among what stands in `parent`.
     pub fn free_name(&self, parent: Id, name: &str) -> String {
-        let taken = |n: &str| self.kids(parent).any(|k| k.name == n);
-        if !taken(name) {
+        let taken: HashSet<&str> = self.kids(parent).map(|k| k.name.as_str()).collect();
+        if !taken.contains(name) {
             return name.into();
         }
         let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
-        (2..).map(|i| format!("{stem}{i}")).find(|n| !taken(n)).unwrap_or_default()
+        // (Usually they are numbered without a gap.)
+        let many = taken.iter().filter(|n| n.trim_end_matches(|c: char| c.is_ascii_digit()) == stem).count();
+        (many.max(1) + 1..).chain(2..).map(|i| format!("{stem}{i}")).find(|n| !taken.contains(n.as_str())).unwrap_or_default()
     }
     /// Puts a node into another and gives its number. (For scenes written in Rust.)
     pub fn add(&mut self, parent: Id, node: Node) -> Id {

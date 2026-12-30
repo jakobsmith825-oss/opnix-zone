@@ -21,7 +21,7 @@ use rapier3d::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::{BTreeMap, HashMap, VecDeque}, sync::Arc};
+use std::{cell::RefCell, collections::{BTreeMap, HashMap, VecDeque}, sync::Arc};
 
 /// Seconds one step takes.
 pub const DT: f32 = 1.0 / 60.0;
@@ -47,8 +47,20 @@ fn turn_of(r: &Rotation) -> Quat {
     Quat::from_xyzw(r.x, r.y, r.z, r.w)
 }
 
+/// Puts a number into an ordered list, or takes it out.
+fn list(all: &mut Vec<Id>, id: Id, into: bool) {
+    match (all.binary_search(&id), into) {
+        (Err(i), true) => all.insert(i, id),
+        (Ok(i), false) => {
+            all.remove(i);
+        }
+        _ => {}
+    }
+}
+
 /// What stands on a collider besides the number of its node.
 const ONE_WAY: u128 = 1 << 40;
+const SCRIPTED: u128 = 1 << 43;
 const GHOST: u128 = 1 << 41;
 const PLAYERS: u128 = 1 << 42;
 
@@ -188,6 +200,8 @@ pub struct Walk {
     roll: f32,
     /// What it touches, and for how many steps more that is remembered.
     touching: HashMap<Id, u8>,
+    /// Steps it has stood still.
+    still: u8,
 }
 
 /// How far a mover is along its path.
@@ -205,6 +219,16 @@ struct Trip {
     rest: f32,
 }
 
+/// Who is where, so that nobody has to ask everybody. Made anew when it is asked for after
+/// somebody has moved.
+#[derive(Default)]
+struct Crowd {
+    fresh: bool,
+    cells: HashMap<(i32, i32), Vec<(Id, Vec3)>>,
+}
+/// How wide a cell of the crowd is, in metres.
+const CROWD: f32 = 6.0;
+
 /// A node that is in play.
 #[derive(Clone, Debug)]
 pub struct Live {
@@ -214,6 +238,8 @@ pub struct Live {
     pub kids: Vec<Id>,
     /// Where it is in the world.
     pub spot: Spot,
+    /// The place `spot` was worked out from.
+    placed: Option<Place>,
     /// Where it was one step ago.
     pub was: Spot,
     /// The scene it came from, and its number there.
@@ -296,6 +322,14 @@ pub struct Stage {
     pub floor: f32,
     next: Id,
     world: PhysicsWorld,
+    /// The nodes of each kind, in order.
+    kinds: Vec<Vec<Id>>,
+    /// And of each group.
+    groups: HashMap<String, Vec<Id>>,
+    crowd: RefCell<Crowd>,
+    steps: u32,
+    /// Kept for its room.
+    todo: Vec<(Id, Spot)>,
 }
 
 impl Stage {
@@ -304,6 +338,7 @@ impl Stage {
         Self {
             project, scene: String::new(), lives: BTreeMap::new(), top: 0, time: 0.0, opened: 0, pace: 1.0, people: Vec::new(), events: VecDeque::new(), cues: Vec::new(), go_to: None, ended: None, dice: Rng::new(seed),
             waiting: false, mirror: false, me: 0, built: 1, gravity: 22.0, flat: false, floor: -30.0, next: 1, world: PhysicsWorld::new(),
+            kinds: vec![Vec::new(); Kind::ALL.len()], groups: HashMap::new(), crowd: RefCell::default(), steps: 0, todo: Vec::new(),
         }
     }
 
@@ -313,6 +348,9 @@ impl Stage {
         self.next = 1;
         self.opened += 1;
         self.lives.clear();
+        self.kinds.iter_mut().for_each(Vec::clear);
+        self.groups.clear();
+        self.crowd.get_mut().fresh = false;
         self.world = PhysicsWorld::new();
         self.events.clear();
         (self.time, self.pace, self.waiting, self.scene, self.go_to, self.ended) = (0.0, 1.0, false, scene.into(), None, None);
@@ -406,8 +444,13 @@ impl Stage {
         if let Some(p) = self.lives.get_mut(&parent) {
             p.kids.push(id);
         }
+        list(&mut self.kinds[node.kind as usize], id, true);
+        for g in &node.groups {
+            list(self.groups.entry(g.clone()).or_default(), id, true);
+        }
+        self.crowd.get_mut().fresh = false;
         self.lives.insert(id, Live {
-            node, kids: Vec::new(), spot, was: spot, from, owner, velocity: Vec3::ZERO, clock: 0.0, walk, count: 0.0, trip: Trip::default(), shown: None, laid, look: 0, inside: Vec::new(), body: None, joint: None, shape: None,
+            node, kids: Vec::new(), spot, placed: None, was: spot, from, owner, velocity: Vec3::ZERO, clock: 0.0, walk, count: 0.0, trip: Trip::default(), shown: None, laid, look: 0, inside: Vec::new(), body: None, joint: None, shape: None,
             spawned: Vec::new(), stale: true,
         });
     }
@@ -420,6 +463,13 @@ impl Stage {
         }
         for gone in self.branch(id) {
             if let Some(l) = self.lives.remove(&gone) {
+                list(&mut self.kinds[l.node.kind as usize], gone, false);
+                for g in &l.node.groups {
+                    if let Some(all) = self.groups.get_mut(g) {
+                        list(all, gone, false);
+                    }
+                }
+                self.crowd.get_mut().fresh = false;
                 if let Some(b) = l.body {
                     self.world.remove_body(b);
                 }
@@ -461,7 +511,24 @@ impl Stage {
     }
     /// All of a group.
     pub fn group(&self, group: &str) -> Vec<Id> {
-        self.lives.iter().filter(|(_, l)| l.node.groups.iter().any(|g| g == group)).map(|(id, _)| *id).collect()
+        self.groups.get(group).cloned().unwrap_or_default()
+    }
+    /// Puts a node into a group, or takes it out.
+    pub fn enlist(&mut self, id: Id, group: &str, into: bool) {
+        let Some(l) = self.lives.get_mut(&id) else { return };
+        l.node.groups.retain(|g| g != group);
+        if into {
+            l.node.groups.push(group.into());
+        }
+        list(self.groups.entry(group.into()).or_default(), id, into);
+    }
+    /// All nodes of a kind, the oldest first.
+    pub fn of(&self, kind: Kind) -> &[Id] {
+        &self.kinds[kind as usize]
+    }
+    /// All nodes of some kinds.
+    fn all_of(&self, kinds: &[Kind]) -> Vec<Id> {
+        kinds.iter().flat_map(|k| self.of(*k)).copied().collect()
     }
     /// Somebody who plays.
     pub fn person(&self, id: u8) -> Option<&Person> {
@@ -509,14 +576,24 @@ impl Stage {
         }
         let parent = l.node.parent;
         let on = self.lives.get(&parent).map_or(Spot::default(), |p| p.spot);
-        self.settle(id, on);
-        for i in self.branch(id) {
-            let Some(l) = self.lives.get_mut(&i) else { continue };
+        let mut todo = std::mem::take(&mut self.todo);
+        todo.push((id, on));
+        while let Some((id, on)) = todo.pop() {
+            let Some(l) = self.lives.get_mut(&id) else { continue };
+            l.spot = l.node.place.upon(&on);
+            l.placed = Some(l.node.place);
             l.stale |= resized;
+            l.walk.still = 0;
+            if matches!(l.node.kind, Kind::Walker | Kind::Body) {
+                self.crowd.get_mut().fresh = false;
+            }
             if let Some(b) = l.body.and_then(|b| self.world.bodies.get_mut(b)) {
                 b.set_position(pose(l.spot.at, l.spot.turn), true);
             }
+            let spot = l.spot;
+            todo.extend(l.kids.iter().map(|k| (*k, spot)));
         }
+        self.todo = todo;
     }
 
     /// Changes a property. False if there is none like that.
@@ -579,8 +656,26 @@ impl Stage {
         while let Some((id, on)) = todo.pop() {
             let Some(l) = self.lives.get_mut(&id) else { continue };
             l.spot = l.node.place.upon(&on);
+            l.placed = Some(l.node.place);
             let spot = l.spot;
             todo.extend(l.kids.iter().map(|k| (*k, spot)));
+        }
+    }
+
+    /// Works out where everything is that has moved, or stands in something that has.
+    fn settle_all(&mut self) {
+        // (Who holds others has a smaller number than they do, so one way through is enough.)
+        let mut holders: Vec<(Id, Spot, bool)> = Vec::new();
+        for (id, l) in &mut self.lives {
+            let (on, moved) = holders.binary_search_by_key(&l.node.parent, |h| h.0).map_or((None, false), |i| (Some(i), holders[i].2));
+            let moved = moved || l.placed != Some(l.node.place);
+            if moved {
+                l.spot = l.node.place.upon(&on.map_or(Spot::default(), |i| holders[i].1));
+                l.placed = Some(l.node.place);
+            }
+            if !l.kids.is_empty() {
+                holders.push((*id, l.spot, moved));
+            }
         }
     }
 
@@ -732,9 +827,7 @@ impl Stage {
                 if n.on("ghost") {
                     mark |= GHOST;
                 }
-                if l.owner.is_some() {
-                    mark |= PLAYERS;
-                }
+                mark |= if l.owner.is_some() { PLAYERS } else { SCRIPTED };
                 parts.push(ColliderBuilder::new(form.clone()).translation(v(Vec3::Y * tall * 0.5)).friction(0.2).build());
                 shape = Some(form);
                 RigidBodyBuilder::kinematic_position_based()
@@ -817,7 +910,7 @@ impl Stage {
     fn passes(&self, me: Id, players: bool, feet: f32, rising: bool, c: &Collider) -> bool {
         let mark = c.user_data;
         let id = mark as u32;
-        if id == me || mark & GHOST != 0 || (players && mark & PLAYERS != 0) {
+        if id == me || mark & GHOST != 0 || (if players { mark & PLAYERS != 0 } else { mark & SCRIPTED != 0 }) {
             return true;
         }
         if mark & ONE_WAY != 0 {
@@ -841,11 +934,48 @@ impl Stage {
         Some((self.world.colliders.get(c)?.user_data as u32, hit.time_of_impact, g(hit.normal)))
     }
 
-    /// Walkers and bodies within so far of a place, nearest first.
-    pub fn around(&self, at: Vec3, far: f32) -> Vec<Id> {
-        let mut out: Vec<(f32, Id)> = self.lives.iter().filter(|(_, l)| matches!(l.node.kind, Kind::Walker | Kind::Body)).map(|(id, l)| (self.middle(l).distance(at), *id)).filter(|(d, _)| *d <= far).collect();
+    /// Walkers and bodies within so far of a place, nearest first; only those of a group, if one
+    /// is named.
+    pub fn around(&self, at: Vec3, far: f32, group: Option<&str>) -> Vec<Id> {
+        let mut out: Vec<(f32, Id)> = Vec::new();
+        let mut look = |id: Id| {
+            let Some(l) = self.lives.get(&id).filter(|l| group.is_none_or(|g| l.node.groups.iter().any(|x| x == g))) else { return };
+            let d = self.middle(l).distance(at);
+            if d <= far {
+                out.push((d, id));
+            }
+        };
+        let named = group.map(|g| self.groups.get(g).map_or(&[][..], |v| v));
+        let many = self.of(Kind::Walker).len() + self.of(Kind::Body).len();
+        // (Few are asked one by one, and so is a crowd within a long reach.)
+        const FEW: usize = 24;
+        if let Some(all) = named.filter(|n| n.len() < FEW) {
+            all.iter().filter(|id| self.lives.get(id).is_some_and(|l| matches!(l.node.kind, Kind::Walker | Kind::Body))).for_each(|id| look(*id));
+        } else if many < FEW || far > CROWD * 12.0 {
+            self.of(Kind::Walker).iter().chain(self.of(Kind::Body)).for_each(|id| look(*id));
+        } else {
+            self.crowded(at, far, |id, _| look(id));
+        }
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         out.into_iter().map(|(_, id)| id).collect()
+    }
+    /// Everybody in the cells of the crowd a circle touches.
+    fn crowded(&self, at: Vec3, far: f32, mut each: impl FnMut(Id, Vec3)) {
+        let mut c = self.crowd.borrow_mut();
+        if !c.fresh {
+            c.cells.values_mut().for_each(Vec::clear);
+            for id in self.of(Kind::Walker).iter().chain(self.of(Kind::Body)) {
+                let at = self.lives[id].spot.at;
+                c.cells.entry(((at.x / CROWD).floor() as i32, (at.z / CROWD).floor() as i32)).or_default().push((*id, at));
+            }
+            c.fresh = true;
+        }
+        let cell = |v: f32| (v / CROWD).floor() as i32;
+        for x in cell(at.x - far)..=cell(at.x + far) {
+            for z in cell(at.z - far)..=cell(at.z + far) {
+                c.cells.get(&(x, z)).into_iter().flatten().for_each(|(id, at)| each(*id, *at));
+            }
+        }
     }
 
     /// The middle of something; a walker is measured from its feet.
@@ -936,28 +1066,30 @@ impl Stage {
         for l in self.lives.values_mut() {
             l.was = l.spot;
         }
-        self.waiting = self.lives.values().any(|l| l.node.kind == Kind::Choices && l.node.on("open") && !l.node.hidden);
+        self.steps = self.steps.wrapping_add(1);
+        self.waiting = self.of(Kind::Choices).iter().any(|c| self.lives.get(c).is_some_and(|l| l.node.on("open") && !l.node.hidden));
         if self.waiting || self.ended.is_some() {
             return;
         }
         self.clocks(dt);
-        self.settle(self.top, Spot::default());
+        self.settle_all();
         self.harden_all();
         // What is moved by hand carries its solid along; and it becomes one that can push.
         for l in self.lives.values() {
-            let Some(b) = l.body.filter(|_| l.node.kind != Kind::Body && l.node.kind != Kind::Walker && l.spot != l.was).and_then(|b| self.world.bodies.get_mut(b)) else { continue };
+            let Some(b) = l.body.filter(|_| l.spot != l.was && l.node.kind != Kind::Body && l.node.kind != Kind::Walker).and_then(|b| self.world.bodies.get_mut(b)) else { continue };
             if b.is_fixed() {
                 b.set_body_type(RigidBodyType::KinematicPositionBased, true);
             }
             b.set_next_kinematic_position(pose(l.spot.at, l.spot.turn));
         }
-        let ids: Vec<Id> = self.lives.keys().copied().collect();
-        for id in &ids {
-            let l = &self.lives[id];
-            match l.node.kind {
-                Kind::Walker => self.walk(*id, dt),
-                Kind::Joint if l.joint.is_none() && !self.mirror => self.tie(*id),
-                _ => {}
+        for id in self.of(Kind::Walker).to_vec() {
+            self.walk(id, dt);
+        }
+        if !self.mirror {
+            for id in self.of(Kind::Joint).to_vec() {
+                if self.lives[&id].joint.is_none() {
+                    self.tie(id);
+                }
             }
         }
         if dt > 0.0 {
@@ -965,18 +1097,19 @@ impl Stage {
             self.world.step();
         }
         if !self.mirror {
-            self.bodies(&ids);
+            self.bodies();
         }
-        self.settle(self.top, Spot::default());
+        self.settle_all();
+        self.crowd.get_mut().fresh = false;
         if !self.mirror {
-            self.notice(&ids);
-            self.fallen(&ids);
+            self.notice();
+            self.fallen();
         }
     }
 
     /// Timers, spawners, movers and movements.
     fn clocks(&mut self, dt: f32) {
-        let ids: Vec<Id> = self.lives.iter().filter(|(_, l)| matches!(l.node.kind, Kind::Timer | Kind::Spawner | Kind::Mover | Kind::Model | Kind::Sprite | Kind::Picture | Kind::Sound)).map(|(id, _)| *id).collect();
+        let ids = self.all_of(&[Kind::Timer, Kind::Spawner, Kind::Mover, Kind::Model, Kind::Sprite, Kind::Picture, Kind::Sound]);
         for id in ids {
             let Some(l) = self.lives.get_mut(&id) else { continue };
             let was = l.clock;
@@ -998,7 +1131,7 @@ impl Stage {
                 Kind::Mover if !self.mirror => self.travel(id, dt),
                 Kind::Model if !self.mirror && !n.is("clip", "") => {
                     let clip = n.text("clip");
-                    let ends = self.project.models.get(&n.text("model")).and_then(|m| m.clips.iter().find(|c| c.name == clip)).filter(|c| !c.again).map(|c| c.seconds);
+                    let ends = self.project.models.get(n.word("model")).and_then(|m| m.clips.iter().find(|c| c.name == clip)).filter(|c| !c.again).map(|c| c.seconds);
                     if ends.is_some_and(|e| was < e && l.clock >= e) {
                         self.signal(id, "clip_done", vec![Told::Value(clip.into())]);
                     }
@@ -1101,32 +1234,34 @@ impl Stage {
     fn will(&mut self, id: Id, dt: f32) -> Vec3 {
         let l = &self.lives[&id];
         let n = &l.node;
-        let (speed, moves) = (n.number("speed"), n.text("moves"));
+        let speed = n.number("speed");
+        // (Compared a few times; the words themselves stay where they are.)
+        let moves = n.word("moves");
+        let (flying, scripted, faces) = (moves == "fly", moves == "script", n.on("faces") && moves != "look" && moves != "drive");
         let me = l.owner.and_then(|o| self.person(o)).filter(|p| p.node == id || n.parent == p.node).map(|p| p.hands);
         let mut want = l.walk.push;
-        let mut path = l.walk.path.clone();
         let mut arrived = false;
-        if let Some(next) = path.first().copied() {
+        let next = l.walk.path.first().copied();
+        if let Some(next) = next {
             let mut to = next - l.spot.at;
-            if moves != "fly" {
+            if !flying {
                 to.y = 0.0;
             }
             if to.length() < (speed * dt * 1.5).max(0.25) {
-                path.remove(0);
-                arrived = path.is_empty();
+                arrived = true;
             }
             want = to.normalize_or_zero();
         }
         let mut facing = None;
         let mut roll = l.walk.roll;
-        if let Some(h) = me.filter(|_| moves != "script") {
+        if let Some(h) = me.filter(|_| !scripted) {
             let around = Quat::from_rotation_y(h.yaw);
             let step = h.step.clamp_length_max(1.0);
-            want = match moves.as_str() {
+            want = match moves {
                 "side" => Vec3::X * step.x,
                 "fly" => {
                     let look = around * Quat::from_rotation_x(h.pitch);
-                    let up = self.action(&n.text("jump_with")).is_some_and(|i| h.held >> i & 1 == 1);
+                    let up = self.action(n.word("jump_with")).is_some_and(|i| h.held >> i & 1 == 1);
                     look * Vec3::new(step.x, 0.0, -step.y) + Vec3::Y * up as u32 as f32
                 }
                 "drive" => {
@@ -1141,7 +1276,6 @@ impl Stage {
                 facing = Some(h.yaw.to_degrees());
             }
         }
-        let faces = n.on("faces") && moves != "look" && moves != "drive";
         let Some(l) = self.lives.get_mut(&id) else { return Vec3::ZERO };
         if faces && want.with_y(0.0).length() > 0.05 {
             let to = (-want.x).atan2(-want.z).to_degrees();
@@ -1153,7 +1287,10 @@ impl Stage {
             l.node.place.turn.y = f;
         }
         l.walk.roll = roll;
-        l.walk.path = path;
+        if arrived {
+            l.walk.path.remove(0);
+            arrived = l.walk.path.is_empty();
+        }
         if arrived {
             self.signal(id, "arrived", vec![]);
         }
@@ -1167,6 +1304,12 @@ impl Stage {
         if self.mirror && l.owner.is_none_or(|o| o != self.me) {
             return;
         }
+        // Who stands still on what stands still is only looked after now and then.
+        const STILL: u8 = 12;
+        const NOW_AND_THEN: u32 = 8;
+        if l.walk.still > STILL && !(self.steps + id).is_multiple_of(NOW_AND_THEN) && l.walk.grounded && l.walk.push == Vec3::ZERO && l.walk.path.is_empty() && l.velocity.with_y(0.0) == Vec3::ZERO && l.velocity.y <= 0.0 && self.lives.get(&l.walk.on).is_none_or(|o| o.spot == o.was) {
+            return;
+        }
         let (Some(shape), Some(body)) = (l.shape.clone(), l.body) else { return };
         let mine = l.owner.is_some_and(|o| self.person(o).is_some_and(|p| p.node == id));
         // What it stands on takes it along.
@@ -1176,10 +1319,9 @@ impl Stage {
             carried = on.spot.point(on.was.inward(l.spot.at)) - l.spot.at;
             swung = degrees(on.spot.turn * on.was.turn.inverse()).y;
         }
-        let jump = l.node.text("jump_with");
         let (held, hit) = match l.owner.filter(|_| mine) {
             Some(o) => {
-                let b = self.button(o, &jump);
+                let b = self.button(o, l.node.word("jump_with"));
                 (b.0, b.1)
             }
             None => (true, false),
@@ -1220,7 +1362,37 @@ impl Stage {
         let queries = self.world.query_pipeline_with_filter(QueryFilter::default().exclude_rigid_body(body).predicate(&ok));
         // (Everything solid still is where it was; what carries it is added at the end.)
         let from = l.spot.at;
-        let wanted = l.velocity * dt;
+        // Those that nobody plays do not bump into each other: they make room, as people do.
+        let mut room = Vec3::ZERO;
+        let mut nudged: Vec<Id> = Vec::new();
+        if !players && !n.on("ghost") {
+            /// How much of it is made in one step.
+            const ROOM: f32 = 0.4;
+            /// The widest walker there may be beside this one, in metres.
+            const WIDE: f32 = 1.5;
+            let wide = n.number("wide") * l.spot.size.x;
+            self.crowded(from, wide + WIDE, |other, at| {
+                let away = (from - at).with_y(0.0);
+                let near = away.length();
+                if other == id || near > wide + WIDE {
+                    return;
+                }
+                let Some(o) = self.lives.get(&other).filter(|o| o.node.kind == Kind::Walker && o.owner.is_none() && !o.node.on("ghost")) else { return };
+                let least = wide + o.node.number("wide") * o.spot.size.x;
+                let (low, high) = (from.y.max(at.y), (from.y + tall).min(at.y + o.node.number("tall") * o.spot.size.y));
+                if near < least && low < high {
+                    // (Two on the same spot part by their numbers.)
+                    let way = if near > 1e-3 { away / near } else { Quat::from_rotation_y(id as f32) * Vec3::X };
+                    room += way * (least - near) * ROOM;
+                    nudged.push(other);
+                }
+            });
+            if self.flat {
+                room = Vec3::X * room.x;
+            }
+            room = room.clamp_length_max(wide * ROOM);
+        }
+        let wanted = l.velocity * dt + room;
         let mut met: Vec<(Id, Vec3)> = Vec::new();
         let moved = if n.on("ghost") && n.is("moves", "fly") {
             wanted
@@ -1269,6 +1441,14 @@ impl Stage {
         let push = self.lives[&id].node.number("push");
         if let Some(l) = self.lives.get_mut(&id) {
             l.walk.on = on.unwrap_or(0);
+            // (So slow that nobody sees it is still.)
+            const CREEP: f32 = 1e-4;
+            if !mine && want == Vec3::ZERO && l.walk.grounded && (at - from).length_squared() < CREEP * CREEP {
+                l.walk.still = l.walk.still.saturating_add(1);
+                (l.velocity.x, l.velocity.z) = (0.0, 0.0);
+            } else {
+                l.walk.still = 0;
+            }
             l.node.place.at = base.inward(at);
             l.spot = Spot { at, turn: if l.node.place.turn.x == 0.0 && l.node.place.turn.z == 0.0 { base.turn * turn } else { base.turn * l.node.place.spin() }, size: l.spot.size };
             if let Some(b) = self.world.bodies.get_mut(body) {
@@ -1277,6 +1457,9 @@ impl Stage {
         }
         if self.mirror {
             return;
+        }
+        for other in nudged {
+            self.meet(id, other);
         }
         for (other, normal) in met {
             self.meet(id, other);
@@ -1310,11 +1493,15 @@ impl Stage {
     }
 
     /// Takes over where the physics has put the bodies.
-    fn bodies(&mut self, ids: &[Id]) {
+    fn bodies(&mut self) {
         let mut hits: Vec<(Id, Id, f32)> = Vec::new();
-        for id in ids {
-            let Some(l) = self.lives.get(id).filter(|l| l.node.kind == Kind::Body) else { continue };
+        for id in &self.kinds[Kind::Body as usize] {
+            let Some(l) = self.lives.get(id) else { continue };
             let Some((h, b)) = l.body.and_then(|h| Some((h, self.world.bodies.get(h)?))) else { continue };
+            // What sleeps is where it was.
+            if b.is_sleeping() && l.velocity == Vec3::ZERO && l.spot == l.was {
+                continue;
+            }
             let (at, turn, velocity) = (g(b.translation()), turn_of(b.rotation()), g(b.linvel()));
             let base = self.lives.get(&l.node.parent).map_or(Spot::default(), |p| p.spot);
             let before = l.velocity;
@@ -1351,11 +1538,28 @@ impl Stage {
     }
 
     /// Zones see who is in them.
-    fn notice(&mut self, ids: &[Id]) {
-        for id in ids {
-            let Some(l) = self.lives.get(id).filter(|l| l.node.kind == Kind::Zone && !l.stale) else { continue };
+    fn notice(&mut self) {
+        for id in &self.of(Kind::Zone).to_vec() {
+            let Some(l) = self.lives.get(id).filter(|l| !l.stale) else { continue };
             let Some(shape) = &l.shape else { continue };
-            let (only, walls) = (l.node.text("only"), l.node.on("walls"));
+            let walls = l.node.on("walls");
+            // Most are empty and stay so: without anybody near there is nothing to look for.
+            let round = shape.0.compute_local_bounding_sphere();
+            let (middle, reach) = (l.spot.at + l.spot.turn * g(round.center()), round.radius());
+            if !walls {
+                /// The furthest from its place somebody can still reach into a zone.
+                const ARMS: f32 = 3.0;
+                let mut near = false;
+                if reach < CROWD * 4.0 {
+                    self.crowded(middle, reach + ARMS, |_, at| near |= at.distance(middle) < reach + ARMS);
+                } else {
+                    near = true;
+                }
+                if !near && l.inside.is_empty() {
+                    continue;
+                }
+            }
+            let only = l.node.text("only");
             let mut now: Vec<Id> = Vec::new();
             if !l.node.hidden {
                 let at = pose(l.spot.at, l.spot.turn);
@@ -1387,9 +1591,9 @@ impl Stage {
     }
 
     /// Whoever fell off the world comes back, if somebody plays them, or is gone.
-    fn fallen(&mut self, ids: &[Id]) {
-        for id in ids {
-            let Some(l) = self.lives.get(id).filter(|l| matches!(l.node.kind, Kind::Walker | Kind::Body) && l.spot.at.y < self.floor) else { continue };
+    fn fallen(&mut self) {
+        for id in &self.all_of(&[Kind::Walker, Kind::Body]) {
+            let Some(l) = self.lives.get(id).filter(|l| l.spot.at.y < self.floor) else { continue };
             let owner = l.owner;
             self.signal(*id, "fell", vec![]);
             match owner {

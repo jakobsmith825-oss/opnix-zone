@@ -302,7 +302,7 @@ impl Desk {
                         let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
                         ui.painter().rect_filled(r, 3.0, theme::paint(p.color));
                         let word = format!("{:?}{}{}", p.form, if p.limb.is_empty() { String::new() } else { format!("  ({})", p.limb) }, if p.mirror { "  x2" } else { "" });
-                        if ui.add(egui::Button::selectable(on, word).min_size(vec2(ui.available_width(), 18.0))).clicked() {
+                        if ui.add(egui::Button::selectable(on, (word, egui::Atom::grow())).min_size(vec2(ui.available_width(), 18.0))).clicked() {
                             self.model.part = Some(i);
                             self.model.limb = None;
                         }

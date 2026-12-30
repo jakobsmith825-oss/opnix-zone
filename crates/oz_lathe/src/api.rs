@@ -261,7 +261,7 @@ pub fn all() -> Vec<Made> {
             /// Walkers and bodies within so many metres of a place, nearest first; only those of a group, if you name one.
             fn near(at: V, far: f32, group: Option<String>) -> Vec<NodeRef> {
                 let s = cx.stage.borrow();
-                Ok(s.around(at.0, far).into_iter().filter(|id| group.as_ref().is_none_or(|g| s.lives[id].node.groups.contains(g))).map(NodeRef).collect())
+                Ok(s.around(at.0, far, group.as_deref()).into_iter().map(NodeRef).collect())
             }
             /// What a straight line first meets: `{node, at, normal, far}`, or nothing. The one who asks is not in the way.
             /// `local hit = world.ray(self.at, self.ahead, 50)`
@@ -383,10 +383,7 @@ pub fn all() -> Vec<Made> {
             fn is(node: NodeRef, group: String) -> bool { Ok(cx.stage.borrow().lives.get(&node.0).is_some_and(|l| l.node.groups.contains(&group))) }
             /// Puts it into a group, or takes it out with `false`.
             fn join(node: NodeRef, group: String, yes: Option<bool>) -> () {
-                if let Some(l) = cx.stage.borrow_mut().lives.get_mut(&node.0) {
-                    l.node.groups.retain(|g| *g != group);
-                    if yes.unwrap_or(true) { l.node.groups.push(group) }
-                }
+                cx.stage.borrow_mut().enlist(node.0, &group, yes.unwrap_or(true));
                 Ok(())
             }
             /// Takes it out of the world, with everything in it; after so many seconds, if you say.

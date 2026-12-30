@@ -405,11 +405,11 @@ impl Cx {
         use crate::kinds::Kind;
         let mut new: Vec<(Id, Option<String>)> = Vec::new();
         let stage = self.stage.borrow();
-        for (id, l) in stage.lives.iter().filter(|(_, l)| matches!(l.node.kind, Kind::Label | Kind::Bar | Kind::Picture | Kind::Words)) {
+        for (id, l) in [Kind::Label, Kind::Bar, Kind::Picture, Kind::Words].into_iter().flat_map(|k| stage.of(k)).filter_map(|id| Some((id, stage.lives.get(id)?))) {
             let shown = match l.node.kind {
                 Kind::Label | Kind::Words => {
-                    let text = l.node.text("text");
-                    text.contains('{').then(|| Stage::fill(&text, |name| self.look_up(&stage, *id, name)))
+                    let text = l.node.word("text");
+                    text.contains('{').then(|| Stage::fill(text, |name| self.look_up(&stage, *id, name)))
                 }
                 k => {
                     let name = l.node.text(if k == Kind::Bar { "shows" } else { "times" });
@@ -735,8 +735,7 @@ impl Engine {
             let dt = DT * pace.clamp(0.0, 4.0);
             cx.clock.set(cx.clock.get() + dt);
             self.due(dt);
-            let ticks: Vec<(Id, Function)> = cx.minds.borrow().iter().filter_map(|(id, m)| Some((*id, m.tick.clone()?))).filter(|(id, _)| !cx.broken.borrow().contains(id)).collect();
-            let mut ticks = ticks;
+            let mut ticks: Vec<(Id, Function)> = cx.minds.borrow().iter().filter_map(|(id, m)| Some((*id, m.tick.clone()?))).filter(|(id, _)| !cx.broken.borrow().contains(id)).collect();
             ticks.sort_by_key(|t| t.0);
             for (id, tick) in ticks {
                 if !cx.stage.borrow().lives.contains_key(&id) {

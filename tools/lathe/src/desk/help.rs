@@ -51,25 +51,22 @@ impl Help {
 
 /// One entry, as it is shown in every place.
 pub fn entry(ui: &mut egui::Ui, e: &Entry) {
-    ui.add(egui::Label::new(RichText::new(&e.line).font(theme::code(12.5)).color(if e.what == What::Signal || e.what == What::Hook { GO } else { HOT })).wrap());
-    for (i, l) in e.about.lines().enumerate() {
-        // An example stands in the letters of code.
-        for (j, part) in l.split('`').enumerate().filter(|p| !p.1.trim().is_empty()) {
-            if j % 2 == 1 && l.trim().starts_with('`') {
-                ui.label(RichText::new(part).font(theme::code(12.0)).color(INK));
-            } else if j == 0 && !l.contains('`') {
-                ui.label(RichText::new(part).size(12.5));
-            }
+    if !e.line.is_empty() {
+        ui.add(egui::Label::new(RichText::new(&e.line).font(theme::code(12.5)).color(if e.what == What::Signal || e.what == What::Hook { GO } else { HOT })).wrap());
+    }
+    for l in e.about.lines().filter(|l| !l.trim().is_empty()) {
+        let parts: Vec<&str> = l.trim().split('`').collect();
+        // An example that fills its line stands by itself; within words it is lit.
+        if let ["", code, ""] = parts[..] {
+            ui.label(RichText::new(code).font(theme::code(12.0)).color(INK));
+            continue;
         }
-        if l.contains('`') && !l.trim().starts_with('`') {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                for (j, part) in l.split('`').enumerate() {
-                    ui.label(if j % 2 == 1 { RichText::new(part).font(theme::code(12.0)).color(HOT) } else { RichText::new(part).size(12.5) });
-                }
-            });
+        let mut job = egui::text::LayoutJob::default();
+        for (i, part) in parts.into_iter().enumerate() {
+            let (font_id, color) = if i % 2 == 1 { (theme::code(12.0), HOT) } else { (egui::FontId::proportional(12.5), INK) };
+            job.append(part, 0.0, egui::TextFormat { font_id, color, ..Default::default() });
         }
-        let _ = i;
+        ui.add(egui::Label::new(job).wrap());
     }
 }
 
@@ -83,7 +80,7 @@ impl Desk {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 let words = self.help.find.to_lowercase();
                 let mut line = |ui: &mut egui::Ui, name: &str, shown: &str| {
-                    if ui.add(egui::Button::selectable(self.help.page == name, shown).min_size(vec2(ui.available_width(), 20.0))).clicked() {
+                    if ui.add(egui::Button::selectable(self.help.page == name, (shown, egui::Atom::grow())).min_size(vec2(ui.available_width(), 20.0))).clicked() {
                         go = Some(name.into());
                     }
                 };
@@ -112,7 +109,7 @@ impl Desk {
                     for (i, e) in named.chain(told).take(70).enumerate() {
                         let shown = if e.home.is_empty() { e.name.clone() } else { format!("{}  ({})", e.name, e.home) };
                         ui.push_id(i, |ui| {
-                            let r = ui.add(egui::Button::selectable(false, shown).min_size(vec2(ui.available_width(), 20.0)));
+                            let r = ui.add(egui::Button::selectable(false, (shown, egui::Atom::grow())).min_size(vec2(ui.available_width(), 20.0)));
                             if r.on_hover_text(e.brief()).clicked() {
                                 go = Some(if e.what == What::Kind { e.name.clone() } else if e.home.is_empty() { "EVERYWHERE".into() } else { e.home.clone() });
                             }
