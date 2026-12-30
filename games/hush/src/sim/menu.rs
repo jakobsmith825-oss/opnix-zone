@@ -1140,7 +1140,7 @@ impl Game {
         }
         v.at = v.at.min(v.rows.len().max(v.nodes.len()).saturating_sub(1));
         if v.aside {
-            v.hint = "(LB)(RB) TURN THE PAGE   (A) GO IN   (B) CLOSE".into();
+            v.hint = if v.shape == Shape::Map { "(LB)(RB) TURN THE PAGE   (A) MARK A PLACE   (B) CLOSE" } else { "(LB)(RB) TURN THE PAGE   (A) GO IN   (B) CLOSE" }.into();
         }
         Some(v)
     }
@@ -1214,11 +1214,12 @@ impl Game {
             self.sound(Snd::Move);
             return true;
         }
-        let some = view.rows.len().max(view.nodes.len()) > 0;
+        let some = view.rows.len().max(view.nodes.len()) > 0 || tab == Tab::Map;
         if open.focus != Focus::Aside {
             // Off the left edge is the list again.
             let left = input.step.is_some_and(|s| s.0 < 0) && match view.shape {
                 Shape::Grid(columns) => view.at.is_multiple_of(columns),
+                Shape::Map => false,
                 Shape::Tree => climb(view.at, &view.nodes, (-1, 0)) == view.at,
                 Shape::Doll => nearest(view.at, super::doll::PLACES.iter().map(|p| p.1), (-1, 0)) == view.at,
                 _ => true,
@@ -1239,7 +1240,7 @@ impl Game {
             return false;
         }
         if input.accept || input.step.is_some_and(|s| s.0 > 0) {
-            if some && tab != Tab::Map {
+            if some {
                 open.focus = Focus::Inside;
                 self.sound(Snd::Accept);
             }
@@ -1339,6 +1340,8 @@ impl Game {
             }
             Tab::Map => {
                 v.shape = Shape::Map;
+                v.at = self.map_place(open.at);
+                v.hint = "(A) MARK IT, OR TAKE THE MARK AWAY   (B) BACK".into();
                 v.title = if self.in_town() { "LOWMARCH".into() } else { REGIONS[self.floor.region].name.into() };
                 v.text = if self.in_town() { "ABOVE THE STAIR".into() } else { format!("FLOOR {}", self.floor.number) };
             }
@@ -1460,6 +1463,9 @@ impl Game {
         }
         let Some(view) = self.view() else { return };
         if let Page::Book(tab) = page && self.about_the_book(tab, &view, input) {
+            return;
+        }
+        if page == Page::Book(Tab::Map) && self.map_step(view.at, input) {
             return;
         }
         let len = view.rows.len().max(view.nodes.len());
@@ -2193,10 +2199,13 @@ impl Game {
         if self.vigil.is_some() {
             return self.vigil_says();
         }
+        if self.stands() && let Some(line) = self.dread_says() {
+            return Some(line);
+        }
         if self.save.met.is_empty() {
             return Some("SPEAK WITH HESK, BY THE WELL.".into());
         }
-        self.save.step_of(Quest::Stair).map(|s| s.ask.to_string())
+        self.dread_says().or_else(|| self.save.step_of(Quest::Stair).map(|s| s.ask.to_string()))
     }
 
     /// Whether anyone in town has something new to ask.

@@ -312,7 +312,10 @@ fn what_a_guest_does_to_the_world_is_done() {
         assert_eq!(t.game.floor.tile(cell), Tile::Open, "a door opens at once");
         t.agree();
         assert_eq!(t.game.floor.tile(cell), Tile::Open);
-        // Down together: called first, and then gone.
+        // Down together: called first, and then gone. (Nobody comes to this stair.)
+        t.host.dread.stand = hush::sim::dread::Stand::Won;
+        t.wait(0.4);
+        assert_eq!(t.game.dread.stand, t.host.dread.stand);
         let (_, stair) = find(&t.game, |p| p == Prop::Down);
         t.game.body.at = stair + Vec2::new(0.0, 0.9);
         t.wait(0.5);
@@ -401,6 +404,8 @@ fn a_whole_floor_together() {
 /// How many floors two of them get down.
 fn floors_together(mut t: Table) -> u32 {
     let mut floors = 0;
+    // How the line holds is what is asked here, not how good they are at it.
+    (t.host.rules.harm, t.game.rules.harm) = (0.4, 0.4);
     // Both walk to the stair and fight what is on the way.
     let mut bots = [Bot { dodge: Some(0.15), blows: 0, hurt: 0 }, Bot { dodge: Some(0.15), blows: 0, hurt: 0 }];
     for _ in 0..3 {
@@ -418,7 +423,7 @@ fn floors_together(mut t: Table) -> u32 {
                 let mut a = bots[0].ask(&mut t.host, to, true);
                 let mut b = bots[1].ask(&mut t.game, to, true);
                 for (game, ask) in [(&t.host, &mut a), (&t.game, &mut b)] {
-                    if game.body.at.distance(to) < 1.9 && !game.paused() {
+                    if game.body.at.distance(to) < 1.9 && !game.paused() && (prop == Prop::Lever || game.dread.stand == hush::sim::dread::Stand::Won) {
                         (ask.act, ask.yaw, ask.walk) = (true, toward(to - game.body.at), Vec2::ZERO);
                     }
                 }

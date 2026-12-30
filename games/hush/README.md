@@ -16,6 +16,11 @@ cargo run --release -p hush
 * **A story that is kept.** The host's save drives it; friends bring their own delver, and
   what they find is theirs.
 * **Dungeons under a town**, each region with its own creatures, lord, secrets and songs.
+* **The way down is a fight.** The guardian below knows you are coming. It sends its own after you
+  on every floor, and the stair, and then the door of its hall, have to be won: wave after wave,
+  the last of them led by somebody with a name.
+* **A map worth opening.** Mark a place on it and find it on the compass along the top and as a
+  light in the dark; friends see your mark too. The small map shows all the large one does.
 * **Guardians** at the end of every region, each in a hall of its own that takes fire as they
   get up. They leap, call down light and send rings across the floor; what they are about to
   strike is lit first. They change twice before they fall.

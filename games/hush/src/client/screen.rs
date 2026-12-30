@@ -430,7 +430,7 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
 /// Each at the table has a colour: the one their scarf is.
 /// Those on one's own side.
 const FRIEND: Ink = [128, 220, 116, 255];
-const SEATS: [Ink; 4] = [[216, 150, 70, 255], [104, 172, 196, 255], [154, 182, 96, 255], [206, 100, 98, 255]];
+pub const SEATS: [Ink; 4] = [[216, 150, 70, 255], [104, 172, 196, 255], [154, 182, 96, 255], [206, 100, 98, 255]];
 
 /// Someone who needs lifting, and is not in view: which way to turn.
 fn beside(s: &mut Sheet, game: &Game, at: Vec2, (h, ink): (i32, Ink), words: &str) {
@@ -610,6 +610,10 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
         icons::draw(c, rx - 5, ry - 26, 1, crate::sim::menu::icon_of(o));
     }
 
+    // A guardian's name stands there while it lives.
+    if o.on(Set::Bar) && game.lord.is_none() {
+        compass(s, game, now);
+    }
     if o.on(Set::Compass) {
         small_map(s, game, &super::options::name_buttons("{map}", o, d), now);
     }
@@ -649,7 +653,8 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
             at += LEAD;
         }
         let _ = y;
-        if let Some(to) = game.beacon() {
+        // (The line at the top says it better, if it is there.)
+        if let Some(to) = game.beacon().filter(|_| !o.on(Set::Bar)) {
             let far = to.distance(b.at);
             let turn = game.bearing(to);
             let way = if turn.abs() < 0.35 { "AHEAD" } else if turn.abs() > 2.6 { "BEHIND" } else if turn > 0.0 { "TO THE LEFT" } else { "TO THE RIGHT" };
@@ -865,6 +870,93 @@ const WALL: Ink = [150, 138, 128, 255];
 /// Sheet pixels from the middle of the small map to its edge.
 const SMALL_MAP: i32 = 46;
 
+/// A small flag on a pole, its foot at the place.
+fn pennon(c: &mut Canvas, x: i32, y: i32, ink: Ink) {
+    c.rect(x - 1, y - 9, 3, 11, fade(BLACK, 0.8));
+    c.rect(x, y - 8, 1, 9, PALE);
+    for k in 0..5 {
+        c.rect(x + 1, y - 8 + k, 5 - (k - 2).abs() * 2 + 1, 1, ink);
+    }
+}
+
+/// How much of the way round the line at the top shows, to either side; and how much of it the
+/// edges fade over.
+const COMPASS_SEES: f32 = 1.45;
+const COMPASS_FADES: f32 = 0.3;
+/// Sheet pixels from its top to its foot.
+const COMPASS_HIGH: i32 = 13;
+
+/// The line at the top: which way one looks, and where what one is after lies.
+fn compass(s: &mut Sheet, game: &Game, now: f32) {
+    let pings: Vec<(Vec2, Ink)> = s.pings.iter().map(|p| (p.at, SEATS[usize::from(p.who) % 4])).collect();
+    let c = &mut s.c;
+    // Between what the story wants and the small map.
+    let half = (c.w / 2 - 212).clamp(56, 130);
+    let (cx, y) = (c.w / 2, 8);
+    for i in -half..=half {
+        let k = (1.0 - (i as f32 / half as f32).abs()) / COMPASS_FADES;
+        c.rect(cx + i, y, 1, COMPASS_HIGH, fade(BLACK, 0.55 * k.min(1.0)));
+        c.rect(cx + i, y + COMPASS_HIGH, 1, 1, fade(LINE, k.min(1.0)));
+    }
+    // Where a turn to the left of straight on is on it, and how plain.
+    let at = |turn: f32| (turn.abs() < COMPASS_SEES).then(|| (cx - (turn / COMPASS_SEES * half as f32).round() as i32, ((COMPASS_SEES - turn.abs()) / COMPASS_FADES).min(1.0)));
+    const POINTS: i32 = 16;
+    for i in 0..POINTS {
+        let way = Vec2::from_angle(i as f32 * std::f32::consts::TAU / POINTS as f32 - std::f32::consts::FRAC_PI_2);
+        let Some((x, k)) = at(game.bearing(game.body.at + way)) else { continue };
+        match i % 4 {
+            0 => { c.bold(x - 2, y + 3, 1, fade(if i == 0 { AMBER } else { PALE }, k), ["N", "E", "S", "W"][i as usize / 4]); }
+            2 => c.rect(x, y + 5, 1, 5, fade(DIM, k)),
+            _ => c.rect(x, y + 7, 1, 3, fade(DIM, k * 0.7)),
+        }
+    }
+    // What is off the end of it waits there: one knows which way to turn.
+    let held = |turn: f32| { let t = turn.clamp(-COMPASS_SEES * 0.96, COMPASS_SEES * 0.96); cx - (t / COMPASS_SEES * half as f32).round() as i32 };
+    let known = |at: Vec2| game.floor.index(Floor::cell(at)).is_some_and(|i| game.seen.get(i).copied().unwrap_or(false));
+    for p in game.floor.props.iter().filter(|p| !p.used && matches!(p.prop, Prop::Down | Prop::Key | Prop::Portal | Prop::Quest(_)) && known(p.at)) {
+        if let (Some((x, k)), Some((ink, letter))) = (at(game.bearing(p.at)), prop_ink(p.prop, p.used)) {
+            c.bold(x - 2, y + 3, 1, fade(ink, k), &letter.to_string());
+        }
+    }
+    for f in game.foes.iter().filter(|f| f.awake() && f.shows() && !f.tame && f.at.distance(game.body.at) < 18.0) {
+        if let Some((x, k)) = at(game.bearing(f.at)) {
+            c.rect(x - 1, y + COMPASS_HIGH - 3, 3, 3, fade(RED, k));
+        }
+    }
+    for o in &game.others {
+        let ink = if o.down.is_some() && (now * 5.0).sin() > 0.0 { RED } else { SEATS[usize::from(o.id) % 4] };
+        c.rect(held(game.bearing(o.body.at)) - 2, y + 2, 4, 5, ink);
+    }
+    for (to, ink) in pings {
+        c.ring(held(game.bearing(to)) as f32, y as f32 + 6.0, 4.0 + (now * 6.0).sin(), 1.2, ink);
+    }
+    let far = |c: &mut Canvas, to: Vec2, ink: Ink, line: i32| {
+        let words = format!("{:.0} M", to.distance(game.body.at));
+        let x = held(game.bearing(to));
+        c.bold(x - width(&words) / 2, y + COMPASS_HIGH + 4 + line, 1, ink, &words);
+        x
+    };
+    let mut taken = None;
+    if let Some(to) = game.beacon() {
+        let x = far(c, to, AMBER, 0);
+        taken = Some(x);
+        for k in 0_i32..5 {
+            c.rect(x - (2 - (k - 2).abs()), y + 4 + k, (2 - (k - 2).abs()) * 2 + 1, 1, AMBER);
+        }
+    }
+    for flag in &game.flags {
+        let ink = SEATS[usize::from(flag.by) % 4];
+        let x = if flag.by == game.me {
+            let near = taken.is_some_and(|t: i32| (t - held(game.bearing(flag.at))).abs() < 30);
+            far(c, flag.at, ink, if near { 11 } else { 0 })
+        } else {
+            held(game.bearing(flag.at))
+        };
+        pennon(c, x, y + COMPASS_HIGH - 2, ink);
+    }
+    c.rect(cx, y - 2, 1, 3, PALE);
+}
+
 fn small_map(s: &mut Sheet, game: &Game, large: &str, now: f32) {
     let c = &mut s.c;
     let (r, cell) = (SMALL_MAP, 4);
@@ -920,6 +1012,10 @@ fn small_map(s: &mut Sheet, game: &Game, large: &str, now: f32) {
     if let Some(to) = game.beacon() && (now * 3.0).sin() > -0.4 {
         dot(c, to, AMBER, 3, true);
     }
+    for flag in &game.flags {
+        let p = ((flag.at / crate::sim::map::CELL - here) * cell as f32).clamp_length_max(r as f32 - 5.0);
+        pennon(c, cx + p.x.round() as i32, cy + p.y.round() as i32, SEATS[usize::from(flag.by) % 4]);
+    }
     for o in &game.others {
         dot(c, o.body.at, if o.down.is_some() && (now * 5.0).sin() > 0.0 { RED } else { SEATS[usize::from(o.id) % 4] }, 3, true);
     }
@@ -971,7 +1067,7 @@ fn page(s: &mut Sheet, v: &View, d: &Devices, game: Option<&Game>, now: f32, tit
             s.covers = true;
             head(s, v);
             if let Some(game) = game {
-                inside(s, v, |s, _| big_map(s, game, now));
+                inside(s, v, |s, v| big_map(s, game, v, now));
             }
         }
         Shape::Grid(n) => {
@@ -1385,7 +1481,7 @@ fn speech(s: &mut Sheet, v: &View) {
     }
 }
 
-fn big_map(s: &mut Sheet, game: &Game, now: f32) {
+fn big_map(s: &mut Sheet, game: &Game, v: &View, now: f32) {
     let (w, h) = (s.c.w, s.c.h);
     let f = &game.floor;
     let (top, left, right) = (36, 26, w - 128);
@@ -1411,6 +1507,9 @@ fn big_map(s: &mut Sheet, game: &Game, now: f32) {
                 continue;
             }
             let p = at(c);
+            if f.tile(c).walks() && let Some(i) = f.index(c) {
+                s.spots.push(([p.x, p.y, cell, cell], i));
+            }
             match tile_ink(f, c) {
                 Some(ink) => s.c.rect(p.x, p.y, cell, cell, ink),
                 None => {
@@ -1430,6 +1529,15 @@ fn big_map(s: &mut Sheet, game: &Game, now: f32) {
         let q = spot(at);
         s.c.bold(q.x - 2, q.y - 3, 1, ink, &c.to_string());
     });
+    for flag in &game.flags {
+        let q = spot(flag.at);
+        pennon(&mut s.c, q.x, q.y, SEATS[usize::from(flag.by) % 4]);
+    }
+    // The hand on it, once one has gone in.
+    if !v.aside {
+        let q = spot(Floor::middle(IVec2::new(v.at as i32 % f.w, v.at as i32 / f.w)));
+        corners(&mut s.c, q.x, q.y, 7, if (now * 6.0).sin() > -0.5 { SEEN } else { DIM });
+    }
     if let Some(to) = game.beacon() {
         let q = spot(to);
         s.c.ring(q.x as f32, q.y as f32, 7.0 + (now * 4.0).sin(), 1.3, AMBER);
@@ -1459,6 +1567,9 @@ fn big_map(s: &mut Sheet, game: &Game, now: f32) {
     let x = right + 14;
     s.c.text(x, top + 14, 1, AMBER, &if game.in_town() { "LOWMARCH".to_string() } else if let Some(level) = game.vigil_level() { if game.is_gathering() { "THE FIRST CAMP".into() } else if game.in_camp() { "A CAMP".into() } else { format!("LEVEL {level}") } } else { format!("FLOOR {}", f.number) });
     let mut y = s.c.block(x, top + 28, w - 26 - x, DIM, if game.in_town() { "ABOVE THE STAIR" } else { REGIONS[f.region].name }) + 8;
+    pennon(&mut s.c, x + 2, y + 7, SEATS[usize::from(game.me) % 4]);
+    s.c.text(x + 12, y, 1, DIM, "YOUR MARK");
+    y += 12;
     let key: &[(char, Ink, &str)] = if game.in_town() { &[('@', GREEN, "SOMEONE"), ('>', PALE, "THE WELL"), ('O', BLUE, "OPEN DOOR")] } else {
         &[('>', PALE, "DOWN"), ('<', PALE, "UP"), ('O', BLUE, "OPEN DOOR"), ('C', AMBER, "CHEST"), ('L', GREEN, "LEVER"), ('K', AMBER, "KEY"), ('S', BLUE, "SPRING"), ('T', DIM, "STONE"), ('?', VIOLET, "STRANGE"), ('M', VIOLET, "MOUTH"), ('v', PALE, "HAND"), ('!', GREEN, "ERRAND"), ('B', AMBER, "BELL"), ('*', AMBER, "LYING THERE")]
     };

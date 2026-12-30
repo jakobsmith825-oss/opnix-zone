@@ -21,11 +21,11 @@ use oz_core::{
 use std::f32::consts::TAU;
 
 /// Metres the middle of a hall is higher than the rest of the floor.
-pub const DOME: f32 = 5.5;
+pub const DOME: f32 = 8.0;
 /// Cells between the walls of a hall and where it goes up.
 const LEDGE: i32 = 3;
 /// How wide the sign on the floor is, in metres from its middle.
-const SIGN: f32 = 5.6;
+const SIGN: f32 = 7.2;
 /// Metres from which a bowl that burns is worth drawing.
 const BOWL_SEEN: f32 = 45.0;
 /// The colour of a plain fire.

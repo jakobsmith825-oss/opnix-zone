@@ -364,6 +364,10 @@ pub struct Game {
     /// The door they came through and the next one ([`super::doors`]), and seconds since the first
     /// behind it fell.
     pub ways: super::doors::Ways,
+    /// How near the guardian of these floors is, and what comes of that.
+    pub dread: super::dread::Dread,
+    /// Places on the map somebody has marked, by whose they are.
+    pub flags: Vec<super::flag::Flag>,
     pub(super) way_secs: f32,
     /// Blows that came down since last told of.
     pub(super) lands: Vec<super::far::Land>,
@@ -392,7 +396,7 @@ impl Game {
         Self {
             body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
             fields: Vec::new(), perils: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), night: Default::default(), quiet: 0, pages: Vec::new(),
-            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, met: Vec::new(), ids: 1, leave: None, drafts: Vec::new(), dying: None, shelves: Vec::new(), mark: Default::default(), settings: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, flowing: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, vigil: None, glory: Default::default(), beside: Vec::new(), lives: Vec::new(), ways: Default::default(), way_secs: 0.0, lands: Vec::new(),
+            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, met: Vec::new(), ids: 1, leave: None, drafts: Vec::new(), dying: None, shelves: Vec::new(), mark: Default::default(), settings: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, flowing: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, vigil: None, glory: Default::default(), beside: Vec::new(), lives: Vec::new(), ways: Default::default(), dread: Default::default(), flags: Vec::new(), way_secs: 0.0, lands: Vec::new(),
         }
     }
 
@@ -472,6 +476,8 @@ impl Game {
         self.perils.clear();
         (self.keys, self.lord, self.crawl) = (0, None, 0.0);
         self.riddle = Default::default();
+        self.flags.clear();
+        self.dread_begins();
         self.seen = vec![self.in_town(); self.floor.tiles.len()];
         self.stand_all();
         self.drafts.clear();
@@ -659,6 +665,8 @@ impl Game {
         self.vigil_step(world);
         self.company_step(world);
         self.way_step(world);
+        self.dread_step(world);
+        self.flag_step();
         self.glory_step(world);
         self.friend_step(STEP);
         self.drops_step(STEP);

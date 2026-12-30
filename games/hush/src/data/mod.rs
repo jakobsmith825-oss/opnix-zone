@@ -11,6 +11,7 @@ pub mod events;
 pub mod foes;
 pub mod gear;
 pub mod help;
+pub mod heralds;
 pub mod leaves;
 pub mod looks;
 pub mod lords;

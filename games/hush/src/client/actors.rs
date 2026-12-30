@@ -458,6 +458,14 @@ pub fn act(
         }
     }
 
+    // A place somebody has marked can be seen from afar, in their own colour.
+    for flag in &game.flags {
+        let c = super::screen::SEATS[usize::from(flag.by) % 4];
+        let c = [c[0], c[1], c[2]].map(|v| (f32::from(v) / 255.0).powf(2.2) * 1.4);
+        bits.beam(v3(flag.at, 0.0), 3.4, c, 0.10);
+        bits.ring(v3(flag.at, 0.06), 0.55 + 0.08 * (now * 3.0).sin(), 0.05, c, 0.8);
+    }
+
     // Places that burn, or worse.
     for (i, f) in game.fields.iter().enumerate() {
         let c = rgb(f.element);

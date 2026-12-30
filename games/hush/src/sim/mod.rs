@@ -4,8 +4,10 @@
 pub mod build;
 pub mod doll;
 pub mod doors;
+pub mod dread;
 pub mod far;
 pub mod feat;
+pub mod flag;
 pub mod foe;
 pub mod game;
 pub mod glory;

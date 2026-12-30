@@ -476,6 +476,20 @@ fn pose(g: &mut Game, name: &str, what: &str) {
             }
             (g.body.at, g.body.yaw) = (at, yaw);
         }
+        "stand" => {
+            // `stand:3`: before the way on, when they come.
+            if let Some(i) = g.floor.find(|p| p == Prop::Down) {
+                let p = g.floor.props[i];
+                let from = g.floor.distances(crate::sim::map::Floor::cell(g.floor.start), |t| t.opens());
+                let mut at = g.floor.hall.map_or(p.at, |(_, gate)| crate::sim::map::Floor::middle(gate));
+                let to = at;
+                for _ in 0..2 {
+                    at = g.floor.downhill(&from, at).unwrap_or(at);
+                }
+                (g.body.at, g.body.yaw) = (at, toward(to - at) + if what == "BACK" { std::f32::consts::PI } else { 0.0 });
+                g.foes.retain(|f| f.kind.is_lord());
+            }
+        }
         "found" => {
             // Everything that can be had, across a room in the dark.
             g.foes.clear();
@@ -515,6 +529,10 @@ fn pose(g: &mut Game, name: &str, what: &str) {
         "tidy" => g.open(tab(Tab::Tidy)),
         "map" => {
             g.seen.fill(true);
+            if what == "MARK" {
+                let at = g.floor.props.iter().find(|p| p.prop == crate::sim::map::Prop::Down).map(|p| p.at);
+                g.set_flag(at);
+            }
             g.open(tab(Tab::Map));
         }
         "quests" => g.open(tab(Tab::Quests)),

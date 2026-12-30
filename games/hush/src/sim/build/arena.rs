@@ -64,7 +64,7 @@ fn arena(save: &Save, number: u16, level: u16, rng: Rng) -> Option<Floor> {
     let mut dig = Dig::new(SIDE + i32::from(level / GROWS).min(GROWN), rng, fill);
     dig.lay(region.layout);
     // Room beside it for the hall, or for the way on.
-    dig.widen(if lords { 18 } else { 9 }, fill);
+    dig.widen(if lords { 22 } else { 9 }, fill);
     let walk = cells(&dig, |t| matches!(t, Tile::Floor | Tile::Path));
     if walk.len() < LEAST_OPEN {
         return None;
@@ -84,9 +84,9 @@ fn arena(save: &Save, number: u16, level: u16, rng: Rng) -> Option<Floor> {
     let mut lords_hall = None;
     if lords {
         // Nobody disturbs it until everything outside is dead.
-        let Hall { middle, gate, back } = hall(&mut dig, &mut hand, &from, region_at, Tile::Gate, 2)?;
+        let Hall { middle, gate, back, half } = hall(&mut dig, &mut hand, &from, region_at, Tile::Gate, 2)?;
         lords_hall = Some((Floor::middle(middle), gate));
-        hand.put(Prop::Down, middle + back * 6, toward(-back.as_vec2()));
+        hand.put(Prop::Down, middle + back * half, toward(-back.as_vec2()));
         foes.push((region.lord, Floor::middle(middle)));
     } else {
         let (room, gate) = dig.pocket(v(5, 5), Tile::Gate, &from, true)?;

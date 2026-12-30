@@ -196,7 +196,7 @@ impl Game {
     }
 
     /// One of those who belong here, that can come running.
-    fn local(&mut self) -> Kind {
+    pub(super) fn local(&mut self) -> Kind {
         let fit: Vec<Kind> = REGIONS[self.floor.region].foes.iter().copied().filter(|k| !k.can(Able::Hides) && !k.can(Able::Stone) && !k.can(Able::Steals) && k.facts().pace >= 1.5).collect();
         self.rng.pick(&fit).copied().unwrap_or(Kind::Rattlebone)
     }

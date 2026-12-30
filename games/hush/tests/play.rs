@@ -7,7 +7,7 @@ use common::Bot;
 use glam::Vec2;
 use hush::{
     data::{foes::Kind, regions, story::{Ending, Who}},
-    sim::{
+    sim::{dread::Stand, 
         Game, Input,
         foe::State,
         map::{Prop, toward},
@@ -33,7 +33,7 @@ fn start(calling: u8, seed: u64) -> Game {
     game
 }
 
-/// How many set out: about three in five of them get there, being no cleverer than they are.
+/// How many set out: a third of them get there at least, being no cleverer than they are.
 const WALKS: u64 = 12;
 
 #[test]
@@ -49,6 +49,16 @@ fn a_delver_walks_the_first_floors_and_comes_home_richer() {
             assert!(bot.walk(&mut game, to, 400.0) || game.floor.number == 0, "seed {seed}: never got to {prop:?}, at {:?} of {to:?}, life {}", game.body.at, game.body.life);
             if game.floor.number == 0 {
                 break;
+            }
+            // They come to the stair, and have to be stood up to.
+            for _ in 0..60 * 240 {
+                if prop == Prop::Lever || game.dread.stand == Stand::Won || game.in_town() {
+                    break;
+                }
+                bot.step(&mut game, to, true);
+            }
+            if !game.in_town() && prop == Prop::Down {
+                assert!(game.dread.stand == Stand::Won && bot.walk(&mut game, to, 20.0), "seed {seed}: {:?} at {:?}, {} about", game.dread.stand, game.body.at, game.foes.iter().filter(|f| f.awake()).count());
             }
             for _ in 0..200 {
                 let input = Input { yaw: toward(to - game.body.at), act: true, ..Input::default() };

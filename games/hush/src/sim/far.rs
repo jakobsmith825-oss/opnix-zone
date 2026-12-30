@@ -168,6 +168,8 @@ pub enum Want {
     Sprung(usize),
     Pick { page: Page, at: usize, alt: bool },
     Home,
+    /// Marks a place on the map, or takes the mark away.
+    Flag(Option<Vec2>),
     /// Pours a tonic into somebody.
     Nurse(u8),
     /// Reads the scroll that opens a door to the town.
@@ -266,6 +268,10 @@ pub enum Happen {
     Vigil(super::vigil::Watch),
     /// The doors: which they went through, how that goes, and what is settled about the next.
     Ways(super::doors::Ways),
+    /// How the way on is held.
+    Dread(super::dread::Stand),
+    /// Every place on the map that somebody has marked.
+    Flags(Vec<super::flag::Flag>),
     /// The streak went on, was cut short, or is over.
     Glory(super::glory::Glory),
     /// The vigil begins anew, and they with it.
@@ -557,6 +563,8 @@ pub struct Hosting {
     left: usize,
     watch: super::vigil::Watch,
     ways: super::doors::Ways,
+    stand: super::dread::Stand,
+    flags: Vec<super::flag::Flag>,
     glory: super::glory::Glory,
     /// Seconds since that was told.
     glory_age: f32,
@@ -603,6 +611,8 @@ impl Hosting {
             self.seats[n].out.push(Happen::Vigil(vigil.watch.clone()));
         }
         self.seats[n].out.push(Happen::Ways(game.ways.clone()));
+        self.seats[n].out.push(Happen::Dread(game.dread.stand));
+        self.seats[n].out.push(Happen::Flags(game.flags.clone()));
         self.seats[n].out.push(Happen::Glory(game.glory));
         if game.call.is_some() {
             self.seats[n].out.push(Happen::Call(game.call.clone()));
@@ -826,6 +836,7 @@ impl Hosting {
                 }
             }
             Want::Home => game.with(id, |g| g.swallow(crate::data::gear::Use::Bellcord)),
+            Want::Flag(at) => game.with(id, |g| g.set_flag(at)),
             Want::Nurse(to) => game.with(id, |g| g.tend(to)),
             Want::Portal => game.with(id, |g| g.swallow(crate::data::gear::Use::Portal)),
             Want::Hatch => {
@@ -953,6 +964,14 @@ impl Hosting {
         if self.ways != game.ways {
             self.ways.clone_from(&game.ways);
             self.tell_all(&Happen::Ways(self.ways.clone()));
+        }
+        if self.stand != game.dread.stand {
+            self.stand = game.dread.stand;
+            self.tell_all(&Happen::Dread(self.stand));
+        }
+        if self.flags != game.flags {
+            self.flags.clone_from(&game.flags);
+            self.tell_all(&Happen::Flags(self.flags.clone()));
         }
         // Theirs runs down by itself, as this does.
         let expected = self.glory.left - self.glory_age;
@@ -1624,6 +1643,8 @@ impl Guest {
                 }
             }
             Happen::Ways(ways) => game.ways = ways,
+            Happen::Dread(stand) => game.dread.stand = stand,
+            Happen::Flags(flags) => game.flags = flags,
             Happen::Glory(glory) => game.glory = glory,
             Happen::Fresh(save) => {
                 game.save = *save;

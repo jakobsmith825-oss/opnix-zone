@@ -261,6 +261,7 @@ impl Game {
         self.hushed.retain(|q| *q != id);
         self.trades.retain(|t| t.sides(id).is_none());
         self.call.take_if(|c| c.by == id);
+        self.flags.retain(|f| f.by != id);
         if let Some(place) = &mut self.place {
             place.forget(id);
         }
@@ -326,6 +327,12 @@ impl Game {
         self.vigil_step(world);
         self.company_step(world);
         self.way_step(world);
+        self.dread_step(world);
+        if self.away {
+            self.flag_step();
+        } else {
+            self.everyone(|g| if !g.far { g.flag_step() });
+        }
         self.glory_step(world);
         self.everyone(|g| {
             if g.body.life <= 0.0 && g.down.is_none() && !g.far {

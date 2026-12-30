@@ -635,7 +635,7 @@ impl Game {
         }
         self.make_entrance(i);
         // The door of the hall shuts, if this is whose hall it is.
-        if let Some((middle, gate)) = self.floor.hall.filter(|(middle, _)| middle.distance(at) < 24.0) {
+        if let Some((middle, gate)) = self.floor.hall.filter(|(middle, _)| middle.distance(at) < super::build::HALL_REACH) {
             self.floor.set(gate, Tile::Gate);
             self.draw_in(at, middle);
             self.fx.push(Fx::Changed);

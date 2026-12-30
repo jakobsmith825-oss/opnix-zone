@@ -81,7 +81,7 @@ pub enum Set {
     // The picture.
     Pixels, Detail, Inks, Dither, Bright, View, Shadows, Full, Vsync,
     // What the head and the screen do.
-    Shake, Bob, Flash, Numbers, Words, Compass, Blood,
+    Shake, Bob, Flash, Numbers, Words, Compass, Bar, Blood,
     // Sound.
     Volume, Music, Voices, Captions,
     // Hands.
@@ -122,7 +122,7 @@ const fn knob(set: Set, page: usize, id: &'static str, title: &'static str, kind
 }
 
 /// In the order of [`Set`].
-const KNOBS: [Knob; 38] = [
+const KNOBS: [Knob; 39] = [
     knob(Set::Pixels, 0, "pixels", "PIXELS", Kind::Pick(&["HUGE", "LARGE", "OLD", "FINE", "FINER", "ALL OF THEM"]), 3, "HOW LARGE EACH ONE IS. LARGER IS OLDER, AND FASTER TO DRAW."),
     knob(Set::Detail, 0, "detail", "DETAIL", Kind::Pick(&["AUTO", "LOW", "MEDIUM", "HIGH"]), 0, "HOW MUCH IS DRAWN. AUTO WATCHES HOW FAST YOUR MACHINE KEEPS UP."),
     knob(Set::Inks, 0, "inks", "OLD COLOURS", Kind::Level(0, 100, 10), 70, "HOW CLOSELY THE PICTURE KEEPS TO FORTY-SIX COLOURS, AS AN OLD CARD WOULD."),
@@ -138,6 +138,7 @@ const KNOBS: [Knob; 38] = [
     knob(Set::Numbers, 1, "numbers", "NUMBERS ON HITS", Kind::Flag, 1, "HOW MUCH EACH BLOW DID."),
     knob(Set::Words, 1, "words", "SIZE OF WORDS", Kind::Pick(&["SMALL", "PLAIN", "LARGE", "LARGER"]), 1, "OF EVERYTHING WRITTEN ON THE SCREEN."),
     knob(Set::Compass, 1, "compass", "LITTLE MAP", Kind::Flag, 1, "THE ROUND MAP IN THE CORNER."),
+    knob(Set::Bar, 1, "bar", "COMPASS", Kind::Flag, 1, "THE LINE AT THE TOP: WHICH WAY YOU LOOK, AND WHERE THINGS LIE."),
     knob(Set::Blood, 1, "blood", "BLOOD", Kind::Flag, 1, ""),
     knob(Set::Volume, 2, "volume", "EVERYTHING", Kind::Level(0, 100, 5), 80, "BEST WITH SOMETHING OVER YOUR EARS. THEY MAKE NOISE BEFORE YOU SEE THEM."),
     knob(Set::Music, 2, "music", "MUSIC", Kind::Level(0, 100, 5), 60, ""),

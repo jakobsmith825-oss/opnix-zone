@@ -267,6 +267,10 @@ impl Game {
                 self.sound(Snd::Deny);
                 self.note("NOT WHILE ITS GUARDIAN STANDS.");
             }
+            Prop::Down if self.is_barred() => {
+                self.sound(Snd::Deny);
+                self.note("THEY ARE NOT DONE WITH YOU YET.");
+            }
             Prop::Heartbell => {
                 self.use_up(i);
                 self.save.heartbell = true;
@@ -1408,8 +1412,9 @@ impl Game {
             let at = |prop: Prop| self.floor.find(|p| p == prop).map(|i| self.floor.props[i].at);
             return who.and_then(|w| at(Prop::Person(w))).or_else(|| at(Prop::Well));
         }
-        let i = self.floor.find(|p| matches!(p, Prop::Quest(_)))?;
-        (!self.floor.props[i].used).then_some(self.floor.props[i].at)
+        // While they come, there is nowhere else to be.
+        let quest = self.floor.find(|p| matches!(p, Prop::Quest(_))).map(|i| self.floor.props[i]).filter(|p| !p.used && !self.stands());
+        quest.map(|p| p.at).or_else(|| self.dread_points())
     }
 
     /// The way something lies from the delver, as a turn from where they look.
