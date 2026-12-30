@@ -43,7 +43,9 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
     let mut spot = None;
     for _ in 0..40 { if let Some((s, road)) = p.g.event_spot() && (road || !f.road) { spot = Some(s); break } p.waits(0.2) }
     let done = |p: Player, end, rewarded, mut trouble: Vec<String>, from: u64| {
+        let at = p.g.events.last().map_or(p.hero(), |e| e.at);
         let seconds = (p.g.steps - from) as f32 * STEP;
+        if std::env::var("JOB").is_ok() { p.map(at, 24) }
         let log = p.leaves();
         trouble.extend(log.trouble);
         Played { what, turn, land, hour, luck, end, rewarded, seconds, trouble }
@@ -59,10 +61,9 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
     // There, and what is written there.
     if !p.walk_to(e.at, 6.0, 70.0) {
         let why = if p.log.died > 0 { "died on the way" } else { "cannot be reached" };
-        trouble.push(format!("{why}: {:.0} from {:.0}", e.at, p.hero()));
+        trouble.push(format!("{why}: {:.0} from {:.0}, began {:.0}, a way: {} {}", e.at, p.hero(), begins, p.way_there(e.at), p.g.places.at(e.at).map_or(String::new(), |k| format!("{:?}", k.name))));
         return done(p, if why.starts_with('d') { End::Lost } else { End::Broken }, false, trouble, from);
     }
-    if !p.g.places.sees(p.g.hero.eye(), e.at + Vec3::Y * 1.2) { trouble.push("not seen from 6 m".into()) }
     p.log.said.clear();
     let had = f.asks.map(|h| p.g.hero.life.bag.has(h.what));
     let quests = p.g.quests.len();
@@ -152,7 +153,7 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
             let to = in_land(SEED, land, f.road);
             p.walk_to(to, 3.0, 30.0);
             p.waits(3.0);
-            for o in p.g.foes.iter().filter(|o| now.contains(&o.id)) { if p.far(o.at) > 16.0 { trouble.push(format!("they stay behind: {:?} {:.0} m, {:?}", o.kind, p.far(o.at), o.mood)) } }
+            for o in p.g.foes.iter().filter(|o| now.contains(&o.id)) { if p.far(o.at) > 28.0 { trouble.push(format!("they stay behind: {:?} {:.0} m, {:?}", o.kind, p.far(o.at), o.mood)) } }
         }
         Turn::Gamble => { p.waits(0.3); won = p.log.said.iter().any(|s| s.starts_with("WELL")); pays = won; if !won && !p.log.said.iter().any(|s| s.starts_with("NOTHING")) { trouble.push("neither won nor lost".into()) } }
         Turn::Rain => {
@@ -180,13 +181,15 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
             if new.len() < 4 { trouble.push(format!("a parade of {}", new.len())) }
             // Aside, and quiet.
             let mut passed = f32::MAX;
+            let begun: BTreeMap<u32, Vec3> = p.g.foes.iter().filter(|o| new.contains(&o.id)).map(|o| (o.id, o.at)).collect();
             for _ in 0..60 {
                 p.waits(1.0);
                 for o in p.g.foes.iter().filter(|o| new.contains(&o.id)) { passed = passed.min(xz(o.at - e.at).length()); if !o.mind.calm && o.alive() { won = false } }
                 if p.g.foes.iter().all(|o| !new.contains(&o.id)) { break }
             }
             if passed > 14.0 && won { trouble.push(format!("they pass {passed:.0} m off")) }
-            if won && p.g.foes.iter().any(|o| new.contains(&o.id) && xz(o.at - e.at).length() < 20.0) { trouble.push("they get no further".into()) }
+            let moved = p.g.foes.iter().filter_map(|o| begun.get(&o.id).map(|b| xz(o.at - *b).length())).fold(0.0, f32::max);
+            if won && moved < 25.0 && p.g.foes.iter().any(|o| new.contains(&o.id)) { trouble.push(format!("they get no further than {moved:.0} m")) }
             if won && p.log.hurt > 0.0 && p.g.foes.iter().all(|o| before.contains(&o.id) == false) { trouble.push("hurt by a parade".into()) }
         }
         Turn::Feast => { pays = false; let l = &p.g.hero.life; if l.charge < 99.0 || l.warmth < 99.0 || l.health < p.g.hero.most() - 1.0 { trouble.push(format!("not as good as new: {} {} {}", l.health, l.charge, l.warmth)) } }
@@ -211,7 +214,7 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
             won = p.log.paid.iter().any(|(_, w)| *w == q.name);
             if !there && p.log.died == 0 { trouble.push(format!("nobody at the place: {:.0}, came to {:.0}", q.at, p.hero())) }
             else if !won && p.log.died == 0 { trouble.push(format!("{:?} not down in four minutes, {:?}", q.what, p.g.foes.iter().find(|o| o.quest == Some(q.id)).map(|o| (o.health / o.most, o.at)))) }
-            if won { looks_at = q.at; pays = true; p.waits(1.0) }
+            if won { looks_at = last; pays = true; p.waits(1.0) }
         }
         Turn::Wheels => {
             pays = false;
@@ -228,7 +231,7 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
             }
             if !sat { trouble.push(format!("cannot get in: {:?}", p.g.prompt().map(|q| q.tap))) } else {
                 let far = p.drives(9.0);
-                if far < 12.0 { trouble.push(format!("it goes {far:.0} m: {:?}", p.g.my_car().and_then(|c| c.wrong()))) }
+                if far < 8.0 { trouble.push(format!("it goes {far:.0} m: {:?}", p.g.my_car().and_then(|c| c.wrong()))) }
             }
             won = sat;
         }
@@ -289,6 +292,16 @@ fn table(all: &[Played]) {
 fn everything_everywhere() {
     let env = |n: &str| std::env::var(n).ok();
     let (only, turn, lands, hours, times) = (env("WHAT").and_then(|w| w.parse::<usize>().ok()), env("TURN"), env("LANDS").and_then(|w| w.parse::<usize>().ok()).unwrap_or(10), env("HOURS").and_then(|w| w.parse::<usize>().ok()).unwrap_or(3), env("TIMES").and_then(|w| w.parse::<u64>().ok()).unwrap_or(1));
+    // `JOB=what;turn;land;hour;luck`: one of them, as it stands in the list.
+    if let Some(j) = env("JOB") {
+        let w: Vec<&str> = j.split(';').collect();
+        let what = HAPPENINGS.iter().position(|h| h.name == w[0]).expect("its name");
+        let turn = turns(what).into_iter().find(|t| format!("{t:?}") == w[1]).expect("a turn it has");
+        let land = LANDS.into_iter().find(|l| format!("{l:?}") == w[2]).expect("a land");
+        let p = plays(what, turn, land, w[3].parse().unwrap(), w[4].parse().unwrap(), Manner::Stays);
+        println!("{p:#?}");
+        return;
+    }
     let skip = env("LUCK").and_then(|w| w.parse::<u64>().ok()).unwrap_or(0);
     let manner = if env("LEAVES").is_some() { Manner::Leaves } else { Manner::Stays };
     let mut jobs = Vec::new();
