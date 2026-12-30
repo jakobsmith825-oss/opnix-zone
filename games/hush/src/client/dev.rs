@@ -117,7 +117,7 @@ const CONJURED_AT: u32 = 60;
 
 /// `name[:floor[:foe or weapon[:seconds]]]`
 #[allow(clippy::needless_pass_by_value)]
-pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mut eye: ResMut<super::eye::Eye>, mut s: Local<Script>) {
+pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mut eye: ResMut<super::eye::Eye>, sheet: Res<super::screen::Sheet>, mut s: Local<Script>) {
     let Some(scene) = scene() else { return };
     let mut parts = scene.split(':');
     let name = parts.next().unwrap_or_default();
@@ -134,6 +134,14 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         f.doors = vec![("ROWAN".into(), 2, String::new())];
         f.word = "KNOCKING...".into();
         f.page = match &*what {
+            // `front:0:GUIDE/suits/3`: what it is opened at, and how many things further down.
+            w if w.starts_with("GUIDE") => {
+                if !play.guide.open {
+                    let mut parts = scene.splitn(3, ':').nth(2).unwrap_or_default().split('/').skip(1);
+                    play.guide.show_at(parts.next().unwrap_or("contents"), sheet.wide_and_tall(), parts.next().and_then(|n| n.parse().ok()).unwrap_or(0));
+                }
+                return;
+            }
             "HELP" => super::FrontPage::Help,
             "FRIENDS" => super::FrontPage::Friends,
             "VIGIL" => super::FrontPage::Vigil,

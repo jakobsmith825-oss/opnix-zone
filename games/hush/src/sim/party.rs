@@ -44,6 +44,7 @@ pub struct Soul {
     pub fx: Vec<Fx>,
     pub leave: Option<super::menu::Leave>,
     pub settings: bool,
+    pub guide: bool,
     /// Played on another machine.
     pub far: bool,
     pub(super) shared: usize,
@@ -55,7 +56,7 @@ impl Soul {
     pub(super) fn stranger(id: u8, save: Save, sum: Sum, at: Vec2) -> Self {
         Self {
             id, body: Body::new(&save, &sum, at, 0.0), sum, save, input: Input::default(), pages: Vec::new(), shelves: Vec::new(), mark: Default::default(), hitstop: 0.0, friend: None, down: None,
-            fx: Vec::new(), shared: 0, leave: None, settings: false, far: false, flow: Vec::new(), flow_from: IVec2::MIN,
+            fx: Vec::new(), shared: 0, leave: None, settings: false, guide: false, far: false, flow: Vec::new(), flow_from: IVec2::MIN,
         }
     }
 }
@@ -175,6 +176,7 @@ impl Game {
         std::mem::swap(&mut self.far, &mut o.far);
         std::mem::swap(&mut self.leave, &mut o.leave);
         std::mem::swap(&mut self.settings, &mut o.settings);
+        std::mem::swap(&mut self.guide, &mut o.guide);
         std::mem::swap(&mut self.flow, &mut o.flow);
         std::mem::swap(&mut self.flow_from, &mut o.flow_from);
     }
