@@ -8,7 +8,7 @@ use super::{
     chunk::{Job, Station},
     foe::Side,
     game::{Ask, Game, Keep, News, Page, SIREN_SECONDS, Tell, Who},
-    loot::{Loot, thing},
+    loot::{Came, Loot, thing},
     places::{BOARD_HEALTH, BOARDS, Placed},
     world::{chunk_of, chunk_seed, level_at},
 };
@@ -560,18 +560,18 @@ impl Game {
                 // A steady hand gets more out of the same.
                 let more = 1.0 + if h.many > 1 { 0.02 * skill + if well > 0.95 { 0.2 } else { 0.0 } } else { 0.0 };
                 let extra = u16::from(h.many == 1 && well > 0.95 && self.rng.chance(0.12 + 0.02 * skill));
-                self.got(Loot::Heap(heap(h.what, (f32::from(h.many) * more) as u16 + extra)));
+                self.got(Loot::Heap(heap(h.what, (f32::from(h.many) * more) as u16 + extra)), Came::Made);
             }
-            Made::Gun => { let mut rng = self.rng.fork(); let s = GunSeed::roll(&mut rng, level, luck); self.got(Loot::Item(Item::gun(s))) }
+            Made::Gun => { let mut rng = self.rng.fork(); let s = GunSeed::roll(&mut rng, level, luck); self.got(Loot::Item(Item::gun(s)), Came::Made) }
             Made::Fit => {
                 // One that goes on something they have, if there is such a one.
                 let mut rng = self.rng.fork();
                 let mut fit = Fit::roll(&mut rng, luck);
                 for _ in 0..FIT_TRIES { if self.gun_for(fit).is_some() { break } fit = Fit::roll(&mut rng, luck) }
-                self.got(Loot::Item(Item::Fit { fit, id: rng.next_u64() as u32 }));
+                self.got(Loot::Item(Item::Fit { fit, id: rng.next_u64() as u32 }), Came::Made);
             }
-            Made::Blade => { let mut rng = self.rng.fork(); let t = thing(&mut rng, level, luck, Rare::Plain, Some(1)); self.got(Loot::Item(t)) }
-            Made::Plate => { let mut rng = self.rng.fork(); let t = thing(&mut rng, level, luck, Rare::Plain, Some(2)); self.got(Loot::Item(t)) }
+            Made::Blade => { let mut rng = self.rng.fork(); let t = thing(&mut rng, level, luck, Rare::Plain, Some(1)); self.got(Loot::Item(t), Came::Made) }
+            Made::Plate => { let mut rng = self.rng.fork(); let t = thing(&mut rng, level, luck, Rare::Plain, Some(2)); self.got(Loot::Item(t), Came::Made) }
         }
         let cost: u16 = r.takes.iter().map(|h| h.many).sum();
         self.learn(r.skill, 7.0 + f32::from(cost) * 1.2);
@@ -718,7 +718,7 @@ impl Game {
             }
         }
         self.cue(Cue::Coin);
-        self.got(l);
+        self.got(l, Came::Made);
     }
     pub fn sell(&mut self, n: usize) {
         let Some(i) = self.take_out(n) else { return };
@@ -882,8 +882,8 @@ impl Game {
         self.spill(&p);
     }
     fn spill(&mut self, p: &Placed) {
-        for h in &p.heaps { self.throw(Loot::Heap(*h), p.at + Vec3::Y * 0.5, 1.0) }
-        for i in &p.items { self.throw(Loot::Item(*i), p.at + Vec3::Y * 0.5, 1.0) }
+        for h in &p.heaps { self.throw_back(Loot::Heap(*h), p.at + Vec3::Y * 0.5, 1.0) }
+        for i in &p.items { self.throw_back(Loot::Item(*i), p.at + Vec3::Y * 0.5, 1.0) }
     }
     pub(super) fn damage(&mut self, c: IVec2, id: u32, harm: f32) {
         let Some(p) = self.places.changed.get(&c).and_then(|k| k.placed.iter().find(|p| p.id == id)).cloned() else { return };

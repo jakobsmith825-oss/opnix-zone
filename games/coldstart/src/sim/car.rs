@@ -98,6 +98,10 @@ const TOO_DEEP: f32 = 0.7;
 /// Of life and of warmth, what a bath costs.
 const BATH_HARM: f32 = 14.0;
 const BATH_COLD: f32 = 45.0;
+/// Seconds without a word after which a car somebody else moves no longer goes on by itself.
+const TOLD_WITHIN: f32 = 0.25;
+/// Metres a second from which a bump moves a car that stands there.
+const PUSHES: f32 = 0.8;
 /// Metres a second from which something in the way is run over.
 const RAMS: f32 = 3.0;
 
@@ -387,14 +391,18 @@ impl Game {
         let (engines, roadie) = (self.hero.skill(Skill::Engines), self.hero.perk(Perk::Roadie) + self.mates.iter().filter(|m| m.pose.roadie && driving.is_some() && m.pose.seat.map(|s| s.0) == driving).count() as f32);
         let mut cars = std::mem::take(&mut self.cars);
         let me = self.me;
-        let (mut gone, mut pushed) = (Vec::new(), Vec::new());
+        let (mut gone, mut pushed, mut shoves) = (Vec::new(), Vec::new(), Vec::new());
         for n in 0..cars.len() {
             let (before, rest) = cars.split_at_mut(n);
             let Some((c, after)) = rest.split_first_mut() else { continue };
             let mine = driving == Some(c.id);
             // Another's is where they say it is.
-            if !mine && c.seats[0].is_some_and(|s| s != me) { continue }
-            if !mine && !self.keeps { continue }
+            if !mine && (!self.keeps || c.seats[0].is_some_and(|s| s != me)) {
+                // Between two tellings it goes on as it went, for as long as there are any.
+                let teller = c.seats[0].unwrap_or(0);
+                if self.mates.iter().any(|m| m.id == teller && m.since < TOLD_WITHIN) { c.at += Vec3::new(c.vel.x, 0.0, c.vel.y) * dt }
+                continue;
+            }
             // Through the ice: whoever keeps it says how deep it is.
             let level = self.places.ground(c.at.x, c.at.z);
             let ice = self.places.ice(c.at);
@@ -412,8 +420,9 @@ impl Game {
             if mine || c.vel.length() > 0.5 {
                 for o in before.iter_mut().chain(after) {
                     let theirs = o.seats[0].is_some_and(|s| s != me);
-                    let k = c.bumps(o, self.keeps && !theirs);
-                    if k > 0.8 && self.keeps && !theirs { pushed.push(o.id) }
+                    let k = c.bumps(o, !theirs);
+                    // Where it goes from there is for whoever keeps the world to say.
+                    if k > PUSHES && !theirs { if self.keeps { pushed.push(o.id) } else { shoves.push((o.id, o.vel)) } }
                     hard = hard.max(k);
                 }
                 hard = hard.max(self.by_train(c));
@@ -449,6 +458,7 @@ impl Game {
         cars.append(&mut self.cars);
         self.cars = cars;
         for id in gone { self.is_lost(id) }
+        for (car, vel) in shoves { self.ask(Ask::Shove { car, vel }) }
         if self.hero.seat.is_some() { self.ride() }
     }
 
@@ -466,6 +476,15 @@ impl Game {
             self.train_blew = now + TRAIN_BLOWS;
             self.news.push(News::CueAt(Cue::TrainHorn, front));
         }
+    }
+
+    /// Somebody else has run into it.
+    pub(super) fn shoved(&mut self, id: u32, vel: Vec2) {
+        let Some(c) = self.cars.iter_mut().find(|c| c.id == id && c.seats[0].is_none()) else { return };
+        c.vel = vel;
+        let first = !std::mem::replace(&mut c.used, true);
+        if let Some((chunk, n)) = c.spot.take() { self.change(chunk, |k| if !k.driven.contains(&n) { k.driven.push(n) }) }
+        if first { self.show_car(id) }
     }
 
     /// What the ice says to that. A bike it bears, for as long as nobody stops.
@@ -558,7 +577,8 @@ impl Game {
         let Some(c) = self.cars.iter_mut().find(|c| c.id == car) else { return };
         let many = c.kind.facts().seats.len();
         let want = usize::from(seat).min(many - 1);
-        let Some(free) = std::iter::once(want).chain(0..many).find(|i| c.seats[*i].is_none()) else { return };
+        // Their own seat is free for them too: whoever asks twice stays where they are.
+        let Some(free) = std::iter::once(want).chain(0..many).find(|i| c.seats[*i].is_none_or(|w| w == who)) else { self.tell_one(who, Tell::Toast("NO SEAT IS FREE".into())); return };
         for s in &mut c.seats { if *s == Some(who) { *s = None } }
         c.seats[free] = Some(who);
         c.used = true;

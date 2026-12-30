@@ -518,8 +518,13 @@ impl Game {
     }
 
     pub(super) fn answer(&mut self, who: Who, id: u32) {
-        let Some(n) = self.events.iter().position(|e| e.id == id && e.waits()) else { return };
+        let Some(n) = self.events.iter().position(|e| e.id == id) else { return };
         let e = self.events[n];
+        if !e.waits() {
+            // Two were at it at once, and each has paid.
+            if let Some(h) = e.facts().asks { self.tell_one(who, Tell::Refund(vec![h])) }
+            return;
+        }
         let level = level_at(xz(e.at));
         let words = turned(e.turn);
         let mut words = words[self.rng.below(words.len())].to_string();

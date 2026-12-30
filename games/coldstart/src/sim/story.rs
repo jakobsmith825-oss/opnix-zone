@@ -303,7 +303,7 @@ impl Game {
             }
         }
         for q in meet { let q = Quest { what: if let Errand::Nest(_) = q.what { Errand::Nest(q.left) } else { q.what }, ..q }; self.bring(&q) }
-        for id in done { self.finish(id) }
+        for id in done { self.finish(id, self.me) }
     }
 
     pub(super) fn quest_kill(&mut self, f: &Foe) {
@@ -321,8 +321,8 @@ impl Game {
         let Some(q) = self.quests.iter().find(|q| q.id == id) else { return };
         if let Errand::Fetch(h) = q.what {
             // What was handed over has been paid by whoever brought it; only the world is told.
-            let _ = (who, h);
-            self.finish(id);
+            let _ = h;
+            self.finish(id, who);
         }
     }
 
@@ -332,14 +332,15 @@ impl Game {
         if self.hero.life.bag.pay(&[h]) { self.ask(super::game::Ask::HandIn { quest: id }) } else { self.toast(format!("{} OF {} {}", self.hero.life.bag.has(h.what), h.many, h.what.name())); self.cue(Cue::Deny) }
     }
 
-    fn finish(&mut self, id: u32) {
+    /// It is done: what it pays lies where it was done, or beside whoever brought what was asked for.
+    fn finish(&mut self, id: u32, by: Who) {
         let Some(n) = self.quests.iter().position(|q| q.id == id) else { return };
         let q = self.quests[n].clone();
         let level = f32::from(level_at(xz(q.at)));
         let learned = (70.0 + f32::from(q.pays) * 0.6) * (1.0 + 0.08 * level) * if q.chapter.is_some() { 3.0 } else { 1.0 };
         self.tell(Tell::Paid { tokens: q.pays, learned, words: q.name.clone() });
         self.did_deed(super::pastime::Deed::Errand, 1);
-        let at = if matches!(q.what, Errand::Fetch(_)) { self.hero.at } else { q.at };
+        let at = if matches!(q.what, Errand::Fetch(_)) { self.of(by) } else { q.at };
         for _ in 0..self.players() { self.reward(at, 1, q.least) }
         if matches!(q.what, Errand::Find) && q.chapter.is_none() { self.tell(Tell::Speech { at: q.at + Vec3::Y * 1.8, words: "YOU CAME. NOBODY EVER COMES. TAKE THIS, I'LL FIND MY OWN WAY NOW.".into() }) }
         if let Some(c) = q.chapter {
