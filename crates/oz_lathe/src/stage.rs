@@ -264,6 +264,8 @@ pub struct Stage {
     pub top: Id,
     /// Seconds since this scene began.
     pub time: f32,
+    /// How many scenes have been put on so far.
+    pub opened: u32,
     /// How fast time goes; 1 is as usual.
     pub pace: f32,
     /// Who plays.
@@ -300,7 +302,7 @@ impl Stage {
     /// An empty one for a project; [`Stage::open`] puts a scene on it.
     pub fn new(project: Arc<Project>, seed: u64) -> Self {
         Self {
-            project, scene: String::new(), lives: BTreeMap::new(), top: 0, time: 0.0, pace: 1.0, people: Vec::new(), events: VecDeque::new(), cues: Vec::new(), go_to: None, ended: None, dice: Rng::new(seed),
+            project, scene: String::new(), lives: BTreeMap::new(), top: 0, time: 0.0, opened: 0, pace: 1.0, people: Vec::new(), events: VecDeque::new(), cues: Vec::new(), go_to: None, ended: None, dice: Rng::new(seed),
             waiting: false, mirror: false, me: 0, built: 1, gravity: 22.0, flat: false, floor: -30.0, next: 1, world: PhysicsWorld::new(),
         }
     }
@@ -309,6 +311,7 @@ impl Stage {
     pub fn open(&mut self, scene: &str) -> Vec<Id> {
         // (Counted from 1 each time: a guest who opens the same scene has the same numbers.)
         self.next = 1;
+        self.opened += 1;
         self.lives.clear();
         self.world = PhysicsWorld::new();
         self.events.clear();

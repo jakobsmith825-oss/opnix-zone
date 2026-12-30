@@ -1,0 +1,575 @@
+//! A game that is running on this machine: its engine, whose hands move whom, what is seen and
+//! heard of it, and how it is told to friends. The desk has one in its view, a full game has
+//! nothing else.
+
+use crate::{board, draw::{Drawer, How}, tune};
+use oz_arcade::{controls::{Do, Menu, Shakes}, prelude::*};
+use oz_lathe::{
+    eye::{Eye as Follower, View as Sight},
+    kinds::Kind,
+    net::{self, Mirror, Report, Sent},
+    project::{MOST_ACTIONS, Project},
+    scene::Id,
+    script::{Engine, Said},
+    stage::{Cue, DT, Hands, Person, Show},
+    value::{Value, hex, light},
+};
+use std::{collections::BTreeMap, sync::Arc};
+
+/// Steps that may be made up for in one frame; a slower machine runs slower than the clock.
+const MOST_STEPS: u32 = 6;
+/// Players beside the first at one machine have its seat's number plus so much each.
+const BESIDE: u8 = 16;
+/// The most players at one machine.
+pub const MOST_HERE: usize = 4;
+/// How far up and down one can look, in radians.
+const NECK: f32 = 1.45;
+/// Lines of what scripts said that are kept.
+const LOG: usize = 400;
+
+/// What one person at this machine does this frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Input {
+    /// Right and forward.
+    pub step: Vec2,
+    /// Radians this frame: right and up.
+    pub look: Vec2,
+    /// Bits in the order of the project's actions.
+    pub held: u16,
+    /// The same for those just pressed.
+    pub hit: u16,
+}
+
+impl Input {
+    /// From the arcade's hands, whose own actions are the project's.
+    pub fn of(play: &Play) -> Self {
+        let bits = |f: &dyn Fn(Do) -> bool| (0..MOST_ACTIONS as u8).fold(0, |sum, i| sum | (f(Do::first(i)) as u16) << i);
+        Self { step: play.step, look: play.look, held: bits(&|d| play.held(d)), hit: bits(&|d| play.hit(d)) }
+    }
+}
+
+/// What a guest asks the host for.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Ask {
+    /// This entry of this list, for this player.
+    Choose(Id, u16, u8),
+    /// The project; theirs is another.
+    Project,
+}
+
+/// What the host tells everybody at once.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum News {
+    /// To be seen and heard.
+    Cues(Vec<Cue>),
+    /// The project everybody plays, packed.
+    Project(Vec<u8>),
+}
+
+/// The eye, hands and head of one person at this machine.
+#[derive(Default)]
+struct Head {
+    eye: Follower,
+    yaw: f32,
+    pitch: f32,
+    taps: [u8; MOST_ACTIONS],
+    held: u16,
+    step: Vec2,
+    node: Id,
+}
+
+struct Flare {
+    at: Vec3,
+    color: Vec3,
+    power: f32,
+    left: f32,
+}
+
+/// Where sounds and songs of the project begin among the speaker's.
+#[derive(Clone, Copy)]
+pub struct Shelf {
+    /// The first sound.
+    pub sounds: usize,
+    /// The first song.
+    pub songs: usize,
+}
+
+/// A song nobody has: silence.
+const NO_SONG: usize = 9_999;
+
+/// One game, running.
+pub struct Session {
+    /// It.
+    pub engine: Engine,
+    /// What it was made from.
+    pub project: Arc<Project>,
+    /// How it was before the last step and is after it is shown in between.
+    left: f32,
+    act: u32,
+    heads: Vec<Head>,
+    drawer: Drawer,
+    mirror: Mirror,
+    step: u32,
+    steps: Vec<(u8, u32)>,
+    seats: Vec<(u8, usize)>,
+    /// What scripts said, oldest first.
+    pub log: Vec<Said>,
+    /// What is seen of it.
+    pub sight: Sight,
+    shake: f32,
+    flares: Vec<Flare>,
+    cues: Vec<Cue>,
+    /// Which entry of an open list is lit.
+    cursor: usize,
+    /// Whether one is open.
+    pub choosing: bool,
+    /// Stands still.
+    pub paused: bool,
+    /// Seconds since it was won or lost.
+    pub over: Option<(bool, String, f32)>,
+    /// What it wants kept, if that has changed.
+    pub kept: Option<BTreeMap<String, Value>>,
+    song: String,
+    heat: f32,
+    clock: f32,
+}
+
+impl Session {
+    /// Begins at this scene. `me` is the seat of whoever sits here.
+    pub fn new(project: Arc<Project>, scene: &str, seed: u64, saves: BTreeMap<String, Value>, me: u8, guest: bool) -> Self {
+        let mut engine = Engine::new(project.clone(), seed, saves);
+        {
+            let mut s = engine.stage_mut();
+            (s.me, s.mirror) = (me, guest);
+        }
+        if !guest {
+            engine.open(scene);
+        }
+        let act = engine.stage().opened;
+        Self {
+            engine, project, left: 0.0, act, heads: Vec::new(), drawer: Drawer::default(), mirror: Mirror::default(), step: 0, steps: Vec::new(), seats: Vec::new(), log: Vec::new(), sight: Sight::default(),
+            shake: 0.0, flares: Vec::new(), cues: Vec::new(), cursor: 0, choosing: false, paused: false, over: None, kept: None, song: String::new(), heat: 0.0, clock: 0.0,
+        }
+    }
+
+    fn me(&self) -> u8 {
+        self.engine.stage().me
+    }
+    fn guest(&self) -> bool {
+        self.engine.stage().mirror
+    }
+
+    /// Somebody comes in; if they are there already, nothing happens.
+    pub fn seat(&mut self, id: u8, name: &str, color: Vec3) {
+        if self.engine.stage().person(id).is_none() {
+            self.engine.join(Person::new(id, name, color));
+        }
+    }
+
+    /// The host: everybody in the room, each with as many as sit beside them, and nobody else.
+    fn sit(&mut self, room: &Room, here: usize) {
+        let mut now: Vec<(u8, usize)> = vec![(room.me, here)];
+        for (seat, sent) in room.newest::<Sent>() {
+            now.push((seat, sent.hands.len().clamp(1, MOST_HERE)));
+        }
+        // (One who has joined but not moved a hand yet is there too.)
+        for seat in room.here().filter(|s| *s != room.me) {
+            if !now.iter().any(|n| n.0 == seat) {
+                now.push((seat, 1));
+            }
+        }
+        if now == self.seats {
+            return;
+        }
+        let there = |id: u8| now.iter().any(|(seat, many)| id % BESIDE == *seat && ((id / BESIDE) as usize) < *many);
+        let gone: Vec<u8> = self.engine.stage().people.iter().filter(|p| !p.bot && !there(p.id)).map(|p| p.id).collect();
+        gone.into_iter().for_each(|id| self.engine.leave(id));
+        let newcomer = now.iter().any(|n| !self.seats.iter().any(|s| s.0 == n.0) && n.0 != room.me);
+        for (seat, many) in &now {
+            for k in 0..*many {
+                let own = oz_lathe::value::color(&srgb(room.color(*seat))).unwrap_or(Vec3::ONE);
+                // Those beside are lighter: one can tell who belongs together.
+                let color = own.lerp(Vec3::ONE, k as f32 * 0.3);
+                let name = if k == 0 { room.name(*seat) } else { format!("{} {}", room.name(*seat), k + 1) };
+                self.seat(*seat + BESIDE * k as u8, &name, color);
+            }
+        }
+        if newcomer {
+            // Whoever comes later must see the grids as they have become.
+            let laid = net::laid(&self.engine.stage());
+            self.cues.extend(laid);
+        }
+        self.seats = now;
+    }
+
+    /// One frame of it. `inputs` are the hands at this machine, the first one's first.
+    pub fn advance(&mut self, dt: f32, inputs: &[Input], mut room: Option<&mut Room>) {
+        self.clock += dt;
+        self.heads.resize_with(inputs.len().max(1), Head::default);
+        let me = self.me();
+        for (k, (head, input)) in self.heads.iter_mut().zip(inputs).enumerate() {
+            let stage = self.engine.stage();
+            let who = me + BESIDE * k as u8;
+            let node = stage.person(who).map_or(0, |p| p.node);
+            let walker = stage.lives.get(&node);
+            if node != head.node {
+                // A new body: look where it looks.
+                head.node = node;
+                if let Some(l) = walker {
+                    (head.yaw, head.pitch) = (l.node.place.turn.y.to_radians(), -0.16);
+                }
+            }
+            head.yaw = (head.yaw - input.look.x).rem_euclid(std::f32::consts::TAU);
+            head.pitch = (head.pitch + input.look.y).clamp(-NECK, NECK);
+            // Behind something that is driven the eye comes round by itself.
+            if let Some(l) = walker.filter(|l| l.node.is("moves", "drive") && input.look.length() < 1e-4) {
+                let off = (l.walk.facing.to_radians() - head.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                head.yaw += off * (1.0 - (-3.0 * dt).exp());
+            }
+            (head.held, head.step) = (input.held, input.step);
+            for (i, tap) in head.taps.iter_mut().enumerate() {
+                *tap = tap.wrapping_add((input.hit >> i & 1) as u8);
+            }
+        }
+        let guest = self.guest();
+        if let Some(room) = room.as_deref_mut() {
+            self.listen(room, inputs.len());
+        }
+        self.left = (self.left + if self.paused { 0.0 } else { dt }).min(DT * MOST_STEPS as f32);
+        while self.left >= DT {
+            self.left -= DT;
+            self.once(guest, room.as_deref());
+        }
+        self.log.extend(self.engine.said());
+        if self.log.len() > LOG {
+            self.log.drain(..self.log.len() - LOG);
+        }
+        if let Some(kept) = self.engine.to_save() {
+            self.kept = Some(kept);
+        }
+        if let Some(room) = room {
+            self.tell(room);
+        } else {
+            let cues = std::mem::take(&mut self.engine.stage_mut().cues);
+            self.cues.extend(cues);
+        }
+        if let Some((_, _, t)) = &mut self.over {
+            *t += dt;
+        }
+    }
+
+    /// Whose hands do what, as of now.
+    fn hands(&self, k: usize) -> Hands {
+        let head = &self.heads[k];
+        let yaw = if self.sight.steered { head.yaw } else { self.sight.yaw() };
+        Hands { step: head.step.clamp_length_max(1.0), yaw, pitch: head.pitch, held: head.held, taps: head.taps }
+    }
+
+    /// One step.
+    fn once(&mut self, guest: bool, room: Option<&Room>) {
+        let me = self.me();
+        for k in 0..self.heads.len() {
+            let hands = self.hands(k);
+            self.engine.hands(me + BESIDE * k as u8, hands);
+        }
+        if guest {
+            self.step += 1;
+            let mut stage = self.engine.stage_mut();
+            stage.step();
+            self.mirror.stepped(&mut stage, me, self.step);
+            for p in stage.people.iter_mut().filter(|p| p.id == me) {
+                p.before = p.hands;
+            }
+            return;
+        }
+        if let Some(room) = room {
+            self.steps.clear();
+            for (seat, sent) in room.newest::<Sent>() {
+                for (k, hands) in sent.hands.iter().take(MOST_HERE).enumerate() {
+                    self.engine.hands(seat + BESIDE * k as u8, *hands);
+                }
+                self.steps.push((seat, sent.step));
+            }
+        }
+        self.engine.step();
+        let opened = self.engine.stage().opened;
+        if opened != self.act {
+            self.act = opened;
+            self.drawer.fresh();
+            self.over = None;
+        }
+        self.step += 1;
+    }
+
+    /// What came over the line.
+    fn listen(&mut self, room: &mut Room, here: usize) {
+        if self.guest() {
+            let now = room.time();
+            let news = room.learn::<Report>();
+            let act = self.mirror.act;
+            let mut stage = self.engine.stage_mut();
+            let me = stage.me;
+            if let Some((age, report)) = news {
+                self.mirror.hear(&mut stage, me, now - age as f64, report);
+            }
+            self.mirror.show(&mut stage, me, now);
+            drop(stage);
+            if self.mirror.act != act {
+                self.drawer.fresh();
+                self.over = None;
+            }
+            return;
+        }
+        self.sit(room, here);
+        for (seat, ask) in room.hear::<Ask>() {
+            match ask {
+                Ask::Choose(node, index, who) if who % BESIDE == seat => self.engine.choose(node, index as usize, who),
+                Ask::Choose(..) => {}
+                Ask::Project => room.tell(&News::Project(self.project.pack())),
+            }
+        }
+    }
+
+    /// What goes out over the line, and what comes back of it here.
+    fn tell(&mut self, room: &mut Room) {
+        if self.guest() {
+            let sent = Sent { step: self.step, hands: (0..self.heads.len()).map(|k| self.hands(k)).collect() };
+            room.pose(&sent);
+            self.engine.stage_mut().cues.clear();
+        } else {
+            let mut cues = std::mem::take(&mut self.cues);
+            cues.append(&mut self.engine.stage_mut().cues);
+            if !cues.is_empty() {
+                room.tell(&News::Cues(cues));
+            }
+            let (act, steps) = (self.act, self.steps.clone());
+            let stage = self.engine.stage();
+            room.publish(|| net::report(&stage, act, steps));
+        }
+        for news in room.news::<News>() {
+            if let News::Cues(cues) = news {
+                self.cues.extend(cues);
+            }
+        }
+    }
+
+    /// Shows and sounds everything.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(&mut self, dt: f32, shelf: Shelf, easel: &mut Easel, sparks: &mut Sparks, hud: &mut Hud, speaker: &mut Speaker, shakes: &mut Shakes, settings: &Settings) {
+        let me = self.me();
+        for cue in std::mem::take(&mut self.cues) {
+            if cue.only.is_none_or(|o| o % BESIDE == me) {
+                self.cue(cue.what, shelf, sparks, hud, speaker, shakes);
+            }
+        }
+        let k = if self.paused { 1.0 } else { self.left / DT };
+        let stage = self.engine.stage();
+        let head = &mut self.heads[0];
+        self.sight = head.eye.see(&stage, me, head.yaw, head.pitch, k, dt);
+        // The place's own music, as long as nobody asks for another.
+        if self.song.is_empty() && let Some(sky) = stage.lives.values().find(|l| l.node.kind == Kind::Sky) {
+            (self.song, self.heat) = (sky.node.text("song"), sky.node.number("heat"));
+            if self.song.is_empty() {
+                self.song = "-".into();
+            }
+        }
+        speaker.song = self.project.songs.keys().position(|s| *s == self.song).map_or(NO_SONG, |i| shelf.songs + i);
+        speaker.drive = self.heat;
+        let still = self.paused || stage.waiting;
+        self.drawer.draw(&stage, &self.sight, How { k, dt: if still { 0.0 } else { dt } }, easel, sparks);
+        // What shakes is only the eye.
+        self.shake = (self.shake - dt * (0.5 + self.shake * 3.0)).max(0.0);
+        let k = self.shake * settings.get("shake");
+        if k > 0.0 {
+            let t = self.clock * 38.0;
+            let (x, y) = ((t * 1.1).sin() + (t * 2.3).sin() * 0.5, (t * 1.3 + 2.0).sin() + (t * 2.9).sin() * 0.5);
+            let far = easel.flat.map_or(1.0, |f| f * 0.12);
+            easel.eye = easel.eye * Transform::from_xyz(x * k * 0.05 * far, y * k * 0.05 * far, 0.0).with_rotation(Quat::from_rotation_z(x * k * 0.012));
+        }
+        self.flares.retain_mut(|f| {
+            f.left -= dt * 3.0;
+            easel.lamp(f.at, f.color, f.power * f.left.max(0.0).powi(2), 9.0 + f.power.sqrt() * 0.4);
+            f.left > 0.0
+        });
+        board::show(&stage, me, hud);
+        if let Some((won, words, t)) = &self.over {
+            let k = (t * 3.0).min(1.0);
+            let ink = if *won { Vec3::new(1.0, 0.8, 0.25) } else { Vec3::new(1.0, 0.3, 0.2) };
+            let size = 64.0 + 30.0 * (1.0 - k).powi(2);
+            hud.write(At::Middle, Vec2::new(0.0, -110.0), size, ink, k, if words.is_empty() { if *won { "YOU DID IT" } else { "NOT THIS TIME" } } else { words }, true);
+        }
+    }
+
+    /// Only the picture, standing still: from the game's own camera, or slowly around its start.
+    pub fn still(&mut self, dt: f32, easel: &mut Easel, sparks: &mut Sparks) {
+        const FAR: f32 = 13.0;
+        const TURNS: f32 = 0.05;
+        self.clock += dt;
+        self.cues.clear();
+        let stage = self.engine.stage();
+        let own = |l: &&oz_lathe::stage::Live| l.node.kind == Kind::Camera && l.owner.is_none() && l.node.on("on");
+        self.heads.resize_with(1, Head::default);
+        self.sight = if stage.lives.values().any(|l| own(&l)) {
+            self.heads[0].eye.see(&stage, stage.me, 0.0, 0.0, 1.0, dt)
+        } else {
+            let around = stage.lives.values().find(|l| l.node.kind == Kind::Start).map_or(Vec3::ZERO, |l| l.spot.at) + Vec3::Y * 1.6;
+            let turn = Quat::from_euler(EulerRot::YXZ, 0.5 + self.clock * TURNS, -0.24, 0.0);
+            Sight { at: around + turn * Vec3::Z * FAR, turn, ..Sight::default() }
+        };
+        self.drawer.draw(&stage, &self.sight, How { k: 1.0, dt }, easel, sparks);
+    }
+
+    fn cue(&mut self, what: Show, shelf: Shelf, sparks: &mut Sparks, hud: &mut Hud, speaker: &mut Speaker, shakes: &mut Shakes) {
+        match what {
+            Show::Sound(name, at, volume, pitch) => {
+                let Some(i) = self.project.sounds.keys().position(|s| *s == name) else { return };
+                // No two of the same sound are quite the same.
+                let pitch = pitch * sparks.rng.range(0.97, 1.03);
+                match at {
+                    Some(at) => speaker.at(shelf.sounds + i, at, volume, pitch),
+                    None => speaker.play_as(shelf.sounds + i, volume, pitch),
+                }
+            }
+            Show::Burst(at, color, many, speed) => sparks.burst(at, light(color) * 2.0, many.min(300) as usize, speed),
+            Show::Blast(at, color, size) => {
+                sparks.blast(at, light(color), size);
+                self.flares.push(Flare { at, color: light(color), power: 500.0 * size, left: 1.0 });
+            }
+            Show::Puff(at, color, many, size) => sparks.puff(at, light(color) * 0.4, many.min(100) as usize, size),
+            Show::Hoop(at, color, reach) => sparks.hoop(at, Vec3::Y, light(color) * 1.5, reach, 0.45),
+            Show::Bolt(from, to, color, crooked) => {
+                // A line only lasts a frame, so a bolt is a row of sparks and two of light.
+                let color = light(color) * 3.0;
+                let n = (from.distance(to) * 3.0).clamp(2.0, 80.0) as usize;
+                let mut last = from;
+                for i in 1..=n {
+                    let off = if crooked && i < n { sparks.way() * from.distance(to) * 0.025 } else { Vec3::ZERO };
+                    let next = from.lerp(to, i as f32 / n as f32) + off;
+                    let along = (next - last) * 12.0;
+                    sparks.add(oz_arcade::sparks::Spark { at: (last + next) * 0.5, vel: along * 0.02, color, size: 0.05, life: 0.16, tail: 1.8, grow: -0.5, ..default() });
+                    last = next;
+                }
+                self.flares.push(Flare { at: to, color: color / 3.0, power: 160.0, left: 0.8 });
+            }
+            Show::Flare(at, color, power) => {
+                sparks.flash(at, light(color) * 2.0, (power.sqrt() * 0.03).clamp(0.1, 3.0), 0.14);
+                self.flares.push(Flare { at, color: light(color), power, left: 1.0 });
+            }
+            Show::Toast(words, color) => hud.toast(words, light(color)),
+            Show::Shake(k) => self.shake = (self.shake + k).min(3.0),
+            Show::Rumble(k, seconds) => shakes.0.push((k, seconds)),
+            Show::Flash(color, k) => hud.flash(light(color), k),
+            Show::Song(name) => self.song = if name.is_empty() { "-".into() } else { name },
+            Show::Heat(k) => self.heat = k,
+            Show::Lay(id, cells) => {
+                if self.guest() {
+                    let mut stage = self.engine.stage_mut();
+                    for (cell, there) in cells {
+                        stage.lay(id, cell.place(), there.then_some((cell.tile, cell.turn)));
+                    }
+                    stage.cues.clear();
+                }
+            }
+            // (Its music comes with a cue of its own.)
+            Show::Scene(_) => self.song = "-".into(),
+            Show::End(won, words) => self.over = Some((won, words, 0.0)),
+        }
+    }
+
+    /// Lets the player choose from a list that is open: keys, pad or mouse. True if something was
+    /// lit or taken, to be heard.
+    pub fn choose(&mut self, menu: &Menu, mouse: Option<Vec2>, moved: bool, clicked: bool, hud: &mut Hud, room: Option<&mut Room>) -> bool {
+        let me = self.me();
+        let open = board::open(&self.engine.stage(), me);
+        self.choosing = open.is_some();
+        let Some((id, items)) = open else {
+            self.cursor = 0;
+            return false;
+        };
+        let last = items.len().saturating_sub(1);
+        let was = self.cursor.min(last);
+        let mut cursor = was;
+        if menu.nav.down {
+            cursor = if cursor == last { 0 } else { cursor + 1 };
+        }
+        if menu.nav.up {
+            cursor = if cursor == 0 { last } else { cursor - 1 };
+        }
+        let over = board::choices(&self.engine.stage(), id, &items, cursor, mouse.filter(|_| !menu.device.is_pad()), hud);
+        if let Some(i) = over.filter(|_| moved || clicked) {
+            cursor = i;
+        }
+        self.cursor = cursor;
+        let taken = menu.nav.accept || (clicked && over.is_some());
+        if taken {
+            if self.guest() {
+                if let Some(room) = room {
+                    room.say(&Ask::Choose(id, cursor as u16, me));
+                }
+            } else {
+                self.engine.choose(id, cursor, me);
+            }
+            self.cursor = 0;
+        }
+        taken || cursor != was
+    }
+}
+
+/// A color of light as it is written: `#rrggbb`.
+fn srgb(c: Vec3) -> String {
+    let s = Color::linear_rgb(c.x, c.y, c.z).to_srgba();
+    hex(Vec3::new(s.red, s.green, s.blue))
+}
+
+/// Gives the speaker all sounds and songs of a project, on a thread of its own.
+#[derive(Resource, Default)]
+pub struct Workshop {
+    had: BTreeMap<String, u64>,
+    coming: Vec<std::sync::Mutex<std::sync::mpsc::Receiver<(usize, Vec<u8>)>>>,
+}
+
+impl Workshop {
+    /// Whatever is new or different since the last time.
+    pub fn follow(&mut self, project: &Project, shelf: Shelf, speaker: &mut Speaker) {
+        let mut todo = Vec::new();
+        for (i, (name, s)) in project.sounds.iter().enumerate() {
+            let n = shelf.sounds + i;
+            let mark = crate::shapes::mark(&(name, s));
+            if self.had.insert(format!("s{n}"), mark) != Some(mark) {
+                todo.push((n, s.clone()));
+            }
+        }
+        for (i, (name, s)) in project.songs.iter().enumerate() {
+            let n = shelf.songs + i;
+            let mark = crate::shapes::mark(&(name, s));
+            if self.had.insert(format!("m{n}"), mark) != Some(mark) {
+                speaker.learn_song(n, tune::song(name, s));
+            }
+        }
+        if !todo.is_empty() {
+            let (send, receive) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                for (n, s) in todo {
+                    if send.send((n, tune::sound(&s))).is_err() {
+                        return;
+                    }
+                }
+            });
+            self.coming.push(std::sync::Mutex::new(receive));
+        }
+    }
+    /// Hands over what is ready. Call it every frame.
+    pub fn deliver(&mut self, speaker: &mut Speaker) {
+        self.coming.retain_mut(|c| loop {
+            match c.get_mut().unwrap_or_else(|e| e.into_inner()).try_recv() {
+                Ok((n, wav)) => speaker.learn(n, wav),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+                Err(_) => return false,
+            }
+        });
+    }
+    /// Is it still at work?
+    pub fn busy(&self) -> bool {
+        !self.coming.is_empty()
+    }
+}

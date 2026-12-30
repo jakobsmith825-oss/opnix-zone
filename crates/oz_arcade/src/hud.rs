@@ -64,6 +64,9 @@ pub struct Hud {
     plates: Vec<Plate>,
     /// Size of the area in the units everything is given in.
     pub area: Vec2,
+    /// The part of the window it is laid over, as shares of it; none is all of it.
+    pub frame: Option<Rect>,
+    corner: Vec2,
     grow: f32,
     clear: f32,
     /// Fades by itself.
@@ -73,7 +76,18 @@ pub struct Hud {
 
 impl Hud {
     fn place(&self, at: At, off: Vec2) -> Vec2 {
-        at.share() * self.area + off * if matches!(at, At::Share(_)) { 1.0 } else { self.grow }
+        self.corner + at.share() * self.area + off * if matches!(at, At::Share(_)) { 1.0 } else { self.grow }
+    }
+
+    /// How much larger everything is drawn than it is asked for. Things hung from an
+    /// [`At::Share`] are not, so whoever hangs them multiplies by this.
+    pub fn grow(&self) -> f32 {
+        self.grow
+    }
+    /// Is this point of the window over that area? In the units of [`Hud::area`].
+    pub fn over(&self, at: At, off: Vec2, size: Vec2, point: Vec2) -> bool {
+        let from = self.place(at, off);
+        point.cmpge(from).all() && point.cmple(from + size * self.grow).all()
     }
 
     pub fn word(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, text: impl Into<String>) {
@@ -158,6 +172,12 @@ fn wipe(mut hud: ResMut<Hud>, settings: Res<Settings>, windows: Query<&Window>, 
         hud.area = Vec2::new(w.width(), w.height()) / scale.0;
     }
     hud.grow = settings.get("hud_size");
+    hud.corner = Vec2::ZERO;
+    if let Some(f) = hud.frame {
+        hud.corner = f.min * hud.area;
+        hud.area *= f.size();
+        hud.grow *= (hud.area.y / 720.0).min(hud.area.x / 1280.0);
+    }
     hud.clear = settings.get("hud_clear");
 }
 
@@ -184,8 +204,8 @@ fn show(
     if h.flash.1 > 0.0 {
         let (ink, k) = h.flash;
         h.flash.1 = (k - dt * 2.2).max(0.0);
-        let area = h.area;
-        h.plates.insert(0, Plate { at: Vec2::ZERO, size: area, color: [ink.x, ink.y, ink.z, (k * settings.get("flash")).min(0.8)], round: 0.0, turn: 0.0, ring: 0.0 });
+        let (area, corner) = (h.area, h.corner);
+        h.plates.insert(0, Plate { at: corner, size: area, color: [ink.x, ink.y, ink.z, (k * settings.get("flash")).min(0.8)], round: 0.0, turn: 0.0, ring: 0.0 });
     }
     for (i, (text, ink, left)) in h.toasts.clone().into_iter().enumerate() {
         h.write(At::Top, Vec2::new(0.0, 150.0 + i as f32 * 42.0), 32.0, ink, left.min(1.0), text, true);

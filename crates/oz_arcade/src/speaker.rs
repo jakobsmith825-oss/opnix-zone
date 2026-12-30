@@ -2,12 +2,14 @@
 //! each other with drums that come in as it gets hot.
 
 #[cfg(feature = "audio")]
-use crate::{easel::Easel, game::{Noise, game}, save::Settings, sfx::{Mix, space}, song::{render, wav}};
+use crate::{easel::Easel, game::game, save::Settings, song::render};
+use crate::{game::Noise, sfx::{Mix, space}, song::{Song, wav}};
+use std::collections::HashMap;
 #[cfg(feature = "audio")]
 use bevy::audio::{AudioSinkPlayback, PlaybackMode, Volume};
 use bevy::prelude::*;
 #[cfg(feature = "audio")]
-use std::{collections::HashMap, sync::{Arc, Mutex}};
+use std::sync::{Arc, Mutex};
 
 struct Ask {
     sound: usize,
@@ -27,9 +29,21 @@ pub struct Speaker {
     pub hush: bool,
     /// How far a sound carries, in metres, at half its loudness.
     pub carry: f32,
+    learnt: Vec<(usize, Vec<u8>)>,
+    songs: HashMap<usize, Song>,
 }
 
 impl Speaker {
+    /// A sound made while the game runs, as the file [`wav`] makes. Numbers from the end of the
+    /// game's own list on; one learnt again is another from now on.
+    pub fn learn(&mut self, sound: usize, wav: Vec<u8>) {
+        self.learnt.retain(|l| l.0 != sound);
+        self.learnt.push((sound, wav));
+    }
+    /// A song made while the game runs, or changed.
+    pub fn learn_song(&mut self, song: usize, what: Song) {
+        self.songs.insert(song, what);
+    }
     pub fn play(&mut self, sound: usize) {
         self.ask(sound, 1.0, 1.0, None);
     }
@@ -81,7 +95,7 @@ fn made(noise: &Noise, looped: bool) -> Vec<u8> {
 
 #[cfg(feature = "audio")]
 #[derive(Resource)]
-struct Bank(Vec<Handle<AudioSource>>);
+struct Bank(HashMap<usize, Handle<AudioSource>>);
 #[cfg(feature = "audio")]
 #[derive(Component)]
 struct Hum(usize, f32);
@@ -97,6 +111,8 @@ type Desk = Arc<Mutex<Option<[Vec<u8>; 2]>>>;
 #[cfg(feature = "audio")]
 #[derive(Resource, Default)]
 struct Jukebox {
+    /// Songs that came while it ran.
+    learnt: HashMap<usize, Song>,
     songs: HashMap<usize, [Handle<AudioSource>; 2]>,
     making: Option<(usize, Desk)>,
 }
@@ -108,7 +124,7 @@ fn load(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
         let hands: Vec<_> = sounds.chunks(sounds.len().div_ceil(4).max(1)).map(|set| scope.spawn(move || set.iter().map(|n| made(n, false)).collect::<Vec<_>>())).collect();
         hands.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
-    commands.insert_resource(Bank(bytes.into_iter().map(|b| sources.add(AudioSource { bytes: b.into() })).collect()));
+    commands.insert_resource(Bank(bytes.into_iter().map(|b| sources.add(AudioSource { bytes: b.into() })).enumerate().collect()));
     for (i, n) in game().hums.iter().enumerate() {
         commands.spawn((Hum(i, 0.0), AudioPlayer::new(sources.add(AudioSource { bytes: made(n, true).into() })), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0))));
     }
@@ -121,13 +137,16 @@ fn awake(settings: &Settings, windows: &Query<&Window>) -> f32 {
 }
 
 #[cfg(feature = "audio")]
-fn play(mut commands: Commands, bank: Res<Bank>, mut speaker: ResMut<Speaker>, settings: Res<Settings>, easel: Res<Easel>, windows: Query<&Window>) {
+fn play(mut commands: Commands, mut bank: ResMut<Bank>, mut sources: ResMut<Assets<AudioSource>>, mut speaker: ResMut<Speaker>, settings: Res<Settings>, easel: Res<Easel>, windows: Query<&Window>) {
     let carry = speaker.carry.max(4.0);
     let level = settings.get("sound") * awake(&settings, &windows);
+    for (n, bytes) in std::mem::take(&mut speaker.learnt) {
+        bank.0.insert(n, sources.add(AudioSource { bytes: bytes.into() }));
+    }
     for ask in std::mem::take(&mut speaker.queue) {
         let far = ask.at.map_or(0.0, |p| p.distance(easel.eye.translation));
         let volume = ask.volume * level / (1.0 + (far / carry).powi(2));
-        let Some(clip) = bank.0.get(ask.sound) else { continue };
+        let Some(clip) = bank.0.get(&ask.sound) else { continue };
         if volume < 0.01 {
             continue;
         }
@@ -154,7 +173,7 @@ fn jukebox(
     mut commands: Commands,
     mut box_: ResMut<Jukebox>,
     mut sources: ResMut<Assets<AudioSource>>,
-    speaker: Res<Speaker>,
+    mut speaker: ResMut<Speaker>,
     settings: Res<Settings>,
     windows: Query<&Window>,
     time: Res<Time<Real>>,
@@ -165,11 +184,18 @@ fn jukebox(
         box_.songs.insert(song, layers.map(|bytes| sources.add(AudioSource { bytes: bytes.into() })));
         box_.making = None;
     }
+    for (n, song) in std::mem::take(&mut speaker.songs) {
+        // What plays of the old one goes; the new one is made and comes in.
+        box_.songs.remove(&n);
+        box_.making = None;
+        box_.learnt.insert(n, song);
+        playing.iter().filter(|(_, p, _)| p.song == n).for_each(|(e, ..)| commands.entity(e).despawn());
+    }
     let (want, on) = (speaker.song, settings.get("music") > 0.0);
     if box_.songs.len() > 2 {
         box_.songs.retain(|s, _| *s == want || playing.iter().any(|(_, p, _)| p.song == *s));
     }
-    if on && !box_.songs.contains_key(&want) && box_.making.is_none() && let Some(song) = game().songs.get(want).copied() {
+    if on && !box_.songs.contains_key(&want) && box_.making.is_none() && let Some(song) = box_.learnt.get(&want).or_else(|| game().songs.get(want)).copied() {
         let desk = Desk::default();
         box_.making = Some((want, desk.clone()));
         std::thread::spawn(move || {
@@ -205,7 +231,11 @@ impl Plugin for SpeakerPlugin {
         #[cfg(feature = "audio")]
         app.init_resource::<Jukebox>().add_systems(Startup, load).add_systems(PostUpdate, (play, hum, jukebox));
         #[cfg(not(feature = "audio"))]
-        app.add_systems(PostUpdate, |mut speaker: ResMut<Speaker>| speaker.queue.clear());
+        app.add_systems(PostUpdate, |mut speaker: ResMut<Speaker>| {
+            speaker.queue.clear();
+            speaker.learnt.clear();
+            speaker.songs.clear();
+        });
     }
 }
 

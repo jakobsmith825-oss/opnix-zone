@@ -10,7 +10,7 @@ use crate::{
 use bevy::{
     anti_alias::fxaa::Fxaa,
     asset::RenderAssetUsages,
-    camera::{Hdr, RenderTarget, visibility::NoFrustumCulling},
+    camera::{Hdr, RenderTarget, ScalingMode, Viewport, visibility::NoFrustumCulling},
     light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod, Skybox},
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
     post_process::bloom::Bloom,
@@ -74,6 +74,30 @@ impl Sculpt {
     /// What follows is plain and does not shine.
     pub fn plain(&mut self) -> &mut Self {
         self.of(Surface::Plain)
+    }
+
+    /// Something with colors of its own, a triangle at a time.
+    pub fn skin(&mut self, mesh: Mesh, at: Transform) -> &mut Self {
+        let colors = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(VertexAttributeValues::Float32x4(c)) => c.clone(),
+            _ => Vec::new(),
+        };
+        self.add(mesh, at, Vec3::ONE);
+        let glow = self.glow;
+        let skin = if glow > 0.0 { &mut self.shine } else { &mut self.solid.entry(self.surface.layer()).or_insert_with(|| (self.surface, Skin::default())).1 };
+        if let Some(first) = skin.colors.len().checked_sub(colors.len()) {
+            for (to, c) in skin.colors[first..].iter_mut().zip(colors) {
+                let c = Vec3::new(c[0], c[1], c[2]);
+                let c = if glow > 0.0 { deep(c * glow) } else { c };
+                *to = [c.x, c.y, c.z, 1.0];
+            }
+        }
+        self
+    }
+    /// Bare triangles: places, the way each looks, a color each, and which three belong together.
+    pub fn net(&mut self, places: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, colors: Vec<[f32; 4]>, triangles: Vec<u32>) -> &mut Self {
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, places).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors).with_inserted_indices(Indices::U32(triangles));
+        self.skin(mesh, Transform::IDENTITY)
     }
 
     pub fn add(&mut self, mesh: Mesh, at: Transform, tint: Vec3) -> &mut Self {
@@ -230,14 +254,18 @@ pub enum Paint {
 }
 
 type Key = (u8, [i16; 3], u32);
+/// So many steps from black to white.
+const SHADES: f32 = 36.0;
+const WHITE: i16 = SHADES as i16;
 
 impl Paint {
-    /// Colors are rounded so that few materials do for everything.
+    /// Colors are rounded so that few materials do for everything; the dark ones less, for eyes
+    /// tell those apart better.
     fn key(self, surface: Option<Surface>) -> Key {
-        let q = |v: Vec3| v.to_array().map(|c| if c < 1.0 { (c * 24.0).round() as i16 } else { 24 + ((c - 1.0) * 5.0).round().min(600.0) as i16 });
+        let q = |v: Vec3| v.to_array().map(|c| if c < 1.0 { (c.max(0.0).sqrt() * SHADES).round() as i16 } else { WHITE + ((c - 1.0) * 5.0).round().min(600.0) as i16 });
         let layer = surface.map_or(99, Surface::layer);
         match self {
-            Paint::Own => (0, [24; 3], layer),
+            Paint::Own => (0, [WHITE; 3], layer),
             Paint::Tint(c) => (0, q(c), layer),
             Paint::Light(c) => (1, q(deep(c)), 0),
             Paint::Haze(c) => (2, q(deep(c)), 0),
@@ -247,7 +275,7 @@ impl Paint {
 }
 
 fn color_of(key: Key) -> Vec3 {
-    let f = |i: i16| if i < 24 { i as f32 / 24.0 } else { 1.0 + (i - 24) as f32 / 5.0 };
+    let f = |i: i16| if i < WHITE { (i as f32 / SHADES).powi(2) } else { 1.0 + (i - WHITE) as f32 / 5.0 };
     Vec3::new(f(key.1[0]), f(key.1[1]), f(key.1[2]))
 }
 
@@ -267,12 +295,15 @@ fn linear(c: Vec3) -> Color {
 
 // ---- The easel ----------------------------------------------------------------------------
 
+/// What is seen in a direction: how much of each light comes from there.
+pub type Sky = Arc<dyn Fn(Vec3) -> Vec3 + Send + Sync>;
+
 /// What the world is seen through and lit by.
 #[derive(Clone)]
 pub struct Air {
-    /// Two airs with the same name are the same; skies are kept by it.
+    /// Two skies with the same name are the same; they are kept by it.
     pub name: String,
-    pub sky: fn(Vec3) -> Vec3,
+    pub sky: Sky,
     pub sun_from: Vec3,
     pub sun: Vec3,
     pub lux: f32,
@@ -282,6 +313,17 @@ pub struct Air {
     pub fog_far: f32,
     pub shadow_far: f32,
 }
+
+impl Air {
+    /// All but the sky itself: worn anew when one of these changes.
+    fn numbers(&self) -> [f32; 13] {
+        let (a, b, c) = (self.sun_from, self.sun, self.fog);
+        [a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, self.lux, self.fill, self.fog_far, self.shadow_far]
+    }
+}
+
+/// More skies than this are not kept.
+const SKIES: usize = 8;
 
 #[derive(Component)]
 pub struct Eye;
@@ -333,6 +375,12 @@ pub struct Easel {
     pub fov: f32,
     /// 0..1: brightness of the picture, for fades.
     pub dim: f32,
+    /// The part of the window the world is drawn in, as shares of it: its corner and its size.
+    /// None is all of it.
+    pub frame: Option<Rect>,
+    /// So many metres from top to bottom and nothing smaller with distance, as on a drawing.
+    /// None sees as eyes do.
+    pub flat: Option<f32>,
 }
 
 impl Easel {
@@ -342,6 +390,11 @@ impl Easel {
     }
     pub fn knows(&self, name: &str) -> bool {
         self.shapes.contains_key(name) || self.fresh.iter().any(|(n, _)| n == name)
+    }
+    /// This shape is not needed any more.
+    pub fn forget(&mut self, name: &str) {
+        self.shapes.remove(name);
+        self.fresh.retain(|f| f.0 != name);
     }
     /// This frame, that shape stands here.
     pub fn put(&mut self, name: &str, at: Transform, paint: Paint) {
@@ -476,7 +529,8 @@ fn paint(
     }
     let eye = easel.eye;
     for mut t in &mut eyes {
-        t.set_if_neq(eye);
+        // (The sky needs the near end some way off; so the eye stands back as far.)
+        t.set_if_neq(easel.flat.map_or(eye, |tall| eye * Transform::from_xyz(0.0, 0.0, tall * FLAT_NEAR)));
     }
     let mut lit = std::mem::take(&mut easel.lamps);
     let worth = |l: &Lit| l.power * l.color.max_element() / (4.0 + l.at.distance_squared(eye.translation + eye.forward() * 4.0));
@@ -495,6 +549,8 @@ fn paint(
 }
 
 const LAMPS: usize = 14;
+/// Where a flat view begins, in shares of its height.
+const FLAT_NEAR: f32 = 1.1;
 
 /// Shapes every game has.
 fn basics(easel: &mut Easel) {
@@ -565,7 +621,7 @@ fn breathe(
     settings: Res<Settings>,
     eyes: Query<Entity, With<Eye>>,
     mut suns: Query<(Entity, &mut DirectionalLight, &mut Transform), With<Sun>>,
-    mut had: Local<Option<(String, bool)>>,
+    mut had: Local<Option<(String, [f32; 13], bool)>>,
 ) {
     let done = easel.making.as_ref().and_then(|d| d.try_lock().ok()?.take());
     if let Some((name, maps)) = done {
@@ -575,21 +631,25 @@ fn breathe(
     let Some(air) = easel.air.clone() else { return };
     if !easel.skies.contains_key(&air.name) {
         if easel.making.is_none() {
+            if easel.skies.len() >= SKIES {
+                easel.skies.clear();
+            }
             let desk = Desk::default();
             easel.making = Some(desk.clone());
-            let (name, sky) = (air.name.clone(), air.sky);
+            let (name, sky) = (air.name.clone(), air.sky.clone());
             std::thread::spawn(move || {
-                let maps = sky_maps(&sky, 320);
+                let maps = sky_maps(&*sky, 320);
                 *desk.lock().unwrap_or_else(|e| e.into_inner()) = Some((name, maps));
             });
         }
         return;
     }
     let shadows = settings.on("shadows") && settings.pick("quality") > 0;
-    if had.as_ref() == Some(&(air.name.clone(), shadows)) {
+    let now = (air.name.clone(), air.numbers(), shadows);
+    if had.as_ref() == Some(&now) {
         return;
     }
-    *had = Some((air.name.clone(), shadows));
+    *had = Some(now);
     easel.wearing = Some(air.name.clone());
     let [sky, specular, diffuse] = easel.skies[&air.name].clone();
     for e in &eyes {
@@ -612,18 +672,42 @@ fn develop(
     mut commands: Commands,
     settings: Res<Settings>,
     mut easel: ResMut<Easel>,
-    mut eyes: Query<(Entity, &mut Projection, &mut ColorGrading), With<Eye>>,
+    mut eyes: Query<(Entity, &mut Projection, &mut ColorGrading, &mut Camera), With<Eye>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut map: ResMut<DirectionalLightShadowMap>,
     mut had: Local<bool>,
 ) {
     let Ok(window) = windows.single() else { return };
-    for (e, mut projection, mut grade) in &mut eyes {
+    for (e, mut projection, mut grade, mut camera) in &mut eyes {
+        // (A smaller picture has its part in the same place.)
+        let whole = window.physical_size().as_vec2() * if settings.get("sharpness") < 0.99 { settings.get("sharpness") } else { 1.0 };
+        let part = easel.frame.map(|f| {
+            let (at, size) = ((f.min * whole).as_uvec2(), (f.size() * whole).as_uvec2().max(UVec2::splat(8)));
+            let at = at.min(whole.as_uvec2().saturating_sub(size));
+            Viewport { physical_position: at, physical_size: size, ..default() }
+        });
+        let same = match (&part, &camera.viewport) {
+            (Some(a), Some(b)) => a.physical_position == b.physical_position && a.physical_size == b.physical_size,
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            camera.viewport = part;
+        }
+        let shape = easel.frame.map_or(Vec2::ONE, |f| f.size()) * Vec2::new(window.width(), window.height());
+        if let Some(tall) = easel.flat {
+            let wanted = OrthographicProjection { near: tall * FLAT_NEAR, far: 2_000.0, scaling_mode: ScalingMode::FixedVertical { viewport_height: tall }, ..OrthographicProjection::default_3d() };
+            if !matches!(&*projection, Projection::Orthographic(o) if o.near == wanted.near) {
+                *projection = Projection::Orthographic(wanted);
+            }
+        } else if !matches!(&*projection, Projection::Perspective(_)) {
+            *projection = Projection::Perspective(PerspectiveProjection { near: 0.05, far: 4_000.0, ..default() });
+        }
         if let Projection::Perspective(p) = &mut *projection {
             // The setting is how wide a 16:9 screen sees; wider screens see more, not less.
             let wide = (settings.get("fov") + easel.wider).clamp(30.0, 140.0).to_radians();
             let tall = 2.0 * ((wide * 0.5).tan() * 9.0 / 16.0).atan();
-            let tall = if window.width() < window.height() { 2.0 * ((wide * 0.5).tan() * window.height() / window.width() * 0.8).atan().min(1.2) } else { tall };
+            let tall = if shape.x < shape.y { 2.0 * ((wide * 0.5).tan() * shape.y / shape.x.max(1.0) * 0.8).atan().min(1.2) } else { tall };
             easel.fov = tall;
             if (p.fov - tall).abs() > 1e-4 {
                 p.fov = tall;

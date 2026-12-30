@@ -1,1 +1,64 @@
-pub fn run() {}
+//! LATHE: a program to make games with, and to play what was made.
+//!
+//! What a game *is* lives in [`oz_lathe`]. Here it gets a picture ([`draw`]), a voice ([`tune`]),
+//! menus and friends ([`player`]), and the desk it is made at.
+
+pub mod board;
+pub mod demos;
+pub mod draw;
+pub mod look;
+pub mod player;
+pub mod session;
+pub mod shapes;
+pub mod tune;
+
+use std::{path::PathBuf, sync::Arc};
+
+/// The desk, with that project open, for [`oz_shell::Leave::To`].
+pub fn desk_place(_project: Option<PathBuf>) -> oz_shell::Place {
+    oz_shell::Place { id: player::ID, title: "LATHE", accent: [1.0, 0.42, 0.1], run }
+}
+
+/// The desk.
+pub fn run() {
+    player::run();
+}
+
+/// What was asked for on the command line; gives the number the program ends with.
+pub fn order(args: &[String]) -> i32 {
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [] => run(),
+        ["play", name] => {
+            let project = match demos::find(name) {
+                Some(d) => (d.make)(),
+                None => match oz_lathe::project::Project::load(&PathBuf::from(name)) {
+                    Ok((p, wrong)) => {
+                        wrong.iter().for_each(|w| eprintln!("{w}"));
+                        p
+                    }
+                    Err(e) => {
+                        eprintln!("there is no game at {name}: {e}");
+                        return 1;
+                    }
+                },
+            };
+            player::hand_over(player::Ticket { project: Arc::new(project), ..Default::default() });
+            player::run();
+        }
+        ["docs"] => {
+            let folder = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/lathe"));
+            for (file, text) in oz_lathe::book::pages() {
+                if let Err(e) = std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(folder.join(file), text)) {
+                    eprintln!("could not write {file}: {e}");
+                    return 1;
+                }
+            }
+        }
+        _ => {
+            eprintln!("lathe                 the desk, to make games at\nlathe play <name>     plays a demo or a project folder\nlathe docs            writes the manual from the code, into docs/lathe\n\ndemos:");
+            demos::DEMOS.iter().for_each(|d| eprintln!("  {:<14} {}", d.id, d.kind.to_lowercase()));
+            return 2;
+        }
+    }
+    0
+}

@@ -3706,6 +3706,7 @@ dependencies = [
  "bevy",
  "bevy_egui",
  "bincode",
+ "glam 0.33.12",
  "oz_arcade",
  "oz_core",
  "oz_engine",

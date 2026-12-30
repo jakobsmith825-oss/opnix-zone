@@ -89,7 +89,8 @@ impl Skin {
             self.index.extend(other.index.iter().map(|i| i + from));
         }
     }
-    fn mesh(&self) -> Option<Mesh> {
+    /// As the renderer takes it; none if there is nothing to it.
+    pub fn mesh(&self) -> Option<Mesh> {
         (!self.at.is_empty()).then(|| {
             Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all())
                 .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.at.clone())

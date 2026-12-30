@@ -40,6 +40,7 @@ pub fn furnish(app: &mut App) {
         .init_resource::<shell::Heard>()
         .init_resource::<controls::Menu>()
         .init_resource::<controls::Play>()
+        .init_resource::<controls::Beside>()
         .init_resource::<controls::Shakes>();
 }
 
@@ -96,7 +97,7 @@ fn window(settings: Res<Settings>, shell: Res<Shell>, menu: Res<controls::Menu>,
             w.present_mode = p;
         }
     }
-    let hold = !shell.busy() && w.focused;
+    let hold = !shell.busy() && !shell.desk && !shell.free && w.focused;
     let grab = if hold { CursorGrabMode::Locked } else { CursorGrabMode::None };
     let seen = !hold && !menu.device.is_pad();
     if pointer.grab_mode != grab {

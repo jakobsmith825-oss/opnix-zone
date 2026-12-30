@@ -1,0 +1,355 @@
+//! Shows a [`Stage`]: every frame it is asked what stands where, and the easel is told. The desk
+//! and the running game are drawn by this same code, so what is built is what is played.
+
+use crate::{look, shapes};
+use oz_arcade::{
+    easel::Surface,
+    prelude::*,
+    robot::{self, Stance},
+    sparks::Spark,
+};
+use oz_lathe::{
+    assets::{Form, Model},
+    eye::View as Sight,
+    kinds::Kind,
+    project::Project,
+    scene::{Id, Spot},
+    stage::{Live, Stage},
+    value::light,
+};
+use std::{collections::HashMap, f32::consts::TAU, sync::Arc};
+
+/// The width of view the setting starts out with; what a player adds to it is added to any camera.
+const USUAL_WIDE: f32 = 85.0;
+/// Shapes nobody has asked for in so many seconds are dropped.
+const KEPT: f32 = 6.0;
+/// How far a robot gets with one round of its legs, in metres.
+const STRIDE: f32 = 2.3;
+
+/// As the renderer has it.
+pub fn place(s: &Spot) -> Transform {
+    Transform { translation: s.at, rotation: s.turn, scale: s.size }
+}
+
+/// What is drawn beside the scene itself.
+#[derive(Clone, Copy, Default)]
+pub struct How {
+    /// How far between the last step and this one.
+    pub k: f32,
+    /// Seconds since the last frame; 0 stands still.
+    pub dt: f32,
+}
+
+/// Remembers what has been made, and how far everyone's legs are.
+#[derive(Default)]
+pub struct Drawer {
+    project: Option<Arc<Project>>,
+    marks: HashMap<String, u64>,
+    /// How large each was when it was first seen: shapes are made for that.
+    first: HashMap<Id, Vec3>,
+    legs: HashMap<Id, f32>,
+    due: HashMap<Id, f32>,
+    grids: HashMap<Id, (u32, Vec<(String, Vec3)>)>,
+    used: HashMap<String, f32>,
+    clock: f32,
+}
+
+impl Drawer {
+    /// Another scene: nothing that was remembered of nodes counts any more.
+    pub fn fresh(&mut self) {
+        self.first.clear();
+        self.legs.clear();
+        self.due.clear();
+        self.grids.clear();
+    }
+    /// The project is another, or has changed.
+    fn follow(&mut self, project: &Arc<Project>) {
+        if self.project.as_ref().is_some_and(|p| Arc::ptr_eq(p, project)) {
+            return;
+        }
+        self.project = Some(project.clone());
+        self.marks.clear();
+        self.grids.clear();
+    }
+    fn mark<T: std::fmt::Debug>(&mut self, shelf: &str, name: &str, of: &T) -> u64 {
+        *self.marks.entry(format!("{shelf}{name}")).or_insert_with(|| shapes::mark(of))
+    }
+    /// A shape by its name, made if it is not there yet.
+    fn need(&mut self, easel: &mut Easel, name: &str, make: impl FnOnce() -> Sculpt) {
+        if self.used.insert(name.to_string(), self.clock).is_none() || !easel.knows(name) {
+            easel.shape(name, make());
+        }
+    }
+
+    /// All of it, for this frame.
+    pub fn draw(&mut self, stage: &Stage, sight: &Sight, how: How, easel: &mut Easel, sparks: &mut Sparks) {
+        self.follow(&stage.project);
+        self.clock += how.dt.max(1.0 / 240.0);
+        if !easel.knows("robot hips") {
+            robot::shapes(easel);
+        }
+        let sky = stage.lives.values().find(|l| l.node.kind == Kind::Sky).map(|l| &l.node);
+        easel.air = Some(look::air(sky));
+        easel.eye = Transform::from_translation(sight.at).with_rotation(sight.turn);
+        easel.wider = sight.wide - USUAL_WIDE;
+        easel.flat = sight.flat;
+        // From the top down: what stands in something hidden is hidden too.
+        let mut todo = vec![stage.top];
+        while let Some(id) = todo.pop() {
+            let Some(l) = stage.lives.get(&id).filter(|l| !l.node.hidden) else { continue };
+            if id == sight.inside {
+                continue;
+            }
+            todo.extend(&l.kids);
+            let spot = l.was.toward(&l.spot, how.k);
+            self.node(stage, id, l, &spot, sight, how, easel, sparks);
+        }
+        if self.clock as u32 != (self.clock - how.dt) as u32 {
+            let now = self.clock;
+            self.used.retain(|name, at| {
+                let keep = now - *at < KEPT;
+                if !keep {
+                    easel.forget(name);
+                }
+                keep
+            });
+        }
+    }
+
+    fn node(&mut self, stage: &Stage, id: Id, l: &Live, spot: &Spot, sight: &Sight, how: How, easel: &mut Easel, sparks: &mut Sparks) {
+        let n = &l.node;
+        let at = place(spot);
+        match n.kind {
+            Kind::Solid | Kind::Mover | Kind::Body => {
+                let model = n.text("model");
+                if let Some(m) = stage.project.models.get(&model) {
+                    // (A model stands in the middle of a body as it was made: its feet at the node.)
+                    return self.model(easel, &model, m, None, 0.0, at, tint(light(n.vec("color")), n.number("glow")), true);
+                }
+                let whole = *self.first.entry(id).or_insert(spot.size) * n.vec("size");
+                let form = n.text("shape");
+                let stuff = n.text("surface");
+                let name = format!("form {form} {stuff} {:.3} {:.3} {:.3}", whole.x, whole.y, whole.z);
+                self.need(easel, &name, || solid(&form, &stuff, whole));
+                let scale = spot.size * n.vec("size") / whole.map(|v| if v.abs() < 1e-6 { 1.0 } else { v });
+                let (color, glow) = (light(n.vec("color")), n.number("glow"));
+                easel.put(&name, Transform { scale, ..at }, if glow > 0.0 { Paint::Light(color * glow) } else { Paint::Tint(color) });
+            }
+            Kind::Model => {
+                let name = n.text("model");
+                let Some(m) = stage.project.models.get(&name) else { return };
+                let clip = n.text("clip");
+                let paint = tint(light(n.vec("color")), n.number("glow"));
+                if clip.is_empty() && let Some((clip, t)) = self.by_itself(stage, id, l, m, how.dt) {
+                    return self.model(easel, &name, m, Some(&clip), t, at, paint, n.on("shadow"));
+                }
+                self.model(easel, &name, m, Some(&clip), l.clock, at, paint, n.on("shadow"));
+            }
+            Kind::Sprite => {
+                let name = n.text("sprite");
+                let Some(s) = stage.project.sprites.get(&name) else { return };
+                let mark = self.mark("s", &name, s);
+                let (frame, thick, glow) = (s.frame(&n.text("clip"), l.clock), n.number("thick"), n.number("glow"));
+                let shape = format!("sprite {mark:x} {frame} {thick} {glow}");
+                self.need(easel, &shape, || shapes::picture(s, frame, thick, glow));
+                let k = 1.0 / n.number("pixels").max(1.0);
+                let flip = Vec3::new(if n.on("flip") { -k } else { k }, k, k);
+                let at = Transform { rotation: facing(&n.text("facing"), spot.turn, sight), scale: spot.size * flip, ..at };
+                easel.put(&shape, at, tint(light(n.vec("color")), 0.0));
+            }
+            Kind::Words => {
+                let text = l.shown.clone().unwrap_or_else(|| n.text("text"));
+                let name = format!("words {text}");
+                self.need(easel, &name, || shapes::words(&text));
+                let at = Transform { rotation: facing(&n.text("facing"), spot.turn, sight), scale: spot.size * n.number("tall"), ..at };
+                let (color, glow) = (light(n.vec("color")), n.number("glow"));
+                easel.put_light(&name, at, if glow > 0.0 { Paint::Light(color * glow) } else { Paint::Tint(color) });
+            }
+            Kind::Lamp => {
+                let wave = (self.clock * 9.0 + id as f32 * 1.7).sin() * 0.5 + (self.clock * 23.0 + id as f32).sin() * 0.3 + (self.clock * 41.0).sin() * 0.2;
+                let k = 1.0 - n.number("flicker") * (0.5 + 0.5 * wave);
+                easel.lamp(spot.at, light(n.vec("color")), n.number("power") * k, n.number("reach"));
+            }
+            Kind::Sparks if n.on("on") && how.dt > 0.0 => {
+                let due = self.due.entry(id).or_default();
+                *due = (*due + n.number("rate") * how.dt).min(60.0);
+                let many = due.floor();
+                *due -= many;
+                for _ in 0..many as usize {
+                    shed(sparks, &n.text("look"), spot, light(n.vec("color")), n.number("scale"), n.number("speed"), n.number("spread"));
+                }
+            }
+            Kind::Land => {
+                let name = format!("land {:x}", shapes::mark(&(&n.props, "land")));
+                self.need(easel, &name, || shapes::land(n));
+                easel.put(&name, at, Paint::Own);
+                let (water, wide) = (n.number("water"), n.number("wide"));
+                if water > -199.0 {
+                    let name = format!("water {wide:.0}");
+                    self.need(easel, &name, || {
+                        let mut s = Sculpt::new();
+                        s.of(Surface::Enamel).block(Vec3::NEG_Y * 0.05, Vec3::new(wide * 4.0, 0.1, wide * 4.0), Vec3::new(0.02, 0.13, 0.20));
+                        s
+                    });
+                    easel.put_light(&name, at * Transform::from_xyz(0.0, water + (self.clock * 0.7).sin() * 0.03, 0.0), Paint::Metal(Vec3::ONE));
+                }
+            }
+            Kind::Grid => self.grid(stage, id, l, at, easel),
+            Kind::Robot => {
+                let own = light(n.vec("color"));
+                let color = if own.min_element() > 0.99 { l.owner.and_then(|o| stage.person(o)).map_or(Vec3::new(0.25, 0.55, 0.95), |p| light(p.color)) } else { own };
+                let stance = self.stance(stage, id, l, how.dt);
+                robot::draw(easel, at, &stance, color);
+            }
+            _ => {}
+        }
+    }
+
+    /// The walker something stands in, if it does.
+    fn walker<'a>(stage: &'a Stage, l: &Live) -> Option<(Id, &'a Live)> {
+        let mut up = l.node.parent;
+        while let Some(p) = stage.lives.get(&up) {
+            if p.node.kind == Kind::Walker {
+                return Some((up, p));
+            }
+            up = p.node.parent;
+        }
+        None
+    }
+
+    fn stance(&mut self, stage: &Stage, id: Id, l: &Live, dt: f32) -> Stance {
+        let walker = Self::walker(stage, l);
+        let speed = walker.map_or(0.0, |(_, w)| w.velocity.with_y(0.0).length());
+        let legs = self.legs.entry(id).or_default();
+        *legs = (*legs + speed * dt / STRIDE * TAU) % TAU;
+        let mut s = match (l.node.text("pose").as_str(), walker) {
+            ("wave", _) => Stance::wave(self.clock),
+            ("fall", _) => Stance::fall(self.clock),
+            ("slide", _) => Stance::slide(),
+            ("sit", _) => Stance { hip: 0.32, legs: [(1.5, -1.4), (1.5, -1.4)], arms: [(0.6, 0.1, 0.5); 2], ..default() },
+            (_, Some((_, w))) if !w.walk.grounded && w.walk.airborne > 0.08 => Stance::leap(w.velocity.y > 0.0),
+            (_, Some((_, w))) => {
+                let top = w.node.number("speed").max(0.1);
+                let mut s = Stance::run(*legs, (speed / top).clamp(0.0, 1.0));
+                if speed < 0.2 {
+                    // Nobody stands quite still.
+                    let breath = (self.clock * 2.1 + id as f32).sin();
+                    s.hip += breath * 0.008;
+                    s.arms = s.arms.map(|a| (a.0, a.1 + breath * 0.02, a.2));
+                }
+                s
+            }
+            _ => Stance { hip: Stance::default().hip + (self.clock * 2.1).sin() * 0.008, ..default() },
+        };
+        let face = l.node.number("face") as usize;
+        if face > 0 {
+            s.face = face;
+        }
+        s
+    }
+
+    /// A model in a walker that is told no movement runs, jumps and rests as the walker does,
+    /// if it has movements of those names.
+    fn by_itself(&mut self, stage: &Stage, id: Id, l: &Live, m: &Model, dt: f32) -> Option<(String, f32)> {
+        let (_, w) = Self::walker(stage, l)?;
+        let speed = w.velocity.with_y(0.0).length();
+        let has = |name: &str| m.clips.iter().any(|c| c.name == name);
+        let name = if !w.walk.grounded && w.walk.airborne > 0.08 && has("jump") { "jump" } else if speed > 0.3 && has("run") { "run" } else if speed > 0.3 && has("walk") { "walk" } else { "idle" };
+        let legs = self.legs.entry(id).or_default();
+        *legs += dt * if matches!(name, "run" | "walk") { (speed / w.node.number("speed").max(0.1)).clamp(0.3, 2.0) } else { 1.0 };
+        has(name).then(|| (name.to_string(), if name == "jump" { w.walk.airborne } else { *legs }))
+    }
+
+    /// A model, limb by limb.
+    #[allow(clippy::too_many_arguments)]
+    pub fn model(&mut self, easel: &mut Easel, name: &str, m: &Model, clip: Option<&str>, t: f32, at: Transform, paint: Paint, shadow: bool) {
+        let mark = self.mark("m", name, m);
+        let clip = clip.and_then(|c| m.clips.iter().find(|k| k.name == c));
+        for (limb, turn, shift) in m.pose(clip, t) {
+            let shape = format!("model {mark:x} {limb}");
+            self.need(easel, &shape, || shapes::limb(m, &limb));
+            let at = at * Transform::from_translation(shift).with_rotation(turn);
+            if shadow { easel.put(&shape, at, paint) } else { easel.put_light(&shape, at, paint) };
+        }
+    }
+
+    fn grid(&mut self, stage: &Stage, id: Id, l: &Live, at: Transform, easel: &mut Easel) {
+        let Some(laid) = &l.laid else { return };
+        if self.grids.get(&id).is_none_or(|g| g.0 != l.look) {
+            let set = stage.project.tiles_of(&l.node.text("tiles"));
+            let cell = l.node.number("cell");
+            let which = shapes::mark(&(&set, cell));
+            let mut names = Vec::new();
+            for (chunk, cells) in shapes::chunks(laid) {
+                // What stands beside it counts too: it hides sides.
+                let edge: Vec<_> = cells.iter().filter(|c| c.0.iter().any(|v| matches!((*v as i32).rem_euclid(shapes::CHUNK), 0 | 15))).flat_map(|(at, _)| [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map(|d: [i16; 3]| laid.get(&[at[0] + d[0], at[1] + d[1], at[2] + d[2]]).map(|c| c.0))).collect();
+                let name = format!("grid {:x}", shapes::mark(&(which, &cells, edge)));
+                self.need(easel, &name, || shapes::tiles(&cells, laid, &set, cell, |m| stage.project.models.get(m)));
+                names.push((name, Vec3::from(chunk.map(|c| c as f32))));
+            }
+            self.grids.insert(id, (l.look, names));
+        }
+        for (name, _) in &self.grids[&id].1 {
+            self.used.insert(name.clone(), self.clock);
+            easel.put(name, at, Paint::Own);
+        }
+    }
+}
+
+fn tint(color: Vec3, glow: f32) -> Paint {
+    if color.min_element() > 0.995 && glow <= 0.0 { Paint::Own } else { Paint::Tint(color * (1.0 + glow)) }
+}
+
+/// What a solid without a model looks like.
+fn solid(form: &str, stuff: &str, whole: Vec3) -> Sculpt {
+    let mut s = Sculpt::new();
+    s.of(shapes::surface(stuff));
+    let at = Transform::IDENTITY;
+    match form {
+        "ball" => {
+            let wide = whole.max_element();
+            shapes::form(&mut s, Form::Ball, at, Vec3::splat(wide), 1.0, Vec3::ONE);
+        }
+        "can" => {
+            let wide = whole.x.max(whole.z);
+            shapes::form(&mut s, Form::Rod, at, whole.with_x(wide).with_z(wide), 1.0, Vec3::ONE);
+        }
+        "capsule" => {
+            let r = whole.x.max(whole.z) * 0.5;
+            s.add(Capsule3d::new(r, (whole.y - r * 2.0).max(0.01)).mesh().latitudes(16).longitudes(28).build(), at, Vec3::ONE);
+        }
+        "ramp" => shapes::form(&mut s, Form::Wedge, at, whole, 1.0, Vec3::ONE),
+        _ => shapes::form(&mut s, Form::Block, at, whole, 1.0, Vec3::ONE),
+    }
+    s
+}
+
+fn facing(how: &str, turn: Quat, sight: &Sight) -> Quat {
+    match how {
+        "camera" => sight.turn,
+        "upright" => Quat::from_rotation_y(sight.yaw()),
+        _ => turn,
+    }
+}
+
+/// One small thing of a `Sparks` node.
+fn shed(sparks: &mut Sparks, look: &str, spot: &Spot, color: Vec3, scale: f32, speed: f32, spread: f32) {
+    let v = Vec3::new;
+    let side = |s: &mut Sparks| s.rng.range(-0.5, 0.5);
+    let away = v(side(sparks), 0.0, side(sparks)) * spread;
+    let (a, b, way) = (sparks.rng.unit(), sparks.rng.unit(), sparks.way());
+    let up = spot.turn * Vec3::Y;
+    let at = spot.point(away);
+    let s = match look {
+        "fire" => Spark { at, vel: (up * (1.2 + a * 1.4) + way * 0.3) * speed, color: v(2.6, 0.9 + a * 0.5, 0.2) * color, size: (0.16 + b * 0.2) * scale, grow: -0.7, life: 0.4 + b * 0.5, fall: -1.0, drag: 0.8, ..default() },
+        "smoke" => Spark { at, vel: (up * (0.7 + a * 0.6) + way * 0.25) * speed, color: color * v(0.09, 0.09, 0.10), size: (0.2 + b * 0.25) * scale, grow: 2.2, life: 1.4 + b * 1.4, fall: -0.2, drag: 0.5, smoke: true, ..default() },
+        "magic" => Spark { at: at + way * 0.3 * scale, vel: (up * (0.3 + a * 0.5) + way * 0.35) * speed, color: v(1.0, 1.3, 2.4) * color, size: (0.03 + b * 0.06) * scale, grow: -0.6, life: 0.9 + b * 1.2, fall: -0.3, drag: 0.8, ..default() },
+        "dust" => Spark { at: at + up * a * spread * 0.5, vel: way * 0.12 * speed, color: v(0.5, 0.45, 0.35) * color, size: (0.012 + b * 0.02) * scale, life: 3.0 + b * 3.0, fall: 0.02, drag: 0.1, ..default() },
+        "fountain" => Spark { at, vel: (up * (5.0 + a * 1.5) + way * 0.7) * speed, color: v(0.5, 0.9, 1.6) * color, size: (0.04 + b * 0.05) * scale, life: 1.1 + b * 0.4, fall: 9.0, tail: 0.04, ..default() },
+        "rain" => Spark { at, vel: v(0.4, -16.0, 0.0) * speed.max(0.2), color: v(0.30, 0.36, 0.45) * color, size: 0.014 * scale, life: 1.1, tail: 0.035, drag: 0.0, ..default() },
+        "snow" => Spark { at, vel: (v(0.3, -1.3 - a * 0.7, 0.2) + way * 0.3) * speed, color: v(0.8, 0.85, 0.95) * color, size: (0.03 + b * 0.03) * scale, life: 7.0, drag: 0.0, ..default() },
+        "bubbles" => Spark { at, vel: (up * (0.6 + a * 0.6) + way * 0.15) * speed, color: v(0.35, 0.7, 0.9) * color, size: (0.05 + b * 0.09) * scale, grow: 0.3, life: 1.6 + b * 1.5, fall: -0.4, drag: 0.4, ..default() },
+        _ => Spark { at, vel: (up * 2.0 + way * 2.4) * speed, color: v(2.4, 1.5, 0.5) * color, size: (0.03 + b * 0.04) * scale, life: 0.3 + b * 0.5, fall: 7.0, tail: 0.05, ..default() },
+    };
+    sparks.add(s);
+}
