@@ -280,6 +280,13 @@ impl Net {
         self.normal.iter_mut().for_each(|n| *n = turn * *n);
         self
     }
+    /// Each corner turned and moved by what is said of its place: a skin over bones.
+    pub fn bend(&mut self, by: impl Fn(Vec3) -> Mat4) {
+        for (p, n) in self.at.iter_mut().zip(&mut self.normal) {
+            let m = by(*p);
+            (*p, *n) = (m.transform_point3(*p), m.transform_vector3(*n).normalize_or(*n));
+        }
+    }
     /// Made larger along each axis.
     pub fn scaled(mut self, by: Vec3) -> Self {
         self.at.iter_mut().for_each(|p| *p *= by);

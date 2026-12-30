@@ -3,7 +3,7 @@
 //! A shape's name says what it is made from, so the same thing is never made twice, and a thing
 //! that was changed is simply another.
 
-use oz_arcade::{easel::Surface, prelude::*};
+use oz_arcade::{easel::{Holders, Surface}, prelude::*};
 use oz_engine::{net::{self, Net}, sculpt::{Clay, Shape, Stain}};
 use oz_lathe::{
     assets::{Form, Lay, Model, Part, Sprite, Stroke, Tiles, SURFACES},
@@ -14,6 +14,7 @@ use oz_lathe::{
 use std::{
     collections::{BTreeMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
+    sync::Arc,
 };
 
 /// A number that is another when anything about it is.
@@ -134,7 +135,10 @@ pub fn form(sculpt: &mut Sculpt, form: Form, at: Transform, size: Vec3, taper: f
 /// Strokes of the brush as they lie on this limb.
 fn strokes(model: &Model, name: &str) -> Vec<Stroke> {
     let here = |s: &Stroke| s.limb == name || name.is_empty() && !model.limbs.iter().any(|l| l.name == s.limb);
-    model.paint.iter().flat_map(|s| std::iter::once(s.clone()).chain(s.mirror.then(|| s.other_side()))).filter(here).collect()
+    all_strokes(model).into_iter().filter(here).collect()
+}
+fn all_strokes(model: &Model) -> Vec<Stroke> {
+    model.paint.iter().flat_map(|s| std::iter::once(s.clone()).chain(s.mirror.then(|| s.other_side()))).collect()
 }
 /// Painted over; where the brush was, corners are close enough together to hold its color.
 fn brushed(net: Net, strokes: &[Stroke]) -> Net {
@@ -315,7 +319,9 @@ const FINER: f32 = 2.6;
 
 /// The same as one lump of clay, if there is any to it.
 fn clay(model: &Model, name: &str) -> Option<Shape> {
-    let parts = parts_of(model, name);
+    clay_of(model, parts_of(model, name), strokes(model, name))
+}
+fn clay_of(model: &Model, parts: Vec<Part>, strokes: Vec<Stroke>) -> Option<Shape> {
     let parts: Vec<&Part> = parts.iter().filter(|p| p.carve || is_clay(p)).collect();
     let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
     let mut clay = Clay::new(model.soft, 0.0);
@@ -355,11 +361,66 @@ fn clay(model: &Model, name: &str) -> Option<Shape> {
             let (far, turn, top) = (felt(p), spin(p.turn).inverse(), ink(p.fade.unwrap_or(p.color)));
             fired.paint(|v, _| (top, if far(v) < cell { ((turn * (v - p.at)).y / p.size.y.max(1e-3) + 0.5).clamp(0.0, 1.0) } else { 0.0 }));
         }
-        for s in strokes(model, name) {
+        for s in &strokes {
             fired.paint(|v, _| (ink(s.color), s.on(v)));
         }
         fired
     })
+}
+/// Whether all of a model's clay is one skin over its limbs.
+pub fn is_skin(model: &Model) -> bool {
+    model.skin && model.soft > 0.0 && !model.limbs.is_empty() && model.parts.iter().any(is_clay)
+}
+/// Which limbs hold each place of the skin, counted as [`Model::stand`] tells them. Away from a
+/// joint it is one; at a joint it is shared, over about as far as the limb is thick there.
+pub fn holders(model: &Model) -> Holders {
+    /// So much further than half of its thickness a joint bends, and the least, in metres.
+    const WIDE: f32 = 1.7;
+    const LEAST: f32 = 0.03;
+    /// How far limbs that have no clay at all are.
+    const NONE: f32 = 1e6;
+    let names: Vec<String> = model.stand(|_| (Quat::IDENTITY, Vec3::ZERO)).into_iter().map(|p| p.0).collect();
+    let felts: Vec<Vec<_>> = names.iter().map(|n| parts_of(model, n).iter().filter(|p| is_clay(p)).map(|p| { let (a, b) = p.bounds(); (a, b, felt(p)) }).collect()).collect();
+    let far = move |i: usize, v: Vec3| -> f32 {
+        let all: &Vec<(Vec3, Vec3, _)> = &felts[i];
+        // (Only what could be the nearest is felt for.)
+        all.iter().fold(NONE, |near: f32, (a, b, felt)| if v.distance(v.clamp(*a, *b)) >= near { near } else { near.min(felt(v)) })
+    };
+    // What each limb touches: what it hangs from, and what hangs from it; and how wide that bends.
+    let mut next = vec![Vec::new(); names.len()];
+    for l in &model.limbs {
+        let at = |n: &str| names.iter().position(|x| x == n);
+        let (Some(a), Some(b)) = (at(&l.name), at(&l.from)) else { continue };
+        let wide = ((-far(a, l.joint)).max(-far(b, l.joint)).min(0.5) * WIDE).max(LEAST);
+        next[a].push((b, wide));
+        next[b].push((a, wide));
+    }
+    let many = names.len();
+    Arc::new(move |v| {
+        let away: Vec<f32> = (0..many).map(|i| far(i, v)).collect();
+        let own = (0..many).min_by(|a, b| away[*a].total_cmp(&away[*b])).unwrap_or(0);
+        let mut held: Vec<(u16, f32)> = vec![(own as u16, 1.0)];
+        held.extend(next[own].iter().filter_map(|(i, wide)| { let k = 1.0 - (away[*i] - away[own]) / wide; (k > 0.0).then(|| (*i as u16, k * k * (3.0 - 2.0 * k))) }));
+        held.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut out = [(0, 0.0); 4];
+        let whole: f32 = held.iter().take(4).map(|h| h.1).sum();
+        out.iter_mut().zip(held).for_each(|(o, h)| *o = (h.0, h.1 / whole));
+        out
+    })
+}
+/// The skin of a model, to be put with its bones.
+pub fn skin(model: &Model) -> Sculpt {
+    let mut out = Sculpt::new();
+    if let Some(mesh) = clay_of(model, model.all_parts(), all_strokes(model)).and_then(|c| c.lit.mesh()) {
+        let mut clay = model.parts.iter().filter(|p| is_clay(p));
+        out.plain();
+        if let Some(first) = clay.next() && clay.all(|p| p.surface == first.surface && p.metal == first.metal) {
+            stuff(&mut out, first);
+        }
+        out.skin(mesh, Transform::IDENTITY);
+        out.over(holders(model));
+    }
+    out
 }
 /// What shines is put on as it is.
 fn is_clay(p: &Part) -> bool {
@@ -385,6 +446,9 @@ pub fn limb(model: &Model, name: &str) -> Sculpt {
         stuff(&mut out, &p);
         lay(&mut out, &net);
     }
+    if is_skin(model) {
+        return out;
+    }
     if let Some(mesh) = clay(model, name).and_then(|c| c.lit.mesh()) {
         // One lump is made of one thing: what most of it is, if they agree.
         out.plain();
@@ -398,19 +462,30 @@ pub fn limb(model: &Model, name: &str) -> Sculpt {
 
 /// All of a model as it stands at a moment, as nets: for pictures that are made without a screen.
 pub fn posed(model: &Model, pose: &[(String, Quat, Vec3)]) -> Vec<(Part, Net)> {
+    let skin = is_skin(model).then(|| {
+        let whole = clay_of(model, model.all_parts(), all_strokes(model))?;
+        let holders = holders(model);
+        let mut net = Net::of(&whole.lit);
+        net.bend(|v| {
+            let held = holders(v);
+            // (As the machine that draws does it: each says where it would be, by its share.)
+            held.iter().filter_map(|h| pose.get(h.0 as usize).map(|(_, turn, at)| (Mat4::from_rotation_translation(*turn, *at), h.1))).fold(Mat4::ZERO, |sum, (m, k)| sum + m * k)
+        });
+        Some((model.parts.iter().find(|p| is_clay(p))?.clone(), net))
+    }).flatten();
     pose.iter().flat_map(|(limb, turn, at)| {
         let nets = if model.soft <= 0.0 {
             nets(model, limb)
         } else {
             let parts = parts_of(model, limb);
             let mut out = nets_of(model, limb, is_set_on);
-            if let (Some(c), Some(p)) = (clay(model, limb), parts.iter().find(|p| is_clay(p))) {
+            if skin.is_none() && let (Some(c), Some(p)) = (clay(model, limb), parts.iter().find(|p| is_clay(p))) {
                 out.push((p.clone(), Net::of(&c.lit)));
             }
             out
         };
-        nets.into_iter().map(move |(p, n)| (p, n.moved(*turn, *at)))
-    }).collect()
+        nets.into_iter().map(move |(p, n)| (p, n.moved(*turn, *at))).collect::<Vec<_>>()
+    }).chain(skin.clone()).collect()
 }
 
 /// One picture of a sprite, its pixels a metre each, its feet at 0; `thick` in pixels.
@@ -599,5 +674,23 @@ mod tests {
         limb(&m, "");
         limb(&m.soft(0.2), "");
         words("HELLO, WORLD!\n{TWO} .");
+    }
+
+    #[test]
+    fn a_skin_is_shared_at_the_joints_and_whole_between_them() {
+        let m = Model::of(vec![
+            Part::new(Form::Rod, [0.0, 0.5, 0.0], [0.2, 1.0, 0.2], "#ffffff"), Part::new(Form::Rod, [0.0, 1.5, 0.0], [0.2, 1.0, 0.2], "#ffffff").on("arm"),
+        ]).limb("arm", "", [0.0, 1.0, 0.0]).soft(0.05).skin();
+        assert!(is_skin(&m));
+        let holders = holders(&m);
+        let share = |y: f32, bone: u16| holders(Vec3::new(0.1, y, 0.0)).iter().filter(|h| h.0 == bone && h.1 > 0.0).map(|h| h.1).sum::<f32>();
+        assert_eq!((share(0.2, 0), share(1.8, 1)), (1.0, 1.0));
+        assert!((share(1.0, 0) - 0.5).abs() < 0.05, "{}", share(1.0, 0));
+        // Bent at a right angle it is still one lump, with no corner left behind.
+        let pose = m.stand(|l| (if l == "arm" { Quat::from_rotation_x(1.5) } else { Quat::IDENTITY }, Vec3::ZERO));
+        let net = &posed(&m, &pose).pop().unwrap().1;
+        let longest = net.index.iter().map(|t| { let p = t.map(|i| net.at[i as usize]); p[0].distance(p[1]).max(p[1].distance(p[2])) }).fold(0.0, f32::max);
+        assert!(longest < 0.12, "no triangle is torn: {longest}");
+        assert!(net.at.iter().any(|p| p.z > 0.85) && net.at.iter().all(|p| p.y < 1.3));
     }
 }

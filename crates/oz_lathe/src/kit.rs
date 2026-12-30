@@ -589,7 +589,7 @@ fn fox() -> Model {
         Part::new(Ball, [0.0, 0.84, -0.80], [0.07, 0.06, 0.06], "#2a2028").on("head").named("nose"),
         Part::tube(&[[0.0, 0.60, 0.38], [0.0, 0.60, 0.60], [0.0, 0.72, 0.84], [0.0, 0.94, 0.98]], 0.15, 1.7, "#d8743a").on("tail").named("tail"),
         Part::new(Ball, [0.0, 1.02, 1.01], [0.23, 0.30, 0.24], "#f8f0e4").turned(24.0, 0.0, 0.0).on("tail").named("tip"),
-    ]).limb("head", "", [0.0, 0.66, -0.28]).limb("tail", "", [0.0, 0.60, 0.38]).soft(0.05);
+    ]).limb("head", "", [0.0, 0.66, -0.28]).limb("tail", "", [0.0, 0.60, 0.38]).soft(0.05).skin();
     let mut e = eye();
     e.parts.iter_mut().for_each(|p| p.hard = true);
     e.parts.remove(0);
@@ -611,9 +611,9 @@ fn dragon() -> Model {
         Part::new(Ball, [0.0, 1.84, -0.94], [0.40, 0.36, 0.46], "#3a9a5a").on("head").named("head"),
         Part::new(Ball, [0.0, 1.78, -1.18], [0.28, 0.19, 0.40], "#48b068").on("head").named("snout"),
         Part::new(Ball, [0.07, 1.86, -1.32], [0.07, 0.06, 0.08], "#2a6a44").both().on("head").named("nostrils"),
-        Part::new(Ball, [0.0, 1.69, -1.12], [0.22, 0.10, 0.40], "#f0d890").on("jaw").named("jaw"),
+        Part::new(Ball, [0.0, 1.69, -1.12], [0.22, 0.10, 0.40], "#f0d890").hard().on("jaw").named("jaw"),
         skin(&[[0.0, 0.84, 0.56], [0.0, 0.62, 0.98], [0.0, 0.40, 1.40], [0.0, 0.42, 1.86], [0.0, 0.62, 2.20]], 0.44, 0.12).on("tail").named("tail"),
-    ]).limb("neck", "", [0.0, 1.02, -0.36]).limb("head", "neck", [0.0, 1.74, -0.82]).limb("jaw", "head", [0.0, 1.72, -0.96]).limb("tail", "", [0.0, 0.84, 0.56]).soft(0.06);
+    ]).limb("neck", "", [0.0, 1.02, -0.36]).limb("head", "neck", [0.0, 1.74, -0.82]).limb("jaw", "head", [0.0, 1.72, -0.96]).limb("tail", "", [0.0, 0.84, 0.56]).soft(0.06).skin();
     let mut e = angry_eye();
     e.parts.iter_mut().for_each(|p| p.hard = true);
     put(&mut m, e, [0.155, 1.90, -1.06], [-70.0, -38.0, 0.0], 0.72, "head", true);

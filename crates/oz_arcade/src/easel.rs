@@ -12,7 +12,7 @@ use bevy::{
     asset::RenderAssetUsages,
     camera::{Hdr, RenderTarget, ScalingMode, Viewport, visibility::NoFrustumCulling},
     light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod, Skybox},
-    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    mesh::{Indices, PrimitiveTopology, VertexAttributeValues, skinning::{SkinnedMesh, SkinnedMeshInverseBindposes}},
     post_process::bloom::Bloom,
     prelude::*,
     render::{
@@ -49,11 +49,16 @@ pub struct Sculpt {
     glow: f32,
     /// Everything added is placed in here first.
     pub at: Transform,
+    /// Which bones each place goes along with, if it bends.
+    bones: Option<Holders>,
 }
+
+/// Says of a place which bones hold it and how much each: four at most, the shares make 1.
+pub type Holders = Arc<dyn Fn(Vec3) -> [(u16, f32); 4] + Send + Sync>;
 
 impl Default for Sculpt {
     fn default() -> Self {
-        Self { solid: HashMap::new(), shine: Skin::default(), surface: Surface::Plain, metal: false, glow: 0.0, at: Transform::IDENTITY }
+        Self { solid: HashMap::new(), shine: Skin::default(), surface: Surface::Plain, metal: false, glow: 0.0, at: Transform::IDENTITY, bones: None }
     }
 }
 
@@ -75,6 +80,11 @@ impl Sculpt {
     /// What follows shines this many times as bright as white.
     pub fn glow(&mut self, power: f32) -> &mut Self {
         self.glow = power;
+        self
+    }
+    /// All of it is a skin over bones: it bends when it is put with [`Easel::put_bent`].
+    pub fn over(&mut self, holders: Holders) -> &mut Self {
+        self.bones = Some(holders);
         self
     }
     /// What follows is plain and does not shine.
@@ -216,6 +226,14 @@ impl Sculpt {
         if !self.shine.positions.is_empty() {
             out.push((None, self.shine.mesh(Surface::Plain)));
         }
+        if let Some(holders) = self.bones {
+            for (_, mesh) in &mut out {
+                let Some(VertexAttributeValues::Float32x3(places)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { continue };
+                let held: Vec<_> = places.iter().map(|p| holders(Vec3::from(*p))).collect();
+                mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, VertexAttributeValues::Uint16x4(held.iter().map(|h| h.map(|b| b.0)).collect()));
+                mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, held.iter().map(|h| h.map(|b| b.1)).collect::<Vec<_>>());
+            }
+        }
         out
     }
 }
@@ -349,6 +367,14 @@ pub struct Built;
 #[derive(Component)]
 struct Drawn(Key);
 
+/// One bone of a skin.
+#[derive(Component)]
+struct Bone;
+
+/// The bones of a skin.
+#[derive(Component)]
+struct Bones(Vec<Entity>);
+
 #[derive(Component)]
 struct Lamp;
 
@@ -372,6 +398,10 @@ pub struct Easel {
     shapes: HashMap<String, Shapes>,
     fresh: Vec<(String, Sculpt)>,
     queue: Vec<(String, Transform, Paint, bool, u32)>,
+    /// The same for skins, with how each bone is turned and moved from where it is at rest.
+    bent: Vec<(String, Transform, Paint, bool, u32, Vec<Transform>)>,
+    /// By how many bones there are: that each is where it is made.
+    rests: HashMap<usize, Handle<SkinnedMeshInverseBindposes>>,
     lamps: Vec<Lit>,
     building: Vec<Sculpt>,
     clearing: bool,
@@ -426,6 +456,12 @@ impl Easel {
     pub fn put_light(&mut self, name: &str, at: Transform, paint: Paint) {
         let veil = self.veil();
         self.queue.push((name.into(), at, paint, false, veil));
+    }
+    /// This frame, a skin made with [`Sculpt::over`] stands here, and each bone is turned and moved
+    /// so from where it is at rest.
+    pub fn put_bent(&mut self, name: &str, at: Transform, bones: Vec<Transform>, paint: Paint, shadow: bool) {
+        let veil = self.veil();
+        self.bent.push((name.into(), at, paint, shadow, veil, bones));
     }
     /// A bar of light between two points.
     pub fn beam(&mut self, from: Vec3, to: Vec3, thick: f32, paint: Paint) {
@@ -516,9 +552,12 @@ fn paint(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     old: Query<Entity, With<Built>>,
-    mut drawn: Query<(Entity, &Drawn, &Mesh3d, &mut Transform, &mut Visibility), (Without<Lamp>, Without<Eye>)>,
-    mut lamps: Query<(&mut PointLight, &mut Transform), (With<Lamp>, Without<Eye>)>,
-    mut eyes: Query<&mut Transform, With<Eye>>,
+    mut drawn: Query<(Entity, &Drawn, &Mesh3d, &mut Transform, &mut Visibility), (Without<Lamp>, Without<Eye>, Without<Bone>)>,
+    skins: Query<&Bones>,
+    mut bones: Query<&mut Transform, With<Bone>>,
+    mut rests: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    mut lamps: Query<(&mut PointLight, &mut Transform), (With<Lamp>, Without<Eye>, Without<Bone>)>,
+    mut eyes: Query<&mut Transform, (With<Eye>, Without<Bone>)>,
 ) {
     hang(&mut commands, &mut easel, &mut meshes, &mut materials, &mut images, &old);
     let mut free: HashMap<(AssetId<Mesh>, Key), Vec<Entity>> = HashMap::new();
@@ -547,6 +586,40 @@ fn paint(
             let mut e = commands.spawn((Drawn(key), Mesh3d(mesh), MeshMaterial3d(material), at));
             if !shadow || surface.is_none() || matches!(how, Paint::Light(_) | Paint::Haze(_)) {
                 e.insert((NotShadowCaster, NotShadowReceiver));
+            }
+        }
+    }
+    for (name, at, how, shadow, veil, pose) in std::mem::take(&mut easel.bent) {
+        let Some(shapes) = easel.shapes.get(&name).cloned() else { continue };
+        if !at.is_finite() || pose.iter().any(|b| !b.is_finite()) {
+            continue;
+        }
+        for (surface, mesh) in shapes {
+            let mut key = how.key(surface);
+            key.2 |= veil << VEIL_BIT;
+            if !shadow {
+                key.0 |= 128;
+            }
+            if let Some(e) = free.get_mut(&(mesh.id(), key)).and_then(Vec::pop) {
+                if let Ok((.., mut t, mut seen)) = drawn.get_mut(e) {
+                    *t = at;
+                    seen.set_if_neq(Visibility::Inherited);
+                }
+                for (b, to) in skins.get(e).into_iter().flat_map(|b| &b.0).zip(&pose) {
+                    if let Ok(mut t) = bones.get_mut(*b) {
+                        *t = *to;
+                    }
+                }
+                continue;
+            }
+            let material = easel.material((key.0 & 127, key.1, key.2), &mut materials, &mut images);
+            let rest = easel.rests.entry(pose.len()).or_insert_with(|| rests.add(SkinnedMeshInverseBindposes::from(vec![Mat4::IDENTITY; pose.len()]))).clone();
+            // (Where a skin is seen follows its bones, not where it was made.)
+            let e = commands.spawn((Drawn(key), Mesh3d(mesh), MeshMaterial3d(material), at, NoFrustumCulling)).id();
+            let joints: Vec<Entity> = pose.iter().map(|b| commands.spawn((Bone, *b, ChildOf(e))).id()).collect();
+            commands.entity(e).insert((Bones(joints.clone()), SkinnedMesh { inverse_bindposes: rest, joints }));
+            if !shadow || surface.is_none() || matches!(how, Paint::Light(_) | Paint::Haze(_)) {
+                commands.entity(e).insert((NotShadowCaster, NotShadowReceiver));
             }
         }
     }

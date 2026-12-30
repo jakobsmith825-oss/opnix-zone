@@ -724,6 +724,11 @@ impl Model {
         self.soft = soft;
         self
     }
+    /// Its clay is one skin that bends at the joints.
+    pub fn skin(mut self) -> Self {
+        self.skin = true;
+        self
+    }
     /// The lowest and the highest corner of the box around it.
     pub fn bounds(&self) -> (Vec3, Vec3) {
         let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));

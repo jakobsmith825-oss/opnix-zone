@@ -417,11 +417,17 @@ impl Drawer {
     #[allow(clippy::too_many_arguments)]
     fn posed(&mut self, easel: &mut Easel, name: &str, m: &Model, pose: Pose, at: Transform, paint: Paint, shadow: bool) {
         let mark = self.mark("m", name, m);
+        let bones: Vec<Transform> = if shapes::is_skin(m) { pose.iter().map(|(_, turn, shift)| Transform::from_translation(*shift).with_rotation(*turn)).collect() } else { Vec::new() };
         for (limb, turn, shift) in pose {
             let shape = format!("model {mark:x} {limb}");
             self.need(easel, &shape, || shapes::limb(m, &limb));
             let at = at * Transform::from_translation(shift).with_rotation(turn);
             if shadow { easel.put(&shape, at, paint) } else { easel.put_light(&shape, at, paint) };
+        }
+        if !bones.is_empty() {
+            let shape = format!("model {mark:x} skin");
+            self.need(easel, &shape, || shapes::skin(m));
+            easel.put_bent(&shape, at, bones, paint, shadow);
         }
     }
 
