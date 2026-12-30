@@ -66,6 +66,7 @@ pub enum Tab {
     Foes,
     Stones,
     Deeds,
+    Tidy,
 }
 
 /// One line of the list at the side of the book: what it is called, which page it opens, and for
@@ -74,7 +75,7 @@ type Section = (&'static str, Tab, usize);
 
 /// The book has three parts, and each has a list at its side of what is in it.
 pub const BOOK: [(&str, &[Section]); 3] = [
-    ("GEAR", &[("ON YOU", Tab::You, 0), ("ARMS", Tab::Arms, 0), ("CLOTHES", Tab::Worn, 0), ("CHARMS", Tab::Charms, 0), ("SUPPLIES", Tab::Supplies, 0)]),
+    ("GEAR", &[("ON YOU", Tab::You, 0), ("ARMS", Tab::Arms, 0), ("CLOTHES", Tab::Worn, 0), ("CHARMS", Tab::Charms, 0), ("SUPPLIES", Tab::Supplies, 0), ("TIDY UP", Tab::Tidy, 0)]),
     ("SKILLS", &[
         ("STEEL", Tab::Skills, 0), ("SHADOW", Tab::Skills, 1), ("LORE", Tab::Skills, 2), ("BELL", Tab::Skills, 3), ("KIN", Tab::Skills, 4), ("RED", Tab::Skills, 5), ("WICK", Tab::Skills, 6),
         ("SPELLS", Tab::Spells, 0), ("GIFTS", Tab::Gifts, 0),
@@ -100,7 +101,7 @@ pub enum Focus {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 13] = [Tab::You, Tab::Arms, Tab::Worn, Tab::Charms, Tab::Supplies, Tab::Spells, Tab::Skills, Tab::Gifts, Tab::Quests, Tab::Map, Tab::Foes, Tab::Stones, Tab::Deeds];
+    pub const ALL: [Tab; 14] = [Tab::You, Tab::Arms, Tab::Worn, Tab::Charms, Tab::Supplies, Tab::Spells, Tab::Skills, Tab::Gifts, Tab::Quests, Tab::Map, Tab::Foes, Tab::Stones, Tab::Deeds, Tab::Tidy];
     pub fn name(self) -> &'static str {
         match self {
             Tab::You => "YOU",
@@ -116,6 +117,7 @@ impl Tab {
             Tab::Foes => "FOES",
             Tab::Stones => "WRITINGS",
             Tab::Deeds => "DEEDS",
+            Tab::Tidy => "TIDY UP",
         }
     }
 }
@@ -260,6 +262,8 @@ pub struct Row {
     pub dial: Option<Dial>,
     pub text: String,
     pub right: String,
+    /// How what stands on the right is meant, if not like the rest.
+    pub aside: Tone,
     pub tone: Tone,
     pub icon: Option<Icon>,
     /// Worn, readied, learned.
@@ -386,7 +390,7 @@ fn instead(save: &Save, what: What) -> Option<&Thing> {
 
 /// Whether a thing is better than what is on, as far as one glance can tell: weapons by their
 /// harm a second, the rest, when they are of the same kind, by how well they are made.
-fn better(save: &Save, t: &Thing) -> i8 {
+pub(super) fn better(save: &Save, t: &Thing) -> i8 {
     let Some(on) = instead(save, t.what).filter(|on| on.id != t.id && !save.is_on(t.id)) else { return 0 };
     let (new, old) = match (t.what, on.what) {
         (What::Arm(_), What::Arm(_)) => (t.pace(), on.pace()),
@@ -678,7 +682,7 @@ impl Game {
 
     fn saleable(&self) -> Vec<u32> {
         let mut all: Vec<&Thing> = self.save.pack.iter().filter(|t| !t.kept && !self.save.is_on(t.id)).collect();
-        all.sort_by_key(|t| (t.rarity() == 4, t.price()));
+        all.sort_by_key(|t| (!self.save.is_junk(t.id), t.rarity() == 4, t.price()));
         all.iter().map(|t| t.id).collect()
     }
 
@@ -693,7 +697,7 @@ impl Game {
     }
 
     /// What one needs to know of a thing: what it does, and against what is on.
-    fn detail(&self, t: &Thing) -> Vec<(String, Tone)> {
+    pub(super) fn detail(&self, t: &Thing) -> Vec<(String, Tone)> {
         self.detail_against(t, instead(&self.save, t.what))
     }
 
@@ -802,9 +806,9 @@ impl Game {
                 v.title = format!("SELL TO {}", who.name());
                 v.text = format!("{} GOLD", save.gold);
                 let all = self.saleable();
-                v.rows = all.iter().filter_map(|id| save.thing(*id)).map(|t| Row { right: (t.price() / 3).to_string(), ..thing_row(save, t) }).collect();
-                v.detail = all.get(open.at).and_then(|id| save.thing(*id)).map_or_else(|| vec![("NOTHING TO SELL. WHAT IS ON YOU OR MARKED TO KEEP IS NOT SHOWN.".into(), Tone::Dim)], |t| self.detail(t));
-                v.hint = "(A) SELL   (X) SELL EVERYTHING PLAIN   (B) BACK".into();
+                v.rows = all.iter().filter_map(|id| save.thing(*id)).map(|t| Row { right: if save.is_junk(t.id) { format!("JUNK   {}", t.price() / 3) } else { (t.price() / 3).to_string() }, ..thing_row(save, t) }).collect();
+                v.detail = all.get(open.at).and_then(|id| save.thing(*id)).map_or_else(|| vec![("NOTHING TO SELL. WHAT IS ON YOU IS NOT SHOWN.".into(), Tone::Dim)], |t| self.detail(t));
+                v.hint = "(A) SELL   (X) SELL ALL JUNK   (B) BACK".into();
             }
             Page::Forge => {
                 v.title = "BRAM'S ANVIL".into();
@@ -1150,6 +1154,7 @@ impl Game {
             Tab::Skills => some(save.skills[branch * PER_BRANCH..(branch + 1) * PER_BRANCH].iter().map(|n| usize::from(*n)).sum()),
             Tab::Spells => some(save.spells.len()),
             Tab::Gifts => some(save.boons.len()),
+            Tab::Tidy => some(save.junk_carried().count() + save.worse().len()),
             _ => String::new(),
         }
     }
@@ -1257,17 +1262,19 @@ impl Game {
         match tab {
             Tab::You => self.view_you(open.at, v),
             Tab::Gifts => self.view_gifts(open.at, v),
+            Tab::Tidy => self.view_tidy(open.at, v),
             Tab::Arms | Tab::Worn | Tab::Charms => {
-                v.figure = true;
-                v.shape = Shape::Grid(6);
                 let all = self.cards(tab);
-                v.rows = all.iter().filter_map(|id| save.thing(*id)).map(|t| thing_row(save, t)).collect();
+                v.rows = all.iter().filter_map(|id| save.thing(*id)).map(|t| {
+                    let (right, aside) = self.compared(t);
+                    Row { right, aside, ..thing_row(save, t) }
+                }).collect();
                 v.detail = all.get(open.at).and_then(|id| save.thing(*id)).map_or_else(|| vec![("NOTHING YET.".into(), Tone::Dim)], |t| self.detail(t));
                 v.text = format!("{} OF {} CARRIED", save.pack.len(), save.room());
                 if tab == Tab::Arms {
                     v.text = format!("{}   {}", self.set_name(0), self.set_name(1));
                 }
-                v.hint = format!("(A) {}   (X) KEEP   (Y) DROP   (B) BACK", if tab == Tab::Arms { "CHOOSE A HAND" } else { "PUT ON OR OFF" });
+                v.hint = format!("(A) {}   (X) JUNK   (Y) DROP   (B) BACK", if tab == Tab::Arms { "CHOOSE A HAND" } else { "PUT ON OR OFF" });
             }
             Tab::Supplies => {
                 v.shape = Shape::Grid(4);
@@ -1623,7 +1630,7 @@ impl Game {
             Page::Shop { who, selling: false } if !alt => self.buy(who, at),
             Page::Shop { selling: true, .. } => {
                 let all = self.saleable();
-                let ids: Vec<u32> = if alt { all.into_iter().filter(|id| self.save.thing(*id).is_some_and(|t| t.rarity() < 2)).collect() } else { all.get(at).copied().into_iter().collect() };
+                let ids: Vec<u32> = if alt { all.into_iter().filter(|id| self.save.is_junk(*id)).collect() } else { all.get(at).copied().into_iter().collect() };
                 if ids.is_empty() {
                     self.sound(Snd::Deny);
                     return;
@@ -2063,6 +2070,7 @@ impl Game {
                     self.put_down(id);
                 }
             }
+            Tab::You => self.put_on_the_best(),
             Tab::Supplies => {
                 self.put_down_use(Use::ALL[at.min(Use::ALL.len() - 1)]);
             }
@@ -2072,16 +2080,13 @@ impl Game {
 
     fn choose_in_book(&mut self, tab: Tab, at: usize, alt: bool) {
         match tab {
+            Tab::Tidy => self.tidy(at),
             Tab::You if alt => self.open_look(at),
             Tab::You => self.open_place(at),
             Tab::Arms | Tab::Worn | Tab::Charms => {
                 let Some(id) = self.cards(tab).get(at).copied() else { return };
                 if alt {
-                    if let Some(t) = self.save.pack.iter_mut().find(|t| t.id == id) {
-                        t.kept = !t.kept;
-                    }
-                    self.sound(Snd::Move);
-                    return;
+                    return self.junk_or_not(id);
                 }
                 if tab == Tab::Arms {
                     if let Some(t) = self.save.pack.iter_mut().find(|t| t.id == id) {

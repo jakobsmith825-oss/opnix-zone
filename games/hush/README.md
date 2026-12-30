@@ -23,6 +23,8 @@ cargo run --release -p hush
   the last, with a camp under each to spend gold in and a guardian every fifth. Everybody starts
   with nothing, the party has to be in before the first stair, and it ends when all have fallen.
   Four difficulties, and goals that win gear, dyes and a better start for good.
+* **One book of three pages.** Gear is a plain list that says at once whether a thing is better
+  than what is on; one button wears the best of everything, another clears out the junk.
 * **Friends** opens a door with a code. No server, no account: see the main README.
 
 Every key and button can be changed under **Options**, and **Help** explains what things do.

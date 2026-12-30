@@ -176,7 +176,7 @@ impl Game {
         };
         v.gauges = self.gauges();
         v.lines = self.about_you();
-        v.hint = format!("(A) CHANGE IT   (X) {}   (LB)(RB) TURN THE PAGE", if matches!(place, Place::Worn(_)) { "HOW IT LOOKS" } else { "THE RACK" });
+        v.hint = format!("(A) CHANGE IT   (X) {}   (Y) WEAR THE BEST   (B) BACK", if matches!(place, Place::Worn(_)) { "HOW IT LOOKS" } else { "THE RACK" });
     }
 
     fn gauges(&self) -> Vec<Gauge> {
@@ -192,12 +192,12 @@ impl Game {
             of("LIFE", b.life.max(0.0), b.max_life, Tone::Bad),
             of("SPIRIT", b.spirit, b.max_spirit, Tone::Touch(crate::data::arms::Element::Frost)),
             of("BREATH", b.breath, b.max_breath, Tone::Good),
-            Gauge { name: "TO LEVEL", right: format!("{} OF {}", save.lesson, save.needed()), full: save.lesson as f32 / save.needed() as f32, tone: Tone::Gold },
+            Gauge { name: "TO LEVEL", right: format!("{:.0}%", save.lesson as f32 / save.needed() as f32 * 100.0), full: save.lesson as f32 / save.needed() as f32, tone: Tone::Gold },
             Gauge { name: "HARM I", right: format!("{first:.0} /S"), full: first / most, tone: Tone::Plain },
             Gauge { name: "HARM II", right: format!("{second:.0} /S"), full: second / most, tone: Tone::Plain },
             Gauge { name: "ARMOUR", right: format!("{:.0}%", 100.0 - sum.less(Perk::Armour) * 100.0), full: 1.0 - sum.less(Perk::Armour), tone: Tone::Plain },
             Gauge { name: "WEIGHT", right: save.burden().name().into(), full: f32::from(save.stones()) / f32::from(Burden::MOST), tone: Tone::Plain },
-            Gauge { name: "ART", right: self.art().name.into(), full: b.art, tone: Tone::Touch(self.art().element) },
+            Gauge { name: "ART", right: format!("{:.0}%", b.art * 100.0), full: b.art, tone: Tone::Touch(self.art().element) },
         ]
     }
 

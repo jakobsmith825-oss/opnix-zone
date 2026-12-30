@@ -496,6 +496,7 @@ fn pose(g: &mut Game, name: &str, what: &str) {
         "foes" => g.open(tab(Tab::Foes)),
         "arms" => g.open(tab(Tab::Arms)),
         "charms" => g.open(tab(Tab::Charms)),
+        "tidy" => g.open(tab(Tab::Tidy)),
         "map" => {
             g.seen.fill(true);
             g.open(tab(Tab::Map));

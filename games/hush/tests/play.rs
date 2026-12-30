@@ -220,9 +220,10 @@ fn the_pack_says_what_is_new_and_what_is_better() {
     let rows = game.view().unwrap().rows;
     assert!(rows.iter().any(|r| r.better == 1) && rows.iter().any(|r| r.better == -1));
     assert!(rows.iter().filter(|r| r.on).all(|r| r.better == 0), "what is on is not better than itself");
-    // Once more than there are: the first goes in from the list at the side.
+    // In from the list at the side, and down past all of them.
+    game.step(&Input { menu: MenuInput { step: Some((1, 0)), ..MenuInput::default() }, ..Input::default() });
     for _ in 0..=rows.len() {
-        game.step(&Input { menu: MenuInput { step: Some((1, 0)), ..MenuInput::default() }, ..Input::default() });
+        game.step(&Input { menu: MenuInput { step: Some((0, 1)), ..MenuInput::default() }, ..Input::default() });
     }
     assert!(game.view().unwrap().rows.iter().all(|r| !r.fresh), "it was looked at");
 }

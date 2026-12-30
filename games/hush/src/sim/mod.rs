@@ -17,6 +17,7 @@ pub mod party;
 pub mod riddle;
 pub mod menu;
 pub mod save;
+pub mod tidy;
 pub mod town;
 pub mod trade;
 pub mod tricks;

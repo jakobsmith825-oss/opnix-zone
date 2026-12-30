@@ -222,6 +222,7 @@ pub struct Canvas {
 * `pub fn fit(&mut self, w: i32, h: i32)`
 * `pub fn dot(&mut self, x: i32, y: i32, ink: Ink)` - Lays ink over what is there.
 * `pub fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, ink: Ink)`
+* `pub fn lay(&mut self, other: &Canvas, (x, y): (i32, i32))` - Lays another sheet over this one, with its corner there.
 * `pub fn frame(&mut self, x: i32, y: i32, w: i32, h: i32, ink: Ink)`
 * `pub fn plate(&mut self, x: i32, y: i32, w: i32, h: i32, ink: Ink, edge: Ink)` - A dark plate with a thin edge and its corners cut.
 * `pub fn line(&mut self, (x0, y0): (i32, i32), (x1, y1): (i32, i32), ink: Ink)`
@@ -761,6 +762,7 @@ Something finished: what takes the light, and what gives it.
 * `pub fn alight(&self, hex: u32) -> Shape` - The same, giving light instead of taking it.
 * `pub fn front(&self, x: f32, y: f32) -> Vec3` - The nearest place to the front of a face, `x` across and `y` up.
 * `pub fn many(&self) -> usize` - How many triangles there are to it.
+* `pub fn patch(&mut self, cols: usize, rows: usize, sample: impl Fn(f32, f32) -> (Vec3, Stain))` - Sample a smooth patch on the unit square. The row direction crossed with the column direction points out. Neighbouring cells share vertices.
 * `pub fn tube(&mut self, path: &[(Vec3, f32)], sides: usize, stain: Stain) -> &mut Self` - A tube through these places, so thick at each.
 * `pub fn bow(&mut self, a: Vec3, b: Vec3, c: Vec3, from: f32, to: f32, stain: Stain) -> &mut Self` - A tube bent through three places.
 * `pub fn blade(&mut self, path: &[(f32, f32, f32, f32)], stain: Stain, nicks: f32) -> &mut Self` - A blade along -z, its edges up and down: at each place how far each edge is from the middle, and how thick it is there. `nicks`: how hard a life it has had.

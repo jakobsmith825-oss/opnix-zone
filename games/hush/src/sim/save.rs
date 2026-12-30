@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Raise it when an old file can no longer be read.
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 /// Until this one there was another tree of skills.
 const NEW_TREE: u32 = 6;
 pub const SLOTS: usize = 3;
@@ -135,6 +135,8 @@ pub struct Save {
     pub best_vigil: [u16; vows::NIGHTS.len()],
     /// Which of [`vows::GOALS`] they have met.
     pub vows: Vec<u8>,
+    /// What they have called junk.
+    pub junk: Vec<u32>,
 }
 
 /// Gold and tonics to begin a vigil with: enough for a first look round the camp.
@@ -152,7 +154,7 @@ impl Save {
             uses: vec![0; Use::ALL.len()], ready_use: 0, spells: facts.spells.to_vec(), ready: facts.spells.to_vec(), ready_at: 0,
             seed, nights: 0, falls: 0, deepest: 0, beaten: Vec::new(), errands: Vec::new(), bells: Vec::new(), freed: Vec::new(),
             heartbell: false, knows: false, mae_spared: false, mae_met: false, ending: None, again: 0, met: Vec::new(), straw_hits: 0,
-            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0, off: [None; 2], deeds: Vec::new(), stocked: 0, favours: Vec::new(), looks: Default::default(), dive: 0, boons: Vec::new(), boons_of: 0, leaves: Vec::new(), answered: 0, most_boons: 0, wardrobe: Wardrobe::default(), best_vigil: [0; vows::NIGHTS.len()], vows: Vec::new(),
+            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0, off: [None; 2], deeds: Vec::new(), stocked: 0, favours: Vec::new(), looks: Default::default(), dive: 0, boons: Vec::new(), boons_of: 0, leaves: Vec::new(), answered: 0, most_boons: 0, wardrobe: Wardrobe::default(), best_vigil: [0; vows::NIGHTS.len()], vows: Vec::new(), junk: Vec::new(),
         };
         for (hand, weapon) in facts.arms.into_iter().enumerate() {
             let id = save.gain(What::Arm(weapon), 0, Vec::new(), None);
@@ -710,7 +712,7 @@ mod tests {
         save.favours = vec![1, 2, 0, 0];
         let now = when_there_were_five(&save);
         // All that came after the favours, the looks first.
-        let since = bincode::serialized_size(&(save.looks, save.dive, &save.boons, save.boons_of, &save.leaves, save.answered, save.most_boons, &save.wardrobe, save.best_vigil, &save.vows)).unwrap() as usize;
+        let since = bincode::serialized_size(&(save.looks, save.dive, &save.boons, save.boons_of, &save.leaves, save.answered, save.most_boons, &save.wardrobe, save.best_vigil, &save.vows, &save.junk)).unwrap() as usize;
         let mut old = 2u32.to_le_bytes().to_vec();
         old.extend(&now[..now.len() - since]);
         std::fs::write(Save::path(&dir, 0), old).unwrap();

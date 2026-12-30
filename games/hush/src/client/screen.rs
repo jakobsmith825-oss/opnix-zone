@@ -1160,7 +1160,16 @@ fn row_line(c: &mut Canvas, r: &Row, x: i32, y: i32, wide: i32, on: bool) {
         x0 += 17;
     }
     c.text(x0, y, 1, ink, &r.text);
-    c.right(x + wide, y, 1, if r.off { fade(RED, 0.8) } else if on { AMBER } else { DIM }, &r.right);
+    let ink = if r.off { fade(RED, 0.8) } else if r.aside != Tone::Plain { tone(r.aside) } else if on { AMBER } else { DIM };
+    c.right(x + wide, y, 1, ink, &r.right);
+    if r.better != 0 && r.aside == Tone::Plain {
+        // An arrow, up or down, before what it costs.
+        let (x, ink) = (x + wide - width(&r.right) - 12, if r.better > 0 { GREEN } else { RED });
+        for k in 0..4 {
+            let y = if r.better > 0 { y + 1 + k } else { y + 5 - k };
+            c.rect(x - k, y, k * 2 + 1, 1, ink);
+        }
+    }
 }
 
 fn list(s: &mut Sheet, v: &View) {
