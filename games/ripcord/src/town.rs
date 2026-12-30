@@ -1,0 +1,982 @@
+//! A visit to the city as this machine sees it: who is where, which battles are on, and what
+//! came of them. The host fights all battles; everybody else is told and works ahead by itself.
+
+use crate::{
+    arenas::GRAND,
+    battle::{Battle, Fx, Hands, Kind, OVER_SECONDS, Press, Stage, Tally, Who},
+    city::{self, CITY, DISH_ROOM, Shop},
+    folk::{self, FOLK, LAST},
+    kit::Card,
+    pages,
+    parts::{Id, SLOTS},
+    pilot::Mind,
+    purse::{self, Found, Reward},
+    story,
+    walker::{Does, Local, Pose, Walker},
+};
+use bevy::math::Vec3Swizzles;
+use oz_arcade::prelude::*;
+use oz_core::rng::Rng;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+pub const DASH: Do = Do::first(0);
+pub const GUARD: Do = Do::first(1);
+pub const SLAM: Do = Do::first(2);
+pub const POWER: Do = Do::first(3);
+pub const TRICK: Do = Do::first(4);
+pub const BAG: Do = Do::first(5);
+
+/// Battles at once: one for each dish.
+const SITES: usize = city::SITES;
+/// How long an open dish waits for others, and the BIG ONE's for friends.
+const GATHER: f32 = 8.0;
+const GATHER_GIANT: f32 = 15.0;
+/// How long one has to answer.
+const ASKING: f32 = 20.0;
+/// The BIG ONE sleeps this long after it fell.
+const SLEEP: f32 = 60.0;
+/// How long the button is held to give up.
+pub const LEAVES: f32 = 0.9;
+/// Those who watch stand this near.
+pub const NEAR: f32 = 16.0;
+/// At most this much is worked out ahead, in seconds.
+const AHEAD: f32 = 0.4;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Say {
+    /// What I play with from now on.
+    Card(Card),
+    /// Against one of the town, in my dish. They are the better the more often I beat them.
+    Duel { foe: u8, beaten: u8, arena: u8 },
+    /// The same, with a friend against two of them.
+    Pair { foe: u8, beaten: u8, with: u8, arena: u8 },
+    /// Against a friend.
+    Ask { to: u8, arena: u8 },
+    /// To whoever asked.
+    Yes(u8),
+    No(u8),
+    /// I play at this open dish.
+    Join { site: u8, arena: u8 },
+    Hands(Hands),
+    /// With the needle where I saw it.
+    Press(Press, f32),
+    Leave,
+    Give { to: u8, part: Id },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum News {
+    Asked { from: u8, to: u8, foe: Option<u8> },
+    No { from: u8, to: u8 },
+    /// No dish is free, or they are playing.
+    Busy(u8),
+    Over {
+        site: u8,
+        kind: Kind,
+        won: u8,
+        /// Who, side, level, and what they did.
+        tops: Vec<(Who, u8, u8, Tally)>,
+        /// Of these a winner takes one.
+        stake: Vec<Id>,
+    },
+    Gave { from: u8, to: u8, part: Id },
+}
+
+/// A dish where somebody waits for others.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Queue {
+    pub site: u8,
+    pub arena: u8,
+    pub who: Vec<u8>,
+    pub left: f32,
+}
+
+/// All there is to know, as the host has it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Shared {
+    pub at: f64,
+    pub battles: Vec<(u32, Battle)>,
+    pub queues: Vec<Queue>,
+    /// How often the BIG ONE fell, and how long it still sleeps.
+    pub giant: u8,
+    pub sleep: f32,
+}
+
+#[derive(Clone)]
+struct Offer {
+    from: u8,
+    to: u8,
+    /// One of the town, for two against two.
+    foe: Option<u8>,
+    beaten: u8,
+    arena: u8,
+    left: f32,
+}
+
+#[derive(Default)]
+struct Host {
+    cards: HashMap<u8, Card>,
+    offers: Vec<Offer>,
+    minds: HashMap<(u32, usize), Mind>,
+    told: Vec<u32>,
+    next: u32,
+    seed: u64,
+}
+
+/// What one stands next to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Near {
+    Folk(u8),
+    Friend(u8),
+    Dish(u8),
+    Shop(Shop),
+    Crate(u8),
+    /// Somebody who only lives here.
+    Passer(u8),
+}
+
+/// How a battle ended for this player.
+#[derive(Clone, Debug)]
+pub struct Last {
+    pub kind: Kind,
+    pub won: bool,
+    pub reward: Reward,
+    pub tally: Tally,
+    /// Three of their parts: one may be taken.
+    pub prize: Vec<Id>,
+    pub taken: Option<Id>,
+    pub badge: Option<usize>,
+    /// What losing cost.
+    pub lost: i64,
+}
+
+/// Things to be told about at the edge of the screen, and heard.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Found(Found),
+    Busy,
+    No(u8),
+    Gave(u8, Id),
+    /// Watching pays a little.
+    Watched(i64),
+    Won(String),
+    Begins,
+    /// A court no map shows.
+    Court(usize),
+    Paid(String),
+    Rank(usize),
+}
+
+#[derive(Resource, Default)]
+pub struct Town {
+    pub no: u32,
+    pub t: f32,
+    pub me: Walker,
+    pub all: Shared,
+    host: Host,
+    pub others: Vec<(u8, Pose)>,
+    pub folk: Vec<Local>,
+    pub near: Option<Near>,
+    /// Whom a page is about.
+    pub talk: Option<Near>,
+    /// Friends who want to play: who, against whom, and how long they still wait.
+    pub asks: Vec<(u8, Option<u8>, f32)>,
+    /// This frame: in which battle, and what.
+    pub fx: Vec<(usize, Fx)>,
+    seen: HashMap<u32, u32>,
+    /// What a guest pressed lately, and when.
+    pressed: Vec<(f64, Press, f32)>,
+    sent: Hands,
+    sent_at: f32,
+    /// How far each top is drawn from where it is, after a correction.
+    pub slip: HashMap<(u32, usize), Vec2>,
+    pub last: Option<Last>,
+    pub events: Vec<Event>,
+    card: Option<Card>,
+    /// Watching the battle at this dish from above.
+    pub watch: Option<u8>,
+    /// Where the camera is around a dish.
+    pub orbit: Vec2,
+    /// Crates that are out now, and those this player opened.
+    pub crates: Vec<(u8, Vec2, bool)>,
+    epoch: i64,
+    pub bot: Option<Mind>,
+    /// What a passer-by just said to this player, and how long it still hangs in the air.
+    pub word: Option<(usize, &'static str, f32)>,
+    /// The one last asked for a battle was itching for one.
+    pub eager: bool,
+    /// How long the way out of a battle has been held.
+    pub leaving: f32,
+    /// Seconds since the last battle of this player began.
+    pub since: f32,
+}
+
+/// The battle somebody is in, and which top is theirs.
+pub fn seat(all: &Shared, who: Who) -> Option<(usize, usize)> {
+    all.battles.iter().enumerate().find_map(|(b, (_, x))| x.seat(who).map(|i| (b, i)))
+}
+
+/// Where whoever plays this top stands.
+pub fn stand(b: &Battle, i: usize) -> Vec2 {
+    let far = if b.tops[i].who == Who::Giant { DISH_ROOM + 1.6 } else { DISH_ROOM + 0.55 };
+    CITY.dishes[b.site as usize % SITES] + b.place(i) * far
+}
+
+impl Town {
+    pub fn mine(&self, me: u8) -> Option<(usize, usize)> {
+        seat(&self.all, Who::Player(me))
+    }
+    /// The battle at a dish.
+    pub fn at(&self, site: u8) -> Option<usize> {
+        self.all.battles.iter().position(|b| b.1.site == site)
+    }
+    pub fn queue(&self, site: u8) -> Option<&Queue> {
+        self.all.queues.iter().find(|q| q.site == site)
+    }
+    /// From here on chance falls the same way each time.
+    pub fn seed(&mut self, seed: u64) {
+        (self.host.seed, self.host.next) = (seed, 0);
+    }
+    /// Puts these at a dish at once, whatever is there: for scripts.
+    pub fn put_on(&mut self, site: u8, arena: u8, kind: Kind, players: Vec<(Who, Card, u8)>) {
+        self.all.battles.retain(|b| b.1.site != site);
+        start(&mut self.host, &mut self.all, site, arena, kind, players);
+    }
+    pub fn playing(&self, who: Who) -> bool {
+        seat(&self.all, who).is_some()
+    }
+}
+
+pub fn run(mut r: ResMut<Town>, mut room: ResMut<Room>, play: Res<Play>, mut profile: ResMut<Profile>, mut shakes: Option<ResMut<oz_arcade::controls::Shakes>>, time: Res<Time>, mut shell: Option<ResMut<Shell>>) {
+    let r = &mut *r;
+    if r.no != room.round() || r.folk.is_empty() {
+        let bot = r.bot.take();
+        *r = Town { no: room.round(), bot, folk: vec![Local::default(); FOLK], ..default() };
+        r.host.seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_micros() as u64);
+        r.me.at.x = room.me as f32 * 1.6 * if room.me.is_multiple_of(2) { 1.0 } else { -1.0 };
+    }
+    let dt = time.delta_secs().min(0.05);
+    r.t = room.time() as f32;
+    r.fx.clear();
+    r.events.clear();
+    r.others = room.others();
+    r.since += dt;
+    if let Some(w) = &mut r.word {
+        w.2 -= dt;
+    }
+    r.word = r.word.filter(|w| w.2 > 0.0);
+    r.asks.iter_mut().for_each(|a| a.2 -= dt);
+    r.asks.retain(|a| a.2 > 0.0);
+    // Whoever has no top yet chooses one before anything else.
+    if !purse::begun(&profile) {
+        if let Some(shell) = &mut shell && shell.page() != Some(Page::Game(pages::START)) {
+            shell.show(&[Page::Game(pages::START)]);
+        }
+        if r.bot.is_some() || shell.is_none() {
+            purse::begin(&mut profile, room.me as usize);
+        }
+    }
+    let card = purse::card(&profile);
+    if purse::begun(&profile) && r.card != Some(card) {
+        r.card = Some(card);
+        room.say(&Say::Card(card));
+    }
+    let was = r.mine(room.me).map(|(b, _)| r.all.battles[b].0);
+    if room.hosting() {
+        host(r, &mut room, dt);
+    } else {
+        guest(r, &mut room, dt);
+    }
+    // What is new in each battle.
+    for (n, (id, b)) in r.all.battles.iter().enumerate() {
+        let seen = r.seen.entry(*id).or_insert_with(|| b.log.last().map_or(0, |l| l.0));
+        r.fx.extend(b.log.iter().filter(|l| l.0 > *seen).map(|l| (n, l.1)));
+        *seen = b.log.last().map_or(*seen, |l| l.0);
+    }
+    r.slip.retain(|_, s| {
+        *s *= (-dt * 9.0).exp();
+        s.length_squared() > 1e-5
+    });
+    let mine = r.mine(room.me);
+    if let Some((b, _)) = mine && was != Some(r.all.battles[b].0) {
+        (r.since, r.watch, r.orbit) = (0.0, None, Vec2::ZERO);
+        r.events.push(Event::Begins);
+        r.asks.clear();
+        if let Some(shell) = &mut shell {
+            shell.close();
+        }
+    }
+    let news = room.news::<News>();
+    for n in news {
+        hear(r, n, &mut room, &mut profile, shell.as_deref_mut());
+    }
+    // A prize nobody chose is not lost.
+    if let (Some(shell), Some(last)) = (&mut shell, &mut r.last)
+        && !last.prize.is_empty() && last.taken.is_none() && shell.page() != Some(Page::Game(pages::RESULT))
+    {
+        take(last, 0, &mut profile);
+    }
+    let busy = shell.as_ref().is_some_and(|s| s.busy());
+    match mine {
+        Some((b, i)) => fight(r, b, i, &mut room, &play, dt),
+        None => walk(r, &mut room, &play, &mut profile, dt, busy, shell.as_deref_mut()),
+    }
+    if mine.is_none() && !busy && purse::begun(&profile) && r.watch.is_none() {
+        look_about(r, &mut room, &mut profile, shell.as_deref_mut());
+    }
+    people(r, dt);
+    crates(r, &profile);
+    let does = r.mine(room.me).map(|(b, i)| {
+        let b = &r.all.battles[b].1;
+        match b.stage {
+            Stage::Over(t) | Stage::Fall(t, _) => if t == b.tops[i].team { Does::Cheers } else { Does::Sulks },
+            _ => Does::Plays,
+        }
+    });
+    room.pose(&r.me.pose(does, purse::level(&profile).0));
+    if let Some(s) = &mut shakes {
+        rumble(r, &room, s);
+    }
+}
+
+/// Everything the hands should feel.
+fn rumble(r: &Town, room: &Room, shakes: &mut oz_arcade::controls::Shakes) {
+    use crate::battle::What;
+    let Some((b, i)) = r.mine(room.me) else { return };
+    for (n, fx) in &r.fx {
+        if *n != b {
+            continue;
+        }
+        let near = fx.who as usize == i;
+        let k = match fx.what {
+            What::Perfect if near => (0.5, 0.2),
+            What::Rip if near => (0.3, 0.1),
+            What::Smash => (0.35 + fx.k * 0.3, 0.14),
+            What::Parry => (0.8, 0.16),
+            What::Slam => (0.8, 0.2),
+            What::Block => (0.3, 0.08),
+            What::Burst | What::Out => (1.0, 0.4),
+            What::Power if near => (0.6, 0.25),
+            _ => continue,
+        };
+        shakes.0.push((k.0.min(1.0), k.1));
+    }
+}
+
+// ---- What this player does ------------------------------------------------------------------------
+
+fn fight(r: &mut Town, b: usize, i: usize, room: &mut Room, play: &Play, dt: f32) {
+    let battle = &r.all.battles[b].1;
+    let place = stand(battle, i);
+    let c = CITY.dishes[battle.site as usize % SITES];
+    // It stands at its side of the dish and looks across.
+    let to = (c - place).normalize_or(Vec2::X);
+    r.me.at = place.extend(0.0).xzy();
+    r.me.vel = Vec3::ZERO;
+    r.me.yaw = (-to.x).atan2(-to.y);
+    r.me.look = Vec2::new(r.me.yaw, -0.2);
+    r.orbit.x = (r.orbit.x - play.look.x).clamp(-1.1, 1.1);
+    r.orbit.y = (r.orbit.y + play.look.y).clamp(-0.45, 0.45);
+    if play.look.length() < 1e-4 {
+        r.orbit *= (-dt * 0.35).exp();
+    }
+    let turned = Quat::from_rotation_y(r.me.yaw + r.orbit.x) * Vec3::new(play.step.x, 0.0, -play.step.y);
+    let mut hands = Hands { steer: turned.xz(), guard: play.held(GUARD) };
+    let mut presses: Vec<Press> = [(DASH, Press::Dash), (SLAM, Press::Slam), (POWER, Press::Power), (TRICK, Press::Trick)].into_iter().filter(|(d, _)| play.hit(*d)).map(|(_, p)| p).collect();
+    let needle = battle.needle();
+    if let Some(bot) = &mut r.bot {
+        let (h, p) = bot.hands(battle, i, dt);
+        hands = h;
+        presses.extend(p);
+    }
+    // The way out: held for a moment, so nobody leaves by accident.
+    r.leaving = if play.held(BAG) { r.leaving + dt } else { 0.0 };
+    if r.leaving > LEAVES {
+        r.leaving = 0.0;
+        room.say(&Say::Leave);
+    }
+    // Steering goes out when it changed, a guard at once.
+    r.sent_at += dt;
+    if hands.guard != r.sent.guard || (hands.steer.distance(r.sent.steer) > 0.06 && r.sent_at > 0.033) {
+        (r.sent, r.sent_at) = (hands, 0.0);
+        room.say(&Say::Hands(hands));
+    }
+    for p in presses {
+        room.say(&Say::Press(p, needle));
+        if !room.hosting() {
+            r.pressed.push((room.time(), p, needle));
+            press(&mut r.all.battles[b].1, i, p, needle);
+        }
+    }
+    if !room.hosting() {
+        r.all.battles[b].1.tops[i].hands = hands;
+    }
+    r.me.stride = 0.0;
+}
+
+fn press(b: &mut Battle, i: usize, p: Press, needle: f32) {
+    if b.stage == Stage::Rip {
+        if p == Press::Dash && b.t > 0.25 {
+            b.rip(i, needle);
+        }
+    } else {
+        b.press(i, p);
+    }
+}
+
+fn walk(r: &mut Town, room: &mut Room, play: &Play, profile: &mut Profile, dt: f32, busy: bool, mut shell: Option<&mut Shell>) {
+    if let Some(site) = r.watch {
+        // From above: moving leaves.
+        r.orbit.x -= play.look.x;
+        r.orbit.y = (r.orbit.y + play.look.y).clamp(-0.45, 0.45);
+        if play.step.length() > 0.5 || play.hit(DASH) || play.hit(SLAM) || r.at(site).is_none() {
+            r.watch = None;
+        }
+        return;
+    }
+    r.me.step(play.step, play.look, play.held(GUARD), play.hit(DASH), dt);
+    r.near = nearest(r, room);
+    if busy {
+        return;
+    }
+    if play.hit(TRICK) {
+        match r.asks.pop() {
+            Some((from, ..)) => room.say(&Say::Yes(from)),
+            None => r.me.wave = 2.0,
+        }
+    }
+    let mut open = |r: &mut Town, near: Near, page: u8| {
+        r.talk = Some(near);
+        if let Some(shell) = &mut shell {
+            shell.go(Page::Game(page));
+        }
+    };
+    if play.hit(BAG) {
+        open(r, Near::Shop(Shop::Bench), pages::BAG);
+        return;
+    }
+    if play.hit(SLAM) && let Some(near) = r.near {
+        match near {
+            Near::Folk(_) | Near::Friend(_) => open(r, near, pages::TALK),
+            Near::Shop(shop) => open(r, near, [pages::PACK_SHOP, pages::PARTS, pages::DISH_SHOP, pages::BENCH, pages::CAFE][shop as usize]),
+            Near::Dish(site) => {
+                if r.at(site).is_some() {
+                    (r.watch, r.orbit) = (Some(site), Vec2::ZERO);
+                } else {
+                    room.say(&Say::Join { site, arena: purse::my_arena(profile) });
+                }
+            }
+            Near::Passer(n) => {
+                let k = r.t as usize + n as usize * 7;
+                r.word = Some((n as usize, folk::CHATTER[k % folk::CHATTER.len()], 3.5));
+            }
+            Near::Crate(n) => {
+                let mut rng = Rng::new(r.host.seed ^ (n as u64) << 20 ^ r.t.to_bits() as u64);
+                if let Some(found) = purse::crate_open(profile, n as usize, r.epoch, &mut rng) {
+                    r.events.push(Event::Found(found));
+                    profile.save();
+                }
+            }
+        }
+    }
+}
+
+/// What the town has to tell: a court nobody drew, and the next page of the story.
+fn look_about(r: &mut Town, room: &mut Room, profile: &mut Profile, shell: Option<&mut Shell>) {
+    let me = r.me.at.xz();
+    for k in 0..folk::ALLEYS {
+        if !purse::court(profile, k) && CITY.dishes[city::HIDDEN + k].distance(me) < city::room(city::HIDDEN + k) {
+            profile.set(&format!("court{k}"), 1);
+            profile.set("rep", purse::rep(profile) + 6);
+            r.events.push(Event::Court(k));
+            profile.save();
+        }
+    }
+    if let Some(shell) = shell && story::turn(profile) {
+        if let Some(paid) = story::paid(profile) {
+            r.events.push(Event::Paid(paid));
+        }
+        profile.save();
+        // (Told once it is seen, however it is put away.)
+        profile.set("chapter_told", 1);
+        shell.show(&[Page::Game(pages::TALE)]);
+    }
+    let _ = room;
+}
+
+fn nearest(r: &Town, room: &Room) -> Option<Near> {
+    let me = r.me.at.xz();
+    let mut best: Option<(f32, Near)> = None;
+    let mut look = |at: Vec2, reach: f32, near: Near| {
+        let k = at.distance(me) / reach;
+        if k < 1.0 && best.is_none_or(|b| k < b.0) {
+            best = Some((k, near));
+        }
+    };
+    for (n, f) in r.folk.iter().enumerate() {
+        if !r.playing(Who::Trainer(n as u8)) {
+            look(f.at, 2.7, Near::Folk(n as u8));
+        }
+    }
+    for (id, p) in &r.others {
+        if !r.playing(Who::Player(*id)) && room.seat(*id).is_some_and(|s| s.here) {
+            look(p.at.xz(), 2.7, Near::Friend(*id));
+        }
+    }
+    for (n, at) in CITY.dishes.iter().enumerate() {
+        look(*at, DISH_ROOM + 1.3, Near::Dish(n as u8));
+    }
+    for s in &CITY.shops {
+        look(s.door, 2.6, Near::Shop(s.kind));
+    }
+    for (n, at, open) in &r.crates {
+        if !open {
+            look(*at, 2.0, Near::Crate(*n));
+        }
+    }
+    if best.is_none() {
+        let mut look = |at: Vec2, reach: f32, near: Near| {
+            let k = at.distance(me) / reach;
+            if k < 1.0 && best.is_none_or(|b| k < b.0) {
+                best = Some((k, near));
+            }
+        };
+        for n in 0..folk::PASSERS {
+            look(folk::passer(n, r.t).at, 1.9, Near::Passer(n as u8));
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Takes one of the parts that were at stake.
+pub fn take(last: &mut Last, n: usize, profile: &mut Profile) {
+    if last.taken.is_none() && let Some(id) = last.prize.get(n) {
+        last.taken = Some(*id);
+        purse::gain(profile, *id);
+        profile.save();
+    }
+}
+
+fn hear(r: &mut Town, n: News, room: &mut Room, profile: &mut Profile, shell: Option<&mut Shell>) {
+    match n {
+        News::Asked { from, to, foe } if to == room.me => {
+            r.asks.retain(|a| a.0 != from);
+            r.asks.push((from, foe, ASKING));
+        }
+        News::No { from, to } if to == room.me => r.events.push(Event::No(from)),
+        News::Busy(to) if to == room.me => r.events.push(Event::Busy),
+        News::Gave { from, to, part } if to == room.me => {
+            purse::gain(profile, part);
+            profile.save();
+            r.events.push(Event::Gave(from, part));
+        }
+        News::Over { site, kind, won, tops, stake } => {
+            let me = tops.iter().find(|t| t.0 == Who::Player(room.me));
+            let winners: Vec<String> = tops.iter().filter(|t| t.1 == won).map(|t| name(t.0, room)).collect();
+            let worth = |team: u8| tops.iter().filter(|t| t.1 != team).map(|t| t.2).max().unwrap_or(1);
+            let Some((_, team, _, tally)) = me else {
+                if r.me.at.xz().distance(CITY.dishes[site as usize % SITES]) < NEAR {
+                    let paid = 6 + worth(255) as i64;
+                    purse::earn(profile, paid);
+                    r.events.push(Event::Won(winners.join(" AND ")));
+                    r.events.push(Event::Watched(paid));
+                }
+                return;
+            };
+            let win = *team == won;
+            let pay = if let Kind::Trainer(foe) = kind { if win { purse::pays(foe, r.eager) } else { 1.0 } } else { 1.0 };
+            let fee = match kind { Kind::Trainer(_) => 1.0, Kind::Friends => 0.8, Kind::Open => 1.1, Kind::Giant(_) => 1.6 };
+            let mut last = Last { kind, won: win, reward: purse::settle(profile, win, worth(*team), tally, fee, pay), tally: *tally, prize: Vec::new(), taken: None, badge: None, lost: 0 };
+            if let Kind::Trainer(foe) = kind {
+                let (rep, up) = purse::fame(profile, foe, win, r.eager);
+                (last.reward.rep, last.reward.rank) = (rep, up.then(|| purse::rank(profile)));
+                if up {
+                    r.events.push(Event::Rank(purse::rank(profile)));
+                }
+                if win && folk::side(foe) == folk::Side::Alley {
+                    profile.set("alleys", profile.get("alleys") + 1);
+                }
+                if !win {
+                    last.lost = purse::wager(profile, foe);
+                    purse::pay(profile, last.lost);
+                }
+            }
+            match kind {
+                Kind::Trainer(foe) if win => {
+                    let before = purse::beaten(profile, foe);
+                    last.prize = stake;
+                    profile.set(&format!("beat{foe}"), before + 1);
+                    profile.set(&format!("rest{foe}"), city::epoch() + 1);
+                    if folk::champion(foe) && before == 0 && foe != LAST {
+                        last.badge = Some(folk::district(foe));
+                    }
+                    let pack = if foe == LAST { Some(4) } else if folk::champion(foe) { Some(2) } else { None };
+                    if let Some(k) = pack.filter(|_| before == 0) {
+                        profile.set(&format!("pack{k}"), purse::free_packs(profile, k) + 1);
+                        last.reward.packs.push(k);
+                    }
+                }
+                Kind::Giant(tier) if win => {
+                    let k = if tier % 4 == 3 { 3 } else if tier % 2 == 1 { 2 } else { 1 };
+                    profile.set(&format!("pack{k}"), purse::free_packs(profile, k) + 1);
+                    last.reward.packs.push(k);
+                    profile.set("giants", profile.get("giants") + 1);
+                }
+                _ => {}
+            }
+            profile.save();
+            r.last = Some(last);
+            r.eager = false;
+            if let Some(shell) = shell {
+                shell.show(&[Page::Game(pages::RESULT)]);
+            } else if let Some(last) = &mut r.last {
+                take(last, 0, profile);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Three of the parts somebody plays with: the best, and two more.
+fn stake(card: &Card, seed: u64) -> Vec<Id> {
+    let mut parts = card.build.parts.to_vec();
+    let mut rng = Rng::new(seed);
+    parts.sort_by_key(|p| std::cmp::Reverse(p.part().rare));
+    let mut out = vec![parts.remove(0)];
+    while out.len() < 3 {
+        out.push(parts.swap_remove(rng.below(parts.len())));
+    }
+    debug_assert!(out.len() < SLOTS);
+    out
+}
+
+pub fn name(who: Who, room: &Room) -> String {
+    match who {
+        Who::Player(id) => room.name(id),
+        Who::Trainer(n) | Who::Bot(n) => folk::person(n).name.into(),
+        Who::Giant => "THE BIG ONE".into(),
+    }
+}
+
+// ---- The host ---------------------------------------------------------------------------------------
+
+fn host(r: &mut Town, room: &mut Room, dt: f32) {
+    let here: Vec<u8> = room.here().collect();
+    let said: Vec<(u8, Say)> = room.hear();
+    let (h, all) = (&mut r.host, &mut r.all);
+    for (id, say) in said {
+        let playing = seat(all, Who::Player(id));
+        match say {
+            Say::Card(card) => {
+                if let Some(card) = card.honest() {
+                    h.cards.insert(id, card);
+                }
+            }
+            Say::Hands(hands) => {
+                if let Some((b, i)) = playing && hands.steer.is_finite() {
+                    all.battles[b].1.tops[i].hands = Hands { steer: hands.steer.clamp_length_max(1.0), ..hands };
+                }
+            }
+            Say::Press(p, needle) => {
+                if let Some((b, i)) = playing {
+                    press(&mut all.battles[b].1, i, p, if needle.is_finite() { needle } else { 0.0 });
+                }
+            }
+            Say::Leave => leave(h, all, id),
+            Say::Duel { foe, beaten, arena } if playing.is_none() => {
+                let ok = (foe as usize) < FOLK && seat(all, Who::Trainer(foe)).is_none() && h.cards.contains_key(&id);
+                if !ok || !begin(h, all, Kind::Trainer(foe), vec![(Who::Player(id), 0), (Who::Trainer(foe), 1)], Place { arena, near: city::home(foe), site: None }, beaten) {
+                    room.tell(&News::Busy(id));
+                }
+            }
+            Say::Pair { foe, beaten, with, arena } if playing.is_none() && with != id => {
+                h.offers.retain(|o| o.from != id);
+                h.offers.push(Offer { from: id, to: with, foe: Some(foe % FOLK as u8), beaten, arena, left: ASKING });
+                room.tell(&News::Asked { from: id, to: with, foe: Some(foe) });
+            }
+            Say::Ask { to, arena } if playing.is_none() && to != id => {
+                h.offers.retain(|o| o.from != id);
+                h.offers.push(Offer { from: id, to, foe: None, beaten: 0, arena, left: ASKING });
+                room.tell(&News::Asked { from: id, to, foe: None });
+            }
+            Say::Yes(from) if playing.is_none() => {
+                let Some(n) = h.offers.iter().position(|o| o.from == from && o.to == id) else { continue };
+                let o = h.offers.remove(n);
+                let near = o.foe.map_or(r.me.at.xz(), city::home);
+                let ok = seat(all, Who::Player(from)).is_none()
+                    && match o.foe {
+                        None => begin(h, all, Kind::Friends, vec![(Who::Player(from), 0), (Who::Player(id), 1)], Place { arena: o.arena, near, site: None }, 0),
+                        Some(foe) => {
+                            // Their neighbour comes along.
+                            let other = if foe == LAST { LAST - 1 } else { foe ^ 1 };
+                            seat(all, Who::Trainer(foe)).is_none() && seat(all, Who::Trainer(other)).is_none() && begin(h, all, Kind::Trainer(foe), vec![(Who::Player(from), 0), (Who::Trainer(foe), 1), (Who::Player(id), 0), (Who::Trainer(other), 1)], Place { arena: o.arena, near, site: None }, o.beaten)
+                        }
+                    };
+                if !ok {
+                    room.tell(&News::Busy(id));
+                    room.tell(&News::Busy(from));
+                }
+            }
+            Say::No(from) => {
+                h.offers.retain(|o| !(o.from == from && o.to == id));
+                room.tell(&News::No { from: id, to: from });
+            }
+            Say::Join { site, arena } if playing.is_none() && (site as usize) < SITES && all.battles.iter().all(|b| b.1.site != site) => {
+                if site == 0 && all.sleep > 0.0 {
+                    continue;
+                }
+                all.queues.iter_mut().for_each(|q| q.who.retain(|w| *w != id));
+                match all.queues.iter_mut().find(|q| q.site == site) {
+                    Some(q) if q.who.len() < 4 => q.who.push(id),
+                    Some(_) => {}
+                    None => all.queues.push(Queue { site, arena: if site == 0 { GRAND } else { arena.min(GRAND - 1) }, who: vec![id], left: if site != 0 { GATHER } else if here.len() > 1 { GATHER_GIANT } else { 4.0 } }),
+                }
+            }
+            Say::Give { to, part } if part.real() && here.contains(&to) => room.tell(&News::Gave { from: id, to, part }),
+            _ => {}
+        }
+    }
+    // Whoever is gone leaves their top to the town.
+    let gone: Vec<u8> = all.battles.iter().flat_map(|b| &b.1.tops).filter_map(|t| if let Who::Player(id) = t.who { Some(id) } else { None }).filter(|id| !here.contains(id)).collect();
+    gone.into_iter().for_each(|id| leave(h, all, id));
+    h.offers.iter_mut().for_each(|o| o.left -= dt);
+    h.offers.retain(|o| o.left > 0.0);
+    all.sleep = (all.sleep - dt).max(0.0);
+    for q in &mut all.queues {
+        q.left -= dt;
+        q.who.retain(|w| here.contains(w));
+        if q.who.len() >= 4 {
+            q.left = q.left.min(0.5);
+        }
+    }
+    let ready: Vec<Queue> = all.queues.iter().filter(|q| q.left <= 0.0 && !q.who.is_empty()).cloned().collect();
+    all.queues.retain(|q| q.left > 0.0 && !q.who.is_empty());
+    for q in ready {
+        crowd(h, all, q);
+    }
+    // The battles themselves.
+    let mut over = Vec::new();
+    for (id, b) in &mut all.battles {
+        for i in 0..b.tops.len() {
+            if let Some(mind) = h.minds.get_mut(&(*id, i)) {
+                let (hands, press) = mind.hands(b, i, dt);
+                b.tops[i].hands = hands;
+                if let Some(p) = press {
+                    b.press(i, p);
+                }
+            }
+        }
+        b.step(dt);
+        if let Stage::Over(won) = b.stage && b.t > OVER_SECONDS - 0.6 && !h.told.contains(id) {
+            h.told.push(*id);
+            if let Kind::Giant(_) = b.kind {
+                all.sleep = SLEEP;
+                if won == 0 {
+                    all.giant = all.giant.saturating_add(1);
+                }
+            }
+            room.tell(&News::Over { stake: b.tops.iter().find(|t| matches!(t.who, Who::Trainer(_))).map_or(Vec::new(), |t| stake(&t.card, *id as u64)), site: b.site, kind: b.kind, won, tops: b.tops.iter().map(|t| (t.who, t.team, t.card.level, t.tally)).collect() });
+        }
+        if b.over() && b.t > OVER_SECONDS {
+            over.push(*id);
+        }
+    }
+    all.battles.retain(|b| !over.contains(&b.0));
+    h.minds.retain(|k, _| !over.contains(&k.0));
+    all.at = room.time();
+    room.publish(|| all.clone());
+}
+
+/// A player walks away: alone against the town that ends it, else somebody plays on for them.
+fn leave(h: &mut Host, all: &mut Shared, id: u8) {
+    all.queues.iter_mut().for_each(|q| q.who.retain(|w| *w != id));
+    let Some((b, i)) = seat(all, Who::Player(id)) else { return };
+    let (no, battle) = &mut all.battles[b];
+    if battle.tops.iter().filter(|t| matches!(t.who, Who::Player(_))).count() < 2 {
+        let no = *no;
+        all.battles.remove(b);
+        h.minds.retain(|k, _| k.0 != no);
+    } else {
+        battle.tops[i].who = Who::Bot(id);
+        h.minds.insert((*no, i), Mind::new(0.2, h.seed + id as u64));
+    }
+}
+
+/// Where a battle is wanted: near there, or at just that dish.
+struct Place {
+    arena: u8,
+    near: Vec2,
+    site: Option<u8>,
+}
+
+/// Puts a battle on, unless no dish is free. The town plays as well as if beaten so often.
+fn begin(h: &mut Host, all: &mut Shared, kind: Kind, who: Vec<(Who, u8)>, place: Place, beaten: u8) -> bool {
+    // (Not on the plaza: that one is the BIG ONE's, and the CORDMASTER's.)
+    let first = if kind == Kind::Trainer(LAST) { 0 } else { 1 };
+    let free = |n: &usize| all.battles.iter().all(|b| b.1.site as usize != *n) && all.queues.iter().all(|q| q.site as usize != *n);
+    let near = |n: &usize| CITY.dishes[*n].distance(place.near);
+    // (Hidden courts are for those who live there.)
+    let hidden = matches!(kind, Kind::Trainer(f) if folk::side(f) == folk::Side::Alley);
+    let last = if hidden { SITES } else { city::HIDDEN };
+    let Some(site) = place.site.or_else(|| (first..last).filter(free).min_by(|a, b| near(a).total_cmp(&near(b))).map(|n| n as u8)) else { return false };
+    let top = who.iter().filter_map(|w| if let Who::Player(id) = w.0 { h.cards.get(&id) } else { None }).map(|c| c.level).max().unwrap_or(1);
+    let card = |w: Who| {
+        let seed = h.seed + h.next as u64;
+        Some(match w {
+            Who::Player(id) => *h.cards.get(&id)?,
+            Who::Trainer(n) => folk::card(n, beaten as i64),
+            Who::Bot(n) => folk::card_like(top.max(2) - 1 + n % 3, folk::HOMES[n as usize % 6], seed + n as u64, false),
+            Who::Giant => folk::card_like((top + all.giant.min(20)).min(purse::TOP_LEVEL), folk::HOMES[all.giant as usize % 6], seed, true),
+        })
+    };
+    let Some(players) = who.into_iter().map(|(w, team)| Some((w, card(w)?, team))).collect::<Option<Vec<_>>>() else { return false };
+    start(h, all, site, place.arena, kind, players);
+    true
+}
+
+fn start(h: &mut Host, all: &mut Shared, site: u8, arena: u8, kind: Kind, players: Vec<(Who, Card, u8)>) {
+    h.next += 1;
+    let id = h.next;
+    for (i, (who, card, _)) in players.iter().enumerate() {
+        if !matches!(who, Who::Player(_)) {
+            h.minds.insert((id, i), Mind::new(folk::skill(card.level), h.seed + id as u64 * 17 + i as u64));
+        }
+    }
+    all.battles.push((id, Battle::new(site, arena, kind, players, h.seed + id as u64 * 101)));
+}
+
+/// An open dish is full, or has waited long enough: the town fills it up.
+fn crowd(h: &mut Host, all: &mut Shared, q: Queue) {
+    let mut who: Vec<(Who, u8)> = q.who.iter().filter(|id| h.cards.contains_key(id)).map(|id| (Who::Player(*id), 0)).collect();
+    if who.is_empty() {
+        return;
+    }
+    let mut rng = Rng::new(h.seed + h.next as u64 * 7);
+    let fill = if q.site == 0 { 3 } else { 4 };
+    while who.len() < fill {
+        let n = rng.below(FOLK - 1) as u8;
+        if who.iter().all(|w| w.0 != Who::Bot(n)) {
+            who.push((Who::Bot(n), 0));
+        }
+    }
+    let kind = if q.site == 0 {
+        who.push((Who::Giant, 1));
+        Kind::Giant(all.giant)
+    } else {
+        who.iter_mut().enumerate().for_each(|(i, w)| w.1 = i as u8);
+        Kind::Open
+    };
+    begin(h, all, kind, who, Place { arena: q.arena, near: Vec2::ZERO, site: Some(q.site) }, 0);
+}
+
+// ---- A guest ----------------------------------------------------------------------------------------
+
+fn guest(r: &mut Town, room: &mut Room, dt: f32) {
+    let now = room.time();
+    let line = room.seat(room.me).map_or(0.0, |s| s.ping as f64 / 2000.0);
+    let Some((_, mut all)) = room.learn::<Shared>() else {
+        // Until the next word of the host, on by itself.
+        for (_, b) in &mut r.all.battles {
+            b.step(dt);
+        }
+        r.all.queues.iter_mut().for_each(|q| q.left -= dt);
+        return;
+    };
+    r.pressed.retain(|p| now - p.0 < 1.0);
+    for (id, b) in &mut all.battles {
+        let old = r.all.battles.iter().find(|x| x.0 == *id).map(|x| &x.1);
+        match old {
+            Some(old) => b.ready_like(old),
+            None => b.ready(),
+        }
+        let me = b.seat(Who::Player(room.me));
+        if let (Some(i), Some(old)) = (me, old) && let Some(t) = old.tops.get(i) {
+            b.tops[i].hands = t.hands;
+        }
+        // Forward to now, with what the host has not heard of yet.
+        let mut at = all.at;
+        let end = now.min(all.at + AHEAD as f64);
+        let mut mine: Vec<&(f64, Press, f32)> = r.pressed.iter().filter(|p| p.0 > all.at - line).collect();
+        while at < end {
+            const STEP: f64 = 1.0 / 60.0;
+            if let Some(i) = me {
+                while mine.first().is_some_and(|p| p.0 <= at + STEP) {
+                    let p = mine.remove(0);
+                    press(b, i, p.1, p.2);
+                }
+            }
+            let step = STEP.min(end - at);
+            b.step(step as f32);
+            at += step;
+        }
+        if let Some(old) = old {
+            for (i, (t, o)) in b.tops.iter().zip(&old.tops).enumerate() {
+                let slip = r.slip.entry((*id, i)).or_default();
+                *slip += o.pos - t.pos;
+                if slip.length() > 1.4 {
+                    *slip = Vec2::ZERO;
+                }
+            }
+        }
+        // (What both saw happen is not told twice; what only the host saw is told now.)
+        if let (Some(seen), Some(last)) = (r.seen.get_mut(id), b.log.last()) {
+            *seen = (*seen).min(last.0);
+        }
+    }
+    r.all = all;
+}
+
+// ---- The town --------------------------------------------------------------------------------------
+
+/// The people walk about, play, and come to watch.
+fn people(r: &mut Town, dt: f32) {
+    let mut spots: HashMap<u8, usize> = HashMap::new();
+    for n in 0..FOLK {
+        let (home, yaw, _) = folk::stroll(n as u8, r.t);
+        let playing = seat(&r.all, Who::Trainer(n as u8)).or_else(|| seat(&r.all, Who::Bot(n as u8)));
+        let face = |from: Vec2, to: Vec2| (from.x - to.x).atan2(from.y - to.y);
+        if let Some((b, i)) = playing {
+            let b = &r.all.battles[b].1;
+            let at = stand(b, i);
+            r.folk[n].does = Some(match b.stage {
+                Stage::Over(t) | Stage::Fall(t, _) => if t == b.tops[i].team { Does::Cheers } else { Does::Sulks },
+                _ => Does::Plays,
+            });
+            let to = face(at, CITY.dishes[b.site as usize % SITES]);
+            // (There at once: nobody waits for somebody crossing the town.)
+            (r.folk[n].at, r.folk[n].yaw, r.folk[n].pace) = (at, to, 0.0);
+            continue;
+        }
+        let near = r.all.battles.iter().map(|b| &b.1).find(|b| CITY.dishes[b.site as usize % SITES].distance(home) < 17.0);
+        if let Some(b) = near {
+            let c = CITY.dishes[b.site as usize % SITES];
+            let k = spots.entry(b.site).or_default();
+            // Between the players, around the dish.
+            let a = 0.55 + *k as f32 * 0.77;
+            *k += 1;
+            let mut way = Vec2::from_angle(a);
+            if (0..b.tops.len()).any(|i| b.place(i).dot(way) > 0.93) {
+                way = Vec2::from_angle(a + 0.38);
+            }
+            let spot = c + way * (DISH_ROOM + 1.1 + (n % 2) as f32 * 0.7);
+            r.folk[n].go(spot, face(spot, c), dt);
+            r.folk[n].at = city::bump(r.folk[n].at, 0.0);
+            r.folk[n].does = (r.folk[n].at.distance(spot) < 0.4 && matches!(b.stage, Stage::Fall(..) | Stage::Over(_)) && n % 3 != 0).then_some(Does::Cheers);
+        } else {
+            r.folk[n].does = None;
+            r.folk[n].go(home, yaw, dt);
+        }
+    }
+}
+
+fn crates(r: &mut Town, profile: &Profile) {
+    let now = city::epoch();
+    if r.epoch != now || r.crates.is_empty() {
+        r.epoch = now;
+        r.crates = city::crates(now).iter().map(|n| (*n as u8, CITY.nooks[*n], false)).collect();
+    }
+    for (n, _, open) in &mut r.crates {
+        *open = profile.get(&format!("crate{n}")) == now;
+    }
+}

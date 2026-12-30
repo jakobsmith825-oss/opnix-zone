@@ -134,7 +134,8 @@ impl Shell {
     pub fn say(&mut self, note: impl Into<String>) {
         self.note = Some((note.into(), 6.0));
     }
-    fn cursor(&self) -> usize {
+    /// Which thing on the page is under the cursor, so a page can say more about it.
+    pub fn cursor(&self) -> usize {
         self.cursors.last().copied().unwrap_or(0)
     }
     fn put(&mut self, cursor: usize) {

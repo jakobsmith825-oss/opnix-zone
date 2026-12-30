@@ -13,6 +13,8 @@ use bevy::{
     camera::{Hdr, RenderTarget, visibility::NoFrustumCulling},
     light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod, Skybox},
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    core_pipeline::prepass::{DepthPrepass, NormalPrepass},
+    pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel},
     post_process::bloom::Bloom,
     prelude::*,
     render::{
@@ -30,6 +32,16 @@ use std::{
 
 // ---- Shapes -------------------------------------------------------------------------------
 
+/// What a mesh is made of: the layer of its [`Surface`], that and [`WET`], or one of these.
+const SHINES: u32 = 99;
+const MIST: u32 = 98;
+const WET: u32 = 200;
+
+/// Whether it is light rather than a thing.
+fn airy(layer: u32) -> bool {
+    layer == SHINES || layer == MIST
+}
+
 #[derive(Default, Clone)]
 struct Skin {
     positions: Vec<[f32; 3]>,
@@ -44,7 +56,10 @@ pub struct Sculpt {
     /// By surface; the shining parts by themselves.
     solid: HashMap<u32, (Surface, Skin)>,
     shine: Skin,
+    /// Light that lies on things or hangs in the air.
+    mist: Skin,
     surface: Surface,
+    wet: bool,
     glow: f32,
     /// Everything added is placed in here first.
     pub at: Transform,
@@ -52,7 +67,7 @@ pub struct Sculpt {
 
 impl Default for Sculpt {
     fn default() -> Self {
-        Self { solid: HashMap::new(), shine: Skin::default(), surface: Surface::Plain, glow: 0.0, at: Transform::IDENTITY }
+        Self { solid: HashMap::new(), shine: Skin::default(), mist: Skin::default(), surface: Surface::Plain, wet: false, glow: 0.0, at: Transform::IDENTITY }
     }
 }
 
@@ -63,7 +78,12 @@ impl Sculpt {
 
     /// What follows is made of this.
     pub fn of(&mut self, surface: Surface) -> &mut Self {
-        (self.surface, self.glow) = (surface, 0.0);
+        (self.surface, self.glow, self.wet) = (surface, 0.0, false);
+        self
+    }
+    /// The same, but wet, or polished: lamps are mirrored in it.
+    pub fn wet(&mut self, surface: Surface) -> &mut Self {
+        self.of(surface).wet = true;
         self
     }
     /// What follows shines this many times as bright as white.
@@ -79,7 +99,7 @@ impl Sculpt {
     pub fn add(&mut self, mesh: Mesh, at: Transform, tint: Vec3) -> &mut Self {
         let m = self.at.to_matrix() * at.to_matrix();
         let turn = Mat3::from_mat4(m).inverse().transpose();
-        let skin = if self.glow > 0.0 { &mut self.shine } else { &mut self.solid.entry(self.surface.layer()).or_insert_with(|| (self.surface, Skin::default())).1 };
+        let skin = if self.glow > 0.0 { &mut self.shine } else { &mut self.solid.entry(self.surface.layer() + if self.wet { WET } else { 0 }).or_insert_with(|| (self.surface, Skin::default())).1 };
         let (Some(VertexAttributeValues::Float32x3(p)), Some(VertexAttributeValues::Float32x3(n))) = (mesh.attribute(Mesh::ATTRIBUTE_POSITION), mesh.attribute(Mesh::ATTRIBUTE_NORMAL)) else { return self };
         let first = skin.positions.len() as u32;
         skin.positions.extend(p.iter().map(|v| m.transform_point3(Vec3::from(*v)).to_array()));
@@ -94,6 +114,51 @@ impl Sculpt {
         if m.determinant() < 0.0 {
             skin.indices[start..].as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
         }
+        self
+    }
+
+    /// A soft patch of light on something: bright in the middle, nothing at the edge. It lies
+    /// across `normal`, and is `long` in one direction and `wide` in the other.
+    pub fn pool(&mut self, centre: Vec3, normal: Vec3, long: Vec3, wide: f32, tint: Vec3) -> &mut Self {
+        let side = normal.cross(long).normalize_or(Vec3::X) * wide;
+        const ROUND: usize = 20;
+        const STEPS: usize = 5;
+        let at = |step: usize, i: usize| {
+            let (r, a) = (step as f32 / STEPS as f32, i as f32 / ROUND as f32 * TAU);
+            (centre + (long * a.cos() + side * a.sin()) * r, tint * (1.0 - r).powi(2) * (1.0 + r * 2.0))
+        };
+        for step in 0..STEPS {
+            for i in 0..ROUND {
+                self.lit([at(step, i), at(step + 1, i), at(step + 1, i + 1), at(step, i + 1)]);
+            }
+        }
+        self
+    }
+    /// The light one sees in the air under a lamp, fading on its way.
+    pub fn shaft(&mut self, from: Vec3, to: Vec3, r0: f32, r1: f32, tint: Vec3) -> &mut Self {
+        let along = Quat::from_rotation_arc(Vec3::Y, (to - from).normalize_or(Vec3::Y));
+        const ROUND: usize = 14;
+        const STEPS: usize = 4;
+        let at = |step: usize, i: usize| {
+            let (k, a) = (step as f32 / STEPS as f32, i as f32 / ROUND as f32 * TAU);
+            (from.lerp(to, k) + along * Vec3::new(a.cos(), 0.0, a.sin()) * (r0 + (r1 - r0) * k), tint * (1.0 - k).powi(2))
+        };
+        for step in 0..STEPS {
+            for i in 0..ROUND {
+                self.lit([at(step, i), at(step + 1, i), at(step + 1, i + 1), at(step, i + 1)]);
+            }
+        }
+        self
+    }
+    /// A four-cornered piece of light, each corner as bright as it says.
+    pub fn lit(&mut self, corners: [(Vec3, Vec3); 4]) -> &mut Self {
+        let first = self.mist.positions.len() as u32;
+        for (p, c) in corners {
+            self.mist.positions.push(self.at.transform_point(p).to_array());
+            self.mist.normals.push([0.0, 1.0, 0.0]);
+            self.mist.colors.push([c.x, c.y, c.z, 1.0]);
+        }
+        self.mist.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
         self
     }
 
@@ -181,10 +246,12 @@ impl Sculpt {
         self
     }
 
-    fn meshes(self) -> Vec<(Option<Surface>, Mesh)> {
-        let mut out: Vec<_> = self.solid.into_values().map(|(s, skin)| (Some(s), skin.mesh(s))).collect();
-        if !self.shine.positions.is_empty() {
-            out.push((None, self.shine.mesh(Surface::Plain)));
+    fn meshes(self) -> Vec<(u32, Mesh)> {
+        let mut out: Vec<_> = self.solid.into_iter().map(|(layer, (s, skin))| (layer, skin.mesh(s))).collect();
+        for (layer, skin) in [(SHINES, self.shine), (MIST, self.mist)] {
+            if !skin.positions.is_empty() {
+                out.push((layer, skin.mesh(Surface::Plain)));
+            }
         }
         out
     }
@@ -233,10 +300,10 @@ type Key = (u8, [i16; 3], u32);
 
 impl Paint {
     /// Colors are rounded so that few materials do for everything.
-    fn key(self, surface: Option<Surface>) -> Key {
+    fn key(self, layer: u32) -> Key {
         let q = |v: Vec3| v.to_array().map(|c| if c < 1.0 { (c * 24.0).round() as i16 } else { 24 + ((c - 1.0) * 5.0).round().min(600.0) as i16 });
-        let layer = surface.map_or(99, Surface::layer);
         match self {
+            _ if layer == MIST => (0, [24; 3], layer),
             Paint::Own => (0, [24; 3], layer),
             Paint::Tint(c) => (0, q(c), layer),
             Paint::Light(c) => (1, q(deep(c)), 0),
@@ -297,6 +364,9 @@ struct Drawn(Key);
 struct Lamp;
 
 #[derive(Component)]
+struct Beamer;
+
+#[derive(Component)]
 struct Sun;
 
 struct Lit {
@@ -306,7 +376,7 @@ struct Lit {
     reach: f32,
 }
 
-type Shapes = Vec<(Option<Surface>, Handle<Mesh>)>;
+type Shapes = Vec<(u32, Handle<Mesh>)>;
 
 /// Skies being made on another thread, and those that are ready.
 type Desk = Arc<Mutex<Option<(String, SkyMaps)>>>;
@@ -317,6 +387,9 @@ pub struct Easel {
     fresh: Vec<(String, Sculpt)>,
     queue: Vec<(String, Transform, Paint, bool)>,
     lamps: Vec<Lit>,
+    spots: Vec<(Lit, Vec3, f32)>,
+    /// Darkens corners and where things touch, at the highest quality.
+    pub corners: bool,
     building: Vec<Sculpt>,
     clearing: bool,
     materials: HashMap<Key, Handle<StandardMaterial>>,
@@ -360,6 +433,11 @@ impl Easel {
     pub fn lamp(&mut self, at: Vec3, color: Vec3, power: f32, reach: f32) {
         self.lamps.push(Lit { at, color, power, reach });
     }
+    /// A floodlight that throws shadows, from here to there, `wide` in radians. The first two asked
+    /// for are lit.
+    pub fn spot(&mut self, at: Vec3, to: Vec3, color: Vec3, power: f32, reach: f32, wide: f32) {
+        self.spots.push((Lit { at, color, power, reach }, to, wide));
+    }
     /// Takes down what was built before.
     pub fn clear(&mut self) {
         self.clearing = true;
@@ -378,7 +456,7 @@ impl Easel {
             return m.clone();
         }
         let c = color_of(key);
-        let grain = Surface::ALL.get(key.2 as usize).filter(|s| **s != Surface::Plain).map(|s| {
+        let grain = Surface::ALL.get(key.2 as usize % WET as usize).filter(|s| **s != Surface::Plain).map(|s| {
             self.grains
                 .entry(key.2)
                 .or_insert_with(|| {
@@ -389,10 +467,11 @@ impl Easel {
                 })
                 .clone()
         });
-        let shiny = matches!(Surface::ALL.get(key.2 as usize), Some(Surface::Tiles | Surface::Panel | Surface::Lino | Surface::Sheet | Surface::Tread | Surface::Asphalt));
-        let base = StandardMaterial { base_color: linear(c), base_color_texture: grain.as_ref().map(|g| g.0.clone()), normal_map_texture: grain.map(|g| g.1), perceptual_roughness: if shiny { 0.38 } else { 0.72 }, reflectance: 0.35, ..default() };
+        let shiny = matches!(Surface::ALL.get(key.2 as usize % WET as usize), Some(Surface::Tiles | Surface::Panel | Surface::Lino | Surface::Sheet | Surface::Tread | Surface::Asphalt));
+        let base = StandardMaterial { base_color: linear(c), base_color_texture: grain.as_ref().map(|g| g.0.clone()), normal_map_texture: grain.map(|g| g.1), perceptual_roughness: if key.2 >= WET { 0.16 } else if shiny { 0.38 } else { 0.72 }, reflectance: if key.2 >= WET { 0.75 } else { 0.35 }, ..default() };
         let m = materials.add(match (key.0, key.2) {
-            (0, 99) | (1, _) => StandardMaterial { base_color: linear(c), unlit: true, fog_enabled: false, ..default() },
+            (_, MIST) => StandardMaterial { unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Add, cull_mode: None, ..default() },
+            (0, SHINES) | (1, _) => StandardMaterial { base_color: linear(c), unlit: true, fog_enabled: false, ..default() },
             (2, _) => StandardMaterial { base_color: linear(c), unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Add, cull_mode: None, ..default() },
             (3, _) => StandardMaterial { metallic: 0.85, perceptual_roughness: 0.28, ..base },
             _ => StandardMaterial { cull_mode: Some(Face::Back), ..base },
@@ -412,7 +491,7 @@ fn hang(commands: &mut Commands, easel: &mut Easel, meshes: &mut Assets<Mesh>, m
         for (surface, mesh) in sculpt.meshes() {
             let material = easel.material(Paint::Own.key(surface), materials, images);
             let mut e = commands.spawn((Built, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
-            if surface.is_none() {
+            if airy(surface) {
                 e.insert((NotShadowCaster, NotShadowReceiver));
             }
         }
@@ -431,8 +510,10 @@ fn paint(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     old: Query<Entity, With<Built>>,
-    mut drawn: Query<(Entity, &Drawn, &Mesh3d, &mut Transform, &mut Visibility), (Without<Lamp>, Without<Eye>)>,
-    mut lamps: Query<(&mut PointLight, &mut Transform), (With<Lamp>, Without<Eye>)>,
+    mut drawn: Query<(Entity, &Drawn, &Mesh3d, &mut Transform, &mut Visibility), (Without<Lamp>, Without<Eye>, Without<Beamer>)>,
+    mut lamps: Query<(&mut PointLight, &mut Transform), (With<Lamp>, Without<Eye>, Without<Beamer>)>,
+    mut beamers: Query<(&mut SpotLight, &mut Transform), (With<Beamer>, Without<Eye>)>,
+    settings: Res<Settings>,
     mut eyes: Query<&mut Transform, With<Eye>>,
 ) {
     hang(&mut commands, &mut easel, &mut meshes, &mut materials, &mut images, &old);
@@ -459,7 +540,7 @@ fn paint(
             }
             let material = easel.material((key.0 & 127, key.1, key.2), &mut materials, &mut images);
             let mut e = commands.spawn((Drawn(key), Mesh3d(mesh), MeshMaterial3d(material), at));
-            if !shadow || surface.is_none() || matches!(how, Paint::Light(_) | Paint::Haze(_)) {
+            if !shadow || airy(surface) || matches!(how, Paint::Light(_) | Paint::Haze(_)) {
                 e.insert((NotShadowCaster, NotShadowReceiver));
             }
         }
@@ -492,9 +573,27 @@ fn paint(
             None => {}
         }
     }
+    let shadows = settings.on("shadows") && settings.pick("quality") > 1;
+    let mut spots = std::mem::take(&mut easel.spots).into_iter();
+    for (mut light, mut at) in &mut beamers {
+        match spots.next() {
+            Some((l, to, wide)) => {
+                *at = facing(l.at, to - l.at);
+                (light.color, light.intensity, light.range) = (linear(l.color), l.power * 1000.0, l.reach);
+                (light.outer_angle, light.inner_angle) = (wide, wide * 0.7);
+                if light.shadow_maps_enabled != shadows {
+                    light.shadow_maps_enabled = shadows;
+                }
+            }
+            None if light.intensity > 0.0 => (light.intensity, light.shadow_maps_enabled) = (0.0, false),
+            None => {}
+        }
+    }
 }
 
 const LAMPS: usize = 14;
+/// Lights that throw shadows, besides the sun.
+const BEAMERS: usize = 2;
 
 /// Shapes every game has.
 fn basics(easel: &mut Easel) {
@@ -529,7 +628,7 @@ pub fn still(draw: impl FnOnce(&mut Easel), root: Entity, commands: &mut Command
         for (surface, mesh) in easel.shapes.get(&name).cloned().unwrap_or_default() {
             let material = easel.material(how.key(surface), materials, images);
             let mut e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), at, ChildOf(root)));
-            if !shadow || surface.is_none() || matches!(how, Paint::Light(_) | Paint::Haze(_)) {
+            if !shadow || airy(surface) || matches!(how, Paint::Light(_) | Paint::Haze(_)) {
                 e.insert((NotShadowCaster, NotShadowReceiver));
             }
         }
@@ -554,6 +653,9 @@ fn set_up(mut commands: Commands, mut easel: ResMut<Easel>) {
     commands.spawn((Sun, DirectionalLight { shadow_depth_bias: 0.03, shadow_normal_bias: 1.4, illuminance: 0.0, ..default() }, Transform::default()));
     for _ in 0..LAMPS {
         commands.spawn((Lamp, PointLight { intensity: 0.0, radius: 0.1, ..default() }, Transform::default()));
+    }
+    for _ in 0..BEAMERS {
+        commands.spawn((Beamer, SpotLight { intensity: 0.0, radius: 0.1, shadow_depth_bias: 0.02, ..default() }, Transform::default()));
     }
 }
 
@@ -615,7 +717,7 @@ fn develop(
     mut eyes: Query<(Entity, &mut Projection, &mut ColorGrading), With<Eye>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut map: ResMut<DirectionalLightShadowMap>,
-    mut had: Local<bool>,
+    mut had: Local<Option<bool>>,
 ) {
     let Ok(window) = windows.single() else { return };
     for (e, mut projection, mut grade) in &mut eyes {
@@ -633,8 +735,8 @@ fn develop(
         if grade.global.exposure != light {
             grade.global.exposure = light;
         }
-        if settings.is_changed() || !*had {
-            *had = true;
+        if settings.is_changed() || *had != Some(easel.corners) {
+            *had = Some(easel.corners);
             let q = settings.pick("quality");
             grade.global.post_saturation = 1.1 * settings.get("color");
             if q > 0 {
@@ -643,7 +745,14 @@ fn develop(
                 commands.entity(e).remove::<Hdr>();
             }
             commands.entity(e).insert(if q > 1 { ShadowFilteringMethod::Gaussian } else { ShadowFilteringMethod::Hardware2x2 });
-            commands.entity(e).insert((if q == 3 { Msaa::Sample4 } else { Msaa::Off }, Fxaa { enabled: q == 2 || q == 1, ..default() }));
+            // (Corners are darkened from what is seen, which many samples a pixel do not allow.)
+            let corners = easel.corners && q == 3;
+            commands.entity(e).insert((if q == 3 && !corners { Msaa::Sample4 } else { Msaa::Off }, Fxaa { enabled: q == 2 || q == 1 || corners, ..default() }));
+            if corners {
+                commands.entity(e).insert(ScreenSpaceAmbientOcclusion { quality_level: ScreenSpaceAmbientOcclusionQualityLevel::Medium, ..default() });
+            } else {
+                commands.entity(e).remove::<(ScreenSpaceAmbientOcclusion, DepthPrepass, NormalPrepass)>();
+            }
             if q > 0 && settings.get("bloom") > 0.0 {
                 commands.entity(e).insert(Bloom { intensity: 0.17 * settings.get("bloom"), ..Bloom::NATURAL });
             } else {
