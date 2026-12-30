@@ -27,6 +27,7 @@ same components, this crate does not care which side of the network it is on.
 * [`war`] - the battlefield: vehicles, field works, building and deploying.
 * [`retro`] - the ordered-dither post-process.
 * [`audio`] - procedural sound playback.
+* [`reel`] - a film camera for trailers: shots from a list, frame by frame, with their sound.
 
 ```rust
 pub enum ClientSet {
@@ -888,6 +889,7 @@ Developer test hooks driven by environment variables. None of this runs unless a
 * `OPNIX_FILM=dir`: (offline host, Battlefield) films somebody getting into and out of every
   seat of every vehicle, and from seat to seat, as `dir/<vehicle><seat>/<frame>.ppm` at 30 frames a
   second (however long each takes to draw), then quits. (`OPNIX_FILM_ONLY=Tank0,Jeep0-2`)
+* `OPNIX_REEL=shots.txt` films a trailer by a list of shots, with sound: see [`crate::reel`].
 * `OPNIX_BOARD=0.5`: whoever starts in a vehicle climbs in and out of it over and over, at this
   speed.
 
@@ -2109,6 +2111,53 @@ rate, so the effects can be checked without aiming.
 
 ```rust
 pub struct PunchPlugin;
+```
+
+
+## `oz_client::reel`
+
+A film camera for trailers: `OPNIX_REEL=shots.txt` films a match by a list of shots, frame by
+frame (however long each takes to draw), with the sounds the game makes, then quits.
+
+Each line of the list is a shot: its name, the second of the fight it starts at, how long it
+lasts, and what the camera does:
+
+```text
+### Heights are metres above the ground; ways round are degrees from the nose, then up, then metres.
+coast 5  4 fly -200:60:100 0:30:40 look 0:10:0 60:4:0
+tank  20 4 ride Tank 150:12:9 100:8:7 fov=50
+squad 30 3 run 170:10:3.5
+gun   36 3 eyes
+fight 40 4 fight 0:14:22 60:10:14 slow=0.5 wreck=1.5
+```
+
+* `fly FROM TO look AT AT2`: from one place to another, eased;
+* `ride KIND FROM TO`: beside the vehicle of that kind that is busiest;
+* `run FROM TO`: beside the fighter who is in the thick of it;
+* `eyes`: through that fighter's own eyes;
+* `fight FROM TO`: round the spot where most is being fired.
+* `mob FROM TO`: beside the husk with most of its kind round it that is nearly upon somebody.
+* `fov=` degrees; `slow=0.5` half speed; `wreck=1.5`: the vehicle filmed blows up after that many
+  seconds; `team=0`: only somebody of that side; `shake=0` a camera on a rail; `near=x:z`: only
+  within 150 m of there; `skip=1`: not drawn, only the time it takes goes by, so that the shots
+  after it come out as they did with it; `only=40-90`: draws only those of its pictures;
+* `build=1.5`: in Forge, the map is taken away before the shot and set down again piece by piece,
+  the middle first, within so many seconds.
+
+`$OPNIX_REEL_DIR/<shot>/<frame>.ppm` are the pictures, [`FPS`] a second, and `<shot>.wav` beside
+them what is heard; `OPNIX_SIZE=1920x1080` is how large they are, and
+`OPNIX_REEL_DRAFT=10` draws only every tenth, to see soon what a list gives.
+`OPNIX_REEL_ROUND=9` begins Horde at that round, with a squad that cannot fall.
+The screen's words are not in them. Whoever is followed lives to the end of the shot.
+
+```rust
+pub const FPS: u32 = 30;
+```
+
+Pictures a second.
+
+```rust
+pub struct ReelPlugin;
 ```
 
 

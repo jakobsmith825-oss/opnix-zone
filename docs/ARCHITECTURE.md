@@ -17,7 +17,7 @@ games/
   iron_town    content + deathmatch director
   slipstone    a marble racing game of its own on oz_core, oz_net, oz_input, oz_shell and oz_arcade
   nightpatch   a shared music studio on oz_rack (its synthesizer), oz_core, oz_net, oz_input and oz_shell
-  reflex, ledge, starbreak   each: rules without a screen, a round that ties them to a room, a scene, a board, sounds
+  reflex, ledge, starbreak, ripcord   each: rules without a screen, a round that ties them to a room, a scene, a board, sounds
   hush         a first-person co-op roguelike on oz_core, oz_sound, oz_input, oz_net, oz_shell and oz_engine
   gapworks     build a machine and drive it over the gap, on oz_brick, oz_net, oz_input and oz_shell
   opnix_zone   every game in one program, and the shelf to pick them from
@@ -369,3 +369,20 @@ These are HUSH's, or for both:
 To see where a frame goes, build with `--features profile` and run any game with
 `OPNIX_PROFILE=5`: every five seconds it prints what each system and each pass
 on the graphics card took (`oz_shell::profile`). `tools/bench.sh` does that for all games.
+
+## Filming a trailer
+
+`oz_client::reel` turns a match into film without a fast machine: every picture is a thirtieth of a
+second of the game, however long it takes to draw. A list says where the camera is in each shot
+(a flight, beside a tank, through somebody's eyes, round the hottest fight); the pictures come out
+numbered, with a sound file of what was heard. The format stands at the top of `reel.rs`.
+
+```bash
+OPNIX_AUTOSTART=1 OPNIX_REEL=shots.txt OPNIX_REEL_DIR=/tmp/film OPNIX_SIZE=1920x1080 OPNIX_HOUR=1 \
+  cargo run -p iron_town -- --solo --mode 8 --map "BROKEN COAST" --teams 64 --seed 7
+```
+
+Try a list with `OPNIX_REEL_DRAFT=10` first. The same list with the same seed gives the same fight, so
+what is not wanted can then be marked `skip=1` or `only=40-90` and the rest drawn in full. What a shot
+stages: whoever is followed cannot fall, `wreck=` blows a vehicle up on time, and
+`build=` lets a Forge map go up piece by piece.

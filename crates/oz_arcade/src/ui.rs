@@ -341,10 +341,10 @@ fn lessons<A>(body: &mut ChildSpawnerCommands, faces: &Faces, view: &View<A>) {
     body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), width: Val::Percent(100.0), ..default() },)).with_children(|list| {
         for (button, what, more) in &view.caps {
             list.spawn((Node { border_radius: BorderRadius::all(Val::Px(9.0)), height: Val::Px(if view.caps.len() > 8 { 43.0 } else { 52.0 }), align_items: AlignItems::Center, column_gap: Val::Px(20.0), padding: UiRect::horizontal(Val::Px(14.0)), ..default() }, BackgroundColor(paint(Vec3::ZERO, 0.6)))).with_children(|r| {
-                r.spawn(Node { width: Val::Px(210.0), justify_content: JustifyContent::Center, ..default() }).with_children(|c| {
+                r.spawn(Node { width: Val::Px(210.0), flex_shrink: 0.0, justify_content: JustifyContent::Center, ..default() }).with_children(|c| {
                     c.spawn((Node { border_radius: BorderRadius::all(Val::Px(8.0)), height: Val::Px(34.0), min_width: Val::Px(40.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, padding: UiRect::horizontal(Val::Px(12.0)), border: UiRect::bottom(Val::Px(4.0)), ..default() }, BackgroundColor(paint(INK, 0.95)), BorderColor::all(paint(INK * 0.45, 1.0)))).with_child(text(faces, button.clone(), 17.0, Vec3::splat(0.01), false));
                 });
-                r.spawn(Node { width: Val::Px(230.0), ..default() }).with_child(text(faces, what.clone(), 21.0, view.accent.lerp(INK, 0.5), true));
+                r.spawn(Node { width: Val::Px(230.0), flex_shrink: 0.0, ..default() }).with_child(text(faces, what.clone(), 21.0, view.accent.lerp(INK, 0.5), true));
                 r.spawn(text(faces, more.clone(), 15.0, INK, false));
             });
         }
