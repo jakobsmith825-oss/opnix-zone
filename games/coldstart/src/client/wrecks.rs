@@ -31,6 +31,14 @@ pub fn lit(f: &Foe) -> bool {
     f.alive() || f.t < GOES_OUT && (f.t * FLICKERS + f.id as f32).sin() * 0.5 + 0.5 > f.t / GOES_OUT
 }
 
+/// How far up a body a hit has to be not to take a leg from under it.
+const LEGS: f32 = 0.38;
+
+/// Whether it falls forward: hit from behind, or in a leg.
+pub fn on_its_face(f: &Foe) -> bool {
+    f.felt.way.dot(f.facing()) > 0.0 || !f.felt.head && f.felt.high < LEGS
+}
+
 /// The limbs that came off when it fell: a head, or an arm from the shoulder down.
 pub fn off(f: &Foe) -> &'static [usize] {
     if f.alive() || !walks_on_two(f.kind) || f.felt.hard < TAKES_OFF { return &[] }
@@ -71,5 +79,12 @@ mod tests {
         assert_eq!(off(&f), &[ARM_R, FORE_R]);
         f.felt.hard = 0.3;
         assert!(off(&f).is_empty());
+        // From in front it goes over backward, from behind and with a leg gone on its face.
+        f.felt = Felt { way: -f.facing(), high: 0.7, ..f.felt };
+        assert!(!on_its_face(&f));
+        f.felt.way = f.facing();
+        assert!(on_its_face(&f));
+        f.felt = Felt { way: -f.facing(), high: 0.2, ..f.felt };
+        assert!(on_its_face(&f));
     }
 }

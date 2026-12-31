@@ -322,8 +322,6 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
         f.shots = h.arms.shots;
     }
     if let Some((cycle, recoil)) = play.film.fired { (f.kick.cycle, f.kick.recoil, f.case) = (cycle, recoil, false) }
-    let tune: Vec<f32> = std::env::var("TUNE").unwrap_or_default().split(',').filter_map(|v| v.parse().ok()).collect();
-    let tuned = |n: usize, v: Vec3| if tune.len() > n + 2 { Vec3::new(tune[n], tune[n + 1], tune[n + 2]) } else { v };
     let aimed = handling::aimed(&sight, on.relief);
     let short = def.frame.is_some_and(|f| f.layout == GunLayout::Bullpup);
     let sprint = play.runs * idle;
@@ -341,7 +339,7 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     // side with the handle, if there is one to pull.
     let handle = h.arms.empty && !single && def.class != GunClass::Pistol && !handling::breaks_open(def) && !def.shoulder_fired();
     let over = load.filter(|_| handle).map_or(0.0, |p| smooth((p - TURNS_OVER[0]) / (TURNS_OVER[1] - TURNS_OVER[0])));
-    let turned = if load.is_some() { (-tuned(12, Vec3::splat(TO_THE_LEFT)).x).lerp(1.0, over) } else { 1.0 };
+    let turned = if load.is_some() { (-TO_THE_LEFT).lerp(1.0, over) } else { 1.0 };
     let round = Vec4::new(w.reload_pose, w.tilt, w.dip, w.roll * turned);
     // One that is loaded round by round is brought round once for all of them.
     f.round = if single { f.round + (round - f.round) * (1.0 - (-COMES_ROUND * dt).exp()) } else { round };
@@ -354,13 +352,13 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     let steady = 1.0 - AIMED_STEADY * aim;
     // Back into the shoulder, but never into the eye.
     let back = (f.kick.recoil.min(3.0) * 0.07 * steady).min(0.21 + (on.relief - NEAR_CLEAR - 0.21).min(0.0) * aim).max(0.0);
-    let at = (if def.shoulder_fired() { SHOULDER } else { tuned(0, if short { HIP_SHORT } else { HIP }) }).lerp(aimed.at, aim) + breath + lower
+    let at = (if def.shoulder_fired() { SHOULDER } else if short { HIP_SHORT } else { HIP }).lerp(aimed.at, aim) + breath + lower
         + Vec3::new(
             f.bob.sin() * (0.012 + 0.014 * sprint) * steps + settled.x * 0.5 + 0.04 * sprint - tilt * 0.012 * idle + f.kick.side * steady,
             ((f.bob * 2.0).cos() * 0.008 - f.bob.cos().abs() * 0.007 * (1.0 + sprint)) * steps - drawn * 0.3 - land * 0.05 - float * 0.03 * idle - settled.y * 0.5 - 0.06 * sprint - dips,
             back + 0.04 * sprint,
         )
-        + tuned(9, if short { LOADED_SHORT } else { LOADED }) * tip + Vec3::new(0.03, -0.1, 0.26) * tuck;
+        + (if short { LOADED_SHORT } else { LOADED }) * tip + Vec3::new(0.03, -0.1, 0.26) * tuck;
     let rotation = Quat::from_rotation_y(0.55 * sprint + f.kick.side * 2.0 * steady + gait.y - settled.x * 0.7)
         * Quat::from_rotation_x(f.kick.recoil * 0.075 * steady + tilts - 0.9 * drawn - 0.35 * sprint + 0.85 * tuck + gait.x + settled.y * 0.7 + float * 0.05 * idle - land * 0.06)
         * Quat::from_rotation_z(rolls + settled.x * 1.6 + 0.25 * sprint + f.kick.roll * steady + gait.z - tilt * 0.045 * idle + 0.35 * drawn + (now * 0.7).sin() * 0.012 * idle)
@@ -409,7 +407,7 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     let elbow = |of: [Vec3; 2]| of[0].lerp(of[1], aim) + Vec3::Y * at.y.min(-0.2) * 0.3 + Vec3::Y * 0.06;
     let right = handling::right_hand(def, &on, &w, load, h.arms.empty, f.kick.cycle);
     let trigger = if right.grasp == Grasp::Trigger { on.trigger } else { Vec3::ZERO };
-    arm_on(easel, meshes, root, cloth, 1, &right, trigger, t, elbow([tuned(6, ELBOW_R[0]), ELBOW_R[1]]));
+    arm_on(easel, meshes, root, cloth, 1, &right, trigger, t, elbow(ELBOW_R));
     let wants = handling::left_hand(def, &on, &w, load, h.arms.empty);
     let left = match f.left {
         Some(was) if single => Held { place: was.place.toward(wants.place, 1.0 - (-HAND_QUICK * dt).exp()), ..wants },
@@ -418,7 +416,7 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     f.left = Some(left);
     // A hand that comes over the top of a gun comes from the side, not through what one looks at.
     f.aside += (f32::from(u8::from(wants.grasp == Grasp::Over)) - f.aside) * (1.0 - (-ELBOW_QUICK * dt).exp());
-    let ribs = elbow([tuned(3, ELBOW_L[0]), ELBOW_L[1]]).lerp(ELBOW_OVER, f.aside);
+    let ribs = elbow(ELBOW_L).lerp(ELBOW_OVER, f.aside);
     arm_on(easel, meshes, root, cloth, 0, &left, Vec3::ZERO, t, ribs);
 }
 

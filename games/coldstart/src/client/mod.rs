@@ -858,8 +858,7 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
                 fx.falls_apart(*at, (*at - eye_at).normalize_or(Vec3::Z) * if *mine { 3.4 } else { 1.2 }, facts.tall / 1.8, &[oz_core::model::Paint::Rust, oz_core::model::Paint::Steel, oz_core::model::Paint::Bone, oz_core::model::Paint::Dark, oz_core::model::Paint::Copper]);
                 if *mine {
                     play.drawn = 1.0;
-                    let last = !game.foes.iter().any(|f| f.alive() && f.wild() && f.hunts() && f.at.distance(game.hero.at) < 40.0);
-                    if o.on(Set::Slow) { play.slow = if facts.great || last { GREAT_MOMENT } else { GOOD_MOMENT } }
+                    if o.on(Set::Slow) { play.slow = if facts.great { GREAT_MOMENT } else { GOOD_MOMENT } }
                     rumble.kick(0.6, 0.5, 0.14);
                 } else if at.distance(eye_at) < FELT_FROM { rumble.kick(0.2, 0.2, 0.1) }
             }

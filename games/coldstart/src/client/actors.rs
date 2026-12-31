@@ -21,6 +21,8 @@ const SMALL: f32 = 38.0;
 const LIT_BEHIND: f32 = 24.0;
 const SEEN_BEHIND: f32 = 7.0;
 const BUILT: f32 = 120.0;
+/// Seconds from the last hit until it lies there.
+const FALLS_IN: f32 = 0.46;
 /// Seconds one that has fallen takes to sink away at the end.
 const SINKS: f32 = 1.6;
 
@@ -269,8 +271,9 @@ fn foe_stance(f: &Foe, g: &Gait, now: f32) -> Stance {
         Mood::Dead => {
             if f.side == Side::Friend { return s.toward(&bodies::slumps(), smooth(t * 2.0)) }
             // Backward or on its face; then the springs give.
-            let face = f.id.is_multiple_of(3);
-            let k = smooth(((t - 0.05) * 2.1).clamp(0.0, 1.0)).powi(2);
+            // The way it was hit, or over a leg that is gone; and it begins with the hit, not after it.
+            let face = wrecks::on_its_face(f);
+            let k = (t / FALLS_IN).clamp(0.0, 1.0).powf(1.6);
             let mut down = bodies::lies().set(ARM_L, 0.4, 0.0, -1.0).set(ARM_R, -0.2, 0.0, 0.8).set(LEG_L, 0.25, 0.0, -0.2).set(SHIN_L, -0.7, 0.0, 0.0).set(HEAD, 0.2, 0.7, 0.0);
             if face { down = down.set(HIPS, -PI / 2.0, 0.0, 0.0).set(HEAD, 0.1, 1.1, 0.0) }
             s = s.toward(&down, k);

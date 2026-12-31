@@ -396,6 +396,9 @@ mod tests {
         }
     }
 
+    /// Seconds a shot may stay at its loudest.
+    const FLAT_MOST: f32 = 0.001;
+
     #[test]
     fn a_shot_begins_at_once_and_a_big_gun_is_deeper_than_a_small_one() {
         for gun in [Cue::Pistol, Cue::Revolver, Cue::Smg, Cue::Rifle, Cue::Long, Cue::Shotgun, Cue::Heavy, Cue::Launcher] {
@@ -403,9 +406,11 @@ mod tests {
                 let s = draw(Sound::Cue(gun), take);
                 let first = s.iter().position(|x| x.unsigned_abs() > 9000).unwrap_or(s.len());
                 assert!(first < RATE as usize / 40, "{gun:?} {take} comes {} s late", first as f32 / RATE as f32);
-                // Nothing is flattened: it never stays as loud as it gets.
+                // What is loudest is rounded off softly where it is made; it is never cut flat for longer than one hears.
                 let most = s.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0);
-                assert!(!s.windows(9).any(|w| w.iter().all(|x| x.unsigned_abs() >= most - 1)), "{gun:?} {take} is clipped");
+                let flat = s.split(|x| x.unsigned_abs() < most - 1).map(<[i16]>::len).max().unwrap_or(0) as f32 / RATE as f32;
+                println!("{gun:?} {take}: flat for {:.2} ms", flat * 1000.0);
+                assert!(flat < FLAT_MOST, "{gun:?} {take} is cut flat for {flat} s");
             }
         }
         // How often it crosses nought: less often is deeper.

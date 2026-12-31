@@ -617,4 +617,42 @@ mod tests {
             assert!((-0.72..-0.12).contains(&at.z), "{}: {at}", def.name);
         }
     }
+
+    #[test]
+    fn the_grip_and_the_trigger_are_where_they_are_built() {
+        for def in standard_guns() {
+            let Some(frame) = def.frame else { continue };
+            for grip in [GripShape::Pistol, GripShape::Raked, GripShape::Thumbhole, GripShape::Wrist, GripShape::Lever] {
+                let mut def = def.clone();
+                def.frame = Some(crate::arsenal::GunFrame { grip, ..frame });
+                let (place, model) = (grip_place(&def), assemble(&def, &def.defaults));
+                let inside = |at: Vec3, more: f32| {
+                    model.parts.iter().any(|p| ((p.rot.inverse() * (at - p.pos)).abs() - p.size * 0.5).max_element() < more)
+                        || model.hulls.iter().any(|h| { let (lo, hi) = h.points.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p))); at.cmpge(lo - more).all() && at.cmple(hi + more).all() })
+                };
+                assert!(inside(place.at, 0.0), "{} {grip:?}: nothing to hold at {}", def.name, place.at);
+                assert!(inside(place.trigger, 0.015), "{} {grip:?}: no trigger at {}", def.name, place.trigger);
+            }
+        }
+    }
+
+    #[test]
+    fn no_stock_is_before_the_eye_and_the_rest_is_all_there() {
+        for def in standard_guns() {
+            let model = assemble(&def, &def.defaults);
+            let seen = past_the_cheek(&def, &model);
+            if def.shoulder_fired() || def.frame.is_none_or(|f| f.layout != GunLayout::Conventional) { assert_eq!(seen.parts.len(), model.parts.len()); continue }
+            let most = |m: &BlockModel| m.parts.iter().map(|p| p.pos.z).fold(f32::MIN, f32::max);
+            assert!(most(&seen) < crate::arsenal::back() + CHEEK);
+            assert_eq!(seen.parts.iter().filter(|p| p.pos.z < 0.0).count(), model.parts.iter().filter(|p| p.pos.z < 0.0).count(), "{}", def.name);
+        }
+    }
+
+    #[test]
+    fn a_revolver_has_no_slide() {
+        let mut pistol = standard_guns()[crate::kit::gun::PISTOL].clone();
+        assert!(has_slide(&pistol));
+        if let Some(f) = &mut pistol.frame { f.mag = MagShape::Cylinder }
+        assert!(!has_slide(&pistol) && works(&pistol, Some(0.88), true, 0.0).slide == Vec3::ZERO);
+    }
 }
