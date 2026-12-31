@@ -223,7 +223,7 @@ pub fn shine(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>,
                 let Some(chunk) = game.places.made.get(&c) else { continue };
                 let dark = game.places.changed.get(&c).map(|k| &k.dark);
                 for (n, l) in chunk.lamps.iter().enumerate() {
-                    if dark.is_some_and(|d| d.contains(&(n as u16))) {
+                    if dark.is_some_and(|d| d.contains(&(n as u16))) || game.lamp_broken(c, l.at) {
                         continue;
                     }
                     // Old lamps dip, slowly enough not to be a strobe; fires breathe.

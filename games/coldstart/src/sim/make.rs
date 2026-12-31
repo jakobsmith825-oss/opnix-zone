@@ -5,7 +5,7 @@ use super::{
     chunk::{CarKind, CarSpot, Chunk, Hold, Holds, Job, Lamp, Person, Ribbon, Scenery, Stand, Station},
     world::{CELL, CHUNK, Corners, HIGHWAY, Land, ROAD_HALF, SIDE, World, chunk_seed, level_at, middle_of},
 };
-use crate::data::{bodies, names, stuff::Rare};
+use crate::data::{bodies, names, stuff::Rare, touch::Touchy};
 use glam::{IVec2, Mat3, Vec2, Vec3};
 use oz_core::{model::{BlockModel, Paint, Shape}, noise::{fbm, smooth}, rng::Rng};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -47,6 +47,7 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
         super::tableaux::tell(world, &mut c, &mut Rng::new(chunk_seed(world.seed ^ 0x7e11, at)));
         pastimes(world, &mut c, &mut Rng::new(chunk_seed(world.seed ^ 0x9a57, at)));
     }
+    super::furnish::furnish(world, &mut c, &mut Rng::new(chunk_seed(world.seed ^ 0xf0a1, at)));
     harden(&mut c);
     // Whatever was put there after them, nobody parks in it.
     if land != Land::Kindling {
@@ -324,6 +325,7 @@ fn lamp_post(c: &mut Chunk, at: Vec3, toward: Vec2, on: bool, warm: bool) {
     c.put(0, &m, at, 0.0);
     let w = c.corner() + at;
     c.solid(w - Vec3::new(0.1, 0.0, 0.1), w + Vec3::new(0.1, 5.0, 0.1), 0);
+    c.offers(Touchy::LampPost, w + head, 0.0);
     if on {
         c.lamps.push(Lamp { at: w + head + Vec3::Y * 5.1, rgb, power: 1.0, reach: 17.0, flickers: !warm });
     }
@@ -356,6 +358,9 @@ fn wreck(c: &mut Chunk, rng: &mut Rng, at: Vec3, yaw: f32) {
     let (s, k) = yaw.sin_cos();
     let w = c.corner() + at;
     c.turned(w, Vec2::new(0.88, 2.1), 1.3, yaw);
+    c.offers(Touchy::Wreck, w, yaw);
+    // Its bonnet is as good as a bench.
+    c.offers(Touchy::Chair, w + glam::Quat::from_rotation_y(yaw) * Vec3::new(0.0, 0.46, 1.6), yaw).twin = true;
     c.holds.push(Hold { at: w + Vec3::new(-s * 1.9, 0.8, -k * 1.9), kind: Holds::Trunk, locked: false, least: Rare::Plain });
 }
 
@@ -483,6 +488,7 @@ fn city_lot(world: &World, c: &mut Chunk, rng: &mut Rng, (min, max): (Vec2, Vec2
         let mid = (min + max) / 2.0;
         c.block(0, Paint::Rock, Vec3::new(mid.x - 0.7, 0.0, mid.y - 0.7), Vec3::new(mid.x + 0.7, 1.1, mid.y + 0.7));
         c.put(0, &BlockModel::new().cube(Paint::Copper, [0.0, 1.9, 0.0], [0.5, 1.6, 0.4]).cube(Paint::Copper, [0.0, 2.9, 0.0], [0.34, 0.36, 0.34]).segment(Paint::Copper, [0.2, 2.5, 0.0], [0.9, 3.3, 0.2], 0.14).segment(Paint::Copper, [-0.2, 2.5, 0.0], [-0.4, 1.7, 0.2], 0.14), Vec3::new(mid.x, 0.0, mid.y), rng.range(0.0, TAU));
+        c.offers(Touchy::Statue, w + Vec3::new(mid.x, 0.0, mid.y), 0.0).twin = true;
         c.open.push(w + Vec3::new(mid.x + 3.0, 0.0, mid.y));
     } else {
         let (sort, floors) = match rng.unit() { x if x < 0.38 => (Sort::Shop, 1 + rng.below(3) as u8), x if x < 0.5 => (Sort::Diner, 1), x if x < 0.6 => (Sort::Clinic, 2), x if x < 0.68 => (Sort::Garage, 1), _ => (Sort::Flats, 3 + rng.below(3) as u8) };
@@ -550,6 +556,7 @@ fn works(c: &mut Chunk, rng: &mut Rng, rail: bool) {
                 }
             }
             c.holds.push(Hold { at: w + Vec3::new(at.x, 1.0, at.y + 3.1), kind: Holds::Crate, locked: rng.chance(0.3), least: Rare::Plain });
+            c.offers(Touchy::Container, w + Vec3::new(at.x - 1.2, 0.0, at.y), -FRAC_PI_2);
         }
     }
     if !rail {
@@ -577,6 +584,7 @@ fn hearth(c: &mut Chunk, at: Vec3, large: bool) {
     }
     c.put(0, &m, at, 0.0);
     let w = c.corner() + at;
+    for i in 0..4 { let a = i as f32 / 4.0 * TAU + 1.2; c.offers(Touchy::Log, w + Vec3::new(a.cos(), 0.0, a.sin()) * 2.5 * s, -a - FRAC_PI_2); }
     c.stations.push((Station::Fire, w + Vec3::Y * 0.4));
     c.lamps.push(Lamp { at: w + Vec3::Y * 1.3, rgb: [1.0, 0.5, 0.17], power: if large { 1.5 } else { 1.0 }, reach: if large { 26.0 } else { 17.0 }, flickers: true });
 }
@@ -642,6 +650,7 @@ fn kindling(c: &mut Chunk, rng: &mut Rng) {
         let back = Vec2::new(yaw.sin(), yaw.cos()) * -1.1;
         person(c, rng, Vec3::new(at.x + back.x, 0.04, at.y + back.y), yaw, job);
         super::fairground::bulb(c, p + Vec3::Y * 2.2, 0.35);
+        c.offers(Touchy::Stall, p, yaw);
         c.lamps.push(Lamp { at: p + Vec3::Y * 2.2, rgb: [1.0, 0.72, 0.38], power: 0.7, reach: 9.0, flickers: false });
     }
     // The yard: a lift for cars, a bench, dummies to hit.
@@ -938,9 +947,12 @@ fn alone(c: &mut Chunk, rng: &mut Rng, place: Alone) {
                     if p.distance(scarecrow) > 1.4 && rng.chance(0.75) { tree(c, rng, Scenery::Crop, p.x, p.y) }
                 }
             }
-            // It has moved again.
-            c.put(0, &BlockModel::new().cube(Paint::Wood, [0.0, 1.0, 0.0], [0.1, 2.0, 0.1]).cube(Paint::Wood, [0.0, 1.5, 0.0], [1.5, 0.09, 0.09]).cube(Paint::Rose, [0.0, 1.35, 0.0], [0.6, 0.7, 0.3]).cube(Paint::Canvas, [0.0, 1.95, 0.0], [0.34, 0.36, 0.34]).cube(Paint::Walnut, [0.0, 2.18, 0.0], [0.7, 0.05, 0.7]), Vec3::new(24.0, base, 45.0), rng.range(0.0, TAU));
-            c.put(0, &BlockModel::new().cube(Paint::Iron, [-0.6, 3.5, -0.6], [0.12, 7.0, 0.12]).cube(Paint::Iron, [0.6, 3.5, -0.6], [0.12, 7.0, 0.12]).cube(Paint::Iron, [0.6, 3.5, 0.6], [0.12, 7.0, 0.12]).cube(Paint::Iron, [-0.6, 3.5, 0.6], [0.12, 7.0, 0.12]).cube(Paint::Metal, [0.0, 7.2, 0.8], [0.3, 3.0, 0.06]).cube(Paint::Metal, [0.0, 7.2, 0.8], [3.0, 0.3, 0.06]), Vec3::new(47.0, base, 47.0), 0.4);
+            // It has moved again. What it looks like is in data::touch_shapes, for it can be turned.
+            let looks = f32::from(rng.below(4) as u8) * FRAC_PI_2 + FRAC_PI_2 / 2.0 + rng.range(-0.3, 0.3);
+            c.offers(Touchy::Scarecrow, w + Vec3::new(24.0, base, 45.0), looks);
+            c.turned(w + Vec3::new(24.0, base, 45.0), Vec2::splat(0.12), 2.0, 0.0);
+            c.put(0, &BlockModel::new().cube(Paint::Iron, [-0.6, 3.5, -0.6], [0.12, 7.0, 0.12]).cube(Paint::Iron, [0.6, 3.5, -0.6], [0.12, 7.0, 0.12]).cube(Paint::Iron, [0.6, 3.5, 0.6], [0.12, 7.0, 0.12]).cube(Paint::Iron, [-0.6, 3.5, 0.6], [0.12, 7.0, 0.12]), Vec3::new(47.0, base, 47.0), 0.4);
+            c.offers(Touchy::WindPump, w + Vec3::new(47.0, base, 47.0), 0.4);
             if rng.chance(0.5) { c.cars.push(CarSpot { at: w + Vec3::new(32.5, base, 31.0), yaw: 0.0, kind: if rng.chance(0.5) { CarKind::Pickup } else { CarKind::Bike }, state: rng.range(0.2, 0.7) }) }
         }
         Alone::Fuel => {
@@ -971,6 +983,7 @@ fn alone(c: &mut Chunk, rng: &mut Rng, place: Alone) {
                 if rng.chance(0.5) { car(c, rng, Vec3::new(22.0 + i as f32 * 8.0, base, 23.0), 0.0) }
             }
             c.put(0, &BlockModel::new().cube(Paint::Iron, [0.0, 3.0, 0.0], [0.25, 6.0, 0.25]).cube(Paint::Dark, [0.0, 6.0, 0.0], [4.0, 1.6, 0.3]).cube(Paint::Violet, [0.0, 6.55, 0.17], [3.4, 0.1, 0.05]).cube(Paint::Violet, [0.0, 5.45, 0.17], [3.4, 0.1, 0.05]).cube(Paint::Red, [-1.0, 6.0, 0.17], [0.9, 0.5, 0.05]).cube(Paint::Red, [0.7, 6.0, 0.17], [1.3, 0.5, 0.05]), Vec3::new(44.0, base, 19.0), 0.3);
+            c.offers(Touchy::MotelSign, w + Vec3::new(44.0, base, 19.0), 0.3);
             c.lamps.push(Lamp { at: w + Vec3::new(44.0, base + 5.4, 20.2), rgb: [1.0, 0.3, 0.7], power: 0.9, reach: 18.0, flickers: true });
         }
         Alone::Mast => {
@@ -1019,6 +1032,7 @@ fn alone(c: &mut Chunk, rng: &mut Rng, place: Alone) {
                 let p = Vec2::new(18.0 + (i % 6) as f32 * 4.6, 20.0 + (i / 6) as f32 * 7.0);
                 if rng.chance(0.85) {
                     c.block(0, Paint::Rock, Vec3::new(p.x - 0.35, base - 0.2, p.y - 0.09), Vec3::new(p.x + 0.35, base + rng.range(0.7, 1.2), p.y + 0.09));
+                    c.offers(Touchy::Grave, w + Vec3::new(p.x, base, p.y), 0.0);
                     c.seen(0, Paint::Mud, Vec3::new(p.x - 0.45, base, p.y + 0.2), Vec3::new(p.x + 0.45, base + 0.14, p.y + 2.1));
                 }
                 if rng.chance(0.15) {
@@ -1040,6 +1054,7 @@ fn alone(c: &mut Chunk, rng: &mut Rng, place: Alone) {
             let half = if yaw == 0.0 { Vec3::new(1.7, 0.0, 5.5) } else { Vec3::new(5.5, 0.0, 1.7) };
             let p = w + Vec3::new(mid, base, mid);
             c.solid(p - half, p + half + Vec3::Y * 3.2, 0);
+            c.offers(Touchy::Plane, p, yaw + FRAC_PI_2);
             for _ in 0..4 {
                 let q = Vec3::new(mid + rng.range(-9.0, 9.0), base, mid + if rng.chance(0.5) { 7.4 } else { -7.4 } + rng.range(-1.0, 1.0));
                 c.put(0, &BlockModel::new().cube(*rng.pick(&[Paint::Rose, Paint::Petrol, Paint::Mustard]).unwrap_or(&Paint::Rose), [0.0, 0.3, 0.0], [0.9, 0.55, 0.35]), q, rng.range(0.0, TAU));
@@ -1065,6 +1080,8 @@ fn alone(c: &mut Chunk, rng: &mut Rng, place: Alone) {
                 c.put(0, &BlockModel::new().shard(Paint::Violet, [0.0, tall / 2.0, 0.0], [0.7, tall, 0.7]).shard(Paint::Purple, [0.5, tall / 4.0, 0.2], [0.8, tall / 2.0, 0.8]), Vec3::new(x, base, z), a);
                 let p = w + Vec3::new(x, base, z);
                 c.solid(p - Vec3::new(0.4, 0.0, 0.4), p + Vec3::new(0.4, tall, 0.4), 0);
+                // How tall it is, in centimetres: that is how low it sounds.
+                c.offers(Touchy::Shard, p, -a - FRAC_PI_2).look = (tall * 100.0) as u32;
             }
             c.lamps.push(Lamp { at: w + Vec3::new(mid, base + 3.0, mid), rgb: [0.75, 0.5, 1.0], power: 1.6, reach: 26.0, flickers: false });
             c.put(0, &BlockModel::new().cube(Paint::Purple, [0.0, 0.36, 0.0], [1.3, 0.62, 0.8]).cube(Paint::Gold, [0.0, 0.7, 0.0], [1.34, 0.12, 0.84]), Vec3::new(mid, base, mid), 0.0);

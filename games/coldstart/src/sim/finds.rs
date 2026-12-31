@@ -5,8 +5,8 @@
 //! level under them and nothing grows in them, and so that a mast can tell of them from far away.
 
 use super::{
-    chunk::{Chunk, Station},
-    game::{Ask, Game, Tell, Who},
+    chunk::{Chunk},
+    game::{Game, Tell, Who},
     make::{self, trail},
     pastime::MAST,
     world::{CHUNK, HIGHWAY, Land, World, chunk_of, chunk_seed, level_at},
@@ -40,8 +40,6 @@ const ICE: f32 = -2.4;
 const TRIES: usize = 14;
 /// Those that were touched are kept beside what was opened, from this number on.
 const TOUCHED: u16 = MAST + 98;
-/// How far off a hand may be from what it touches.
-const NEAR: f32 = 4.0;
 /// What rides a rope is in no cabin of the great wheel.
 pub const ROPE: u8 = u8::MAX;
 /// Metres a second down a rope, at most, and seconds until that.
@@ -232,12 +230,9 @@ pub fn taken(c: &Chunk, at: Vec2, room: f32) -> bool {
 }
 
 impl Game {
-    /// What was touched: which chunk's, which of them, and where the hand goes.
-    fn touch_at(&mut self, at: Vec3) -> Option<(IVec2, usize, Vec3)> {
-        if !at.is_finite() || at.abs().max_element() > 1.0e6 { return None }
-        let c = chunk_of(at);
-        let (n, at) = self.places.chunk(c).stations.iter().filter_map(|s| match s.0 { Station::Touch(n) if s.1.distance(at) < NEAR => Some((usize::from(n), s.1)), _ => None }).min_by(|a, b| a.1.distance(at).total_cmp(&b.1.distance(at)))?;
-        Some((c, n, at))
+    /// The handle of a find: which of the things to touch it is, and where the hand goes.
+    pub fn handle(&mut self, c: IVec2, find: usize) -> Option<(super::touch::Spot, Vec3)> {
+        self.places.chunk(c).touches.iter().enumerate().find(|(_, t)| t.find == Some(find as u8)).map(|(n, t)| ((c, n as u16), t.aim()))
     }
     /// Somebody touched it at some time, and it shows.
     pub fn touched(&self, c: IVec2, n: usize) -> bool {
@@ -253,15 +248,14 @@ impl Game {
     }
 
     /// What the button says at one, if there is anything left to do.
-    pub(super) fn touch_words(&self, n: u8, at: Vec3) -> Option<String> {
-        let c = chunk_of(at);
+    pub(super) fn find_words(&self, c: IVec2, n: u8) -> Option<String> {
         let t = self.places.made.get(&c)?.finds.get(usize::from(n))?.what.facts().touch?;
         (t.again || self.can_open(c, TOUCHED + u16::from(n))).then(|| t.verb.into())
     }
 
     /// One presses it: whoever does pays, and rides if there is a rope.
-    pub(super) fn lays_hand_on(&mut self, at: Vec3) {
-        let Some((c, n, at)) = self.touch_at(at) else { return };
+    pub(super) fn uses_find(&mut self, spot: super::touch::Spot, n: u8) {
+        let (c, n) = (spot.0, usize::from(n));
         let Some(f) = self.places.chunk(c).finds.get(n).cloned() else { return };
         let Some(t) = f.what.facts().touch else { return };
         let new = self.can_open(c, TOUCHED + n as u16);
@@ -271,12 +265,12 @@ impl Game {
             if !self.pay(&cost) { self.lack(&cost); return }
         }
         if t.gives.contains(&Gives::Rope) { self.takes_rope(&f) }
-        self.ask(Ask::Touch { at });
+        self.lays_hand(spot, super::touch::How::Tap);
     }
 
     /// What comes of it, for all of them.
-    pub(super) fn is_touched(&mut self, who: Who, at: Vec3) {
-        let Some((c, n, at)) = self.touch_at(at) else { return };
+    pub(super) fn find_used(&mut self, who: Who, c: IVec2, n: u8, at: Vec3) {
+        let n = usize::from(n);
         let Some(t) = self.places.chunk(c).finds.get(n).and_then(|f| f.what.facts().touch) else { return };
         let key = TOUCHED + n as u16;
         let new = self.can_open(c, key);

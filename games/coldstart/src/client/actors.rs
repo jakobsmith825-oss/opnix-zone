@@ -591,6 +591,14 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let b = cast.bodies.entry(looks).or_insert_with(|| bodies::person(game.hero.life.paint, u32::from(game.me) * 2 + 1));
         body(easel, meshes, b, key("oneself"), looks, Transform::from_translation(game.hero.at).with_rotation(Quat::from_rotation_y(e.yaw)), &pastimes::emote_stance(EMOTES_FROM + e.what, e.t));
     }
+    // And whoever stands before a mirror; it waves back.
+    if let Some((root, t)) = super::touch::reflection(game) {
+        let looks = key(("oneself", game.hero.life.paint));
+        let b = cast.bodies.entry(looks).or_insert_with(|| bodies::person(game.hero.life.paint, u32::from(game.me) * 2 + 1));
+        let up = if t < 3.0 { smooth((t * 3.0 - 0.6).clamp(0.0, 1.0)) * smooth(((3.0 - t) * 3.0).clamp(0.0, 1.0)) } else { 0.0 };
+        body(easel, meshes, b, key("mirrored"), looks, root, &bodies::stands().set(ARM_R, 0.0, 0.0, 0.1 + up * (2.4 + 0.25 * (t * 9.0).sin())).set(FORE_R, 0.0, 0.0, up * 0.3));
+    }
+    super::touch::draw(game, easel, meshes, shines, fx.as_mut(), eye.at, dt, now);
     super::encounters::draw(game, easel, meshes, shines, fx.as_mut(), cast, eye.at, dt, now);
     pastimes::draw(game, easel, meshes, shines, fx.as_mut(), &mut cast.doors, eye.at, dt, now);
     finds::draw(game, easel, meshes, shines, fx.as_mut(), &mut cast.finds, eye.at, dt, now);

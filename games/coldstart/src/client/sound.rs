@@ -402,6 +402,8 @@ fn happened(e: &mut Ears, n: &News, g: &Game, eye: &Eye) {
         News::Ice { at, how } => { let h = from_here(eye, g, *at); e.play(Sound::Cue(Cue::Glass), h, 0.5 + 0.5 * how.min(1.0), 0.6, 0.0, Bus::World) }
         News::Sinks { at } => if e.gulp <= 0.0 { let h = from_here(eye, g, *at); e.gulp = GULP_SECONDS; e.play(Sound::Cue(Cue::Splash), h, 0.7, 0.6, 0.0, Bus::World) },
         News::Rises { at, .. } => { let h = from_here(eye, g, *at); e.play(Sound::Cue(Cue::Heal), h, 0.8, 0.8, 0.0, Bus::World) }
+        News::Played { cue, at, rate } => e.play(Sound::Cue(*cue), from_here(eye, g, *at), weight(*cue), *rate, 0.0, Bus::World),
+        News::Touched { .. } | News::Secret { .. } => {}
         News::Through(_) => e.play(Sound::Cue(Cue::Ding), NEAR, 0.8, 1.25, 0.0, Bus::Player),
         News::Target { at, friend, .. } => { let h = from_here(eye, g, *at); e.play(Sound::Cue(if *friend { Cue::Deny } else { Cue::Ding }), Heard { gain: h.gain.max(0.4), ..h }, 0.8, 1.0, 0.0, Bus::World) }
         News::Goal { .. } => e.play(Sound::Cue(Cue::Horn), NEAR, 0.4, 1.7, 0.0, Bus::World),

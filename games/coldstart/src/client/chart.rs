@@ -10,8 +10,7 @@ use bevy::prelude::*;
 use oz_core::noise::{fbm, value};
 use oz_engine::canvas::{Canvas, Ink, PALE, mix};
 use std::{
-    cmp::Reverse,
-    collections::{BinaryHeap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     sync::{Mutex, mpsc::{Receiver, Sender, channel}},
 };
 

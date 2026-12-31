@@ -742,7 +742,7 @@ impl Player {
 
     fn shops(&mut self, g: &mut Game, chunk: IVec2, person: u16) {
         // What it does not wear goes; then rounds, patches, and with what is left something better.
-        while !g.hero.life.bag.items.is_empty() { g.sell(0) }
+        while !g.hero.life.bag.items.is_empty() { g.sell(0); }
         for (s, keep) in [(Stuff::Scrap, 20), (Stuff::Wood, 12), (Stuff::Cloth, 14), (Stuff::Parts, 6), (Stuff::Fuel, 10), (Stuff::Chems, 6), (Stuff::Wire, 10), (Stuff::Cell, 0), (Stuff::Rocket, 0), (Stuff::Grain, 0), (Stuff::Syrup, 2)] {
             let used = g.hero.built.iter().flatten().any(|k| k.ammo == s);
             let has = g.hero.life.bag.has(s);

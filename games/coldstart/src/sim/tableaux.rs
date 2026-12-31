@@ -77,6 +77,8 @@ impl Set<'_> {
         self.put(&m, p, yaw);
         // Whoever does not lie there is walked round.
         if let Some((_, hi)) = m.bounds() && hi.y > UPRIGHT { self.hard(p, [BODY, BODY], hi.y) }
+        let (foot, turn) = (self.lay(Vec3::from(p)) + self.c.corner(), self.yaw + yaw);
+        self.c.offers(crate::data::touch::Touchy::Frozen, foot, turn).twin = true;
     }
     /// Somebody who had clothes and a name.
     pub(super) fn one(&mut self, s: &Stance, p: [f32; 3], yaw: f32) {
@@ -426,7 +428,7 @@ fn outside(s: &mut Set, what: Out) {
 /// What can be come across in a room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[rustfmt::skip]
-enum In { Camp, TwoPlates, Crib, Boxes, HoldingOn, TrainSet, Machine, Watching, String_, Candles, Mirror, Blocks }
+pub enum In { Camp, TwoPlates, Crib, Boxes, HoldingOn, TrainSet, Machine, Watching, String_, Candles, Mirror, Blocks }
 
 fn indoors(s: &mut Set, what: In) {
     use bodies::{kneels, lies, looks_up, sits, slumps, stands};
@@ -618,6 +620,7 @@ fn somewhere(world: &World, c: &mut Chunk, rng: &mut Rng) {
         let yaw = match what { Out::BusStop => ahead, Out::Roadblock => ahead + FRAC_PI_2, Out::Crash => ahead + FRAC_PI_2 + rng.range(-0.3, 0.3), _ => yaw };
         let ground = footing(c, p.x, p.y);
         outside(&mut Set { c, rng, layer, at: Vec3::new(p.x, ground, p.y), yaw }, what);
+        super::furnish::scene(c, Vec3::new(p.x, ground, p.y), yaw, super::furnish::of_out(what));
         // It is worth coming closer.
         c.open.retain(|o| Vec2::new(o.x - w.x, o.z - w.z).distance(p) > r + 1.0);
         return;
@@ -648,6 +651,7 @@ fn rooms(c: &mut Chunk, rng: &mut Rng) {
             c.pages.retain(|p| p.0.distance(at) > SCENE_ROOM + 0.3);
             put += 1;
             indoors(&mut Set { c, rng, layer, at: at - w, yaw }, what);
+            super::furnish::scene(c, at - w, yaw, super::furnish::of_in(what));
             c.lairs.retain(|l| l.distance(at) > 1.6);
         }
     }

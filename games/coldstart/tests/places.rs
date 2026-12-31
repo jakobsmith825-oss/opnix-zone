@@ -2,7 +2,7 @@
 
 use coldstart::{
     data::{finds::{Find, Gives}, stuff::{Stuff, heap}},
-    sim::{Game, Input, body::{Life, TALL, WIDE}, chunk::Station, deeds::Thing, finds::Found, make::make, places::STEP, world::{World, chunk_of}},
+    sim::{Game, Input, body::{Life, TALL, WIDE}, deeds::Thing, finds::Found, make::make, places::STEP, world::{World, chunk_of}},
 };
 use glam::{IVec2, Quat, Vec2, Vec3};
 use oz_core::model::{Paint, Shape};
@@ -66,7 +66,7 @@ fn new_game(seed: u64) -> Game {
 
 /// A hand goes to it from where one can stand, and what there is to be had is there afterwards.
 fn is_touched(g: &mut Game, c: IVec2, n: usize, f: &Found, stands: &[Vec3]) -> Result<(), String> {
-    let at = g.places.chunk(c).stations.iter().find(|s| s.0 == Station::Touch(n as u8)).map(|s| s.1).ok_or("nothing to touch")?;
+    let at = g.handle(c, n).map(|h| h.1).ok_or("nothing to touch")?;
     let mut from: Vec<Vec3> = stands.iter().copied().filter(|p| (*p + Vec3::Y * EYE).distance(at) < HAND).collect();
     if from.is_empty() { return Err(format!("nobody gets near its touch, {}", Quat::from_rotation_y(-f.yaw) * (at - f.at))) }
     from.sort_by(|a, b| a.distance(at).total_cmp(&b.distance(at)));
@@ -80,7 +80,7 @@ fn is_touched(g: &mut Game, c: IVec2, n: usize, f: &Found, stands: &[Vec3]) -> R
         let look = Input { yaw: (-d.x).atan2(-d.z), pitch: d.y.atan2(Vec2::new(d.x, d.z).length()), ..Input::default() };
         for _ in 0..10 { g.step(&look) }
         let Some(says) = g.prompt() else { continue };
-        if !matches!(says.what, Thing::Station(Station::Touch(_), _)) { continue }
+        if !matches!(says.what, Thing::Touch(..)) { continue }
         assert_eq!(says.tap, t.verb);
         let (drops, seen, hoards, cheer) = (g.drops.len(), g.seen.len(), g.hoards.len(), g.hero.life.cheer);
         g.step(&Input { tap: true, ..look });
@@ -91,7 +91,7 @@ fn is_touched(g: &mut Game, c: IVec2, n: usize, f: &Found, stands: &[Vec3]) -> R
         }
         // Once is once.
         for _ in 0..20 { g.step(&look) }
-        if !t.again && matches!(g.prompt(), Some(p) if matches!(p.what, Thing::Station(Station::Touch(_), q) if q == at)) { return Err("it can be done again".into()) }
+        if !t.again && matches!(g.prompt(), Some(p) if matches!(p.what, Thing::Touch(a, b) if g.handle(c, n).is_some_and(|h| h.0 == (a, b)))) { return Err("it can be done again".into()) }
         return Ok(());
     }
     Err(format!("the button never offers it: {:?}", g.prompt().map(|p| p.tap)))
@@ -203,7 +203,7 @@ fn where_they_are() {
     for (seed, c, n, f) in some_of_each(1) {
         let mut g = Game::new(seed, Life::new("TEST"));
         g.need_land(f.at);
-        let hand = g.places.chunk(c).stations.iter().find(|s| s.0 == Station::Touch(n as u8)).map_or(f.at + Vec3::Y, |s| s.1);
+        let hand = g.handle(c, n).map_or(f.at + Vec3::Y, |h| h.1);
         // From the front if one sees it from there, and else from a little to the side.
         let all: Vec<Vec3> = [0.3_f32, -0.3, 0.0, 0.7, -0.7, 1.1, -1.1, 2.0, -2.0, 3.0].into_iter().flat_map(|a| [1.3, 1.0, 0.8].map(|k| (a, k))).map(|(a, k)| f.to([a.sin() * (f.room * k + 1.2), 0.0, a.cos() * (f.room * k + 1.2)])).map(|p| Vec3::new(p.x, g.places.support(p + Vec3::Y, WIDE, 1.0), p.z)).collect();
         let clear = |p: &&Vec3| g.places.blocked(**p, WIDE, TALL).is_none() && [1.62, 1.2].iter().all(|y| { let eye = **p + Vec3::Y * *y; let to = f.at + Vec3::Y * 1.5 - eye; g.places.ray(eye, to.normalize(), (to.length() - f.room * 0.6).max(0.5)).is_none() });

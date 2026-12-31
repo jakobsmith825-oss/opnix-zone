@@ -1264,8 +1264,12 @@ fn notes(ui: &mut Ui, desk: &mut Desk, g: &Game) {
     all.dedup();
     let walked = usize::from(g.chapter).min(CHAPTERS.len());
     let leaves: Vec<(&str, String)> = CHAPTERS.iter().take(walked + 1).enumerate().map(|(n, c)| (c.title, if n < walked { format!("{}\n \n{}", c.text, c.found) } else { format!("{}\n \nNOBODY KNOWS YET HOW THIS ONE ENDS.", c.text) }))
-        .chain((g.chapter == crate::sim::story::TOLD).then(|| (ENDS.0, ENDS.1.to_string()))).collect();
+        .chain((g.chapter == crate::sim::story::TOLD).then(|| (ENDS.0, ENDS.1.to_string())))
+        // Secrets that are found; how many there are is one of them.
+        .chain(g.found().map(|(s, day)| { let t = s.tale(); (t.name, format!("{}\n \nFOUND ON DAY {day}. SOME CALL YOU {}.", t.story, t.title)) })).collect();
     ui.c.text(14, 38, 1, AMBER, &format!("THE ROAD: {walked} OF {}   PAGES: {} OF {}", CHAPTERS.len(), all.len(), NOTES.len()));
+    let secrets = g.found().count();
+    if secrets > 0 { ui.c.text(320, 38, 1, [190, 160, 230, 255], &format!("SECRETS FOUND: {secrets}")); }
     ui.list(100, [14, 50, 190, ui.c.h - 72], 16, leaves.len() + all.len(), |ui, n, at, did| {
         ui.plate(at, did.on);
         let (title, ink) = if let Some(l) = leaves.get(n) { (l.0, if did.on { PALE } else { AMBER }) } else { (NOTES[usize::from(all[n - leaves.len()]) % NOTES.len()].title, if did.on { PALE } else { DIM }) };

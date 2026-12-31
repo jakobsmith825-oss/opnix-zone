@@ -310,7 +310,7 @@ impl Game {
         if !shares || h.what.facts().sort != Sort::Ammo { return }
         let (at, half) = (self.of(who), heap(h.what, (h.many / 2).max(1)));
         let near: Vec<Who> = self.mates.iter().map(|m| m.id).chain([self.me]).filter(|m| *m != who && self.of(*m).distance(at) < SHARES_WITHIN).collect();
-        for m in near { self.tell_one(m, Tell::Shared(half)) }
+        for m in near { self.tell_one(m, Tell::Rounds(half)) }
     }
 
     /// The first gun one finds is taken in hand, and the first coat put on.

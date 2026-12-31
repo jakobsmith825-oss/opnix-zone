@@ -610,6 +610,7 @@ impl Game {
         self.heard(at, 80.0);
         let who = self.nearest(at).0.who;
         self.blast_strikes(who, at, reach);
+        self.blast_touches(who, at, reach);
         let near: Vec<u32> = self.foes.iter().filter(|f| f.alive() && f.at.distance(at) < reach).map(|f| f.id).collect();
         for id in near { self.struck_by(Whose::Foe(0), &Blow { foe: id, harm: harm * 3.0, shake: 9.0, element: Element::Fire, takes: true, push: Vec2::ZERO, head: false, at, blade: false }) }
         self.tell(Tell::Patch(super::game::Patch { at, what: Stuff::Firebomb, left: 3.0, harm, by: None }));

@@ -2,7 +2,7 @@
 //! that was made level for it.
 
 use super::{
-    chunk::{Chunk, Holds, Layer, Station},
+    chunk::{Chunk, Holds, Layer},
     finds::Head,
     tableaux::{Set, bear, chair, letters, table},
 };
@@ -54,7 +54,7 @@ impl Set<'_> {
     fn touch(&mut self, p: [f32; 3]) {
         let n = self.c.finds.len().saturating_sub(1) as u8;
         let at = self.to(Vec3::from(p)) + self.c.corner();
-        self.c.stations.push((Station::Touch(n), at));
+        self.c.offers(crate::data::touch::Touchy::Handle, at, 0.0).find = Some(n);
     }
     /// A page that says something in particular.
     fn reads(&mut self, p: [f32; 3], note: u16) {

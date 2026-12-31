@@ -28,6 +28,7 @@ mod sky;
 mod smithy;
 #[cfg(feature = "audio")]
 mod sound;
+mod touch;
 mod turntable;
 mod ui;
 
@@ -483,6 +484,13 @@ fn to_body(d: &Devices, o: &Options, game: &Game) -> Input {
         let tap = hit(Do::Use) || hit(Do::Fire) || hit(Do::Jump);
         return Input { tap, go: if go.length() > 0.7 { go } else { Vec2::ZERO }, dodge: hit(Do::Dodge) || hit(Do::Pause), ..Input::default() };
     }
+    if game.fiddle.is_some() {
+        // The stick, the cross, the arrows and the wheel all turn it.
+        let one = |way: GamepadButton, key: KeyCode| f32::from(u8::from(d.down(Bind::Pad(way)) || d.down(Bind::Key(key))));
+        let cross = Vec2::new(one(GamepadButton::DPadRight, KeyCode::ArrowRight) - one(GamepadButton::DPadLeft, KeyCode::ArrowLeft), one(GamepadButton::DPadUp, KeyCode::ArrowUp) - one(GamepadButton::DPadDown, KeyCode::ArrowDown));
+        let go = if cross != Vec2::ZERO { cross } else if d.scroll != 0.0 { Vec2::new(0.0, d.scroll.signum()) } else { go };
+        return Input { tap: hit(Do::Use) || hit(Do::Fire) || hit(Do::Jump), go, dodge: hit(Do::Dodge) || hit(Do::Pause) || hit(Do::Aim), ..Input::default() };
+    }
     let driving = game.hero.seat.is_some_and(|s| s.1 == 0);
     if driving {
         let gas = d.triggers[1].max(keys.y).clamp(0.0, 1.0);
@@ -569,7 +577,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
             new.ping = std::mem::take(&mut flick.ping) > 0.0;
         }
         // Pressed, the next one; held, the wheel of all of them.
-        let able = game.hero.down.is_none() && game.task.is_none() && play.build.is_none() && play.shout.is_none() && !(game.hero.seat.is_some_and(|s| s.1 == 0));
+        let able = game.hero.down.is_none() && game.task.is_none() && game.fiddle.is_none() && play.build.is_none() && play.shout.is_none() && !(game.hero.seat.is_some_and(|s| s.1 == 0));
         if let Some(b) = [Do::Swap, Do::ItemNext].into_iter().find(|b| hit(*b)) && able && play.quick.is_none() { flick.held = Some((b, 0.0, (game.hero.life.hand, game.hero.life.item))) }
         if let Some((by, held, had)) = &mut flick.held {
             if !able { (flick.held, play.quick) = (None, None) }
@@ -609,7 +617,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
             let done = hit(Do::Build) || hit(Do::Dodge) || hit(Do::Pause) || game.hero.down.is_some() || game.hero.seat.is_some();
             new = Input { go: new.go, run: new.run, crouch: new.crouch, jump: new.jump, ping: new.ping, ..Input::default() };
             if done { play.build = None; play.heard.push(Heard::Back) }
-        } else if game.task.is_none() && game.hero.down.is_none() {
+        } else if game.task.is_none() && game.fiddle.is_none() && game.hero.down.is_none() {
             if hit(Do::Build) && game.hero.seat.is_none() && !game.hero.resting { play.build = Some((0, 0)); play.heard.push(Heard::Accept) }
             // Pressed, the pack; held, the map: both are one button away.
             let pack = o.binds.down(&d, Do::Pack);
@@ -870,6 +878,8 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
             News::Ram { at, way, hard } => { rumble.kick(0.5 + 0.5 * hard, 0.7, 0.12 + 0.14 * hard); fx.sparks(*at, *way * 0.5, 16 + (16.0 * hard) as usize, [1.0, 0.62, 0.28], 4.0 + 5.0 * hard); fx.pieces(*at, *way * 0.45, 3 + (6.0 * hard) as usize, 0.12, &[oz_core::model::Paint::Iron, oz_core::model::Paint::Steel, oz_core::model::Paint::Rust], false) }
             News::Ice { at, how } => { rumble.kick(0.2 + 0.4 * how, 0.5, 0.15); fx.pieces(*at + Vec3::Y * 0.1, Vec3::Y * (1.0 + 2.0 * how), 5, 0.10, &[oz_core::model::Paint::Haze, oz_core::model::Paint::Slate], false); fx.dust(*at, 0.4, 3.0) }
             News::Sinks { at } => { fx.smoke(*at + Vec3::Y * 0.2, 0.5, 0.1, 3.0); fx.pieces(*at, Vec3::Y * 2.4, 3, 0.08, &[oz_core::model::Paint::Haze, oz_core::model::Paint::Slate], false) }
+            News::Touched { what, at, how, on, broken } => { let (low, high) = touch::happens(&mut fx, *what, *at, *how, *on, *broken); if at.distance(game.hero.at) < 4.0 && low + high > 0.0 { rumble.kick(low, high, 0.09) } }
+            News::Secret { at, near, .. } => { touch::secret(&mut fx, *at, *near); if *near { play.drawn = 0.7; rumble.kick(0.5, 0.9, 0.5) } }
             News::Down | News::Curfew => rumble.kick(1.0, 0.4, 0.6),
             News::Level(_) => { fx.rises(game.hero.at, [1.0, 0.72, 0.28]); rumble.kick(0.5, 0.8, 0.5) }
             News::Clean => { fx.sparks(eye_at + eye.dir() * 0.6 - Vec3::Y * 0.2, Vec3::Y, 10, [0.6, 0.85, 1.0], 1.6); rumble.kick(0.0, 0.5, 0.06) }

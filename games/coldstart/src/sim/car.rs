@@ -237,7 +237,7 @@ impl Car {
 
     /// Whether it can stand there: nothing sticks into it.
     pub fn fits(&self, places: &Places) -> bool {
-        self.meets(places, Vec2::ZERO).is_none()
+        self.meets(places, self.at.y, Vec2::ZERO).is_none()
     }
 
     /// Where the eyes of whoever sits there are, as the car sees it.
