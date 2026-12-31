@@ -6,7 +6,8 @@
 
 use crate::{
     Client, ClientEvent, Host, HostEvent,
-    lan::{PortStatus, local_ip, open_port},
+    doorway::Reach,
+    lan::{PortStatus, is_internet, local_ip, open_port},
     rendezvous::{Boards, Rendezvous, new_code, normalize_code},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -99,6 +100,7 @@ pub struct Lobby<In, Out> {
     router: Router,
     rendezvous: Option<Rendezvous>,
     port: u16,
+    opened: Instant,
 }
 
 impl<In: DeserializeOwned, Out: Serialize> Lobby<In, Out> {
@@ -113,19 +115,27 @@ impl<In: DeserializeOwned, Out: Serialize> Lobby<In, Out> {
         let Some(boards) = boards else {
             let host = Host::bind(("127.0.0.1", port)).or_else(|_| Host::bind("127.0.0.1:0"))?;
             let port = host.local_addr()?.port();
-            return Ok(Self { host, router: None, rendezvous: None, port });
+            return Ok(Self { host, router: None, rendezvous: None, port, opened: Instant::now() });
         };
         let mut host = Host::bind(("0.0.0.0", port)).or_else(|_| Host::bind("0.0.0.0:0"))?;
         host.discover_public_address();
         let port = host.local_addr()?.port();
         let code = code.and_then(normalize_code).unwrap_or_else(new_code);
         host.meet_by_code(&code);
-        Ok(Self { host, router: Some(open_port(port)), rendezvous: Some(Rendezvous::host(boards, code)), port })
+        Ok(Self { host, router: Some(open_port(port)), rendezvous: Some(Rendezvous::host(boards, code)), port, opened: Instant::now() })
     }
 
     /// The code friends type.
     pub fn code(&self) -> Option<&str> {
         self.rendezvous.as_ref().map(|r| r.code.as_str())
+    }
+
+    /// Whether friends elsewhere who type the code would find us now. Say it on the screen: a code
+    /// nobody can find looks like any other.
+    pub fn reach(&self) -> Reach {
+        let Some(rendezvous) = &self.rendezvous else { return Reach::Near };
+        let forwarded = matches!(router_status(&self.router), Some(PortStatus::Open(ip)) if is_internet(ip));
+        self.host.reach(rendezvous.is_listed(), forwarded || self.host.v6_addr().is_some(), self.opened.elapsed())
     }
 
     pub fn port(&self) -> u16 {

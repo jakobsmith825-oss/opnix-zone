@@ -4,6 +4,7 @@
 #
 #   sudo tools/nat_test.sh             every case; needs Linux, root, iproute2 and iptables
 #   sudo tools/nat_test.sh house       just one of: house plain forwarded
+#   sudo tools/nat_test.sh game coldstart [case]   the game itself: its tests need a `one_side_of_two_houses`
 #
 # house      both behind one router that does not lead back in, and broadcasts do not arrive
 # plain      two houses, ordinary routers
@@ -12,7 +13,11 @@
 set -u
 jobs=()
 cd "$(dirname "$0")/.."
-bin=${NAT_BIN:-$(cargo test -p oz_net --no-run --message-format=json 2>/dev/null | grep -o '"executable":"[^"]*oz_net-[^"]*"' | head -1 | cut -d'"' -f4)}
+# The program with the tests of a crate in it: which crate, and more words for cargo.
+tests_of() { local want=$1; shift; cargo test -p "$want" "$@" --no-run --message-format=json 2>/dev/null | grep -o '"executable":"[^"]*"' | tail -1 | cut -d'"' -f4; }
+play_with=
+if [ "${1:-}" = game ]; then play_with=${NAT_GAME:-$(tests_of "$2" --test doors)}; shift 2; [ -x "$play_with" ] || { echo "that game has no tests/doors.rs that builds"; exit 1; }; fi
+bin=${NAT_BIN:-$(tests_of oz_net --lib)}
 [ -x "$bin" ] || { echo "the tests of oz_net do not build"; exit 1; }
 cases=("$@"); [ $# -gt 0 ] || cases=(house plain forwarded)
 work=$(mktemp -d)
@@ -56,16 +61,18 @@ one() {
         cable oznet 12.0.0.1/24 ozr2 12.0.0.2/24; router ozr2 "$last" "$([ "$case" != plain ] && echo --random-fully)"
         within ozr2 ip route add default via 12.0.0.1
         cable ozr2 192.168.7.1/24 ozguest 192.168.7.30/24; within ozguest ip route add default via 192.168.7.1
-        [ "$case" = forwarded ] && within ozr1 iptables -t nat -A PREROUTING -i "$out" -p udp --dport 27681 -j DNAT --to 192.168.1.20
+        # (The port of the test, and the one the games open.)
+        [ "$case" = forwarded ] && for port in 27681 27650; do within ozr1 iptables -t nat -A PREROUTING -i "$out" -p udp --dport $port -j DNAT --to 192.168.1.20; done
     fi
     rm -f "$work/nodes"
     play() { local n=$1 test=$2; shift 2; mkdir -p "$work/$n/opnix-zone"; cp "$work/nodes" "$work/$n/opnix-zone/dht-nodes.txt" 2>/dev/null
         within "$n" env XDG_CACHE_HOME="$work/$n" "$@" "$bin" --ignored --nocapture "$test"; }
     play oznet a_phone_book_for_others OZ_SWARM=9.9.9.9 OZ_NODES="$work/nodes" >/dev/null 2>&1 &
     until [ -s "$work/nodes" ]; do sleep 0.1; done
-    play ozhost one_side_of_two_houses OZ_SIDE=host > "$work/host.log" 2>&1 &
+    bin=${play_with:-$bin}; play ozhost one_side_of_two_houses OZ_SIDE=host > "$work/host.log" 2>&1 &
     sleep 2
     play ozguest one_side_of_two_houses OZ_SIDE=guest > "$work/guest.log" 2>&1
+    [ -n "${NAT_SHOW:-}" ] && sed "s/^/$case host: /" "$work/host.log" && sed "s/^/$case guest: /" "$work/guest.log"
     said=$(grep -ohE "GUEST: .*|NOT THROUGH.*" "$work/guest.log" | head -1)
         printf '%-10s %s\n' "$case" "${said:-$(tail -2 "$work/guest.log")}"
     [[ $said == GUEST* ]]

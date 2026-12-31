@@ -139,6 +139,8 @@ each other under a join code through `oz_net::dht`, the BitTorrent DHT, which
 nobody runs; it also reports the socket's internet address. Nothing there is done only once: nodes
 leave and packets get lost, so an address is left again until a node confirms it, and a friend who
 stays listed is handed out again (they may be on their second try).
+Beside the address lies a sealed, signed note (BEP 44) with every other address of that side: at home, IPv6, a port
+that was opened. `tools/nat_test.sh` tries it with routers in between.
 In one house `oz_net::house` finds the other side without any of that, and `oz_net::doorway`
 watches the ways in for whoever holds the socket (Sluice does, QUIC and all). It asks the DHT's IPv6 half too, and its `reach` says
 whether friends elsewhere would really find us. Beside the DHT, `oz_net::rendezvous`

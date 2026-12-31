@@ -515,6 +515,11 @@ impl<In: DeserializeOwned, Out: Serialize> Host<In, Out> {
         }
     }
 
+    /// See [`meet::Lobby::reach`].
+    fn reach(&self, posted: bool, open: bool, waited: Duration) -> doorway::Reach {
+        doorway::Reach::of(&self.dht.iter().collect::<Vec<_>>(), posted, open, waited)
+    }
+
     /// Finds out what this socket looks like from the internet: the DHT and a few public servers say it.
     pub fn discover_public_address(&mut self) {
         self.stun.get_or_insert_with(Stun::start);

@@ -33,6 +33,21 @@ in a short list, a level of detail without two different limits, things made ane
 drawn at the last step of the rules and not between two, transparent things sorted by distance.
 Compare before and after with the same seed and the same detail.
 
+## Friends really get in
+
+Two copies on one computer reach each other directly and prove little. `sudo tools/nat_test.sh` builds two homes,
+their routers and a phone book on this computer and lets one join the other by code; `sudo tools/nat_test.sh game
+coldstart` does it with the game itself (give your game a `tests/doors.rs` with a `one_side_of_two_houses`, as
+COLD START has). It takes seconds. Then the real program twice, from the title. Known traps:
+
+- **Leave yourself out of every list you get back.** Our own address lies under the code too, and is not the host's.
+- **One address is not enough.** Two behind one router, or somebody with an open port or IPv6, need the others:
+  `Client::tell` and `Host::tell`, every frame (`Lobby` and `Attempt` do it).
+- **Both sides knock as long as the other tries**, nothing is asked only once, and nobody waits for a name to be looked up.
+- **Say on the screen whether the code works** (`Lobby::reach`), and why it failed.
+- **A router that gives every line another port**, on both sides and with nothing opened, cannot be got through.
+- **Change what is sent, raise the version.** And always build with the newest `oz_net` there is.
+
 ## 3. Does it make sense?
 
 Go through what is there with the eyes of somebody who sees it for the first time.

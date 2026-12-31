@@ -36,6 +36,20 @@ pub enum Reach {
     Anywhere,
 }
 
+impl Reach {
+    /// From the phone books that were asked, whether a board carries our post, whether there is a
+    /// way in that no router closes, and how long it has been.
+    pub(crate) fn of(books: &[&Dht], posted: bool, open: bool, waited: Duration) -> Self {
+        if posted || books.iter().any(|b| b.is_listed()) {
+            if books.iter().any(|b| b.is_strict()) && !open { Self::Strict } else { Self::Anywhere }
+        } else if waited > SLOW && !books.iter().any(|b| b.is_answered()) {
+            Self::Unanswered
+        } else {
+            Self::Asking
+        }
+    }
+}
+
 /// Nobody answering for this long is more than being slow.
 const SLOW: Duration = Duration::from_secs(15);
 
@@ -141,16 +155,11 @@ impl Doorway {
 
     /// Whether friends elsewhere who look for the code would find us now.
     pub fn reach(&self) -> Reach {
-        let all = || [&self.dht, &self.dht6].into_iter().flatten();
         if !self.lookup || self.dht.is_none() {
-            Reach::Near
-        } else if all().any(Dht::is_listed) || self.board.as_ref().is_some_and(Rendezvous::is_listed) {
-            if self.dht.as_ref().is_some_and(Dht::is_strict) && self.v6.is_none() && !self.is_forwarded() { Reach::Strict } else { Reach::Anywhere }
-        } else if self.looked.elapsed() > SLOW && !all().any(Dht::is_answered) {
-            Reach::Unanswered
-        } else {
-            Reach::Asking
+            return Reach::Near;
         }
+        let books: Vec<&Dht> = [&self.dht, &self.dht6].into_iter().flatten().collect();
+        Reach::of(&books, self.board.as_ref().is_some_and(Rendezvous::is_listed), self.v6.is_some() || self.is_forwarded(), self.looked.elapsed())
     }
 
     /// Whether somebody else is, or was a moment ago, listed under the code. If none of their
