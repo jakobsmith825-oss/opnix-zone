@@ -128,7 +128,8 @@ fn chest(g: &mut Game) -> Keep {
 fn car(g: &mut Game) -> u32 {
     let id = g.new_id();
     let mut c = Car::new(id, CarKind::Hatch, g.hero.at + Vec3::X * 3.0, 0.0, 1.0);
-    (c.fuel, c.used) = (20.0, true);
+    // How worn it is found goes by its number.
+    (c.fuel, c.used, c.parts) = (20.0, true, [1.0; 4]);
     g.cars.push(c);
     id
 }
