@@ -10,6 +10,7 @@
 
 pub mod client;
 pub mod data;
+pub mod laws;
 pub mod net;
 pub mod player;
 pub mod sim;

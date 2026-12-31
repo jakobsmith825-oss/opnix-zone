@@ -1,7 +1,7 @@
-//! No two nights are the same. Now and then the siren goes for something else than the usual, and
-//! everybody has a minute to think about what that means.
+//! What the black brings with it (see `sim::black`). Mostly the dark and those who hunt in it; now and
+//! then something else, and everybody has a minute to think about what that means.
 
-/// What sort of night it is.
+/// What sort of black it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Night { Usual, Red, Fog, Stars, Hounds, Quiet, Aurora }
 
@@ -33,16 +33,16 @@ pub struct Facts {
     pub glow: f32,
 }
 
-const USUAL: Facts = Facts { name: "CURFEW", warning: "ONE MINUTE TO CURFEW. GET INSIDE.", begins: "THEY ARE OUT.", share: 12.0, from_day: 0, many: 1.0, sees: 1.0, clear: 1.0, luck: 0.0, learned: 1.0, haze: [0.0; 3], tint: 0.0, glow: 1.0 };
+const USUAL: Facts = Facts { name: "THE BLACK", warning: "ONE MINUTE. GET BEHIND BOARDS, OR DRIVE SOUTH.", begins: "THEY CAME WITH IT.", share: 18.0, from_day: 0, many: 1.0, sees: 1.0, clear: 1.0, luck: 0.0, learned: 1.0, haze: [0.0; 3], tint: 0.0, glow: 1.0 };
 
 static FACTS: [Facts; 7] = [
     USUAL,
-    Facts { name: "A RED NIGHT", warning: "THE SKY IS RED. TWICE AS MANY, AND THEY CARRY MORE.", begins: "THEY ARE OUT. ALL OF THEM.", share: 3.0, from_day: 2, many: 1.9, luck: 1.8, learned: 1.25, haze: [0.075, 0.010, 0.007], tint: 0.9, glow: 1.5, ..USUAL },
-    Facts { name: "FOG", warning: "FOG COMES UP. THEY SEE NO MORE THAN YOU DO.", begins: "THEY ARE OUT. YOU WILL HEAR THEM FIRST.", share: 3.0, from_day: 1, many: 0.9, sees: 0.5, clear: 0.5, haze: [0.056, 0.064, 0.070], tint: 0.85, glow: 1.7, ..USUAL },
-    Facts { name: "FALLING STARS", warning: "THE STARS COME DOWN TONIGHT. SOMETHING IS IN THEM.", begins: "LOOK UP. THEN RUN THERE.", share: 3.0, from_day: 1, many: 0.75, haze: [0.012, 0.018, 0.046], tint: 0.7, glow: 1.8, ..USUAL },
-    Facts { name: "THE NIGHT OF THE HOUNDS", warning: "YOU HEAR BARKING. A LOT OF IT. GET OFF THE GROUND.", begins: "WHO LET THEM OUT?", share: 2.5, from_day: 2, many: 1.25, luck: 0.4, learned: 1.15, haze: [0.022, 0.016, 0.010], tint: 0.5, glow: 1.2, ..USUAL },
+    Facts { name: "THE RED BLACK", warning: "IT GLOWS RED INSIDE. TWICE AS MANY, AND THEY CARRY MORE.", begins: "THEY ALL CAME WITH IT.", share: 3.0, from_day: 2, many: 1.9, luck: 1.8, learned: 1.25, haze: [0.075, 0.010, 0.007], tint: 0.9, glow: 1.5, ..USUAL },
+    Facts { name: "THE THICK BLACK", warning: "THERE IS FOG IN IT. THEY SEE NO MORE THAN YOU DO.", begins: "THEY ARE HERE. YOU WILL HEAR THEM FIRST.", share: 3.0, from_day: 1, many: 0.9, sees: 0.5, clear: 0.5, haze: [0.056, 0.064, 0.070], tint: 0.85, glow: 1.7, ..USUAL },
+    Facts { name: "FALLING STARS", warning: "THE STARS COME DOWN IN IT. SOMETHING IS IN THEM.", begins: "LOOK UP. THEN RUN THERE.", share: 3.0, from_day: 1, many: 0.75, haze: [0.012, 0.018, 0.046], tint: 0.7, glow: 1.8, ..USUAL },
+    Facts { name: "THE HOUNDS", warning: "YOU HEAR BARKING. A LOT OF IT. GET OFF THE GROUND.", begins: "WHO LET THEM OUT?", share: 2.5, from_day: 2, many: 1.25, luck: 0.4, learned: 1.15, haze: [0.022, 0.016, 0.010], tint: 0.5, glow: 1.2, ..USUAL },
     Facts { name: "THE QUIET", warning: "NOTHING. NOT EVEN THE WIND. COUNT THE MANNEQUINS.", begins: "SOMEBODY KNOCKS.", share: 2.0, from_day: 3, many: 0.0, luck: 0.8, haze: [0.010, 0.010, 0.012], tint: 0.6, glow: 0.8, ..USUAL },
-    Facts { name: "THE AURORA", warning: "GREEN LIGHT IN THE NORTH. YOU FEEL WIDE AWAKE.", begins: "IT FEEDS YOU. IT FEEDS THEM TOO.", share: 2.5, from_day: 1, learned: 1.6, haze: [0.006, 0.040, 0.030], tint: 0.8, glow: 2.6, ..USUAL },
+    Facts { name: "THE GREEN BLACK", warning: "GREEN LIGHT ON TOP OF IT. YOU FEEL WIDE AWAKE.", begins: "IT FEEDS YOU. IT FEEDS THEM TOO.", share: 2.5, from_day: 1, learned: 1.6, haze: [0.006, 0.040, 0.030], tint: 0.8, glow: 2.6, ..USUAL },
 ];
 
 impl Night {
@@ -52,7 +52,7 @@ impl Night {
         &FACTS[self as usize]
     }
 
-    /// The night at the end of a day. Everybody in a world works it out for themselves, and it is
+    /// What the how manieth black is like. Everybody in a world works it out for themselves, and it is
     /// the same for all of them.
     pub fn of(seed: u64, day: u32) -> Night {
         // The first is for learning what one is like.
@@ -75,6 +75,6 @@ mod tests {
             assert!((0..200).any(|d| Night::of(5, d) == *n), "{n:?}");
         }
         let usual = (0..400).filter(|d| Night::of(9, *d) == Night::Usual).count();
-        assert!((90..260).contains(&usual), "{usual}");
+        assert!((150..320).contains(&usual), "{usual}");
     }
 }

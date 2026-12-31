@@ -31,6 +31,7 @@ mod sound;
 mod touch;
 mod turntable;
 mod ui;
+mod wall;
 
 use crate::{
     net::{Door, Knock, Near, Visit},
@@ -364,10 +365,10 @@ pub fn run() {
     app.init_resource::<Worth>().init_resource::<scene::Stage>().init_resource::<Eye>().init_resource::<easel::Easel>().init_resource::<actors::Cast>().init_resource::<fx::Fx>().init_resource::<hands::Feel>().init_resource::<hud::Hud>().init_resource::<Gait>().init_resource::<Paper>();
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
-    app.add_systems(Startup, (sky::set_up, scene::set_up, scene::set_up_headlights, fx::set_up).chain());
+    app.add_systems(Startup, (sky::set_up, wall::set_up, scene::set_up, scene::set_up_headlights, fx::set_up).chain());
     app.add_systems(PreUpdate, (dev::drive, film::drive).after(GatherInput)).add_plugins(film::FilmPlugin);
     app.add_systems(Update, (
-        (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, film_lamps, easel::hang).chain(), (sky::see, scene::shine, scene::headlights, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
+        (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, film_lamps, easel::hang).chain(), (sky::see, wall::stands, scene::shine, scene::headlights, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
     ).chain());
     app.run();
 }
