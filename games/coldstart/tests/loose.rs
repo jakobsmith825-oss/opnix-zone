@@ -60,7 +60,7 @@ fn whoever_is_inside_something_gets_out_again() {
 
 #[test]
 fn what_is_hard_is_seen_and_what_is_seen_is_hard() {
-    use coldstart::sim::{make::make, world::World};
+    use coldstart::{data::{touch::Drawn, touch_shapes::{pivot, shape}}, sim::{make::make, world::World}};
     let (mut ghosts, mut unseen, mut many) = (std::collections::BTreeMap::<String, usize>::new(), std::collections::BTreeMap::<String, usize>::new(), 0);
     for seed in 0..3 {
         let world = World::new(seed);
@@ -75,12 +75,19 @@ fn what_is_hard_is_seen_and_what_is_seen_is_hard() {
                 let half = m.x_axis.abs() * h.x + m.y_axis.abs() * h.y + m.z_axis.abs() * h.z;
                 (p.pos + corner - half, p.pos + corner + half, format!("{:?} {:?}", p.paint, k.land), straight)
             }).collect();
+            // What moves is drawn by whoever moves it, and is seen as well.
+            let live: Vec<(Vec3, Vec3)> = k.touches.iter().filter(|t| t.what.row().drawn == Drawn::Live && !t.twin).flat_map(|t| shape(t.what, t.look).parts.into_iter().map(|p| {
+                let m = glam::Mat3::from_rotation_y(t.yaw) * glam::Mat3::from_quat(p.rot);
+                let half = (m.x_axis.abs() * p.size.x + m.y_axis.abs() * p.size.y + m.z_axis.abs() * p.size.z) / 2.0;
+                let at = t.out(p.pos + Vec3::from(pivot(t.what)));
+                (at - half, at + half)
+            })).collect();
             for s in &k.solids {
                 many += 1;
                 // Openings are drawn by whoever draws doors.
                 if s.gate > 0 { continue }
                 let mid = (s.min + s.max) / 2.0;
-                let seen = parts.iter().any(|(a, b, ..)| a.cmple(s.max).all() && b.cmpge(s.min).all()) || k.scenery.iter().any(|t| Vec2::new(t.at.x - mid.x, t.at.z - mid.z).length() < 1.5) ;
+                let seen = parts.iter().any(|(a, b, ..)| a.cmple(s.max).all() && b.cmpge(s.min).all()) || live.iter().any(|(a, b)| a.cmple(s.max).all() && b.cmpge(s.min).all()) || k.scenery.iter().any(|t| Vec2::new(t.at.x - mid.x, t.at.z - mid.z).length() < 1.5) ;
                 if !seen { *unseen.entry(format!("{:?} {:.1}", k.land, s.max - s.min)).or_default() += 1 }
             }
             for (a, b, what, _) in parts.iter() {

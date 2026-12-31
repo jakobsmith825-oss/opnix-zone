@@ -15,6 +15,8 @@ pub struct Solid {
     pub max: Vec3,
     /// 0, or one more than the number of the opening it closes.
     pub gate: u16,
+    /// 0, or one more than the number of the thing to touch it is: what is broken is no longer in the way.
+    pub thing: u16,
 }
 
 /// A door or a window that can be opened, broken and boarded up.
@@ -214,7 +216,7 @@ impl Chunk {
     }
 
     pub fn solid(&mut self, min: Vec3, max: Vec3, gate: u16) {
-        self.solids.push(Solid { min, max, gate });
+        self.solids.push(Solid { min, max, gate, thing: 0 });
     }
 
     /// Something hard that is turned. `foot` is the middle of its underside, in the world.

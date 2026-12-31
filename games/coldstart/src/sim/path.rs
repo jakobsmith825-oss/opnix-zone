@@ -301,7 +301,13 @@ mod tests {
         // Bent down in the frame there was no way to either side, and they sat there for days.
         let mut places = Places::new(3);
         let home = Vec3::new(32.0, 0.0, 32.0);
-        for x in -1..=1 { for z in -1..=1 { places.chunk(super::super::world::chunk_of(home) + glam::IVec2::new(x, z)); } }
+        for x in -1..=1 { for z in -1..=1 {
+            let c = super::super::world::chunk_of(home) + glam::IVec2::new(x, z);
+            let many = places.chunk(c).gates.len() as u16;
+            // Nobody sits in a pane that is whole: it has to be broken, or the way out is to break it.
+            let open = super::super::places::Shut { open: true, broken: true, boards: 0, health: 0.0 };
+            places.changed.entry(c).or_default().gates.extend((0..many).map(|n| (n, open)));
+        } }
         let frames: Vec<_> = places.made.values().flat_map(|k| &k.gates).filter(|g| !g.door && g.mid.y < 2.5).map(|g| g.mid - Vec3::Y * (g.half.y - 0.01)).collect();
         let out = frames.iter().filter(|f| find(&places, **f, **f + Vec3::new(9.0, -1.0, 9.0), 0.3, 1.78, true).points.len() > 1).count();
         assert!(frames.len() > 20 && out * 100 > frames.len() * 95, "{out} of {}", frames.len());
