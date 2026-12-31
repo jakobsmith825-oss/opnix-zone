@@ -4,11 +4,42 @@ Generated from the source by `cargo run -p api_docs`; do not edit by hand.
 Look here before writing anything: if the engine has it, use it. If it does not and another
 game could want it, add it to the engine (see `AGENTS.md`).
 
+## [`gos_core`](gos_core.md)
+
+`gos_core` - the heart of gos-engine, the program games are made with: projects, nodes, physics,
+scripts and co-op, without a screen. The design is in `docs/GOS_ENGINE.md`.
+
+* [`gos_core::api`](gos_core.md#gos_coreapi): Every function a script can call. **A new one is one entry here**: its `///` lines, its arguments and what it gives, in Rust's own types, and what it does. The manual, the help in the editor and completion while typing are made of the same entries.
+* [`gos_core::assets`](gos_core.md#gos_coreassets): What is made besides nodes, as data: sprites, sounds, songs and tiles; models are in [`crate::model`]. How they are drawn and played is the program's business; how they move and what they measure is here.
+* [`gos_core::book`](gos_core.md#gos_corebook): The manual, made from the same entries the program runs on: every kind of node with its properties and signals, every function, and what a script can hold. Hovering, F1, the HELP tab, completion while typing and `docs/gos-engine` are all views of [`entries`].
+* [`gos_core::debug`](gos_core.md#gos_coredebug): Stopping a game in the middle of a line and looking around in it: where to stop, going on line by line, who called whom, and what everything is right there.
+* [`gos_core::doc`](gos_core.md#gos_coredoc): What a documented thing is. Nothing a maker of games can use exists without its line of explanation: the macros that declare properties, signals and functions ask for one.
+* [`gos_core::edit`](gos_core.md#gos_coreedit): Changes to a project, as messages. Making one gives the ones that take it back, which is undo; sending them to friends is building together.
+* [`gos_core::eye`](gos_core.md#gos_coreeye): What each player sees the world from: follows whoever a camera follows, softly, and never from inside a wall.
+* [`gos_core::guide`](gos_core.md#gos_coreguide): The part of the manual that is told rather than listed: how to begin, what each workspace is for, and how things are done that nearly every game needs. Its examples are run by a test, so what stands here works.
+* [`gos_core::kinds`](gos_core.md#gos_corekinds): Every kind of node there is. **A new kind is one entry here**, and code in [`crate::stage`] or in the drawing that does something with it: the inspector, the files, the scripts, the network and the manual read the entry.
+* [`gos_core::land`](gos_core.md#gos_coreland): The shape of the land, the same for whoever draws it and whoever walks on it.
+* [`gos_core::act`](gos_core.md#gos_coreact): How a model stands at a moment of a game: the movement it makes, others played over it on some of its limbs, and limbs that are held by scripts.
+* [`gos_core::model`](gos_core.md#gos_coremodel): Models, as data: pieces of simple form that are shaped, repeated, painted and cut into one another, hung on limbs, and moved along a line of time.
+* [`gos_core::kit`](gos_core.md#gos_corekit): What models are put together from besides plain forms: stuffs to make a piece of, ready parts such as eyes, legs, wheels and windows, and whole models to begin with. All of it is made of ordinary pieces and limbs, and can be changed like anything else.
+* [`gos_core::laid`](gos_core.md#gos_corelaid): What a grid is laid with: cells in pieces of 16 to a side, so that a world of a million of them can change in one place without anybody looking at the rest. And the light in it, which falls from the sky and from what shines, around corners and into caves, and gets less with every cell.
+* [`gos_core::moves`](gos_core.md#gos_coremoves): Movements that make themselves: a model's limbs are known by their names, so it can be made to walk, fly or strike without a single key set by hand. What comes out are keys like any others.
+* [`gos_core::net`](gos_core.md#gos_corenet): What goes between the host and guests: a guest's hands one way, and the other way a report of everything that is no longer as the scene was made. A guest opens the same scene, so what never moved is never sent.
+* [`gos_core::preview`](gos_core.md#gos_corepreview): What scripts build before a game begins, for whoever makes it: a script that has a function `preview` runs it at the desk, by itself and beside everything else, and what it spawned and laid stands in the view. It is only shown: nothing of it gets into the project.
+* [`gos_core::project`](gos_core.md#gos_coreproject): A whole game as data, and the folder it is kept in: one readable file for each scene, model, sound and script, so that other editors and version control get on with it.
+* [`gos_core::scene`](gos_core.md#gos_corescene): Nodes, and the trees they stand in.
+* [`gos_core::script`](gos_core.md#gos_corescript): The engine that gives a stage its mind. Each node with a script has a world of its own in which the script runs: `self` is the node, and what it writes without `local` can be read and called by others as `node.name` and `node:name()`.
+* [`gos_core::stage`](gos_core.md#gos_corestage): A game that runs: its nodes, what is solid, who plays. [`crate::script`] gives it its mind; without scripts it still walks, falls, rolls and notices.
+* [`gos_core::stride`](gos_core.md#gos_corestride): How a walker gets from one place to the next: slides along walls, goes up steps and slopes, stays on the ground downhill. It keeps a hair's breadth from everything ([`SKIN`]), because whoever touches the ground exactly is caught by it.
+* [`gos_core::value`](gos_core.md#gos_corevalue): What a property can hold.
+* [`gos_core::way`](gos_core.md#gos_coreway): Finding the way on foot: a search over half-metre squares, each as high as the ground there. It looks at the world while it searches, so doors that opened and walls that were built are simply so.
+
 ## [`oz_arcade`](oz_arcade.md)
 
 `oz_arcade` - everything a small game needs around its rules.
 
 * [`oz_arcade::app`](oz_arcade.md#oz_arcadeapp): Puts a game together and runs it.
+* [`oz_arcade::bricks`](oz_arcade.md#oz_arcadebricks): Walls of blocks: big shapes whose faces each show one of many small pictures, and that carry their own light. What lamps give is worked out beforehand, corner by corner, and so is how much of the sky gets there: a cave is dark although the sun shines above it. The sun and the lamps of the [`Easel`](crate::easel::Easel) come on top, as everywhere.
 * [`oz_arcade::clipboard`](oz_arcade.md#oz_arcadeclipboard): Copy and paste, for share codes and invites.
 * [`oz_arcade::controls`](oz_arcade.md#oz_arcadecontrols): This frame's hands. Every game walks, looks, pauses and talks the same way; the rest are the game's own [`crate::game::Deed`]s, numbered on from [`Do::first`].
 * [`oz_arcade::easel`](oz_arcade.md#oz_arcadeeasel): Drawing by asking. Games build shapes once ([`Sculpt`]), then say each frame what stands where ([`Easel::put`]) and what shines ([`Easel::lamp`]); entities are reused behind it. What does not move is built into the scene once ([`Easel::build`]). The one camera is [`Eye`], and [`Easel::air`] says what sky, sun and haze it looks through.
@@ -70,6 +101,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::career`](oz_client.md#oz_clientcareer): Career: levels, unlocks and rank, kept on this machine.
 * [`oz_client::chat`](oz_client.md#oz_clientchat): Text chat: press T, type, Enter to send, Esc to cancel. Messages travel as commands to the host, which relays them to everyone; the last few lines show in the lower left and fade after a while.
 * [`oz_client::clipboard`](oz_client.md#oz_clientclipboard): The system clipboard (copy the lobby code, paste it into JOIN). Never fatal: with no clipboard to talk to (a headless box, a sandbox) copying reports failure and pasting finds nothing.
+* [`oz_client::compass`](oz_client.md#oz_clientcompass): The compass along the top of a battlefield: which way you look, in words and degrees to call out, with the points, what teammates have marked, and your friends by name.
 * [`oz_client::cover`](oz_client.md#oz_clientcover): Snap-to-cover, in the style of the third-person cover shooters.
 * [`oz_client::debuglog`](oz_client.md#oz_clientdebuglog): A debug log the player can send back when something goes wrong.
 * [`oz_client::devshots`](oz_client.md#oz_clientdevshots): Developer test hooks driven by environment variables. None of this runs unless asked for.
@@ -118,7 +150,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::surfaces`](oz_client.md#oz_clientsurfaces): Textured surfaces: every [`oz_core::texture::Surface`] baked into two texture arrays (colour detail and normals, with mipmaps) and drawn by one material.
 * [`oz_client::theater`](oz_client.md#oz_clienttheater): Isolated, disk-backed presentation of an authoritative match archive.
 * [`oz_client::tactical`](oz_client.md#oz_clienttactical): Tactical HUD and hand state.
-* [`oz_client::tags`](oz_client.md#oz_clienttags): Name tags: teammates' names float over their heads, and an enemy's name shows when your crosshair is on them and nothing is in the way.
+* [`oz_client::tags`](oz_client.md#oz_clienttags): Name tags: teammates' names float over their heads, and an enemy's name shows when your crosshair is on them and nothing is in the way. In a battle your friends (people, not bots) show in their own colour however far off they are, through everything.
 * [`oz_client::ui`](oz_client.md#oz_clientui): A tiny widget kit: panels, labels and buttons that work the same with a mouse, a keyboard or a gamepad.
 * [`oz_client::custom_hud`](oz_client.md#oz_clientcustom_hud): Custom games while they are played: who is ahead, what the round is doing, what you carry, markers over flags, hills, the core, race gates and the titan, and those things themselves in the world. The rules behind it all are `oz_sim::custom`.
 * [`oz_client::custom_ui`](oz_client.md#oz_clientcustom_ui): Custom games in the menus: picking a game (ready-made or saved) and the rules editor. Both read `oz_sim::custom::OPTIONS`, so a new rule shows up here by itself. They are opened from the lobby; the host changes the rules, guests read them.
@@ -156,6 +188,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::history`](oz_core.md#oz_corehistory): Undo that never forgets: going back and doing something else starts a new branch, and the old one stays there to return to.
 * [`oz_core::kit`](oz_core.md#oz_corekit): A ready-made arsenal any game can start from.
 * [`oz_core::kit::gun`](oz_core.md#oz_corekitgun): Index of each kit gun in [`standard_guns`].
+* [`oz_core::letters`](oz_core.md#oz_coreletters): Letters to read: capitals, small letters and the accents of most of Europe, each drawn as a few lines and arcs and made into a real font here. [`Face`] says how: as wide as they are for words, or all as wide as each other for code. ([`crate::strokes`] is lettering for show.)
 * [`oz_core::legible`](oz_core.md#oz_corelegible): Whether writing can be read on what is behind it. A game's colors are tested with this, so a pretty gray that nobody can read is found by `cargo test` and not on somebody's sofa.
 * [`oz_core::lighting`](oz_core.md#oz_corelighting): Lighting: how every light in the game looks and behaves, apart from any renderer.
 * [`oz_core::material`](oz_core.md#oz_corematerial): Surface properties shared by map collision and combat.
@@ -199,6 +232,7 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_engine::frugal`](oz_engine.md#oz_enginefrugal): What Bevy hands to the graphics card that these games are better off without.
 * [`oz_engine::lean`](oz_engine.md#oz_enginelean): The light on everything, for as little as it can be had.
 * [`oz_engine::lod`](oz_engine.md#oz_enginelod): Drawing no more than can be seen.
+* [`oz_engine::net`](oz_engine.md#oz_enginenet): Closed forms made of triangles, and what can be done to them: turned on a lathe, cut out of a sheet, drawn as a tube, rounded, bent, painted, and cut into one another.
 * [`oz_engine::pace`](oz_engine.md#oz_enginepace): How much a machine can be asked to draw, found out by watching it.
 * [`oz_engine::present`](oz_engine.md#oz_enginepresent): What is drawn small is shown large, in one go.
 * [`oz_engine::retro`](oz_engine.md#oz_engineretro): Full-screen ordered colour quantisation, after tonemapping and before UI.
@@ -240,9 +274,10 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 `oz_net` - a small host/client message transport over UDP.
 
 * [`oz_net::doorway`](oz_net.md#oz_netdoorway): Finding each other for programs that bring their own transport.
+* [`oz_net::fetch`](oz_net.md#oz_netfetch): A large file from the web, onto the disk, on a thread of its own.
 * [`oz_net::lan`](oz_net.md#oz_netlan): Finding games and getting reachable without any cloud service.
 * [`oz_net::meet`](oz_net.md#oz_netmeet): Everything it takes for two players to find each other, in one place: a game opens a [`Lobby`] or an [`Attempt`], polls it every frame, and is handed a working connection.
-* [`oz_net::rendezvous`](oz_net.md#oz_netrendezvous): Join codes, and message boards of one's own as a second way for them to work.
+* [`oz_net::rendezvous`](oz_net.md#oz_netrendezvous): Join codes, and the message boards that are their second way to work.
 
 ## [`oz_rack`](oz_rack.md)
 
@@ -266,6 +301,7 @@ settings that are about the player rather than a game ([`shared`]).
 * [`oz_shell::curtain`](oz_shell.md#oz_shellcurtain): The way from one place to the next: the picture goes dark, the loading screen says where to, and it opens again once everything there can be drawn. The same screen stands on both sides of the change, so it reads as one.
 * [`oz_shell::fit`](oz_shell.md#oz_shellfit): An interface laid out for one size of window, and right in every other.
 * [`oz_shell::frame`](oz_shell.md#oz_shellframe): The one window, and what is in it now.
+* [`oz_shell::outside`](oz_shell.md#oz_shelloutside): Handing things to the system: opening a file with its program, showing it in its folder, an address in the browser. Never through a shell, so a strange name is only ever a name.
 * [`oz_shell::profile`](oz_shell.md#oz_shellprofile): Where a frame's time goes, in any game: `cargo run --release -p opnix_zone --features profile -- slipstone` with `OPNIX_PROFILE=5` prints, every five seconds, what each system, render pass and wait took of each frame. `OPNIX_PROFILE_TOP=n` prints only the first n of them.
 * [`oz_shell::shared`](oz_shell.md#oz_shellshared): What a player sets once for every game: their name, how loud it is, and the window.
 * [`oz_shell::typeface`](oz_shell.md#oz_shelltypeface): The game's own typeface, built in code like everything else.

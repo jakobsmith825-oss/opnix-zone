@@ -993,7 +993,7 @@ fn paper(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Quer
     } else if !play.on {
         wants = pages::front(ui, &mut play.desk, play.visit.as_ref(), &play.near.doors, &text, ctrl, &d, now);
     } else if play.open.is_some() {
-        let door = play.door.as_ref().map(|d| (d.code(), d.invite().is_some(), d.pings()));
+        let door = play.door.as_ref().map(|d| pages::AtDoor { code: d.code(), invite: d.invite().is_some(), reach: d.reach(), pings: d.pings() });
         let guest = play.visit.is_some();
         if let Some(game) = &mut play.game { wants = pages::over(ui, &mut play.desk, &mut play.open, game, door, guest, &o, &d, now).wants }
         // What is said goes on being seen over a page.

@@ -1,5 +1,5 @@
 //! `cargo run -p api_docs` writes `docs/api`: the public face of every engine crate, taken
-//! from its source. Run it after changing anything public in `crates/`.
+//! from its source. Run it after changing anything public in `crates/` or `gos-engine/core`.
 
 fn main() -> std::io::Result<()> {
     let folder = api_docs::repository().join(api_docs::DOCS_FOLDER);
