@@ -31,7 +31,7 @@ cargo run --release -p coldstart
   before anything is done. Parts are found, bought, made at a bench and traded, and none is ever used up.
 * **Sixty of them, and each has its way.** Every one is introduced when you first see it, with a
   hint. The nesting doll has two more in it. The janitor gets up again unless it was steel or the
-  head. Wallflowers come only while nobody looks; others only while you do. Shoot the gasman while
+  head. Wallflowers come only while you look; others only while nobody does. Shoot the gasman while
   he stands among his friends.
 * **Nobody appears out of nothing.** They are there before you look, or they claw their way out of the
   ground, come down out of the dark or jump out of something, and have to finish that before they can touch you.
@@ -50,6 +50,13 @@ cargo run --release -p coldstart
 * **Wave, dance, sit down, hold up a hand** for a friend to clap: hold the button that points things out,
   and turn the wheel over with the one that fires.
 * **Seventy-four things that can happen** on the way: some are what they look like.
+* **And thirty-eight that have rules of their own**: a house that walks by and sits down when you stand
+  still, a bus that has not stopped for nine years, somebody small who counts to ten, a tune on four bells
+  to give back, a man on too many balloons who would like to be shot down a little, a light to be followed,
+  a lender who finds you two days later. Each ends in more than one way, and some are not over when they
+  are over: whoever was helped, robbed or beaten comes back.
+* **It is never quiet for long.** After half a minute or so of walking something comes, small or large,
+  and never the same sort twice in a row.
 * **Friends.** A door with a code: no server and no account. You share one map, notes and marks; trade
   across a table where nothing changes hands until both shake on it, look through what the other carries and
   ask for it; hold a find up for everybody to see; hand things and rounds over; pick
@@ -94,6 +101,7 @@ For whoever works on it: `COLDSTART_SHOW=<scene> OPNIX_SHOT=<file.png>` sets up 
 picture and closes (`src/client/dev.rs` lists them: `fight`, `juice`, `night`, `map`, `trade` and
 so on; `at:x,z,yaw,pitch` is any place, `more:x,z,yaw,pitch,0` to `5` the later creatures six at a
 time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n` a special night, `pit`,
+`road:x,z,yaw,pitch,n,metres` the n-th happening by the road,
 `play:x,z,yaw,pitch,n` what is played: 1 a race, 2 the range, 3 a mast, 4 a vault, 5 a gesture, 6 dice, 7 something buried, 8 the wheel;
 `tale:x,z,yaw,pitch,n` a scene of the long story). `OPNIX_FRAMES=60,90,120` takes several,
 `COLDSTART_KEYS=DOWN,PAD_SOUTH,RIGHT` goes through a page as a hand would (try it with `smith`, `trade` or
@@ -104,6 +112,20 @@ To play it from the start as anybody does, use `COLDSTART_SHOW=title` with keys,
 that many frames, `LOOK` and `BACK` turn right and left, and `COLDSTART_SEED=44` picks the new world.
 `COLDSTART_BOT=7` then lets a bot play on by itself, the number being its luck; `tools/playtest/record.sh` films it
 and finds what flickers. Buttons can be held together: `W+LSHIFT+MOUSE2*20`.
+
+`src/sim/pace.rs` counts how long everybody has walked without anything worth telling and brings the next
+thing. Whatever else you put into the world that is worth stopping for should call `Game::worth_telling`, so
+that it is left alone for a while. A new meeting is an entry in `Meeting` and its facts
+(`src/data/encounters.rs`), one function with its rules (`src/sim/encounters/`), what can be used of it
+(`Game::handles`) and its picture (`src/client/encounters.rs`); it must end by itself. `tests/encounters.rs`
+plays each of them to every end, leaves each of them alone, and walks through several worlds with a watch in
+its hand. `COLDSTART_SHOW=meet:x,z,yaw,pitch,n,fate,seconds,used,metres` shows the n-th of them.
+
+Whatever flies, looks or strikes asks `Game::line`, `Game::sees` or `Game::between` (`src/sim/cover.rs`) what is
+in its way: they know cars and the train too, where `Places::ray` and `Places::sees` know only what stands
+still. What goes off calls `Game::breaks`, so that glass, doors, walls and cars near it feel it.
+`tests/sense.rs` holds what stops what, and that hiding, fires, fuel and turrets do what is said of them.
+
 `tests/loose.rs` plays too: it runs into everything in many worlds, and nobody may get stuck or end up
 inside a wall, and what is seen must be hard.
 

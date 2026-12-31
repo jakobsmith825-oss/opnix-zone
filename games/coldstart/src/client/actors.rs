@@ -22,12 +22,12 @@ const SINKS: f32 = 1.6;
 
 /// How somebody goes, from one frame to the next.
 #[derive(Clone, Copy)]
-struct Gait {
-    at: Vec3,
-    yaw: f32,
+pub(super) struct Gait {
+    pub at: Vec3,
+    pub yaw: f32,
     /// How far into a stride, and how fast, smoothed.
-    phase: f32,
-    pace: f32,
+    pub phase: f32,
+    pub pace: f32,
     /// How fast it turns, in radians a second, smoothed, and when it was first shown.
     turns: f32,
     since: f32,
@@ -56,7 +56,7 @@ pub struct Cast {
     /// The world they are all in: what is remembered of one is of no use in another.
     seed: Option<u64>,
     gaits: HashMap<u64, Gait>,
-    bodies: HashMap<u64, Body>,
+    pub(super) bodies: HashMap<u64, Body>,
     spin: HashMap<u32, f32>,
     doors: HashMap<(IVec2, u16), f32>,
     /// Who was hit: which way it was thrown, and how much of it is still felt.
@@ -67,6 +67,8 @@ pub struct Cast {
     held: HashMap<u64, Stance>,
     /// What stands by the road, and how much of it is there.
     by_road: HashMap<u32, (Event, f32)>,
+    /// What came one's way, as it is shown.
+    pub(super) meets: HashMap<u32, super::encounters::Shown>,
     /// Where the ice broke, how long what went through is, and when.
     holes: HashMap<u32, (Vec3, f32, f32)>,
 }
@@ -84,7 +86,7 @@ impl Gait {
 
 impl Cast {
     /// Where somebody is shown, on the way to where they are.
-    fn goes(&mut self, id: u64, at: Vec3, yaw: f32, stride: f32, dt: f32, now: f32) -> Gait {
+    pub(super) fn goes(&mut self, id: u64, at: Vec3, yaw: f32, stride: f32, dt: f32, now: f32) -> Gait {
         let g = self.gaits.entry(id).or_insert(Gait { at, yaw, phase: hash3(id as i32, 1, 2) * TAU, pace: 0.0, turns: 0.0, since: now, seen: now });
         let k = 1.0 - (-FOLLOWS * dt).exp();
         let was = g.at;
@@ -101,7 +103,7 @@ impl Cast {
     }
 
     /// The stance they get to this frame, from the one they had.
-    fn eased(&mut self, who: u64, to: Stance, fast: f32, dt: f32) -> Stance {
+    pub(super) fn eased(&mut self, who: u64, to: Stance, fast: f32, dt: f32) -> Stance {
         let s = self.held.entry(who).or_insert(to);
         *s = s.toward(&to, 1.0 - (-fast * dt).exp());
         *s
@@ -109,7 +111,7 @@ impl Cast {
 }
 
 /// The turns of legs and arms in the middle of a stride.
-fn stride(phase: f32, pace: f32, mut s: Stance, arms: f32) -> Stance {
+pub(super) fn stride(phase: f32, pace: f32, mut s: Stance, arms: f32) -> Stance {
     let a = (pace / 3.6).min(1.0) * 0.72 + if pace > 4.5 { 0.18 } else { 0.0 };
     let (l, r) = (phase.sin() * a, -phase.sin() * a);
     let lift = |p: f32| -(p.cos().max(0.0) * a * 1.35) - a * 0.18;
@@ -359,7 +361,7 @@ fn mate_stance(p: &Pose, g: &Gait, now: f32) -> Stance {
 
 /// Puts a body down, limb by limb.
 #[allow(clippy::too_many_arguments)]
-fn body(easel: &mut Easel, meshes: &mut Assets<Mesh>, b: &Body, who: u64, looks: u64, root: Transform, stance: &Stance) -> Vec<(Vec3, Quat)> {
+pub(super) fn body(easel: &mut Easel, meshes: &mut Assets<Mesh>, b: &Body, who: u64, looks: u64, root: Transform, stance: &Stance) -> Vec<(Vec3, Quat)> {
     let placed = b.place(stance);
     for (i, (l, (at, q))) in b.limbs.iter().zip(&placed).enumerate() {
         if l.model.parts.is_empty() { continue }
@@ -557,6 +559,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let b = cast.bodies.entry(looks).or_insert_with(|| bodies::person(game.hero.life.paint, u32::from(game.me) * 2 + 1));
         body(easel, meshes, b, key("oneself"), looks, Transform::from_translation(game.hero.at).with_rotation(Quat::from_rotation_y(e.yaw)), &pastimes::emote_stance(EMOTES_FROM + e.what, e.t));
     }
+    super::encounters::draw(game, easel, meshes, shines, fx.as_mut(), cast, eye.at, dt, now);
     pastimes::draw(game, easel, meshes, shines, fx.as_mut(), &mut cast.doors, eye.at, dt, now);
 
     // ---- What is driven ----
@@ -650,7 +653,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let wave = if matches!(p, Prop::Stranger | Prop::Small) { 0.04 * (now * 3.0).sin() } else { 0.0 };
         easel.put(meshes, key(("event", e.id)), key(("prop", p as u8)), Transform::from_translation(e.at - Vec3::Y * 0.5 * (1.0 - there)).with_rotation(Quat::from_rotation_y(e.yaw) * Quat::from_rotation_z(wave)).with_scale(Vec3::new(1.0, there.max(0.02), 1.0)), || props::event(p));
         let (rgb, power) = match p { Prop::Camper => ([1.0, 0.5, 0.18], 0.9 + 0.15 * (now * 9.0).sin()), Prop::Television => ([0.7, 0.8, 1.0], 0.5 + 0.2 * hash3((now * 9.0) as i32, 1, 1)), Prop::Phone | Prop::Vending | Prop::Carousel => ([1.0, 0.76, 0.45], 0.7), _ => ([1.0, 0.72, 0.42], 0.3) };
-        shines.push(Shine { at: e.at + Vec3::new(0.0, if p == Prop::Phone { 2.2 } else { 0.9 }, 0.0) - Vec3::new(flat(e.yaw + PI).x, 0.0, flat(e.yaw + PI).y) * if p == Prop::Camper { 1.3 } else { 0.7 }, rgb, power, reach: 9.0 });
+        if p.is_lit() { shines.push(Shine { at: e.at + Vec3::new(0.0, if p == Prop::Phone { 2.2 } else { 0.9 }, 0.0) - Vec3::new(flat(e.yaw + PI).x, 0.0, flat(e.yaw + PI).y) * if p == Prop::Camper { 1.3 } else { 0.7 }, rgb, power, reach: 9.0 }); }
         if p == Prop::Camper { let f = flat(e.yaw); fx.flame(e.at + Vec3::new(f.x, 0.05, f.y) * 1.3, 0.3, dt) }
         if e.turn == crate::data::happenings::Turn::Rain && matches!(e.stage, Stage::Runs(_)) { shines.push(Shine { at: e.at + Vec3::Y * 5.0, rgb: [1.0, 0.8, 0.4], power: 1.6, reach: 18.0 }); fx.mote(e.at + Vec3::Y * 5.0, [1.0, 0.8, 0.4], dt * 20.0) }
         if let Stage::Race(_) = e.stage { easel.light(meshes, key(("goal", e.id)), key(("cube", Paint::Glow)), Transform::from_translation(e.goal + Vec3::Y * 20.0).with_scale(Vec3::new(0.3, 40.0, 0.3)), cube(Paint::Glow)) }
@@ -798,7 +801,8 @@ fn car(game: &Game, cast: &mut Cast, easel: &mut Easel, meshes: &mut Assets<Mesh
     }
     if runs { fx.smoke(root.transform_point(Vec3::new(f.half.x * 0.5, 0.3, f.half.z + 0.1)), 0.09, 0.5, dt * if c.parts[0] < 0.4 { 14.0 } else { 4.0 }) }
     let pace = c.pace().abs();
-    if pace > 5.0 { for p in wheels.iter().filter(|p| p.z > 0.0) { fx.dust(root.transform_point(Vec3::new(p.x, 0.05, p.z)), 0.16 + 0.2 * c.skids.min(1.0), dt * (pace * 0.35 + c.skids * 14.0)) } }
+    let ground = game.surface(c.at);
+    if pace > 5.0 { for p in wheels.iter().filter(|p| p.z > 0.0) { fx.thrown_up(ground, root.transform_point(Vec3::new(p.x, 0.05, p.z)), 0.16 + 0.2 * c.skids.min(1.0), dt * (pace * 0.35 + c.skids * 14.0), c.skids > 0.5) } }
 }
 
 /// Black water a metre across, and the floes round it.

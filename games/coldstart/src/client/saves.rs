@@ -75,8 +75,8 @@ mod tests {
         // 2 + 1 + 2 + 4 bytes, the length of an empty list and 8 more: what is new in version 2. And in
         // version 3 two empty lists and the 12 bytes of a day.
         const NEW: [usize; 2] = [25, 8 + 12 + 8 + LAST];
-        // And since then two more empty lists.
-        const LAST: usize = 8 + 8;
+        // And since then three more empty lists.
+        const LAST: usize = 8 + 8 + 8;
         old.extend(&whole[..whole.len() - NEW[0] - NEW[1]]);
         std::fs::write(path(&dir, 2), old).unwrap();
         assert_eq!(read(&dir, 2).map(|k| (k.life.level, k.world.embers, k.world.seed)), Some((7, 0, 5)));

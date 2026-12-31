@@ -22,7 +22,7 @@ pub fn camp() -> BlockModel {
 }
 
 /// Joins something turned and made smaller.
-fn turned(mut to: BlockModel, what: &BlockModel, at: Vec3, by: Quat, size: f32) -> BlockModel {
+pub(super) fn turned(mut to: BlockModel, what: &BlockModel, at: Vec3, by: Quat, size: f32) -> BlockModel {
     for p in &what.parts {
         let mut p = *p;
         (p.pos, p.rot, p.size) = (at + by * (p.pos * size), by * p.rot, p.size * size);

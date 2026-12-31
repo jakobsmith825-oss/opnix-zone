@@ -16,6 +16,9 @@ const GOOD: Ink = [134, 214, 120, 255];
 const COLD: Ink = [120, 190, 226, 255];
 const PLATE: Ink = [128, 172, 206, 255];
 
+/// What is said this near to what was said before, in metres, is said by the same one, and takes its place.
+const SAME_MOUTH: f32 = 1.5;
+
 struct Number { at: Vec3, words: String, ink: Ink, age: f32, size: i32, drift: f32 }
 struct Line { words: String, ink: Ink, age: f32, many: u32, what: Option<Loot> }
 struct Said { at: Vec3, words: String, age: f32, long: f32 }
@@ -167,7 +170,7 @@ impl Hud {
                 News::Learned(s, l) => self.toast(format!("{} {l}", s.name()), GOOD),
                 News::Level(l) => self.banner = Some((format!("LEVEL {l}"), "ONE PERK TO CHOOSE".into(), 0.0, AMBER)),
                 News::Hurt { from, amount, .. } => { let k = (amount * 0.5).clamp(2.0, 9.0) * o.part(Set::Shake); self.knock = Vec2::new(if (amount * 7.0) as i32 % 2 == 0 { k } else { -k }, k * 0.6); self.hurts.push((*from, 0.0)); self.red = (self.red + amount * 0.02).min(1.0) }
-                News::Speech { at, words } => { self.said.retain(|s| s.at.distance(*at) > 0.6); self.said.push(Said { at: *at, words: words.clone(), age: 0.0, long: 2.4 + words.len() as f32 * 0.055 }) }
+                News::Speech { at, words } => { self.said.retain(|s| s.at.distance(*at) > SAME_MOUTH); self.said.push(Said { at: *at, words: words.clone(), age: 0.0, long: 2.4 + words.len() as f32 * 0.055 }) }
                 News::Harm { at, amount, head, element, .. } => {
                     self.hit = (0.0, *head, false);
                     let share = o.part(Set::Shake);
@@ -199,7 +202,7 @@ impl Hud {
                 News::Page(n) => self.page = Some((*n, 0.0)),
                 News::Tale { title, words, radio } => self.tales.push((title, words, *radio, 0.0)),
                 News::Paid { tokens, words } => self.banner = Some((words.clone(), format!("{tokens} TOKENS"), 0.0, AMBER)),
-                News::Dawn(d) => { self.banner = Some((format!("DAY {}", d + 1), "THE GREY. YOU ARE STILL HERE.".into(), 0.0, PALE)); self.dawned = 0.0 }
+                News::Dawn(d) => { self.banner = Some((format!("DAY {}", d + 1), if g.fire_step() == SUNRISE { "THE MORNING. IT CAME." } else { "THE GREY. YOU ARE STILL HERE." }.into(), 0.0, PALE)); self.dawned = 0.0 }
                 News::Siren => { let n = g.tonight(); self.banner = Some((if n == Night::Usual { "THE SIREN" } else { n.facts().name }.into(), n.facts().warning.into(), 0.0, night_ink(n))) }
                 News::Curfew => { let n = g.tonight(); self.banner = Some((n.facts().name.into(), n.facts().begins.into(), 0.0, night_ink(n))) }
                 News::Today => self.today = TODAY_SHOWS,
@@ -642,6 +645,11 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         let (Stage::Race(s) | Stage::Runs(s)) = e.stage else { continue };
         c.right(w - 10, under, 1, BAD, &format!("{} {s:.0}", e.facts().name));
         if matches!(e.stage, Stage::Race(_)) { c.right(w - 10, under + 10, 1, DIM, &format!("GET THERE: {}", distance(e.goal.distance(hero.at)))) }
+        under += 24;
+    }
+    for (what, todo) in g.encounters.iter().filter(|e| e.at.distance(hero.at) < 70.0 || e.who == Some(g.me)).filter_map(|e| g.encounter_lines(e)) {
+        c.right(w - 10, under, 1, AMBER, &what);
+        c.right(w - 10, under + 10, 1, PALE, &todo);
         under += 24;
     }
     for (n, t) in hud.got.iter().rev().enumerate() {
