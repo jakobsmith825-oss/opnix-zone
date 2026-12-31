@@ -3,9 +3,10 @@
 
 use crate::{
     house::News,
-    round::{HOOD, Round, TOUCH},
+    round::{HOOD, Round, STRIKE, TOUCH},
     small::loudness,
-    walker::{Fx, LOW, Thing},
+    place::Weapon,
+    walker::{Fx, GRAB_SECONDS, LOW, Thing},
 };
 use oz_arcade::{controls::Menu, prelude::*};
 
@@ -27,10 +28,10 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, settings: Res<Setti
     let name = |id: u8| if id == room.me { "YOU".to_string() } else { room.name(id) };
     for news in &r.news {
         match *news {
-            News::Kindled { .. } if house.nursery_next() => hud.toast("THE LAST ONE IS IN THE NURSERY", RED),
-            News::Kindled { .. } if !house.all_lit() => {
+            News::Freed { .. } if house.nursery_next() => hud.toast("THE LAST CHILD IS IN THE NURSERY", RED),
+            News::Freed { .. } if !house.all_lit() => {
                 // (The copy of the house may be a moment behind the news.)
-                hud.toast(format!("{} STILL COLD", house.lit.iter().filter(|lit| !**lit).count().max(1)), PALE);
+                hud.toast(format!("{} STILL CAGED", house.lit.iter().filter(|lit| !**lit).count().max(1)), PALE);
             }
             News::Gate => hud.toast("THE FRONT DOOR IS OPEN", COLD),
             News::Noticed { who, .. } if who == room.me => hud.toast("IT SAW YOU", RED),
@@ -44,8 +45,9 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, settings: Res<Setti
         match fx {
             Fx::Low => hud.toast("THE OIL IS NEARLY GONE", RED),
             Fx::Out => hud.toast("FIND A FLAME", RED),
-            Fx::NoFlame => hud.toast("NO FLAME TO LIGHT IT WITH", RED),
-            Fx::NotYet => hud.toast("LIGHT ALL THE OTHERS FIRST", RED),
+            Fx::NoFlame => hud.toast("ONLY A FLAME OPENS THE LOCK", RED),
+            Fx::NotYet => hud.toast("FREE ALL THE OTHERS FIRST", RED),
+            Fx::Winded => hud.toast("OUT OF BREATH", PALE),
             Fx::Risen => hud.toast("YOU ARE UP AGAIN", PALE),
             _ => {}
         }
@@ -53,7 +55,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, settings: Res<Setti
     if house.end.is_some() {
         return;
     }
-    // The candelabras: filled ones burn.
+    // The children: filled ones are free.
     for (i, lit) in house.lit.iter().enumerate() {
         let at = Vec2::new((i as f32 - (house.lit.len() as f32 - 1.0) * 0.5) * 26.0, 30.0);
         if *lit {
@@ -69,7 +71,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, settings: Res<Setti
             let (at, _) = hud.toward(&easel.eye, easel.fov, Vec3::new(p.at.x, 0.6, p.at.y));
             hud.diamond(At::Share(at), Vec2::ZERO, 8.0, RED, 0.9);
             hud.word(At::Share(at), Vec2::new(0.0, 14.0), 15.0, RED, format!("{}  {:.0} M", name(*id), far));
-        } else if r.place.sees(d.at, p.at)
+        } else if r.place.sees(d.at, p.at, &house.doors)
             && let Some(at) = hud.find(&easel.eye, easel.fov, Vec3::new(p.at.x, 2.05, p.at.y))
         {
             hud.write(At::Share(at), Vec2::ZERO, 15.0, room.color(*id), 0.8, name(*id), false);
@@ -81,6 +83,11 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, settings: Res<Setti
     }
     if r.place.outside(d.at) {
         hud.word(At::Bottom, Vec2::new(0.0, -90.0), 20.0, PALE, "YOU ARE OUT. WAIT, OR GO BACK FOR THEM");
+        return;
+    }
+    if let Some((_, since)) = d.grab {
+        hud.loud(At::Middle, Vec2::new(0.0, 250.0), 44.0, RED, format!("{}  STRIKE", menu.prompt(&settings, STRIKE)));
+        hud.bar(At::Middle, Vec2::new(-120.0, 306.0), Vec2::new(240.0, 10.0), 1.0 - since / GRAB_SECONDS, RED);
         return;
     }
     // How near they are and on which side, for whoever cannot hear it: the rim of the picture darkens red.
@@ -105,12 +112,26 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, settings: Res<Setti
     let ink = if d.oil <= LOW { RED } else { AMBER };
     hud.word(At::BottomLeft, Vec2::new(24.0, -58.0), 16.0, PALE, if !d.burning() { "LANTERN: OUT" } else if d.hooded { "OIL (HOODED)" } else { "OIL" });
     hud.bar(At::BottomLeft, Vec2::new(24.0, -40.0), Vec2::new(200.0, 10.0), d.oil, ink);
+    if d.breath < 1.0 {
+        hud.bar(At::BottomLeft, Vec2::new(24.0, -24.0), Vec2::new(200.0, 4.0), d.breath, PALE);
+    }
+    if let Some(weapon) = d.weapon {
+        let what = match weapon {
+            Weapon::Knife => "KNIFE",
+            Weapon::Poker => "POKER",
+        };
+        hud.word(At::BottomRight, Vec2::new(-24.0, -40.0), 16.0, PALE, format!("{}   {what}", menu.prompt(&settings, STRIKE)));
+    }
     // What is in reach.
     let reach = d.reach(&r.place, house, &r.others);
     let what = match reach {
-        Some(Thing::Cold(_)) => Some("LIGHT THE CANDLES".to_string()),
-        Some(Thing::Burning(_)) if d.oil < 0.95 => Some("FILL THE LANTERN".into()),
+        Some(Thing::Freed(_)) if d.oil < 0.95 => Some("TAKE SOME OF ITS FLAME".to_string()),
         Some(Thing::Flask(_)) => Some("TAKE THE OIL".into()),
+        Some(Thing::Weapon(i)) => Some(match r.place.weapons[i].1 {
+            Weapon::Knife => "TAKE THE KNIFE".into(),
+            Weapon::Poker => "TAKE THE POKER".into(),
+        }),
+        Some(Thing::Door(i)) => Some(if house.doors[i] { "SHUT THE DOOR" } else { "OPEN THE DOOR" }.into()),
         Some(Thing::Fallen(id)) => Some(format!("HOLD TO GET {} UP", name(id))),
         Some(Thing::Light(id)) => Some(format!("TAKE A LIGHT FROM {}", name(id))),
         _ => None,
@@ -121,7 +142,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, settings: Res<Setti
     if let Some(what) = what {
         hud.word(At::Middle, Vec2::new(0.0, 90.0), 20.0, PALE, format!("{}   {what}", menu.prompt(&settings, TOUCH)));
     } else if d.seconds < HINT_SECONDS {
-        hud.word(At::Bottom, Vec2::new(0.0, -90.0), 18.0, PALE, if house.together { "LIGHT FOUR CANDELABRAS, THEN THE NURSERY, TO GET OUT" } else { "LIGHT ALL FOUR CANDELABRAS TO GET OUT" });
+        hud.word(At::Bottom, Vec2::new(0.0, -90.0), 18.0, PALE, if house.together { "TAKE A LANTERN TO THE FOUR CAGES, THEN TO THE NURSERY. FREE THE CHILDREN" } else { "TAKE THE LANTERN TO THE FOUR CAGES. FREE THE CHILDREN TO GET OUT" });
         if d.burning() {
             hud.word(At::Bottom, Vec2::new(0.0, -62.0), 16.0, PALE, format!("{}   HOOD THE LANTERN TO HIDE", menu.prompt(&settings, HOOD)));
         }

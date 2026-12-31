@@ -1,9 +1,9 @@
-//! The night itself, one for everybody: which candles burn, how far the front door is open, and
+//! The night itself, one for everybody: which cages are open, how far the front door is open, and
 //! where the small ones are. Only the host's machine moves it on; the others are sent copies.
 //! Nothing in here draws or sounds; it only says what happened ([`News`]).
 
 use crate::{
-    place::Place,
+    place::{Place, Weapon},
     small::{Prey, Small},
     walker::{Pose, SHARED_OIL},
 };
@@ -11,7 +11,7 @@ use bevy::math::Vec2;
 use oz_core::rng::Rng;
 use serde::{Deserialize, Serialize};
 
-/// How far burning candles keep the dark away, and all that is in it.
+/// Who is freed keeps the flame that freed them. How far it keeps the dark away, and all that is in it.
 pub const FIRELIGHT_METRES: f32 = 4.6;
 pub const GATE_SECONDS: f32 = 5.0;
 /// How far open the front door has to be before one fits through.
@@ -20,17 +20,27 @@ const GATE_CLEAR: f32 = 0.7;
 const FIRST_SECONDS: f32 = 8.0;
 
 /// How many more of the small ones come for each player after the first.
-const SMALL_PER_FRIEND: usize = 1;
+const SMALL_PER_FRIEND: usize = 3;
 
 /// How long the small ones leave everybody alone after they caught one, shared among the players:
 /// the more there are to help, the less time they get.
-const TRUCE_SECONDS: f32 = 24.0;
+const TRUCE_SECONDS: f32 = 9.0;
+
+/// How long a knife keeps one away, and how long one lies there after the poker.
+const KNIFED_SECONDS: f32 = 30.0;
+const STUNNED_SECONDS: f32 = 12.0;
 
 /// What a player did that is not theirs alone to decide.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Did {
-    Kindle(u8),
+    /// Brought a flame to a cage.
+    Free(u8),
     Take(u8),
+    /// Picks up something to fight with.
+    Arm(u8),
+    Door { which: u8, open: bool },
+    /// Hits one of the small ones.
+    Strike { small: u8, with: Weapon },
     /// Lies on the floor; which of the small ones it was, or none: the dark.
     Fell(Option<u8>),
     /// Got this friend back up.
@@ -42,8 +52,13 @@ pub enum Did {
 /// What came of it, for everyone.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum News {
-    Kindled { which: u8, by: u8 },
+    Freed { which: u8, by: u8 },
     Taken { which: u8, by: u8 },
+    Armed { which: u8, by: u8 },
+    Door { which: u8, open: bool },
+    /// One of the small ones is at this door.
+    Pushes { which: u8 },
+    Struck { small: u8, by: u8, with: Weapon },
     /// The front door opens.
     Gate,
     /// Another of the small ones is about.
@@ -72,9 +87,12 @@ fn dice() -> Rng {
 pub struct House {
     /// As many as have to burn: one more together than alone.
     pub lit: Vec<bool>,
-    /// Friends play: there is a candelabra in the nursery too.
+    /// Friends play: there is a cage in the nursery too.
     pub together: bool,
     pub taken: Vec<bool>,
+    pub armed: Vec<bool>,
+    /// Which doors are open.
+    pub doors: Vec<bool>,
     /// The front door: 0 shut, 1 wide open.
     pub gate: f32,
     pub small: Vec<Small>,
@@ -89,7 +107,7 @@ impl House {
     pub fn new(place: &Place, players: usize, seed: u64) -> Self {
         // (The one in the nursery is the last in the list.)
         let stands = place.stands.len() - if players > 1 { 0 } else { 1 };
-        Self { together: players > 1, lit: vec![false; stands], taken: vec![false; place.flasks.len()], gate: 0.0, small: Vec::new(), seconds: 0.0, end: None, rng: Rng::new(seed) }
+        Self { together: players > 1, lit: vec![false; stands], taken: vec![false; place.flasks.len()], armed: vec![false; place.weapons.len()], doors: vec![false; place.doors.len()], gate: 0.0, small: Vec::new(), seconds: 0.0, end: None, rng: Rng::new(seed) }
     }
 
     pub fn all_lit(&self) -> bool {
@@ -111,7 +129,7 @@ impl House {
     pub fn open(&self) -> bool {
         self.gate > GATE_CLEAR
     }
-    /// Where burning candles stand.
+    /// Where the freed ones stand with their flames.
     pub fn fires(&self, place: &Place) -> Vec<Vec2> {
         place.stands.iter().zip(&self.lit).filter(|(_, lit)| **lit).map(|(p, _)| *p).collect()
     }
@@ -132,7 +150,12 @@ impl House {
         }
         self.seconds += dt;
         for (who, did) in dids {
-            self.hear(who, did, bodies, &mut news);
+            self.hear(place, who, did, bodies, &mut news);
+        }
+        // A friend came in later: the nursery is part of it from now on.
+        if here > 1 && !self.together && !self.all_lit() {
+            self.together = true;
+            self.lit.push(false);
         }
         if self.all_lit() {
             self.gate = (self.gate + dt / GATE_SECONDS).min(1.0);
@@ -152,14 +175,14 @@ impl House {
     }
 
     /// (What comes from another machine may be late or wrong, so everything is looked at twice.)
-    fn hear(&mut self, who: u8, did: Did, bodies: &[(u8, Pose)], news: &mut Vec<News>) {
+    fn hear(&mut self, place: &Place, who: u8, did: Did, bodies: &[(u8, Pose)], news: &mut Vec<News>) {
         let body = |id: u8| bodies.iter().find(|(other, _)| *other == id).map(|(_, p)| p);
         match did {
-            Did::Kindle(which) => {
+            Did::Free(which) => {
                 let takes = (which as usize) < self.lit.len() && self.takes_flame(which as usize);
                 if let Some(lit) = self.lit.get_mut(which as usize).filter(|_| takes).filter(|lit| !**lit) {
                     *lit = true;
-                    news.push(News::Kindled { which, by: who });
+                    news.push(News::Freed { which, by: who });
                     if self.all_lit() {
                         news.push(News::Gate);
                     }
@@ -169,6 +192,31 @@ impl House {
                 if let Some(taken) = self.taken.get_mut(which as usize).filter(|taken| !**taken) {
                     *taken = true;
                     news.push(News::Taken { which, by: who });
+                }
+            }
+            Did::Arm(which) => {
+                if let Some(armed) = self.armed.get_mut(which as usize).filter(|armed| !**armed) {
+                    *armed = true;
+                    news.push(News::Armed { which, by: who });
+                }
+            }
+            Did::Door { which, open } => {
+                let Some(door) = place.doors.get(which as usize) else { return };
+                // Nobody is shut into the frame.
+                let within = |p: Vec2| Place::under(p) == Place::under(door.at);
+                let clear = !bodies.iter().any(|(_, p)| within(p.at)) && !self.small.iter().any(|s| within(s.at));
+                if self.doors[which as usize] != open && (open || clear) {
+                    self.doors[which as usize] = open;
+                    news.push(News::Door { which, open });
+                }
+            }
+            Did::Strike { small, with } => {
+                if let Some(one) = self.small.get_mut(small as usize) {
+                    match with {
+                        Weapon::Knife => one.sate(KNIFED_SECONDS),
+                        Weapon::Poker => one.stun(STUNNED_SECONDS),
+                    }
+                    news.push(News::Struck { small, by: who, with });
                 }
             }
             Did::Fell(by) => {
@@ -197,25 +245,29 @@ impl House {
         let prey: Vec<Prey> = bodies
             .iter()
             .filter(|(_, p)| !p.down && !place.outside(p.at))
-            .map(|(id, p)| Prey { id: *id, at: p.at, burning: p.oil > 0.0, hooded: p.hooded, safe: self.by_a_fire(place, p.at) })
+            .map(|(id, p)| Prey { id: *id, at: p.at, burning: p.oil > 0.0, hooded: p.hooded, runs: p.runs, safe: self.by_a_fire(place, p.at) })
             .collect();
-        // One from the beginning, more for every friend, and one more for every candelabra.
-        let many = if self.seconds < FIRST_SECONDS { 0 } else { 1 + SMALL_PER_FRIEND * here.saturating_sub(1) + fires.len() };
+        // One from the beginning, as many as children are free, and more for every friend.
+        let many = if self.seconds < FIRST_SECONDS { 0 } else { fires.len().max(1) + SMALL_PER_FRIEND * here.saturating_sub(1) };
         if self.small.len() < many {
             news.push(News::Stirs(self.small.len() as u8));
             let from: Vec<Vec2> = prey.iter().map(|p| p.at).collect();
             self.small.push(Small::wake(place, &from, &mut self.rng));
         }
         for (i, small) in self.small.iter_mut().enumerate() {
-            if let Some(who) = small.step(place, &prey, &fires, dt, &mut self.rng) {
-                news.push(News::Noticed { small: i as u8, who });
+            let act = small.step(place, &self.doors, &prey, &fires, dt, &mut self.rng);
+            news.extend(act.noticed.map(|who| News::Noticed { small: i as u8, who }));
+            news.extend(act.pushes.map(|which| News::Pushes { which: which as u8 }));
+            if let Some(which) = act.opens {
+                self.doors[which] = true;
+                news.push(News::Door { which: which as u8, open: true });
             }
         }
     }
 
     /// A copy from another machine is one of this house.
     pub fn fits(&self, place: &Place) -> bool {
-        self.lit.len() == place.stands.len() - if self.together { 0 } else { 1 } && self.taken.len() == place.flasks.len()
+        self.lit.len() == place.stands.len() - if self.together { 0 } else { 1 } && self.taken.len() == place.flasks.len() && self.armed.len() == place.weapons.len() && self.doors.len() == place.doors.len()
     }
 
     /// A guest: closer to the newest copy the host sent, without jumps.

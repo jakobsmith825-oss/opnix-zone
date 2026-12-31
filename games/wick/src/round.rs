@@ -14,6 +14,8 @@ use oz_arcade::prelude::*;
 
 pub const TOUCH: Do = Do::first(0);
 pub const HOOD: Do = Do::first(1);
+pub const RUN: Do = Do::first(2);
+pub const STRIKE: Do = Do::first(3);
 
 /// How long the end is looked at before the page about it comes.
 const END_SECONDS: f32 = 3.0;
@@ -79,7 +81,7 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, shell: Option<ResMu
     let hands = if r.bot {
         autopilot(&r.me, &r.house, &r.others, &r.place)
     } else {
-        Hands { step: play.step, look: play.look, touch: play.hit(TOUCH), holds: play.held(TOUCH), hood: play.hit(HOOD) }
+        Hands { step: play.step, look: play.look, touch: play.hit(TOUCH), holds: play.held(TOUCH), hood: play.hit(HOOD), run: play.held(RUN), strike: play.hit(STRIKE) }
     };
     let (fx, dids) = r.me.step(&r.place, &r.house, &r.others, &hands, dt);
     r.fx = fx;
@@ -109,7 +111,7 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, shell: Option<ResMu
     // What came of it all.
     r.news = room.news();
     for news in &r.news {
-        r.fx.extend(r.me.hear(news, room.me));
+        r.fx.extend(r.me.hear(&r.place, news, room.me));
     }
     let Some(end) = r.house.end else { return };
     if r.after == 0.0 {

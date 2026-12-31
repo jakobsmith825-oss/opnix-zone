@@ -22,13 +22,15 @@ fn best(world: &World, players: usize) -> String {
 pub fn brief(world: &World) -> Vec<Line> {
     vec![
         big("THE HOUSE", 24.0, crate::GAME.accent),
-        line("LIGHT THE FOUR CANDELABRAS AND THE FRONT DOOR OPENS."),
+        line("FOUR CHILDREN SIT IN CAGES. THEY LOOK LIKE THE OTHERS, BUT THEIR EYES ARE BLUE. TAKE YOUR LANTERN TO THEM: FIRE OPENS THE LOCKS, AND WHEN ALL ARE FREE THE FRONT DOOR OPENS."),
         gap(),
-        line("YOU ARE NOT ALONE. THE SMALL ONES SEE YOUR LANTERN FROM FAR AWAY. HOOD IT, AND LISTEN: THE LOUDER, THE CLOSER."),
+        line("YOU ARE NOT ALONE. THE SMALL ONES SEE YOUR LANTERN FROM FAR AWAY. HOOD IT, AND LISTEN: WHILE ONE SNORES IT HAS NOT SEEN YOU, AND THE LOUDER, THE CLOSER."),
         gap(),
-        line("THEY DO NOT GO WHERE CANDLES BURN. YOU CAN FILL THE LANTERN THERE."),
+        line("WHEN ITS HEAD SHAKES IT HAS SEEN YOU. RUN, SHUT A DOOR BEHIND YOU, OR STRIKE. A KNIFE OR A POKER IS GOOD FOR ONE TIME."),
         gap(),
-        line("WITH FRIENDS: WHO IS CAUGHT LIES IN THE DARK UNTIL ANOTHER GETS THEM UP. THE LAST CANDELABRA STANDS IN THE NURSERY, WHERE THEY SLEEP."),
+        line("A FREED CHILD HOLDS A FLAME. THEY DO NOT GO NEAR IT, AND YOU CAN FILL THE LANTERN THERE."),
+        gap(),
+        line("WITH FRIENDS: WHO IS CAUGHT LIES IN THE DARK UNTIL ANOTHER GETS THEM UP. THE LAST CAGE STANDS IN THE NURSERY, WHERE THEY SLEEP."),
         gap(),
         pair("QUICKEST WAY OUT ALONE", best(world, 1)),
         pair("TOGETHER", best(world, 2)),
@@ -60,7 +62,7 @@ pub fn page(world: &World, _: u8) -> View<Act> {
     .into();
     v.side = vec![
         big("THIS TIME", 22.0, crate::GAME.accent),
-        pair("CANDELABRAS LIT", format!("{} OF {}", last.lit, round.house.lit.len())),
+        pair("CHILDREN FREED", format!("{} OF {}", last.lit, round.house.lit.len())),
         pair("TIME", clock(last.seconds)),
         pair(if last.rows.len() > 1 { "QUICKEST TOGETHER" } else { "QUICKEST WAY OUT" }, best(world, last.rows.len())),
     ];

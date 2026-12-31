@@ -84,7 +84,7 @@ pub fn trees(s: &mut Sculpt, place: &Place) {
 }
 
 /// The sky behind everything, rain, and the light that comes in.
-pub fn draw(storm: &Storm, place: &Place, easel: &mut Easel, sparks: &mut Sparks, time: f32, bright: f32) {
+pub fn draw(storm: &Storm, place: &Place, doors: &[bool], easel: &mut Easel, sparks: &mut Sparks, time: f32, bright: f32) {
     const FAR: f32 = 13.0;
     let flash = storm.flash() * bright;
     // Four walls of cloud around the house.
@@ -113,7 +113,7 @@ pub fn draw(storm: &Storm, place: &Place, easel: &mut Easel, sparks: &mut Sparks
     // Lightning comes in through the nearest window, and everything in its way throws a shadow.
     if flash > 0.02 {
         let nearest = place.windows.iter().min_by(|a, b| {
-            let far = |w: &Window| w.at.distance(from) + if place.sees(from, w.at - w.out * TILE) { 0.0 } else { 20.0 };
+            let far = |w: &Window| w.at.distance(from) + if place.sees(from, w.at - w.out * TILE, doors) { 0.0 } else { 20.0 };
             far(a).total_cmp(&far(b))
         });
         if let Some(window) = nearest {

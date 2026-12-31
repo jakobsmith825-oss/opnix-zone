@@ -4,7 +4,7 @@ use crate::{
     house::{End, News},
     round::Round,
     scene::Scene,
-    small::loudness,
+    small::{Mood, loudness},
     walker::{Fall, Fx, METRES_PER_STEP},
 };
 use bevy::platform::collections::HashMap;
@@ -34,7 +34,25 @@ sounds! {
     // The small ones. A giggle that is not one, feet on boards, and what they do when they see somebody.
     GIGGLE: 1.0, 0.45, 1.0, |m| for i in 0..6 { let hz = 640.0 + (i * 137 % 260) as f32; m.each(i as f32 * 0.12, move |t, n| ((TAU * (hz * t - 900.0 * t * t)).sin() + 0.5 * (TAU * (hz * 1.51 * t - 1300.0 * t * t)).sin() + n * 0.35) * 0.3 * (t * 90.0).min(1.0) * (-t * 26.0).exp()); };
     SCUTTLE: 0.6, 0.3, 0.5, |m| for i in 0..7 { m.strike(i as f32 * 0.07 + (i % 3) as f32 * 0.012, 0.4, &[(310.0 + (i * 83 % 170) as f32, 0.5, 70.0), (128.0, 0.7, 52.0)]); };
-    NOTICE: 1.6, 0.6, 1.8, |m| { for (k, hz) in [(0.0, 932.0), (0.5, 988.0), (1.0, 1046.0), (1.5, 1397.0)] { m.each(0.0, move |t, _| ((TAU * (hz + 30.0 * t) * t).sin() * 2.0 + k).sin() * 0.16 * (t * 30.0).min(1.0) * (-t * 2.4).exp()); } m.strike(0.0, 0.7, &[(55.0, 0.9, 4.0), (58.0, 0.7, 4.0)]); };
+    // Asleep on its feet: slowly in through a wet throat, and out again. While this is heard it has seen nobody.
+    SNORE: 1.7, 0.35, 0.9, |m| { m.each(0.0, |t, n| { let k = (t * 2.2).min(1.0) * ((1.7 - t) * 2.5).clamp(0.0, 1.0); let flap = (TAU * (17.0 + 5.0 * t) * t).sin().max(0.0).powi(2); let cords = ((TAU * 46.0 * t).sin() * 4.0).tanh(); (cords * 0.45 + n * 0.55) * flap * 0.8 * k }); m.sweep(0.0, |t| 0.35 * (t * 2.0).min(1.0) * ((1.7 - t) * 2.0).clamp(0.0, 1.0), |t| 330.0 + 260.0 * t, 0.4); };
+    GROWL: 2.0, 0.35, 1.1, |m| { m.each(0.0, |t, n| { let k = (t * 2.0).min(1.0) * (2.0 - t).clamp(0.0, 1.0); let p = TAU * (39.0 * t - 3.0 * t * t) + 0.6 * (TAU * 13.0 * t).sin(); let cords = (p.sin() * 7.0).tanh() * (0.6 + 0.4 * (TAU * 21.0 * t).sin()); (cords * (0.55 + 0.45 * (TAU * 210.0 * t).sin()) + n * 0.16) * 0.55 * k }); m.sweep(0.0, |t| 0.3 * (t * 2.0).min(1.0) * (2.0 - t).clamp(0.0, 1.0), |t| 480.0 - 150.0 * t, 0.5); };
+    // A child that has long stopped to hope for an answer.
+    SOB: 1.6, 0.6, 1.8, |m| for (from, hz, long) in [(0.0, 520.0, 0.5), (0.55, 470.0, 0.28), (0.85, 430.0, 0.7)] { m.each(from, move |t, n| { let p = TAU * (hz * t - 50.0 * t * t) + 0.5 * (TAU * 6.5 * t).sin(); (p.sin() + 0.3 * (p * 2.0).sin() + n * 0.18) * 0.22 * (t * 14.0).min(1.0) * (1.0 - t / long).max(0.0) }); };
+    UNLOCK: 1.4, 0.6, 1.6, |m| { m.strike(0.0, 0.7, &[(620.0, 0.8, 22.0), (1470.0, 0.5, 30.0), (2210.0, 0.3, 40.0)]); m.strike(0.28, 0.5, &[(180.0, 0.8, 20.0), (930.0, 0.4, 34.0)]); m.each(0.35, |t, _| ((TAU * (520.0 + 160.0 * (t * 4.0).sin()) * t).sin() * 3.0).tanh() * (TAU * 31.0 * t).sin().max(0.0) * 0.16 * (t * 8.0).min(1.0) * (1.0 - t).max(0.0)); };
+    // Out of a dry throat, slowly up and down again.
+    GROAN: 2.4, 0.5, 1.8, |m| { m.each(0.0, |t, n| { let k = (t * 1.6).min(1.0) * (2.4 - t).clamp(0.0, 1.0); let p = TAU * (61.0 * t + 1.6 * (t * 2.2).sin() + 0.25 * (t * 31.0).sin()); let cords = (p.sin() * 6.0).tanh() * (0.55 + 0.45 * (TAU * 24.0 * t).sin().max(0.0)); (cords * (0.6 + 0.4 * (TAU * 430.0 * t).sin()) + 0.35 * cords * (TAU * 790.0 * t).sin() + n * 0.22) * 0.34 * k }); m.sweep(0.0, |t| 0.4 * (t * 1.6).min(1.0) * (2.4 - t).clamp(0.0, 1.0), |t| 520.0 + 260.0 * (t * 1.9).sin(), 0.35); };
+    // Thin and high, as if from far away, though it is not: nails, and a voice in it.
+    SCREECH: 1.3, 0.7, 2.2, |m| { for (k, hz) in [(1.0, 1870.0), (0.7, 2010.0), (0.5, 2790.0)] { m.each(0.0, move |t, n| { let p = TAU * (hz * t + 150.0 * t * t - 90.0 * t * t * t) + 5.0 * (TAU * 33.0 * t).sin(); ((p.sin() * 1.8).tanh() + n * 0.25) * 0.13 * k * (t * 9.0).min(1.0) * (1.0 - t / 1.3).max(0.0) }); } m.sweep(0.0, |t| 0.25 * (t * 9.0).min(1.0) * (1.3 - t).max(0.0), |t| 3100.0 + 500.0 * (t * 70.0).sin(), 0.25); };
+    // Teeth, while its head shakes.
+    RATTLE: 1.0, 0.3, 0.6, |m| for i in 0..19 { m.strike(i as f32 * 0.05 + (i * 7 % 5) as f32 * 0.004, 0.22, &[(1430.0 + (i * 211 % 600) as f32, 0.6, 130.0), (420.0, 0.5, 90.0)]); };
+    NOTICE: 1.6, 0.6, 1.8, |m| m.strike(0.0, 0.9, &[(55.0, 0.9, 4.0), (58.0, 0.7, 4.0), (82.0, 0.3, 6.0)]);
+    OPEN: 1.2, 0.5, 1.2, |m| { m.strike(0.0, 0.4, &[(240.0, 0.7, 40.0), (900.0, 0.3, 60.0)]); m.each(0.08, |t, _| ((TAU * (290.0 + 120.0 * (t * 3.1).sin()) * t).sin() * 3.0).tanh() * (TAU * 27.0 * t).sin().max(0.0) * 0.2 * (t * 9.0).min(1.0) * (1.1 - t).max(0.0)); };
+    SHUT: 0.7, 0.6, 1.4, |m| { m.strike(0.0, 0.9, &[(88.0, 0.9, 14.0), (163.0, 0.6, 20.0), (410.0, 0.3, 36.0)]); m.strike(0.06, 0.3, &[(1200.0, 0.4, 70.0)]); };
+    POUND: 1.5, 0.5, 1.2, |m| for (i, at) in [0.0, 0.22, 0.4, 0.78, 0.92, 1.2].into_iter().enumerate() { m.strike(at, 0.6 + 0.06 * i as f32, &[(74.0, 0.9, 16.0), (148.0, 0.6, 24.0), (520.0, 0.2, 50.0)]); };
+    SWING: 0.3, 0.2, 0.3, |m| m.sweep(0.0, |t| 0.6 * (t * 30.0).min(1.0) * (-t * 12.0).exp(), |t| 500.0 + 2400.0 * (-t * 9.0).exp(), 0.6);
+    HIT: 0.9, 0.4, 1.0, |m| { m.strike(0.0, 0.9, &[(92.0, 1.0, 14.0), (210.0, 0.5, 26.0)]); m.sweep(0.0, |t| 0.7 * (-t * 22.0).exp(), |_| 900.0, 0.8); m.each(0.04, |t, n| { let hz = 760.0 - 380.0 * t; (((TAU * hz * t).sin() + (TAU * hz * 1.07 * t).sin() + n * 0.7) * 1.5).tanh() * 0.4 * (t * 40.0).min(1.0) * (-t * 4.5).exp() }); };
+    PANT: 1.6, 0.1, 0.2, |m| for i in 0..3 { m.sweep(i as f32 * 0.52, |t| 0.32 * (t * 9.0).min(1.0) * (-t * 7.0).exp(), |_| 1300.0, 0.75); m.sweep(i as f32 * 0.52 + 0.25, |t| 0.22 * (t * 9.0).min(1.0) * (-t * 7.0).exp(), |_| 760.0, 0.75); };
     CAUGHT: 1.4, 0.3, 1.6, |m| { m.each(0.0, |t, n| { let hz = 1180.0 - 420.0 * t; (((TAU * hz * t).sin() + (TAU * hz * 1.06 * t).sin() + (TAU * hz * 0.53 * t).sin() + n * 0.9) * 1.6).tanh() * 0.7 * (t * 60.0).min(1.0) * (1.0 - t / 1.4).max(0.0) }); m.strike(0.0, 0.8, &[(44.0, 1.0, 3.0)]); };
     KINDLE: 1.6, 0.6, 2.0, |m| { m.sweep(0.0, |t| 0.9 * (t * 14.0).min(1.0) * (-t * 2.6).exp(), |t| 300.0 + 1500.0 * (-t * 3.0).exp(), 0.8); m.bell(0.12, semis(-17.0), 0.22, 2.4); m.bell(0.24, semis(-10.0), 0.16, 2.4); };
     REFILL: 0.7, 0.4, 1.2, |m| { m.sweep(0.0, |t| 0.5 * (t * 20.0).min(1.0) * (-t * 6.0).exp(), |t| 500.0 + t * 900.0, 0.8); m.bell(0.05, semis(-10.0), 0.12, 5.0); };
@@ -56,7 +74,7 @@ sounds! {
     DENY: 0.25, 0.3, 0.6, |m| m.strike(0.0, 0.4, &[(104.0, 0.8, 18.0), (111.0, 0.7, 18.0)]);
 }
 
-/// The wind in the house, candles, the blood in one's ears, rain, and the breath of the small ones.
+/// The wind in the house, flames, the blood in one's ears, rain, and the breath of the small ones.
 const AIR: usize = 0;
 const FIRE: usize = 1;
 const HEART: usize = 2;
@@ -84,7 +102,9 @@ pub static SONGS: &[Song] = &[
     },
 ];
 
-/// Seconds between two creaks of the house, at least and at most.
+/// Seconds between two sobs of the same child, at least and at most.
+const SOBS: (f32, f32) = (6.0, 13.0);
+/// Between two creaks of the house.
 const CREAKS: (f32, f32) = (5.0, 14.0);
 /// And between two noises of a small one, from close by and from afar.
 const NOISES: (f32, f32) = (0.55, 5.0);
@@ -92,7 +112,7 @@ const NOISES: (f32, f32) = (0.55, 5.0);
 const RAIN_METRES: f32 = 13.0;
 
 #[allow(clippy::too_many_arguments)]
-pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResMut<Speaker>, mut shakes: ResMut<Shakes>, mut sparks: ResMut<Sparks>, time: Res<Time>, mut creak: Local<f32>, mut noises: Local<Vec<f32>>, mut steps: Local<HashMap<u8, i32>>, mut ended: Local<Option<End>>) {
+pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResMut<Speaker>, mut shakes: ResMut<Shakes>, mut sparks: ResMut<Sparks>, time: Res<Time>, mut creak: Local<f32>, mut noises: Local<Vec<f32>>, mut snores: Local<Vec<(f32, bool)>>, mut sobs: Local<Vec<f32>>, mut steps: Local<HashMap<u8, i32>>, mut ended: Local<Option<End>>) {
     let (d, house) = (&r.me, &r.house);
     // Those who lie on the floor hear them too.
     let on = house.end.is_none();
@@ -126,8 +146,37 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
         let loud = loudness(small.at.distance(d.at));
         if *wait < 0.0 && on {
             *wait = (NOISES.1 + (NOISES.0 - NOISES.1) * loud.sqrt()) * sparks.rng.range(0.7, 1.3);
-            let sound = if small.hunts() || sparks.rng.chance(0.6) { S::SCUTTLE } else { S::GIGGLE };
+            let sound = match sparks.rng.below(10) {
+                _ if matches!(small.mood, Mood::Stunned(_)) => S::GROAN,
+                0..6 if small.hunts() => S::SCUTTLE,
+                0..6 => S::GROAN,
+                6..9 => S::SCUTTLE,
+                _ => S::GIGGLE,
+            };
             speaker.at(sound as usize, on_ground(small.at), 0.15 + 1.1 * loud, sparks.rng.range(0.85, 1.2));
+        }
+    }
+    // Whoever has seen nobody snores, in and out, without end: each breath from where it is just now.
+    snores.resize(house.small.len(), (0.0, false));
+    for (i, (small, (wait, out))) in house.small.iter().zip(snores.iter_mut()).enumerate() {
+        *wait -= time.delta_secs();
+        if small.mood != Mood::Roam {
+            // (It holds its breath for a moment before it begins again.)
+            *wait = 1.0;
+        } else if *wait < 0.0 && on {
+            let (sound, long) = if *out { (S::GROWL, 2.3) } else { (S::SNORE, 1.75) };
+            (*wait, *out) = (long, !*out);
+            // Each has a voice of its own.
+            speaker.at(sound as usize, on_ground(small.at), 0.12 + 1.5 * loudness(small.at.distance(d.at)), 0.82 + 0.09 * (i % 4) as f32);
+        }
+    }
+    // The caged ones cry, now and then.
+    sobs.resize(r.place.stands.len(), 3.0);
+    for (i, (p, wait)) in r.place.stands.iter().zip(sobs.iter_mut()).enumerate() {
+        *wait -= time.delta_secs();
+        if *wait < 0.0 && on && !house.lit.get(i).copied().unwrap_or(true) && house.takes_flame(i) {
+            *wait = sparks.rng.range(SOBS.0, SOBS.1);
+            speaker.at(S::SOB as usize, on_ground(*p), 0.55, 0.9 + 0.07 * i as f32);
         }
     }
     *creak -= time.delta_secs();
@@ -145,9 +194,16 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
     }
     for news in &r.news {
         let body = |id: u8| if id == room.me { d.at } else { r.others.iter().find(|(other, _)| *other == id).map_or(d.at, |(_, p)| p.at) };
+        let screech = |speaker: &mut Speaker, small: u8| {
+            if let Some(small) = house.small.get(small as usize) {
+                speaker.at(S::SCREECH as usize, on_ground(small.at), 0.75, 1.0);
+                speaker.at(S::RATTLE as usize, on_ground(small.at), 0.7, 1.0);
+            }
+        };
         match *news {
-            News::Kindled { which, by } if by != room.me => speaker.at(S::KINDLE as usize, on_ground(r.place.stands[which as usize]), 1.0, 1.0),
-            News::Kindled { .. } => {
+            News::Freed { which, by } if by != room.me => speaker.at(S::KINDLE as usize, on_ground(r.place.stands[which as usize]), 1.0, 1.0),
+            News::Freed { which, .. } => {
+                speaker.at(S::UNLOCK as usize, on_ground(r.place.stands[which as usize]), 1.0, 1.0);
                 speaker.play_as(S::KINDLE as usize, 1.0, 1.0);
                 shakes.0.push((0.6, 0.2));
             }
@@ -161,13 +217,17 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
                     speaker.at(S::GIGGLE as usize, on_ground(small.at), 1.2, 0.8);
                 }
             }
-            News::Noticed { who, .. } if who == room.me => {
-                speaker.play_as(S::NOTICE as usize, 0.8, 1.0);
+            News::Noticed { who, small } if who == room.me => {
+                speaker.play_as(S::NOTICE as usize, 0.7, 1.0);
                 shakes.0.push((0.6, 0.2));
+                screech(&mut speaker, small);
             }
-            News::Noticed { small, .. } => {
+            News::Noticed { small, .. } => screech(&mut speaker, small),
+            News::Door { which, open } => speaker.at(if open { S::OPEN } else { S::SHUT } as usize, on_ground(r.place.doors[which as usize].at), 0.9, sparks.rng.range(0.85, 1.1)),
+            News::Pushes { which } => speaker.at(S::POUND as usize, on_ground(r.place.doors[which as usize].at), 1.1, sparks.rng.range(0.9, 1.1)),
+            News::Struck { small, .. } => {
                 if let Some(small) = house.small.get(small as usize) {
-                    speaker.at(S::NOTICE as usize, on_ground(small.at), 0.6, 1.0);
+                    speaker.at(S::HIT as usize, on_ground(small.at), 1.2, 1.0);
                 }
             }
             // Heard all over the house, and louder from close by.
@@ -202,6 +262,9 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::NoFlame | Fx::NotYet => (S::DENY, 0.8, 0.1),
             Fx::Fell(Fall::Caught(_)) => (S::CAUGHT, 1.0, 1.0),
             Fx::Fell(Fall::Dark) => (S::OUT, 1.0, 1.0),
+            Fx::Winded => (S::PANT, 0.8, 0.1),
+            Fx::Swing => (S::SWING, 0.8, 0.2),
+            Fx::Grabbed(_) => (S::CAUGHT, 0.9, 1.0),
             Fx::Risen => (S::REFILL, 1.0, 0.4),
         };
         speaker.play_as(sound as usize, volume, 1.0);

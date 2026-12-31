@@ -4,7 +4,7 @@
 
 use crate::{
     house::{Did, House, News},
-    place::Place,
+    place::{Place, Weapon},
 };
 use bevy::math::Vec2;
 use oz_arcade::room::Blend;
@@ -13,6 +13,17 @@ use std::f32::consts::PI;
 
 /// All that can be tuned.
 pub const PACE_METRES_PER_SECOND: f32 = 2.7;
+/// Running, and for how many seconds breath lasts and takes to come back.
+pub const RUN_METRES_PER_SECOND: f32 = 4.4;
+const BREATH_SECONDS: f32 = 4.5;
+const REST_SECONDS: f32 = 7.0;
+/// Who is out of breath runs again from this share on.
+const WINDED: f32 = 0.35;
+/// How far one can strike.
+pub const STRIKE_METRES: f32 = 2.1;
+/// Who holds a weapon when one grabs them has so long to use it.
+pub const GRAB_SECONDS: f32 = 1.6;
+pub const SWING_SECONDS: f32 = 0.35;
 /// How long a full lantern burns, and what share of that it takes with the hood down.
 pub const OIL_SECONDS: f32 = 75.0;
 pub const HOODED_BURNS: f32 = 0.2;
@@ -33,6 +44,10 @@ pub const CATCH_METRES: f32 = 0.8;
 pub const LIFT_SECONDS: f32 = 2.5;
 const SPARED_SECONDS: f32 = 3.0;
 pub const METRES_PER_STEP: f32 = 1.35;
+/// How long a lantern has to be near a cage until its lock gives way.
+pub const FREE_SECONDS: f32 = 1.4;
+/// How long it takes one to jump into a face.
+pub const LUNGED_SECONDS: f32 = 0.35;
 /// How far up and down one can look, in radians.
 const NECK: f32 = 1.35;
 /// Where each player begins, beside the middle of the hall.
@@ -49,14 +64,20 @@ pub struct Hands {
     /// The same button, for as long as it is down.
     pub holds: bool,
     pub hood: bool,
+    /// For as long as it is down.
+    pub run: bool,
+    pub strike: bool,
 }
 
 /// What is close enough to use.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Thing {
-    Cold(usize),
-    Burning(usize),
+    /// A child in a cage, and one that was let out: it holds the flame that freed it.
+    Caged(usize),
+    Freed(usize),
     Flask(usize),
+    Weapon(usize),
+    Door(usize),
     /// A friend on the floor.
     Fallen(u8),
     /// A friend with oil to spare, when one's own is gone.
@@ -76,8 +97,14 @@ pub enum Fx {
     Out,
     /// There is no flame to light it with.
     NoFlame,
-    /// The candles in the nursery do not burn yet.
+    /// The cage in the nursery comes last.
     NotYet,
+    /// Out of breath.
+    Winded,
+    /// The arm goes out, whether it hits or not.
+    Swing,
+    /// One has hold of this player, who can still strike.
+    Grabbed(usize),
     Fell(Fall),
     /// A friend got them up.
     Risen,
@@ -100,6 +127,8 @@ pub struct Pose {
     pub oil: f32,
     pub hooded: bool,
     pub down: bool,
+    pub runs: bool,
+    pub weapon: Option<Weapon>,
 }
 
 impl Blend for Pose {
@@ -126,6 +155,16 @@ pub struct Walker {
     pub fallen: Option<(Fall, f32)>,
     /// How far a friend is lifted, 0..1.
     pub lifting: f32,
+    /// What is in the other hand.
+    pub weapon: Option<Weapon>,
+    /// Seconds since the arm went out.
+    pub swing: f32,
+    /// Which one has hold of them, and for how long already.
+    pub grab: Option<(usize, f32)>,
+    /// 0 out of it, 1 full.
+    pub breath: f32,
+    winded: bool,
+    pub runs: bool,
     spared: f32,
 }
 
@@ -133,7 +172,7 @@ impl Walker {
     pub fn new(place: &Place, id: u8) -> Self {
         // Looking south, at the front door: it is what this is all about.
         let at = place.start + PLACES[id as usize % PLACES.len()];
-        Self { at, yaw: PI, pitch: 0.0, oil: 1.0, hooded: false, dread: 0.0, walked: 0.0, seconds: 0.0, fallen: None, lifting: 0.0, spared: 0.0 }
+        Self { at, yaw: PI, pitch: 0.0, oil: 1.0, hooded: false, dread: 0.0, walked: 0.0, seconds: 0.0, fallen: None, lifting: 0.0, weapon: None, swing: 9.0, grab: None, breath: 1.0, winded: false, runs: false, spared: 0.0 }
     }
 
     pub fn ahead(&self) -> Vec2 {
@@ -146,24 +185,34 @@ impl Walker {
         self.fallen.is_some()
     }
     pub fn pose(&self) -> Pose {
-        Pose { at: self.at, yaw: self.yaw, pitch: self.pitch, walked: self.walked, oil: self.oil, hooded: self.hooded, down: self.down() }
+        Pose { at: self.at, yaw: self.yaw, pitch: self.pitch, walked: self.walked, oil: self.oil, hooded: self.hooded, down: self.down(), runs: self.runs, weapon: self.weapon }
     }
 
     /// The nearest thing in reach that one looks towards. A friend on the floor comes first.
     pub fn reach(&self, place: &Place, house: &House, friends: &[(u8, Pose)]) -> Option<Thing> {
-        let stands = place.stands.iter().zip(&house.lit).enumerate().map(|(i, (p, lit))| (*p, if *lit { Thing::Burning(i) } else { Thing::Cold(i) }));
+        let stands = place.stands.iter().zip(&house.lit).enumerate().map(|(i, (p, lit))| (*p, if *lit { Thing::Freed(i) } else { Thing::Caged(i) }));
         let flasks = place.flasks.iter().enumerate().filter(|(i, _)| !house.taken[*i]).map(|(i, p)| (*p, Thing::Flask(i)));
         let friends = friends.iter().filter_map(|(id, p)| match p.down {
             true => Some((p.at, Thing::Fallen(*id))),
             false => (!self.burning() && p.oil > SHARED_OIL).then_some((p.at, Thing::Light(*id))),
         });
+        // (Both hands are full with a lantern and one of these.)
+        let weapons = place.weapons.iter().enumerate().filter(|(i, _)| self.weapon.is_none() && !house.armed[*i]).map(|(i, (p, _))| (*p, Thing::Weapon(i)));
+        let doors = place.doors.iter().enumerate().map(|(i, door)| (door.at, Thing::Door(i)));
         stands
             .chain(flasks)
+            .chain(weapons)
+            .chain(doors)
             .chain(friends)
             .map(|(p, thing)| (p - self.at, thing))
             .filter(|(off, _)| off.length() < REACH_METRES && (off.length() < 0.6 || off.normalize().dot(self.ahead()) > 0.3))
             .min_by(|a, b| {
-                let far = |(off, thing): &(Vec2, Thing)| off.length() - if matches!(thing, Thing::Fallen(_)) { REACH_METRES } else { 0.0 };
+                let far = |(off, thing): &(Vec2, Thing)| off.length() - match thing {
+                    Thing::Fallen(_) => REACH_METRES,
+                    // (A door is never in the way of something smaller.)
+                    Thing::Door(_) => -1.0,
+                    _ => 0.0,
+                };
                 far(a).total_cmp(&far(b))
             })
             .map(|(_, thing)| thing)
@@ -184,11 +233,21 @@ impl Walker {
             return (fx, dids);
         }
         self.spared = (self.spared - dt).max(0.0);
-        self.go(place, house, hands.step, dt, &mut fx);
+        self.swing += dt;
+        self.strike(house, hands.strike, &mut fx, &mut dids);
+        if let Some((i, since)) = self.grab {
+            // Held: nothing helps but to strike, and that at once.
+            self.grab = Some((i, since + dt));
+            if since + dt > GRAB_SECONDS {
+                self.fall(Fall::Caught(i), &mut fx, &mut dids);
+            }
+            return (fx, dids);
+        }
+        self.go(place, house, hands, dt, &mut fx);
         self.touch(house, self.reach(place, house, friends), hands, dt, &mut fx, &mut dids);
         self.burn(hands.hood, dt, &mut fx);
         self.fear(place, house, friends, dt);
-        let caught = || house.small.iter().position(|s| s.catches() && s.at.distance(self.at) < CATCH_METRES);
+        let caught = || house.small.iter().position(|s| s.catches() && s.at.distance(self.at) < CATCH_METRES && place.sees(s.at, self.at, &house.doors));
         let fall = if self.dread >= 1.0 {
             Some(Fall::Dark)
         } else if self.spared > 0.0 || house.by_a_fire(place, self.at) || place.outside(self.at) {
@@ -197,24 +256,28 @@ impl Walker {
             caught().map(Fall::Caught)
         };
         if let Some(fall) = fall {
-            (self.fallen, self.oil, self.hooded, self.lifting) = (Some((fall, 0.0)), 0.0, false, 0.0);
-            self.dread = self.dread.min(1.0);
-            fx.push(Fx::Fell(fall));
-            dids.push(Did::Fell(match fall {
-                Fall::Dark => None,
-                Fall::Caught(i) => Some(i as u8),
-            }));
+            match fall {
+                Fall::Caught(i) if self.weapon.is_some() => {
+                    self.grab = Some((i, 0.0));
+                    fx.push(Fx::Grabbed(i));
+                }
+                _ => self.fall(fall, &mut fx, &mut dids),
+            }
         }
         (fx, dids)
     }
 
     /// What the host said that is about this player.
-    pub fn hear(&mut self, news: &News, me: u8) -> Option<Fx> {
+    pub fn hear(&mut self, place: &Place, news: &News, me: u8) -> Option<Fx> {
         match *news {
             // There is oil at its foot: enough for the lantern too.
-            News::Kindled { by, .. } if by == me && !self.down() => self.oil = 1.0,
+            News::Freed { by, .. } if by == me && !self.down() => self.oil = 1.0,
             News::Taken { by, .. } if by == me && !self.down() => {
                 self.oil = (self.oil + FLASK).min(1.0);
+                return Some(Fx::Flask);
+            }
+            News::Armed { which, by } if by == me && !self.down() => {
+                self.weapon = place.weapons.get(which as usize).map(|(_, weapon)| *weapon);
                 return Some(Fx::Flask);
             }
             News::Shared { from, .. } if from == me => self.oil = (self.oil - SHARED_OIL).max(0.0),
@@ -236,11 +299,46 @@ impl Walker {
         self.pitch = (self.pitch + by.y).clamp(-NECK, NECK);
     }
 
-    fn go(&mut self, place: &Place, house: &House, step: Vec2, dt: f32, fx: &mut Vec<Fx>) {
+    fn fall(&mut self, fall: Fall, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
+        // (Who was held first has it in their face already.)
+        let since = if self.grab.take().is_some() { LUNGED_SECONDS } else { 0.0 };
+        (self.fallen, self.oil, self.hooded, self.lifting, self.runs) = (Some((fall, since)), 0.0, false, 0.0, false);
+        self.dread = self.dread.min(1.0);
+        fx.push(Fx::Fell(fall));
+        dids.push(Did::Fell(match fall {
+            Fall::Dark => None,
+            Fall::Caught(i) => Some(i as u8),
+        }));
+    }
+
+    fn strike(&mut self, house: &House, strike: bool, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
+        let Some(with) = self.weapon.filter(|_| strike && self.swing > SWING_SECONDS) else { return };
+        self.swing = 0.0;
+        fx.push(Fx::Swing);
+        let ahead = self.ahead();
+        let near = house.small.iter().enumerate().map(|(i, s)| (i, s.at - self.at)).filter(|(_, off)| off.length() < STRIKE_METRES && (off.length() < 0.7 || off.normalize().dot(ahead) > 0.5));
+        let hit = self.grab.map(|(i, _)| i).or_else(|| near.min_by(|a, b| a.1.length().total_cmp(&b.1.length())).map(|(i, _)| i));
+        if let Some(i) = hit {
+            // It is good for one time.
+            (self.weapon, self.grab, self.spared) = (None, None, SPARED_SECONDS);
+            dids.push(Did::Strike { small: i as u8, with });
+        }
+    }
+
+    fn go(&mut self, place: &Place, house: &House, hands: &Hands, dt: f32, fx: &mut Vec<Fx>) {
+        let step = hands.step;
+        self.runs = hands.run && !self.winded && step.y > 0.3;
+        self.breath = (self.breath + if self.runs { -dt / BREATH_SECONDS } else { dt / REST_SECONDS }).clamp(0.0, 1.0);
+        if self.breath == 0.0 && !self.winded {
+            self.winded = true;
+            fx.push(Fx::Winded);
+        }
+        self.winded &= self.breath < WINDED;
+        let pace = if self.runs { RUN_METRES_PER_SECOND } else { PACE_METRES_PER_SECOND };
         let ahead = self.ahead();
         let right = Vec2::new(-ahead.y, ahead.x);
-        let by = (right * step.x + ahead * step.y).clamp_length_max(1.0) * PACE_METRES_PER_SECOND * dt;
-        let to = place.walk(self.at, by, house.open());
+        let by = (right * step.x + ahead * step.y).clamp_length_max(1.0) * pace * dt;
+        let to = place.walk(self.at, by, house.open(), &house.doors);
         let before = self.walked;
         self.walked += self.at.distance(to);
         self.at = to;
@@ -259,22 +357,31 @@ impl Walker {
                 }
                 far % 1.0
             }
+            // A cage needs no hand, only the lantern.
+            Some(Thing::Caged(i)) if self.burning() && house.takes_flame(i) => {
+                let far = self.lifting + dt / FREE_SECONDS;
+                if far >= 1.0 {
+                    dids.push(Did::Free(i as u8));
+                }
+                far % 1.0
+            }
             _ => 0.0,
         };
         if !hands.touch {
             return;
         }
         match thing {
-            Some(Thing::Cold(_)) if !self.burning() => fx.push(Fx::NoFlame),
-            Some(Thing::Cold(i)) if !house.takes_flame(i) => fx.push(Fx::NotYet),
-            Some(Thing::Cold(i)) => dids.push(Did::Kindle(i as u8)),
-            Some(Thing::Burning(_)) => {
+            Some(Thing::Caged(_)) if !self.burning() => fx.push(Fx::NoFlame),
+            Some(Thing::Caged(i)) if !house.takes_flame(i) => fx.push(Fx::NotYet),
+            Some(Thing::Freed(_)) => {
                 self.oil = 1.0;
                 fx.push(Fx::Refilled);
             }
             Some(Thing::Flask(i)) => dids.push(Did::Take(i as u8)),
+            Some(Thing::Weapon(i)) => dids.push(Did::Arm(i as u8)),
+            Some(Thing::Door(i)) => dids.push(Did::Door { which: i as u8, open: !house.doors[i] }),
             Some(Thing::Light(id)) => dids.push(Did::Ask(id)),
-            Some(Thing::Fallen(_)) | None => {}
+            Some(Thing::Caged(_) | Thing::Fallen(_)) | None => {}
         }
     }
 
@@ -295,13 +402,13 @@ impl Walker {
     }
 
     fn fear(&mut self, place: &Place, house: &House, friends: &[(u8, Pose)], dt: f32) {
-        let beside = friends.iter().any(|(_, p)| p.oil > 0.0 && p.at.distance(self.at) < BESIDE_METRES && place.sees(self.at, p.at));
+        let beside = friends.iter().any(|(_, p)| p.oil > 0.0 && p.at.distance(self.at) < BESIDE_METRES && place.sees(self.at, p.at, &house.doors));
         let light = self.burning() || beside || house.by_a_fire(place, self.at) || place.outside(self.at);
         self.dread = if light { (self.dread - dt / MEND_SECONDS).max(0.0) } else { self.dread + dt / DARK_SECONDS };
     }
 }
 
-/// Plays by itself: gets friends up, goes to the nearest cold candelabra that no friend is nearer
+/// Plays by itself: gets friends up, goes to the nearest cage that no friend is nearer
 /// to, around the small ones, and out. For tests, and for taking pictures.
 pub fn autopilot(me: &Walker, house: &House, friends: &[(u8, Pose)], place: &Place) -> Hands {
     const TURN_PER_FRAME: f32 = 0.12;
@@ -337,14 +444,18 @@ pub fn autopilot(me: &Walker, house: &House, friends: &[(u8, Pose)], place: &Pla
     let Some(way) = around.or_else(|| goals.iter().filter_map(|goal| place.way(me.at, *goal, house.open())).min_by_key(Vec::len)) else { return Hands { hood, ..Default::default() } };
     let to = way.get(1).or(way.first()).copied().unwrap_or(me.at) - me.at;
     let turn = (me.yaw - f32::atan2(-to.x, -to.y) + PI).rem_euclid(PI * 2.0) - PI;
+    // Shut doors are opened when one gets to them.
+    let next = way.get(1).and_then(|p| place.door(Place::under(*p))).or(place.door(Place::under(me.at)));
+    let chased = house.small.iter().filter(|s| s.hunts()).map(|s| s.at.distance(me.at)).fold(f32::MAX, f32::min);
     let touch = match reach {
-        Some(Thing::Cold(_)) => me.burning(),
-        Some(Thing::Burning(_)) => me.oil < 0.5,
+        Some(Thing::Door(i)) => !house.doors[i] && next == Some(i),
+        Some(Thing::Weapon(_)) => true,
+        Some(Thing::Freed(_)) => me.oil < 0.5,
         Some(Thing::Flask(_)) => me.oil < 0.5,
         Some(Thing::Light(_)) => true,
         _ => false,
     };
-    Hands { look: Vec2::new(turn.clamp(-TURN_PER_FRAME, TURN_PER_FRAME), 0.0), step: if turn.abs() < 0.5 { Vec2::Y } else { Vec2::ZERO }, touch, holds: false, hood }
+    Hands { look: Vec2::new(turn.clamp(-TURN_PER_FRAME, TURN_PER_FRAME), 0.0), step: if turn.abs() < 0.5 { Vec2::Y } else { Vec2::ZERO }, touch, holds: false, hood, run: chased < 7.0, strike: me.grab.is_some() || chased < 1.6 }
 }
 
 #[cfg(test)]
@@ -382,7 +493,7 @@ mod tests {
             let poses = self.poses();
             let news = self.house.step(&self.place, &poses, poses.len(), all_dids, FRAME);
             for (i, w) in self.all.iter_mut().enumerate() {
-                all_fx.extend(news.iter().filter_map(|n| w.hear(n, i as u8)));
+                all_fx.extend(news.iter().filter_map(|n| w.hear(&self.place, n, i as u8)));
             }
             (all_fx, news)
         }
@@ -404,7 +515,7 @@ mod tests {
                 all_out += (night.house.end == Some(End::Free) && night.all.iter().all(|w| !w.down())) as u32;
             }
             println!("{players} players: {won} of {NIGHTS} nights won, {all_out} with everybody, {lifted} got up again");
-            assert!((8..=39).contains(&won), "{players} players: {won} of {NIGHTS}");
+            assert!(std::env::var("TUNE").is_ok() || (8..=39).contains(&won), "{players} players: {won} of {NIGHTS}");
             assert_eq!(lifted > 0, players > 1);
         }
     }
@@ -464,11 +575,48 @@ mod tests {
     fn a_dead_lantern_lights_nothing_until_it_is_lit_at_a_fire() {
         let mut night = Night::new(1, 1);
         let touch = |_: &Walker, _: &House, _: &[(u8, Pose)], _: &Place| Hands { touch: true, ..Default::default() };
-        // South of the first candelabra, looking north at it.
-        (night.all[0].at, night.all[0].yaw, night.all[0].oil) = (night.place.stands[0] + Vec2::Y * 1.2, 0.0, 0.0);
+        // South of the first cage, looking north at it.
+        (night.all[0].at, night.all[0].yaw, night.all[0].oil) = (night.place.stands[0] + Vec2::Y * 1.4, 0.0, 0.0);
         assert_eq!(night.step(touch).0, [Fx::NoFlame]);
-        night.house.lit[0] = true;
+        // With a flame it takes no hand, but a moment.
+        night.all[0].oil = 0.5;
+        (0..(FREE_SECONDS / FRAME) as usize - 5).for_each(|_| drop(night.step(|_, _, _, _| Hands::default())));
+        assert!(!night.house.lit[0]);
+        (0..10).for_each(|_| drop(night.step(|_, _, _, _| Hands::default())));
+        assert!(night.house.lit[0]);
+        night.all[0].oil = 0.0;
         assert_eq!(night.step(touch).0, [Fx::Refilled]);
         assert!(night.all[0].oil > 0.9);
+    }
+
+    #[test]
+    fn a_weapon_saves_once() {
+        for with in [Weapon::Knife, Weapon::Poker] {
+            let mut night = Night::new(1, 1);
+            night.all[0].weapon = Some(with);
+            // One comes from behind, twice.
+            for time in 0..2 {
+                night.all[0].spared = 0.0;
+                night.house.small = vec![crate::small::Small::standing(night.all[0].at + Vec2::new(0.0, -2.0), 0.0)];
+                let mut seen = Vec::new();
+                for _ in 0..240 {
+                    let (fx, _) = night.step(|w, _, _, _| Hands { strike: w.grab.is_some(), ..Default::default() });
+                    seen.extend(fx);
+                }
+                let grabbed = seen.iter().any(|f| matches!(f, Fx::Grabbed(_)));
+                assert_eq!((grabbed, night.all[0].down()), (time == 0, time == 1), "{with:?} {seen:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn breath_runs_out_and_comes_back() {
+        let mut night = Night::new(1, 1);
+        let run = |_: &Walker, _: &House, _: &[(u8, Pose)], _: &Place| Hands { step: Vec2::Y, run: true, ..Default::default() };
+        let fx: Vec<Fx> = (0..(BREATH_SECONDS * 60.0) as usize + 5).flat_map(|_| night.step(run).0).collect();
+        assert!(fx.contains(&Fx::Winded) && !night.all[0].runs);
+        (0..(REST_SECONDS * 30.0) as usize).for_each(|_| drop(night.step(|_, _, _, _| Hands::default())));
+        night.step(run);
+        assert!(night.all[0].runs);
     }
 }

@@ -1,5 +1,5 @@
 //! The small ones: what they see, where they go, and how loud they are. They come to light, but
-//! not into that of candles.
+//! not into that of the freed children.
 
 use crate::{
     house::FIRELIGHT_METRES,
@@ -10,11 +10,22 @@ use oz_core::rng::Rng;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
-/// A little slower than whoever walks away from them (see `walker::PACE_METRES_PER_SECOND`).
-pub const HUNT_METRES_PER_SECOND: f32 = 2.3;
-pub const ROAM_METRES_PER_SECOND: f32 = 1.1;
+/// Faster than whoever walks, slower than whoever runs (see `walker`). They do not walk evenly:
+/// they dart, and stand quite still.
+pub const HUNT_METRES_PER_SECOND: f32 = 3.4;
+pub const ROAM_METRES_PER_SECOND: f32 = 2.6;
+pub const FLEE_METRES_PER_SECOND: f32 = 3.4;
+/// One dart and the stillness after it, in seconds, and how much of that is the dart.
+const HUNT_DART: (f32, f32) = (0.75, 0.84);
+const ROAM_DART: (f32, f32) = (1.15, 0.42);
+/// When it sees somebody it stops, its head shakes, and it screeches. Then it comes.
+pub const SPOT_SECONDS: f32 = 1.2;
+/// How long it takes one to get a door open.
+const DOOR_SECONDS: f32 = 1.5;
+/// Running feet are heard so far, through walls and doors.
+pub const HEARS_RUNNING_METRES: f32 = 9.0;
 /// How far off they see an open lantern, a hooded one, and somebody without any light.
-pub const SEE_OPEN_METRES: f32 = 11.0;
+pub const SEE_OPEN_METRES: f32 = 9.0;
 pub const SEE_HOODED_METRES: f32 = 3.4;
 pub const SEE_DARK_METRES: f32 = 2.4;
 /// How long they go on to where they last saw somebody, once they do not any more.
@@ -32,13 +43,18 @@ pub struct Prey {
     pub at: Vec2,
     pub burning: bool,
     pub hooded: bool,
-    /// By burning candles: there they do not go.
+    pub runs: bool,
+    /// By a freed child and its flame: there they do not go.
     pub safe: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Mood {
     Roam,
+    /// It has just seen somebody, and shakes for so many seconds more.
+    Spot(f32),
+    /// Struck down, for so many seconds.
+    Stunned(f32),
     /// After somebody, for so many more seconds without seeing them.
     Hunt(f32),
     /// It caught somebody, and wants nothing for so many seconds.
@@ -59,6 +75,21 @@ pub struct Small {
     next: Vec2,
     #[serde(skip)]
     think: f32,
+    /// How long it has been at a door.
+    #[serde(skip)]
+    push: f32,
+    #[serde(skip)]
+    clock: f32,
+}
+
+/// What one did in this frame that others must know of.
+#[derive(Default, Debug, PartialEq)]
+pub struct Act {
+    /// Whom it noticed.
+    pub noticed: Option<u8>,
+    /// The door it began to work at, and the one it got open.
+    pub pushes: Option<usize>,
+    pub opens: Option<usize>,
 }
 
 /// 0..1: how loud one is from so far away.
@@ -77,7 +108,7 @@ impl Small {
 
     /// One that only stands there, to be looked at.
     pub fn standing(at: Vec2, yaw: f32) -> Self {
-        Self { at, yaw, mood: Mood::Roam, walked: 0.0, goal: at, next: at, think: 0.0 }
+        Self { at, yaw, mood: Mood::Roam, walked: 0.0, goal: at, next: at, think: 0.0, push: 0.0, clock: 0.0 }
     }
 
     pub fn hunts(&self) -> bool {
@@ -85,10 +116,18 @@ impl Small {
     }
 
     pub fn catches(&self) -> bool {
-        !matches!(self.mood, Mood::Sated(_))
+        matches!(self.mood, Mood::Hunt(_))
     }
     pub fn sate(&mut self, seconds: f32) {
-        (self.mood, self.goal, self.think) = (Mood::Sated(seconds), self.at, 0.0);
+        if !matches!(self.mood, Mood::Stunned(_)) {
+            (self.mood, self.goal, self.think) = (Mood::Sated(seconds), self.at, 0.0);
+        }
+    }
+    pub fn stun(&mut self, seconds: f32) {
+        self.mood = Mood::Stunned(seconds);
+    }
+    pub fn shakes(&self) -> bool {
+        matches!(self.mood, Mood::Spot(_))
     }
     /// A guest: as the host said, but on the way there from where it was shown.
     pub fn ease_from(&mut self, had: &Small, k: f32) {
@@ -100,36 +139,57 @@ impl Small {
         }
     }
 
-    fn sees(&self, place: &Place, prey: &Prey) -> bool {
+    fn sees(&self, place: &Place, doors: &[bool], prey: &Prey) -> bool {
         let reach = if !prey.burning { SEE_DARK_METRES } else if prey.hooded { SEE_HOODED_METRES } else { SEE_OPEN_METRES };
-        !prey.safe && self.at.distance(prey.at) < reach && place.sees(self.at, prey.at)
+        !prey.safe && self.at.distance(prey.at) < reach && place.sees(self.at, prey.at, doors)
     }
 
-    /// Says whom it noticed just now.
-    pub fn step(&mut self, place: &Place, prey: &[Prey], fires: &[Vec2], dt: f32, rng: &mut Rng) -> Option<u8> {
-        let before = self.hunts();
+    /// `doors`: which are open.
+    pub fn step(&mut self, place: &Place, doors: &[bool], prey: &[Prey], fires: &[Vec2], dt: f32, rng: &mut Rng) -> Act {
+        let mut act = Act::default();
+        self.clock += dt;
         // The nearest it sees, whoever it was after until now.
-        let seen = prey.iter().filter(|p| self.sees(place, p)).min_by(|a, b| a.at.distance(self.at).total_cmp(&b.at.distance(self.at)));
+        let seen = prey.iter().filter(|p| self.sees(place, doors, p)).min_by(|a, b| a.at.distance(self.at).total_cmp(&b.at.distance(self.at)));
         self.mood = match (self.mood, seen) {
+            (Mood::Stunned(left), _) if left > dt => Mood::Stunned(left - dt),
             (Mood::Sated(left), _) if left > dt => Mood::Sated(left - dt),
+            (Mood::Spot(left), _) if left > dt => Mood::Spot(left - dt),
+            (Mood::Spot(_), _) => Mood::Hunt(FORGET_SECONDS),
+            (Mood::Hunt(_), Some(_)) => Mood::Hunt(FORGET_SECONDS),
             (_, Some(seen)) => {
-                self.goal = seen.at;
-                Mood::Hunt(FORGET_SECONDS)
+                act.noticed = Some(seen.id);
+                Mood::Spot(SPOT_SECONDS)
             }
-            // (Who made it to the candles is given up at once.)
+            // (Who made it to a freed child is given up at once.)
             (Mood::Hunt(left), None) if left > dt && !fires.iter().any(|f| f.distance(self.goal) < FIRELIGHT_METRES) => Mood::Hunt(left - dt),
             _ => Mood::Roam,
         };
+        if matches!(self.mood, Mood::Stunned(_)) {
+            return act;
+        }
+        if let Some(seen) = seen.filter(|_| self.hunts() || self.shakes()) {
+            self.goal = seen.at;
+        }
+        if self.shakes() {
+            self.yaw = heading(self.goal - self.at);
+            return act;
+        }
+        // Somebody runs: it wants to know who.
+        if self.mood == Mood::Roam
+            && let Some(loud) = prey.iter().find(|p| p.runs && !p.safe && p.at.distance(self.at) < HEARS_RUNNING_METRES)
+        {
+            self.goal = loud.at;
+        }
         self.think -= dt;
         if self.think <= 0.0 {
             self.think = THINK_SECONDS;
-            self.plan(place, prey, fires, rng);
+            self.plan(place, doors, prey, fires, rng);
         }
-        self.go(fires, dt);
-        seen.filter(|_| self.hunts() && !before).map(|p| p.id)
+        self.go(place, doors, fires, dt, &mut act);
+        act
     }
 
-    fn plan(&mut self, place: &Place, prey: &[Prey], fires: &[Vec2], rng: &mut Rng) {
+    fn plan(&mut self, place: &Place, doors: &[bool], prey: &[Prey], fires: &[Vec2], rng: &mut Rng) {
         let lit = |p: Vec2| fires.iter().any(|f| f.distance(p) < FIRELIGHT_METRES);
         if !self.hunts() && (self.at.distance(self.goal) < 0.3 || lit(self.goal)) {
             // Somewhere else; of three places the one nearest to anybody, so that they are never far.
@@ -141,7 +201,7 @@ impl Small {
             self.goal = if sated { places.into_iter().max_by(by_far) } else { places.into_iter().min_by(by_far) }.unwrap_or(self.at);
         }
         // Whoever is close is walked up to; else from tile to tile.
-        let close = self.at.distance(self.goal) < 1.6 && place.sees(self.at, self.goal);
+        let close = self.at.distance(self.goal) < 1.6 && place.sees(self.at, self.goal, doors);
         self.next = if close {
             self.goal
         } else {
@@ -157,11 +217,32 @@ impl Small {
         };
     }
 
-    fn go(&mut self, fires: &[Vec2], dt: f32) {
-        let pace = if self.hunts() { HUNT_METRES_PER_SECOND } else { ROAM_METRES_PER_SECOND };
+    fn go(&mut self, place: &Place, doors: &[bool], fires: &[Vec2], dt: f32, act: &mut Act) {
+        let (pace, (beat, dart)) = match self.mood {
+            Mood::Hunt(_) => (HUNT_METRES_PER_SECOND, HUNT_DART),
+            Mood::Sated(_) => (FLEE_METRES_PER_SECOND, HUNT_DART),
+            _ => (ROAM_METRES_PER_SECOND, ROAM_DART),
+        };
+        let pace = if (self.clock / beat).fract() < dart { pace } else { 0.0 };
         let off = self.next - self.at;
         let to = self.at + off.clamp_length_max(pace * dt);
-        // Not closer to candles; if they were lit in its face, away from them.
+        // A shut door in the way.
+        let tile = Place::under(to);
+        if let Some(i) = place.door(tile).filter(|i| !doors.get(*i).copied().unwrap_or(true) && Place::under(self.at) != tile) {
+            if self.push == 0.0 {
+                act.pushes = Some(i);
+            }
+            self.push += dt;
+            self.yaw = heading(off);
+            if self.push >= DOOR_SECONDS {
+                (act.opens, self.push) = (Some(i), 0.0);
+            }
+            return;
+        }
+        if pace > 0.0 {
+            self.push = 0.0;
+        }
+        // Not closer to those flames; if they were lit in its face, away from them.
         if let Some(fire) = fires.iter().find(|f| f.distance(to) < FIRELIGHT_METRES && f.distance(to) <= f.distance(self.at)) {
             self.yaw = heading(*fire - self.at);
             return;
@@ -170,7 +251,8 @@ impl Small {
         self.at = to;
         if off.length() > 0.05 {
             let turn = (heading(off) - self.yaw + PI).rem_euclid(TAU) - PI;
-            self.yaw += turn * (1.0 - (-8.0 * dt).exp());
+            // (All at once, never in a curve.)
+            self.yaw += turn * (1.0 - (-22.0 * dt).exp());
         }
     }
 }
@@ -204,15 +286,38 @@ mod tests {
         let place = Place::default();
         let mut rng = Rng::new(3);
         // Along the great passage.
-        let (at, prey_at) = (middle(5, 8), middle(8, 8));
-        let prey = |hooded: bool, safe: bool| [Prey { id: 0, at: prey_at, burning: true, hooded, safe }];
+        let (at, prey_at) = (middle(4, 7), middle(7, 7));
+        let prey = |hooded: bool, safe: bool| [Prey { id: 0, at: prey_at, burning: true, hooded, runs: false, safe }];
         let mut one = Small::wake(&place, &[place.start], &mut rng);
         one.at = at;
-        assert!(one.step(&place, &prey(true, false), &[], 0.02, &mut rng).is_none(), "it sees a hooded lantern from afar");
-        assert_eq!(one.step(&place, &prey(false, false), &[], 0.02, &mut rng), Some(0), "it does not see an open one");
+        assert!(one.step(&place, &[], &prey(true, false), &[], 0.02, &mut rng).noticed.is_none(), "it sees a hooded lantern from afar");
+        assert_eq!(one.step(&place, &[], &prey(false, false), &[], 0.02, &mut rng).noticed, Some(0), "it does not see an open one");
         for _ in 0..600 {
-            one.step(&place, &prey(false, true), &[prey_at], 0.02, &mut rng);
+            one.step(&place, &[], &prey(false, true), &[prey_at], 0.02, &mut rng);
             assert!(one.at.distance(prey_at) > FIRELIGHT_METRES - 0.1);
         }
+    }
+
+    #[test]
+    fn it_shakes_before_it_comes_and_a_door_holds_it_for_a_moment() {
+        let place = Place::default();
+        let mut rng = Rng::new(3);
+        // From the passage into the library, whose door is the first.
+        let door = &place.doors[0];
+        let prey = [Prey { id: 0, at: door.at + Vec2::new(0.0, 2.4), burning: true, hooded: false, runs: false, safe: false }];
+        let mut one = Small::standing(door.at + Vec2::new(4.8, 2.4), 0.0);
+        let before = one.at;
+        assert_eq!(one.step(&place, &[], &prey, &[], 0.02, &mut rng).noticed, Some(0));
+        assert!(one.shakes() && !one.catches() && one.at == before);
+        for _ in 0..100 {
+            one.step(&place, &[], &prey, &[], 0.02, &mut rng);
+        }
+        assert!(one.hunts() && one.at != before);
+        let shut = vec![false; place.doors.len()];
+        let mut one = Small::standing(door.at + Vec2::new(0.0, 2.4), 0.0);
+        one.goal = door.at - Vec2::new(0.0, 2.4);
+        let acts: Vec<Act> = (0..400).map(|_| one.step(&place, &shut, &[], &[], 0.02, &mut rng)).collect();
+        let (pushes, opens) = (acts.iter().position(|a| a.pushes == Some(0)), acts.iter().position(|a| a.opens == Some(0)));
+        assert!(pushes.is_some() && opens > pushes, "{pushes:?} {opens:?}");
     }
 }

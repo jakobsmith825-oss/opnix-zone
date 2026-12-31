@@ -9,11 +9,13 @@ pub mod board;
 pub mod heard;
 pub mod house;
 pub mod pages;
+pub mod pictures;
 pub mod place;
 pub mod round;
 pub mod scene;
 pub mod small;
 pub mod storm;
+pub mod stuff;
 pub mod walker;
 
 use bevy::{input::gamepad::GamepadButton as G, prelude::*};
@@ -30,13 +32,15 @@ pub static GAME: Game = Game {
     id: "wick",
     tagline: "YOU NEED THE LIGHT. SO DO THEY",
     port: 27_681,
-    version: 2,
+    version: 3,
     endless: false,
     most: 4,
     accent: Vec3::new(1.0, 0.62, 0.25),
     deeds: &[
-        Deed { id: "touch", title: "TOUCH", about: "LIGHT CANDLES, FILL THE LANTERN AT ONE THAT BURNS, TAKE A FLASK OF OIL. HOLD IT TO GET A FRIEND UP", keys: [Some(Bind::Key(KeyCode::KeyE)), Some(Bind::Mouse(MouseButton::Left))], pad: Some(G::South) },
+        Deed { id: "touch", title: "TOUCH", about: "FILL THE LANTERN AT THE FLAME OF A CHILD YOU FREED, TAKE A FLASK OF OIL. OPEN AND SHUT DOORS. HOLD IT TO GET A FRIEND UP", keys: [Some(Bind::Key(KeyCode::KeyE)), None], pad: Some(G::South) },
         Deed { id: "hood", title: "HOOD", about: "THEY SEE YOU ONLY FROM CLOSE BY, AND THE OIL LASTS LONGER. YOU SEE LESS TOO", keys: [Some(Bind::Key(KeyCode::KeyQ)), Some(Bind::Mouse(MouseButton::Right))], pad: Some(G::West) },
+        Deed { id: "run", title: "RUN", about: "UNTIL YOU ARE OUT OF BREATH. THEY HEAR IT THROUGH WALLS", keys: [Some(Bind::Key(KeyCode::ShiftLeft)), None], pad: Some(G::LeftThumb) },
+        Deed { id: "strike", title: "STRIKE", about: "WITH A KNIFE OR A POKER, IF YOU FOUND ONE. EACH IS GOOD FOR ONE TIME, EVEN WHEN ONE HAS HOLD OF YOU", keys: [Some(Bind::Mouse(MouseButton::Left)), Some(Bind::Key(KeyCode::KeyF))], pad: Some(G::RightTrigger2) },
     ],
     options: &[slide("sway", 0, "SWAY OF THE HEAD", (0.0, 1.5, 0.25), 1.0, "HOW MUCH THE VIEW MOVES WITH EACH STEP")],
     songs: heard::SONGS,
@@ -70,6 +74,14 @@ pub fn run() {
             let at = r.me.at + r.me.ahead() * n.first().copied().unwrap_or(3.0);
             r.house.small.push(small::Small::standing(at, r.me.yaw + std::f32::consts::PI));
         }));
+        // `arm 1`: a knife, `arm 2`: a poker. `go 4 5`: to that tile of the plan. `doors 1`: all open.
+        words.0.push(("arm", |w, n| w.resource_mut::<round::Round>().me.weapon = Some(if n.first() == Some(&2.0) { place::Weapon::Poker } else { place::Weapon::Knife })));
+        words.0.push(("go", |w, n| {
+            if let [x, y, ..] = n {
+                w.resource_mut::<round::Round>().me.at = place::middle(*x as i32, *y as i32);
+            }
+        }));
+        words.0.push(("doors", |w, n| w.resource_mut::<round::Round>().house.doors.fill(n.first() != Some(&0.0))));
         // `fall`: this player goes down.
         words.0.push(("fall", |w, _| w.resource_mut::<round::Round>().me.dread = 2.0));
         app.insert_resource(words);
