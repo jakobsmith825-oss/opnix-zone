@@ -1,5 +1,6 @@
-//! The wheel of what one has: held, the button that changes weapons shows the guns and blades worn and
-//! the best out of the bag, and the one for things what can be eaten, used and thrown. One points and lets go.
+//! The wheel of what one has: pressed twice, the button that changes weapons shows the guns and blades worn and
+//! the best out of the bag, and the one for things what can be eaten, used and thrown. Every further press goes
+//! on by one, stick and mouse point, and it shuts by itself with what was chosen. Nothing is held down.
 
 use super::{icons::Icons, options::{Do, name_buttons}, pages::{merit, rare_ink}, ui::short};
 use crate::{
@@ -10,8 +11,8 @@ use bevy::math::Vec2;
 use oz_engine::canvas::{self, AMBER, BLACK, Canvas, DIM, LINE, PALE, SHADE, fade};
 use std::f32::consts::TAU;
 
-/// Seconds of holding until the wheel is there. Less is a press, and takes the next.
-pub const HELD_AFTER: f32 = 0.22;
+/// Seconds after the last press until what is chosen is taken.
+pub const STAYS: f32 = 1.1;
 /// While somebody who is alone chooses, the world goes on at a part of its pace, and for a moment after: seconds, share.
 pub const PACE: (f32, f32) = (0.08, 0.3);
 /// The most there is on it at once.
@@ -29,20 +30,22 @@ const CELL: (i32, i32) = (74, 40);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Entry { Arm(Slot, Item), Thing(Stuff) }
 
-/// The wheel while its button is held.
+/// The wheel while it is open.
 pub struct Quick {
-    /// The button that holds it.
+    /// The button that brought it, and goes on by one.
     pub by: Do,
     /// Which way is pointed, and how far.
     pub at: Vec2,
     pub all: Vec<Entry>,
     /// What was in hand before the button was pressed.
     pub had: (Hand, Stuff),
+    /// Seconds since anything was chosen on it.
+    pub idle: f32,
 }
 
 impl Quick {
     pub fn new(g: &Game, by: Do, had: (Hand, Stuff)) -> Self {
-        let mut q = Self { by, at: Vec2::ZERO, all: Vec::new(), had };
+        let mut q = Self { by, at: Vec2::ZERO, all: Vec::new(), had, idle: 0.0 };
         q.fill(g);
         q
     }
@@ -68,11 +71,20 @@ impl Quick {
         let n = self.all.len();
         (n > 0 && self.at.length() > FROM).then(|| (self.at.x.atan2(self.at.y) / TAU * n as f32).round().rem_euclid(n as f32) as usize % n)
     }
-    /// The next one round, for a wheel of a mouse.
+    /// Points at what is in hand now.
+    pub fn starts(&mut self, g: &Game) {
+        let at = self.all.iter().position(|e| match e { Entry::Arm(Slot::Gun(n), _) => g.hero.life.hand == Hand::Gun(*n), Entry::Arm(Slot::Blade, _) => g.hero.life.hand == Hand::Blade, Entry::Thing(s) => g.hero.life.item == *s, Entry::Arm(..) => false });
+        if let Some(n) = at { self.points_at(n) }
+    }
+    /// The next one round.
     pub fn turn(&mut self, by: i32) {
+        self.idle = 0.0;
         let n = self.all.len() as i32;
         if n == 0 { return }
-        let to = self.on().map_or(0, |o| (o as i32 + by).rem_euclid(n));
+        self.points_at(self.on().map_or(0, |o| (o as i32 + by).rem_euclid(n)) as usize);
+    }
+    fn points_at(&mut self, to: usize) {
+        let n = self.all.len();
         let a = to as f32 / n as f32 * TAU;
         self.at = Vec2::new(a.sin(), a.cos());
     }
@@ -128,13 +140,13 @@ impl Quick {
             Some(Entry::Arm(_, i)) => (i.name(), rare_ink(i.rare())),
             Some(Entry::Thing(s)) => (s.name().to_string(), PALE),
             None if n == 0 => ("NOTHING TO CHOOSE FROM".into(), DIM),
-            None => ("POINT AT ONE, LET GO".into(), DIM),
+            None => ("POINT AT ONE".into(), DIM),
         };
         let title = short(&title, 34);
         let wide = canvas::width(&title) + 14;
         c.rect(mx - wide / 2, my - 7, wide, 15, fade(BLACK, 0.7));
         c.centred(mx, my - 3, 1, ink, &title);
-        let hint = name_buttons("{throw} THROWS IT DOWN", o, d);
+        let hint = name_buttons(&format!("{{{}}} NEXT   {{use}} TAKE   {{throw}} THROW DOWN   {{dodge}} BACK", oz_input::hands::Action::id(self.by)), o, d);
         let wide = canvas::width(&hint) + 10;
         let y = my + HIGH as i32 + CELL.1 / 2 + 6;
         c.rect(mx - wide / 2, y, wide, 13, fade(BLACK, 0.6));

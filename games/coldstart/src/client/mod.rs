@@ -16,6 +16,7 @@ mod hands;
 mod hud;
 mod icons;
 pub mod options;
+mod outline;
 mod pages;
 mod pastimes;
 mod props;
@@ -63,12 +64,14 @@ const GIVEN_WAITS: f32 = 2.0;
 const MOST_STEPS: f32 = 6.0;
 /// Seconds after the window comes back in which a click is only that.
 const COMES_BACK: f32 = 0.25;
-/// Seconds of holding until pointing out becomes shouting.
-const SHOUTS_AFTER: f32 = 0.26;
-/// Seconds of holding until the pack is the map.
-const MAP_AFTER: f32 = 0.24;
-/// Seconds of holding on until one has given up.
-const GIVES_UP: f32 = 1.4;
+/// A button pressed again within so many seconds brings the wheel of all it can do.
+const PRESSED_TWICE: f32 = 0.35;
+/// Seconds in which the second press has to come from somebody who gives up.
+const GIVES_UP: f32 = 2.5;
+/// Nobody gets out of a car that goes faster (m/s).
+pub(crate) const GETS_OUT_BELOW: f32 = 2.0;
+/// How far a wheel is turned by a pixel of the mouse.
+const POINTS: f32 = 0.012;
 /// The world behind the title.
 const TITLE_SEED: u64 = 1;
 /// Pixels a page has to have, across and down, to hold what is on it.
@@ -124,11 +127,14 @@ pub struct Play {
     /// It would stand where it is shown.
     pub stands: bool,
     pub shout: Option<Vec2>,
-    /// The wheel of weapons or things, while its button is held.
+    /// The wheel of weapons or things, while one chooses.
     pub quick: Option<quick::Quick>,
     /// The wheel is turned over: gestures instead of words.
     pub gestures: bool,
+    /// Seconds in which another press gives up.
     pub gives_up: f32,
+    /// What is looked at in this picture, and what the buttons would do to it.
+    pub prompt: Option<crate::sim::deeds::Prompt>,
     /// How far a gun is up to the eye as it is drawn, and how far into a run the hands are.
     pub aims: f32,
     pub runs: f32,
@@ -175,7 +181,7 @@ impl Play {
     fn new() -> Self {
         Self {
             game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), beams: Vec::new(), outside: false, grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, land: false, waited: 0.0, quit: false, kept: 0.0, still: false, film: film::View::default(), player: None, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, turns_in: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, prompt: None, aims: 0.0, runs: 0.0, taught: false, black: 1.0, land: false, waited: 0.0, quit: false, kept: 0.0, still: false, film: film::View::default(), player: None, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, turns_in: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -332,7 +338,7 @@ impl Play {
             self.news.append(&mut game.news);
             // Said once; what is held goes on.
             let a = self.ask;
-            self.ask = Input { go: a.go, run: a.run, crouch: a.crouch, aim: a.aim, fire_held: a.fire_held, melee_held: a.melee_held, hold: a.hold, gas: a.gas, brake: a.brake, horn: a.horn, jump: a.jump && driving(game), ..Input::default() };
+            self.ask = Input { go: a.go, run: a.run, crouch: a.crouch, aim: a.aim, fire_held: a.fire_held, melee_held: a.melee_held, gas: a.gas, brake: a.brake, horn: a.horn, jump: a.jump && driving(game), ..Input::default() };
         }
         // A brake that is let go of is off.
         if self.steps > 0 { self.ask.jump = false }
@@ -364,10 +370,10 @@ pub fn run() {
     app.init_resource::<Worth>().init_resource::<scene::Stage>().init_resource::<Eye>().init_resource::<easel::Easel>().init_resource::<actors::Cast>().init_resource::<fx::Fx>().init_resource::<hands::Feel>().init_resource::<hud::Hud>().init_resource::<Gait>().init_resource::<Paper>();
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
-    app.add_systems(Startup, (sky::set_up, scene::set_up, scene::set_up_headlights, fx::set_up).chain());
+    app.add_systems(Startup, (sky::set_up, scene::set_up, scene::set_up_headlights, fx::set_up, outline::set_up).chain());
     app.add_systems(PreUpdate, (dev::drive, film::drive).after(GatherInput)).add_plugins(film::FilmPlugin);
     app.add_systems(Update, (
-        (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, film_lamps, easel::hang).chain(), (sky::see, scene::shine, scene::headlights, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
+        (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, outline::mark, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, film_lamps, easel::hang).chain(), (sky::see, scene::shine, scene::headlights, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
     ).chain());
     app.run();
 }
@@ -437,11 +443,10 @@ struct Flick {
     front: bool,
     back: f32,
     /// How long the button that points things out has been held.
+    /// Seconds in which another press on it brings the wheel of what can be shouted.
     ping: f32,
-    /// The button for weapons or things that is held, for how long, and what was in hand before.
-    held: Option<(Do, f32, (crate::sim::body::Hand, crate::data::stuff::Stuff))>,
-    /// And the one for the pack.
-    pack: f32,
+    /// The button for weapons or things that was pressed last, for how long it still counts, and what was in hand before.
+    pressed: Option<(Do, f32, (crate::sim::body::Hand, crate::data::stuff::Stuff))>,
     /// A page was open a frame ago: what is still held then was meant for it.
     page: bool,
 }
@@ -495,22 +500,31 @@ fn to_body(d: &Devices, o: &Options, game: &Game) -> Input {
     if driving {
         let gas = d.triggers[1].max(keys.y).clamp(0.0, 1.0);
         let brake = d.triggers[0].max(-keys.y).clamp(0.0, 1.0);
-        return Input { go: Vec2::new(go.x, 0.0), gas, brake, horn: held(Do::Melee), jump: held(Do::Jump), tap: hit(Do::Use), hold: held(Do::Use), lamp: hit(Do::Lamp), ..Input::default() };
+        return Input { go: Vec2::new(go.x, 0.0), gas, brake, horn: held(Do::Melee), jump: held(Do::Jump), tap: hit(Do::Use), other: hit(Do::Other), lamp: hit(Do::Lamp), ..Input::default() };
     }
     let loads = use_loads(d, o, game);
     let free = d.is_pad() && hit(Do::Use) && (loads || game.prompt().is_none());
     Input {
         go, run: held(Do::Run), crouch: held(Do::Crouch), jump: hit(Do::Jump), dodge: hit(Do::Dodge), fire: hit(Do::Fire), fire_held: held(Do::Fire), aim: held(Do::Aim), melee: hit(Do::Melee), melee_held: held(Do::Melee), reload: hit(Do::Reload) || free,
         swap: i8::from(hit(Do::Swap)) - (d.scroll.clamp(-1.0, 1.0) as i8), slot: if hit(Do::First) { Some(0) } else if hit(Do::Second) { Some(1) } else if hit(Do::Blade) { Some(2) } else { None },
-        throw: hit(Do::Throw), item: i8::from(hit(Do::ItemNext)), tap: hit(Do::Use) && !loads, hold: held(Do::Use) && !loads, lamp: hit(Do::Lamp), ..Input::default()
+        throw: hit(Do::Throw), item: i8::from(hit(Do::ItemNext)), tap: hit(Do::Use) && !loads, other: hit(Do::Other), lamp: hit(Do::Lamp), ..Input::default()
     }
+}
+
+/// Where a wheel is pointed at: the right stick, the mouse, and what it was before when neither moves.
+fn points(d: &Devices, at: Vec2) -> Vec2 {
+    if d.right.length() > 0.4 { d.right.clamp_length_max(1.0) } else { (at + Vec2::new(d.mouse.x, -d.mouse.y) * POINTS).clamp_length_max(1.0) }
+}
+/// While one chooses from a wheel, the legs go on and the hands wait.
+fn only_walks(i: Input) -> Input {
+    Input { go: i.go, run: i.run, crouch: i.crouch, ..Input::default() }
 }
 
 /// Presses are kept until a step has taken them.
 fn then(a: Input, b: Input) -> Input {
     Input {
         jump: a.jump && a.gas == 0.0 && b.gas == 0.0 || b.jump, dodge: a.dodge || b.dodge, fire: a.fire || b.fire, melee: a.melee || b.melee, reload: a.reload || b.reload, swap: if b.swap != 0 { b.swap } else { a.swap }, slot: b.slot.or(a.slot), throw: a.throw || b.throw, item: if b.item != 0 { b.item } else { a.item },
-        tap: a.tap || b.tap, lamp: a.lamp || b.lamp, ping: a.ping || b.ping, ..b
+        tap: a.tap || b.tap, other: a.other || b.other, lamp: a.lamp || b.lamp, ping: a.ping || b.ping, ..b
     }
 }
 
@@ -545,68 +559,77 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
     let mut new = Input::default();
     if play.pages_open() {
         flick.page = true;
-        (flick.ping, play.shout, play.quick, flick.held) = (0.0, None, None, None);
+        (flick.ping, play.shout, play.quick, flick.pressed) = (0.0, None, None, None);
     } else if let Some(game) = &mut play.game {
         new = to_body(&d, &o, game);
         // The button that shut a page is not also a blow.
-        if flick.page { flick.page = d.anything_down() && (new.fire_held || new.hold || new.aim); if flick.page { new = Input { go: new.go, ..Input::default() } } }
+        if flick.page { flick.page = d.anything_down() && (new.fire_held || new.aim); if flick.page { new = Input { go: new.go, ..Input::default() } } }
         if flick.back < COMES_BACK { (new.fire, new.fire_held, new.aim) = (false, false, false) }
         if o.once(Set::RunHolds, d.is_pad()) { flick.run = (flick.run != hit(Do::Run)) && new.go.length() > 0.3 && !hit(Do::Crouch); new.run = flick.run }
         if o.once(Set::CrouchHolds, d.is_pad()) { flick.crouch = (flick.crouch != hit(Do::Crouch)) && !new.run && !new.jump; new.crouch = flick.crouch }
         if o.once(Set::AimHolds, d.is_pad()) { flick.aim = (flick.aim != hit(Do::Aim)) && !hit(Do::Run); new.aim = flick.aim }
+        game.hero.needles = o.on(Set::Steady);
         game.hero.mercy = [0.45, 0.72, 1.0, 1.4][o.n(Set::Hard).clamp(0, 3) as usize];
         if game.hero.seat.is_some() && hit(Do::Crouch) { let to = 1 - o.n(Set::Seat); o.set(Set::Seat, to); o.save() }
-        // Pointing, and shouting for who holds on.
         let hit = |a| o.binds.hit(&d, a);
-        let shouts = o.binds.down(&d, Do::Shout);
-        if o.binds.down(&d, Do::Ping) || shouts {
-            flick.ping += dt;
-            if shouts || flick.ping > SHOUTS_AFTER {
-                let at = play.shout.unwrap_or(Vec2::ZERO);
-                let to = at + Vec2::new(d.mouse.x, -d.mouse.y) * 0.012;
-                let stick = [d.right, d.left].into_iter().find(|s| s.length() > 0.4);
-                play.shout = Some(stick.unwrap_or(to).clamp_length_max(1.0));
-                if stick.is_some() && d.left.length() > 0.4 { new.go = Vec2::ZERO }
-                if hit(Do::Fire) || hit(Do::Swap) { play.gestures = !play.gestures; play.heard.push(Heard::Move) }
-                (new.fire, new.fire_held, new.aim, new.swap) = (false, false, false, 0);
-            }
-        } else if let Some(at) = play.shout.take_if(|_| !play.still) {
-            flick.ping = 0.0;
-            if let Some(n) = hud::picked(at) { if play.gestures { game.emote(n) } else { game.ask(Ask::Say { words: n }) } }
-        } else {
-            new.ping = std::mem::take(&mut flick.ping) > 0.0;
-        }
-        // Pressed, the next one; held, the wheel of all of them.
+        // What says yes to a wheel, and what shuts it.
+        let yes = hit(Do::Use) || hit(Do::Fire) || hit(Do::Jump);
+        let no = hit(Do::Dodge) || hit(Do::Pause);
+        // Pressed, it points at something; pressed twice, there is all that can be said.
+        flick.ping -= dt;
+        if let Some(at) = play.shout {
+            let was = hud::picked(at);
+            let at = points(&d, at);
+            play.shout = Some(at);
+            if hud::picked(at) != was { play.heard.push(Heard::Move) }
+            if hit(Do::Swap) { play.gestures = !play.gestures; play.heard.push(Heard::Move) }
+            if yes && let Some(n) = hud::picked(at) {
+                if play.gestures { game.emote(n) } else { game.ask(Ask::Say { words: n }) }
+                play.shout = None;
+            } else if yes || no || hit(Do::Ping) || hit(Do::Shout) || game.hero.down.is_none() && game.task.is_some() { play.shout = None; play.heard.push(Heard::Back) }
+            new = only_walks(new);
+            flick.page = true;
+        } else if hit(Do::Shout) || hit(Do::Ping) && flick.ping > 0.0 {
+            (play.shout, flick.ping) = (Some(Vec2::ZERO), 0.0);
+            play.heard.push(Heard::Accept);
+        } else if hit(Do::Ping) { (new.ping, flick.ping) = (true, PRESSED_TWICE) }
+        // Pressed, the next one; pressed twice, the wheel of all of them.
         let able = game.hero.down.is_none() && game.task.is_none() && game.fiddle.is_none() && play.build.is_none() && play.shout.is_none() && !(game.hero.seat.is_some_and(|s| s.1 == 0));
-        if let Some(b) = [Do::Swap, Do::ItemNext].into_iter().find(|b| hit(*b)) && able && play.quick.is_none() { flick.held = Some((b, 0.0, (game.hero.life.hand, game.hero.life.item))) }
-        if let Some((by, held, had)) = &mut flick.held {
-            if !able { (flick.held, play.quick) = (None, None) }
-            else if !o.binds.down(&d, *by) && !play.still {
-                if let Some(q) = play.quick.take() && !q.take(game) {
-                    // Nothing was chosen: all is as it was.
-                    if game.hero.life.hand != had.0 { new.slot = Some(match had.0 { crate::sim::body::Hand::Gun(n) => n, crate::sim::body::Hand::Blade => 2 }) }
-                    game.hero.life.item = had.1;
-                }
-                flick.held = None;
-            } else {
-                *held += dt;
-                if *held > quick::HELD_AFTER && play.quick.is_none() { play.quick = Some(quick::Quick::new(game, *by, *had)); play.heard.push(Heard::Move) }
-            }
-        }
-        if let Some(q) = &mut play.quick {
+        if let Some(p) = &mut flick.pressed { p.1 -= dt; if p.1 < 0.0 { flick.pressed = None } }
+        if !able { (flick.pressed, play.quick) = (None, None) }
+        else if let Some(q) = &mut play.quick {
             let was = q.on();
-            let stick = [d.right, d.left].into_iter().find(|s| s.length() > 0.4);
-            q.at = stick.unwrap_or(q.at + Vec2::new(d.mouse.x, -d.mouse.y) * 0.012).clamp_length_max(1.0);
-            if d.scroll != 0.0 { q.turn(-d.scroll.signum() as i32) }
-            if stick.is_some() && d.left.length() > 0.4 { new.go = Vec2::ZERO }
-            if hit(Do::Throw) { let did = q.drop(game); play.heard.push(if did { Heard::Accept } else { Heard::Deny }) }
+            let at = points(&d, q.at);
+            if at != q.at { (q.at, q.idle) = (at, 0.0) }
+            let by = -(d.scroll.clamp(-1.0, 1.0) as i32) + i32::from(hit(q.by));
+            if by != 0 { q.turn(by) }
+            if hit(Do::Throw) { let did = q.drop(game); q.idle = 0.0; play.heard.push(if did { Heard::Accept } else { Heard::Deny }) }
             if q.on() != was { play.heard.push(Heard::Move) }
-            (new.fire, new.fire_held, new.aim, new.swap, new.item, new.throw, new.slot) = (false, false, false, 0, 0, false, None);
+            q.idle += dt;
+            // It shuts by itself, with what was chosen: nobody has to say yes.
+            let done = yes || q.idle > quick::STAYS && !play.still;
+            new = only_walks(new);
+            flick.page = true;
             play.slow = (quick::PACE.0, quick::PACE.1);
+            if done || no { if done { q.take(game); } play.heard.push(if done { Heard::Accept } else { Heard::Back }); play.quick = None }
+        } else if let Some(b) = [Do::Swap, Do::ItemNext].into_iter().find(|b| hit(*b)) {
+            let had = (game.hero.life.hand, game.hero.life.item);
+            if let Some((by, _, before)) = flick.pressed.take() && by == b {
+                let mut q = quick::Quick::new(game, b, before);
+                q.starts(game);
+                q.turn(1);
+                play.quick = Some(q);
+                (new.swap, new.item) = (0, 0);
+                play.heard.push(Heard::Move);
+            } else { flick.pressed = Some((b, PRESSED_TWICE, had)) }
         }
-        // Down, holding on to the button lets go.
-        play.gives_up = if game.hero.down.is_some() && new.hold { play.gives_up + dt / GIVES_UP } else { 0.0 };
-        if play.gives_up >= 1.0 { game.hero.down = Some(0.0); play.gives_up = 0.0 }
+        // Down, it takes two presses to give up: one alone could be an accident.
+        play.gives_up = if game.hero.down.is_some() { (play.gives_up - dt).max(0.0) } else { 0.0 };
+        if game.hero.down.is_some() && new.tap {
+            if play.gives_up > 0.0 { game.hero.down = Some(0.0); play.gives_up = 0.0 } else { play.gives_up = GIVES_UP }
+        }
+        // The second thing to do with what is looked at goes before building, where both are one button.
+        let other = new.other && game.prompt().is_some_and(|p| p.other.is_some());
         // Building takes the hands.
         if let Some((n, turn)) = &mut play.build {
             let many = crate::data::recipes::Works::ALL.len() as i32;
@@ -618,11 +641,8 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
             new = Input { go: new.go, run: new.run, crouch: new.crouch, jump: new.jump, ping: new.ping, ..Input::default() };
             if done { play.build = None; play.heard.push(Heard::Back) }
         } else if game.task.is_none() && game.fiddle.is_none() && game.hero.down.is_none() {
-            if hit(Do::Build) && game.hero.seat.is_none() && !game.hero.resting { play.build = Some((0, 0)); play.heard.push(Heard::Accept) }
-            // Pressed, the pack; held, the map: both are one button away.
-            let pack = o.binds.down(&d, Do::Pack);
-            flick.pack = if hit(Do::Pack) { dt } else if pack && flick.pack > 0.0 { flick.pack + dt } else if flick.pack > 0.0 { flick.pack = 0.0; play.open = Some(Open::Pack(play.desk.tab)); 0.0 } else { 0.0 };
-            if flick.pack > MAP_AFTER { flick.pack = 0.0; play.open = Some(Open::Pack(pages::MAP)) } else if hit(Do::Map) { play.open = Some(Open::Pack(pages::MAP)) } else if hit(Do::Pause) { play.open = Some(Open::Pause) }
+            if hit(Do::Build) && !other && game.hero.seat.is_none() && !game.hero.resting { play.build = Some((0, 0)); play.heard.push(Heard::Accept) }
+            if hit(Do::Map) { play.open = Some(Open::Pack(pages::MAP)) } else if hit(Do::Pack) { play.open = Some(Open::Pack(play.desk.tab)) } else if hit(Do::Pause) && play.shout.is_none() && play.quick.is_none() && !flick.page { play.open = Some(Open::Pause) }
         } else if game.hero.down.is_some() && hit(Do::Pause) { play.open = Some(Open::Pause) }
         // Alone, nothing goes on behind somebody's back.
         if went && play.open.is_none() && play.door.is_none() && play.visit.is_none() { play.open = Some(Open::Pause) }

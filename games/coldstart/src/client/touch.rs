@@ -77,7 +77,7 @@ fn lies(g: &Game, spot: (IVec2, u16), t: &Touch, s: &State, now: f32) -> Transfo
     }
     // What has rolled, or lies on its side.
     let flat = Vec3::new(s.off.x, 0.0, s.off.z);
-    if row.does == Does::Rolls || row.holds == Does::Rolls || row.hit == Does::Rolls {
+    if row.does == Does::Rolls || row.others == Does::Rolls || row.hit == Does::Rolls {
         if flat.length() > 0.02 {
             let dir = Quat::from_rotation_y(-t.yaw) * flat.normalize();
             let heading = Quat::from_rotation_y(dir.x.atan2(dir.z));
@@ -231,7 +231,7 @@ pub fn happens(fx: &mut Fx, what: Touchy, at: Vec3, how: How, on: bool, broken: 
         (Touchy::Candle | Touchy::GraveLight | Touchy::OldLamp, _) if on => { fx.flash(at, [1.0, 0.7, 0.3], 1.0, 0.2); (0.0, 0.15) }
         (Touchy::Tree, _) => { fx.pieces(at + Vec3::Y * 1.6, Vec3::NEG_Y * 0.5, 7, 0.06, &[Paint::Leaf, Paint::Snow], false); (0.0, 0.0) }
         (Touchy::Shard, _) => { fx.sparks(at, Vec3::Y, 8, [0.6, 1.0, 0.9], 2.0); (0.0, 0.3) }
-        (Touchy::Plant, How::Hold) | (Touchy::Tub, How::Hold) | (Touchy::Toilet, How::Hold) | (Touchy::Cooler, _) => { fx.pieces(at, Vec3::Y, 5, 0.03, &[Paint::Haze], false); (0.0, 0.1) }
+        (Touchy::Plant, How::Other) | (Touchy::Tub, How::Other) | (Touchy::Toilet, How::Other) | (Touchy::Cooler, _) => { fx.pieces(at, Vec3::Y, 5, 0.03, &[Paint::Haze], false); (0.0, 0.1) }
         (_, How::Struck) => { fx.sparks(at, Vec3::Y, 4, [1.0, 0.8, 0.5], 2.0); (0.0, 0.1) }
         _ if row.cue == Cue::Clang || row.cue == Cue::Blast => { fx.dust(at, 0.3, 2.0); (0.12, 0.3) }
         _ => (0.0, 0.12),

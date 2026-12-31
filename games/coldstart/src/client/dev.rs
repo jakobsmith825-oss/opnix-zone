@@ -465,6 +465,6 @@ fn stands_at_touch(g: &mut Game, n: usize, which: usize, metres: f32, how: u8, a
     let to = t.aim() - g.hero.eye();
     (g.hero.yaw, g.hero.pitch) = (toward(Vec2::new(to.x, to.z)), to.y.atan2(to.x.hypot(to.z)));
     info!("{:?} at {} {}", t.what, spot.0, t.foot);
-    let how = match how { 1 => How::Tap, 2 => How::Hold, 3 => How::Struck, _ => return };
+    let how = match how { 1 => How::Tap, 2 => How::Other, 3 => How::Struck, _ => return };
     g.settle(0, Ask::Touch { chunk: spot.0, n: spot.1, how, way: crate::sim::body::flat(g.hero.yaw) });
 }

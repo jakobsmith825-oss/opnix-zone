@@ -57,6 +57,7 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
         }
     }
     c.sort();
+    super::contact::settle(&mut c);
     // Nobody is found standing inside of something.
     let stand = |c: &Chunk, p: &Vec3| !c.near(Vec2::new(p.x - 0.4, p.z - 0.4), Vec2::new(p.x + 0.4, p.z + 0.4)).any(|s| s.min.y < p.y + 1.6 && s.max.y > p.y + 0.4 && s.min.x < p.x + 0.4 && s.max.x > p.x - 0.4 && s.min.z < p.z + 0.4 && s.max.z > p.z - 0.4);
     let keep = |list: &[Vec3]| -> Vec<Vec3> { list.iter().filter(|p| stand(&c, p)).copied().collect() };
