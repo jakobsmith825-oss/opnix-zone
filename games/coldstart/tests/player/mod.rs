@@ -272,7 +272,8 @@ impl Player {
             if far < 2.6 && off < 0.5 && self.n.is_multiple_of(9) { (i.fire, i.fire_held) = (true, true) }
         } else {
             i.aim = far > 6.0;
-            if off < wide { i.fire_held = true; i.fire = self.n.is_multiple_of(5) || h.gun().is_some_and(|g| g.0.def.action == Action::Auto) }
+            // Not while somebody who waits for a word stands in the line: they would run.
+            if off < wide && !self.bystander() { i.fire_held = true; i.fire = self.n.is_multiple_of(5) || h.gun().is_some_and(|g| g.0.def.action == Action::Auto) }
             if h.loaded() == 0 && h.arms.reload.is_none() { i.reload = true }
             if shy { i.go.y = 1.0; if far > 16.0 { i.aim = false; i.run = off > wide } } else if far < ROOM { i.go.y = -1.0 } else if far > SHOOTS * 0.8 { i.go.y = 1.0 }
             i.go.x = self.side * 0.7;
@@ -281,6 +282,15 @@ impl Player {
         if let (Mood::Wind, Some(a)) = (f.mood, f.attack()) && !matches!(a.how, How::Beam) && f.t > a.wind - 0.16 && f.t < a.wind && far < a.from + 2.5 && h.breath > 20.0 { i.dodge = true; i.go = Vec2::new(self.side, 0.0) }
         self.shoves(i);
         aim
+    }
+
+    /// Whether a shot fired now would pass somebody who only stands there.
+    fn bystander(&self) -> bool {
+        /// Metres to the side of them, with some to spare, for a shot leaves a moment after the button; and how high their middle is.
+        const BESIDE: f32 = 1.6;
+        const MIDDLE: f32 = 0.9;
+        let (from, dir) = (self.g.hero.eye(), self.g.hero.dir());
+        self.g.events.iter().filter(|e| e.waits()).any(|e| { let d = e.at + Vec3::Y * MIDDLE - from; let t = d.dot(dir); t > 0.0 && (d - dir * t).length() < BESIDE })
     }
 
     /// Whoever gets nowhere goes another way.

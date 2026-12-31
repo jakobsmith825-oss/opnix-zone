@@ -469,7 +469,7 @@ impl Game {
     pub(super) fn hand_laid(&mut self, who: Who, spot: Spot, how: How, way: Vec2) {
         self.places.chunk(spot.0);
         let Some(t) = self.touch(spot) else { return };
-        if let Some(n) = t.find { if how == How::Tap { self.find_used(who, spot.0, n, t.aim()) } return }
+        if let Some(n) = t.find { if how == How::Tap && self.find_used(who, spot.0, n, t.aim()) { self.tell(Tell::Touched { chunk: spot.0, n: spot.1, how, state: State::default(), words: String::new() }) } return }
         let r = t.what.row();
         let mut s = self.touch_state(spot);
         let fresh = !self.touches.contains_key(&spot);
@@ -659,6 +659,8 @@ impl Game {
     pub(super) fn hears_touch(&mut self, spot: Spot, how: How, state: State, words: String) {
         if !state.is_sound() { return }
         if how == How::Ends { self.touches.remove(&spot); return }
+        // What comes of a handle is told by what it belongs to: only the hand feels it here.
+        if let Some(t) = self.touch(spot).filter(|t| t.find.is_some()) { self.news.push(News::Touched { what: t.what, at: t.aim(), how, on: false, broken: false }); return }
         self.touches.insert(spot, state);
         let Some(t) = self.touch(spot) else { return };
         let (r, at) = (t.what.row(), self.touch_at(spot, &t));
@@ -725,6 +727,19 @@ impl Game {
             self.touches.remove(&spot);
             if self.keeps { self.tell_quietly(Tell::Touched { chunk: spot.0, n: spot.1, how: How::Ends, state: State::default(), words: String::new() }) }
         }
+        self.clears_the_way();
+    }
+    /// What is broken is walked through, and what fell over is in the way where it lies.
+    fn clears_the_way(&mut self) {
+        /// Metres a vending machine lies to the front of where it stood, from here to there; half as wide, and how high.
+        const LIES: (f32, f32, f32, f32) = (0.36, 2.2, 0.5, 0.7);
+        let broken: Vec<_> = self.touches.iter().filter(|(_, s)| s.broken).filter_map(|(k, _)| {
+            let t = self.touch(*k).filter(|t| t.what.row().hard.is_some())?;
+            let (a, b) = (t.out(Vec3::new(-LIES.2, 0.0, LIES.0)), t.out(Vec3::new(LIES.2, LIES.3, LIES.1)));
+            Some((*k, (t.what == Touchy::Vending).then(|| (a.min(b), a.max(b)))))
+        }).collect();
+        self.places.fallen.clear();
+        self.places.fallen.extend(broken);
     }
     /// Tells the others, but not oneself, who knows.
     fn tell_quietly(&mut self, tell: Tell) { if !self.mates.is_empty() { self.told.push((None, tell)) } }
@@ -747,7 +762,8 @@ impl Game {
             let Some(k) = self.places.made.get(&c) else { continue };
             for (n, t) in k.touches.iter().enumerate() {
                 let r = t.what.row();
-                if r.hit == Does::Speaks || t.twin { continue }
+                // What somebody else drew stays whole, whatever hits it: it only rings.
+                if r.hit == Does::Speaks || t.twin && r.hit != Does::Moves { continue }
                 let spot = (c, n as u16);
                 let to = self.touch_at(spot, t) - from;
                 let along = to.dot(dir);

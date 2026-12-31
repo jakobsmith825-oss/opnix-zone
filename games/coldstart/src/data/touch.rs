@@ -258,7 +258,7 @@ pub static TABLE: [Row; 101] = {
         row(T::WriteWall, "WALL", "READ IT", D::Reads, C::Page, &["THERE IS CHALK. THERE IS ROOM."]).at(1.4, 0.06).hold("WRITE ON IT", D::Writes, C::Creak, &[]).still().hard(1.1, 0.1, 2.1),
         row(T::Neon, "NEON SIGN", "", D::Switches, C::Buzz, &[]).at(0.0, 0.0).hit(D::Breaks).wide(0.6).lasts(90.0).noise(14.0),
         // ---- What stood outside already ----
-        row(T::Wreck, "WRECK", "HONK", D::Moves, C::CarHorn, &["IT STILL HAS THAT IN IT", "SOMEBODY ELSE HONKS, STREETS AWAY. IT IS NOT A CAR."]).at(1.0, 0.3).noise(60.0).hold("SIPHON WHAT IS LEFT", D::Siphons, C::Splash, &["A MOUTHFUL. YOU SPIT. NOTHING ELSE COMES."]).hit(D::Moves).wide(0.8),
+        row(T::Wreck, "WRECK", "HONK", D::Moves, C::CarHorn, &["IT STILL HAS THAT IN IT", "SOMEBODY ELSE HONKS, STREETS AWAY. IT IS NOT A CAR."]).at(1.0, 0.3).noise(60.0).hold("SIPHON WHAT IS LEFT", D::Siphons, C::Splash, &["A MOUTHFUL. YOU SPIT. NOTHING ELSE COMES."]).hit(D::Moves).wide(1.15),
         row(T::LampPost, "LAMP POST", "", D::Moves, C::Ring, &[]).at(5.2, 0.0).hit(D::Breaks).wide(0.4),
         row(T::Statue, "STATUE", "READ THE PLATE", D::Reads, C::Page, &["TO THE ONE WHO STAYED. THE NAME IS WORN OFF BY HANDS."]).at(1.3, 0.6).hold("SHAKE HANDS", D::Moves, C::Clang, &["COLD. FIRM. A POLITICIAN.", "PLEASED TO MEET YOU, SAYS NOBODY"]).hit(D::Moves).wide(0.6),
         row(T::Container, "CONTAINER", "BANG ON IT", D::Moves, C::Blast, &["BOOM. IT GOES ON FOR A WHILE IN THERE.", "SOMETHING INSIDE TURNS OVER AND GOES BACK TO SLEEP"]).at(1.2, 0.1).noise(40.0).hit(D::Moves).wide(0.8),

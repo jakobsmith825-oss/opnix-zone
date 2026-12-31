@@ -72,7 +72,7 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
     let cars: Vec<u32> = p.g.cars.iter().map(|c| c.id).collect();
     let (got, paid) = (wealth(&p), p.log.paid.len());
     let Some(words) = p.presses(Thing::Event(e.id), e.at + Vec3::Y, 30.0) else {
-        trouble.push(if p.log.died > 0 { "died before it".into() } else { format!("no prompt: {:?} at {:.1} for {:.1}", p.g.prompt().map(|q| q.tap), p.hero(), e.at) });
+        trouble.push(if p.log.died > 0 { "died before it".into() } else { format!("no prompt: {:?} at {:.1} for {:.1}, {:?}, rests {}, busy {}", p.g.prompt().map(|q| q.tap), p.hero(), e.at, p.g.events.iter().find(|o| o.id == e.id).map(|o| o.stage), p.g.hero.resting, p.g.task.is_some()) });
         let end = if p.log.died > 0 { End::Lost } else { End::Broken };
         return done(p, end, false, trouble, from);
     };
