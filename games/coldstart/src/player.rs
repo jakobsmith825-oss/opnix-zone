@@ -39,9 +39,10 @@ const MINDS: f32 = 42.0;
 const LEG: f32 = 44.0;
 const LEG_LOOKS: usize = 1600;
 /// The same for a way up a whole tower.
-const ALL_LOOKS: usize = 60_000;
+const ALL_LOOKS: usize = 14_000;
 /// Seconds one thing may take before it is let be, and for how long it then is.
-const PATIENCE: f32 = 75.0;
+const PATIENCE: f32 = 40.0;
+const PATIENCE_LYING: f32 = 14.0;
 const LET_BE: f32 = 600.0;
 /// Share of its health below which it takes something for it, and below which it runs.
 const MENDS_BELOW: f32 = 0.62;
@@ -56,7 +57,10 @@ const DARES: u8 = 2;
 /// Errands taken along at once, besides the story.
 const TAKES: usize = 3;
 /// Kilograms from which things are taken apart.
-const HEAVY: f32 = 52.0;
+const HEAVY: f32 = 44.0;
+
+/// Heaps come by themselves to whoever is near.
+const LIES: &str = "WHAT LIES THERE";
 
 /// What it plays for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +122,9 @@ struct Walk {
     /// Seconds without coming nearer than ever before.
     nearest: f32,
     no_nearer: f32,
-    whole: bool,
+    /// Seconds until it is thought about again, and how often there was no way at all.
+    waits: f32,
+    hopeless: u32,
 }
 
 /// The one who plays.
@@ -142,12 +148,19 @@ pub struct Player {
     shopped: HashMap<[i32; 2], u32>,
     tapped: f32,
     ate: f32,
+    threw: f32,
+    /// Who is fought, and which way one goes for it: thought about a few times a second.
+    at_whom: Option<(u32, bool)>,
+    steps_to: Vec2,
     side: f32,
     fired: bool,
     rests: f32,
     thinks: u32,
-    foe_was: Option<(u32, f32, f32)>,
+    /// Who is fought right now, of what level, with how much health, and how far off.
+    foe_was: Option<(crate::data::foes::Kind, u8, f32, f32)>,
     clock: f64,
+    /// What was pressed last.
+    last: Input,
 }
 
 /// Which way to press, for going some way over the ground while looking another.
@@ -166,7 +179,7 @@ fn eyes_on(from: Vec3, to: Vec3) -> Vec2 {
 
 impl Player {
     pub fn new(plan: Plan, seed: u64) -> Self {
-        Self { plan, story: Vec::new(), paid: Vec::new(), deaths: 0, rng: Rng::new(seed ^ 0x9_1a7e), look: Vec2::ZERO, want: Vec2::ZERO, walk: Walk::default(), doing: None, since: 0.0, let_be: HashMap::new(), seen: HashMap::new(), page: None, boards: HashMap::new(), shopped: HashMap::new(), tapped: 9.0, ate: 9.0, side: 1.0, fired: false, rests: 0.0, thinks: 0, foe_was: None, clock: 0.0 }
+        Self { plan, story: Vec::new(), paid: Vec::new(), deaths: 0, rng: Rng::new(seed ^ 0x9_1a7e), look: Vec2::ZERO, want: Vec2::ZERO, walk: Walk::default(), doing: None, since: 0.0, let_be: HashMap::new(), seen: HashMap::new(), page: None, boards: HashMap::new(), shopped: HashMap::new(), tapped: 9.0, ate: 9.0, threw: 9.0, at_whom: None, steps_to: Vec2::ZERO, side: 1.0, fired: false, rests: 0.0, thinks: 0, foe_was: None, clock: 0.0, last: Input::default() }
     }
 
     /// Asked for with `COLDSTART_BOT=story`.
@@ -197,13 +210,13 @@ impl Player {
     pub fn looks(&mut self, look: Vec2) { self.look = look }
 
     /// What it is about, in a word or two, for whoever watches.
-    pub fn now(&self) -> String { format!("{:?} {:.0}s", self.doing, self.since) }
+    pub fn now(&self) -> String { format!("{:?} {:.0}s AGAINST {:?}", self.doing, self.since, self.foe_was) }
 
     /// What it presses this step.
     pub fn plays(&mut self, g: &mut Game) -> Input {
         self.clock = g.clock;
         let dt = 1.0 / STEPS as f32;
-        for t in [&mut self.tapped, &mut self.ate, &mut self.since] { *t += dt }
+        for t in [&mut self.tapped, &mut self.ate, &mut self.threw, &mut self.since] { *t += dt }
         self.thinks = self.thinks.wrapping_add(1);
         let mut i = Input::default();
         // The kick of a gun goes on in the view, as the program does it.
@@ -214,6 +227,7 @@ impl Player {
         self.look += (d * TURNS_SHARE).clamp(Vec2::splat(-TURNS_MOST), Vec2::splat(TURNS_MOST));
         self.look.y = self.look.y.clamp(-1.42, 1.42);
         (i.yaw, i.pitch) = (self.look.x, self.look.y);
+        self.last = i;
         i
     }
 
@@ -272,7 +286,7 @@ impl Player {
         // As a player compares them, by the numbers on the page.
         let rounds = |g: &Game, i: &Item| if let Item::Gun { seed, .. } = i { let k = seed.build(); (f32::from(g.hero.life.bag.has(k.ammo)) / f32::from(k.stats.mag.max(1))).min(4.0) } else { 4.0 };
         let good = |g: &Game, i: &Item| match i {
-            Item::Gun { seed, .. } => { let k = seed.build(); if seed.kind == GunKind::Launcher { 1.0 } else { k.a_second() * (0.25 + rounds(g, i) * 0.2) * if k.stats.spread > 0.05 { 0.8 } else { 1.0 } } }
+            Item::Gun { seed, .. } => { let k = seed.build(); if seed.kind == GunKind::Launcher { 1.0 } else { k.a_second() * (0.06 + rounds(g, i) * 0.25) * if k.stats.spread > 0.05 { 0.8 } else { 1.0 } } }
             Item::Blade { seed, .. } => { let b = seed.build(); b.harm * b.haste / (seed.kind.facts().wind_seconds + seed.kind.facts().rest_seconds) }
             Item::Plate { seed, .. } => seed.build().guard,
             Item::Core { seed } => 1.0 + seed.rare as u8 as f32,
@@ -292,7 +306,7 @@ impl Player {
         // A patch kit, while there is what it takes, and no more cloth goes into them than a bed leaves over.
         if b.has(Stuff::Patch) < 6 && b.has(Stuff::Cloth) >= 6 && b.has(Stuff::Wire) >= 1 && g.cannot_make(0).is_none() && self.foe(g).is_none() { g.begin(crate::sim::deeds::Doing::Make(0)); return }
         // What weighs and is of no use on the road.
-        if b.kilograms() > HEAVY && let Some((s, n)) = [(Stuff::Scrap, 40), (Stuff::Wood, 24), (Stuff::Cloth, 40), (Stuff::Fuel, 14), (Stuff::Grain, 6), (Stuff::Parts, 12), (Stuff::Chems, 20), (Stuff::Tin, 14)].into_iter().find(|(s, n)| b.has(*s) > *n) { let more = b.has(s) - n; g.toss_heap(s, more) }
+        if b.kilograms() > HEAVY && let Some((s, n)) = [(Stuff::Scrap, 24), (Stuff::Wood, 14), (Stuff::Fuel, 10), (Stuff::Rocket, 0), (Stuff::Grain, 6), (Stuff::Parts, 8), (Stuff::Chems, 10), (Stuff::Tin, 10), (Stuff::Flare, 6), (Stuff::Firebomb, 8), (Stuff::Pipebomb, 8), (Stuff::MusicBox, 2), (Stuff::Shroom, 14), (Stuff::Syrup, 8), (Stuff::Cloth, 30), (Stuff::Wire, 24), (Stuff::Battery, 6)].into_iter().find(|(s, n)| b.has(*s) > *n) { let more = b.has(s) - n; g.toss_heap(s, more) }
     }
 
     // ---- Those who come ----
@@ -316,7 +330,9 @@ impl Player {
 
     /// Fights, if there is somebody to fight. Says whether there was.
     fn fights(&mut self, g: &mut Game, i: &mut Input) -> bool {
-        let Some((id, sees)) = self.foe(g).map(|(f, _, s)| (f.id, s)) else { self.foe_was = None; return false };
+        let still = |id: u32| g.foes.iter().any(|f| f.id == id && f.alive());
+        if self.thinks.is_multiple_of(5) || self.at_whom.is_some_and(|w| !still(w.0)) { self.at_whom = self.foe(g).map(|(f, _, s)| (f.id, s)) }
+        let Some((id, sees)) = self.at_whom else { self.foe_was = None; return false };
         let since = self.clock - *self.seen.entry(id).or_insert(self.clock);
         if !sees || (since as f32) < REACTS { return false }
         let h = &g.hero;
@@ -324,6 +340,7 @@ impl Player {
         let facts = f.kind.facts();
         let d = f.at - h.at;
         let far = xz(d).length();
+        self.foe_was = Some((f.kind, f.level, f.health, far));
         let gap = far - facts.wide - WIDE;
         let to = xz(d).normalize_or(Vec2::Y);
         let share = h.life.health / h.most();
@@ -354,14 +371,15 @@ impl Player {
         let flies = g.shots.iter().any(|s| matches!(s.whose, Whose::Foe(_)) && { let d = h.at + Vec3::Y - s.at; let t = d.dot(s.vel) / s.vel.length_squared().max(1.0); (0.0..0.22).contains(&t) && (d - s.vel * t).length() < 1.1 });
         let dodge = (winds || blows || flies) && h.breath > 20.0;
 
+
         // Where to stand.
         let flees = share < RUNS_BELOW && h.mending < 5.0 && g.foes.iter().filter(|f| f.alive() && f.hunts() && f.at.distance(h.at) < 14.0).count() > 0 && !facts.great;
         let likes = if flees { 40.0 } else if blade { 1.2 } else if facts.great { 13.0 } else { 9.0 };
         if self.thinks.is_multiple_of(110) && self.rng.chance(0.5) { self.side = -self.side }
         let tangent = Vec2::new(-to.y, to.x) * self.side;
         let others: Vec<Vec2> = g.foes.iter().filter(|o| o.alive() && o.wild() && o.hunts() && o.id != id).map(|o| xz(h.at - o.at)).filter(|d| d.length() < 7.0).collect();
-        let mut best = (f32::MIN, Vec2::ZERO);
-        for n in 0..12 {
+        let mut best = (f32::MIN, self.steps_to);
+        for n in 0..if self.thinks.is_multiple_of(4) { 12 } else { 0 } {
             let a = n as f32 / 12.0 * TAU;
             let w = Vec2::new(a.cos(), a.sin());
             let (p, _) = g.places.walk(h.at, w * 1.6, WIDE, TALL, STEP);
@@ -373,10 +391,21 @@ impl Player {
             if worth > best.0 { best = (worth, w) }
         }
         let way = best.1;
+        self.steps_to = way;
         if flees { self.want = Vec2::new(toward(way), 0.0); i.run = true; i.go = pressed(way, self.look.x); if dodge { i.dodge = true } return true }
         i.go = pressed(way, self.look.x);
         if blade && gap > 3.0 { i.run = true }
         if dodge { let away = if winds && !blade { (tangent - to * 0.4).normalize() } else { tangent }; i.go = pressed(away, self.look.x); i.dodge = true; return true }
+
+        // Something thrown, at what is large or many.
+        let crowd = g.foes.iter().filter(|o| o.alive() && o.hunts() && o.at.distance(f.at) < 4.5).count();
+        if (facts.great || crowd > 2) && (7.0..19.0).contains(&far) && h.thrown_wait <= 0.0 && off < 0.2 && self.threw > 2.5 && let Some(s) = [Stuff::Pipebomb, Stuff::Firebomb].into_iter().find(|s| h.life.bag.has(*s) > 0) {
+            g.hero.life.item = s;
+            i.throw = true;
+            self.threw = 0.0;
+            return true;
+        }
+        let (f, h) = (g.foes.iter().find(|f| f.id == id).expect("still there"), &g.hero);
 
         // And the trigger.
         if blade {
@@ -402,14 +431,14 @@ impl Player {
 
     fn does(&mut self, g: &mut Game, i: &mut Input) {
         if self.thinks.is_multiple_of(30) || self.doing.is_none() {
-            let next = self.decides(g);
+            let next = match self.doing { Some(d) if self.goes_on(g, &d) => Some(d), _ => self.decides(g) };
             if next.map(|n| n.key()) != self.doing.map(|n| n.key()) { self.since = 0.0; self.walk = Walk::default() }
             self.doing = next;
         }
         let Some(d) = self.doing else { return };
         // It does not go on for ever about anything.
-        let far = matches!(d, Doing::Errand(..) | Doing::Go(..));
-        if self.since > PATIENCE && !far || self.walk.no_nearer > PATIENCE * if far { 2.0 } else { 1.0 } {
+        let far = matches!(d, Doing::Errand(..) | Doing::Go(..)) && !matches!(d, Doing::Go(_, _, LIES));
+        if self.since > if matches!(d, Doing::Go(_, _, LIES)) { PATIENCE_LYING } else { PATIENCE } && !far || self.walk.no_nearer > PATIENCE * if far { 3.0 } else { 1.0 } {
             if far { self.says(format!("GAVE UP ON {d:?}, FROM {:.0?}", g.hero.at)) }
             self.let_be.insert(d.key(), self.clock + f64::from(LET_BE));
             self.doing = None;
@@ -453,30 +482,46 @@ impl Player {
         if self.thinks.is_multiple_of(20) && g.would_stand(Works::Cot, 0).1 && g.put_up(Works::Cot, 0) { self.says("PUT UP A COT") }
     }
 
+    /// What was begun is ended, as long as it is there.
+    fn goes_on(&self, g: &Game, d: &Doing) -> bool {
+        let at = g.hero.at;
+        !self.is_let_be(d) && match d {
+            Doing::Take(id, _) => g.drops.iter().any(|k| k.id == *id && k.age < 1.0e6),
+            Doing::Go(to, _, LIES) => g.drops.iter().any(|k| k.at.distance(*to) < 0.3 && k.age < 1.0e6) && to.distance(at) < 24.0,
+            Doing::Open(c, n, to) => g.can_open(*c, *n) && to.distance(at) < 30.0 && g.hour() < BED_TIME,
+            _ => false,
+        }
+    }
+
     fn decides(&mut self, g: &mut Game) -> Option<Doing> {
         let at = g.hero.at;
         let bag = &g.hero.life.bag;
         let free = |d: Doing, s: &Self| (!s.is_let_be(&d)).then_some(d);
-        let (tokens, hurt) = (bag.has(Stuff::Token), g.hero.life.health < g.hero.most() * 0.6);
+        let tokens = bag.has(Stuff::Token);
+        // Out of rounds, with the price of some: nothing else matters as much.
+        let rounds: u32 = g.hero.built.iter().zip(&g.hero.life.guns).filter_map(|(k, i)| Some((k.as_ref()?, i.as_ref()?))).map(|(k, i)| u32::from(bag.has(k.ammo)) + if let Item::Gun { loaded, .. } = i { u32::from(*loaded) } else { 0 }).sum();
+        let dry = rounds < 25 && tokens > 60;
         // Those that lie about, first: they do not wait for ever.
         let drop = g.drops.iter().filter(|d| d.age > 0.4 && d.age < 1.0e6 && d.at.distance(at) < if matches!(d.what, Loot::Heap(h) if h.what == Stuff::Ember) { 60.0 } else { 15.0 } && (d.at.y - at.y).abs() < 3.0)
-            .map(|d| if matches!(d.what, Loot::Item(_)) { Doing::Take(d.id, d.at) } else { Doing::Go(d.at, 0.8, "WHAT LIES THERE") })
+            .filter(|d| match d.what { Loot::Item(_) => bag.kilograms() < HEAVY, Loot::Heap(h) => bag.kilograms() < HEAVY - 10.0 && d.at.y - at.y < 1.9 || matches!(h.what, Stuff::Ember | Stuff::Patch | Stuff::Surge | Stuff::Token) || h.what.facts().sort == crate::data::stuff::Sort::Ammo && bag.has(h.what) < 200 })
+            .map(|d| if matches!(d.what, Loot::Item(_)) { Doing::Take(d.id, d.at) } else { Doing::Go(d.at, 1.4, LIES) })
             .filter(|d| !self.is_let_be(d)).min_by(|a, b| spot(a).distance(at).total_cmp(&spot(b).distance(at)));
-        if drop.is_some() && bag.kilograms() < g.hero.carries() - 4.0 { return drop }
+        if drop.is_some() { return drop }
         // To bed.
         if g.hour() > BED_TIME && !g.hero.fire_near_foes(g) {
             let bed = g.places.made.values().flat_map(|k| k.stations.iter()).filter(|s| s.0 == Station::Bed && s.1.distance(at) < if Game::in_sanctuary(at) { 90.0 } else { 40.0 }).map(|s| Doing::Bed(s.1)).filter(|d| !self.is_let_be(d)).min_by(|a, b| spot(a).distance(at).total_cmp(&spot(b).distance(at)));
-            if bed.is_some() { return bed }
+            if bed.is_some() && Game::in_sanctuary(at) { return bed }
             if g.affords(crate::data::recipes::Works::Cot.facts().takes) && let Some(d) = free(Doing::Camp, self) { return Some(d) }
+            if bed.is_some() { return bed }
         }
         // The fire, with what belongs in it.
         let embers = bag.has(Stuff::Ember);
         let home = crate::sim::ember::HEARTH;
-        if embers > 0 && (embers >= g.carries() || at.distance(home) < 700.0 || g.chapter >= WALKED) && let Some(d) = free(Doing::Go(home, 3.6, "THE FIRE"), self) { return Some(d) }
+        if embers > 0 && (at.distance(home) < 700.0 || g.chapter >= WALKED) && let Some(d) = free(Doing::Go(home, 3.6, "THE FIRE"), self) { return Some(d) }
         // Cupboards near by. The poorer one is the further one looks.
         let poor = bag.has(Stuff::Patch) < 3 || g.hero.life.bag.has(Stuff::Light) < 60 || bag.has(Stuff::Cloth) < 4 || bag.has(Stuff::Wood) < 3;
-        let looks = if g.hour() > BED_TIME - 60.0 { 5.0 } else if poor { 19.0 } else { 9.0 };
-        if bag.kilograms() < g.hero.carries() - 8.0 {
+        let looks = if g.hour() > BED_TIME - 60.0 { 5.0 } else if poor { 19.0 } else { 5.0 };
+        if bag.kilograms() < HEAVY {
             let here = chunk_of(at);
             let mut best: Option<(f32, Doing)> = None;
             for x in -1..=1 { for z in -1..=1 {
@@ -492,15 +537,16 @@ impl Player {
         }
         // People, where there are some: a board and a shop once a day.
         let day = g.day();
-        let _ = hurt;
         for k in g.places.made.values().filter(|k| (k.at.as_vec2() * 64.0 + 32.0).distance(xz(at)) < 110.0 && !k.people.is_empty()) {
             let key = k.at.to_array();
-            if tokens > 45 && self.shopped.get(&key) != Some(&day) && let Some((n, p)) = k.people.iter().enumerate().find(|(_, p)| p.job == Job::Trader) && let Some(d) = free(Doing::Talk(k.at, n as u16, p.at), self) { return Some(d) }
+            if tokens > 45 && (self.shopped.get(&key) != Some(&day) || dry) && let Some((n, p)) = k.people.iter().enumerate().find(|(_, p)| p.job == Job::Trader) && let Some(d) = free(Doing::Talk(k.at, n as u16, p.at), self) { return Some(d) }
             if self.plan != Plan::Has && self.boards.get(&key) != Some(&day) && g.chapter < TOLD {
                 let board = k.stations.iter().find(|s| s.0 == Station::Quests).map(|s| s.1).or_else(|| k.people.iter().find(|p| p.job == Job::Keeper).map(|p| p.at + Vec3::Y * 1.3));
                 if let Some(b) = board && let Some(d) = free(Doing::Board(b), self) { return Some(d) }
             }
         }
+        let people = g.known.iter().filter(|k| matches!(k.what, crate::sim::together::Place::Home | crate::sim::together::Place::Settlement)).map(|k| k.spot).min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)));
+        if dry && let Some(b) = people && b.distance(at) > 40.0 && let Some(d) = free(Doing::Go(b, 20.0, "ROUNDS"), self) { return Some(d) }
         // What was promised: the nearest first, and the long story once one is up to it.
         let level = g.hero.life.level;
         let mut all: Vec<&Quest> = g.quests.iter().filter(|q| !matches!(q.what, Errand::Fetch(_)) && (self.plan == Plan::Story || q.chapter.is_none())).collect();
@@ -509,8 +555,7 @@ impl Player {
         let pick = all.iter().filter(|q| ready(q)).map(|q| self.errand(g, q)).find(|d| !self.is_let_be(d));
         if pick.is_some() { return pick }
         // Goods asked for that are there by now are brought home.
-        let board = g.known.iter().filter(|k| matches!(k.what, crate::sim::together::Place::Home | crate::sim::together::Place::Settlement)).map(|k| k.spot).min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)));
-        if let Some(b) = board && b.distance(at) > 60.0 && let Some(d) = free(Doing::Go(b, 20.0, "PEOPLE"), self) { return Some(d) }
+        if let Some(b) = people && b.distance(at) > 60.0 && let Some(d) = free(Doing::Go(b, 20.0, "PEOPLE"), self) { return Some(d) }
         // Nothing else to do: one is as ready as one will be.
         all.iter().map(|q| self.errand(g, q)).find(|d| !self.is_let_be(d))
     }
@@ -518,7 +563,7 @@ impl Player {
     fn errand(&self, g: &Game, q: &Quest) -> Doing {
         // What it is about is marked on the map, and so are those who belong to it.
         let to = if matches!(q.what, Errand::Slay(_) | Errand::Nest(_)) && q.at.distance(g.hero.at) < 60.0 { g.foes.iter().filter(|f| f.alive() && f.quest == Some(q.id)).map(|f| f.at).min_by(|a, b| a.distance(g.hero.at).total_cmp(&b.distance(g.hero.at))).unwrap_or(q.at) } else { q.at };
-        Doing::Errand(q.id, to, match q.what { Errand::Deliver => 18.0, Errand::Slay(_) | Errand::Nest(_) => 5.0, _ => 1.6 })
+        Doing::Errand(q.id, to, match q.what { Errand::Deliver => 18.0, Errand::Slay(_) | Errand::Nest(_) => 1.2, _ => 1.6 })
     }
 
     // ---- What is on the pages ----
@@ -596,7 +641,9 @@ impl Player {
                 if (p.y - at.y).abs() > 0.5 { continue }
                 let by = xz(p - at);
                 let (got, _) = g.places.walk(at, by, WIDE + 0.08, TALL, STEP);
-                if xz(got - p).length() < 0.25 && (got.y - p.y).abs() < 0.6 { w.next = k; break }
+                // Over a stairwell it is straight, too, and a long way down.
+                let holds = (1..6).all(|n| { let q = at + (p - at) * (n as f32 / 6.0); (g.places.support(q + Vec3::Y * 0.3, WIDE, STEP) - q.y).abs() < 0.6 });
+                if holds && xz(got - p).length() < 0.25 && (got.y - p.y).abs() < 0.6 { w.next = k; break }
             }
         }
         let over = w.next >= w.way.points.len();
@@ -617,19 +664,33 @@ impl Player {
             }
             w.age = 99.0;
         }
+        w.waits -= dt;
+        if (over || w.age > 25.0 || w.stuck > 1.3) && w.waits > 0.0 { return false }
         if over || w.age > 25.0 || w.stuck > 1.3 {
-            if w.stuck > 1.3 || over && w.age < 0.5 { w.wrong += 1 } else if w.wrong > 0 && w.no_nearer < 3.0 { w.wrong = 0 }
+            if w.stuck > 1.3 || over && w.age < 0.5 { w.wrong += 1; if w.wrong > 14 && far < LEG { w.no_nearer = f32::MAX } } else if w.wrong > 0 && w.no_nearer < 3.0 { w.wrong = 0 }
             let (via, looks) = if far > LEG + 6.0 {
                 // The further it goes wrong, the further to the side it tries.
                 let turn = [0.0, 0.5, -0.5, 1.1, -1.1, 1.8, -1.8, 2.6][w.wrong as usize % 8];
                 let dir = Vec2::from_angle(turn).rotate(xz(to - at).normalize_or(Vec2::Y)) * LEG;
                 let p = Vec2::new(at.x, at.z) + dir;
-                (Vec3::new(p.x, g.places.ground(p.x, p.y).max(-40.0), p.y), LEG_LOOKS)
-            } else { (to, ALL_LOOKS) };
-            if self.tapped > -1.0 {
+                // Upstairs, and wherever it went wrong before, the way out takes more thought.
+                let looks = if at.y > g.places.ground(at.x, at.z) + 1.5 { ALL_LOOKS } else { LEG_LOOKS * (1 + w.wrong as usize % 4) };
+                (Vec3::new(p.x, g.places.ground(p.x, p.y).max(-40.0), p.y), looks)
+            } else { (Vec3::new(to.x, if up < 2.4 { at.y } else { to.y - 0.6 }, to.z), ALL_LOOKS) };
+            {
                 g.need_land(via);
+                if w.stuck > 1.2 && std::env::var("STUCK").is_ok() {
+                    let p = w.way.points.get(w.next).copied().unwrap_or(to);
+                    let by = xz(p - at).clamp_length_max(1.5);
+                    let gates: Vec<String> = g.places.made.get(&chunk_of(at)).iter().flat_map(|k| k.gates.iter().enumerate().filter(|k| k.1.mid.distance(at) < 3.0).map(|(n, k)| format!("{n} door {} {:.2} half {:.2} {:?}", k.door, k.mid, k.half, g.places.shut(chunk_of(at), n as u16)))).collect();
+                    println!("STUCK bag {:?} items {} at {at:.2} ground {} crouch {} laden {} vel {:.2} pressed {:?} next {p:.2} walk {:.2?} low {:.2?} now {:?} foes {:?} cars {:?} gates {gates:?}", Stuff::ALL.iter().filter(|s| g.hero.life.bag.has(**s) > 0).map(|s| (*s, g.hero.life.bag.has(*s))).collect::<Vec<_>>(), g.hero.life.bag.items.len(), g.hero.on_ground, g.hero.crouch, g.hero.laden(), g.hero.vel, self.last, g.places.walk(at, by, WIDE, TALL, STEP), g.places.walk(at + Vec3::Y * 0.96, by, WIDE, 1.2, 0.1), g.hero.now, g.foes.iter().filter(|f| f.at.distance(at) < 2.5).map(|f| (f.kind, f.mood)).collect::<Vec<_>>(), g.cars.iter().filter(|c| c.at.distance(at) < 4.0).map(|c| c.kind).collect::<Vec<_>>());
+                }
+                if std::env::var("WAYS").is_ok() { println!("way {at:.1} -> {via:.1} stuck {:.1} wrong {} over {over} age {:.1} was at {}/{} next {:?} through {:?}", w.stuck, w.wrong, w.age, w.next, w.way.points.len(), w.way.points.get(w.next), w.way.through) }
                 w.way = find_within(&g.places, at, via, WIDE, TALL, true, looks);
-                (w.next, w.age, w.stuck, w.was, w.whole) = (0, 0.0, 0.0, at, looks == ALL_LOOKS);
+                (w.next, w.age, w.stuck, w.was, w.waits) = (0, 0.0, 0.0, at, 0.4);
+                let ends = w.way.points.last().copied().unwrap_or(at);
+                if far <= LEG + 6.0 && w.way.through.is_none() && (xz(ends - to).length() > 2.2 || (ends.y - to.y).abs() > 2.6) { w.hopeless += 1; if w.hopeless > 2 { w.no_nearer = f32::MAX } }
+                if std::env::var("WAYS").is_ok() { println!("    {:?} {:?}", w.way.points.iter().map(|p| format!("{p:.1}")).collect::<Vec<_>>().join(" "), w.way.through) }
             }
             return false;
         }
@@ -642,6 +703,22 @@ impl Player {
         let ahead = flat(self.look.x).dot(way);
         if ahead < 0.3 && d.length() < 1.6 { i.go *= 0.35 }
         i.run = ahead > 0.85 && (g.hero.breath > 45.0 || g.hero.run && g.hero.breath > 8.0) && w.next + 2 < w.way.points.len();
+        // In at a window, or out of one: a jump, and small.
+        let within = Vec2::new(at.x, at.z);
+        let window = g.places.made.get(&chunk_of(at)).is_some_and(|k| k.gates.iter().any(|k| !k.door && (k.mid.y - at.y - 1.3).abs() < 1.5 && {
+            let mid = Vec2::new(k.mid.x, k.mid.z);
+            let across = if k.half.x < k.half.z { Vec2::X } else { Vec2::Y };
+            let (a, b) = ((within - mid).dot(across), (xz(p) - mid).dot(across));
+            mid.distance(within) < 1.7 && (a * b < 0.0 || a.abs() < 0.5)
+        }));
+        if window {
+            // Small only once off the ground: whoever creeps has no swing to get in with.
+            i.crouch = !g.hero.on_ground || at.y > g.places.ground(at.x, at.z) + 0.45 && g.places.blocked(at + Vec3::Y * 0.05, WIDE, TALL).is_some() || g.hero.crouch && w.stuck < 0.3;
+            i.run = false;
+            i.go = pressed(way, self.look.x);
+            if g.hero.on_ground && w.stuck > 0.1 && self.thinks.is_multiple_of(10) { i.jump = true }
+            return false;
+        }
         if w.stuck > 0.45 && self.thinks.is_multiple_of(25) || p.y - at.y > STEP + 0.05 && d.length() < 1.1 && self.thinks.is_multiple_of(25) { i.jump = true }
         false
     }
