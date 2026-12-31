@@ -5,7 +5,7 @@ use crate::{
     sim::{bag::Item, chunk::CarKind},
 };
 use bevy::prelude::*;
-use oz_core::{arsenal::{assemble, slot}, model::{Anim, BlockModel, Paint as P}};
+use oz_core::{arsenal::{assemble, slot}, model::{BlockModel, Paint as P}};
 
 fn b() -> BlockModel {
     BlockModel::new()
@@ -91,16 +91,12 @@ pub fn part(f: Fit) -> BlockModel {
     m.hulls.retain(|h| !plain.hulls.iter().any(|o| o.points == h.points));
     if m.parts.is_empty() && m.hulls.is_empty() { nothing() } else { m }
 }
-/// Which of the three pieces of a gun that move by themselves something belongs to.
-fn part_of(a: Anim) -> usize {
-    match a { Anim::Mag => 1, Anim::Slide => 2, _ => 0 }
-}
-/// Only its body, its magazine or its slide, without its charm.
+/// One of the pieces of a gun that move by themselves, without its charm: see [`oz_core::handling::pieces`].
 pub fn gun_part(g: &Gun, n: usize) -> BlockModel {
     let mut m = assemble(&g.def, &g.parts);
-    m.parts.retain(|p| part_of(p.anim) == n);
-    m.hulls.retain(|h| part_of(h.anim) == n);
-    m
+    m.parts = oz_core::flush::settled(&m);
+    let [body, mag, slide, barrels] = oz_core::handling::pieces(&g.def, &m);
+    match n { 1 => mag, 2 => slide, 3 => barrels, _ => body }
 }
 
 /// A blade, held at the middle of its grip and pointing up.

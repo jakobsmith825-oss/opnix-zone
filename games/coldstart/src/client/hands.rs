@@ -1,26 +1,36 @@
 //! One's own two hands, and what is in them: how it is held, brought up to the eye, fired, reloaded,
 //! swung and put away.
 
-use super::{Play, easel::{Easel, key}, props, sky::Eye};
+use super::{Play, easel::{Easel, key}, fists, props, sky::Eye};
 use crate::{
-    data::{blades::{BladeKind, Path}},
+    data::{blades::{BladeKind, Path}, guns::{Gun, GunSeed}},
     sim::{Game, arms::SWAP, bag::Item, body::{Do, Hand}},
 };
 use bevy::prelude::*;
-use oz_core::{arsenal::{GunClass, muzzle_distance, sight_line}, model::{BlockModel, Paint as P}, noise::smooth, spring::Spring, swing::{Pose, Way, pose}};
+use oz_core::{
+    arsenal::{GunClass, MagShape, ReloadStyle, assemble, muzzle_distance, sight_line},
+    handling::{self, Grasp, HIP, Held, Holds, Kick, NEAR_CLEAR, Placed, SHOULDER, VIEW_SCALE},
+    model::{BlockModel, Paint as P},
+    noise::smooth,
+    spring::Spring,
+    swing::{Pose, Way, pose},
+};
 
-/// The gun is drawn smaller than life so that it frames the view instead of filling it.
-const GUN_SIZE: f32 = 0.62;
 /// A charm is a little larger in the hand than it would be, or nobody would see what it is.
 const CHARM_IN_HAND: f32 = 1.5;
-/// Where it rests, and where a tube does: up on the shoulder.
-const GUN_AT: Vec3 = Vec3::new(0.205, -0.19, -0.48);
-const TUBE_AT: Vec3 = Vec3::new(0.27, -0.1, -0.24);
-/// How far ahead of the eye the rear sight is.
-const RELIEF: f32 = 0.21;
+/// Where the elbows are, as the eye sees them: close to the ribs, at the hip and with the gun at the eye.
+const ELBOW_R: [Vec3; 2] = [Vec3::new(0.27, -0.50, 0.02), Vec3::new(0.17, -0.46, 0.04)];
+const ELBOW_L: [Vec3; 2] = [Vec3::new(-0.13, -0.50, -0.08), Vec3::new(-0.16, -0.46, -0.06)];
+/// How quickly what is loaded round by round is brought round for it and back, and the hand goes to and fro.
+const COMES_ROUND: f32 = 13.0;
+const HAND_QUICK: f32 = 30.0;
+/// How much less a gun at the eye is thrown about than one at the hip.
+const AIMED_STEADY: f32 = 0.35;
 /// A blade's poses are written for arms of their own length; here they are drawn this much smaller.
 const ARMS_SIZE: f32 = 0.66;
 const BLADE_SIZE: f32 = 0.86;
+/// How thick the handle of a blade is.
+const HANDLE: f32 = 0.036;
 /// How quickly a blade follows the hand's next pose: in rest, in a run, on guard, and in a blow.
 const FOLLOWS: (f32, f32, f32, f32) = (16.0, 11.0, 26.0, 90.0);
 /// How many places of its way an edge shows for each picture.
@@ -33,10 +43,17 @@ const SWAY_MOST: f32 = 0.06;
 /// What the hands do by themselves.
 #[derive(Resource, Default)]
 pub struct Feel {
-    pub recoil: f32,
+    /// What the last shots do to the gun and to the view.
+    pub kick: Kick,
+    /// Where the gun in hand is held, found once for each gun.
+    held: Option<(GunSeed, Holds)>,
+    /// How it is brought round to be loaded, and where the left hand is on it, both on their way.
+    round: Vec4,
+    left: Option<Held>,
+    /// A case that is still in the gun until somebody works it.
+    case: bool,
     /// How far the gun is drawn in from a wall.
     tuck: f32,
-    side: f32,
     bob: f32,
     stride: f32,
     /// What lags behind the head, sideways and up; what a landing, a sidestep and a jump do.
@@ -57,7 +74,6 @@ pub struct Feel {
     /// How far the head goes with a blow: turned, and nodded.
     pub carry: Vec2,
     fell: f32,
-    since_shot: f32,
     shots: u32,
     /// Where the muzzle is in the world, for flashes and tracers.
     pub muzzle: Vec3,
@@ -66,6 +82,7 @@ pub struct Feel {
     pub sway_level: f32,
 }
 
+/// A hand on the wheel or round a handle.
 fn palm(side: f32) -> BlockModel {
     let mut hand = BlockModel::new().cube(P::Dark, [side * 0.034, -0.005, 0.02], [0.03, 0.095, 0.085]).cube(P::Bone, [side * 0.051, 0.0, 0.025], [0.008, 0.06, 0.055]);
     for i in 0..4 {
@@ -77,6 +94,34 @@ fn palm(side: f32) -> BlockModel {
 /// A forearm from the wrist back along +Z, in one's own colours.
 fn sleeve(cloth: P) -> BlockModel {
     BlockModel::new().cube(P::Iron, [0.0, 0.0, 0.05], [0.06, 0.06, 0.1]).cube(P::Bone, [0.0, 0.0, 0.14], [0.085, 0.085, 0.1]).cube(cloth, [0.0, 0.0, 0.38], [0.11, 0.11, 0.42]).cube(cloth, [0.0, 0.0, 0.2], [0.125, 0.125, 0.05]).cube(P::Walnut, [0.0, 0.0, 0.1], [0.09, 0.09, 0.02])
+}
+
+/// One round for this gun, or the two of one that breaks open, lying ahead.
+fn round_of(gun: &Gun) -> BlockModel {
+    let one = |m: BlockModel, x: f32, wide: f32, long: f32, paint: P| m.cylinder(paint, [x, 0.0, -long * 0.12], [wide, long * 0.76, wide]).rotated([90.0, 0.0, 0.0]).cylinder(P::Gold, [x, 0.0, long * 0.38], [wide * 1.08, long * 0.24, wide * 1.08]).rotated([90.0, 0.0, 0.0]);
+    let m = BlockModel::new();
+    match gun.def.class {
+        GunClass::Launcher => one(m, 0.0, 0.066, 0.13, P::Olive),
+        GunClass::Shotgun if handling::breaks_open(&gun.def) => one(one(m, -0.024, 0.034, 0.075, P::Red), 0.024, 0.034, 0.075, P::Red),
+        GunClass::Shotgun => one(m, 0.0, 0.034, 0.075, P::Red),
+        _ => one(m, 0.0, 0.016, 0.062, P::Copper),
+    }
+}
+
+/// Where this gun is held.
+fn holds_of(gun: &Gun) -> Holds {
+    Holds::of(&gun.def, &gun.parts, &assemble(&gun.def, &gun.parts), &sight_line(&gun.def, &gun.parts))
+}
+
+/// A hand and its sleeve, as the eye sees them: the hand holds something at `on`, and the arm goes to that elbow.
+#[allow(clippy::too_many_arguments)]
+fn arm_on(easel: &mut Easel, meshes: &mut Assets<Mesh>, root: Transform, cloth: P, side: usize, held: &Held, trigger: Vec3, on: Transform, elbow: Vec3) {
+    let s = if side == 0 { -1.0 } else { 1.0 };
+    let t = on * Transform::from_translation(held.place.at).with_rotation(held.place.turn);
+    easel.light(meshes, key(("fist", side)), key(("fist", side, fists::shape(held), trigger.to_array().map(f32::to_bits))), root * t, || { let mut m = fists::hand(s, held, trigger); oz_core::flush::separate(&mut m.parts, oz_core::flush::MODEL_GAP); m });
+    let wrist = t.transform_point(fists::wrist(s, held));
+    let way = (elbow - wrist).normalize_or(Vec3::Z);
+    easel.light(meshes, key(("forearm", side)), key(("forearm", cloth)), root * Transform { translation: wrist, rotation: Quat::from_rotation_arc(Vec3::Z, way), scale: t.scale }, || fists::sleeve(cloth));
 }
 
 fn rest(kind: BladeKind) -> Pose {
@@ -132,9 +177,7 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     f.carry *= (-10.0 * dt).exp();
     let holds = h.hitstop > 0.0;
     if !holds { f.jar *= (-13.0 * dt).exp() }
-    f.recoil *= (-11.0 * dt).exp();
-    f.side *= (-10.0 * dt).exp();
-    f.since_shot += dt;
+    f.kick.settle(dt, h.gun().map_or(0.2, |(g, _)| g.stats.interval));
     f.flash = (f.flash - dt * 16.0).max(0.0);
     if h.on_ground && f.fell < -3.0 { f.land.velocity += (-f.fell / 9.0).min(1.3) * 22.0 }
     f.fell = if h.on_ground { 0.0 } else { h.vel.y };
@@ -230,35 +273,40 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
         let bob = Vec3::new(f.bob.sin() * 0.013, -(f.bob * 2.0).cos().abs() * 0.014, 0.0) * f.stride * level;
         // Held in what it hit, shivering, and then thrown a little back the way it came.
         let shiver = if holds { (now * 170.0).sin() * 0.007 * f.jar } else { 0.0 };
-        let thrown = (-f.slash * 0.036 * f.jar).extend(0.03 * f.jar + 0.05 * f.recoil);
+        let thrown = (-f.slash * 0.036 * f.jar).extend(0.03 * f.jar + 0.05 * f.kick.recoil);
         let mut t = placed(held);
         t.translation += bob + breath + lower + thrown + Vec3::new(sway.x * 0.5 - tilt * 0.006 + shiver, -sway.y * 0.4 - land * 0.04 - float * 0.03 - f.heave.abs() * 0.023 - pump.abs() * 0.013 - shiver, f.heave * 0.05 - pump * 0.055);
         // The point of it comes round last.
         t.rotation = Quat::from_euler(EulerRot::YXZ, spun - sway.x * 1.6, sway.y * 1.4 + float * 0.05 + pump * 0.14, -sway.x * 1.2 - tilt * 0.03) * t.rotation;
         if let Item::Blade { seed, .. } = h.life.blade { easel.light(meshes, key("blade in hand"), key(("blade", seed.kind, seed.rare)), root * t, || props::blade(seed.kind, seed.rare)) }
         // Held like a post: the fingers go round it.
-        let grip = |down: f32| Transform { translation: t.transform_point(Vec3::new(0.0, down, 0.0)), rotation: t.rotation, scale: Vec3::splat(0.82) };
-        arm(easel, meshes, 1, grip(0.0), Vec3::new(0.34, -0.55, -0.05));
-        if matches!(kind, BladeKind::Sledge | BladeKind::FireAxe | BladeKind::Bat | BladeKind::Rebar) { arm(easel, meshes, 0, grip(if kind == BladeKind::Rebar { 0.42 } else { -0.1 }), Vec3::new(-0.25, -0.55, -0.1)) }
+        let mut grip = |side: usize, down: f32, elbow: Vec3| arm_on(easel, meshes, root, cloth, side, &fists::round(HANDLE), Vec3::ZERO, Transform { translation: t.transform_point(Vec3::new(0.0, down, 0.0)), rotation: t.rotation, scale: Vec3::splat(0.78) }, elbow);
+        grip(1, 0.0, Vec3::new(0.34, -0.55, -0.05));
+        if matches!(kind, BladeKind::Sledge | BladeKind::FireAxe | BladeKind::Bat | BladeKind::Rebar) { grip(0, if kind == BladeKind::Rebar { 0.42 } else { -0.12 }, Vec3::new(-0.25, -0.55, -0.1)) }
         return;
     }
     (f.hand, f.struck) = (None, 0.0);
     let Hand::Gun(n) = h.life.hand else { return };
     let Some(gun) = &h.built[usize::from(n)] else { return };
-    let sight = sight_line(&gun.def, &gun.parts);
-    let tube = gun.def.class == GunClass::Launcher;
+    if f.held.is_none_or(|(seed, _)| seed != gun.seed) {
+        f.held = Some((gun.seed, holds_of(gun)));
+        (f.left, f.case, f.round) = (None, false, Vec4::ZERO);
+    }
+    let Some((_, on)) = f.held else { return };
+    let def = &gun.def;
+    let sight = sight_line(def, &gun.parts);
     // A shot that was fired since the last frame.
     if h.arms.shots != f.shots {
         if f.shots != 0 || h.arms.shots == 1 {
-            let kick = (gun.stats.recoil * 26.0).clamp(0.35, 2.2);
-            f.recoil = (f.recoil + kick).min(3.0);
-            f.side = if h.arms.shots.is_multiple_of(2) { 0.012 } else { -0.012 } * kick;
-            (f.since_shot, f.flash) = (0.0, 1.0);
+            f.kick.shot(oz_core::arsenal::shot_kick(def.class, gun.stats.recoil, 1.0, h.arms.aim > 0.6), h.arms.shots);
+            // A shotgun is a shove into the shoulder.
+            if def.class == GunClass::Shotgun { f.kick.wide = (f.kick.wide + 0.6).min(3.5) }
+            (f.flash, f.case) = (1.0, true);
         }
         f.shots = h.arms.shots;
     }
-    let turned = Quat::from_rotation_arc(sight.dir(), Vec3::NEG_Z);
-    let aimed = Vec3::new(0.0, 0.0, -RELIEF) - turned * sight.rear * GUN_SIZE;
+    if let Some((cycle, recoil)) = play.film.fired { (f.kick.cycle, f.kick.recoil, f.case) = (cycle, recoil, false) }
+    let aimed = handling::aimed(&sight, on.relief);
     let sprint = play.runs * idle;
     let settled = sway * (1.0 - 0.8 * aim);
     // Coming up: quick at first, a little past the mark, and settled.
@@ -266,30 +314,34 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     let tuck = { let far = game.places.ray(eye.at, eye.dir(), 0.9).map_or(0.9, |s| s.far); ((0.8 - far) / 0.6).clamp(0.0, 1.0) * idle };
     f.tuck += (tuck - f.tuck) * (1.0 - (-12.0 * dt).exp());
     let tuck = f.tuck;
-    // Reloading: down and over, magazine out, magazine in, and up again.
-    let whole = gun.stats.reload / game.reload_haste().max(0.1);
-    let load = h.arms.reload.map(|t| (t / whole.max(0.1)).clamp(0.0, 1.0));
-    let tip = load.map_or(0.0, |k| smooth((k * 6.0).min(1.0)) * smooth(((1.0 - k) * 6.0).min(1.0)));
-    let sprint = sprint * (1.0 - tip);
+    // How far a reload is, drawn between two steps of the rules, and what the hands do about it.
+    let load = h.arms.reload.map(|t| ((t + play.between * super::STEP) / gun.stats.reload.max(0.1)).clamp(0.0, 1.0));
+    let single = def.reload_style == ReloadStyle::Single;
+    let w = handling::works(def, load, h.arms.empty, f.kick.cycle);
+    let round = Vec4::new(w.reload_pose, w.tilt, w.dip, w.roll);
+    // One that is loaded round by round is brought round once for all of them.
+    f.round = if single { f.round + (round - f.round) * (1.0 - (-COMES_ROUND * dt).exp()) } else { round };
+    let [tip, tilts, dips, rolls] = f.round.to_array();
+    let sprint = sprint * (1.0 - tip.min(1.0));
     // It turns with each stride as well as moving: the muzzle draws a flat figure eight.
     let walks = f.stride * level;
     let gait = Vec3::new((f.bob * 2.0).sin() * 0.007, f.bob.sin() * (0.012 + 0.05 * sprint), f.bob.cos() * (0.012 + 0.03 * sprint)) * walks * idle;
     let steps = walks * idle.max(0.12);
-    let at = (if tube { TUBE_AT } else { GUN_AT }).lerp(aimed, aim) + breath + lower
+    let steady = 1.0 - AIMED_STEADY * aim;
+    // Back into the shoulder, but never into the eye.
+    let back = (f.kick.recoil.min(3.0) * 0.07 * steady).min(0.21 + (on.relief - NEAR_CLEAR - 0.21).min(0.0) * aim).max(0.0);
+    let at = (if def.shoulder_fired() { SHOULDER } else { HIP }).lerp(aimed.at, aim) + breath + lower
         + Vec3::new(
-            f.bob.sin() * (0.012 + 0.014 * sprint) * steps + settled.x * 0.5 + 0.04 * sprint - tilt * 0.012 * idle + f.side,
-            ((f.bob * 2.0).cos() * 0.008 - f.bob.cos().abs() * 0.007 * (1.0 + sprint)) * steps - drawn * 0.3 - land * 0.05 - float * 0.03 * idle - settled.y * 0.5 - 0.06 * sprint,
-            f.recoil * 0.036 + 0.04 * sprint,
+            f.bob.sin() * (0.012 + 0.014 * sprint) * steps + settled.x * 0.5 + 0.04 * sprint - tilt * 0.012 * idle + f.kick.side * steady,
+            ((f.bob * 2.0).cos() * 0.008 - f.bob.cos().abs() * 0.007 * (1.0 + sprint)) * steps - drawn * 0.3 - land * 0.05 - float * 0.03 * idle - settled.y * 0.5 - 0.06 * sprint - dips,
+            back + 0.04 * sprint,
         )
-        + Vec3::new(-0.08, 0.02, -0.02) * tip + Vec3::new(0.03, -0.1, 0.26) * tuck;
-    let rotation = Quat::from_rotation_y(0.55 * sprint + f.side * 1.6 + gait.y - settled.x * 0.7)
-        * Quat::from_rotation_x(f.recoil * 0.055 * (1.0 - 0.5 * aim) - 0.9 * drawn - 0.35 * sprint + 0.34 * tip + 0.85 * tuck + gait.x + settled.y * 0.7 + float * 0.05 * idle - land * 0.06)
-        * Quat::from_rotation_z(-0.62 * tip + settled.x * 1.6 + 0.25 * sprint + gait.z - tilt * 0.045 * idle + 0.35 * drawn + (now * 0.7).sin() * 0.012 * idle)
-        * Quat::IDENTITY.slerp(turned, aim);
-    let t = Transform { translation: at, rotation, scale: Vec3::splat(GUN_SIZE) };
-    let cycle = (-f.since_shot * 16.0).exp() * f32::from(u8::from(f.since_shot < 0.5));
-    let mag = load.map_or(0.0, |k| if k < 0.42 { smooth((k - 0.12) / 0.2) } else { 1.0 - smooth((k - 0.5) / 0.18) });
-    let slide = cycle.max(load.map_or(0.0, |k| ((k - 0.80) * 9.0).clamp(0.0, 1.0) * ((0.95 - k) * 9.0).clamp(0.0, 1.0) * 2.0)).min(1.0);
+        + Vec3::new(-0.10, 0.025, -0.06) * tip + Vec3::new(0.03, -0.1, 0.26) * tuck;
+    let rotation = Quat::from_rotation_y(0.55 * sprint + f.kick.side * 2.0 * steady + gait.y - settled.x * 0.7)
+        * Quat::from_rotation_x(f.kick.recoil * 0.075 * steady + tilts - 0.9 * drawn - 0.35 * sprint + 0.85 * tuck + gait.x + settled.y * 0.7 + float * 0.05 * idle - land * 0.06)
+        * Quat::from_rotation_z(rolls + settled.x * 1.6 + 0.25 * sprint + f.kick.roll * steady + gait.z - tilt * 0.045 * idle + 0.35 * drawn + (now * 0.7).sin() * 0.012 * idle)
+        * Quat::IDENTITY.slerp(aimed.turn, aim);
+    let t = Transform { translation: at, rotation, scale: Vec3::splat(VIEW_SCALE) };
     let seed = gun.seed;
     // Through a tube one sees what it shows, not the gun it is on.
     let through = gun.has_tube() && aim > super::hud::THROUGH_TUBE;
@@ -298,26 +350,50 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
         // It hangs down, and swings with every step, turn and shot.
         let which = gun.seed.worked.charm;
         let from = t.transform_point(Vec3::from(props::charm_at(gun)));
-        let swing = Quat::from_rotation_z(-sway.x * 7.0 + (f.bob * 1.0).sin() * 0.30 * f.stride - f.side * 16.0) * Quat::from_rotation_x(sway.y * 5.0 + (f.bob * 2.0).cos() * 0.16 * f.stride - f.recoil * 0.45);
-        easel.light(meshes, key("charm"), key(("charm", which)), root * Transform { translation: from, rotation: Quat::from_rotation_y(-0.35) * swing, scale: Vec3::splat(GUN_SIZE * CHARM_IN_HAND) }, || props::charm(which));
+        let swing = Quat::from_rotation_z(-sway.x * 7.0 + (f.bob * 1.0).sin() * 0.30 * f.stride - f.kick.side * 16.0) * Quat::from_rotation_x(sway.y * 5.0 + (f.bob * 2.0).cos() * 0.16 * f.stride - f.kick.recoil * 0.45);
+        easel.light(meshes, key("charm"), key(("charm", which)), root * Transform { translation: from, rotation: Quat::from_rotation_y(-0.35) * swing, scale: Vec3::splat(VIEW_SCALE * CHARM_IN_HAND) }, || props::charm(which));
     }
-    for part in 0..3 {
-        let off = match part { 1 => Vec3::new(0.0, -0.36 * mag, 0.05 * mag), 2 => Vec3::Z * 0.075 * slide, _ => Vec3::ZERO };
-        easel.light(meshes, key(("gun in hand", part)), key(("gun part", seed, part)), root * t * Transform::from_translation(off), || props::gun_part(gun, part));
+    let as_placed = |p: Placed| Transform::from_translation(p.at).with_rotation(p.turn);
+    for part in 0..4 {
+        let place = match part { 1 if w.mag_hidden => continue, 1 => Placed::at(w.mag), 2 => w.action(&on), 3 if handling::breaks_open(def) => w.barrels(&on), 3 => continue, _ => Placed::IDENTITY };
+        easel.light(meshes, key(("gun in hand", part)), key(("gun part", seed, part)), root * t * as_placed(place), || props::gun_part(gun, part));
     }
-    let long = muzzle_distance(&gun.def, &gun.parts);
+    if let Some(from) = w.shell {
+        let port = if handling::breaks_open(def) { Vec3::Z * handling::breech(def) } else { on.port };
+        // It lies along the barrel by the time it goes in.
+        let turn = Quat::from_rotation_x(-0.9 * (from.length() / 0.3).min(1.0));
+        easel.light(meshes, key("round in hand"), key(("round", seed)), root * t * Transform::from_translation(port + from).with_rotation(turn), || round_of(gun));
+    }
+    let long = muzzle_distance(def, &gun.parts);
     f.muzzle = (root * t).transform_point(Vec3::new(0.0, 0.03, -long - 0.05));
     if f.flash > 0.0 {
         let p = if gun.element == crate::data::stuff::Element::None { P::Spark } else { gun.element.paint() };
         let s = (0.06 + 0.12 * f.flash) * if h.arms.shots.is_multiple_of(2) { 1.0 } else { 1.3 } * (f32::from(gun.stats.muzzle_flash) / 100.0).clamp(0.25, 1.0);
         easel.light(meshes, key("flash"), key(("shard", p)), Transform { translation: f.muzzle, rotation: eye.turn * Quat::from_rotation_z(h.arms.shots as f32 * 2.4), scale: Vec3::new(s, s, s * 2.8) }, move || BlockModel::new().shard(p, [0.0; 3], [1.0; 3]));
     }
-    // The right hand never lets go; the left one sees to the magazine.
-    let grip = t.transform_point(Vec3::new(0.0, -0.06, 0.02));
-    arm(easel, meshes, 1, Transform { translation: grip, rotation, scale: Vec3::splat(0.74) }, grip + Vec3::new(0.14, -0.26, 0.42));
-    let short = matches!(gun.def.class, GunClass::Pistol);
-    let fore = if short { Vec3::new(-0.03, -0.1, 0.0) } else { Vec3::new(0.0, -0.03, -(long * 0.55).min(0.42)) };
-    let left = fore.lerp(Vec3::new(0.0, -0.22 - 0.3 * mag, -0.02), tip);
-    let hold = t.transform_point(left);
-    arm(easel, meshes, 0, Transform { translation: hold, rotation: rotation * Quat::from_rotation_z(if short { 0.4 } else { 1.3 } * (1.0 - tip)), scale: Vec3::splat(0.74) }, hold + Vec3::new(-0.16, -0.26, 0.4));
+    // The case goes out to the right when the action opens: at once, or when somebody works it.
+    if f.case && (!handling::worked_by_hand(def) || f.kick.cycle < OPENS) {
+        f.case = false;
+        let brass = gun.element == crate::data::stuff::Element::None && def.class != GunClass::Launcher && def.frame.is_none_or(|g| g.mag != MagShape::Cylinder) && !handling::breaks_open(def);
+        if brass {
+            let shell = def.class == GunClass::Shotgun;
+            let out = eye.turn * Vec3::X;
+            fx.casing((root * t).transform_point(Vec3::new(0.05, 0.02, -0.10)), out * 2.1 + Vec3::Y * 1.7 + h.vel, eye.turn * Quat::from_rotation_x(1.57), if shell { 0.055 } else { 0.03 }, if shell { P::Coral } else { P::Gold });
+        }
+    }
+    // Both hands, where the gun wants them.
+    let elbow = |of: [Vec3; 2]| of[0].lerp(of[1], aim) + Vec3::Y * at.y.min(-0.2) * 0.3 + Vec3::Y * 0.06;
+    let right = handling::right_hand(def, &on, &w, load, h.arms.empty, f.kick.cycle);
+    let trigger = if right.grasp == Grasp::Trigger { on.trigger } else { Vec3::ZERO };
+    arm_on(easel, meshes, root, cloth, 1, &right, trigger, t, elbow(ELBOW_R));
+    let wants = handling::left_hand(def, &on, &w, load, h.arms.empty);
+    let left = match f.left {
+        Some(was) if single => Held { place: was.place.toward(wants.place, 1.0 - (-HAND_QUICK * dt).exp()), ..wants },
+        _ => wants,
+    };
+    f.left = Some(left);
+    arm_on(easel, meshes, root, cloth, 0, &left, Vec3::ZERO, t, elbow(ELBOW_L));
 }
+
+/// How far the action of a gun that is worked by hand has yet to go when the case flies out of it.
+const OPENS: f32 = 0.58;

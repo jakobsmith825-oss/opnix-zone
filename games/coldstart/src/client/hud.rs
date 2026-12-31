@@ -11,6 +11,8 @@ use bevy::prelude::*;
 use oz_engine::canvas::{self, AMBER, BLACK, DIM, Ink, LINE, PALE, SHADE, fade, mix, wrap};
 use oz_input::hands::Devices;
 
+/// Dots the cross in the middle opens for a kick of one.
+const OPENS_BY: f32 = 5.0;
 /// Rows from the top that the compass and the clock take up.
 const UNDER_CLOCK: i32 = 46;
 const BAD: Ink = [226, 72, 56, 255];
@@ -479,22 +481,28 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         let gun = matches!(l.hand, Hand::Gun(_)) && hero.gun().is_some();
         if gun && play.aims > THROUGH_TUBE && hero.gun().is_some_and(|(g, _)| g.has_tube()) { tube(c, (play.aims - THROUGH_TUBE) / (1.0 - THROUGH_TUBE)) } else if gun {
             let aim = play.aims;
-            let r = ((g.spread().tan() / (eye.fov.to_radians() / 2.0).tan()) * h as f32 / 2.0).max(2.0) as i32 + 2;
+            let r = ((g.spread().tan() / (eye.fov.to_radians() / 2.0).tan()) * h as f32 / 2.0).max(2.0) as i32 + 2 + (play.opens * OPENS_BY) as i32;
             let i = fade(PALE, 0.85 * (1.0 - aim * 1.2).max(0.0));
             for (dx, dy, vw, vh) in [(-r - 4, 0, 4, 1), (r + 1, 0, 4, 1), (0, -r - 4, 1, 4), (0, r + 1, 1, 4)] { c.rect(mx + dx + 1, my + dy + 1, vw, vh, fade(BLACK, 0.5 * (1.0 - aim))); c.rect(mx + dx, my + dy, vw, vh, i) }
             if aim < 0.7 { c.dot(mx, my, i) }
             // The dot of a sight that has one.
             if aim > 0.8 && hero.gun().is_some_and(|(g, _)| g.parts[oz_core::arsenal::slot::OPTIC] > 0) { let red = [255, 70, 48, 255]; c.rect(mx - 1, my - 1, 3, 3, fade(red, 0.35)); c.dot(mx, my, red) }
         } else { c.rect(mx - 1, my - 1, 2, 2, fade(PALE, 0.7)) }
-        if hud.hit.0 < 0.22 {
-            let k = 1.0 - hud.hit.0 / 0.22;
+        let (long_seen, r, long, thick) = if hud.hit.2 { (0.34, 9.0, 8, true) } else if hud.hit.1 { (0.22, 7.0, 6, true) } else { (0.15, 5.0, 4, false) };
+        if hud.hit.0 < long_seen {
+            // It is there at once, larger than it stays, and draws together.
+            let k = 1.0 - hud.hit.0 / long_seen;
             let i = fade(if hud.hit.2 { BAD } else if hud.hit.1 { [255, 214, 90, 255] } else { PALE }, k);
-            let r = 4 + (hud.hit.0 * 18.0) as i32;
-            let long = if hud.hit.2 { 5 } else { 3 };
-            for (sx, sy) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] { c.line((mx + sx * r, my + sy * r), (mx + sx * (r + long), my + sy * (r + long)), i) }
+            let r = (r * (0.55 + 0.75 * k * k)) as i32 + 1;
+            for (sx, sy) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                let line = |c: &mut canvas::Canvas, by: i32, i| c.line((mx + sx * r + by, my + sy * r), (mx + sx * (r + long) + by, my + sy * (r + long)), i);
+                line(c, sx, fade(BLACK, k * 0.6));
+                if thick { line(c, -sx, i) }
+                line(c, 0, i);
+            }
         }
         // Reloading, round the middle.
-        if let (Some(t), Some((gun, _))) = (hero.arms.reload, hero.gun()) { let k = t / (gun.stats.reload / g.reload_haste().max(0.1)).max(0.1); c.rect(mx - 20, my + 18, 40, 2, fade(BLACK, 0.7)); c.rect(mx - 20, my + 18, (40.0 * k.clamp(0.0, 1.0)) as i32, 2, PALE) }
+        if let (Some(t), Some((gun, _))) = (hero.arms.reload, hero.gun()) { let k = t / gun.stats.reload.max(0.1); c.rect(mx - 20, my + 18, 40, 2, fade(BLACK, 0.7)); c.rect(mx - 20, my + 18, (40.0 * k.clamp(0.0, 1.0)) as i32, 2, PALE) }
     }
     for (from, age) in &hud.hurts {
         let to = *from - eye.at;

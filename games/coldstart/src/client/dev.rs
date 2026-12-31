@@ -48,6 +48,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     let _ = &time;
     if s.done {
         hold(&name, &mut play);
+        if name == "guns" && s.typed > 0 { all_guns(&mut play, s.typed - 1, &more) }
         if s.typed == 0 && !warmup.is_done() { return }
         s.typed += 1;
         tours(&mut play, s.typed);
@@ -72,7 +73,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     // `at:x,z,yaw`: somewhere in particular.
     let place = |g: &mut Game, x: f32, z: f32, yaw: f32| { g.need_land(Vec3::new(x, 0.0, z)); let y = g.places.support(Vec3::new(x, g.places.ground(x, z) + 1.0, z), 0.3, 2.0); g.move_to(Vec3::new(x, y + 0.05, z)); g.hero.yaw = yaw };
     match &*name {
-        "at" | "road" | "meet" | "aimed" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
+        "at" | "road" | "meet" | "aimed" | "guns" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
         "event" => { g.first_fell = true; if at(7, -1.0) >= 0.0 { g.clock = f64::from(at(7, 0.0)) } place(&mut g, at(3, 220.0), at(4, -70.0), at(6, 0.0)) }
         _ => {}
     }
@@ -444,6 +445,34 @@ fn hold(name: &str, play: &mut Play) {
 
 fn face_of(g: &Game) -> Vec2 {
     crate::sim::body::flat(g.hero.yaw)
+}
+
+/// `guns:x,z,yaw,pitch,maker,aimed,do,moments,frames,rare,from`: one kind of gun after the other in one's own hands, each at
+/// so many moments of what is done with it, for so many frames: 0 only held, 1 a reload with a round left in it,
+/// 2 one of an empty gun, 3 worked after a shot, 4 run with.
+fn all_guns(play: &mut Play, frame: u32, more: &[f32]) {
+    use crate::{data::{guns::{GunKind, GunSeed, Maker}, stuff::Rare}, sim::body::Hand};
+    let at = |n: usize, usual: f32| more.get(n).copied().unwrap_or(usual);
+    let (moments, every) = (at(7, 1.0).max(1.0) as u32, at(8, 6.0).max(1.0) as u32);
+    let n = frame / every;
+    let k = (n % moments) as f32 / moments as f32;
+    let kind = GunKind::ALL[((n / moments) as usize + at(10, 0.0) as usize) % GunKind::ALL.len()];
+    let seed = GunSeed { seed: 5, maker: Maker::ALL[at(4, 0.0) as usize % Maker::ALL.len()], kind, rare: [Rare::Plain, Rare::Good, Rare::Fine, Rare::Great, Rare::Storied][at(9, 0.0) as usize % 5], level: 10, worked: crate::data::fits::Worked::NOT };
+    let (aim, what) = (at(5, 0.0) > 0.5, at(6, 0.0) as u8);
+    let Some(g) = &mut play.game else { return };
+    g.foes.clear();
+    if g.hero.gun().is_none_or(|(g, _)| g.seed != seed) || g.hero.life.hand != Hand::Gun(0) {
+        g.hero.life.guns[0] = Some(Item::gun(seed));
+        g.hero.life.hand = Hand::Gun(0);
+        g.hero.dress();
+    }
+    g.hero.arms.drawn = 9.0;
+    let whole = g.hero.gun().map_or(1.0, |(g, _)| g.stats.reload);
+    g.hero.arms.reload = matches!(what, 1 | 2).then_some(whole * k);
+    g.hero.arms.empty = what == 2;
+    play.film.fired = Some(if what == 3 { (1.0 - k, 2.2 * (1.0 - k * 3.0).max(0.0)) } else { (0.0, 0.0) });
+    play.film.hands = Some(crate::sim::Input { aim, ..Default::default() });
+    (play.aims, play.runs) = (f32::from(u8::from(aim)), f32::from(u8::from(what == 4)));
 }
 
 /// Stands before the so-many-th thing of that kind near home, and looks at it.

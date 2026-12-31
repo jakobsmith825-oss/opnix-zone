@@ -1,7 +1,7 @@
 //! Everybody and everything that moves or has been changed: asked for anew every frame, from what the
 //! rules say of them.
 
-use super::{Play, finds, pastimes, easel::{Easel, key}, fx::Fx, props, scene::{Beam, Shine}, sky::Eye};
+use super::{Play, finds, pastimes, wrecks, easel::{Easel, key}, fx::Fx, props, scene::{Beam, Shine}, sky::Eye};
 use crate::{
     data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, lore::Scene, recipes::Works, stuff::{Element, Rare, Stuff}},
     sim::{
@@ -65,8 +65,8 @@ pub struct Cast {
     doors: HashMap<(IVec2, u16), f32>,
     /// What the things to come across have moved by.
     finds: finds::Kept,
-    /// Who was hit: which way it was thrown, and how much of it is still felt.
-    flinch: HashMap<u32, (Vec3, f32)>,
+    /// Who was hit: the hit, how many there were, and how much of it is still felt.
+    flinch: HashMap<u32, (crate::sim::foe::Felt, f32)>,
     /// What lies about and has been seen.
     known: std::collections::HashSet<u32>,
     /// How each held itself a moment ago.
@@ -388,6 +388,39 @@ fn mate_stance(p: &Pose, g: &Gait, now: f32) -> Stance {
     s
 }
 
+/// What was hit gives way first: the head snaps back, the chest turns with the shoulder, a leg folds.
+fn flinches_there(s: &mut Stance, felt: &crate::sim::foe::Felt, k: f32) {
+    let aside = felt.aside.clamp(-0.3, 0.3) / 0.3;
+    if felt.head { s.turns[HEAD] *= bend(0.75 * k, 0.35 * aside * k, -0.2 * aside * k); s.turns[CHEST] *= bend(0.18 * k, 0.0, 0.0) }
+    else if felt.high > 0.45 { s.turns[CHEST] *= bend(0.22 * k, -0.55 * aside * k, 0.0); s.turns[HEAD] *= bend(-0.25 * k, 0.0, 0.0) }
+    else {
+        let (leg, shin) = if aside >= 0.0 { (LEG_R, SHIN_R) } else { (LEG_L, SHIN_L) };
+        s.turns[leg] *= bend(0.55 * k, 0.0, 0.0);
+        s.turns[shin] *= bend(-0.95 * k, 0.0, 0.0);
+        s.turns[CHEST] *= bend(-0.35 * k, 0.0, 0.12 * aside * k);
+    }
+}
+
+/// Puts down one that fell: its lights go out, and what came off lies beside it.
+#[allow(clippy::too_many_arguments)]
+fn fallen(easel: &mut Easel, meshes: &mut Assets<Mesh>, b: &Body, who: u64, looks: u64, root: Transform, stance: &Stance, f: &Foe) -> Vec<(Vec3, Quat)> {
+    let placed = b.place(stance);
+    let (lit, off) = (wrecks::lit(f), wrecks::off(f));
+    let stood = b.place(&bodies::stands());
+    for (i, (l, (at, q))) in b.limbs.iter().zip(&placed).enumerate() {
+        if l.model.parts.is_empty() { continue }
+        let mut t = Transform { translation: root.transform_point(*at), rotation: root.rotation * *q, scale: root.scale * b.size };
+        if off.contains(&i) {
+            // From where it was while it stood, away from what hit it.
+            let from = Vec3::new(0.0, stood[i].0.y * root.scale.y, 0.0) + Quat::from_rotation_y(f.yaw) * Vec3::new(stood[i].0.x, 0.0, stood[i].0.z);
+            let (by, turn) = wrecks::flown(f, from.y);
+            (t.translation, t.rotation) = (Vec3::new(root.translation.x, f.at.y, root.translation.z) + from + by, turn * Quat::from_rotation_y(f.yaw) * stood[i].1);
+        }
+        easel.put(meshes, key((who, i)), if lit { key(("limb", looks, i)) } else { key(("dark limb", looks, i)) }, t, || if lit { l.model.clone() } else { wrecks::dark(l.model.clone()) });
+    }
+    placed
+}
+
 /// Puts a body down, limb by limb.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn body(easel: &mut Easel, meshes: &mut Assets<Mesh>, b: &Body, who: u64, looks: u64, root: Transform, stance: &Stance) -> Vec<(Vec3, Quat)> {
@@ -408,10 +441,12 @@ fn shard(p: Paint) -> impl FnOnce() -> BlockModel {
 }
 
 impl Cast {
-    /// Something was hit, from that way and so hard: it is thrown back, and rights itself.
-    pub fn flinches(&mut self, foe: u32, way: Vec3, hard: f32) {
-        let f = self.flinch.entry(foe).or_insert((way, 0.0));
-        *f = (way, (f.1 + hard).min(1.3));
+    /// What somebody feels of what hit them: they are thrown back, and right themselves. It goes by what
+    /// everybody was told of them, so everybody sees it.
+    fn flinches(&mut self, f: &Foe) -> (crate::sim::foe::Felt, f32) {
+        let had = self.flinch.entry(f.id).or_insert((f.felt, 0.0));
+        if had.0.count != f.felt.count { *had = (f.felt, (had.1 + f.felt.hard.max(0.25)).min(1.3)) }
+        *had
     }
 }
 
@@ -426,7 +461,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
     shines.clear();
     beams.clear();
     drawn.clear();
-    cast.flinch.retain(|_, f| { f.1 *= (-11.0 * dt).exp(); f.1 > 0.01 });
+    cast.flinch.retain(|id, f| { f.1 *= (-11.0 * dt).exp(); game.foes.iter().any(|o| o.id == *id) });
     let near = |p: Vec3, m: f32| p.distance(eye.at) < m;
     let ahead = |p: Vec3, wide: f32| (p - eye.at).dot(eye.dir()) > -wide;
 
@@ -439,6 +474,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let looks = if person { key(("friend", look)) } else { key((f.kind, look)) };
         let who = key(("foe", f.id));
         let g = cast.goes(who, rolling.foe(f), f.yaw, if facts.build == Build::Tripod { 0.9 } else { 2.9 / (facts.tall / 1.8).max(0.5) }, dt, now);
+        let (felt, hit) = cast.flinches(f);
         let b = cast.bodies.entry(looks).or_insert_with(|| if person { bodies::person((look + 3) as u8, look + 2) } else { bodies::of(f.kind, look) });
         let mut size = if f.twist == Some(Twist::Swollen) { 1.28 } else { 1.0 } * f.grown();
         let mut at = g.at + Vec3::Y * f.lift();
@@ -446,7 +482,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         if f.kind.aloft() > 0.0 && f.mood == Mood::Dead { at.y = at.y.min(f.at.y) }
         let shakes = if f.mood == Mood::Stagger { Vec3::new((now * 60.0).sin(), 0.0, (now * 71.0).cos()) * 0.015 } else { Vec3::ZERO };
         // A hit leans it back, and makes it wider for as long as it is felt.
-        let (way, hit) = cast.flinch.get(&f.id).copied().unwrap_or((Vec3::Z, 0.0));
+        let way = Vec3::new(felt.way.x, 0.0, felt.way.y);
         let lean = if facts.great { 0.06 } else { 0.24 };
         let thrown = Quat::from_axis_angle(Vec3::Y.cross(way).normalize_or(Vec3::X), hit * lean);
         let root = Transform { translation: at + shakes + Vec3::new(way.x, 0.0, way.z) * hit * 0.09, rotation: thrown * Quat::from_rotation_y(g.yaw) * Quat::from_rotation_z(g.bank()), scale: Vec3::new(1.0 + 0.10 * hit, 1.0 - 0.07 * hit, 1.0 + 0.10 * hit) * size };
@@ -462,8 +498,9 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
             stance = match cast.held.get(&who) { Some(s) => s.toward(&stance, 1.0 - (-fast * dt).exp()), None => stance };
             cast.held.insert(who, stance);
         }
+        if two && hit > 0.01 { flinches_there(&mut stance, &felt, hit * if facts.great { 0.3 } else { 1.0 }) }
         let b = &cast.bodies[&looks];
-        let placed = body(easel, meshes, b, who, looks, root, &stance);
+        let placed = if f.alive() { body(easel, meshes, b, who, looks, root, &stance) } else { fallen(easel, meshes, b, who, looks, root, &stance, f) };
         if f.alive() {
             // What is seen is what can be hit.
             drawn.insert(f.id, shown::pieces(f.kind, b, &placed, (root.translation, root.rotation, root.scale)));

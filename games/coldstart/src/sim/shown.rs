@@ -171,4 +171,39 @@ mod tests {
         let hit = |x: f32, far: f32| met(&tick, 0.4, Vec3::new(x, 0.2, -far), Vec3::Z).is_some();
         for far in [3.0, 12.0, 30.0] { assert!(hit(0.0, far) && hit(0.3, far) && hit(-0.3, far) && !hit(0.62, far), "at {far}") }
     }
+
+    /// How far a line that comes from the north passes from what is drawn of a piece, seen from there; less
+    /// than nought if it goes through.
+    fn passes(l: &Limb, x: f32, y: f32) -> f32 {
+        let corners: Vec<Vec3> = (0..8).map(|i| l.mid + l.turn * (l.half * Vec3::new(if i & 1 == 0 { 1.0 } else { -1.0 }, if i & 2 == 0 { 1.0 } else { -1.0 }, if i & 4 == 0 { 1.0 } else { -1.0 }))).collect();
+        (0..48).map(|i| {
+            let (s, c) = (i as f32 * std::f32::consts::TAU / 48.0).sin_cos();
+            x * c + y * s - corners.iter().map(|p| p.x * c + p.y * s).fold(f32::MIN, f32::max)
+        }).fold(f32::MIN, f32::max)
+    }
+
+    #[test]
+    fn what_is_seen_is_hit_and_a_hands_width_beside_it_is_not() {
+        const HAND: f32 = 0.10;
+        for kind in Kind::ALL {
+            let tall = kind.facts().tall;
+            // What is small gives a little more, so that it is fair.
+            let beside = if tall < SMALL { GIVES_SMALL + GIVES_AFAR + 0.02 } else { HAND };
+            for look in 0..crate::data::bodies::LOOKS {
+                let of = stands(kind, look);
+                assert!(!of.is_empty(), "{kind:?} has nothing to hit");
+                let (lo, hi) = of.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), l| (lo.min(l.mid - l.half.length()), hi.max(l.mid + l.half.length())));
+                for l in &of { assert!(met(&of, tall, Vec3::new(l.mid.x, l.mid.y, lo.z - 5.0), Vec3::Z).is_some(), "{kind:?}: nothing at {}", l.mid) }
+                for i in 0..900 {
+                    let (u, v) = ((i % 30) as f32 / 29.0, (i / 30) as f32 / 29.0);
+                    let (x, y) = (lo.x - 0.3 + (hi.x - lo.x + 0.6) * u, lo.y - 0.3 + (hi.y - lo.y + 0.6) * v);
+                    let near = of.iter().map(|l| passes(l, x, y)).fold(f32::MAX, f32::min);
+                    let hit = met(&of, tall, Vec3::new(x, y, lo.z - 5.0), Vec3::Z).is_some();
+                    assert!(!hit || near < beside, "{kind:?} is hit {near} beside what is seen, at {x} {y}");
+                    let through = of.iter().any(|l| l.shape == Shape::Cube && passes(l, x, y) < -0.01);
+                    assert!(hit || !through, "{kind:?} is not hit at {x} {y}, where it is seen");
+                }
+            }
+        }
+    }
 }
