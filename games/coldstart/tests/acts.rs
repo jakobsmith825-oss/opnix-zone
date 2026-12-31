@@ -66,8 +66,20 @@ fn first_hit(c: &Car, eye: Vec3, dir: Vec3) -> Option<CarPart> {
     None
 }
 
-/// Seconds in which anybody has sat down, slid over or got out (s): longer than the longest of these takes.
-const MOVES: f32 = 1.5;
+/// Seconds in which anybody has sat down, slid over or got out, and by the other door if it must be: longer than the longest of these takes.
+const MOVES: f32 = 3.0;
+
+/// Until they are in or out. Nobody comes to bite meanwhile: that is another test's matter.
+fn settles(g: &mut Game) {
+    let (mut t, seat) = (0.0, g.hero.seat);
+    loop {
+        calms(g);
+        waits(g, 0.05);
+        t += 0.05;
+        if g.hero.board.is_none() { return }
+        assert!(t < MOVES, "from {seat:?} to {:?}: {:?} is not over", g.hero.seat, g.hero.board);
+    }
+}
 
 #[test]
 fn round_every_car_what_is_outlined_is_what_one_press_does() {
@@ -109,12 +121,12 @@ fn round_every_car_what_is_outlined_is_what_one_press_does() {
                 if !did { wrong.push(format!("{kind:?}: {is:?} did not do it: seat {:?}", g.hero.seat)) }
                 g.work = None;
                 if g.hero.seat.is_some() {
-                    waits(&mut g, MOVES);
+                    settles(&mut g);
                     assert_eq!(g.prompt().map(|p| p.tap).as_deref(), Some("GET OUT"));
                     let still = Input { yaw: g.hero.yaw, ..Input::default() };
                     press(&mut g, still, false);
-                    waits(&mut g, MOVES);
-                    assert!(g.hero.seat.is_none(), "{kind:?}: one press does not get out of {is:?}");
+                    settles(&mut g);
+                    assert!(g.hero.seat.is_none(), "{kind:?}: one press does not get out of {is:?}: {:?}, leaves {}", g.hero.board, g.hero.leaves);
                 }
             }
         }
@@ -129,20 +141,20 @@ fn seats_change_only_among_those_of_one_space_and_only_inside() {
         let (mut g, id) = with_car(kind);
         for from in 0..kind.facts().seats.len() as u8 {
             g.ask(Ask::Sit { car: id, seat: from });
-            waits(&mut g, MOVES);
+            settles(&mut g);
             assert_eq!(g.hero.seat, Some((id, from)), "{kind:?}");
             let still = Input::default();
             for _ in 0..5 {
                 let offered = g.prompt().unwrap().other.is_some();
                 let was = g.hero.seat.unwrap().1;
                 press(&mut g, still, true);
-                waits(&mut g, MOVES);
-                let now = g.hero.seat.expect("nobody falls out").1;
+                settles(&mut g);
+                let now = g.hero.seat.unwrap_or_else(|| panic!("{kind:?}: falls out of {was}, {:?}, down {:?}, health {}", g.hero.at, g.hero.down, g.hero.life.health)).1;
                 assert_eq!(offered, was != now, "{kind:?}: {was} to {now}");
                 assert!(coldstart::sim::contact::one_space(kind, was, now));
             }
             press(&mut g, still, false);
-            waits(&mut g, MOVES);
+            settles(&mut g);
             assert!(g.hero.seat.is_none());
             // Outside nothing changes a seat.
             press(&mut g, still, true);
