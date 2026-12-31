@@ -62,6 +62,7 @@ pub(super) fn held_out(g: &Game, ask: &Ask) -> Vec<Loot> {
         Ask::Refuel { litres, .. } => vec![Loot::Heap(heap(Stuff::Fuel, litres.clamp(0.0, POURED) as u16))],
         Ask::Fix { part, .. } => vec![Loot::Heap(super::car::fix_price(usize::from(*part)))],
         Ask::Board { chunk, gate, .. } => vec![Loot::Heap(board_price(!g.places.made.get(chunk).and_then(|k| k.gates.get(usize::from(*gate))).is_some_and(|x| x.door)))],
+        Ask::Meet { paid, .. } => paid.map(Loot::Heap).into_iter().collect(),
         Ask::Hire { .. } => tokens(super::deeds::HIRE),
         Ask::Dice { .. } => tokens(super::pastime::STAKE),
         Ask::Firework { .. } => tokens(super::fairground::FIREWORK),
@@ -123,6 +124,8 @@ impl Game {
             Ask::Sit { car: id, seat } if car(id) || seat != 0 && self.cars.iter().any(|c| c.id == id && c.seats.iter().flatten().any(|s| *s != who)) => Ask::Sit { car: id, seat },
             Ask::Shove { car: id, vel } if car(id) && vel.is_finite() => Ask::Shove { car: id, vel: vel.clamp_length_max(SHOVES) },
             Ask::Fix { car: id, part, by } if car(id) => Ask::Fix { car: id, part, by: within(by, 0.0, 1.0)? },
+            // Shot at from far off as well.
+            Ask::Dent { car: id, part, by } if usize::from(part) < 4 && self.cars.iter().any(|c| c.id == id && near(c.at, SHOT)) => Ask::Dent { car: id, part, by: within(by, 0.0, 0.5)? },
             Ask::Refuel { car: id, litres } if car(id) => Ask::Refuel { car: id, litres: within(litres, 0.0, POURED)? },
             Ask::Service { car: id } if self.service_price(id).is_some() => Ask::Service { car: id },
             Ask::Hire { at, name } if near(at, REACH) && self.foes.iter().filter(|f| f.side == super::foe::Side::Friend).count() < FRIENDS => Ask::Hire { at, name: short(name) },
@@ -157,6 +160,7 @@ impl Game {
             Ask::Dice { at } if near(at, REACH) => Ask::Dice { at },
             Ask::Firework { at } if near(at, REACH) => Ask::Firework { at },
             // These name nothing that could be too much: what they ask is looked at where it is done.
+            Ask::Meet { id, n, paid } if paid.is_none_or(|h| h.many <= super::encounters::ASKS_MOST) => Ask::Meet { id, n, paid },
             Ask::Rise | Ask::Answer { .. } | Ask::HandIn { .. } | Ask::Drop { .. } | Ask::Table(_) | Ask::Hello { .. } | Ask::Bye => ask,
             _ => return None,
         })

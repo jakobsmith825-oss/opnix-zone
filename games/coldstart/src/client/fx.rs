@@ -4,6 +4,7 @@
 use super::{Play, easel::{Easel, key}, sky::Eye};
 use crate::data::stuff::Element;
 use bevy::{light::NotShadowCaster, prelude::*};
+use crate::sim::world::train;
 use oz_core::{model::{BlockModel, Paint}, rng::Rng};
 use oz_engine::{art::redraw, lod::AsItIs, pace::Worth};
 
@@ -11,6 +12,10 @@ use oz_engine::{art::redraw, lod::AsItIs, pace::Worth};
 const MOST: [usize; 3] = [500, 1100, 2000];
 /// How many flakes of ash there are, at each level.
 const ASH: [usize; 3] = [90, 220, 420];
+/// One in so many flakes is asked again at a time what is under it.
+const ASH_ASKS: usize = 12;
+/// The light of snow in the air.
+const SNOW_DUST: [f32; 3] = [0.34, 0.36, 0.41];
 /// The box round the eye they fall in, in metres.
 const ASH_BOX: Vec3 = Vec3::new(22.0, 10.0, 22.0);
 
@@ -87,7 +92,8 @@ pub struct Fx {
     lines: Vec<Line>,
     /// Where an edge has been: its end, a place nearer the hand, how old, and in what light.
     edges: Vec<(Vec3, Vec3, f32, [f32; 3])>,
-    ash: Vec<Vec3>,
+    /// The flakes, and how high what lies under each of them is.
+    ash: Vec<(Vec3, f32)>,
     hoops: Vec<Hoop>,
     pieces: Vec<Piece>,
     /// Where a wall was hit, which way it looks, how large and how old.
@@ -178,6 +184,15 @@ impl Fx {
             self.bits.push(Bit { at, vel, age: 0.0, long, size, grows: 2.6, falls: 0.3, rgb: [0.11, 0.09, 0.075], streak: 0.0, glows: false });
         }
     }
+    /// What feet and wheels throw up: white from snow, brown from earth, and from a road nothing, unless
+    /// something slides over it.
+    pub fn thrown_up(&mut self, from: Paint, at: Vec3, size: f32, many: f32, slides: bool) {
+        match from {
+            Paint::White | Paint::Snow | Paint::Haze => { let first = self.bits.len(); self.dust(at, size, many); for b in &mut self.bits[first..] { b.rgb = SNOW_DUST } }
+            Paint::Slate | Paint::Concrete | Paint::Planks | Paint::Tile | Paint::Carpet | Paint::Lino | Paint::Oak | Paint::Metal | Paint::Steel | Paint::Glass | Paint::Aether => if slides { self.smoke(at, size, 0.3, many * 0.5) },
+            _ => self.dust(at, size, many),
+        }
+    }
     pub fn flame(&mut self, at: Vec3, wide: f32, dt: f32) {
         for _ in 0..self.due(dt * 46.0) {
             let off = self.round() * wide * Vec3::new(1.0, 0.1, 1.0) * 0.6;
@@ -239,7 +254,9 @@ impl Fx {
     pub fn edge_ends(&mut self) {
         if let Some(e) = self.edges.last_mut() { e.2 = e.2.max(EDGE_STAYS * 0.999) }
     }
-    pub fn struck(&mut self, at: Vec3, normal: Vec3, soft: bool) {
+    /// `soft` is wood and cloth, `metal` rings and throws more sparks, and keeps no hole: it may drive off.
+    pub fn struck(&mut self, at: Vec3, normal: Vec3, soft: bool, metal: bool) {
+        if metal { self.sparks(at, normal, 14, [1.0, 0.82, 0.5], 6.0); self.flash(at + normal * 0.15, [1.0, 0.8, 0.5], 0.3, 0.05); return }
         if !soft { self.sparks(at, normal, 7, [1.0, 0.7, 0.35], 4.5); self.flash(at + normal * 0.15, [1.0, 0.7, 0.4], 0.18, 0.05) }
         self.hole(at, normal, if soft { 0.028 } else { 0.036 });
         self.pieces(at + normal * 0.05, normal * 1.6, 2, 0.22, &[if soft { Paint::Oak } else { Paint::Concrete }], false);
@@ -309,17 +326,27 @@ pub fn draw(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, 
     fx.flashes.retain(|f| f.3 > 0.0);
     // Ash comes down for ever, and only where there is no roof over it.
     let ash = if play.game.is_some() { ASH[level] } else { 0 };
-    while fx.ash.len() < ash { let p = fx.round() * ASH_BOX + eye.at; fx.ash.push(p) }
+    while fx.ash.len() < ash { let p = fx.round() * ASH_BOX + eye.at; fx.ash.push((p, f32::NEG_INFINITY)) }
+    let turn = time.elapsed().as_millis() as usize / 8;
     fx.ash.truncate(ash);
     let now = time.elapsed_secs();
-    for (i, p) in fx.ash.iter_mut().enumerate() {
+    for (i, (p, dry)) in fx.ash.iter_mut().enumerate() {
         let f = i as f32;
         *p += Vec3::new(0.35 + 0.3 * (now * 0.7 + f).sin(), -0.38 - 0.2 * (f * 0.7).sin().abs(), 0.3 * (now * 0.9 + f * 1.3).cos()) * dt;
         let d = *p - eye.at;
-        *p = eye.at + (d + ASH_BOX).rem_euclid(ASH_BOX * 2.0) - ASH_BOX;
+        let there = eye.at + (d + ASH_BOX).rem_euclid(ASH_BOX * 2.0) - ASH_BOX;
+        let new = there.distance_squared(*p) > 1.0;
+        *p = there;
+        // They drift slowly: what is under them is looked up when they come, and now and then.
+        if (new || *dry == f32::NEG_INFINITY || (i + turn).is_multiple_of(ASH_ASKS)) && let Some(g) = &play.game { *dry = g.places.dry_below(p.x, p.z) }
     }
     let (right, up) = (eye.turn * Vec3::X, eye.turn * Vec3::Y);
-    let roofed = play.game.as_ref().is_some_and(|g| g.hero.roofed);
+    // What has a roof of its own and moves about.
+    let shells: Vec<(Vec3, Quat, Vec3)> = play.game.as_ref().map(|g| {
+        let near = |at: Vec3| at.distance_squared(eye.at) < ASH_BOX.length_squared();
+        let cars = g.cars.iter().filter(|c| near(c.at)).map(|c| { let half = c.half() * Vec3::new(1.0, 1.3, 1.0); (c.at + Vec3::Y * half.y, c.lies().turned(), half) });
+        cars.chain(train::near(eye.at, g.clock).filter(|w| near(w.0)).map(|w| (w.0, Quat::IDENTITY, train::WAGON))).collect()
+    }).unwrap_or_default();
     for (cloud, mesh) in &clouds {
         let Some(mut mesh) = meshes.get_mut(&mesh.0) else { continue };
         let (mut at, mut ink) = (Vec::new(), Vec::new());
@@ -376,15 +403,13 @@ pub fn draw(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, 
                 let (r, u) = (r * *size, u * *size);
                 quad([*at - r, *at - u, *at + r, *at + u], [0.008, 0.007, 0.008, 0.9 * (HOLE_STAYS - age).min(1.0)]);
             }
-            if !roofed || level > 0 {
-            for (i, p) in fx.ash.iter().enumerate() {
-                if roofed && p.distance(eye.at) < 7.0 { continue }
+            for (i, (p, dry)) in fx.ash.iter().enumerate() {
+                if p.y < *dry || shells.iter().any(|(mid, turn, half)| (turn.inverse() * (*p - *mid)).abs().cmplt(*half).all()) { continue }
                 let s = 0.009 + 0.006 * ((i * 7) % 5) as f32 / 5.0;
                 let a = now * (1.0 + (i % 3) as f32) + i as f32;
                 let (r, u) = ((right * a.cos() + up * a.sin()) * s, (up * a.cos() - right * a.sin()) * s);
                 let g = 0.05 + 0.10 * play.grey;
                 quad([*p - r, *p - u, *p + r, *p + u], [g, g * 0.95, g, 0.8]);
-            }
             }
         }
         redraw(&mut mesh, at, ink);

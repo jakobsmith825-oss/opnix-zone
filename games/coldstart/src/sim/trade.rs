@@ -289,7 +289,8 @@ impl Game {
         if t.held.is_some() { self.ask(Ask::Table(Says::Unshake)); return }
         let bag = &mut self.hero.life.bag;
         let whole = t.mine.items.iter().all(|i| bag.items.iter().any(|x| x.tag() == i.tag())) && bag.afford(&t.mine.heaps);
-        if !whole || !t.across.here || t.mine.is_empty() && t.across.theirs.is_empty() { self.cue(Cue::Deny); return }
+        if !whole { self.toast("YOU NO LONGER HAVE ALL OF THAT"); self.cue(Cue::Deny); return }
+        if !t.across.here || t.mine.is_empty() && t.across.theirs.is_empty() { self.cue(Cue::Deny); return }
         let mut gives = Offer { heaps: t.mine.heaps.clone(), items: Vec::new() };
         for i in &t.mine.items { if let Some(n) = bag.items.iter().position(|x| x.tag() == i.tag()) { gives.items.push(bag.items.remove(n)) } }
         bag.pay(&gives.heaps);

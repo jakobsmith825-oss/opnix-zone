@@ -364,7 +364,6 @@ fn nothing_goes_through_a_wall_one_stands_at() {
 fn no_thing_is_lost_or_there_twice_wherever_it_goes() {
     let mut g = game_at(OUT);
     let keeps = [chest(&mut g), Keep::Stash, Keep::Boot(car(&mut g))];
-    let mut worn: Vec<Item> = Vec::new();
     for i in things() {
         let l = &mut g.hero.life;
         l.bag.items = vec![i];
@@ -375,7 +374,7 @@ fn no_thing_is_lost_or_there_twice_wherever_it_goes() {
             for _ in 0..2 { g.ask(Ask::Fetch { chest: k, heap: None, item: Some(i) }) }
             assert_eq!((many(&g, &i), g.kept(k).1.len()), (1, 0), "{name} {k:?}");
             // An empty place on them is filled with it at once: it goes back into the bag.
-            for s in [Slot::Gun(0), Slot::Gun(1), Slot::Plate, Slot::Core] { if g.worn(s) == Some(&i) { g.take_off(s) } }
+            for s in [Slot::Gun(0), Slot::Gun(1), Slot::Plate, Slot::Core] { if g.worn(s) == Some(&i) { g.take_off(s); } }
         }
         // Down, and up again; with two hands on it at once.
         let n = g.hero.life.bag.items.iter().position(|o| *o == i).expect("in the bag");
@@ -384,16 +383,15 @@ fn no_thing_is_lost_or_there_twice_wherever_it_goes() {
         let id = g.drops[0].id;
         for _ in 0..2 { g.ask(Ask::Grab { id }) }
         assert_eq!((many(&g, &i), g.drops.len()), (1, 0), "{name}");
-        for s in [Slot::Gun(0), Slot::Gun(1), Slot::Plate, Slot::Core] { if g.worn(s) == Some(&i) { g.take_off(s) } }
+        for s in [Slot::Gun(0), Slot::Gun(1), Slot::Plate, Slot::Core] { if g.worn(s) == Some(&i) { g.take_off(s); } }
         // On, in both hands, and off.
         for hand in [0, 1, 7] {
             let Some(n) = g.hero.life.bag.items.iter().position(|o| *o == i) else { break };
             if matches!(i, Item::Fit { .. }) { break }
-            worn.extend(g.hero.life.bag.items.iter().filter(|o| **o != i));
             g.wear(n, hand);
             assert_eq!(many(&g, &i), 1, "{name}");
             assert!(g.hero.guard.is_finite() && g.hero.arms.reload.is_none());
-            for s in [Slot::Gun(0), Slot::Gun(1), Slot::Plate, Slot::Core, Slot::Blade] { if g.worn(s) == Some(&i) { g.take_off(s) } }
+            for s in [Slot::Gun(0), Slot::Gun(1), Slot::Plate, Slot::Core, Slot::Blade] { if g.worn(s) == Some(&i) { g.take_off(s); } }
             assert_eq!(many(&g, &i), 1, "{name}");
         }
         assert!(matches!(g.hero.life.blade, Item::Blade { .. }), "nobody goes without one");
