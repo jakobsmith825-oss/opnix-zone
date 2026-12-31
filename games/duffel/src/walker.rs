@@ -276,6 +276,8 @@ pub struct Walker {
     pub cures: u8,
     /// Put on the map by hand: stays until it is taken away, or until the next district.
     pub waypoint: Option<Vec2>,
+    /// Bags that went to the hideout with the vans of this trip: nothing takes those away again.
+    pub sent: Vec<Rarity>,
     /// Dollars found on this trip: kept by getting out, and only so.
     pub cash: u32,
     /// Which district this is.
@@ -332,7 +334,7 @@ impl Walker {
         let middle = Vec2::splat(place.town_metres() * 0.5) - at;
         let mut me = Self {
             id, at, vel: Vec2::ZERO, aim: middle.normalize_or(Vec2::Y) * 6.0, walked: 0.0, health: perks.health, breath: BREATH_SECONDS * perks.breath, winded: false, drawn: guns.iter().position(Option::is_some).unwrap_or(0),
-            guns, medkits: 2, bags: Vec::new(), picked: None, swaps: false, key: kit.takes_key(), brought_key: kit.takes_key(), brought_ammo: kit.takes_ammo(), had_key: false, marked: None, left: [None; 3], drive: None, cures: 0, holstered: false, waypoint: None, cash: 0, depth: 1, jobs: 0, waiting: false, perks, busy: Busy::No, done: 0.0, needs: 1.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
+            guns, medkits: 2, bags: Vec::new(), picked: None, swaps: false, key: kit.takes_key(), brought_key: kit.takes_key(), brought_ammo: kit.takes_ammo(), had_key: false, marked: None, left: [None; 3], drive: None, cures: 0, holstered: false, waypoint: None, sent: Vec::new(), cash: 0, depth: 1, jobs: 0, waiting: false, perks, busy: Busy::No, done: 0.0, needs: 1.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
             kills: 0, looters: 0, seconds: 0.0, from: (kit.level, kit.xp), told_level: kit.level, waits: 0.0, rng: Rng::new(id as u64 + 77),
         };
         // (What came of scrap goes into the guns.)
@@ -404,6 +406,8 @@ impl Walker {
         if self.state == State::Gone {
             return;
         }
+        self.sent.append(&mut self.bags);
+        self.picked = None;
         (self.state, self.health, self.breath) = (State::Up, self.perks.health, self.full_breath());
         self.medkits = (self.medkits + 1).min(MOST_MEDKITS);
         self.feed();

@@ -556,6 +556,9 @@ impl Kit {
         true
     }
     /// Home again, or not.
+    pub fn deposit(&mut self, bags: &[Rarity]) {
+        bags.iter().for_each(|bag| self.bags[*bag as usize] += 1);
+    }
     pub fn settle(&mut self, haul: &Haul) -> Outcome {
         self.last = Some(self.loadout());
         self.cash = (self.cash + haul.cash).min(MOST_CASH);
@@ -580,7 +583,7 @@ impl Kit {
             self.throw_away(place);
         }
         if haul.alive {
-            haul.bags.iter().for_each(|bag| self.bags[*bag as usize] += 1);
+            self.deposit(&haul.bags);
         }
         // (The one that was taken along is no longer here, unless it came back.)
         self.keys = (self.keys.saturating_sub(haul.brought_key as u32) + (haul.alive && haul.key) as u32).min(MOST_KEYS);

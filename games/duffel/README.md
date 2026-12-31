@@ -18,7 +18,8 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 - **Sewers** (green) take you home with all you have, in six seconds.
 - **Vans** (blue) need a van key: from the job, or from somewhere you search. At a van you choose:
   `E` to the next district, where gangs are tougher and loot is better, or `H` home (pad: south,
-  press the right stick). Driving on uses up the key; going home, by van or by sewer, brings it home with you. The van breaks down before it gets there: the
+  press the right stick). Either way all stash bags you carry go to the hideout: nothing takes
+  them from you after that, and you have room for more. Driving on uses up the key; going home, by van or by sewer, brings it home with you. The van breaks down before it gets there: the
   road in is held by the gang that has the city, and you fight your way through three barricades.
   (Everyone for themselves: no road, all begin at different edges.) Friends go
   on together, but a van home takes only who chose it.

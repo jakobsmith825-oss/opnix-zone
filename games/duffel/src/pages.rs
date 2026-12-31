@@ -150,7 +150,7 @@ pub fn brief(world: &World) -> Vec<Line> {
         gap(),
         line("EACH DISTRICT HAS A JOB. IT PAYS WITH A GOOD STASH BAG AND A VAN KEY. A KEY MAY ALSO TURN UP WHILE YOU SEARCH."),
         gap(),
-        line("WITH A KEY, A VAN TAKES YOU TO THE NEXT DISTRICT OR HOME, AS YOU LIKE. FURTHER IN: WORSE GANGS, BETTER LOOT, AND A ROAD TO FIGHT THROUGH. A SEWER ONLY LEADS HOME, AND WANTS NO KEY."),
+        line("WITH A KEY, A VAN TAKES YOU TO THE NEXT DISTRICT OR HOME, AS YOU LIKE. FURTHER IN: WORSE GANGS, BETTER LOOT, AND A ROAD TO FIGHT THROUGH. EITHER WAY ALL YOUR STASH BAGS GO TO THE HIDEOUT, AND ARE SAFE. A SEWER ONLY LEADS HOME, AND WANTS NO KEY."),
         gap(),
         line("THE GUARDED VAULT ALWAYS HOLDS RARE BAGS OR BETTER. CUT ITS DOOR OPEN, OR BLOW IT OPEN."),
         gap(),
@@ -367,7 +367,7 @@ fn result(world: &World) -> View<Act> {
     let out = last.end == End::Out;
     v.title = if out { "YOU GOT OUT" } else { "YOU DIED IN THERE" }.into();
     v.sub = match (&last.by, out) {
-        (_, true) if last.bags.is_empty() && !last.key && last.cash == 0 => "WITH NOTHING BUT YOUR LIFE".into(),
+        (_, true) if last.bags.is_empty() && last.sent.is_empty() && !last.key && last.cash == 0 => "WITH NOTHING BUT YOUR LIFE".into(),
         (_, true) if last.by_van => "WITH THE WINDOWS DOWN AND THE RADIO ON".into(),
         (_, true) => "YOU SMELL OF SEWER, AND OF FREEDOM".into(),
         (Some(by), _) => format!("BROUGHT DOWN BY {by}"),
@@ -390,6 +390,10 @@ fn result(world: &World) -> View<Act> {
     }
     if last.key {
         side.push(line("VAN KEY").color(crate::scene::NEXT_ONE));
+    }
+    if !last.sent.is_empty() {
+        side.extend([gap(), big("SENT HOME BY VAN", 20.0, accent())]);
+        side.extend(last.sent.iter().map(|b| line(format!("{} STASH BAG", b.name())).color(b.color())));
     }
     let gone = &last.outcome.lost;
     if !gone.is_empty() || last.lost_bags > 0 || last.lost_key {

@@ -84,6 +84,10 @@ fn extra_ink(extra: Extra) -> Vec3 {
     [GREEN, CURE, NEXT_ONE][extra as usize]
 }
 
+fn sent(bags: usize) -> String {
+    if bags == 1 { "1 STASH BAG IS SAFE IN THE HIDEOUT".into() } else { format!("{bags} STASH BAGS ARE SAFE IN THE HIDEOUT") }
+}
+
 /// Words for what lies in one's hands now.
 fn found(loot: Loot, depth: u32) -> Option<(String, Vec3)> {
     Some(match loot {
@@ -117,6 +121,9 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             hud.plate(at, off - Vec2::X * 2_000.0, Vec2::new(4_000.0, 78.0), Vec3::ZERO, 1.0, 0.0);
         }
         lean(hud, At::Bottom, Vec2::new(0.0, -52.0), 20.0, PALE, 0.95, ride::words(t), true, 0.5);
+        if r.sent_now > 0 {
+            lean(hud, At::Top, Vec2::new(0.0, 28.0), 18.0, GOLD, 0.95, sent(r.sent_now), true, 0.5);
+        }
         if t > ride::SKIP_AFTER_SECONDS {
             lean(hud, At::BottomRight, Vec2::new(-24.0, -48.0), 14.0, DIM, 0.9, format!("{}  SKIP", prompt(TOUCH)), false, 1.0);
         }
@@ -162,6 +169,8 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             Fx::Turned => hud.toast("THEY GOT YOU. YOU ARE ONE OF THEM NOW", RED),
             Fx::Cured => hud.toast("CURED. YOU ARE YOURSELF AGAIN", CURE),
             Fx::Laid(rarity) => hud.toast(format!("PUT DOWN: {} STASH BAG", rarity.name()), rarity.color()),
+            // (With a road to walk, the ride before it says so.)
+            Fx::Onward(_) if r.sent_now > 0 => hud.toast(sent(r.sent_now), GOLD),
             Fx::Done => hud.toast("JOB DONE. TAKE THE KEY AND THE BAG", WORK),
             Fx::Level(level) => hud.toast(format!("LEVEL {level}: A STASH BAG WAITS AT HOME"), GOLD),
             Fx::Raised => hud.toast("UP AGAIN", GREEN),
@@ -274,7 +283,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         let ink = if me.drive == Some(Drive::Onward) { NEXT_ONE } else { GREEN };
         loud(hud, At::Top, Vec2::new(0.0, 96.0), 40.0, ink, format!("{:.0}", (me.needs * (1.0 - me.done)).ceil()));
         word(hud, At::Top, Vec2::new(0.0, 146.0), 16.0, PALE, match me.drive {
-            Some(Drive::Onward) => "ON TO THE NEXT DISTRICT. THE WHOLE STREET HEARD THAT",
+            Some(Drive::Onward) => if me.bags.is_empty() { "ON TO THE NEXT DISTRICT. THE WHOLE STREET HEARD THAT" } else { "ON TO THE NEXT DISTRICT, AND YOUR BAGS TO THE HIDEOUT. THE WHOLE STREET HEARD THAT" },
             Some(Drive::Home) => "HOME BY VAN, WITH ALL YOU HAVE. THE WHOLE STREET HEARD THAT",
             None => "DOWN THE SEWER AND HOME, WITH ALL YOU HAVE",
         });
@@ -287,7 +296,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             hud.plate(at, Vec2::new(-250.0, top - 10.0), Vec2::new(500.0, 98.0), Vec3::ZERO, 0.72, 8.0);
             lean(hud, at, Vec2::new(0.0, top), 20.0, PALE, 1.0, "WHERE TO?", true, 0.5);
         }
-        for (x, button, ink, name, about, way) in [(-125.0, TOUCH, NEXT_ONE, "NEXT DISTRICT", "USES UP THE KEY", Drive::Onward), (125.0, HOME, GREEN, "GO HOME", "ENDS THE TRIP, KEEPS THE KEY", Drive::Home)] {
+        for (x, button, ink, name, about, way) in [(-125.0, TOUCH, NEXT_ONE, "NEXT DISTRICT", "BAGS GO HOME, KEY IS USED UP", Drive::Onward), (125.0, HOME, GREEN, "GO HOME", "ENDS THE TRIP, KEEPS THE KEY", Drive::Home)] {
             if me.drive != Some(way) {
                 let row = if me.drive.is_some() { 0.0 } else { 30.0 };
                 lean(hud, at, Vec2::new(if me.drive.is_some() { 0.0 } else { x }, top + row), 18.0, ink, faint, format!("{}   {name}", prompt(button)), true, 0.5);
