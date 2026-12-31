@@ -94,6 +94,14 @@ const CHAINS: [&str; 7] = ["TWO", "THREE", "SCRAPYARD", "SPARE PARTS", "ASSEMBLY
 const BOLT: [&str; 9] = ["...##", "..##.", ".##..", "#####", "..##.", ".##..", "##...", "#....", "....."];
 const FLAME: [&str; 9] = ["...#...", "...##..", "..###..", ".##o##.", ".#ooo##", "##oOo##", "#ooOOo#", ".#oOo#.", "..###.."];
 
+/// The ring of work that goes on by itself: pixels from its middle, and of how many dots it is made.
+const WORK_RING: f32 = 17.0;
+const WORK_DOTS: f32 = 160.0;
+/// How far from the middle of the view a prompt stands: least and most below it, and most aside, in pixels.
+const PROMPT_LOW: i32 = 30;
+const PROMPT_LOWEST: i32 = 84;
+const PROMPT_ASIDE: i32 = 110;
+
 /// What is told once, and the text of it.
 #[rustfmt::skip]
 const LESSONS: [&str; 24] = [
@@ -105,22 +113,22 @@ const LESSONS: [&str; 24] = [
     "RED MEANS IT CANNOT BE BLOCKED. {dodge} GETS YOU OUT OF THE WAY.",
     "{reload} RELOADS.",
     "{lamp} IS YOUR LAMP. IT SHOWS YOU THINGS, AND THEM YOU.",
-    "{throw} USES WHAT IS READY; {item_next} CHANGES WHAT THAT IS. HOLD IT TO CHOOSE.",
-    "THE BLACK IS A MINUTE AWAY. GET INSIDE AND BOARD THE DOORS AND WINDOWS, OR GET IN A CAR AND DRIVE SOUTH.",
+    "{throw} USES WHAT IS READY; {item_next} CHANGES WHAT THAT IS. PRESS IT TWICE TO CHOOSE.",
+    "THE BLACK IS A MINUTE AWAY. GET INSIDE AND BOARD THE DOORS AND WINDOWS ({other} AT ONE), OR GET IN A CAR AND DRIVE SOUTH.",
     "THE BLACK. EVERY LAMP CAN BE SEEN FROM OUTSIDE. PUT THEM OUT, KEEP LOW, KEEP QUIET. OR FIGHT.",
     "{build} BUILDS: A FIRE, A BENCH, A COT, WALLS. WHAT YOU PUT UP STAYS.",
     "YOU ARE GETTING COLD. A FIRE, A ROOF, A HOT MEAL.",
     "YOU ARE RUNNING DOWN. EAT SOMETHING, OR A BATTERY WILL DO.",
     "YOU HAVE A PERK TO CHOOSE: {pack}, THEN SELF.",
     "{map} SHOWS THE MAP. MARK A PLACE AND EVERYBODY SEES IT.",
-    "{ping} POINTS THINGS OUT TO FRIENDS. HOLD IT TO SHOUT; {fire} THEN TURNS TO WAVING AND DANCING.",
+    "{ping} POINTS THINGS OUT TO FRIENDS. TWICE, IT SHOUTS; {swap} THEN TURNS TO WAVING AND DANCING.",
     "BLADES, GUNS AND PLATE WEAR DOWN. CLEAN THEM AT A BENCH.",
     "A CAR WANTS AN ENGINE, TYRES, A BATTERY AND FUEL. LOOK UNDER THE BONNET TO SEE WHAT IS WRONG.",
-    "{crouch} CHANGES WHERE YOU SEE FROM. {jump} IS THE HANDBRAKE, {melee} THE HORN, {use} GETS OUT.",
+    "{crouch} CHANGES WHERE YOU SEE FROM. {jump} IS THE HANDBRAKE, {melee} THE HORN, {use} GETS OUT, {other} CHANGES SEATS.",
     "YOU CARRY TOO MUCH TO RUN. PUT SOME OF IT IN A CHEST, A BOOT, OR A FRIEND.",
     "A TOWER. THE GOOD CHEST IS ON THE ROOF, AND SO IS WHOEVER THINKS IT IS THEIRS.",
     "THERE IS A FAIR TWO BLOCKS SOUTH OF HOME. NOTHING HUNTS THERE, AND THERE IS PLENTY TO WIN.",
-    "HOLD {swap} TO CHOOSE A WEAPON, OUT OF YOUR PACK TOO. ON THE GROUND, HOLD {use} TO SWAP IT FOR YOURS.",
+    "PRESS {swap} TWICE TO CHOOSE A WEAPON, OUT OF YOUR PACK TOO. ON THE GROUND, {other} SWAPS IT FOR YOURS.",
 ];
 
 /// Seconds somebody new is introduced.
@@ -826,39 +834,53 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         let n = x + (t.needle * wide as f32) as i32;
         c.rect(n - 1, y - 4, 3, 20, if t.since < 0.18 { if t.good { GOOD } else { BAD } } else { PALE });
         for k in 0..t.need { c.rect(x + i32::from(k) * 12, y + 20, 9, 4, if k < t.hits { GOOD } else { LINE }) }
-        for k in 0..t.allowed.min(9) { c.rect(x + wide - 6 - i32::from(k) * 8, y + 20, 5, 4, if k < t.misses { BAD } else { LINE }) }
         c.centred(mx, y + 31, 1, DIM, &name_buttons("{use} NOW!   {dodge} LET IT BE", o, d));
     } else if let Some(left) = hero.down {
         c.centred(mx, my - 40, 3, BAD, "DOWN");
-        c.centred(mx, my - 12, 1, PALE, if g.mates.iter().any(|m| !m.down) { "HOLD ON. SOMEBODY CAN GET YOU UP." } else { "NOBODY IS COMING." });
+        c.centred(mx, my - 12, 1, PALE, if g.mates.iter().any(|m| !m.down) { "HANG ON. SOMEBODY CAN GET YOU UP." } else { "NOBODY IS COMING." });
         c.bar(mx - 70, my + 4, 140, 4, left / 40.0, BAD);
         if hero.getting_up > 0.0 { c.bar(mx - 70, my + 14, 140, 4, hero.getting_up, GOOD) }
-        let words = name_buttons(if g.mates.is_empty() { "HOLD {use} TO GIVE UP" } else { "HOLD {use} TO GIVE UP   {ping} CALL FOR HELP" }, o, d);
+        let words = name_buttons(match (play.gives_up > 0.0, g.mates.is_empty()) { (true, _) => "{use} AGAIN TO GIVE UP", (_, true) => "{use} TO GIVE UP", _ => "{use} TO GIVE UP   {ping} CALL FOR HELP" }, o, d);
         let wide = canvas::width(&words) + 12;
         c.rect(mx - wide / 2, my + 21, wide, 13, fade(BLACK, 0.7));
         c.centred(mx, my + 24, 1, PALE, &words);
-        if play.gives_up > 0.0 { c.bar(mx - 40, my + 36, 80, 3, play.gives_up, PALE) }
+        if play.gives_up > 0.0 { c.bar(mx - 40, my + 36, 80, 3, play.gives_up / super::GIVES_UP, PALE) }
     } else if hero.resting {
         let asleep = g.mates.iter().filter(|m| m.pose.resting).count() + 1;
         c.centred(mx, my - 10, 2, PALE, if g.sleeping { "ASLEEP" } else { "LYING DOWN" });
         if !g.sleeping { c.centred(mx, my + 14, 1, DIM, &if asleep < g.players() { format!("{asleep} OF {} LIE DOWN. IT PASSES QUICKLY WHEN ALL DO.", g.players()) } else if g.phase() == Phase::Grey { "TOO EARLY TO SLEEP. THE FIRE IS NICE, THOUGH.".into() } else { "NOT WITH THEM SO NEAR".into() }) }
         c.centred(mx, my + 30, 1, DIM, &name_buttons("{use} GET UP", o, d));
-    } else if play.build.is_none() && let Some(p) = g.prompt().filter(|_| g.my_car().is_none_or(|c| c.pace().abs() < 2.0) && !super::use_loads(d, o, g)) {
-        let use_name = o.binds.prompt(d, Do::Use);
-        let words = p.tap.clone();
-        if hud.prompt.1 != words { hud.prompt = (0.0, words.clone()) }
+    } else if let Some(k) = &g.work {
+        // It goes on by itself: a ring that fills, and what stops it.
+        let (x, y) = (mx as f32, my as f32);
+        c.ring(x, y, WORK_RING + 1.5, 6.0, fade(BLACK, 0.55));
+        let far = k.part();
+        for n in 0..(far * WORK_DOTS) as i32 { let a = n as f32 / WORK_DOTS * std::f32::consts::TAU; for r in [-1.0, 0.0, 1.0] { c.dot(mx + (a.sin() * (WORK_RING + r)) as i32, my - (a.cos() * (WORK_RING + r)) as i32, AMBER) } }
+        c.centred(mx, my - 3, 1, PALE, &format!("{:.0}", (k.long - k.t).max(0.0).ceil()));
+        let name = k.job.name();
+        let stops = name_buttons("{use} STOPS IT", o, d);
+        let wide = canvas::width(&name).max(canvas::width(&stops)) + 14;
+        c.rect(mx - wide / 2, my + 28, wide, 27, fade(BLACK, 0.62));
+        c.centred(mx, my + 32, 1, PALE, &name);
+        c.centred(mx, my + 44, 1, DIM, &stops);
+    } else if play.shout.is_none() && play.quick.is_none() && let Some(p) = play.prompt.as_ref().filter(|_| !super::use_loads(d, o, g)) {
+        let key = format!("{:?}{}", p.what, p.tap);
+        if hud.prompt.1 != key { hud.prompt = (0.0, key) }
         hud.prompt.0 += dt;
-        let wide = canvas::width(&words) + canvas::width(&use_name) + 18;
-        let y = my + 34 + ((1.0 - (hud.prompt.0 * 9.0).min(1.0)).powi(2) * 6.0) as i32;
-        let x = mx - wide / 2;
-        if !words.is_empty() {
-            c.rect(x - 5, y - 4, wide + 10, 15, fade(BLACK, 0.6));
-            c.plate(x, y - 2, canvas::width(&use_name) + 8, 11, [48, 42, 40, 255], AMBER);
-            c.text(x + 4, y, 1, PALE, &use_name);
-            c.text(x + canvas::width(&use_name) + 16, y, 1, PALE, &words);
+        // Beside the thing, a little under its middle; never far from where one looks, nor right on it.
+        let (px, py) = if hero.seat.is_some() { (mx, my + PROMPT_LOW) } else { look.at(p.section.at - Vec3::Y * p.section.half.y * 0.5).unwrap_or((mx, my)) };
+        let (px, py) = (px.clamp(mx - PROMPT_ASIDE, mx + PROMPT_ASIDE), (py + 10).clamp(my + PROMPT_LOW, my + PROMPT_LOWEST));
+        let y = py + ((1.0 - (hud.prompt.0 * 9.0).min(1.0)).powi(2) * 6.0) as i32;
+        let said = [(Do::Use, Some(&p.tap)), (Do::Other, p.other.as_ref())];
+        for (row, (name, words)) in said.iter().filter_map(|(a, w)| w.filter(|w| !w.is_empty()).map(|w| (o.binds.prompt(d, *a), w))).enumerate() {
+            let (key, ink) = (canvas::width(&name), if row == 0 { PALE } else { DIM });
+            let wide = canvas::width(words) + key + 18;
+            let (x, y) = (px - wide / 2, y + row as i32 * 16);
+            c.rect(x - 5, y - 4, wide + 10, 15, fade(BLACK, 0.62));
+            c.plate(x, y - 2, key + 8, 11, [48, 42, 40, 255], if row == 0 { AMBER } else { LINE });
+            c.text(x + 4, y, 1, ink, &name);
+            c.text(x + key + 16, y, 1, ink, words);
         }
-        if let Some(t) = &p.hold { c.centred(mx, y + 15, 1, DIM, &format!("HOLD: {t}")) }
-        if hero.hold > 0.0 && p.hold.is_some() { c.ring(mx as f32, my as f32, 11.0, 1.6, fade(BLACK, 0.6)); let k = (hero.hold / 0.38).clamp(0.0, 1.0); for a in 0..(k * 60.0) as i32 { let a = a as f32 / 60.0 * std::f32::consts::TAU; for r in [10.0, 11.0, 12.0] { c.dot(mx + (a.sin() * r) as i32, my - (a.cos() * r) as i32, AMBER) } } }
         // What lies there can be judged before it is taken.
         if let crate::sim::deeds::Thing::Drop(id) = p.what && let Some(Loot::Item(i)) = g.drops.iter().find(|x| x.id == id).map(|x| x.what) { card(c, &mut play.desk.icons, g, &i, mx + 60, my - 50) }
     }
@@ -895,7 +917,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     // ---- Shouting ----
     if let Some(at) = play.shout {
         let names: &[&str] = if play.gestures { &EMOTES } else { &SHOUTS };
-        super::pastimes::choice(c, (mx, my), names, picked(at), &name_buttons(if play.gestures { "{fire} WORDS" } else { "{fire} GESTURES" }, o, d));
+        super::pastimes::choice(c, (mx, my), names, picked(at), &name_buttons(if play.gestures { "{use} DO IT   {swap} WORDS   {dodge} BACK" } else { "{use} SAY IT   {swap} GESTURES   {dodge} BACK" }, o, d));
     }
 }
 

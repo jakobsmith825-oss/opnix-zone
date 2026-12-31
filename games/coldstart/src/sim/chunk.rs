@@ -180,6 +180,9 @@ pub struct Chunk {
     pub name: Option<String>,
     /// What is to be come across here.
     pub finds: Vec<super::finds::Found>,
+    /// Each thing that was put down whole, and the boxes of what can be used.
+    pub stood: Vec<super::contact::Stood>,
+    pub lies: super::contact::Lies,
 }
 
 /// Metres a solid may reach over the edge of its chunk: a boulder does, and an eave.
@@ -195,7 +198,7 @@ impl Chunk {
     pub fn new(at: IVec2, land: Land, level: u8) -> Self {
         Self {
             at, land, level, heights: vec![0.0; SIDE * SIDE], ground: vec![Paint::Mud; (SIDE - 1) * (SIDE - 1)], layers: vec![Layer::default()], ribbons: Vec::new(), scenery: Vec::new(), solids: Vec::new(), grid: vec![Vec::new(); SQUARES * SQUARES],
-            gates: Vec::new(), holds: Vec::new(), stations: Vec::new(), people: Vec::new(), lamps: Vec::new(), cars: Vec::new(), homes: Vec::new(), mess: Vec::new(), touches: Vec::new(), spaces: Vec::new(), pages: Vec::new(), lairs: Vec::new(), open: Vec::new(), throne: None, name: None, finds: Vec::new(),
+            gates: Vec::new(), holds: Vec::new(), stations: Vec::new(), people: Vec::new(), lamps: Vec::new(), cars: Vec::new(), homes: Vec::new(), mess: Vec::new(), touches: Vec::new(), spaces: Vec::new(), pages: Vec::new(), lairs: Vec::new(), open: Vec::new(), throne: None, name: None, finds: Vec::new(), stood: Vec::new(), lies: super::contact::Lies::default(),
         }
     }
 
@@ -248,6 +251,11 @@ impl Chunk {
     /// A model put down somewhere, turned.
     pub fn put(&mut self, layer: usize, model: &BlockModel, at: Vec3, yaw: f32) {
         let turn = Quat::from_rotation_y(yaw);
+        let from = self.layers[layer].model.parts.len();
+        if let Some((lo, hi)) = model.bounds() {
+            let section = super::contact::Section::new(self.corner() + at + turn * ((lo + hi) / 2.0), turn, (hi - lo) / 2.0);
+            self.stood.push(super::contact::Stood { layer: layer as u32, from: from as u32, to: (from + model.parts.len()) as u32, section });
+        }
         self.layers[layer].model.parts.extend(model.parts.iter().map(|p| Part { pos: at + turn * p.pos, rot: turn * p.rot, ..*p }));
         self.layers[layer].model.hulls.extend(model.hulls.iter().map(|h| oz_core::model::Hull { points: h.points.iter().map(|p| at + turn * *p).collect(), ..h.clone() }));
     }

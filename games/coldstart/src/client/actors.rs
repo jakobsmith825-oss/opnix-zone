@@ -158,15 +158,16 @@ fn ease(v: &mut f32, to: f32, fast: f32, dt: f32) { *v += (to - *v) * (1.0 - (-f
 /// Whoever helps, whoever is helped, and how far they are with it. THE ONE PLACE that decides this: whatever the
 /// rules come to say of it belongs here, and everybody sees the same.
 fn helped(game: &Game) -> Option<(u8, u8, f32)> {
-    use crate::sim::deeds::Thing;
+    use crate::sim::deeds::Doing;
     if game.hero.down.is_some() {
         if game.hero.getting_up <= 0.0 { return None }
         let by = game.mates.iter().filter(|m| !m.down && m.at.distance(game.hero.at) < 3.4).min_by(|a, b| a.at.distance(game.hero.at).total_cmp(&b.at.distance(game.hero.at)))?;
         return Some((by.id, game.me, game.hero.getting_up));
     }
-    if game.hero.hold <= 0.2 { return None }
-    let Some(Thing::Raise(who)) = game.prompt().map(|p| p.what) else { return None };
-    Some((game.me, who, (game.hero.hold / 3.2).min(1.0)))
+    // It was begun with one press and goes on by itself.
+    let w = game.work.as_ref()?;
+    let Doing::Raise(who) = w.job else { return None };
+    Some((game.me, who, w.part()))
 }
 
 impl Walker {

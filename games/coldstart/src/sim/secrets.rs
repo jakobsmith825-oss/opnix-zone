@@ -119,7 +119,7 @@ impl Game {
                 let is = self.parts_of(c, secret).iter().filter(|(k, _)| self.touch_state(*k).on).fold(0, |m, (_, p)| m | 1 << p);
                 is == lamps(seed, c)
             }
-            Secret::YourGrave => how == How::Hold,
+            Secret::YourGrave => how == How::Other,
             Secret::LostSong => if let How::Note(note) = how {
                 let run = self.clues.runs.entry((c, secret as u8)).or_default();
                 run.push((note, who, 0.0));
@@ -145,19 +145,19 @@ impl Game {
                 let way = flat(t.yaw + std::f32::consts::PI + f32::from(s.turn) * std::f32::consts::FRAC_PI_2);
                 self.places.made.get(&c).and_then(|k| k.homes.first().map(|h| (h.min + h.max) / 2.0)).is_some_and(|h| super::body::xz(h - t.foot).normalize_or_zero().dot(way) > LOOKS)
             },
-            Secret::OwesYou => how == How::Hold && s.broken,
+            Secret::OwesYou => how == How::Other && s.broken,
             Secret::KnockTwice => {
                 let k = (c, secret as u8);
                 // Ringing wakes it: from the beginning.
                 if how == How::Tap { self.clues.runs.remove(&k); }
-                if how == How::Hold { let now = self.clock; let run = self.clues.runs.entry(k).or_default(); if run.len() >= 2 || run.last().is_some_and(|l| now - l.2 > KNOCKS) { run.clear() } run.push((n, who, now)); }
+                if how == How::Other { let now = self.clock; let run = self.clues.runs.entry(k).or_default(); if run.len() >= 2 || run.last().is_some_and(|l| now - l.2 > KNOCKS) { run.clear() } run.push((n, who, now)); }
                 false
             }
             Secret::FortyOne => how == How::Sat(SITTING),
             Secret::ShyMirror => how == How::Tap && !self.lamp_of(who),
             Secret::OneCupADay => {
                 let day = self.day();
-                how == How::Hold && {
+                how == How::Other && {
                     let k = (c, secret as u8);
                     let i = self.kept.marks.iter().position(|m| m.0 == k).unwrap_or_else(|| { self.kept.marks.push((k, 0, u32::MAX)); self.kept.marks.len() - 1 });
                     let m = &mut self.kept.marks[i];
@@ -177,7 +177,7 @@ impl Game {
                 if run.len() == usize::from(n) { run.push((n, who, 0.0)) }
                 run.len() == usize::from(SHARDS)
             },
-            Secret::LonelySeat => how == How::Hold && self.hints_at(c, secret, who, FLUSHES),
+            Secret::LonelySeat => how == How::Other && self.hints_at(c, secret, who, FLUSHES),
             Secret::Thirteen if n == 1 => { if matches!(how, How::Tap | How::Number(_)) { self.lifts(who, c, 0) } false }
             // Dialled, or kept by [`Self::secrets_step`].
             Secret::NumbersOnAir | Secret::StillDelivers | Secret::Thirteen | Secret::NineForty | Secret::OneSalute | Secret::HighScore | Secret::WallAnswers => false,

@@ -199,10 +199,10 @@ fn every_secret_is_found_by_its_hint_alone() {
                 if s == Secret::YourGrave { hints.push(parts[0].0) }
                 g.hero.lamp = false;
                 sets_clock(&mut g, 200.0);
-                let Some(words) = reads(&mut g, &hints) else { continue };
+                let Some(words) = reads(&mut g, &hints) else { println!("seed {seed}, {c}: the hint for {s:?} cannot be read: {:?}", g.prompt().map(|p| p.what)); continue };
                 assert!(!g.is_found(s), "{s:?} is found by reading of it");
                 let had = worth(&g);
-                if !solves(&mut g, s, c, &words, &parts) { continue }
+                if !solves(&mut g, s, c, &words, &parts) { println!("seed {seed}, {c}: {s:?} cannot be tried: {:?}", g.prompt().map(|p| (p.what, p.tap))); continue }
                 assert!(g.is_found(s), "seed {seed}, {c}: {s:?} was done as it says, and nothing happened: {words}");
                 waits(&mut g, 0.3);
                 let paid = worth(&g);

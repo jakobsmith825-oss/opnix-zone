@@ -356,3 +356,71 @@ fn time_runs_out_for_everybody_and_nobody_pays_for_nothing() {
     p.turns(3);
     assert_eq!(p.guest(1).hero.life.bag.has(asks.what), had + asks.many);
 }
+
+// ---- Seats, tanks and those who are down, with others there ----
+
+/// What the guest looks at is their seat, or none at all when somebody was quicker: never another one.
+#[test]
+fn a_guest_gets_the_seat_they_looked_at_or_none() {
+    use coldstart::sim::{contact::CarPart, deeds::Thing};
+    let mut p = Party::new(&["BO"]);
+    p.all_go_to(FAR);
+    let id = p.car(FAR + Vec3::X * 5.0);
+    p.turns(20);
+    for seat in 0..4u8 {
+        for taken in [false, true] {
+            // The host sits down in the same moment the guest presses: the line has not said so yet.
+            let door = car(p.guest(1), id).unwrap().part(CarPart::Door(seat)).unwrap();
+            let side = if seat % 2 == 0 { -1.0 } else { 1.0 };
+            let side = if (door.at - car(p.guest(1), id).unwrap().at).x * side > 0.0 { side } else { -side };
+            let g = p.guest(1);
+            g.move_to(Vec3::new(door.at.x + side * 0.8, FAR.y, door.at.z));
+            let to = door.at - g.hero.eye();
+            let look = Input { yaw: (-to.x).atan2(-to.z), pitch: to.y.atan2(to.x.hypot(to.z)), ..Input::default() };
+            p.guests[0].2 = look;
+            p.turns(12);
+            assert_eq!(p.guest(1).prompt().map(|p| p.what), Some(Thing::Car(id, seat)));
+            if taken { p.host.hero.at = p.host.cars.iter().find(|c| c.id == id).unwrap().at + Vec3::X * 1.6; p.host.ask(Ask::Sit { car: id, seat }) }
+            p.guests[0].2.tap = true;
+            p.turn();
+            p.guests[0].2.tap = false;
+            p.turns(8);
+            let got = p.guest(1).hero.seat;
+            assert_eq!(got, if taken { None } else { Some((id, seat)) }, "seat {seat}, taken {taken}");
+            for g in [&p.host, &p.guests[0].0] { let seats = &car(g, id).unwrap().seats; assert_eq!(seats[usize::from(seat)], Some(if taken { 0 } else { 1 })); assert_eq!(seats.iter().flatten().count(), 1) }
+            if taken { p.host.leave_car() } else { p.guest(1).leave_car() }
+            p.turns(8);
+            assert!(car(&p.host, id).unwrap().seats.iter().all(Option::is_none));
+        }
+    }
+}
+
+/// One press gets a friend up, and both see it go on.
+#[test]
+fn one_press_gets_a_friend_up() {
+    use coldstart::sim::deeds::Thing;
+    let mut p = Party::new(&["BO"]);
+    p.all_go_to(FAR);
+    p.turns(10);
+    p.host.hero.down = Some(30.0);
+    p.turns(10);
+    let at = p.host.hero.at + Vec3::Y * 0.3;
+    let g = p.guest(1);
+    let to = at - g.hero.eye();
+    let look = Input { yaw: (-to.x).atan2(-to.z), pitch: to.y.atan2(to.x.hypot(to.z)), ..Input::default() };
+    p.guests[0].2 = look;
+    p.turns(6);
+    assert_eq!(p.guest(1).prompt().map(|p| p.what), Some(Thing::Raise(0)));
+    p.guests[0].2.tap = true;
+    p.turn();
+    p.guests[0].2.tap = false;
+    p.turns(60);
+    assert!(p.guest(1).work.is_some() && p.host.hero.getting_up > 0.1, "nothing is seen of it by the one who lies there: {}", p.host.hero.getting_up);
+    // The ring of the one and the bar of the other tell the same.
+    let (a, b) = (p.guest(1).work.unwrap().part(), p.host.hero.getting_up);
+    assert!((a - b).abs() < 0.12, "{a} and {b}");
+    let mut n = 0;
+    while p.host.hero.down.is_some() { p.turn(); n += 1; assert!(n < 400, "never up") }
+    p.turns(8);
+    assert!(p.guest(1).work.is_none() && !p.guest(1).mates[0].down);
+}

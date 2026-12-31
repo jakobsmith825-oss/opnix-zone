@@ -668,10 +668,13 @@ impl Game {
 
     pub(super) fn sit(&mut self, who: Who, car: u32, seat: u8) {
         let Some(c) = self.cars.iter_mut().find(|c| c.id == car) else { return };
-        let many = c.kind.facts().seats.len();
-        let want = usize::from(seat).min(many - 1);
-        // Their own seat is free for them too: whoever asks twice stays where they are.
-        let Some(free) = std::iter::once(want).chain(0..many).find(|i| c.seats[*i].is_none_or(|w| w == who)) else { self.tell_one(who, Tell::Toast("NO SEAT IS FREE".into())); return };
+        let many = c.kind.facts().seats.len() as u8;
+        let free = |n: u8| n < many && c.seats[usize::from(n)].is_none_or(|w| w == who);
+        // The seat that was asked for and no other: whoever opens a door gets in by it.
+        let wanted = if seat == ANY_SEAT { (1..many).find(|n| free(*n)) } else { Some(seat).filter(|n| free(*n)) };
+        // From the bed into the cab one has to get out.
+        let from = c.seats.iter().position(|s| *s == Some(who)).map(|n| n as u8);
+        let Some(free) = wanted.filter(|n| from.is_none_or(|f| super::contact::one_space(c.kind, f, *n))).map(usize::from) else { self.tell_one(who, Tell::Toast(if seat == ANY_SEAT { "NO SEAT IS FREE" } else { "SOMEBODY SITS THERE" }.into())); return };
         for s in &mut c.seats { if *s == Some(who) { *s = None } }
         c.seats[free] = Some(who);
         c.used = true;
@@ -722,12 +725,16 @@ impl Game {
         self.hero.on_ground = false;
     }
 
-    /// The next seat that is free.
-    pub fn change_seat(&mut self) {
-        let Some((id, seat)) = self.hero.seat else { return };
-        let Some(c) = self.cars.iter().find(|c| c.id == id) else { return };
+    /// The next seat that is free in the same space: nobody climbs from the bed into the cab.
+    pub fn next_seat(&self) -> Option<u8> {
+        let (id, seat) = self.hero.seat?;
+        let c = self.cars.iter().find(|c| c.id == id)?;
         let many = c.kind.facts().seats.len() as u8;
-        if let Some(n) = (1..many).map(|k| (seat + k) % many).find(|n| c.seats[usize::from(*n)].is_none()) { self.ask(Ask::Sit { car: id, seat: n }) }
+        (1..many).map(|k| (seat + k) % many).find(|n| c.seats[usize::from(*n)].is_none() && super::contact::one_space(c.kind, seat, *n))
+    }
+    pub fn change_seat(&mut self) {
+        let Some((car, _)) = self.hero.seat else { return };
+        match self.next_seat() { Some(seat) => self.ask(Ask::Sit { car, seat }), None => { self.toast("NO OTHER SEAT IS FREE"); self.cue(Cue::Deny) } }
     }
 
     /// Everything in the back of one.
@@ -735,6 +742,9 @@ impl Game {
         self.cars.iter().find(|c| c.id == id).map(|c| (c.heaps.as_slice(), c.items.as_slice()))
     }
 }
+
+/// Asked for as a seat: any that is free but the driver's.
+pub const ANY_SEAT: u8 = u8::MAX;
 
 /// What it takes to mend a part, and how much better that makes it.
 pub fn fix_price(part: usize) -> Heap {

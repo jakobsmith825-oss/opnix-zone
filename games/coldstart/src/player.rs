@@ -546,8 +546,7 @@ impl Player {
         match g.prompt() {
             Some(p) if is(&p.what) => if self.tapped > 0.6 {
                 self.tapped = 0.0;
-                // What is held for something else is let go of early; both look the same from here.
-                if p.hold.is_some() { i.hold = true; self.tapped = 0.55 } else { i.tap = true }
+                i.tap = true;
             },
             _ => { let to = xz(d).normalize_or_zero(); if xz(d).length() > 0.9 { i.go = pressed(to, self.look.x) * 0.5 } }
         }
@@ -581,7 +580,9 @@ impl Player {
     fn car(&self, g: &Game) -> Option<Doing> {
         g.cars.iter().filter(|c| c.runs() && c.seats[0].is_none() && c.at.distance(g.hero.at) < CAR_NEAR && c.vel.length() < 0.5).map(|c| {
             let (f, s) = (c.kind.facts(), c.kind.facts().seats[0]);
-            Doing::Car(c.id, c.out(Vec3::new((f.half.x + 0.1).copysign(if s.x == 0.0 { 1.0 } else { s.x }), s.y + 0.3, s.z)))
+            // Its own door is the one seat it gives.
+            let door = c.part(crate::sim::contact::CarPart::Door(0)).map_or_else(|| c.out(Vec3::new((f.half.x + 0.1).copysign(if s.x == 0.0 { 1.0 } else { s.x }), s.y + 0.3, s.z)), |d| d.at);
+            Doing::Car(c.id, door)
         }).filter(|d| !self.is_let_be(d)).min_by(|a, b| spot(a).distance(g.hero.at).total_cmp(&spot(b).distance(g.hero.at)))
     }
 
@@ -598,9 +599,8 @@ impl Player {
         let over = to.is_none_or(|t| t.distance(at) < GETS_OUT) || self.crashes > 7 || !c.runs() || self.along + 1 >= self.road.len();
         if over {
             i.brake = if c.vel.length() > 1.0 { 1.0 } else { 0.0 };
-            // The same button is held for something else: a short press is for getting out.
             if c.vel.length() < 1.5 && self.tapped > 0.6 {
-                i.hold = true;
+                i.tap = true;
                 self.tapped = 0.0;
                 if self.crashes > 7 || !c.runs() || self.along + 1 >= self.road.len() { self.let_be.insert(Doing::Car(c.id, Vec3::ZERO).key(), self.clock + f64::from(LET_BE)); }
                 self.road.clear();
@@ -805,7 +805,7 @@ impl Player {
                         let eye = g.hero.eye();
                         let mid = eye.clamp(k.mid - k.half * 0.6, k.mid + k.half * 0.6);
                         self.want = eyes_on(eye, mid);
-                        if matches!(g.prompt(), Some(p) if p.what == Thing::Gate(c, n)) { if self.tapped > 0.5 { self.tapped = 0.4; i.hold = true } } else if xz(mid - eye).length() > 0.7 { i.go = pressed(xz(mid - eye).normalize_or_zero(), self.look.x) * 0.6 }
+                        if matches!(g.prompt(), Some(p) if p.what == Thing::Gate(c, n)) { if self.tapped > 0.5 { self.tapped = 0.0; i.tap = true } } else if xz(mid - eye).length() > 0.7 { i.go = pressed(xz(mid - eye).normalize_or_zero(), self.look.x) * 0.6 }
                         return false;
                     }
                 }
