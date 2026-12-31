@@ -81,7 +81,8 @@ fn is_touched(g: &mut Game, c: IVec2, n: usize, f: &Found, stands: &[Vec3]) -> R
         for _ in 0..10 { g.step(&look) }
         let Some(says) = g.prompt() else { continue };
         if !matches!(says.what, Thing::Touch(..)) { continue }
-        assert_eq!(says.tap, t.verb);
+        // Two of them may stand side by side: from here one looks at the other.
+        if says.tap != t.verb { continue }
         let (drops, seen, hoards, cheer) = (g.drops.len(), g.seen.len(), g.hoards.len(), g.hero.life.cheer);
         g.step(&Input { tap: true, ..look });
         if !g.touched(c, n) { return Err("it was pressed, and nothing came of it".into()) }

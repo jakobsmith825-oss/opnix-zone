@@ -206,7 +206,9 @@ fn the_magnet_brings_things_up_and_what_is_buried_is_dug_up() {
             // Whoever is disturbed begins again.
             for _ in 0..5 {
                 if !p.g.hoards.contains(&x) || p.log.died > 0 { break }
-                p.presses(Thing::Hoard(x), x, 20.0).unwrap_or_else(|| panic!("nothing to dig: {:?}", p.g.prompt()));
+let pressed = p.presses(Thing::Hoard(x), x, 20.0);
+                // Digging goes on by itself, and may have come to its end while something else was minded.
+                assert!(pressed.is_some() || !p.g.hoards.contains(&x) || p.log.died > 0, "nothing to dig: {:?}", p.g.prompt());
                 p.works(x);
                 p.waits(1.0);
             }
