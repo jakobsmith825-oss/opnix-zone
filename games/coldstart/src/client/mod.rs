@@ -340,7 +340,7 @@ impl Play {
             self.news.append(&mut game.news);
             // Said once; what is held goes on.
             let a = self.ask;
-            self.ask = Input { go: a.go, run: a.run, crouch: a.crouch, aim: a.aim, fire_held: a.fire_held, melee_held: a.melee_held, gas: a.gas, brake: a.brake, horn: a.horn, jump: a.jump && driving(game), ..Input::default() };
+            self.ask = Input { go: a.go, run: a.run, crouch: a.crouch, aim: a.aim, fire_held: a.fire_held, gas: a.gas, brake: a.brake, horn: a.horn, jump: a.jump && driving(game), ..Input::default() };
         }
         // A brake that is let go of is off.
         if self.steps > 0 { self.ask.jump = false }
@@ -507,7 +507,7 @@ fn to_body(d: &Devices, o: &Options, game: &Game) -> Input {
     let loads = use_loads(d, o, game);
     let free = d.is_pad() && hit(Do::Use) && (loads || game.prompt().is_none());
     Input {
-        go, run: held(Do::Run), crouch: held(Do::Crouch), jump: hit(Do::Jump), dodge: hit(Do::Dodge), fire: hit(Do::Fire), fire_held: held(Do::Fire), aim: held(Do::Aim), melee: hit(Do::Melee), melee_held: held(Do::Melee), reload: hit(Do::Reload) || free,
+        go, run: held(Do::Run), crouch: held(Do::Crouch), jump: hit(Do::Jump), dodge: hit(Do::Dodge), fire: hit(Do::Fire), fire_held: held(Do::Fire), aim: held(Do::Aim), melee: hit(Do::Melee), reload: hit(Do::Reload) || free,
         swap: i8::from(hit(Do::Swap)) - (d.scroll.clamp(-1.0, 1.0) as i8), slot: if hit(Do::First) { Some(0) } else if hit(Do::Second) { Some(1) } else if hit(Do::Blade) { Some(2) } else { None },
         throw: hit(Do::Throw), item: i8::from(hit(Do::ItemNext)), tap: hit(Do::Use) && !loads, other: hit(Do::Other), lamp: hit(Do::Lamp), ..Input::default()
     }

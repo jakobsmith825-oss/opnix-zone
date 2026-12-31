@@ -192,8 +192,9 @@ pub fn settle(c: &mut Chunk) {
     let mut small: Option<Vec<(u32, u32, Vec3, Vec3)>> = None;
     let mut find = |c: &Chunk, at: Vec3, foot: Option<Vec3>| -> Lying {
         let fits = |s: &&Stood| { let size = s.section.half * 2.0; size.cmple(LARGE).all() && s.section.grown(BESIDE).nearest(at).distance(at) < 0.001 };
-        let own = foot.and_then(|f| c.stood.iter().filter(fits).find(|s| { let d = s.section.nearest(f) - f; (d.x * d.x + d.z * d.z).sqrt() < 0.02 && d.y.abs() < BESIDE }));
         let volume = |s: &Stood| s.section.half.max(Vec3::splat(LEAST)).element_product() + s.section.nearest(at).distance(at);
+        // A note by a large stone stands in the box of the stone too, and is not the stone: the smallest is it.
+        let own = foot.and_then(|f| c.stood.iter().filter(fits).filter(|s| { let d = s.section.nearest(f) - f; (d.x * d.x + d.z * d.z).sqrt() < 0.02 && d.y.abs() < BESIDE }).min_by(|a, b| volume(a).total_cmp(&volume(b))));
         if let Some(s) = own.or_else(|| c.stood.iter().filter(fits).min_by(|a, b| volume(a).total_cmp(&volume(b)))) {
             return Lying { section: Section { half: s.section.half.max(Vec3::splat(LEAST)), ..s.section }, layer: s.layer, parts: (s.from..s.to).collect() };
         }

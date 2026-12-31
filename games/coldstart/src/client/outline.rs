@@ -106,7 +106,10 @@ fn find(g: &Game, p: &Prompt, eye: Vec3) -> Of {
         Thing::Gate(c, n) => {
             let s = g.places.shut(c, n);
             let who = key(("gate", c, usize::from(n)));
-            if s.boards > 0 { Of::Shown(vec![key((who, "boards"))]) } else if s.broken { framed(&p.section, eye) } else { Of::Shown(vec![who]) }
+            if s.boards > 0 { Of::Shown(vec![key((who, "boards"))]) } else if s.broken { framed(&p.section, eye) } else if !g.places.made.get(&c).and_then(|k| k.gates.get(usize::from(n))).is_some_and(|g| g.door) {
+                // The bars of a window lie deep in its hole, where a rim would not show: the hole has a frame.
+                framed(&Section { half: (p.section.half - BAR).max(Vec3::splat(BAR)), ..p.section }, eye)
+            } else { Of::Shown(vec![who]) }
         }
         Thing::Car(..) | Thing::Hood(_) | Thing::Boot(_) | Thing::Cap(_) => framed(&p.section, eye),
         Thing::Hold(c, n) => of_land(g, c, g.lies_there(c, |l| l.holds.get(usize::from(n))), p.what, p, eye),

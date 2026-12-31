@@ -333,6 +333,8 @@ impl Game {
                 for (n, (at, _)) in chunk.pages.iter().enumerate() { l.offer(Thing::Page(c, n as u16), Section::square(*at + Vec3::Y * 0.14, Vec3::new(0.18, 0.14, 0.18)), REACH, LOW_MISS, LIES) }
                 for (n, at) in chunk.mess.iter().enumerate() { l.offer(Thing::Mess(c, n as u16), Section::square(*at + Vec3::Y * 0.12, Vec3::new(0.4, 0.14, 0.4)), 2.4, NEAR_MISS, 0.0) }
                 for (n, lamp) in chunk.lamps.iter().enumerate() {
+                    // A light with nothing to be seen of it there (over a string of bulbs, or far up) has no switch.
+                    if chunk.lies.lamps.get(n).is_none_or(|l| l.parts.is_empty()) { continue }
                     if chunk.home(lamp.at).is_some() || c == IVec2::ZERO { l.offer(Thing::Lamp(c, n as u16), boxed(&chunk.lies.lamps, n, lamp.at), 2.9, NEAR_MISS / 2.0, -0.2) }
                 }
                 // Last of all, and never when something is after one: it is in nobody's way.

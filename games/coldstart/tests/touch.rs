@@ -35,7 +35,8 @@ fn finishes(g: &mut Game) -> Vec<News> {
 
 #[test]
 fn every_line_is_used_with_the_button() {
-    let mut left: Vec<Touchy> = TABLE.iter().filter(|r| !r.tap.is_empty()).map(|r| r.what).collect();
+    // A handle is for what it belongs to, and is tried there.
+    let mut left: Vec<Touchy> = TABLE.iter().filter(|r| !r.tap.is_empty() && r.what != Touchy::Handle).map(|r| r.what).collect();
     for seed in [44, 5, 7] {
         let mut g = game(seed);
         let all = all_near(&mut g, IVec2::ZERO, 11);
@@ -71,13 +72,16 @@ fn every_line_is_used_with_the_button() {
     }
     // Those that only secrets are made of are used in tests/secrets.rs.
     left.retain(|w| !matches!(w, Touchy::Hollow | Touchy::RedBook | Touchy::KeyBox | Touchy::Combination | Touchy::PaintedDoor | Touchy::OldLamp | Touchy::HandBell | Touchy::Lift | Touchy::LastStep | Touchy::NumberRadio | Touchy::Organ | Touchy::Plaque | Touchy::GraveLight | Touchy::Shard | Touchy::Handle));
+    for w in &left { says_why(*w) }
     assert!(left.is_empty(), "nobody could use {left:?}");
 }
 
 #[test]
 fn a_shot_does_what_the_table_says() {
     let mut left: Vec<Touchy> = TABLE.iter().filter(|r| r.hit != Does::Speaks).map(|r| r.what).collect();
-    let mut g = game(44);
+    for seed in [44, 5, 7] {
+    if left.is_empty() { break }
+    let mut g = game(seed);
     let all = all_near(&mut g, IVec2::ZERO, 11);
     left.retain(|what| {
         for (spot, t) in all.iter().filter(|(_, t)| t.what == *what && !t.twin).take(14) {
@@ -102,7 +106,9 @@ fn a_shot_does_what_the_table_says() {
         }
         true
     });
+    }
     left.retain(|w| !matches!(w, Touchy::Hollow | Touchy::HandBell));
+    for w in &left { says_why(*w) }
     assert!(left.is_empty(), "no shot meets {left:?}");
 }
 
@@ -235,9 +241,19 @@ fn it_keeps_quiet_in_a_fight_and_when_there_is_something_to_take() {
     let all = all_near(&mut g, IVec2::new(1, 0), 4);
     let (spot, _) = all.iter().find(|(s, t)| t.what == Touchy::Sign && stands_before(&mut g, *s)).copied().expect("a sign");
     assert!(stands_before(&mut g, spot));
-    let at = g.touch_at(spot, &g.touch(spot).expect("it")) - Vec3::Y * 0.5;
+    let foot = g.touch(spot).expect("it").foot;
+    let at = foot + (g.hero.at - foot).with_y(0.0).normalize() * 0.5;
+    let sign = coldstart::sim::deeds::Thing::Touch(spot.0, spot.1);
+    // What is looked at is what is meant, also when something lies beside it.
     g.tell(Tell::Drop(coldstart::sim::loot::Drop { id: 1, what: coldstart::sim::loot::Loot::Item(g.hero.life.blade), at, vel: Vec3::ZERO, had: false, age: 1.0, rests: true }));
-    assert!(g.prompt().is_none_or(|p| p.what != coldstart::sim::deeds::Thing::Touch(spot.0, spot.1)) , "it is in the way of what lies there");
+    assert!(g.prompt().is_some_and(|p| p.what == sign), "one looks at the sign and is offered {:?}", g.prompt());
+    let i = looks_at(&g, at);
+    g.step(&i);
+    assert!(matches!(g.prompt().map(|p| p.what), Some(coldstart::sim::deeds::Thing::Drop(_))), "it is in the way of what lies there: {:?}", g.prompt());
+    // Looked at again, it is the sign again.
+    let i = looks_at(&g, g.touch_at(spot, &g.touch(spot).expect("it")));
+    g.step(&i);
+    assert!(g.prompt().is_some_and(|p| p.what == sign));
 }
 
 #[test]
@@ -255,4 +271,13 @@ fn it_is_written_and_kept() {
     assert!(stands_before(&mut again, spot));
     let heard = said(&presses(&mut again, false));
     assert!(heard.iter().any(|w| w.contains("GO NORTH THE GNOME") && w.contains("TEST")), "{heard:?}");
+}
+
+/// Tells of one that nobody got to where it is and what was offered instead.
+fn says_why(what: Touchy) {
+    let mut g = game(44);
+    let all = all_near(&mut g, IVec2::ZERO, 11);
+    let here: Vec<_> = all.iter().filter(|(_, t)| t.what == what).collect();
+    println!("{what:?}: {} of them", here.len());
+    for (spot, t) in here.into_iter().take(3) { let ok = stands_before(&mut g, *spot); println!("  {spot:?} {t:?} {ok} {:?} {:?}", g.touch_box(*spot, t), g.prompt()) }
 }

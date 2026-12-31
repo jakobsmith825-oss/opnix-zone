@@ -85,7 +85,6 @@ pub struct Input {
     pub fire_held: bool,
     pub aim: bool,
     pub melee: bool,
-    pub melee_held: bool,
     pub dodge: bool,
     pub reload: bool,
     pub swap: i8,
