@@ -124,7 +124,6 @@ To play it from the start as anybody does, use `COLDSTART_SHOW=title` with keys,
 that many frames, `LOOK` and `BACK` turn right and left, and `COLDSTART_SEED=44` picks the new world.
 `COLDSTART_BOT=7` then lets a bot play on by itself, the number being its luck; `tools/playtest/record.sh` films it
 and finds what flickers. Buttons can be held together: `W+LSHIFT+MOUSE2*20`.
-
 `src/sim/pace.rs` counts how long everybody has walked without anything worth telling and brings the next
 thing. Whatever else you put into the world that is worth stopping for should call `Game::worth_telling`, so
 that it is left alone for a while. A new meeting is an entry in `Meeting` and its facts
@@ -132,6 +131,14 @@ that it is left alone for a while. A new meeting is an entry in `Meeting` and it
 (`Game::handles`) and its picture (`src/client/encounters.rs`); it must end by itself. `tests/encounters.rs`
 plays each of them to every end, leaves each of them alone, and walks through several worlds with a watch in
 its hand. `COLDSTART_SHOW=meet:x,z,yaw,pitch,n,fate,seconds,used,metres,hour,back` shows the n-th of them.
+
+`tests/player` is somebody who plays by the rules, with nothing but the buttons: walks, looks, fights, presses
+and drives. `tests/happenings.rs` and `tests/meetings.rs` send them to everything that can happen by the road,
+once each; `cargo test -p coldstart --test meetings everything -- --ignored --nocapture` plays every outcome,
+answered well, badly and not at all, and prints a table (`JOB=` plays one line of it again, `WATCH=1` tells what
+they do). `tests/outside.rs` does the races, vaults, nights, sieges and everybody great.
+`COLDSTART_SHOW=event:n,every,turn,x,z,far,yaw,clock` shows them one after another, each for so many frames, the
+meetings after the happenings; with a turn from 0 on the key is pressed.
 
 Whatever flies, looks or strikes asks `Game::line`, `Game::sees` or `Game::between` (`src/sim/cover.rs`) what is
 in its way: they know cars and the train too, where `Places::ray` and `Places::sees` know only what stands
@@ -145,6 +152,11 @@ gives), a scene in `src/sim/sights.rs`, and, if something of it moves, a few lin
 `tests/places.rs` goes to all of them, touches them, and comes away again; with
 `cargo test -p coldstart --test places where_they -- --ignored --nocapture` it lists where one of each is.
 `tests/strolls.rs` walks 288 km and measures how far one goes before something new shows.
+
+`tests/edges.rs` does all of them wrong: walks off, falls down, sleeps, leaves the world, shoots, burns and
+runs over whoever waits, answers twice and by two at once. Whoever is new and stands there in person belongs
+into `stands_there` in `src/sim/encounters/struck.rs`, so that they mind being shot at; what is still open when
+one ends in the middle (a bid, a promise) into `breaks_off`, and why it ends into `gives_up`.
 
 `tests/loose.rs` plays too: it runs into everything in many worlds, and nobody may get stuck or end up
 inside a wall, and what is seen must be hard.

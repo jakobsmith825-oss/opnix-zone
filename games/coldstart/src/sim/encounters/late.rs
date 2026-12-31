@@ -55,7 +55,7 @@ impl Game {
     pub(super) fn will_hear(&mut self, why: Later, days: u32, many: u16, name: String) {
         self.is_owed(Owed { why, day: self.day() + days, many, times: 0, name });
     }
-    fn is_owed(&mut self, o: Owed) {
+    pub(super) fn is_owed(&mut self, o: Owed) {
         if self.owed.len() >= PROMISES { self.owed.remove(0); }
         self.owed.push(o);
     }
@@ -73,6 +73,10 @@ impl Game {
     /// All that is still to come, for keeping.
     pub(in crate::sim) fn all_owed(&self) -> Vec<Owed> {
         self.owed.iter().cloned().chain(self.encounters.iter().filter_map(|e| self.unmet(e))).take(PROMISES).collect()
+    }
+    /// Whoever is due comes to whoever plays here, without waiting for a quiet moment. True when they do.
+    pub fn somebody_calls_again(&mut self) -> bool {
+        self.calls_again_near(self.hero.at, self.hero.vel)
     }
     /// Somebody who is due comes, if there is a way for them to come. True when they do.
     pub(in crate::sim) fn calls_again_near(&mut self, at: Vec3, vel: Vec3) -> bool {
@@ -125,9 +129,9 @@ impl Game {
             (Deal::Step(_), Act::Waits) => if self.nearest(e.at).1 < FROM { e.n[1] = 35 + e.odd(4, 90) as i16; self.says(e, format!("{FIRST_BID} FOR WHAT IS UNDER THE CLOTH! IT IS WARM! IT MAY BE BREATHING! WHO BIDS?")); self.goes_to(e, Act::Begun) },
             (Deal::Used(who, _), Act::Begun) => {
                 let bid = next_bid(e);
-                // Nobody bids against themself.
-                if e.who == Some(who) { self.tell_one(who, Tell::Refund(vec![Heap { what: Stuff::Token, many: bid }])); return }
-                if let Some(was) = e.who { self.tell_one(was, Tell::Refund(vec![Heap { what: Stuff::Token, many: e.n[0] as u16 }])) }
+                // Whoever bids against themselves would keep the hammer up for ever.
+                if e.who == Some(who) { self.tell_one(who, Tell::Refund(vec![Heap { what: Stuff::Token, many: bid }])); self.says(e, "IT IS YOURS ALREADY. NOBODY BIDS AGAINST THEMSELVES."); return }
+                self.bid_back(e);
                 (e.who, e.n[0], e.t, e.n[3]) = (Some(who), bid as i16, 0.0, 0);
                 self.sounds(Cue::Ding, e.at);
                 self.says(e, format!("{bid} FROM {}! DO I HEAR MORE?", self.name_of(who)));
@@ -135,7 +139,7 @@ impl Game {
             (Deal::Step(_), Act::Begun) => {
                 let more = next_bid(e) as i16;
                 if e.t > OTHERS_AFTER && e.who.is_some() && more <= e.n[1] {
-                    if let Some(was) = e.who.take() { self.tell_one(was, Tell::Refund(vec![Heap { what: Stuff::Token, many: e.n[0] as u16 }])) }
+                    self.bid_back(e);
                     (e.n[0], e.t, e.n[3]) = (more, 0.0, 0);
                     let words = OTHERS[e.odd(50 + more as u32, OTHERS.len() as u32) as usize];
                     self.sounds(Cue::Ding, e.at);
@@ -191,7 +195,7 @@ impl Game {
                     return;
                 };
                 e.at = f.at;
-                if f.health > f.most * GIVES_UP { if self.nearest(e.at).1 > LOST { self.foes.retain(|f| f.id != id); let mut o = Owed { why: Later::Rival, day: self.day() + 1, many: 0, times, name: e.name.clone() }; o.times = o.times.max(1); self.is_owed(o); self.goes_to(e, Act::Over) } return }
+                if f.health > f.most * GIVES_UP { if self.anybody(e.at) > LOST { self.foes.retain(|f| f.id != id); let mut o = Owed { why: Later::Rival, day: self.day() + 1, many: 0, times, name: e.name.clone() }; o.times = o.times.max(1); self.is_owed(o); self.goes_to(e, Act::Over) } return }
                 let at = f.at;
                 if times + 1 >= BEATEN_ENOUGH {
                     self.foes.retain(|f| f.id != id);
@@ -248,13 +252,13 @@ impl Game {
             (Deal::Step(dt), Act::Turns) => {
                 let (one, near) = self.nearest(e.at);
                 if near > THERE * 2.0 && near < 40.0 { self.walks_to(e, one.at, PACE, dt); } else if e.vel != Vec3::ZERO { e.vel = Vec3::ZERO; self.meets_changed = true }
-                if e.t > WAITS { let who = e.who.unwrap_or(0); self.answers_again(e, who, 1) }
+                if e.t > WAITS { let who = self.led_by(e); self.answers_again(e, who, 1) }
             }
             (Deal::Used(who, n), Act::Turns) => self.answers_again(e, who, n),
             _ => {}
         }
     }
-    fn answers_again(&mut self, e: &mut Encounter, who: Who, n: u8) {
+    pub(super) fn answers_again(&mut self, e: &mut Encounter, who: Who, n: u8) {
         let at = e.at;
         e.vel = Vec3::ZERO;
         match (why(e), n) {

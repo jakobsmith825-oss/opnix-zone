@@ -543,6 +543,8 @@ pub struct Game {
     pub encounters: Vec<super::encounters::Encounter>,
     /// Something of them has changed that the others have not been told yet.
     pub(super) meets_changed: bool,
+    /// Which way those of them that walk have in mind.
+    pub(super) strolls: std::collections::HashMap<u32, super::encounters::Stroll>,
     pub pace: super::pace::Pace,
     pub owed: Vec<super::encounters::Owed>,
     pub quests: Vec<Quest>,
@@ -644,7 +646,7 @@ impl Game {
         let mut places = Places::new(save.seed);
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
-            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), encounters: Vec::new(), meets_changed: false, pace: super::pace::Pace::default(), owed: save.owed, quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
+            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), encounters: Vec::new(), meets_changed: false, strolls: std::collections::HashMap::new(), pace: super::pace::Pace::default(), owed: save.owed, quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
             news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, drank: 0, stove: None, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         // Before anything is held against the most there can be.
@@ -1190,7 +1192,7 @@ impl Game {
             }
             Ask::Batter { chunk, gate, harm } => self.batter(chunk, gate, harm, true),
             Ask::Damage { chunk, id, harm } => self.damage(chunk, id, harm),
-            Ask::Blasted { at, reach, element } => { self.breaks(at, reach); self.tell_others(who, Tell::Blast { at, reach, element }) }
+            Ask::Blasted { at, reach, element } => { self.breaks(at, reach); self.blast_strikes(who, at, reach); self.tell_others(who, Tell::Blast { at, reach, element }) }
             Ask::Blow(b) => self.struck(who, &b),
             Ask::Parried { foe } => self.parried(foe),
             Ask::Launch(s) => self.tell_others(who, Tell::Shot(s)),
@@ -1227,7 +1229,7 @@ impl Game {
             Ask::Service { car } => { if let Some(c) = self.cars.iter_mut().find(|c| c.id == car) { c.used = true; c.parts = [1.0; 4]; c.fuel = c.kind.facts().tank } self.show_car(car) }
             Ask::Answer { event } => self.answer(who, event),
             Ask::Meet { id, n, paid } => self.meets_used(who, id, n, paid),
-            Ask::Hire { at, name } => { let level = super::world::level_at(xz(at)).max(self.party_level()); self.befriend(name, crate::data::foes::Kind::Usher, level, at) }
+            Ask::Hire { at, name } => { let level = super::world::level_at(xz(at)).max(self.party_level()); self.befriend(name, crate::data::foes::Kind::Usher, level, at); if let Some(f) = self.foes.last_mut() { f.mind.leader = who } }
             Ask::Accept { mut quest } => {
                 if self.quests.len() >= super::story::MOST_QUESTS || self.quests.iter().any(|q| q.at == quest.at && q.what == quest.what) { return }
                 quest.id = self.new_id();

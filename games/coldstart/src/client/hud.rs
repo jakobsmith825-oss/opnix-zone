@@ -11,6 +11,8 @@ use bevy::prelude::*;
 use oz_engine::canvas::{self, AMBER, BLACK, DIM, Ink, LINE, PALE, SHADE, fade, mix, wrap};
 use oz_input::hands::Devices;
 
+/// Rows from the top that the compass and the clock take up.
+const UNDER_CLOCK: i32 = 46;
 const BAD: Ink = [226, 72, 56, 255];
 /// The share of health below which a friend's bar turns red.
 const LOW: f32 = 0.3;
@@ -205,7 +207,9 @@ impl Hud {
                 News::Shown { by, what } => self.held_up = Some((*by, *what, 0.0)),
                 News::Page(n) => self.page = Some((*n, 0.0)),
                 News::Tale { title, words, radio } => self.tales.push((title, words, *radio, 0.0)),
-                News::Paid { tokens, words } => self.banner = Some((words.clone(), format!("{tokens} TOKENS"), 0.0, AMBER)),
+                // Whoever only thanks says so in their own words.
+                News::Paid { words, .. } if words.is_empty() => {}
+                News::Paid { tokens, words } => self.banner = Some((words.clone(), if *tokens == 0 { String::new() } else { format!("{tokens} TOKENS") }, 0.0, AMBER)),
                 News::Dawn(d) => { self.banner = Some((format!("DAY {}", d + 1), if g.fire_step() == SUNRISE { "THE MORNING. IT CAME." } else { "THE GREY. YOU ARE STILL HERE." }.into(), 0.0, PALE)); self.dawned = 0.0 }
                 News::Siren => { let n = g.tonight(); self.banner = Some((if n == Night::Usual { "THE SIREN" } else { n.facts().name }.into(), n.facts().warning.into(), 0.0, night_ink(n))) }
                 News::Curfew => { let n = g.tonight(); self.banner = Some((n.facts().name.into(), n.facts().begins.into(), 0.0, night_ink(n))) }
@@ -292,9 +296,14 @@ fn tale_box(words: &str, (w, h): (i32, i32), banner: bool) -> [i32; 3] {
     [(h / 2 - tall / 2 - 8).max(if banner { h / 4 + 38 } else { 0 }), long, tall]
 }
 
+/// How far below the little map the lines on what there is to do reach.
+const AIMS_TALL: i32 = 70;
+
 /// The middle of what somebody says in the world, `wide` across: on the screen, and beside the panel of a tale.
 fn said_at(x: i32, [y, wide, tall]: [i32; 3], w: i32, told: Option<[i32; 3]>) -> i32 {
-    let x = x.clamp(wide / 2 + SAID_EDGE, (w - wide / 2 - SAID_EDGE).max(wide / 2 + SAID_EDGE));
+    // At the top right are the little map and what there is to do, and both are written over whatever is there.
+    let right = if y < LITTLE + AIMS_TALL { LITTLE + SAID_EDGE + 16 } else { SAID_EDGE };
+    let x = x.clamp(wide / 2 + SAID_EDGE, (w - wide / 2 - right).max(wide / 2 + SAID_EDGE));
     told.filter(|t| y < t[0] + t[2] && y + tall > t[0]).map_or(x, |t| x.max(12 + t[1] + SAID_EDGE + wide / 2))
 }
 
@@ -399,7 +408,8 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
             let shown = ((s.age * 42.0) as usize).max(1);
             let mut left = shown;
             let wide = lines.iter().map(|l| canvas::width(l)).max().unwrap_or(10);
-            let y0 = (y - lines.len() as i32 * 10 - 6).clamp(30, h - 90);
+            // Under the compass and the clock, never over them.
+            let y0 = (y - lines.len() as i32 * 10 - 6).clamp(UNDER_CLOCK, h - 90);
             let x = said_at(x, [y0 - 4, wide, lines.len() as i32 * 10 + 6], w, told);
             c.rect(x - wide / 2 - 5, y0 - 4, wide + 10, lines.len() as i32 * 10 + 6, fade(BLACK, 0.66));
             for (n, line) in lines.iter().enumerate() { let t: String = line.chars().take(left).collect(); left = left.saturating_sub(line.len()); c.text(x - wide / 2, y0 + n as i32 * 10, 1, PALE, &t) ; }

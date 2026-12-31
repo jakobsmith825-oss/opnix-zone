@@ -129,9 +129,26 @@ pub(super) fn stride(phase: f32, pace: f32, mut s: Stance, arms: f32) -> Stance 
     s
 }
 
-/// What stands by the road is still there.
-fn stays(e: &Event) -> bool {
-    !matches!(e.stage, Stage::Over(_)) || matches!(e.facts().prop, Prop::Grave | Prop::Well | Prop::Statue | Prop::Carousel | Prop::Piano | Prop::Phone | Prop::Vending)
+/// How far one goes from what is done with by the road before it is taken away, in metres.
+const LEFT_BEHIND: f32 = 45.0;
+/// How near another may come before what is left there makes room for it, in metres.
+const ROOM: f32 = 5.0;
+/// How far to the side of where one looks somebody by the road still is seen, as a cosine.
+const LOOKED_AT: f32 = 0.55;
+
+/// What stands by the road stays when it is over, unless it was used up, turned into something or came along:
+/// things until one has gone on, people until one looks away.
+fn stays(e: &Event, eye: Vec3, looks: Vec3) -> bool {
+    use crate::data::happenings::Turn;
+    if !matches!(e.stage, Stage::Over(_)) { return true }
+    if matches!(e.turn, Turn::Mimic | Turn::Bang | Turn::Follows) { return false }
+    match e.facts().prop {
+        Prop::Bike | Prop::Spilt | Prop::Balloon | Prop::Rockets | Prop::Pinned => false,
+        Prop::Drum if e.turn == Turn::Parade => false,
+        Prop::Stranger | Prop::Camper | Prop::Small if matches!(e.turn, Turn::Duel | Turn::Ambush | Turn::Thief) => false,
+        Prop::Stranger | Prop::Camper | Prop::Small => { let to = e.at + Vec3::Y - eye; to.length() < LEFT_BEHIND && to.normalize_or_zero().dot(looks) > LOOKED_AT }
+        _ => e.at.distance(eye) < LEFT_BEHIND,
+    }
 }
 
 /// Out of the ground: the arms come first and feel for something to hold on to, then it pulls.
@@ -654,20 +671,27 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
 
     // ---- What happens by the road ----
     // Whatever stands there comes and goes by way of the ground; it is never just gone.
+    let looks = eye.turn * Vec3::NEG_Z;
     for (e, k) in cast.by_road.values_mut() {
-        let still = game.events.iter().any(|o| o.id == e.id && stays(o));
+        let now = game.events.iter().find(|o| o.id == e.id);
+        if let Some(o) = now { *e = *o }
+        // One that nobody answered goes with its hour; one that is over stays a while.
+        let still = (now.is_some() || matches!(e.stage, Stage::Over(_))) && stays(e, eye.at, looks);
+        // The next one needs the room.
+        let still = still && !(now.is_none() && game.events.iter().any(|o| o.at.distance(e.at) < ROOM));
         *k = (*k + if still { dt } else { -dt } / PROP_EASES).clamp(0.0, 1.0);
         if !still && *k > 0.0 { fx.dust(e.at + Vec3::Y * 0.2, 0.3, dt * 40.0) }
     }
     cast.by_road.retain(|_, (_, k)| *k > 0.0);
-    for e in game.events.iter().filter(|e| stays(e)) { cast.by_road.entry(e.id).and_modify(|o| o.0 = *e).or_insert((*e, 0.01)); }
+    for e in game.events.iter().filter(|e| stays(e, eye.at, looks)) { cast.by_road.entry(e.id).or_insert((*e, 0.01)); }
     for (e, k) in cast.by_road.values().filter(|(e, _)| near(e.at, 110.0)) {
         let there = smooth(*k);
         let p = e.facts().prop;
         let wave = if matches!(p, Prop::Stranger | Prop::Small) { 0.04 * (now * 3.0).sin() } else { 0.0 };
         easel.put(meshes, key(("event", e.id)), key(("prop", p as u8)), Transform::from_translation(e.at - Vec3::Y * 0.5 * (1.0 - there)).with_rotation(Quat::from_rotation_y(e.yaw) * Quat::from_rotation_z(wave)).with_scale(Vec3::new(1.0, there.max(0.02), 1.0)), || props::event(p));
-        let (rgb, power) = match p { Prop::Camper => ([1.0, 0.5, 0.18], 0.9 + 0.15 * (now * 9.0).sin()), Prop::Television => ([0.7, 0.8, 1.0], 0.5 + 0.2 * hash3((now * 9.0) as i32, 1, 1)), Prop::Phone | Prop::Vending | Prop::Carousel => ([1.0, 0.76, 0.45], 0.7), _ => ([1.0, 0.72, 0.42], 0.3) };
+        let (rgb, power) = match p { Prop::Camper => ([1.0, 0.5, 0.18], 0.9 + 0.15 * (now * 9.0).sin()), Prop::Television => ([0.7, 0.8, 1.0], 0.5 + 0.2 * hash3((now * 9.0) as i32, 1, 1)), Prop::Phone | Prop::Vending | Prop::Carousel | Prop::Lift | Prop::Door => ([1.0, 0.76, 0.45], 0.7), Prop::IceCream | Prop::Radio => ([1.0, 0.76, 0.45], 0.2), Prop::Burning => ([1.0, 0.45, 0.14], 1.1 + 0.2 * (now * 11.0).sin()), _ => ([1.0, 0.72, 0.42], 0.3) };
         if p.is_lit() { shines.push(Shine { at: e.at + Vec3::new(0.0, if p == Prop::Phone { 2.2 } else { 0.9 }, 0.0) - Vec3::new(flat(e.yaw + PI).x, 0.0, flat(e.yaw + PI).y) * if p == Prop::Camper { 1.3 } else { 0.7 }, rgb, power, reach: 9.0 }); }
+        if p == Prop::Burning && there > 0.9 && !matches!(e.stage, Stage::Over(_)) { fx.flame(e.at + Vec3::new((now * 3.0).sin() * 0.4, 0.85, (now * 2.3).cos() * 0.2), 0.45, dt) }
         if p == Prop::Camper { let f = flat(e.yaw); fx.flame(e.at + Vec3::new(f.x, 0.05, f.y) * 1.3, 0.3, dt) }
         if e.turn == crate::data::happenings::Turn::Rain && matches!(e.stage, Stage::Runs(_)) { shines.push(Shine { at: e.at + Vec3::Y * 5.0, rgb: [1.0, 0.8, 0.4], power: 1.6, reach: 18.0 }); fx.mote(e.at + Vec3::Y * 5.0, [1.0, 0.8, 0.4], dt * 20.0) }
         if let Stage::Race(_) = e.stage { easel.light(meshes, key(("goal", e.id)), key(("cube", Paint::Glow)), Transform::from_translation(e.goal + Vec3::Y * 20.0).with_scale(Vec3::new(0.3, 40.0, 0.3)), cube(Paint::Glow)) }
