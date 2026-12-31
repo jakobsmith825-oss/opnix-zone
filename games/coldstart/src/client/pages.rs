@@ -1221,7 +1221,8 @@ fn friends(ui: &mut Ui, g: &mut Game, door: Option<AtDoor>, guest: bool) -> (Opt
         if *invite && ui.row(2, x + 250, y + 17, 170, PALE, "COPY A LONG INVITATION", "").accept { wants = Some(Wants::CopyInvite) }
         if *invite && ui.row(3, x + 425, y + 17, 170, PALE, "PASTE THEIR REPLY", "").accept { wants = Some(Wants::PasteReply) }
         if ui.row(4, x + 425, y, 170, PALE, "SHUT THE DOOR", "").accept { wants = Some(Wants::ShutDoor) }
-        let (ink, how) = found(*reach);
+        // (Whoever has a friend in knows that it works.)
+        let (ink, how) = if g.mates.is_empty() { found(*reach) } else { (GOOD, "THEY FOUND IT. THERE IS ROOM FOR FOUR.") };
         ui.c.text(x, y + 47, 1, ink, how);
         y += 64;
     } else {
@@ -1239,7 +1240,7 @@ fn friends(ui: &mut Ui, g: &mut Game, door: Option<AtDoor>, guest: bool) -> (Opt
         ui.c.bold(x + 12, y + 5, 2, ink, &m.name);
         let how = if m.down { "DOWN! GO TO THEM." } else if m.pose.resting { "ASLEEP" } else if let Some((_, seat)) = m.pose.seat { if seat == 0 { "DRIVING" } else { "ALONG FOR THE RIDE" } } else { "ON THEIR FEET" };
         ui.c.text(x + 12, y + 24, 1, if m.down { BAD } else { DIM }, &format!("LEVEL {}   {how}   {} AWAY{}", m.level, distance(m.at.distance(g.hero.at)), pings.iter().find(|p| p.0 == m.id).map_or(String::new(), |p| format!("   {} MS", p.1))));
-        ui.c.bar(x + 12, y + 36, 150, 3, m.pose.health / 100.0, GOOD);
+        ui.c.bar(x + 12, y + 36, 150, 3, m.pose.health, GOOD);
         let base = 20 + u32::from(m.id) * 8;
         let bx = w - 24 - 4 * 92;
         for (n, t) in ["GO TO THEM", if g.wants_to_trade() == Some(m.id) { "YES, TRADE" } else { "TRADE" }, "SHARE ROUNDS", if guest || g.me != 0 { "" } else { "SEND HOME" }].iter().enumerate() { if !t.is_empty() && ui.row(base + n as u32, bx + n as i32 * 92, y + 4, 89, PALE, t, "").accept { act = Some((m.id, n as u8)) } }
