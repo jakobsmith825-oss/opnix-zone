@@ -83,12 +83,12 @@ impl Default for Pace {
 /// What one of the [`HAPPENINGS`] does for whoever meets it, as far as it can be seen from outside.
 pub fn flavour(what: usize) -> Flavour {
     match HAPPENINGS[what % HAPPENINGS.len()].prop {
-        Prop::Stranger | Prop::Pinned | Prop::Camper | Prop::Small => Flavour::People,
-        Prop::Body | Prop::Phone | Prop::Grave | Prop::Television => Flavour::Story,
-        Prop::Crate | Prop::Parachute | Prop::Vending | Prop::Suitcase => Flavour::Loot,
-        Prop::Gramophone | Prop::Well | Prop::Statue | Prop::Carousel | Prop::Balloon => Flavour::Wonder,
-        Prop::Cage | Prop::Nest | Prop::Engine | Prop::ScrapMan => Flavour::Danger,
-        Prop::Piano | Prop::Pram | Prop::Feast | Prop::Jukebox => Flavour::Humour,
+        Prop::Stranger | Prop::Pinned | Prop::Camper | Prop::Small | Prop::BusStop => Flavour::People,
+        Prop::Body | Prop::Phone | Prop::Grave | Prop::Television | Prop::Radio | Prop::Poster => Flavour::Story,
+        Prop::Crate | Prop::Parachute | Prop::Vending | Prop::Suitcase | Prop::Bike | Prop::Spilt | Prop::Burning => Flavour::Loot,
+        Prop::Gramophone | Prop::Well | Prop::Statue | Prop::Carousel | Prop::Balloon | Prop::Choir | Prop::Door | Prop::Lift | Prop::Mirror => Flavour::Wonder,
+        Prop::Cage | Prop::Nest | Prop::Engine | Prop::ScrapMan | Prop::GasBottle => Flavour::Danger,
+        Prop::Piano | Prop::Pram | Prop::Feast | Prop::Jukebox | Prop::Drum | Prop::IceCream | Prop::Rockets => Flavour::Humour,
     }
 }
 

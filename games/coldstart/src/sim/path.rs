@@ -4,13 +4,21 @@ use super::places::{Places, STEP, What};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::{cmp::Reverse, collections::{BinaryHeap, HashMap}};
 
-/// How many places are looked at before giving up.
+/// How many places are looked at before giving up, and how many when it is on another floor (m above or below).
 const MOST: usize = 420;
+const MOST_STAIRS: usize = 1500;
+const FLOOR: f32 = 2.0;
+/// Further off than this (m) it is a hill rather than a house.
+const INDOORS: f32 = 18.0;
 /// What going through a shut door is worth in metres, and each board on it.
 const DOOR: f32 = 5.0;
 const BOARD: f32 = 5.0;
 /// And climbing in at a window rather than walking in at a door.
 const WINDOW: f32 = 3.5;
+
+/// How far to the side of a step (m) room is looked for where there is none ahead, and how near to it is there.
+const ASIDE: [f32; 2] = [0.3, -0.3];
+const THERE: f32 = 0.12;
 
 /// A way there: places to go to one after another. A gate that is in the way is named with the
 /// place in front of it.
@@ -23,7 +31,7 @@ pub struct Way {
 
 /// Looks for a way. One that does not get all the way ends where it came nearest.
 pub fn find(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks: bool) -> Way {
-    find_far(places, from, to, wide, tall, breaks, Looks { most: MOST, windows: true })
+    find_far(places, from, to, wide, tall, breaks, Looks { most: if (from.y - to.y).abs() > FLOOR && Vec2::new(from.x - to.x, from.z - to.z).length() < INDOORS { MOST_STAIRS } else { MOST }, windows: true })
 }
 
 /// How hard somebody looks for a way.
@@ -125,7 +133,18 @@ pub fn find_far(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, bre
                         through = hit;
                         p = Vec3::new(want.x + d.x, at.y, want.y + d.y);
                     }
-                    _ => continue,
+                    // An open doorway seldom lies where the steps fall: a little to the side there may be room.
+                    _ => {
+                        let across = Vec2::new(d.y, d.x);
+                        let beside = ASIDE.iter().find_map(|k| {
+                            let (a, _) = places.walk(at, across * *k, wide, tall, STEP);
+                            let to = want + across * *k;
+                            let (b, _) = places.walk(a, to - Vec2::new(a.x, a.z), wide, tall, STEP);
+                            (Vec2::new(b.x, b.z).distance(to) < THERE).then_some(b)
+                        });
+                        let Some(b) = beside else { continue };
+                        p = b;
+                    }
                 }
             }
             let floor = places.support(p + Vec3::Y * 0.1, wide * 0.8, STEP);

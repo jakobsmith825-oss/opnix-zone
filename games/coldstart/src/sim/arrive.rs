@@ -99,11 +99,19 @@ impl Game {
     /// Whether somebody would see it if a thing changed there: near enough, in front of them, and
     /// with nothing in between.
     pub fn witnessed(&self, at: Vec3) -> bool {
+        self.sees_it(at, AT_ONES_BACK)
+    }
+    /// Whether anybody has it before their eyes: what stands right behind them is not seen.
+    pub(super) fn looked_at(&self, at: Vec3) -> bool {
+        self.sees_it(at, 0.0)
+    }
+    /// Whether anybody sees something there, or has it this near (m) behind them.
+    fn sees_it(&self, at: Vec3, back: f32) -> bool {
         let far = self.sight();
         let sees = |eye: Vec3, yaw: f32, pitch: f32| {
             let d = at + Vec3::Y * 1.2 - eye;
             let long = xz(d).length();
-            long < far && (long < AT_ONES_BACK || xz(look(yaw, pitch)).normalize_or_zero().dot(xz(d) / long) > IN_FRONT) && self.places.sees(eye, at + Vec3::Y * 1.2)
+            long < far && (long < back || xz(look(yaw, pitch)).normalize_or_zero().dot(xz(d) / long) > IN_FRONT) && self.places.sees(eye, at + Vec3::Y * 1.2)
         };
         sees(self.hero.eye(), self.hero.yaw, 0.0) || self.mates.iter().any(|m| sees(m.at + Vec3::Y * 1.6, m.pose.yaw, 0.0))
     }

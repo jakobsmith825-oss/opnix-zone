@@ -160,6 +160,8 @@ impl Game {
         /// Seconds of grace after it turns.
         const GRACE: f32 = 0.55;
         const RED: f32 = 2.6;
+        /// It is told to nobody for ever: after so many turns of the light she has had enough.
+        const TURNS_MOST: i16 = 36;
         let green = 2.2 + e.odd(e.n[1] as u32 + 11, 20) as f32 * 0.1;
         match (d, e.act) {
             (Deal::Step(_), Act::Waits) => if self.nearest(e.at).1 < FROM { self.says(e, "GREEN!"); self.goes_to(e, Act::Begun) },
@@ -177,7 +179,7 @@ impl Game {
                     let moved: Vec<One> = self.ones().into_iter().filter(|o| !o.down && xz(o.at - e.at).length() < FROM && o.pace() > MOVES).collect();
                     for o in moved { self.zaps(o.at, 15.0); e.n[2] += 1 }
                 }
-                if self.nearest(e.at).1 > FROM * 1.8 { self.closes(e, "RED. GREEN. RED. NOBODY. IT STARTS AGAIN.") }
+                if self.nearest(e.at).1 > FROM * 1.8 || e.n[1] > TURNS_MOST { self.closes(e, "RED. GREEN. RED. NOBODY. IT STARTS AGAIN.") }
             }
             (Deal::Used(who, _), Act::Waits | Act::Begun) => match e.fate {
                 0 => { self.pays(e.at, 2, if e.n[2] == 0 { Rare::Fine } else { Rare::Good }, 100.0); self.closes(e, "OH. YOU WON. NOBODY SAID WHAT HAPPENS THEN.") }
@@ -362,13 +364,14 @@ impl Game {
                 if e.t > SHOWN + many * SWAP { self.says(e, "WELL? WHERE IS IT?"); self.goes_to(e, Act::Turns) }
             }
             (Deal::Used(who, n), Act::Turns) => {
+                // Where it is now: after this the round is another, and so are its cups.
+                let right = usize::from(n.max(1)) - 1 == ball(e);
                 e.n[2] += 1;
                 let again = |g: &mut Self, e: &mut Encounter, words: &str| if e.n[2] >= CUP_ROUNDS { g.closes(e, words) } else { g.says(e, words); g.goes_to(e, Act::Ends) };
                 if n == 4 {
                     if e.fate == 1 { self.spills(e.at, Stuff::Token, 110); self.thank(e.at, 80.0); self.closes(e, "A BALL. AND ANOTHER BALL. AND AN ACE. ALL RIGHT! ALL RIGHT! TAKE IT!") } else { let at = e.spot(3); let f = self.lets_out(e, Kind::Magician, 0, at, who); f.health = f.most; self.closes(e, "THERE IS NOTHING UP MY SLEEVE. THERE WAS NEVER ANYTHING UP MY SLEEVE. OUTSIDE. NOW.") }
                     return;
                 }
-                let right = usize::from(n.max(1)) - 1 == ball(e);
                 match (e.fate, right) {
                     (1, _) => again(self, e, "NOT THERE EITHER? HOW STRANGE. THE HAND IS QUICKER THAN THE LENS."),
                     (0, true) => { self.spills(e.at, Stuff::Token, CUP_STAKE * 2 + 15); self.sounds(Cue::Good, e.at); again(self, e, "THERE IT IS! EVERY TIME, THERE IT IS!") }

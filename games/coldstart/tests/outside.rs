@@ -377,7 +377,7 @@ fn a_house_is_boarded_up_and_besieged() {
         }
         assert!(!boarded.is_empty() && p.g.hero.life.bag.has(Stuff::Wood) < wood, "nothing can be boarded up");
         // They hear it, every few seconds, for the whole night.
-        for n in 0..360 { if p.log.died > 0 || p.log.dawns > 0 { break } if n % 8 == 0 { p.step(Input { slot: Some(0), ..Input::default() }, None); p.waits(0.5); p.step(Input { fire: true, fire_held: true, ..Input::default() }, None) } p.waits(1.0) }
+        for n in 0..360 { if p.log.died > 0 || p.log.dawns > 0 { break } if n % 8 == 0 { p.step(Input { slot: Some(0), ..Input::default() }, None); p.waits(0.5); p.step(Input { fire: true, fire_held: true, ..Input::default() }, None) } p.waits(1.0); if std::env::var("NIGHTS").is_ok() && n % 6 == 0 { println!("{n} hero {:.0} hurt {:.0} near {:?}", p.hero(), p.log.hurt, p.g.foes.iter().filter(|f| f.alive() && f.awake() && p.far(f.at) < 30.0).map(|f| format!("{:?} {:?} {:.0}m y{:.0}{}", f.kind, f.mood, p.far(f.at), f.at.y - p.hero().y, if f.mind.way.through.is_some() { " through" } else { "" })).collect::<Vec<_>>()) } }
         let left = boarded.iter().filter(|n| p.g.places.shut(c, **n).boards > 0).count();
         println!("siege at home: {} of {} still boarded, {} felled, hurt {:.0}, downs {}, died {}", left, boarded.len(), p.log.felled.len(), p.log.hurt, p.log.downs, p.log.died);
         lived += usize::from(p.log.died == 0);
@@ -444,5 +444,36 @@ fn where_to_film() {
         p.waits(0.1);
         let free = (0..16).map(|n| n as f32 * std::f32::consts::TAU / 16.0).max_by_key(|a| (1..40).take_while(|m| { let q = at + Vec3::new(-a.sin(), 0.0, -a.cos()) * *m as f32; p.g.places.blocked(q + Vec3::Y * 0.5, 0.5, 1.5).is_none() && (p.g.places.ground(q.x, q.z) - at.y).abs() < 1.0 }).count()).unwrap_or(0.0);
         println!("{land:?} {:.0},{:.0},{free:.2}", at.x, at.z);
+    }
+}
+
+#[test]
+#[ignore = "a measurement"]
+fn how_far_a_look_goes() {
+    use coldstart::sim::path::{Looks, find_far};
+    for luck in 0..3 {
+        let mut p = Player::at(SEED, 200.0, in_land(SEED, [Land::Homes, Land::City, Land::Farms][luck as usize], false), 120 + luck);
+        goes_in(&mut p);
+        let h = p.hero();
+        let k = p.g.places.chunk(chunk_of(h));
+        let home = k.home(h + Vec3::Y).map(|h| h.1.clone()).expect("a house");
+        let below = Vec3::new(h.x, p.g.places.support(Vec3::new(h.x, home.min.y + 0.6, h.z), 0.3, 1.0), h.z);
+        // Every place on every floor of it: from out there and from below.
+        let floors = ((home.max.y - home.min.y) / 3.2).floor() as i32;
+        let out = Vec3::new(home.min.x - 4.0, p.g.places.ground(home.min.x - 4.0, h.z), h.z);
+        for (from, at) in [("below", h), ("out", out)] { for floor in 0..floors { for most in [700, 1500, 9000] {
+            let (mut all, mut got, mut t) = (0, 0, std::time::Duration::ZERO);
+            for x in 0..10 { for z in 0..10 {
+                let q = home.min + (home.max - home.min) * Vec3::new((x as f32 + 0.5) / 10.0, 0.0, (z as f32 + 0.5) / 10.0);
+                let q = Vec3::new(q.x, p.g.places.support(Vec3::new(q.x, home.min.y + 0.8 + 3.2 * floor as f32, q.z), 0.3, 0.8), q.z);
+                if q.y < home.min.y + 3.2 * floor as f32 || p.g.places.blocked(q + Vec3::Y * 0.3, 0.35, 1.4).is_some() { continue }
+                all += 1;
+                let now = std::time::Instant::now();
+                let w = find_far(&p.g.places, at, q, 0.35, 1.8, true, Looks { most, windows: true });
+                t += now.elapsed();
+                got += usize::from(w.through.is_some() || w.points.last().is_some_and(|e| e.distance(q) < 1.6));
+            } }
+            println!("floor {floor} from {from}, at most {most}: {got} of {all}, {:?} each", t / all.max(1));
+        } } }
     }
 }

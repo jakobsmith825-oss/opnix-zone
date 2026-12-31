@@ -375,7 +375,7 @@ impl Game {
         !Self::in_sanctuary(at) && self.places.blocked(at + Vec3::Y * 0.4, 0.8, 1.6).is_none() && self.places.at(at).is_some_and(|k| k.home(at + Vec3::Y * 0.5).is_none()) && self.cars.iter().all(|c| c.at.distance(at) > ASIDE)
     }
     /// Whether one can get out of there toward somewhere, and is not shut in behind a wall.
-    fn can_walk(&self, from: Vec3, to: Vec3) -> bool {
+    pub(super) fn can_walk(&self, from: Vec3, to: Vec3) -> bool {
         const PART: f32 = 14.0;
         const NEAR: f32 = 2.5;
         let d = xz(to - from);
@@ -423,12 +423,20 @@ impl Game {
         let f = &HAPPENINGS[what];
         let id = self.new_id();
         let turn = turn.unwrap_or_else(|| f.turns[self.rng.below(f.turns.len())]);
-        let e = Event { id, what: what as u8, turn, call: self.rng.below(f.calls.len()) as u8, at, yaw: self.rng.range(0.0, TAU), stage: Stage::Waits, goal: at };
+        let e = Event { id, what: what as u8, turn, call: self.rng.below(f.calls.len()) as u8, at, yaw: self.faces_one(at), stage: Stage::Waits, goal: at };
         self.events.push(e);
         self.worth_telling(at);
         self.tell(Tell::Speech { at: at + Vec3::Y * 1.9, words: e.calls().into() });
         self.tell(Tell::Cue { cue: e.cue(), at });
         self.tell_events();
+    }
+
+    /// Which way something by the road is turned: more or less toward whoever is nearest. A telephone, a screen or a
+    /// machine that shows its back is a box.
+    fn faces_one(&mut self, at: Vec3) -> f32 {
+        const MORE_OR_LESS: f32 = 0.5;
+        let near = self.everybody().min_by(|a, b| a.distance(at).total_cmp(&b.distance(at))).unwrap_or(at);
+        toward(xz(near - at)) + self.rng.range(-MORE_OR_LESS, MORE_OR_LESS)
     }
 
     fn tell_events(&mut self) {

@@ -42,6 +42,8 @@ const FAR_LOOKS: usize = 9000;
 #[derive(Default, Debug)]
 pub struct Log {
     pub said: Vec<String>,
+    /// The same, and where it came from.
+    pub voices: Vec<(Vec3, String)>,
     pub toasts: Vec<String>,
     pub cues: Vec<Cue>,
     pub got: Vec<Loot>,
@@ -183,7 +185,7 @@ impl Player {
         let mut moved = false;
         for n in std::mem::take(&mut self.g.news) {
             match n {
-                News::Speech { words, .. } => self.log.said.push(words),
+                News::Speech { at, words, .. } => { self.log.said.push(words.clone()); self.log.voices.push((at, words)) }
                 News::Toast(t) => self.log.toasts.push(t),
                 News::Cue(c) | News::CueAt(c, _) => self.log.cues.push(c),
                 News::Got(l) => self.log.got.push(l),
@@ -404,6 +406,31 @@ impl Player {
             }
             self.step(i, Some(at));
             if n % 90 == 89 { near = (near - 0.4).max(0.5) }
+        }
+        None
+    }
+
+    /// Goes after something that may move and presses once the words for it are there. Those words, or none
+    /// when it is gone or it takes too long.
+    pub fn catches(&mut self, seconds: f32, mut what: impl FnMut(&Game) -> Option<(Thing, Vec3)>) -> Option<Prompt> {
+        /// Steps the words have to stand there: of several close together the right ones.
+        const SURE: u32 = 5;
+        let mut left = (seconds / STEP) as u32;
+        let mut read = 0;
+        while left > 0 {
+            if self.threat().is_none() || self.n.is_multiple_of(4) { left -= 1 }
+            if self.log.died > 0 { return None }
+            let (thing, at) = what(&self.g)?;
+            if self.g.hero.down.is_some() { self.step(Input::default(), None); continue }
+            read = if self.g.prompt().is_some_and(|p| p.what == thing) { read + 1 } else { 0 };
+            if read > SURE {
+                let p = self.g.prompt();
+                self.log.prompts.extend(p.iter().map(|p| p.tap.clone()));
+                self.step(Input { tap: true, hold: true, ..Input::default() }, Some(at));
+                self.step(Input::default(), Some(at));
+                return p;
+            }
+            if self.far(at) > 1.4 && (read == 0 || self.far(at) > 2.2) { self.goes(at, 1.3); } else { let mut i = Input::default(); let look = self.minds_itself(&mut i); self.step(i, look.or(Some(at))) }
         }
         None
     }

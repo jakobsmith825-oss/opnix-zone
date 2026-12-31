@@ -523,6 +523,8 @@ pub struct Game {
     pub encounters: Vec<super::encounters::Encounter>,
     /// Something of them has changed that the others have not been told yet.
     pub(super) meets_changed: bool,
+    /// Which way those of them that walk have in mind.
+    pub(super) strolls: std::collections::HashMap<u32, super::encounters::Stroll>,
     pub pace: super::pace::Pace,
     pub owed: Vec<super::encounters::Owed>,
     pub quests: Vec<Quest>,
@@ -612,7 +614,7 @@ impl Game {
         let mut places = Places::new(save.seed);
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
-            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), encounters: Vec::new(), meets_changed: false, pace: super::pace::Pace::default(), owed: save.owed, quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
+            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), encounters: Vec::new(), meets_changed: false, strolls: std::collections::HashMap::new(), pace: super::pace::Pace::default(), owed: save.owed, quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
             news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         // Before anything is held against the most there can be.
@@ -1260,7 +1262,7 @@ impl Game {
             Tell::Tale(n, beat) => self.tale(n, beat),
             Tell::Events(e) => self.events = e,
             Tell::Encounters(e) => self.encounters = e,
-            Tell::Shoved { at, reach, harm, push } => self.shoved(at, reach, harm, push),
+            Tell::Shoved { at, reach, harm, push } => self.feels_shove(at, reach, harm, push),
             Tell::Shot(s) => self.shots.push(s),
             Tell::Patch(p) => { self.patches.push(p); if p.what == Stuff::Firebomb { self.news.push(News::CueAt(Cue::Burn, p.at)) } }
             Tell::Blast { at, reach, element } => self.news.push(News::Blast { at, reach, element }),

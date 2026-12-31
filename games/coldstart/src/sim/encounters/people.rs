@@ -117,7 +117,7 @@ impl Game {
         match (d, e.act) {
             (Deal::Step(dt), Act::Waits | Act::Begun) => {
                 let (one, near) = self.nearest(e.at);
-                if self.witnessed(e.at) { if e.vel != Vec3::ZERO { e.vel = Vec3::ZERO; self.meets_changed = true } } else if near > AT_ONES_NECK {
+                if self.looked_at(e.at) { if e.vel != Vec3::ZERO { e.vel = Vec3::ZERO; self.meets_changed = true } } else if near > AT_ONES_NECK {
                     self.walks_to(e, one.at, PACE, dt);
                     if (e.age / STEPS).floor() > ((e.age - dt) / STEPS).floor() { self.sounds(Cue::StepHard, e.at) }
                 } else { self.asked_what(e, one.who, true); return }

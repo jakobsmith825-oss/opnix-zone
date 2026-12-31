@@ -74,6 +74,10 @@ impl Game {
     pub(in crate::sim) fn all_owed(&self) -> Vec<Owed> {
         self.owed.iter().cloned().chain(self.encounters.iter().filter_map(|e| self.unmet(e))).take(PROMISES).collect()
     }
+    /// Whoever is due comes to whoever plays here, without waiting for a quiet moment. True when they do.
+    pub fn somebody_calls_again(&mut self) -> bool {
+        self.calls_again_near(self.hero.at, self.hero.vel)
+    }
     /// Somebody who is due comes, if there is a way for them to come. True when they do.
     pub(in crate::sim) fn calls_again_near(&mut self, at: Vec3, vel: Vec3) -> bool {
         let day = self.day();
