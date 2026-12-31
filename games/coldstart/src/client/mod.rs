@@ -160,6 +160,8 @@ pub struct Play {
     film: film::View,
     /// Somebody who plays the whole of it by themselves (`COLDSTART_BOT=story`).
     player: Option<Box<crate::player::Player>>,
+    /// Who looks whether the laws of the world hold (`COLDSTART_LAWS=1`): what is broken stands in the log.
+    watch: Option<Box<crate::laws::Watch>>,
     /// Seconds left in which everything goes slowly, and how slowly.
     slow: (f32, f32),
     /// Knocks the eye still feels: how far it is leant over, and how far it is drawn in.
@@ -190,7 +192,7 @@ impl Play {
     fn new() -> Self {
         Self {
             game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), beams: Vec::new(), outside: false, grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, prompt: None, aims: 0.0, runs: 0.0, taught: false, black: 1.0, land: false, waited: 0.0, quit: false, kept: 0.0, writer: saves::Writer::default(), still: false, film: film::View::default(), player: None, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, turns_in: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, prompt: None, aims: 0.0, runs: 0.0, taught: false, black: 1.0, land: false, waited: 0.0, quit: false, kept: 0.0, writer: saves::Writer::default(), still: false, film: film::View::default(), player: None, watch: None, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, turns_in: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -212,6 +214,7 @@ impl Play {
         if let Some(k) = self.desk.lives.get(self.slot).and_then(Option::as_ref) { game.remember(k.world.trades.clone()); game.met |= k.world.met }
         self.look = Vec2::new(game.hero.yaw, 0.0);
         self.game = Some(game);
+        self.watch = std::env::var_os("COLDSTART_LAWS").map(|_| Box::default());
         (self.on, self.black, self.open, self.build, self.owed, self.ask, self.kept) = (true, 1.0, None, None, 0.0, Input::default(), 0.0);
         (self.land, self.waited) = (false, 0.0);
         self.desk.map = None;
@@ -349,6 +352,10 @@ impl Play {
                 _ => game.step(&self.ask),
             }
             self.steps += 1;
+            if let Some(w) = &mut self.watch {
+                w.looks(game, STEP);
+                for b in w.broken.drain(..) { error!("A LAW IS BROKEN: {:?} at {:.1} in step {}: {}", b.law, b.at, b.step, b.what) }
+            }
             if let Some(p) = &mut self.player {
                 let before = p.story.len();
                 p.hears(&game.news);
