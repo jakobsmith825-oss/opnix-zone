@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 /// How many lives there is room for.
 pub const LIVES: usize = 5;
 /// Raised whenever what is written changes.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
+/// The first of which the land is made as it is now, with the places to come across in it.
+const SAME_LAND: u32 = 6;
 /// Those before it are the same, without what a world has at its end since: read with nothing in it.
-const BEFORE: [u32; 4] = [1, 2, 3, 4];
+const BEFORE: [u32; 5] = [1, 2, 3, 4, 5];
 /// More than enough nothing for all of that.
 const NOTHING: usize = 128;
 const MARK: &[u8; 4] = b"COLD";
@@ -29,8 +31,9 @@ pub fn read(dir: &Path, n: usize) -> Option<Kept> {
     [path(dir, n), path(dir, n).with_extension("before")].iter().find_map(|p| {
         let all = std::fs::read(p).ok()?;
         let all = all.strip_prefix(MARK)?;
-        let all = BEFORE.iter().chain([&VERSION]).find_map(|v| all.strip_prefix(&v.to_le_bytes()))?;
-        let k: Kept = bincode::deserialize(all).ok().or_else(|| { let mut old = all.to_vec(); old.extend([0; NOTHING]); bincode::deserialize(&old).ok() })?;
+        let (version, all) = BEFORE.iter().chain([&VERSION]).find_map(|v| Some((*v, all.strip_prefix(&v.to_le_bytes())?)))?;
+        let mut k: Kept = bincode::deserialize(all).ok().or_else(|| { let mut old = all.to_vec(); old.extend([0; NOTHING]); bincode::deserialize(&old).ok() })?;
+        if version < SAME_LAND { k.world.after_the_land_changed() }
         k.life.is_whole().then_some(k)
     })
 }
@@ -46,6 +49,11 @@ pub fn write(dir: &Path, n: usize, k: &Kept) -> std::io::Result<()> {
     std::fs::rename(new, to)
 }
 
+/// Which life was written down last: the one to go on with.
+pub fn latest(dir: &Path) -> Option<usize> {
+    (0..LIVES).filter_map(|n| Some((std::fs::metadata(path(dir, n)).ok()?.modified().ok()?, n))).max().map(|(_, n)| n)
+}
+
 /// Puts a life aside: it can be had back by hand.
 pub fn forget(dir: &Path, n: usize) -> std::io::Result<()> {
     let _ = std::fs::remove_file(path(dir, n).with_extension("before"));
@@ -55,6 +63,51 @@ pub fn forget(dir: &Path, n: usize) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_goes_on_with_whoever_was_played_last() {
+        use std::time::{Duration, SystemTime};
+        let dir = std::env::temp_dir().join(format!("coldstart-latest-{}", std::process::id()));
+        assert_eq!(latest(&dir), None);
+        let k = Kept { life: Life::new("ROWAN"), world: WorldSave::default() };
+        for n in [0, 2, 4] { write(&dir, n, &k).unwrap() }
+        for (n, ago) in [(0, 50), (2, 10), (4, 90)] {
+            let file = std::fs::File::options().write(true).open(path(&dir, n)).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(ago)).unwrap();
+        }
+        assert_eq!(latest(&dir), Some(2));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_old_world_forgets_what_has_another_number_now_and_keeps_what_was_built() {
+        use crate::{data::recipes::Works, sim::{pastime::{MAST, VAULT}, places::{Changed, Placed, Shut}}};
+        let dir = std::env::temp_dir().join(format!("coldstart-land-{}", std::process::id()));
+        let built = Placed { id: 3, what: Works::Chest, at: glam::Vec3::ONE, turn: 1, health: 50.0, on: false, heaps: Vec::new(), items: Vec::new() };
+        let boards = Shut { open: false, broken: false, boards: 2, health: 90.0 };
+        let mut c = Changed { placed: vec![built.clone()], dark: vec![1], cleared: vec![2], taken: vec![0], driven: vec![4], quiet: Some(5), ..Changed::default() };
+        c.opened.extend([(0, 1), (7, 2), (VAULT, 3), (MAST, 4)]);
+        c.gates.insert(2, boards);
+        let only_looted = Changed { opened: [(4, 1)].into(), ..Changed::default() };
+        let stash = (vec![4_u16, 5], Vec::new());
+        let world = WorldSave { seed: 5, stash: stash.clone(), changed: vec![(glam::IVec2::ONE, c.clone()), (glam::IVec2::ZERO, only_looted)], ..WorldSave::default() };
+        let k = Kept { life: Life::new("ROWAN"), world };
+        // Of today, nothing is lost.
+        write(&dir, 0, &k).unwrap();
+        assert_eq!(read(&dir, 0).unwrap().world.changed, k.world.changed);
+        // The same, written before.
+        let mut old = std::fs::read(path(&dir, 0)).unwrap();
+        old[MARK.len()..MARK.len() + 4].copy_from_slice(&(SAME_LAND - 1).to_le_bytes());
+        std::fs::write(path(&dir, 0), old).unwrap();
+        let w = read(&dir, 0).unwrap().world;
+        assert_eq!(w.stash.0, stash.0);
+        assert_eq!(w.changed.len(), 1);
+        let now = &w.changed[0].1;
+        assert_eq!((&now.placed, now.gates.get(&2), &now.driven, now.quiet), (&vec![built], Some(&boards), &c.driven, c.quiet));
+        assert_eq!(now.opened.keys().copied().collect::<Vec<_>>(), [VAULT, MAST]);
+        assert!(now.dark.is_empty() && now.cleared.is_empty() && now.taken.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_life_comes_back_and_a_broken_file_does_no_harm() {

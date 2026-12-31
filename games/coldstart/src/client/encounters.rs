@@ -133,7 +133,7 @@ fn hideout(n: usize) -> BlockModel {
         0 => b().cylinder(P::Rust, [0.0, 0.5, 0.0], [0.7, 1.0, 0.7]).cylinder(P::Iron, [0.0, 0.3, 0.0], [0.73, 0.05, 0.73]).cylinder(P::Iron, [0.0, 0.7, 0.0], [0.73, 0.05, 0.73]),
         1 => b().cube(P::Oak, [0.0, 0.5, 0.0], [1.0, 1.0, 0.9]).cube(P::Walnut, [0.0, 0.5, -0.46], [1.02, 0.12, 0.02]).segment(P::Walnut, [-0.46, 0.06, -0.47], [0.46, 0.94, -0.47], 0.08),
         2 => b().cube(P::Green, [0.0, 1.02, -0.47], [0.2, 0.03, 0.02]).cube(P::Teal, [0.0, 0.52, 0.0], [0.75, 0.95, 0.8]).cube(P::Navy, [0.0, 1.04, 0.0], [0.82, 0.1, 0.88]).cylinder(P::Dark, [0.38, 0.1, 0.3], [0.2, 0.08, 0.2]).rotated([0.0, 0.0, 90.0]),
-        3 => b().cube(P::Navy, [0.0, 0.35, 0.0], [1.7, 0.4, 0.8]).cube(P::Navy, [0.0, 0.75, 0.35], [1.7, 0.6, 0.2]).cube(P::Navy, [-0.8, 0.6, 0.0], [0.2, 0.4, 0.8]).cube(P::Navy, [0.8, 0.6, 0.0], [0.2, 0.4, 0.8]).cube(P::Mustard, [0.3, 0.65, 0.05], [0.4, 0.36, 0.14]),
+        3 => b().cube(P::Carpet, [0.0, 0.35, 0.0], [1.7, 0.4, 0.8]).cube(P::Navy, [0.0, 0.75, 0.35], [1.7, 0.6, 0.2]).cube(P::Navy, [-0.8, 0.6, 0.0], [0.2, 0.4, 0.8]).cube(P::Navy, [0.8, 0.6, 0.0], [0.2, 0.4, 0.8]).cube(P::Mustard, [0.3, 0.65, 0.05], [0.4, 0.36, 0.14]),
         _ => { let mut m = b(); for i in 0..5 { let a = i as f32 * 1.26; m = m.cylinder(P::Dark, [a.sin() * 0.12, 0.13 + i as f32 * 0.22, a.cos() * 0.12], [0.8, 0.22, 0.8]) } m }
     }
 }
@@ -175,13 +175,13 @@ fn house() -> BlockModel {
 fn leg() -> BlockModel { b().segment(P::Oak, [0.0; 3], [0.0, -1.0, 0.0], 0.26).cube(P::Walnut, [0.0, -1.0, 0.0], [0.36, 0.2, 0.36]) }
 fn foot() -> BlockModel { b().segment(P::Oak, [0.0; 3], [0.0, -1.0, 0.0], 0.2).cube(P::Coral, [0.0, -1.02, -0.12], [0.4, 0.18, 0.66]) }
 fn bell(p: P) -> BlockModel { b().cone(p, [0.0, -0.3, 0.0], [0.62, 0.7, 0.62]).cylinder(p, [0.0, -0.6, 0.0], [0.66, 0.08, 0.66]).cylinder(P::Iron, [0.0, 0.03, 0.0], [0.1, 0.12, 0.1]).cube(P::Dark, [0.0, -0.68, 0.0], [0.1, 0.12, 0.1]) }
-fn coffin() -> BlockModel { b().cube(P::Walnut, [0.0, 0.0, 0.0], [0.7, 0.42, 1.95]).cube(P::Oak, [0.0, 0.23, 0.0], [0.6, 0.06, 1.8]).cube(P::Gold, [0.0, 0.27, -0.3], [0.3, 0.02, 0.05]).cube(P::Gold, [0.0, 0.27, -0.2], [0.05, 0.02, 0.4]).shard(P::White, [0.05, 0.3, 0.35], [0.3, 0.14, 0.26]) }
+fn coffin() -> BlockModel { b().cube(P::Walnut, [0.0, 0.0, 0.0], [0.7, 0.42, 1.95]).cube(P::Oak, [0.0, 0.23, 0.0], [0.6, 0.06, 1.8]).cube(P::Gold, [0.0, 0.27, -0.3], [0.3, 0.02, 0.05]).cube(P::Gold, [0.0, 0.27, -0.2], [0.05, 0.02, 0.4]).shard(P::Snow, [0.05, 0.3, 0.35], [0.3, 0.14, 0.26]) }
 fn arch() -> BlockModel {
     let mut m = b().segment(P::Linen, [-1.1, 0.0, 0.0], [-1.1, 2.2, 0.0], 0.09).segment(P::Linen, [1.1, 0.0, 0.0], [1.1, 2.2, 0.0], 0.09);
     for i in 0..12 { let at = |k: usize| { let a = k as f32 / 12.0 * PI; [a.cos() * -1.1, 2.2 + a.sin() * 0.7, 0.0] }; m = m.segment(P::Linen, at(i), at(i + 1), 0.09); let p = at(i); m = m.shard([P::Rose, P::Glow, P::Blush][i % 3], [p[0], p[1], -0.05], [0.2, 0.2, 0.2]) }
     m
 }
-fn dress() -> BlockModel { b().cone(P::White, [0.0, 0.5, 0.0], [1.0, 1.05, 1.0]).cone(P::Linen, [0.0, 1.62, 0.12], [0.5, 0.7, 0.42]).shard(P::Rose, [0.0, 1.05, -0.3], [0.26, 0.2, 0.2]) }
+fn dress() -> BlockModel { b().cone(P::Snow, [0.0, 0.5, 0.0], [1.0, 1.05, 1.0]).cone(P::Linen, [0.0, 1.62, 0.12], [0.5, 0.7, 0.42]).shard(P::Rose, [0.0, 1.05, -0.3], [0.26, 0.2, 0.2]) }
 fn balloon(p: P) -> BlockModel { b().ball(p, [0.0, 0.0, 0.0], [0.86, 1.04, 0.86]).cone(p, [0.0, -0.55, 0.0], [0.14, 0.14, 0.14]) }
 fn carrier() -> BlockModel { let mut m = b().cube(P::Navy, [0.0; 3], [0.7, 0.26, 0.9]).cube(P::Glow, [0.0, 0.0, -0.47], [0.3, 0.12, 0.03]).cube(P::Red, [0.0, -0.15, 0.3], [0.1, 0.06, 0.1]); for (x, z) in [(-0.7, -0.6), (0.7, -0.6), (-0.7, 0.6), (0.7, 0.6)] { m = m.segment(P::Iron, [0.0, 0.05, 0.0], [x, 0.12, z], 0.05).cylinder(P::Iron, [x, 0.16, z], [0.12, 0.1, 0.12]) } m }
 fn package() -> BlockModel { b().cube(P::Oak, [0.0; 3], [0.6, 0.45, 0.5]).cube(P::Cream, [0.0; 3], [0.1, 0.46, 0.51]).cube(P::Cream, [0.0; 3], [0.61, 0.46, 0.1]).cube(P::Red, [0.18, 0.24, 0.14], [0.1, 0.02, 0.1]) }
@@ -243,7 +243,7 @@ fn one(st: &mut Stage, s: &Shown) {
             if e.act == Ends { st.lit(at + Vec3::Y, RED, if (e.t * 6.0).fract() < 0.5 { 1.0 } else { 0.1 }, 8.0) }
         }
         Meeting::HideAndSeek => {
-            for (n, p) in e.spots.iter().enumerate() { let open = e.n[2] & (1 << n) != 0; let q = Quat::from_rotation_y(e.odd(60 + n as u32, 6) as f32) * Quat::from_rotation_z(if open { 1.3 } else { 0.0 }); st.thing(10 + n, key(("hideout", n % 5)), *p, q, move || hideout(n)) }
+            for (n, p) in e.spots.iter().enumerate() { let open = e.n[2] & (1 << n) != 0; let q = Quat::from_rotation_y(e.odd(60 + n as u32, 6) as f32) * Quat::from_rotation_z(if open { 1.3 } else { 0.0 }); st.thing(10 + n, key(("hideout", n % 5)), *p, q, move || hideout(n)); st.lit(*p + Vec3::Y * 2.0, WARM, 0.3, 5.0) }
             let hidden = matches!(e.act, Begun | Turns);
             if hidden && e.act == Turns { let p = spot(e.n[0].max(0) as usize); if (e.t / 5.0).fract() < 0.14 { st.glows(0, key("peeks"), Transform::from_translation(p + Vec3::Y * (1.0 + 0.25 * ((e.t / 5.0).fract() / 0.14 * PI).sin())), || b().cube(P::Glow, [-0.07, 0.0, 0.0], [0.06, 0.09, 0.06]).cube(P::Glow, [0.07, 0.0, 0.0], [0.06, 0.09, 0.06])) } }
             if !(hidden && e.t > 0.3 || turned) {
@@ -288,7 +288,7 @@ fn one(st: &mut Stage, s: &Shown) {
             let p = spot(0);
             st.stands(1, key("a stand"), p, yaw, || b().cube(P::Oak, [0.0, 0.35, 0.0], [0.6, 0.7, 0.6]));
             if !e.over() { st.thing(2, key("package"), p + Vec3::Y * 0.94, Quat::from_rotation_y(yaw + 0.3), package); st.fx.mote(p + Vec3::Y * 1.1, COLD, st.dt * 3.0) }
-            st.lit(p + Vec3::Y * 1.6, [0.8, 0.85, 1.0], 0.5, 7.0);
+            st.lit(p + Vec3::Y * 1.9 + ahead * 0.9, [0.8, 0.85, 1.0], 0.35, 7.0);
         }
         Meeting::TwoVoices => for n in 0..2 {
             let p = spot(n);
@@ -328,7 +328,7 @@ fn one(st: &mut Stage, s: &Shown) {
             st.with(5, key("a shawl"), on, Vec3::Y * 1.2, || b().cone(P::Violet, [0.0; 3], [0.02, 0.02, 0.02]).cone(P::Purple, [0.0, 0.1, 0.02], [0.72, 0.6, 0.6]));
             let k = if e.act == Waits || e.over() { 1.0 } else { f32::from(e.n[0].max(0)) / 100.0 };
             let l = st.with(1, key("lantern"), on, Vec3::new(0.16, 1.12, -0.5), lantern);
-            if k > 0.0 { st.fx.flame(l, 0.05 + 0.08 * k, st.dt * 0.5); st.lit(l + Vec3::Y * 0.3, [1.0, 0.6, 0.25], (0.25 + 1.2 * k) * (1.0 + 0.1 * (now * 11.0).sin()), 6.0 + 9.0 * k) }
+            if k > 0.0 { st.fx.flame(l, 0.05 + 0.08 * k, st.dt * 0.5); st.lit(l + Vec3::Y * 0.2 + ahead * 0.8, [1.0, 0.6, 0.25], (0.15 + 0.4 * k) * (1.0 + 0.1 * (now * 11.0).sin()), 6.0 + 9.0 * k) }
         }
         Meeting::TenPaces => if !turned {
             let s = match e.act { Turns => bodies::stands().set(ARM_R, 1.5, 0.0, 0.0), Begun => bodies::stands().set(ARM_R, 0.35, 0.0, 0.35).set(FORE_R, 0.5, 0.0, 0.0), _ => bodies::stands() };
@@ -361,7 +361,7 @@ fn one(st: &mut Stage, s: &Shown) {
             st.of_kind(6, Kind::Mannequin, 1.0, spot(1), toward(Vec2::new(at.x - spot(1).x, at.z - spot(1).z)), bodies::stands());
             let g = spot(2);
             st.stands(7, key("a gentleman in a bucket"), g, toward(Vec2::new(at.x - g.x, at.z - g.z)), || b().cylinder(P::Steel, [0.0, 0.3, 0.0], [0.56, 0.6, 0.56]).cube(P::Copper, [0.0, 0.8, 0.0], [0.38, 0.4, 0.34]).cube(P::Glow, [-0.09, 0.84, -0.18], [0.08, 0.08, 0.02]).cube(P::Glow, [0.09, 0.84, -0.18], [0.08, 0.08, 0.02]).merged(&hat(P::Dark), [0.0, 1.02, 0.0]));
-            st.lit(at + Vec3::Y * 2.6 + ahead * 0.8, WARM, 1.1, 12.0);
+            st.lit(at + Vec3::Y * 2.6 + ahead * 0.8, WARM, 0.6, 12.0);
             st.lit(spot(0) + Vec3::Y * 2.0, [1.0, 0.5, 0.4], 0.5, 6.0);
         }
         Meeting::BehindYou => if !turned {
@@ -370,7 +370,7 @@ fn one(st: &mut Stage, s: &Shown) {
             let on = st.somebody(0, 1, 5, 1.1, at, facing(at), still);
             st.with(5, key("a hood"), on, Vec3::Y * 1.75, || b().cone(P::Dark, [0.0, 0.05, 0.03], [0.56, 0.7, 0.56]).cone(P::Dark, [0.0, -0.75, 0.03], [0.9, 1.5, 0.7]));
             st.glows(0, key("two eyes"), Transform::from_translation(on.0 + Quat::from_rotation_y(on.1) * Vec3::new(0.0, 1.72, -0.29)).with_rotation(Quat::from_rotation_y(on.1)), || b().cube(P::White, [-0.08, 0.0, 0.0], [0.05, 0.05, 0.02]).cube(P::White, [0.08, 0.0, 0.0], [0.05, 0.05, 0.02]));
-            st.lit(at + Vec3::Y * 1.7 + (near - at).normalize_or_zero() * 0.7, COLD, 0.3, 5.0);
+            st.lit(at + Vec3::Y * 1.7 + (near - at).normalize_or_zero() * 1.3, COLD, 0.16, 4.0);
         },
         Meeting::LooseSky => {
             for n in 0..4_usize {
@@ -523,7 +523,7 @@ fn one(st: &mut Stage, s: &Shown) {
                 st.glows(9, key("a tag"), Transform::from_translation(at + bob - Vec3::Y * 0.9), || b().cube(P::Glow, [0.0; 3], [0.12, 0.2, 0.12]));
                 st.thing(6, key("package"), at + bob - Vec3::Y * 1.9, Quat::from_rotation_y(yaw), package);
                 st.lit(at - Vec3::Y * 0.8, WARM, 0.9, 13.0);
-            } else { let falls = e.act == Begun; let turn = if falls { Quat::from_euler(EulerRot::YXZ, e.t * 3.0, e.t * 5.0, 0.0) } else { Quat::from_rotation_y(yaw) }; if falls || !turned { st.thing(6, key("package"), at + Vec3::Y * if falls { -1.0 * (1.0 - (e.t * 2.0).min(1.0)) } else { 0.23 }, turn, package) } st.lit(at + Vec3::Y, WARM, 0.5, 7.0) }
+            } else { let falls = e.act == Begun; let turn = if falls { Quat::from_euler(EulerRot::YXZ, e.t * 3.0, e.t * 5.0, 0.0) } else { Quat::from_rotation_y(yaw) }; if falls || !turned { st.thing(6, key("package"), at + Vec3::Y * if falls { -(1.0 - (e.t * 2.0).min(1.0)) } else { 0.23 }, turn, package) } st.lit(at + Vec3::Y, WARM, 0.5, 7.0) }
         }
         Meeting::Searchlight => {
             st.stands(0, key("a light tower"), at, 0.0, tower);
@@ -551,7 +551,7 @@ fn one(st: &mut Stage, s: &Shown) {
         Meeting::Shelter => {
             let on = st.somebody(0, paint, look, 0.97, at, if e.vel == Vec3::ZERO { facing(at) } else { yaw }, if e.act == Waits { bodies::sits() } else { bodies::stands() });
             st.with(5, key("a suitcase"), on, if e.act == Waits { Vec3::new(0.7, 0.0, 0.0) } else { Vec3::new(0.42, 0.35, 0.0) }, || props::event(Prop::Suitcase).scaled(0.7));
-            st.lit(at + Vec3::Y * 1.8, [1.0, 0.66, 0.4], 0.5, 7.0);
+            st.lit(at + Vec3::Y * 2.4, [1.0, 0.66, 0.4], 0.35, 8.0);
         }
         Meeting::Liars => {
             for n in 0..3_usize {
@@ -559,7 +559,7 @@ fn one(st: &mut Stage, s: &Shown) {
                 // Whoever has the word leans forward.
                 let speaks = e.act == Waits && e.n[0] == 1 && ((e.t / 3.2) as usize + 3) % 4 == n;
                 st.thing(n, key(("a head", n)), p, Quat::from_rotation_y(facing(p)) * Quat::from_rotation_x(if speaks { -0.16 + 0.06 * (now * 17.0).sin() } else { 0.0 }), move || head_on_stick(n));
-                st.lit(p + Vec3::Y * 1.7 + (near - p).normalize_or_zero() * 0.6, WARM, if speaks { 1.0 } else { 0.3 }, 6.0);
+                st.lit(p + Vec3::Y * 1.7 + (near - p).normalize_or_zero() * 1.5, WARM, if speaks { 0.6 } else { 0.2 }, 6.0);
                 if e.over() && n as u8 == liar_says(e, 0).1 && !turned { st.stands(5, key("a hole"), p + (near - p).normalize_or_zero() * 0.8, 0.0, || b().cylinder(P::Dark, [0.0, 0.03, 0.0], [0.9, 0.05, 0.9])) }
             }
             st.stands(6, key("a spade"), at + ahead * 1.6 + right * 1.6, yaw + 0.5, || b().segment(P::Wood, [0.0, 0.2, 0.0], [0.05, 1.2, 0.1], 0.05).cube(P::Steel, [0.0, 0.14, 0.0], [0.24, 0.34, 0.04]));
@@ -580,7 +580,7 @@ fn one(st: &mut Stage, s: &Shown) {
         Meeting::YourFace => {
             let torn = e.over();
             st.stands(0, key(("a poster", torn)), at, yaw, move || if torn { b().segment(P::Wood, [-0.6, 0.0, 0.1], [-0.6, 2.2, 0.1], 0.1).segment(P::Wood, [0.6, 0.0, 0.1], [0.6, 2.2, 0.1], 0.1).cube(P::Planks, [0.0, 1.45, 0.05], [1.4, 1.3, 0.06]).cube(P::Cream, [-0.3, 1.9, 0.0], [0.24, 0.16, 0.02]).cube(P::Iron, [0.0, 2.28, 0.0], [0.5, 0.06, 0.4]).cube(P::Glow, [0.0, 2.22, -0.08], [0.3, 0.05, 0.12]) } else { poster() });
-            st.lit(at + Vec3::Y * 2.0 + ahead * 0.7, WARM, 0.8, 8.0);
+            st.lit(at + Vec3::Y * 2.0 + ahead * 1.6, WARM, 0.35, 8.0);
         }
         Meeting::CallsAgain => again(st, e, at, if e.vel == Vec3::ZERO { facing(at) } else { yaw }, turned),
         Meeting::Blown => if !e.over() {
@@ -595,7 +595,7 @@ fn one(st: &mut Stage, s: &Shown) {
             let on = st.somebody(0, paint, look, 0.94 + 0.03 * e.odd(5, 5) as f32, at, if e.vel == Vec3::ZERO { facing(at) } else { yaw }, if e.act == Begun { st.waves() } else { bodies::stands() });
             st.with(5, key("a bundle"), on, Vec3::new(-0.1, 1.25, 0.32), || b().shard(P::Canvas, [0.0; 3], [0.5, 0.6, 0.4]).cylinder(P::Navy, [0.0, 0.32, 0.0], [0.16, 0.6, 0.16]).rotated([0.0, 0.0, 90.0]));
             let l = st.with(6, key("lantern"), on, Vec3::new(0.3, 0.75, -0.15), lantern);
-            st.lit(l + Vec3::Y * 0.4, WARM, 0.75, 9.0);
+            st.lit(l + Vec3::Y * 0.5 - (near - at).normalize_or_zero() * 0.2, WARM, 0.4, 9.0);
         }
         Meeting::Trail => if !turned { st.stands(0, key("a pocket"), at, yaw, || b().shard(P::Canvas, [0.0, 0.18, 0.0], [0.5, 0.4, 0.44]).shard(P::Gold, [0.12, 0.34, 0.0], [0.16, 0.1, 0.14])); st.fx.mote(at + Vec3::Y * 0.5, [1.0, 0.8, 0.4], st.dt * 2.0) },
         Meeting::Falling => {}
@@ -607,7 +607,7 @@ fn one(st: &mut Stage, s: &Shown) {
             st.thing(0, key("a tin cat"), p, q, cat);
             for (n, (x, z)) in [(-0.06, -0.15), (0.06, -0.15), (-0.06, 0.16), (0.06, 0.16)].into_iter().enumerate() { let a = 0.6 * k * (g.phase + if n % 3 == 0 { 0.0 } else { PI }).sin(); st.thing(1 + n, key("a cat's leg"), p + q * Vec3::new(x, 0.2, z), q * Quat::from_rotation_x(a), || b().cube(P::Steel, [0.0, -0.1, 0.0], [0.045, 0.2, 0.045])) }
             st.thing(6, key("a cat's tail"), p + q * Vec3::new(0.0, 0.32, 0.2), q * Quat::from_rotation_x(0.5) * Quat::from_rotation_z(0.4 * (now * 2.6).sin()), || b().segment(P::Metal, [0.0; 3], [0.0, 0.3, 0.05], 0.035).segment(P::Copper, [0.0, 0.3, 0.05], [0.0, 0.4, 0.0], 0.04));
-            st.lit(p + Vec3::Y * 0.6 + q * Vec3::NEG_Z * 0.5, GREEN, 0.22, 3.5);
+            st.lit(p + Vec3::Y * 0.6 + q * Vec3::NEG_Z * 0.5, GREEN, 0.07, 3.0);
         }
     }
 }
@@ -669,7 +669,7 @@ fn cups(st: &mut Stage, e: &Encounter, at: Vec3, yaw: f32, ahead: Vec3, right: V
     }
     let cheats = e.fate == 1 && e.act != Act::Begun;
     if raised > 0.02 && !cheats { st.glows(0, key("a red ball"), Transform::from_translation(slot(places[ball_under]) + Vec3::Y * 0.06), || b().ball(P::Coral, [0.0; 3], [0.12, 0.12, 0.12])) }
-    st.lit(table + Vec3::Y * 1.9 + ahead * 0.3, WARM, 0.9, 8.0);
+    st.lit(table + Vec3::Y * 1.9 + ahead * 0.7, WARM, 0.45, 8.0);
 }
 
 /// Somebody one has met before.
@@ -683,7 +683,7 @@ fn again(st: &mut Stage, e: &Encounter, at: Vec3, yaw: f32, turned: bool) {
             if matches!(w, Later::ParcelKept | Later::ParcelOpened) { st.with(5, key(("hat", 1)), on, Vec3::Y * 1.86, || hat(P::Navy)); }
             if w == Later::Hunters { st.with(6, key("a poster roll"), on, Vec3::new(0.3, 1.2, -0.2), || b().cylinder(P::Cream, [0.0; 3], [0.1, 0.6, 0.1])); }
             if matches!(w, Later::Grateful | Later::Guest) { st.with(7, key(("stuff", Stuff::Bread)), on, Vec3::new(0.0, 1.05, -0.42), || props::stuff(Stuff::Bread)); }
-            st.lit(at + Vec3::Y * 1.9, WARM, 0.6, 8.0);
+            st.lit(at + Vec3::Y * 2.5, WARM, 0.4, 8.0);
         },
     }
 }

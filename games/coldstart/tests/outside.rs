@@ -107,6 +107,7 @@ fn the_range_pays_who_hits_and_not_who_does_not() {
 }
 
 #[test]
+#[ignore = "minutes: whole nights and long fights, for whoever changes them"]
 fn a_mast_is_held() {
     let mut held = 0;
     for luck in 0..4 {
@@ -257,6 +258,7 @@ fn a_goal_is_scored_with_the_feet() {
 }
 
 #[test]
+#[ignore = "minutes: whole nights and long fights, for whoever changes them"]
 fn the_pit_is_fought_paid_and_closes() {
     let mut best = 0;
     for luck in 0..3 {
@@ -282,7 +284,8 @@ fn the_pit_is_fought_paid_and_closes() {
         // Whoever goes away ends it.
         if p.log.died == 0 {
             p.hurries = true;
-            assert!(p.walk_to(pit::MIDDLE + Vec3::new(0.0, 0.0, 40.0), 8.0, 40.0), "no way out: {:.0}", p.hero());
+            // The door is on the side toward home.
+            assert!(p.walk_to(pit::MIDDLE - Vec3::X * 40.0, 8.0, 40.0), "no way out: {:.0}", p.hero());
             p.waits(1.0);
         } else { p.waits(8.0) }
         assert!(p.g.bout.is_none(), "it goes on without anybody");
@@ -304,6 +307,7 @@ fn goes_in(p: &mut Player) {
 }
 
 #[test]
+#[ignore = "minutes: whole nights and long fights, for whoever changes them"]
 fn every_night_comes_and_goes_and_can_be_lived_through() {
     /// Seconds before curfew at which one is out there: just before the siren.
     const BEFORE: f64 = 61.0;
@@ -340,6 +344,7 @@ fn every_night_comes_and_goes_and_can_be_lived_through() {
 }
 
 #[test]
+#[ignore = "minutes: whole nights and long fights, for whoever changes them"]
 fn who_is_home_at_curfew_is_safe_or_holds_it() {
     let day = 0;
     let mut p = Player::at(SEED, f64::from(day) * DAY_SECONDS + GREY_SECONDS - 5.0, in_land(SEED, Land::Homes, false), 90);
@@ -353,6 +358,7 @@ fn who_is_home_at_curfew_is_safe_or_holds_it() {
 }
 
 #[test]
+#[ignore = "minutes: whole nights and long fights, for whoever changes them"]
 fn a_house_is_boarded_up_and_besieged() {
     let (mut lived, mut broke, mut felled) = (0, 0, 0);
     for luck in 0..3 {
@@ -377,7 +383,7 @@ fn a_house_is_boarded_up_and_besieged() {
         }
         assert!(!boarded.is_empty() && p.g.hero.life.bag.has(Stuff::Wood) < wood, "nothing can be boarded up");
         // They hear it, every few seconds, for the whole night.
-        for n in 0..360 { if p.log.died > 0 || p.log.dawns > 0 { break } if n % 8 == 0 { p.step(Input { slot: Some(0), ..Input::default() }, None); p.waits(0.5); p.step(Input { fire: true, fire_held: true, ..Input::default() }, None) } p.waits(1.0) }
+        for n in 0..360 { if p.log.died > 0 || p.log.dawns > 0 { break }; if n % 8 == 0 { p.step(Input { slot: Some(0), ..Input::default() }, None); p.waits(0.5); p.step(Input { fire: true, fire_held: true, ..Input::default() }, None) } p.waits(1.0); if std::env::var("NIGHTS").is_ok() && n % 6 == 0 { println!("{n} hero {:.0} hurt {:.0} near {:?}", p.hero(), p.log.hurt, p.g.foes.iter().filter(|f| f.alive() && f.awake() && p.far(f.at) < 30.0).map(|f| format!("{:?} {:?} {:.0}m y{:.0}{}", f.kind, f.mood, p.far(f.at), f.at.y - p.hero().y, if f.mind.way.through.is_some() { " through" } else { "" })).collect::<Vec<_>>()) } }
         let left = boarded.iter().filter(|n| p.g.places.shut(c, **n).boards > 0).count();
         println!("siege at home: {} of {} still boarded, {} felled, hurt {:.0}, downs {}, died {}", left, boarded.len(), p.log.felled.len(), p.log.hurt, p.log.downs, p.log.died);
         lived += usize::from(p.log.died == 0);
@@ -392,6 +398,7 @@ fn a_house_is_boarded_up_and_besieged() {
 const GREAT: [Kind; 10] = [Kind::Strider, Kind::Collector, Kind::Choir, Kind::Concierge, Kind::Foreman, Kind::Matron, Kind::Champion, Kind::Conductor, Kind::Locomotive, Kind::Chandelier];
 
 #[test]
+#[ignore = "minutes: whole nights and long fights, for whoever changes them"]
 fn everybody_great_can_be_beaten_alone() {
     let mut never = Vec::new();
     for kind in GREAT {

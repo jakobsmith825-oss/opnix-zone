@@ -319,6 +319,19 @@ pub fn page() -> BlockModel {
     b().cube(P::Ivory, [0.0, 0.0, 0.0], [0.2, 0.27, 0.006]).cube(P::Slate, [0.0, 0.08, -0.004], [0.14, 0.012, 0.002]).cube(P::Slate, [0.0, 0.05, -0.004], [0.14, 0.012, 0.002]).cube(P::Slate, [-0.02, 0.02, -0.004], [0.1, 0.012, 0.002]).cube(P::Slate, [0.0, -0.01, -0.004], [0.14, 0.012, 0.002])
 }
 
+/// All of it turned at once.
+fn whole(mut m: BlockModel, by: Quat) -> BlockModel {
+    for p in &mut m.parts { (p.pos, p.rot) = (by * p.pos, by * p.rot) }
+    m
+}
+
+/// A wooden horse on a pole, looking the way it goes round.
+fn horse(p: P) -> BlockModel {
+    let mut m = b().cube(p, [0.0, 0.0, 0.0], [0.26, 0.32, 0.8]).cube(p, [0.0, 0.32, -0.44], [0.18, 0.5, 0.22]).rotated([-24.0, 0.0, 0.0]).cube(p, [0.0, 0.54, -0.66], [0.17, 0.2, 0.4]).rotated([18.0, 0.0, 0.0]).cube(P::Coral, [0.0, 0.18, 0.02], [0.3, 0.08, 0.34]).cube(P::Dark, [0.0, 0.42, -0.31], [0.06, 0.46, 0.1]).segment(P::Dark, [0.0, 0.1, 0.4], [0.0, -0.22, 0.6], 0.09);
+    for (x, z, to) in [(-0.09, -0.32, -0.56), (0.09, -0.32, -0.42), (-0.09, 0.3, 0.44), (0.09, 0.3, 0.56)] { m = m.segment(p, [x, -0.12, z], [x, -0.52, to], 0.09) }
+    m
+}
+
 /// What stands by the road when something happens.
 pub fn event(p: Prop) -> BlockModel {
     use bodies::{Stance, kneels, lies, person, reaches, sits, slumps};
@@ -327,7 +340,7 @@ pub fn event(p: Prop) -> BlockModel {
         Prop::Stranger => one(5, 2, reaches()),
         Prop::Pinned => one(2, 1, lies()).cube(P::Concrete, [0.1, 0.42, -0.1], [1.5, 0.3, 0.9]).rotated([6.0, 24.0, 9.0]).segment(P::Rust, [-0.6, 0.3, 0.2], [0.8, 0.7, -0.3], 0.08).segment(P::Rust, [-0.3, 0.2, -0.5], [0.5, 0.75, 0.5], 0.05),
         Prop::Camper => one(3, 3, sits()).cube(P::Walnut, [0.0, 0.24, 0.05], [0.7, 0.44, 0.4]).merged(&works(Works::Fire, true), [0.0, 0.0, -1.3]).segment(P::Canvas, [-1.6, 0.0, 1.2], [-0.8, 1.5, 1.2], 0.06).segment(P::Canvas, [0.0, 0.0, 1.2], [-0.8, 1.5, 1.2], 0.06).cube(P::Olive, [-1.2, 0.72, 2.0], [0.04, 1.65, 1.6]).rotated([0.0, 0.0, -28.0]).cube(P::Olive, [-0.4, 0.72, 2.0], [0.04, 1.65, 1.6]).rotated([0.0, 0.0, 28.0]),
-        Prop::Small => { let m = one(7, 1, Stance { up: Vec3::ZERO, ..kneels() }); let mut m = m.scaled(0.62); m = m.shard(P::Canvas, [0.25, 0.12, -0.2], [0.16, 0.2, 0.14]).shard(P::Canvas, [0.25, 0.27, -0.2], [0.13, 0.13, 0.13]); m }
+        Prop::Small => { let mut m = one(7, 1, kneels()).scaled(0.62); m = m.shard(P::Canvas, [0.25, 0.12, -0.2], [0.16, 0.2, 0.14]).shard(P::Canvas, [0.25, 0.27, -0.2], [0.13, 0.13, 0.13]); m }
         Prop::Body => one(4, 5, slumps()).cube(P::Canvas, [0.6, 0.12, -0.2], [0.34, 0.24, 0.24]),
         Prop::Phone => b().cube(P::Coral, [0.0, 1.2, 0.42], [0.9, 2.4, 0.06]).cube(P::Coral, [-0.44, 1.2, 0.0], [0.06, 2.4, 0.9]).cube(P::Coral, [0.44, 1.2, 0.0], [0.06, 2.4, 0.9]).cube(P::Coral, [0.0, 2.45, 0.0], [1.0, 0.16, 1.0]).cube(P::Glow, [0.0, 2.36, 0.0], [0.5, 0.03, 0.5]).cube(P::Dark, [0.0, 1.35, 0.32], [0.3, 0.44, 0.16]).segment(P::Dark, [-0.17, 1.5, 0.2], [-0.17, 1.24, 0.2], 0.06).cube(P::Cream, [0.0, 2.45, -0.51], [0.8, 0.11, 0.01]),
         Prop::Crate => b().cube(P::Olive, [0.0, 0.4, 0.0], [1.2, 0.8, 0.8]).cube(P::Iron, [-0.45, 0.4, 0.0], [0.08, 0.84, 0.84]).cube(P::Iron, [0.45, 0.4, 0.0], [0.08, 0.84, 0.84]).cube(P::Cream, [0.0, 0.45, -0.41], [0.4, 0.3, 0.01]).cube(P::Coral, [0.0, 0.45, -0.418], [0.3, 0.08, 0.01]).cube(P::Coral, [0.0, 0.45, -0.418], [0.08, 0.26, 0.01]),
@@ -348,7 +361,33 @@ pub fn event(p: Prop) -> BlockModel {
         Prop::Engine => { let mut m = b().cube(P::Gunmetal, [0.0, 0.2, 0.0], [1.8, 0.4, 1.3]).cylinder(P::Copper, [0.0, 0.95, 0.0], [0.8, 1.1, 0.8]).shard(P::Aether, [0.0, 1.75, 0.0], [0.55, 0.7, 0.55]).segment(P::Steel, [0.78, 0.4, -0.4], [0.9, 1.15, -0.62], 0.05).shard(P::Red, [0.9, 1.2, -0.62], [0.15, 0.15, 0.15]).cube(P::Screen, [-0.5, 0.75, -0.6], [0.5, 0.36, 0.06]).cube(P::Mustard, [0.0, 0.2, -0.66], [1.7, 0.1, 0.02]); for i in 0..3 { let y = 1.35 + i as f32 * 0.32; for k in 0..12 { let a = k as f32 * std::f32::consts::FRAC_PI_6; let r = 0.75 - i as f32 * 0.1; m = m.segment(P::Gold, [a.sin() * r, y, a.cos() * r], [(a + std::f32::consts::FRAC_PI_6).sin() * r, y, (a + std::f32::consts::FRAC_PI_6).cos() * r], 0.045) } } for x in [-0.8_f32, 0.8] { m = m.cylinder(P::Iron, [x, 1.2, 0.4], [0.08, 1.7, 0.08]).shard(P::Glow, [x, 2.1, 0.4], [0.14, 0.14, 0.14]) } m }
         Prop::Jukebox => b().cube(P::Walnut, [0.0, 0.6, 0.0], [0.95, 1.2, 0.6]).cylinder(P::Walnut, [0.0, 1.2, 0.0], [0.95, 0.6, 0.95]).rotated([90.0, 0.0, 0.0]).cylinder(P::Glow, [0.0, 1.2, -0.02], [0.8, 0.6, 0.8]).rotated([90.0, 0.0, 0.0]).cylinder(P::Dark, [0.0, 1.2, -0.05], [0.6, 0.58, 0.6]).rotated([90.0, 0.0, 0.0]).cylinder(P::Gold, [0.0, 1.2, -0.33], [0.36, 0.02, 0.36]).rotated([90.0, 0.0, 0.0]).cube(P::Aether, [-0.42, 0.62, -0.31], [0.07, 1.0, 0.03]).cube(P::Rose, [0.42, 0.62, -0.31], [0.07, 1.0, 0.03]).cube(P::Steel, [0.0, 0.42, -0.31], [0.6, 0.5, 0.03]).cube(P::Dark, [0.0, 0.42, -0.32], [0.5, 0.4, 0.03]).cube(P::Gold, [0.0, 0.76, -0.33], [0.64, 0.1, 0.06]).cube(P::Coral, [-0.16, 0.77, -0.365], [0.05, 0.04, 0.02]).cube(P::Cream, [0.0, 0.77, -0.365], [0.05, 0.04, 0.02]).cube(P::Coral, [0.16, 0.77, -0.365], [0.05, 0.04, 0.02]),
         Prop::ScrapMan => { let mut m = b().segment(P::Wood, [0.0, 0.0, 0.0], [0.0, 1.9, 0.0], 0.08).segment(P::Wood, [-0.85, 1.42, 0.0], [0.85, 1.42, 0.0], 0.07).cube(P::Navy, [0.0, 1.15, 0.0], [0.5, 0.62, 0.26]).cube(P::Rust, [0.0, 1.2, -0.14], [0.34, 0.4, 0.03]).cylinder(P::Steel, [0.0, 1.72, 0.0], [0.3, 0.34, 0.3]).cube(P::Glow, [-0.07, 1.76, -0.15], [0.06, 0.06, 0.03]).cube(P::Glow, [0.07, 1.76, -0.15], [0.06, 0.06, 0.03]).segment(P::Dark, [-0.09, 1.63, -0.155], [0.09, 1.66, -0.155], 0.02).cylinder(P::Walnut, [0.0, 1.9, 0.0], [0.5, 0.03, 0.5]).cylinder(P::Walnut, [0.0, 1.98, 0.0], [0.28, 0.16, 0.28]).cube(P::Navy, [-0.45, 1.4, 0.0], [0.4, 0.16, 0.18]).cube(P::Navy, [0.45, 1.4, 0.0], [0.4, 0.16, 0.18]); for x in [-0.9_f32, 0.9] { for k in -1..2 { m = m.segment(P::Steel, [x, 1.42, 0.0], [x * 1.16, 1.42 + 0.08 * k as f32, -0.03], 0.02) } } m }
-        Prop::Carousel => { let mut m = b().cylinder(P::Planks, [0.0, 0.15, 0.0], [5.0, 0.3, 5.0]).cylinder(P::Gold, [0.0, 1.8, 0.0], [0.5, 3.2, 0.5]).cone(P::Coral, [0.0, 3.8, 0.0], [5.4, 1.2, 5.4]).cylinder(P::Cream, [0.0, 3.2, 0.0], [5.4, 0.2, 5.4]); for i in 0..8 { let a = i as f32 * 0.785; let (x, z) = (a.sin() * 1.9, a.cos() * 1.9); let y = 0.9 + 0.2 * (i % 3) as f32; m = m.cylinder(P::Gold, [x, 1.75, z], [0.05, 2.9, 0.05]).cube([P::Linen, P::Rose, P::Teal, P::Mustard][i % 4], [x, y, z], [0.28, 0.36, 0.8]).rotated([0.0, a.to_degrees() + 90.0, 0.0]).shard(P::Glow, [a.sin() * 2.6, 3.15, a.cos() * 2.6], [0.13, 0.13, 0.13]) } m }
+        Prop::Carousel => {
+            let mut m = b().cylinder(P::Planks, [0.0, 0.15, 0.0], [5.0, 0.3, 5.0]).cylinder(P::Gold, [0.0, 1.8, 0.0], [0.5, 3.2, 0.5]).cone(P::Coral, [0.0, 3.8, 0.0], [5.4, 1.2, 5.4]).cylinder(P::Cream, [0.0, 3.2, 0.0], [5.4, 0.2, 5.4]);
+            for i in 0..8 {
+                let a = i as f32 * 0.785;
+                let at = [a.sin() * 1.9, 0.9 + 0.2 * (i % 3) as f32, a.cos() * 1.9];
+                m = m.cylinder(P::Gold, [at[0], 1.75, at[2]], [0.05, 2.9, 0.05]).merged(&whole(horse([P::Linen, P::Rose, P::Teal, P::Mustard][i % 4]), Quat::from_rotation_y(a + std::f32::consts::FRAC_PI_2)), at);
+            }
+            // Bulbs round the roof: that is where its light comes from.
+            const BULBS: usize = 20;
+            for i in 0..BULBS { let a = i as f32 / BULBS as f32 * std::f32::consts::TAU; m = m.cube(P::Glow, [a.sin() * 2.7, 3.12, a.cos() * 2.7], [0.1, 0.12, 0.1]) }
+            m
+        }
+        Prop::Choir => [(-1.1, 0.5, 0_u32), (-0.4, 0.0, 1), (0.4, 0.1, 2), (1.1, 0.6, 4)].into_iter().fold(b(), |m, (x, z, look)| m.merged(&one(3 + look as u8, look, bodies::looks_up()).cube(P::Ivory, [0.0, 1.05, -0.36], [0.3, 0.22, 0.02]), [x, 0.0, z])),
+        Prop::Radio => b().cube(P::Oak, [0.0, 0.3, 0.0], [0.7, 0.6, 0.5]).cube(P::Walnut, [0.0, 0.8, 0.0], [0.62, 0.4, 0.26]).cube(P::Linen, [-0.12, 0.8, -0.135], [0.32, 0.3, 0.02]).cube(P::Glow, [0.18, 0.88, -0.135], [0.18, 0.08, 0.02]).cylinder(P::Gold, [0.13, 0.72, -0.14], [0.07, 0.03, 0.07]).rotated([90.0, 0.0, 0.0]).cylinder(P::Gold, [0.23, 0.72, -0.14], [0.07, 0.03, 0.07]).rotated([90.0, 0.0, 0.0]).segment(P::Steel, [0.25, 1.0, 0.05], [0.5, 1.75, 0.1], 0.018).segment(P::Dark, [-0.25, 1.0, 0.0], [0.15, 1.08, 0.0], 0.03),
+        Prop::Door => b().cube(P::Oak, [0.0, 0.05, 0.0], [1.3, 0.1, 0.7]).cube(P::Walnut, [-0.55, 1.2, 0.0], [0.12, 2.3, 0.2]).cube(P::Walnut, [0.55, 1.2, 0.0], [0.12, 2.3, 0.2]).cube(P::Walnut, [0.0, 2.36, 0.0], [1.3, 0.14, 0.24]).cube(P::Teal, [0.0, 1.23, 0.0], [0.98, 2.1, 0.07]).cube(P::Navy, [0.0, 1.75, -0.04], [0.7, 0.72, 0.02]).cube(P::Navy, [0.0, 0.7, -0.04], [0.7, 0.8, 0.02]).cube(P::Glow, [0.0, 0.14, -0.02], [0.96, 0.05, 0.1]).ball(P::Gold, [0.38, 1.18, -0.08], [0.09, 0.09, 0.09]).cube(P::Gold, [0.0, 1.4, -0.06], [0.12, 0.16, 0.05]),
+        Prop::Lift => b().cube(P::Gunmetal, [0.0, 0.05, 0.0], [1.7, 0.1, 1.5]).cube(P::Gunmetal, [0.0, 2.5, 0.0], [1.7, 0.2, 1.5]).cube(P::Gold, [-0.78, 1.25, -0.6], [0.14, 2.4, 0.2]).cube(P::Gold, [0.78, 1.25, -0.6], [0.14, 2.4, 0.2]).cube(P::Walnut, [-0.8, 1.25, 0.1], [0.06, 2.4, 1.25]).cube(P::Walnut, [0.8, 1.25, 0.1], [0.06, 2.4, 1.25]).cube(P::Walnut, [0.0, 1.25, 0.7], [1.6, 2.4, 0.06]).cube(P::Steel, [-0.55, 1.2, -0.62], [0.42, 2.2, 0.05]).cube(P::Steel, [0.55, 1.2, -0.62], [0.42, 2.2, 0.05]).cube(P::Glow, [0.0, 2.37, 0.0], [0.7, 0.04, 0.6]).cube(P::Dark, [0.0, 2.5, -0.77], [0.7, 0.16, 0.03]).cone(P::Glow, [0.0, 2.5, -0.79], [0.14, 0.12, 0.02]).segment(P::Iron, [0.0, 2.6, 0.0], [0.0, 6.0, 0.0], 0.05).cube(P::Coral, [0.78, 1.2, -0.72], [0.08, 0.08, 0.04]),
+        Prop::Mirror => b().cube(P::Walnut, [0.0, 0.06, 0.0], [1.1, 0.12, 0.6]).cube(P::Gold, [-0.5, 1.15, 0.0], [0.1, 2.1, 0.1]).cube(P::Gold, [0.5, 1.15, 0.0], [0.1, 2.1, 0.1]).cube(P::Gold, [0.0, 2.2, 0.0], [1.1, 0.12, 0.12]).cube(P::Gold, [0.0, 0.18, 0.0], [1.1, 0.12, 0.12]).cone(P::Gold, [0.0, 2.4, 0.0], [0.5, 0.3, 0.12]).cube(P::Walnut, [0.0, 1.2, 0.04], [0.9, 1.96, 0.03]).cube(P::Metal, [0.0, 1.2, 0.0], [0.9, 1.96, 0.03]).segment(P::Glow, [-0.3, 1.5, -0.02], [0.05, 1.95, -0.02], 0.02).segment(P::Glow, [-0.3, 1.3, -0.02], [0.2, 1.93, -0.02], 0.012),
+        Prop::Poster => b().segment(P::Wood, [-0.6, 0.0, 0.0], [-0.6, 2.1, 0.0], 0.1).segment(P::Wood, [0.6, 0.0, 0.0], [0.6, 2.1, 0.0], 0.1).cube(P::Planks, [0.0, 1.45, 0.0], [1.4, 1.1, 0.06]).cube(P::Ivory, [0.0, 1.45, -0.04], [0.7, 0.94, 0.01]).rotated([0.0, 0.0, 3.0]).cube(P::Red, [0.0, 1.81, -0.05], [0.56, 0.12, 0.01]).rotated([0.0, 0.0, 3.0]).cube(P::Dark, [0.0, 1.5, -0.05], [0.34, 0.34, 0.01]).rotated([0.0, 0.0, 3.0]).cube(P::Red, [-0.08, 1.55, -0.058], [0.06, 0.06, 0.01]).cube(P::Red, [0.08, 1.56, -0.058], [0.06, 0.06, 0.01]).cube(P::Slate, [0.0, 1.17, -0.05], [0.5, 0.05, 0.01]).cube(P::Slate, [0.0, 1.08, -0.05], [0.4, 0.05, 0.01]).segment(P::Wood, [0.95, 0.03, -0.3], [1.2, 0.05, -0.5], 0.05).cube(P::Iron, [1.22, 0.07, -0.52], [0.18, 0.1, 0.09]),
+        Prop::Drum => b().segment(P::Wood, [-0.4, 0.0, -0.2], [0.2, 0.7, 0.1], 0.06).segment(P::Wood, [0.4, 0.0, -0.2], [-0.2, 0.7, 0.1], 0.06).cylinder(P::Coral, [0.0, 1.05, 0.0], [1.1, 0.5, 1.1]).rotated([90.0, 0.0, 0.0]).cylinder(P::Gold, [0.0, 1.05, -0.24], [1.16, 0.06, 1.16]).rotated([90.0, 0.0, 0.0]).cylinder(P::Gold, [0.0, 1.05, 0.24], [1.16, 0.06, 1.16]).rotated([90.0, 0.0, 0.0]).cylinder(P::Ivory, [0.0, 1.05, -0.26], [1.04, 0.04, 1.04]).rotated([90.0, 0.0, 0.0]).cube(P::Gold, [0.0, 1.05, -0.285], [0.36, 0.1, 0.01]).cube(P::Gold, [0.0, 1.05, -0.285], [0.1, 0.36, 0.01]).segment(P::Oak, [0.5, 1.6, -0.1], [0.1, 1.68, -0.3], 0.03).ball(P::Linen, [0.08, 1.68, -0.31], [0.14, 0.14, 0.14]),
+        // On its side, half in the ditch.
+        Prop::Bike => b().merged(&whole(car(CarKind::Bike, P::Mustard, true).merged(&wheel(0.34, 0.11), [0.0, 0.34, -0.78]).merged(&wheel(0.34, 0.11), [0.0, 0.34, 0.74]), Quat::from_rotation_z(-1.15)), [-0.5, 0.03, 0.0]),
+        Prop::IceCream => b().cube(P::Cream, [0.0, 0.75, 0.0], [1.4, 0.8, 0.8]).cube(P::Rose, [0.0, 0.62, -0.41], [1.4, 0.16, 0.02]).cube(P::Rose, [0.0, 1.17, 0.0], [1.46, 0.06, 0.86]).merged(&wheel(0.36, 0.07), [-0.75, 0.36, 0.0]).merged(&wheel(0.36, 0.07), [0.75, 0.36, 0.0]).segment(P::Steel, [0.0, 1.2, 0.2], [0.0, 2.3, 0.2], 0.04).cone(P::Rose, [0.0, 2.4, 0.2], [1.9, 0.4, 1.9]).cone(P::Cream, [0.0, 2.52, 0.2], [1.1, 0.25, 1.1]).cone(P::Mustard, [-0.45, 0.98, -0.45], [0.2, 0.34, 0.2]).rotated([180.0, 0.0, 0.0]).ball(P::Ivory, [-0.45, 1.2, -0.45], [0.24, 0.24, 0.24]).ball(P::Rose, [-0.45, 1.36, -0.45], [0.19, 0.19, 0.19]).cube(P::Glow, [0.3, 0.9, -0.41], [0.5, 0.18, 0.02]).cone(P::Gold, [0.55, 1.36, -0.2], [0.18, 0.2, 0.18]),
+        Prop::Spilt => { let mut m = whole(event(Prop::Crate), Quat::from_rotation_y(0.42)); for i in 0..46 { let (a, r) = (i as f32 * 2.4, 0.55 + (i as f32 * 0.021)); m = m.cylinder([P::Gold, P::Copper, P::Gold][i % 3], [a.sin() * r, 0.02 + 0.015 * (i % 3) as f32, a.cos() * r - 0.3], [0.15, 0.025, 0.15]).rotated([(i % 4) as f32 * 7.0, 0.0, (i % 5) as f32 * 5.0]) } m.shard(P::Canvas, [0.75, 0.2, -0.5], [0.42, 0.44, 0.36]).shard(P::Canvas, [-0.8, 0.16, -0.3], [0.4, 0.36, 0.4]) }
+        Prop::GasBottle => b().cube(P::Porcelain, [0.35, 0.45, 0.0], [0.7, 0.9, 0.6]).cube(P::Dark, [0.35, 0.92, 0.0], [0.62, 0.04, 0.52]).cube(P::Dark, [0.35, 0.36, -0.31], [0.5, 0.4, 0.02]).cylinder(P::Iron, [0.2, 0.95, 0.0], [0.2, 0.03, 0.2]).cylinder(P::Iron, [0.52, 0.95, 0.0], [0.2, 0.03, 0.2]).cylinder(P::Coral, [-0.45, 0.42, 0.0], [0.42, 0.8, 0.42]).cone(P::Coral, [-0.45, 0.92, 0.0], [0.42, 0.22, 0.42]).cylinder(P::Gold, [-0.45, 1.06, 0.0], [0.09, 0.14, 0.09]).cylinder(P::Red, [-0.45, 1.14, 0.0], [0.2, 0.04, 0.2]).segment(P::Rubber, [-0.4, 1.05, 0.0], [-0.05, 0.7, 0.32], 0.04).segment(P::Rubber, [-0.05, 0.7, 0.32], [0.3, 0.8, 0.3], 0.04).cube(P::Mustard, [-0.45, 0.5, -0.215], [0.2, 0.2, 0.01]).rotated([0.0, 0.0, 45.0]),
+        Prop::Rockets => { let mut m = b().cube(P::Oak, [0.0, 0.3, 0.0], [1.2, 0.6, 0.7]).cube(P::Red, [0.0, 0.32, -0.355], [0.9, 0.24, 0.01]).cube(P::Cream, [0.0, 0.32, -0.362], [0.7, 0.05, 0.01]); for i in 0..6 { let x = i as f32 * 0.19 - 0.47; let z = [-0.14, 0.12][i % 2]; let p = [P::Coral, P::Teal, P::Mustard][i % 3]; m = m.cylinder(p, [x, 0.95, z], [0.13, 0.5, 0.13]).cone([P::Cream, P::Gold][i % 2], [x, 1.29, z], [0.18, 0.2, 0.18]).segment(P::Wood, [x + 0.05, 0.4, z], [x + 0.05, 0.9, z], 0.02) } m.segment(P::Linen, [0.5, 0.62, -0.3], [0.75, 0.1, -0.5], 0.025).ball(P::Glow, [0.76, 0.1, -0.51], [0.06, 0.06, 0.06]) }
+        Prop::BusStop => one(4, 2, bodies::stands()).merged(&one(6, 5, bodies::sits()), [1.0, 0.0, 0.3]).cube(P::Oak, [1.0, 0.42, 0.42], [1.3, 0.08, 0.44]).cube(P::Iron, [0.5, 0.2, 0.42], [0.08, 0.4, 0.4]).cube(P::Iron, [1.5, 0.2, 0.42], [0.08, 0.4, 0.4]).segment(P::Steel, [-0.8, 0.0, 0.2], [-0.8, 2.6, 0.2], 0.07).cylinder(P::Mustard, [-0.8, 2.5, 0.16], [0.7, 0.05, 0.7]).rotated([90.0, 0.0, 0.0]).cube(P::Dark, [-0.8, 2.52, 0.12], [0.36, 0.2, 0.02]).cube(P::Ivory, [-0.8, 1.5, 0.15], [0.34, 0.5, 0.02]),
+        Prop::Burning => event(Prop::Crate).cube(P::Burnt, [0.0, 0.815, 0.0], [1.1, 0.03, 0.7]).cube(P::Burnt, [0.2, 0.4, -0.415], [0.7, 0.7, 0.012]).cube(P::Spark, [0.1, 0.835, 0.05], [0.5, 0.02, 0.3]).cube(P::Spark, [0.25, 0.3, -0.425], [0.3, 0.1, 0.01]),
     }
 }
 
@@ -396,5 +435,27 @@ mod fit_tests {
         let faces = |m: &BlockModel| m.parts.len() * 6 + m.hulls.iter().map(|h| crate::client::shapes::wrapped(&h.points).len()).sum::<usize>();
         for f in Fit::all() { let m = part(f); assert!(faces(&m) > 0 && (m.parts.len() != 1 || m.parts[0].size != nothing().parts[0].size), "{}", f.name()); }
         for n in 1..crate::data::fits::CHARMS.len() { let m = charm(n as u8); assert!(faces(&m) > 20 && m.hulls.iter().all(|h| crate::client::shapes::wrapped(&h.points).len() > 8), "{}", crate::data::fits::CHARMS[n].0); }
+    }
+
+    #[test]
+    fn what_stands_by_the_road_stands_on_it() {
+        /// Metres it may be in the ground or above it.
+        const IN: f32 = 0.35;
+        const ABOVE: f32 = 0.06;
+        for h in &crate::data::happenings::HAPPENINGS {
+            let m = event(h.prop);
+            let low = m.parts.iter().flat_map(oz_core::model::part_points).map(|p| p.y).fold(f32::MAX, f32::min);
+            assert!((-IN..ABOVE).contains(&low), "{}: its lowest point is at {low} m", h.name);
+        }
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    #[test]
+    fn what_gives_light_has_a_lamp_on_it() {
+        for p in Prop::ALL { assert!(!p.is_lit() || p == Prop::Camper || event(p).parts.iter().any(|q| q.paint.unlit()), "{p:?}") }
     }
 }

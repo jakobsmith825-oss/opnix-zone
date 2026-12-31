@@ -38,7 +38,17 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     s.frames += 1;
     if s.frames < 3 { return }
     let _ = &time;
-    if s.done { hold(&name, &mut play); if s.typed > 0 || warmup.is_done() { s.typed += 1; if name == "event" { happens(&mut play, &mut d, s.typed, &more) } if types(&mut d, s.typed) { if !std::mem::replace(&mut s.asked, true) { s.bot = super::bot::Bot::called() } if let Some(b) = &mut s.bot { b.plays(&mut d, &play) } } } return }
+    if s.done {
+        hold(&name, &mut play);
+        if s.typed == 0 && !warmup.is_done() { return }
+        s.typed += 1;
+        tours(&mut play, s.typed);
+        if name == "event" { happens(&mut play, &mut d, s.typed, &more) }
+        if !types(&mut d, s.typed) { return }
+        if !std::mem::replace(&mut s.asked, true) { s.bot = super::bot::Bot::called() }
+        if let Some(b) = &mut s.bot { b.plays(&mut d, &play) }
+        return;
+    }
     s.done = true;
     let life = veteran();
     match &*name {
@@ -50,12 +60,12 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         _ => {}
     }
     let fresh = matches!(&*name, "first");
-    let mut g = Game::open(WorldSave { seed: 1, clock: if matches!(&*name, "night" | "camp") { 900.0 } else { 240.0 }, ..WorldSave::default() }, if fresh { Life::new("ROWAN") } else { life });
+    let mut g = Game::open(WorldSave { seed: std::env::var("COLDSTART_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1), clock: if matches!(&*name, "night" | "camp") { 900.0 } else { 240.0 }, ..WorldSave::default() }, if fresh { Life::new("ROWAN") } else { life });
     // `at:x,z,yaw`: somewhere in particular.
     let place = |g: &mut Game, x: f32, z: f32, yaw: f32| { g.need_land(Vec3::new(x, 0.0, z)); let y = g.places.support(Vec3::new(x, g.places.ground(x, z) + 1.0, z), 0.3, 2.0); g.move_to(Vec3::new(x, y + 0.05, z)); g.hero.yaw = yaw };
     match &*name {
-        "at" | "meet" | "aimed" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
-        "event" => { g.first_fell = true; place(&mut g, at(3, 220.0), at(4, -70.0), at(6, 0.0)) }
+        "at" | "road" | "meet" | "aimed" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
+        "event" => { g.first_fell = true; if at(7, -1.0) >= 0.0 { g.clock = f64::from(at(7, 0.0)) } place(&mut g, at(3, 220.0), at(4, -70.0), at(6, 0.0)) }
         _ => {}
     }
     if let Some(n) = name.strip_prefix("omen").map(|_| at(4, 1.0) as u32) {
@@ -73,6 +83,15 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         g.hero.life.hand = Hand::Gun(0);
         g.hero.arms.drawn = 9.0;
         g.hero.dress();
+    }
+    // `road:x,z,yaw,pitch,n,metres`: the n-th thing that can happen by the road, so many metres ahead.
+    if &*name == "road" {
+        g.first_fell = true;
+        let f = face(&g);
+        let p = g.hero.at + Vec3::new(f.x, 0.0, f.y) * at(5, 4.0);
+        let p = Vec3::new(p.x, g.places.ground(p.x, p.z), p.z);
+        g.begin_event(at(4, 0.0) as usize % crate::data::happenings::HAPPENINGS.len(), p, None);
+        if let Some(e) = g.events.last_mut() { e.yaw = g.hero.yaw + std::f32::consts::PI - 0.4 }
     }
     // `more:x,z,yaw,pitch,n`: the later kinds, six at a time.
     if &*name == "more" {
@@ -93,20 +112,25 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             e.mind.wait = 1000.0;
         }
     }
-    // `meet:x,z,yaw,pitch,n,fate,seconds,used,metres,hour`: the n-th of those that come one's way, so many
+    // `meet:x,z,yaw,pitch,n,fate,seconds,used,metres,hour,back`: the n-th of those that come one's way, so many
     // metres ahead, after so many seconds, when so many of its handles have been used, one a second.
+    // What goes by begins so many metres back along its way.
     if &*name == "meet" {
         use crate::{data::encounters::Meeting, sim::{Input, game::Ask}};
         g.first_fell = true;
         g.chapter = 99;
         g.clock = f64::from(at(9, 240.0));
+        g.hero.life.hand = crate::sim::body::Hand::Blade;
         g.hero.life.bag.put(Heap { what: Stuff::Token, many: 500 });
         let what = Meeting::ALL[at(4, 0.0) as usize % Meeting::MANY];
         let f = face(&g);
         let p = g.hero.at + Vec3::new(f.x, 0.0, f.y) * at(8, 6.0);
         let p = Vec3::new(p.x, g.places.ground(p.x, p.z), p.z);
         // What goes by goes across.
-        let id = g.begin_encounter(what, p, Some((Vec2::new(p.x - f.y * 40.0 + f.x * 8.0, p.z + f.x * 40.0 + f.y * 8.0), Some(at(5, 0.0) as u8))));
+        let to = Vec2::new(p.x - f.y * 40.0 + f.x * 8.0, p.z + f.x * 40.0 + f.y * 8.0);
+        let p = p - Vec3::new(to.x - p.x, 0.0, to.y - p.z).normalize_or_zero() * at(10, 0.0);
+        let p = Vec3::new(p.x, g.places.ground(p.x, p.z), p.z);
+        let id = g.begin_encounter(what, p, Some((to, Some(at(5, 0.0) as u8))));
         let (here, yaw, mut used) = (g.hero.at, g.hero.yaw, 0.0);
         for n in 0..(at(6, 1.0) * 60.0) as u32 {
             g.step(&Input { yaw, ..Input::default() });
@@ -294,6 +318,9 @@ fn types(d: &mut Devices, frame: u32) -> bool {
         if way.is_some() { if n == 0 { d.nav.step = way } return false }
         match word { "WAIT" => return false, "LOOK" => { d.mouse.x += LOOKS; return false } "BACK" => { d.mouse.x -= LOOKS; return false } _ => {} }
         for part in word.split('+') {
+            // Looking about while something is held.
+            if part == "LOOK" { d.mouse.x += LOOKS; continue }
+            if part == "BACK" { d.mouse.x -= LOOKS; continue }
             let Some(bind) = oz_input::hands::Bind::parse(part) else { warn!("No such button: {part}"); continue };
             // Held, it is not pressed anew each frame.
             if n + 1 == long && !binds(i + 1).contains(&part) { d.release(bind) } else if n == 0 && !(i > 0 && binds(i - 1).contains(&part)) { d.press(bind) } else { d.hold(bind) }
@@ -306,8 +333,9 @@ fn types(d: &mut Devices, frame: u32) -> bool {
 /// Frames after which one of [`happens`] is answered.
 const ANSWERED: u32 = 16;
 
-/// `event:n,every,turn,x,z,far,yaw`: the happenings from the so-many-th on, each of them for so many frames, there and so
-/// far ahead. With a turn from 0 on they are answered, and that is what comes of it: the so-many-th of its own.
+/// `event:n,every,turn,x,z,far,yaw,clock`: the happenings from the so-many-th on, and after them the meetings, each
+/// of them for so many frames, there and so far ahead. With a turn from 0 on they are answered, and that is what comes
+/// of it: the so-many-th of its own.
 /// The first frame of the first picture is the first of the first one, if it is asked for early enough.
 fn happens(play: &mut Play, d: &mut Devices, frame: u32, more: &[f32]) {
     let at = |n: usize, usual: f32| more.get(n).copied().unwrap_or(usual);
@@ -317,27 +345,68 @@ fn happens(play: &mut Play, d: &mut Devices, frame: u32, more: &[f32]) {
     g.hero.life.health = g.hero.most();
     let use_it = oz_input::hands::Bind::parse("E");
     if t == 0 {
-        let what = (at(0, 0.0) as usize + n as usize) % HAPPENINGS.len();
-        let turn = (at(2, -1.0) >= 0.0).then(|| HAPPENINGS[what].turns[at(2, 0.0) as usize % HAPPENINGS[what].turns.len()]);
+        use crate::data::encounters::Meeting;
+        let what = (at(0, 0.0) as usize + n as usize) % (HAPPENINGS.len() + Meeting::MANY);
+        let turn = (at(2, -1.0) >= 0.0).then(|| at(2, 0.0) as usize);
         g.events.clear();
+        g.encounters.clear();
         g.drops.clear();
         g.foes.retain(|f| !f.wild());
         g.hero.life.bag.put(Heap { what: Stuff::Token, many: 50 });
         let ahead = face_of(g);
         let p = g.hero.at + Vec3::new(ahead.x, 0.0, ahead.y) * at(5, 3.4);
         let p = Vec3::new(p.x, g.places.ground(p.x, p.z), p.z);
-        g.begin_event(what, p, turn);
-        info!("Shown: {} {:?}", HAPPENINGS[what].name, turn);
+        let mut looks = p + Vec3::Y;
+        if let Some(h) = HAPPENINGS.get(what) {
+            let turn = turn.map(|t| h.turns[t % h.turns.len()]);
+            g.begin_event(what, p, turn);
+            info!("Shown: {} {:?}", h.name, turn);
+        } else {
+            let m = Meeting::ALL[what - HAPPENINGS.len()];
+            // What goes by goes across; the rest stands there and looks at one.
+            let goes = matches!(m.facts().place, crate::data::encounters::Where::Past | crate::data::encounters::Where::Over);
+            let goal = if !goes { Vec2::NAN } else { Vec2::new(p.x - ahead.y * 40.0 + ahead.x * 8.0, p.z + ahead.x * 40.0 + ahead.y * 8.0) };
+            let id = g.begin_encounter(m, p, Some((goal, Some(turn.unwrap_or(0) as u8))));
+            info!("Shown: {} {:?}", m.facts().name, turn);
+            if let Some(e) = g.encounters.iter().find(|e| e.id == id) { looks = g.handles(e).first().map_or(e.at + Vec3::Y, |h| h.at) }
+        }
         // What is pressed is what is looked at.
-        let to = p + Vec3::Y - g.hero.eye();
+        let to = looks - g.hero.eye();
         play.look = Vec2::new(g.hero.yaw, to.y.atan2(to.x.hypot(to.z)));
     }
     if at(2, -1.0) >= 0.0 && let Some(b) = use_it { if t == ANSWERED { d.press(b) } else if t == ANSWERED + 2 { d.release(b) } }
+
+/// How many frames there are for each place of a tour.
+const TOUR_FRAMES: u32 = 40;
+
+/// From place to place in one go, for many pictures: `COLDSTART_TOUR=x,z,yaw,pitch,up,touched;...` with
+/// `COLDSTART_SHOW=at:x,z`. Each has forty frames, so `OPNIX_FRAMES=2,38,78,118`; the first is of nothing.
+/// Where `touched` is not 0, a hand has been on all there is to come across. `up` is how high above the ground.
+fn tours(play: &mut Play, frame: u32) {
+    let (Ok(tour), Some(g)) = (std::env::var("COLDSTART_TOUR"), &mut play.game) else { return };
+    let Some(stop) = tour.split(';').nth((frame / TOUR_FRAMES) as usize) else { return };
+    let v: Vec<f32> = stop.split(',').filter_map(|p| p.parse().ok()).collect();
+    let v = |n: usize| v.get(n).copied().unwrap_or(0.0);
+    let at = Vec3::new(v(0), 0.0, v(1));
+    if frame % TOUR_FRAMES <= 1 { g.need_land(at); g.foes.clear(); let y = g.places.support(Vec3::new(at.x, g.places.ground(at.x, at.z) + v(4) + 1.0, at.z), 0.3, 2.0); g.move_to(Vec3::new(at.x, y + 0.05, at.z)); if v(5) != 0.0 { g.touches_all_near() } }
+    g.hero.life.health = 100.0;
+    play.look = Vec2::new(v(2), v(3));
+    // What is new is made ready beside the frames, and they are not to outrun it.
+    if frame % TOUR_FRAMES < TOUR_FRAMES / 2 { std::thread::sleep(std::time::Duration::from_millis(60)) }
 }
 
 /// What has to stay as it is until the picture is taken.
 fn hold(name: &str, play: &mut Play) {
     play.black = 0.0;
+    // `COLDSTART_BARE=1` leaves the words off.
+    if let Ok(bare) = std::env::var("COLDSTART_BARE") {
+        play.film.bare = bare != "0";
+    }
+    // `quick` and `quick2`: the wheel of weapons and that of things, as they are while their button is held.
+    if let Some(n) = name.strip_prefix("quick") {
+        play.still = true;
+        if let Some(g) = &play.game { let by = if n.is_empty() { super::options::Do::Swap } else { super::options::Do::ItemNext }; let mut q = super::quick::Quick::new(g, by, (g.hero.life.hand, g.hero.life.item)); q.turn(1); for _ in 0..3 { q.turn(1) } play.quick = Some(q) }
+    }
     // The wheel of gestures, as it is while its button is held.
     if name == "wheel" { (play.shout, play.gestures, play.still) = (Some(Vec2::new(0.7, 0.05)), true, true); if let Some(g) = &mut play.game { g.hero.emote = None } }
     if let Some(g) = &mut play.game && matches!(name, "fight" | "juice" | "night" | "friends") { g.hero.life.health = g.hero.life.health.max(60.0) }

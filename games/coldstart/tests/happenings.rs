@@ -7,7 +7,7 @@
 mod player;
 
 use coldstart::{
-    data::{cues::Cue, foes::Kind, happenings::{HAPPENINGS, Turn, turned}, stuff::Stuff},
+    data::{foes::Kind, happenings::{HAPPENINGS, Turn, turned}, stuff::Stuff},
     sim::{Input, body::xz, deeds::Thing, director::Stage, foe::Side, game::STEP, loot::Loot, story::Errand, world::Land},
 };
 use glam::Vec3;
@@ -57,7 +57,7 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
     p.step(Input::default(), None);
     let Some(e) = p.g.events.last().copied() else { return done(p, End::Broken, false, vec!["it does not begin".into()], from) };
     if !p.log.said.iter().any(|s| f.calls.contains(&s.as_str())) { trouble.push("no call".into()) }
-    if !p.log.cues.iter().any(|c| matches!(c, Cue::Bell | Cue::Phone | Cue::Scream)) { trouble.push("no sound".into()) }
+    if !p.log.cues.iter().any(|c| *c == f.cue()) { trouble.push("no sound".into()) }
     // There, and what is written there.
     if !p.walk_to(e.at, 6.0, 70.0) {
         let why = if p.log.died > 0 { "died on the way" } else { "cannot be reached" };
@@ -80,7 +80,7 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
     if let (Some(h), Some(had)) = (f.asks, had) && p.g.hero.life.bag.has(h.what) > had - h.many + 60 { trouble.push("it took nothing".into()) }
     if p.g.events.iter().any(|o| o.id == e.id && o.waits()) { trouble.push("pressed, and nothing comes of it".into()) }
     let new: Vec<u32> = p.g.foes.iter().filter(|o| !before.contains(&o.id)).map(|o| o.id).collect();
-    let answered = p.log.said.iter().any(|s| turned(turn).iter().any(|t| s.starts_with(t))) || matches!(turn, Turn::Gamble | Turn::Follows | Turn::Bounty);
+    let answered = p.log.said.iter().any(|s| turned(turn, f.prop).iter().any(|t| s.starts_with(t))) || matches!(turn, Turn::Gamble | Turn::Follows | Turn::Bounty);
     if !answered || p.log.said.is_empty() { trouble.push(format!("nothing is said: {:?}", p.log.said)) }
     if manner == Manner::Leaves {
         // Off, and as far as it takes for all of it to be over.
@@ -98,7 +98,7 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
     match turn {
         Turn::Honest => {}
         Turn::Empty => {}
-        Turn::Memory => { p.waits(0.5); pays = false; if p.log.pages.is_empty() { trouble.push("nothing to read".into()) } if p.log.paid.len() == paid { trouble.push("nothing learned".into()) } }
+        Turn::Memory => { p.waits(0.5); pays = false; if p.log.pages.is_empty() { trouble.push("nothing to read".into()) }; if p.log.paid.len() == paid { trouble.push("nothing learned".into()) } }
         Turn::Tip => { p.waits(0.5); pays = p.g.quests.len() == quests; if pays && wealth(&p) == got && p.g.drops.is_empty() { trouble.push("no tip and nothing instead".into()) } }
         Turn::Ambush | Turn::Mimic | Turn::Duel => {
             pays = false;
@@ -190,7 +190,7 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
             if passed > 14.0 && won { trouble.push(format!("they pass {passed:.0} m off")) }
             let moved = p.g.foes.iter().filter_map(|o| begun.get(&o.id).map(|b| xz(o.at - *b).length())).fold(0.0, f32::max);
             if won && moved < 25.0 && p.g.foes.iter().any(|o| new.contains(&o.id)) { trouble.push(format!("they get no further than {moved:.0} m")) }
-            if won && p.log.hurt > 0.0 && p.g.foes.iter().all(|o| before.contains(&o.id) == false) { trouble.push("hurt by a parade".into()) }
+            if won && p.log.hurt > 0.0 && p.g.foes.iter().all(|o| !before.contains(&o.id)) { trouble.push("hurt by a parade".into()) }
         }
         Turn::Feast => { pays = false; let l = &p.g.hero.life; if l.charge < 99.0 || l.warmth < 99.0 || l.health < p.g.hero.most() - 1.0 { trouble.push(format!("not as good as new: {} {} {}", l.health, l.charge, l.warmth)) } }
         Turn::Float => {
@@ -285,6 +285,29 @@ fn table(all: &[Played]) {
         println!("{:<10} won {:>4} lost {:>4} left {:>4} broken {:>4} rewarded {:>4} trouble {:>4}, {:.0} s", format!("{:?}", r[0].turn), many(End::Won), many(End::Lost), many(End::Left), many(End::Broken), r.iter().filter(|p| p.rewarded).count(), r.iter().filter(|p| !p.trouble.is_empty()).count(), r.iter().map(|p| p.seconds).sum::<f32>() / r.len() as f32);
     }
     for p in all.iter().filter(|p| !p.trouble.is_empty()) { println!("  ! {} {:?} {:?} hour {} luck {} {:?}: {}", HAPPENINGS[p.what].name, p.turn, p.land, p.hour, p.luck, p.end, p.trouble.join("; ")) }
+}
+
+/// So many of them may have to be tried twice.
+const MAY_FAIL: usize = 4;
+
+/// Everything one can come upon, once, and among them everything it can turn out to be.
+#[test]
+fn every_happening_can_be_answered_and_ends() {
+    let mut seen = [0_usize; 256];
+    let jobs: Vec<_> = (0..HAPPENINGS.len()).map(|what| {
+        let t = turns(what).into_iter().min_by_key(|t| seen[*t as usize]).expect("a turn");
+        seen[t as usize] += 1;
+        let (l, h) = ((what * 3 + t as usize) % LANDS.len(), (what + t as usize) % 3);
+        (what, t, LANDS[l], h, 1 + (what * 31 + l * 7 + h) as u64, Manner::Stays)
+    }).collect();
+    let mut done = all(&jobs);
+    table(&done);
+    assert_eq!(done.len(), HAPPENINGS.len());
+    // Whoever plays badly once, chased by half the town, may try again somewhere else. Twice is a fault of the game.
+    let again: Vec<_> = done.iter().filter(|p| !p.trouble.is_empty()).map(|p| (p.what, p.turn, Land::Farms, p.hour, p.luck + 500, Manner::Stays)).collect();
+    assert!(again.len() <= MAY_FAIL, "too many of them");
+    if !again.is_empty() { done = all(&again); table(&done) }
+    assert!(done.iter().all(|p| p.trouble.is_empty()), "see the list above");
 }
 
 #[test]

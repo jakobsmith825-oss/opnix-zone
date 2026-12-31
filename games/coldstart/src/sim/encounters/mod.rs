@@ -80,6 +80,35 @@ const OVERHEAD: f32 = 11.0;
 /// Places tried before there is none.
 const TRIES: usize = 24;
 
+/// Seconds of getting nowhere after which one of them on foot looks for a way round, and between two looks;
+/// at how many places it looks; how near a corner is passed, and how far a goal may move (m) before the way
+/// to it is another.
+const STROLL_STUCK: f32 = 0.35;
+const STROLL_THINKS: f32 = 1.2;
+const STROLL_LOOKS: usize = 1500;
+const STROLL_NEAR: f32 = 0.5;
+const STROLL_MOVED: f32 = 3.0;
+/// Metres it walks without getting nearer before it is content with where it is.
+const STROLL_IN_VAIN: f32 = 60.0;
+
+/// The way one of them on foot has in mind. Only the machine that keeps the world has any.
+#[derive(Clone, Debug)]
+pub(super) struct Stroll {
+    way: Vec<Vec3>,
+    to: Vec3,
+    age: f32,
+    stuck: f32,
+    /// Where it wants to be, how near it has been (m), and how far it has walked since.
+    aim: Vec3,
+    best: f32,
+    since: f32,
+}
+impl Default for Stroll {
+    fn default() -> Self {
+        Self { way: Vec::new(), to: Vec3::ZERO, age: STROLL_THINKS, stuck: 0.0, aim: Vec3::MAX, best: f32::MAX, since: 0.0 }
+    }
+}
+
 /// How far one of them has got. What each of these means is said where its rules are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Act {
@@ -120,6 +149,18 @@ pub struct Encounter {
 }
 
 impl Encounter {
+    /// How far what cannot be walked through reaches (m) to the sides, and to the front and the back.
+    pub fn hard(&self) -> Option<(f32, f32)> {
+        Some(match self.what {
+            Meeting::NightBus => (1.45, 4.6),
+            Meeting::MovingVan => (1.25, 2.8),
+            Meeting::WalkingHouse => (1.9, 1.9),
+            Meeting::Giant => (1.5, 3.6),
+            Meeting::Searchlight => (0.9, 0.9),
+            Meeting::TwoPlates if self.act != Act::Over => (0.9, 0.9),
+            _ => return None,
+        })
+    }
     pub fn facts(&self) -> &'static Facts {
         self.what.facts()
     }
@@ -268,14 +309,28 @@ impl Game {
     fn no_person(&mut self, at: Vec3) -> Kind {
         crate::data::happenings::not_people(level_at(xz(at)).max(1), self.rng.unit())
     }
-    /// On foot toward a place. True once it is there.
+    /// On foot toward a place, round what stands in the way. True once it is there.
     fn walks_to(&mut self, e: &mut Encounter, to: Vec3, pace: f32, dt: f32) -> bool {
         const THERE: f32 = 0.8;
-        let d = xz(to - e.at);
-        if d.length() < THERE { e.vel = Vec3::ZERO; return true }
+        if xz(to - e.at).length() < THERE { e.vel = Vec3::ZERO; self.strolls.remove(&e.id); return true }
+        let mut s = self.strolls.remove(&e.id).unwrap_or_default();
+        s.age += dt;
+        let left = xz(to - e.at).length();
+        if s.aim.distance(to) > STROLL_MOVED { (s.aim, s.best, s.since) = (to, left, 0.0) }
+        if left < s.best - 1.0 { (s.best, s.since) = (left, 0.0) } else { s.since += pace * dt }
+        // There is no way there, or none that it finds: then it was going here.
+        if s.since > STROLL_IN_VAIN { e.vel = Vec3::ZERO; return true }
+        // Whoever gets nowhere looks for a way, and keeps to it for as long as it leads there.
+        if s.to.distance(to) > STROLL_MOVED { s.way.clear() }
+        if s.stuck > STROLL_STUCK && s.age > STROLL_THINKS {
+            let looks = super::path::Looks { most: STROLL_LOOKS, windows: false };
+            s = Stroll { way: super::path::find_far(&self.places, e.at, to, 0.32, 1.7, false, looks).points, to, age: 0.0, stuck: 0.0, ..s };
+        }
+        while s.way.first().is_some_and(|p| xz(*p - e.at).length() < STROLL_NEAR) { s.way.remove(0); }
+        let next = s.way.first().copied().unwrap_or(to);
         // Round whatever is in the way, and always to the same side.
         let side = if e.id.is_multiple_of(2) { 1.0 } else { -1.0 };
-        let straight = d.normalize_or_zero();
+        let straight = xz(next - e.at).normalize_or_zero();
         let mut best = (e.at, straight, -1.0_f32);
         for turn in [0.0, 0.6, 1.2, 1.9, -0.6, -1.2] {
             let way = Vec2::from_angle(turn * side).rotate(straight);
@@ -289,6 +344,9 @@ impl Game {
         e.vel = Vec3::new(best.1.x, 0.0, best.1.y) * pace;
         // Told at once when it turns, for the others go on straight.
         if was.distance(e.vel) > 1.5 { self.meets_changed = true }
+        let nearer = xz(next - e.at).length() - xz(next - best.0).length();
+        s.stuck = if nearer < pace * dt * 0.3 { s.stuck + dt } else { (s.stuck - dt).max(0.0) };
+        self.strolls.insert(e.id, s);
         e.at = Vec3::new(best.0.x, self.places.support(best.0 + Vec3::Y * 0.4, 0.25, 0.7), best.0.z);
         e.yaw = toward(best.1);
         false
@@ -311,7 +369,7 @@ impl Game {
     fn far_ground(&mut self, at: Vec3, near: f32, far: f32) -> Vec3 {
         for _ in 0..TRIES {
             let (a, r) = (self.rng.range(0.0, TAU), self.rng.range(near, far));
-            if let Some(p) = self.free_ground(round(at, a, r), 4.0) { return p }
+            if let Some(p) = self.free_ground(round(at, a, r), 4.0) && self.can_walk(at, p) { return p }
         }
         at
     }
@@ -372,7 +430,7 @@ impl Game {
                     let way = Vec2::from_angle(turn).rotate(-base);
                     let p = xz(at) + way * self.rng.range(12.0, 20.0 + n as f32);
                     let p = Vec3::new(p.x, self.places.ground(p.x, p.y), p.y);
-                    if self.stands_free(p, 0.4) && !self.witnessed(p) { self.begin_encounter(what, p, None); return true }
+                    if self.stands_free(p, 0.4) && !self.witnessed(p) && self.can_walk(p, at) { self.begin_encounter(what, p, None); return true }
                 }
                 false
             }
@@ -391,7 +449,7 @@ impl Game {
                     if !self.stands_free(p, 0.6) || self.witnessed(p) { continue }
                     // Room for all of it, and hardly any slope.
                     let round_it = (0..6).map(|i| round(p, i as f32 * TAU / 6.0, clear)).all(|q| { let y = self.places.ground(q.x, q.z); (y - p.y).abs() < 0.5 + clear * 0.25 && self.stands_free(Vec3::new(q.x, y, q.z), 0.35) });
-                    if clear > 0.9 && !round_it { continue }
+                    if clear > 0.9 && !round_it || !self.can_walk(p, at) { continue }
                     self.begin_encounter(what, p, None);
                     return true;
                 }
@@ -416,6 +474,16 @@ impl Game {
         far
     }
 
+    /// Begins a certain one near whoever plays here, where it would begin by itself, and with this fate if
+    /// it is to have a certain one. Which it is, if there was room for it.
+    pub fn comes_ones_way(&mut self, what: Meeting, fate: Option<u8>) -> Option<u32> {
+        let (at, vel) = (self.hero.at, self.hero.vel);
+        if !self.meet_near(what, at, vel) { return None }
+        let e = self.encounters.last_mut()?;
+        if let Some(f) = fate { e.fate = f % e.facts().fates.max(1) }
+        Some(e.id)
+    }
+
     /// Begins one of them at a place: on its way to another, and with this fate, if it is to have a certain one.
     pub fn begin_encounter(&mut self, what: Meeting, at: Vec3, more: Option<(Vec2, Option<u8>)>) -> u32 {
         let f = what.facts();
@@ -425,7 +493,7 @@ impl Game {
         let at = Vec3::new(at.x, self.places.support(at + Vec3::Y * 0.5, 0.3, 0.6), at.z);
         let name = crate::data::names::someone(&mut self.rng.fork());
         let mut e = Encounter { id, what, fate: fate % f.fates.max(1), act: Act::Waits, t: 0.0, age: 0.0, at, yaw: toward(xz(self.nearest(at).0.at - at)), vel: Vec3::ZERO, spots: Vec::new(), n: [0; 4], who: None, name, foes: Vec::new() };
-        if let Some(to) = to { e.spots.push(Vec3::new(to.x, self.places.ground(to.x, to.y), to.y)); e.yaw = toward(to - xz(at)) }
+        if let Some(to) = to && matches!(f.place, Where::Past | Where::Over) { e.spots.push(Vec3::new(to.x, self.places.ground(to.x, to.y), to.y)); e.yaw = toward(to - xz(at)) }
         self.sets_out(&mut e);
         let call = f.calls[self.rng.below(f.calls.len())];
         // From far off it is heard rather than seen: on this side of the fog.
@@ -465,7 +533,7 @@ impl Game {
             Meeting::Liars => e.spots = beside(self, &[(-3.2, 0.7), (0.0, 0.0), (3.2, 0.7)]),
             Meeting::Sleepers => e.spots = ring(self, 7, 3.0),
             Meeting::Chairs => e.spots = ring(self, games::CHAIR_ROUNDS as usize + 1, 1.9),
-            Meeting::BalloonMan | Meeting::AirMail => e.at.y += OVERHEAD,
+            Meeting::BalloonMan | Meeting::AirMail => e.at.y = (e.at.y + OVERHEAD).max(self.places.support(e.at, 2.0, 60.0) + 4.0),
             _ => {}
         }
     }
@@ -501,7 +569,7 @@ impl Game {
             let gone = near > PASSED || e.over() && (e.t > LINGERS && !looked_at || e.t > LINGERS_MOST);
             // What flew by goes on until nobody sees it, and so does whoever runs.
             if e.over() && e.vel != Vec3::ZERO { if e.what.facts().place == Where::Over { e.at += e.vel * dt } else { let v = e.vel; self.walks_to(e, e.at + v, xz(v).length(), dt); } }
-            if gone { self.meets_changed = true; if !e.over() { self.breaks_off(e) } }
+            if gone { self.strolls.remove(&e.id); self.meets_changed = true; if !e.over() { self.breaks_off(e) } }
             !gone
         });
         all.append(&mut self.encounters);
@@ -545,16 +613,7 @@ impl Game {
         const HIGH: f32 = 3.0;
         if self.hero.seat.is_some() || self.hero.down.is_some() { return }
         for e in all {
-            // How far it reaches to the sides, and to the front and the back.
-            let (wide, long) = match e.what {
-                Meeting::NightBus => (1.45, 4.6),
-                Meeting::MovingVan => (1.25, 2.8),
-                Meeting::WalkingHouse => (1.9, 1.9),
-                Meeting::Giant => (1.5, 3.6),
-                Meeting::Searchlight => (0.9, 0.9),
-                Meeting::TwoPlates if e.act != Act::Over => (0.9, 0.9),
-                _ => continue,
-            };
+            let Some((wide, long)) = e.hard() else { continue };
             let at = self.hero.at;
             if (at.y - e.at.y).abs() > HIGH { continue }
             let f = super::body::flat(e.yaw);
@@ -719,7 +778,7 @@ impl Game {
             (Meeting::LanternWalk, Begun) => (format!("THE FLAME: {}", e.n[0]), "STAY WITH HER. KEEP THEM OFF".into()),
             (Meeting::TenPaces, Begun) => (e.facts().name.into(), if e.n[0] == 0 { "WALK AWAY FROM HIM".into() } else { "WAIT FOR THE BELL".into() }),
             (Meeting::TenPaces, Turns) => ("NOW".into(), "SHOOT".into()),
-            (Meeting::Auction, Begun) => (format!("BID: {}", e.n[0]), if e.who.is_some() { format!("IT IS {}'S", self.name_of(e.who.unwrap_or(0))) } else { "IT IS SOMEBODY ELSE'S".into() }),
+            (Meeting::Auction, Begun) => (format!("BID: {}", e.n[0]), if e.n[0] == 0 { "NOBODY HAS SAID ANYTHING YET".into() } else if e.who.is_some() { format!("IT IS {}'S", self.name_of(e.who.unwrap_or(0))) } else { "IT IS SOMEBODY ELSE'S".into() }),
             (Meeting::LooseSky, Begun) => (left(wonders::STORMS_FOR), "STAY OUT OF THE RINGS".into()),
             (Meeting::Bells, Begun) => (e.facts().name.into(), "LISTEN".into()),
             (Meeting::Bells, Turns) => (e.facts().name.into(), format!("GIVE IT BACK: {} OF {}", e.n[1], e.n[2])),
@@ -744,6 +803,7 @@ impl Game {
     }
     /// The hero uses it.
     pub(super) fn uses_meeting(&mut self, id: u32, n: u8) {
+        if self.encounters.iter().any(|e| e.id == id && e.what == Meeting::Auction && e.who == Some(self.me)) { self.toast("THE BID IS YOURS ALREADY"); return }
         let asks = self.encounters.iter().find(|e| e.id == id).and_then(|e| self.handles(e).into_iter().find(|h| h.n == n)).and_then(|h| h.asks);
         if let Some(h) = asks && !self.hero.life.bag.pay(&[h]) { self.lack(&[h]); return }
         self.ask(Ask::Meet { id, n, paid: asks });

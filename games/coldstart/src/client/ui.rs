@@ -14,6 +14,8 @@ pub struct Said {
     /// The second and the third thing one can do with something.
     pub alt: bool,
     pub more: bool,
+    /// It is to be thrown down.
+    pub drop: bool,
     pub tab: i32,
     /// Where the pointer is, in pixels of the sheet, whether it moved, and whether it was pressed.
     pub at: Option<(i32, i32)>,
@@ -24,6 +26,9 @@ pub struct Said {
     pub zoom: f32,
     /// It is the pointer that turns it.
     pub drags: bool,
+    /// Where the button went down of a pointer that pulls something along, and that it was let go now.
+    pub pulls: Option<(i32, i32)>,
+    pub lets_go: bool,
     /// Straight to one of the names along the top.
     pub go: Option<usize>,
 }
@@ -36,6 +41,7 @@ pub struct Did {
     pub accept: bool,
     pub alt: bool,
     pub more: bool,
+    pub drop: bool,
     pub side: i32,
 }
 
@@ -77,7 +83,7 @@ pub struct Ui {
 const COMES_IN: f32 = 0.11;
 const FROM_BELOW: f32 = 7.0;
 
-fn inside(r: &[i32; 4], (x, y): (i32, i32)) -> bool {
+pub fn inside(r: &[i32; 4], (x, y): (i32, i32)) -> bool {
     x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]
 }
 
@@ -161,9 +167,14 @@ impl Ui {
         self.spots.push(Spot { id, at, side, seen });
         if id != self.at { return Did::default() }
         let accept = std::mem::take(&mut self.accept);
-        let d = Did { on: true, accept, alt: std::mem::take(&mut self.said.alt), more: std::mem::take(&mut self.said.more), side: std::mem::take(&mut self.side) };
+        let d = Did { on: true, accept, alt: std::mem::take(&mut self.said.alt), more: std::mem::take(&mut self.said.more), drop: std::mem::take(&mut self.said.drop), side: std::mem::take(&mut self.side) };
         if d.accept { self.heard.push(Heard::Accept) }
         d
+    }
+    /// The next frame begins at an entry that is not on the page yet.
+    pub fn go_to(&mut self, id: u32) {
+        self.at = id;
+        self.spots.push(Spot { id, at: [0; 4], side: false, seen: false });
     }
     pub fn deny(&mut self) {
         self.heard.retain(|h| *h != Heard::Accept);

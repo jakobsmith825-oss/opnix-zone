@@ -119,6 +119,24 @@ fn seek(w: &World, rng: &mut Rng, from: Vec3, away: f32, fits: impl Fn(Land) -> 
     chunk_of(from + Vec3::X * away)
 }
 
+/// The same, but to the south of it if there is one there: that is where the lamp on the roof points.
+fn seek_south(w: &World, rng: &mut Rng, from: Vec3, away: f32, fits: impl Fn(Land) -> bool) -> IVec2 {
+    /// Radians to either side that are south still.
+    const WIDE: f32 = std::f32::consts::FRAC_PI_3;
+    const RINGS: usize = 9;
+    const STEPS: usize = 8;
+    for ring in 0..RINGS {
+        let r = away + CHUNK * match ring { 0 => 0.0, n if n % 2 == 1 => n as f32 * 1.5, n => n as f32 * -0.5 };
+        let first = rng.below(STEPS);
+        for i in 0..STEPS {
+            let a = -WIDE + ((first + i) % STEPS) as f32 / (STEPS - 1) as f32 * WIDE * 2.0;
+            let c = chunk_of(from + Vec3::new(a.sin(), 0.0, a.cos()) * r);
+            if fits(w.land(c)) { return c }
+        }
+    }
+    seek(w, rng, from, away, fits)
+}
+
 impl Game {
     /// Three things to do that a board or a radio knows of today, without those taken already.
     pub fn offers(&mut self, at: Vec3) -> Vec<Quest> {
@@ -211,13 +229,13 @@ impl Game {
             }
             Goes::Slay => {
                 what = Errand::Slay(if n == 2 { Kind::Strider } else { Kind::Collector });
-                let c = seek(&w, &mut rng, from, ch.away, |l| if n == 2 { !l.urban() } else { l == Land::Snow || l == Land::Hills });
+                let c = if n == 2 { seek_south(&w, &mut rng, from, ch.away, |l| !l.urban()) } else { seek(&w, &mut rng, from, ch.away, |l| l == Land::Snow || l == Land::Hills) };
                 let k = self.places.chunk(c);
                 let m = middle_of(c);
                 at = k.open.first().copied().unwrap_or(Vec3::new(m.x, k.height(m.x, m.y), m.y));
             }
             Goes::Find => {
-                let c = seek(&w, &mut rng, from, ch.away, |l| match n { 0 => matches!(l, Land::Homes | Land::Hills | Land::Woods), 3 => l == Land::Glass, _ => !l.urban() });
+                let c = if n == 3 { seek_south(&w, &mut rng, from, ch.away, |l| l == Land::Glass) } else { seek(&w, &mut rng, from, ch.away, |l| if n == 0 { matches!(l, Land::Homes | Land::Hills | Land::Woods) } else { !l.urban() }) };
                 let k = self.places.chunk(c);
                 let m = middle_of(c);
                 // Indoors, if there is an indoors.
@@ -257,13 +275,13 @@ impl Game {
         let all: Vec<Vec3> = self.everybody().collect();
         let near = |p: Vec3| all.iter().map(|a| xz(*a - p).length()).fold(f32::MAX, f32::min);
         if self.chapter >= WALKED && self.chapter <= TOLD {
-            if self.chapter == WALKED && self.fire_step() == super::ember::SUNRISE && near(super::ember::HEARTH) < 24.0 {
+            if self.chapter == WALKED && self.fire_step() == super::ember::SUNRISE && !self.phase().curfew() && near(super::ember::HEARTH) < 24.0 {
                 self.chapter = TOLD;
                 self.tell(Tell::Tale(WALKED, Beat::Ends));
                 self.tell_quests();
             } else if self.steps.is_multiple_of(MARROW_SPEAKS) && near(BY_THE_HEARTH) < HEARS_MARROW {
                 let last = BY_THE_FIRE.len() - 1;
-                let n = if self.chapter == TOLD { last } else { self.rng.below(last) };
+                let n = if self.chapter == TOLD && !self.phase().curfew() { last } else { self.rng.below(last) };
                 self.tell(Tell::Speech { at: BY_THE_HEARTH + Vec3::Y * 1.9, words: BY_THE_FIRE[n].into() });
             }
             return;

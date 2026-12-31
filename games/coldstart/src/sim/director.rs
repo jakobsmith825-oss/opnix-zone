@@ -122,7 +122,7 @@ impl Event {
     }
     /// How it makes itself heard while it waits.
     pub fn cue(&self) -> Cue {
-        match self.facts().prop { Prop::Phone => Cue::Phone, Prop::Pinned => Cue::Scream, _ => Cue::Bell }
+        self.facts().cue()
     }
 }
 
@@ -318,7 +318,10 @@ impl Game {
         if hunters as f32 >= most { return }
         // Who cannot be seen is not found by many.
         let many = (1.0 + level * 0.14 + 0.8 * (self.players() - 1) as f32) * (0.6 + 1.3 * seen) * f.many;
+        let before = self.foes.len();
         self.wave(at, (many.round() as usize).clamp(1, 9), 42.0, 70.0);
+        // They know that somebody is about here. Where, the light and the noise say.
+        for i in before..self.foes.len() { let to = self.guess(at, seen); self.foes[i].mind.goal = Some(to) }
     }
 
     /// What sort of night this day ends in.
@@ -398,7 +401,7 @@ impl Game {
         [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y].iter().all(|d| { let p = xz(at) + *d * LEVEL.1; (self.places.ground(p.x, p.y) - self.places.ground(at.x, at.z)).abs() < LEVEL.0 })
     }
     /// Whether one can get out of there toward somewhere, and is not shut in behind a wall.
-    fn can_walk(&self, from: Vec3, to: Vec3) -> bool {
+    pub(super) fn can_walk(&self, from: Vec3, to: Vec3) -> bool {
         const PART: f32 = 14.0;
         const NEAR: f32 = 2.5;
         let d = xz(to - from);
@@ -413,7 +416,8 @@ impl Game {
     /// One of the [`HAPPENINGS`] that `fits`, near somebody who goes this way: which, if there was room.
     pub(super) fn happen(&mut self, at: Vec3, vel: Vec3, fits: impl Fn(usize) -> bool) -> Option<usize> {
         let (spot, road) = self.event_spot(at, vel)?;
-        let what = (0..DRAWS).map(|_| pick(road, self.rng.unit())).find(|w| fits(*w))?;
+        let curfew = self.phase().curfew();
+        let what = (0..DRAWS).map(|_| pick(road, self.rng.unit())).find(|w| fits(*w) && (!HAPPENINGS[*w].night || curfew))?;
         self.begin_event(what, spot, None);
         Some(what)
     }
@@ -446,12 +450,20 @@ impl Game {
         let f = &HAPPENINGS[what];
         let id = self.new_id();
         let turn = turn.unwrap_or_else(|| f.turns[self.rng.below(f.turns.len())]);
-        let e = Event { id, what: what as u8, turn, call: self.rng.below(f.calls.len()) as u8, at, yaw: self.rng.range(0.0, TAU), stage: Stage::Waits, goal: at };
+        let e = Event { id, what: what as u8, turn, call: self.rng.below(f.calls.len()) as u8, at, yaw: self.faces_one(at), stage: Stage::Waits, goal: at };
         self.events.push(e);
         self.worth_telling(at);
         self.tell(Tell::Speech { at: at + Vec3::Y * 1.9, words: e.calls().into() });
         self.tell(Tell::Cue { cue: e.cue(), at });
         self.tell_events();
+    }
+
+    /// Which way something by the road is turned: more or less toward whoever is nearest. A telephone, a screen or a
+    /// machine that shows its back is a box.
+    fn faces_one(&mut self, at: Vec3) -> f32 {
+        const MORE_OR_LESS: f32 = 0.5;
+        let near = self.everybody().min_by(|a, b| a.distance(at).total_cmp(&b.distance(at))).unwrap_or(at);
+        toward(xz(near - at)) + self.rng.range(-MORE_OR_LESS, MORE_OR_LESS)
     }
 
     pub(super) fn tell_events(&mut self) {
@@ -615,7 +627,7 @@ impl Game {
         }
         self.worth_telling(e.at);
         let level = level_at(xz(e.at));
-        let words = turned(e.turn);
+        let words = turned(e.turn, e.facts().prop);
         let mut words = words[self.rng.below(words.len())].to_string();
         let mut stage = Stage::Over(5.0);
         let at = e.at;
@@ -683,9 +695,10 @@ impl Game {
             Turn::Follows => {
                 let friends = self.foes.iter().filter(|f| f.side == Side::Friend).count();
                 if friends >= 2 { words = "YOU HAVE ENOUGH TO LOOK AFTER. TAKE THIS INSTEAD.".into(); self.reward(at, 1, Rare::Good) } else {
-                    let dog = matches!(e.facts().prop, crate::data::happenings::Prop::Cage) || self.rng.chance(0.3);
+                    let dog = matches!(e.facts().prop, Prop::Cage) || self.rng.chance(0.3);
                     let mut rng = self.rng.fork();
                     let name = crate::data::names::someone(&mut rng);
+                    if dog { words = "IT SEEMS YOU HAVE A FRIEND.".into() }
                     let name = if dog { name.split(' ').next().unwrap_or("PATCH").to_string() } else { name };
                     self.befriend(name, if dog { Kind::Hound } else { Kind::Usher }, level.max(self.party_level()), at);
                     // After whoever asked them along, not after whoever keeps the world.
@@ -725,7 +738,7 @@ impl Game {
                 } else { words = "SOMEBODY GOT IT ALREADY. LOOK WHAT IT HAD.".into(); self.reward(at, 1, Rare::Good) }
             }
             Turn::Wheels => {
-                let kind = if e.facts().name.contains("BIKE") { CarKind::Bike } else { [CarKind::Hatch, CarKind::Pickup, CarKind::Bike, CarKind::Van][self.rng.below(4)] };
+                let kind = if e.facts().prop == Prop::Bike { CarKind::Bike } else { [CarKind::Hatch, CarKind::Pickup, CarKind::Bike, CarKind::Van][self.rng.below(4)] };
                 let id = self.new_id();
                 // Where all of it has room, and one can get in.
                 let mut fits = None;
@@ -739,7 +752,7 @@ impl Game {
                 }
                 if let Some(mut car) = fits {
                     let spot = car.at;
-                    (car.fuel, car.used, car.lamps) = (car.kind.facts().tank * 0.7, true, true);
+                    (car.fuel, car.used, car.lamps) = (car.kind.facts().tank, true, true);
                     self.cars.push(car);
                     self.show_car(id);
                     self.tell(Tell::Cue { cue: Cue::CarHorn, at: spot });

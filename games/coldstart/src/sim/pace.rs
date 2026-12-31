@@ -28,6 +28,8 @@ const INDOORS: f32 = 0.5;
 const MOVES: f32 = 1.0;
 /// A step longer than this is no step: somebody woke up somewhere else.
 const JUMPS: f32 = 60.0;
+/// Each second, and each metre, in a fight takes away so many of those that went by without anything.
+const FIGHT_COUNTS: f32 = 4.0;
 /// Metres within which a hunter makes it a fight, and seconds a wound does.
 const FIGHT_NEAR: f32 = 32.0;
 const FIGHT_FOR: f32 = 5.0;
@@ -83,12 +85,12 @@ impl Default for Pace {
 /// What one of the [`HAPPENINGS`] does for whoever meets it, as far as it can be seen from outside.
 pub fn flavour(what: usize) -> Flavour {
     match HAPPENINGS[what % HAPPENINGS.len()].prop {
-        Prop::Stranger | Prop::Pinned | Prop::Camper | Prop::Small => Flavour::People,
-        Prop::Body | Prop::Phone | Prop::Grave | Prop::Television => Flavour::Story,
-        Prop::Crate | Prop::Parachute | Prop::Vending | Prop::Suitcase => Flavour::Loot,
-        Prop::Gramophone | Prop::Well | Prop::Statue | Prop::Carousel | Prop::Balloon => Flavour::Wonder,
-        Prop::Cage | Prop::Nest | Prop::Engine | Prop::ScrapMan => Flavour::Danger,
-        Prop::Piano | Prop::Pram | Prop::Feast | Prop::Jukebox => Flavour::Humour,
+        Prop::Stranger | Prop::Pinned | Prop::Camper | Prop::Small | Prop::BusStop => Flavour::People,
+        Prop::Body | Prop::Phone | Prop::Grave | Prop::Television | Prop::Radio | Prop::Poster => Flavour::Story,
+        Prop::Crate | Prop::Parachute | Prop::Vending | Prop::Suitcase | Prop::Bike | Prop::Spilt | Prop::Burning => Flavour::Loot,
+        Prop::Gramophone | Prop::Well | Prop::Statue | Prop::Carousel | Prop::Balloon | Prop::Choir | Prop::Door | Prop::Lift | Prop::Mirror => Flavour::Wonder,
+        Prop::Cage | Prop::Nest | Prop::Engine | Prop::ScrapMan | Prop::GasBottle => Flavour::Danger,
+        Prop::Piano | Prop::Pram | Prop::Feast | Prop::Jukebox | Prop::Drum | Prop::IceCream | Prop::Rockets => Flavour::Humour,
     }
 }
 
@@ -114,6 +116,7 @@ impl Game {
         self.pace.walked.retain(|w| ones.iter().any(|o| o.who == w.who));
         if self.known.len() > self.pace.known { let at = self.known.last().map(|k| k.at); if let Some(c) = at { let mid = (c.as_vec2() + 0.5) * CHUNK; self.worth_telling(Vec3::new(mid.x, 0.0, mid.y)) } }
         self.pace.known = self.known.len();
+        self.finds_are_enough(&ones);
         let mut due = None;
         for o in &ones {
             let calm = !self.fights(o.who, o.at);
@@ -123,7 +126,9 @@ impl Game {
             let w = &mut self.pace.walked[k];
             let gone = xz(o.at - w.at).length();
             w.at = o.at;
-            if !calm || o.down || Self::in_sanctuary(o.at) { (w.seconds, w.metres) = (0.0, 0.0); continue }
+            if o.down || Self::in_sanctuary(o.at) { (w.seconds, w.metres) = (0.0, 0.0); continue }
+            // A long fight is as good as anything else that comes; one that was only driven past is not.
+            if !calm { (w.seconds, w.metres) = ((w.seconds - dt * FIGHT_COUNTS).max(0.0), (w.metres - gone.min(JUMPS) * FIGHT_COUNTS).max(0.0)); continue }
             if gone < JUMPS { w.metres += gone }
             w.seconds += dt * if gone < MOVES * dt { STANDING } else if under && !o.rides { INDOORS } else { 1.0 };
             if w.seconds >= secs || o.rides && w.metres >= metres { due = Some(*o) }

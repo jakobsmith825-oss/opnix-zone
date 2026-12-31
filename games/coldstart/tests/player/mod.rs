@@ -36,12 +36,15 @@ const PATIENCE: f32 = 40.0;
 /// How wide it takes itself for when it looks for one: corners are walked round, not along.
 const BERTH: f32 = 0.38;
 /// How many places it looks at when it stops to think.
+const CAR_WIDE: f32 = 2.4;
 const FAR_LOOKS: usize = 9000;
 
 /// Everything it saw, heard and got.
 #[derive(Default, Debug)]
 pub struct Log {
     pub said: Vec<String>,
+    /// The same, and where it came from.
+    pub voices: Vec<(Vec3, String)>,
     pub toasts: Vec<String>,
     pub cues: Vec<Cue>,
     pub got: Vec<Loot>,
@@ -183,7 +186,7 @@ impl Player {
         let mut moved = false;
         for n in std::mem::take(&mut self.g.news) {
             match n {
-                News::Speech { words, .. } => self.log.said.push(words),
+                News::Speech { at, words, .. } => { self.log.said.push(words.clone()); self.log.voices.push((at, words)) }
                 News::Toast(t) => self.log.toasts.push(t),
                 News::Cue(c) | News::CueAt(c, _) => self.log.cues.push(c),
                 News::Got(l) => self.log.got.push(l),
@@ -349,12 +352,13 @@ impl Player {
         }
         let next = next.unwrap_or(to);
         let mut d = xz(next - at);
-        // Round cars, which no way knows of.
-        for c in &self.g.cars {
-            let (o, u) = (xz(c.at - at), d.normalize_or_zero());
+        // Round cars and what stands in the middle of a meeting, which no way knows of.
+        let hard = self.g.cars.iter().map(|c| (c.at, CAR_WIDE, true)).chain(self.g.encounters.iter().filter_map(|e| e.hard().map(|(w, l)| (e.at, w.max(l) + 0.6, false)))).filter(|h| self.g.places.sees(at + Vec3::Y, h.0 + Vec3::Y) || xz(h.0 - at).length() < 3.0).collect::<Vec<_>>();
+        for (stands, wide, always) in hard {
+            let (o, u) = (xz(stands - at), d.normalize_or_zero());
             let (along, off) = (o.dot(u), o.perp_dot(u));
             // On the way, and nearer than where it is going.
-            if o.length() < 5.0 && along > 0.0 && along < d.length() + 1.0 && off.abs() < 2.4 { let out = Vec2::new(-o.y, o.x).normalize_or_zero() * if off.abs() < 0.3 { self.side } else { off.signum() }; d = out * 3.0 - o.normalize_or_zero() * (3.2 - o.length()).max(0.0) }
+            if o.length() < 5.0 && (always || xz(stands - to).length() > wide) && along > 0.0 && along < d.length() + 1.0 && off.abs() < wide { let out = Vec2::new(-o.y, o.x).normalize_or_zero() * if off.abs() < 0.3 { self.side } else { off.signum() }; d = out * 3.0 - o.normalize_or_zero() * (3.2 - o.length()).max(0.0) }
         }
         // The feet go there, wherever the eyes are on the way to.
         let (sin, cos) = self.yaw.sin_cos();
@@ -408,6 +412,31 @@ impl Player {
         None
     }
 
+    /// Goes after something that may move and presses once the words for it are there. Those words, or none
+    /// when it is gone or it takes too long.
+    pub fn catches(&mut self, seconds: f32, mut what: impl FnMut(&Game) -> Option<(Thing, Vec3)>) -> Option<Prompt> {
+        /// Steps the words have to stand there: of several close together the right ones.
+        const SURE: u32 = 5;
+        let mut left = (seconds / STEP) as u32;
+        let mut read = 0;
+        while left > 0 {
+            if self.threat().is_none() || self.n.is_multiple_of(4) { left -= 1 }
+            if self.log.died > 0 { return None }
+            let (thing, at) = what(&self.g)?;
+            if self.g.hero.down.is_some() { self.step(Input::default(), None); continue }
+            read = if self.g.prompt().is_some_and(|p| p.what == thing) { read + 1 } else { 0 };
+            if read > SURE {
+                let p = self.g.prompt();
+                self.log.prompts.extend(p.iter().map(|p| p.tap.clone()));
+                self.step(Input { tap: true, hold: true, ..Input::default() }, Some(at));
+                self.step(Input::default(), Some(at));
+                return p;
+            }
+            if self.far(at) > 1.4 && (read == 0 || self.far(at) > 2.2) { self.goes(at, 1.3); } else { let mut i = Input::default(); let look = self.minds_itself(&mut i); self.step(i, look.or(Some(at))) }
+        }
+        None
+    }
+
     /// The same, held down: what takes longer.
     pub fn holds(&mut self, thing: Thing, at: Vec3, seconds: f32) -> Option<Prompt> {
         for _ in 0..(seconds / STEP) as u32 {
@@ -422,17 +451,19 @@ impl Player {
 
     /// Picks up all that lies there, and says what it could not get.
     pub fn gathers(&mut self, at: Vec3, wide: f32, seconds: f32) -> Vec<String> {
-        let end = self.n + (seconds / STEP) as u64;
+        let mut end = self.n + ((seconds + self.far(at)) / STEP) as u64;
+        // Whoever has to fight has not begun to look yet, but not for ever.
+        let at_most = end + (90.0 / STEP) as u64;
         let (mut left_alone, mut tries): (Vec<u32>, Vec<u32>) = (Vec::new(), Vec::new());
         while self.n < end && self.log.died == 0 {
-            if self.threat().is_some() || !self.alive() { let mut i = Input::default(); let look = self.minds_itself(&mut i); self.step(i, look); continue }
+            if self.threat().is_some() || !self.alive() { let mut i = Input::default(); let look = self.minds_itself(&mut i); self.step(i, look); end = (end + 1).min(at_most); continue }
             let h = self.hero();
-            let next = self.g.drops.iter().filter(|d| d.age < 1.0e6 && xz(d.at - at).length() < wide && !left_alone.contains(&d.id)).min_by(|a, b| a.at.distance(h).total_cmp(&b.at.distance(h))).copied();
+            let next = self.g.drops.iter().filter(|d| d.age < 1.0e6 && !matches!(d.what, Loot::Heap(h) if self.g.hero.life.bag.room(h.what) == 0) && xz(d.at - at).length() < wide && !left_alone.contains(&d.id)).min_by(|a, b| a.at.distance(h).total_cmp(&b.at.distance(h))).copied();
             let Some(d) = next else { if self.g.drops.iter().any(|d| d.age > 1.0e6) { self.step(Input::default(), None); continue } break };
             if d.age < 0.6 { self.step(Input::default(), Some(d.at)); continue }
             let ok = match d.what {
                 Loot::Heap(_) => { let mut ok = false; for _ in 0..60 * 8 { if !self.g.drops.iter().any(|o| o.id == d.id && o.age < 1.0e6) { ok = true; break } let now = self.g.drops.iter().find(|o| o.id == d.id).map_or(d.at, |o| o.at); if self.goes(now, 0.3) && self.log.died > 0 { break } } ok }
-                Loot::Item(_) => self.presses(Thing::Drop(d.id), d.at, 9.0).is_some() || !self.g.drops.iter().any(|o| o.id == d.id && o.age < 1.0e6),
+                Loot::Item(_) => self.presses(Thing::Drop(d.id), d.at, 20.0).is_some() || !self.g.drops.iter().any(|o| o.id == d.id && o.age < 1.0e6),
             };
             // Somebody came between: again, unless there is no way there.
             if !ok && tries.iter().filter(|n| **n == d.id).count() < 3 && self.way_there(d.at) { tries.push(d.id) } else if !ok { left_alone.push(d.id) }

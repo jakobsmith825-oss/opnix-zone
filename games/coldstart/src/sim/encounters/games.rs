@@ -162,7 +162,7 @@ impl Game {
         const GRACE: f32 = 0.55;
         const RED: f32 = 2.6;
         /// It is told to nobody for ever: after so many turns of the light she has had enough.
-        const TURNS_MOST: i16 = 36;
+        const TURNS_MOST: i16 = 26;
         let green = 2.2 + e.odd(e.n[1] as u32 + 11, 20) as f32 * 0.1;
         match (d, e.act) {
             (Deal::Step(_), Act::Waits) => if self.nearest(e.at).1 < FROM { self.says(e, "GREEN!"); self.goes_to(e, Act::Begun) },

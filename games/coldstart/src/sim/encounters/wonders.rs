@@ -30,6 +30,24 @@ impl Game {
         e.yaw = toward(way);
         false
     }
+    /// The same through the air: over the roofs on the way, and not through them.
+    pub(super) fn flies_on(&mut self, e: &mut Encounter, pace: f32, dt: f32) -> bool {
+        /// Metres ahead at which it sees a roof, metres it keeps above it, and metres a second it climbs and comes down.
+        const AHEAD: [f32; 3] = [0.0, 7.0, 14.0];
+        const ABOVE: f32 = 4.0;
+        const CLIMBS: f32 = 4.0;
+        const COMES_DOWN: f32 = 1.2;
+        /// Metres up to which there may be a roof, and how wide it looks for one.
+        const HIGHEST: f32 = 60.0;
+        const WIDE: f32 = 1.5;
+        let y = e.at.y;
+        let over = self.rolls_on(e, pace, dt);
+        let way = e.vel.normalize_or_zero();
+        let roof = AHEAD.map(|m| self.places.support(e.at + way * m, WIDE, HIGHEST)).into_iter().fold(f32::MIN, f32::max);
+        let want = (roof + ABOVE).max(e.at.y + super::OVERHEAD);
+        e.at.y = y + (want - y).clamp(-COMES_DOWN * dt, CLIMBS * dt);
+        over
+    }
     /// Whoever is in front of it is thrown aside.
     fn runs_down(&mut self, e: &Encounter, front: f32, reach: f32, harm: f32) {
         const EVERY: u64 = 14;
@@ -278,9 +296,7 @@ impl Game {
         const HELLO: f32 = 12.0;
         match (d, e.act) {
             (Deal::Step(dt), Act::Waits) => {
-                let y = e.at.y;
-                let over = self.rolls_on(e, PACE, dt);
-                e.at.y = y;
+                let over = self.flies_on(e, PACE, dt);
                 if (e.t / HELLO).floor() > ((e.t - dt) / HELLO).floor() && self.nearest(e.at).1 < 45.0 { self.says(e, ["TWO OF THEM! ONLY TWO! NOT THREE!", "I CAN SEE MY HOUSE! IT'S WALKING!", "IT'S COLD UP HERE! AND THERE'S NO SUN EITHER!"][(e.t / HELLO) as usize % 3]) }
                 if over { e.vel = Vec3::Y * 1.4; self.goes_to(e, Act::Over) }
             }
@@ -310,7 +326,17 @@ impl Game {
     /// Where something that comes down from there is to land: where one can get at it, and not on a roof.
     fn lands(&mut self, e: &mut Encounter) {
         const ASIDE: f32 = 24.0;
-        let to = self.free_ground(e.at, ASIDE).unwrap_or(Vec3::new(e.at.x, self.places.support(e.at, 0.3, 0.5), e.at.z));
+        const PLACES: usize = 12;
+        /// Metres to all sides that are free, for what jumps out of it to fall on.
+        const OPEN: f32 = 1.5;
+        // Not into a yard that nobody gets into: there has to be a way out toward whoever is nearest.
+        let ones = self.everybody().min_by(|a, b| xz(*a - e.at).length().total_cmp(&xz(*b - e.at).length()));
+        let found = (0..PLACES).find_map(|n| {
+            let (a, r) = (n as f32 * 2.4, ASIDE * n as f32 / PLACES as f32);
+            let p = self.free_ground(e.at + Vec3::new(a.sin() * r, 0.0, a.cos() * r), 3.0)?;
+            (self.stands_free(p, OPEN) && ones.is_none_or(|o| self.can_walk(p, o))).then_some(p)
+        });
+        let to = found.unwrap_or(Vec3::new(e.at.x, self.places.support(e.at, 0.3, 0.5), e.at.z));
         e.spots = vec![to];
     }
     /// A step of coming down, first over the place and then onto it. True once it is there.
@@ -335,9 +361,7 @@ impl Game {
         const WIDE: f32 = 0.85;
         match (d, e.act) {
             (Deal::Step(dt), Act::Waits) => {
-                let y = e.at.y;
-                let over = self.rolls_on(e, PACE, dt);
-                e.at.y = y;
+                let over = self.flies_on(e, PACE, dt);
                 if self.steps.is_multiple_of(40) { self.sounds(Cue::Servo, e.at) }
                 if over { e.vel = Vec3::Y * 3.0; self.goes_to(e, Act::Over) }
             }
