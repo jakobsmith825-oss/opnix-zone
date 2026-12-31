@@ -485,7 +485,10 @@ impl Game {
             if !mine && !c.used { continue }
             let ground = self.surface(c.at);
             let (gas, brake, steer, slide) = if mine && hands { (input.gas, input.brake, input.go.x, input.jump || input.dodge) } else { (0.0, 0.35, 0.0, false) };
+            // Until somebody has sat down the engine does nothing: with it, what only holds the car would drive it back.
+            let still_getting_in = if mine && !hands { c.seats[0].take() } else { None };
             let (mut hard, what) = c.drive(&self.places, gas, brake, steer, slide, ground, dt);
+            if still_getting_in.is_some() { c.seats[0] = still_getting_in }
             if mine || c.vel.length() > 0.5 {
                 for o in before.iter_mut().chain(after) {
                     let theirs = o.seats[0].is_some_and(|s| s != me);
@@ -875,8 +878,9 @@ mod tests {
         g.cars = vec![Car::new(7, CarKind::Hatch, mid, 0.0, 1.0)];
         g.hero.seat = Some((7, 0));
         g.leave_car();
-        for _ in 0..90 { g.drive_step(&Input::default(), DT) }
-        assert!(g.hero.seat.is_none() && g.hero.at.x > mid.x, "{}", g.hero.at);
+        // Over to the seat beside first, and then out.
+        for _ in 0..150 { g.drive_step(&Input::default(), DT) }
+        assert!(g.hero.seat.is_none() && g.hero.at.x > mid.x + wide, "{}", g.hero.at);
     }
 
     #[test]
@@ -966,6 +970,8 @@ mod tests {
         g.cars = vec![Car { seats: [None; 4], used: true, ..c }];
         g.settle(0, Ask::Sit { car: 1, seat: 0 });
         assert_eq!(g.hero.seat, Some((1, 0)));
+        // They have sat down.
+        g.hero.board = None;
         g
     }
 
@@ -1014,8 +1020,8 @@ mod tests {
                     let was = g.hero.seat;
                     g.settle(0, Ask::Sit { car: 1, seat: to });
                     steps(&mut g, 1.4);
-                    let (from, closed) = (was.unwrap().1, |n: u8| kind.place(n).space.is_closed());
-                    assert_eq!(g.hero.seat.unwrap().1, if closed(from) == closed(to) { to } else { from }, "{kind:?}: from {from} to {to}");
+                    let from = was.unwrap().1;
+                    assert_eq!(g.hero.seat.unwrap().1, if kind.beside(from).any(|n| n == to) { to } else { from }, "{kind:?}: from {from} to {to}");
                 }
             }
         }

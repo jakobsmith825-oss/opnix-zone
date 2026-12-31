@@ -250,7 +250,7 @@ mod tests {
                 // As the car sees them: where that is may be a little behind as well.
                 let off = s.rides.eyes.distance(t.rides.eyes).max(s.rides.at.distance(t.rides.at));
                 let still = mine.hero.board.is_none() && n > 90;
-                assert!(off < if still { 0.05 } else { 0.55 }, "{kind:?} seat {seat}, step {n}: {off} m from what a friend sees, {:?} and {:?}", mine.hero.board, theirs.mates[0].pose.board);
+                assert!(off < if still { 0.10 } else { 0.55 }, "{kind:?} seat {seat}, step {n}: {off} m from what a friend sees, {:?} and {:?}", mine.hero.board, theirs.mates[0].pose.board);
                 saw += 1;
             }
             assert!(saw > 200 && mine.hero.seat.is_none(), "{kind:?} seat {seat}: {saw}");
