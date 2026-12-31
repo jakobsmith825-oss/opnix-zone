@@ -76,7 +76,7 @@ fn every_line_is_used_with_the_button() {
         if left.is_empty() { break }
     }
     // Those that only secrets are made of are used in tests/secrets.rs.
-    left.retain(|w| !matches!(w, Touchy::Hollow | Touchy::Scarecrow | Touchy::RedBook | Touchy::KeyBox | Touchy::Combination | Touchy::PaintedDoor | Touchy::OldLamp | Touchy::HandBell | Touchy::Lift | Touchy::LastStep | Touchy::NumberRadio | Touchy::Organ | Touchy::Plaque | Touchy::GraveLight | Touchy::Shard | Touchy::Handle));
+    left.retain(|w| !matches!(w, Touchy::Hollow | Touchy::RedBook | Touchy::KeyBox | Touchy::Combination | Touchy::PaintedDoor | Touchy::OldLamp | Touchy::HandBell | Touchy::Lift | Touchy::LastStep | Touchy::NumberRadio | Touchy::Organ | Touchy::Plaque | Touchy::GraveLight | Touchy::Shard | Touchy::Handle));
     for w in &left { says_why(*w) }
     assert!(left.is_empty(), "nobody could use {left:?}");
 }
@@ -84,19 +84,12 @@ fn every_line_is_used_with_the_button() {
 #[test]
 fn a_shot_does_what_the_table_says() {
     let mut left: Vec<Touchy> = TABLE.iter().filter(|r| r.hit != Does::Speaks).map(|r| r.what).collect();
-    // What is only ever a second place at something else is not shot at by itself.
-    let mut alone = std::collections::HashSet::new();
-    for seed in [44, 5, 7] {
-    if left.is_empty() { break }
-    let mut g = game(seed);
+    let mut g = game(44);
     let mut all = all_near(&mut g, IVec2::ZERO, 11);
     // The glass is in a land of its own, and that is further out than the rest.
     const OUT: i32 = 160;
-    if seed == 44 {
     let glass = (-OUT..=OUT).flat_map(|x| (-OUT..=OUT).map(move |z| IVec2::new(x, z))).filter(|c| g.places.world.land(*c) == Land::Glass).min_by_key(|c| c.length_squared()).expect("there is glass somewhere");
     all.append(&mut all_near(&mut g, glass, 2));
-    }
-    alone.extend(all.iter().filter(|(_, t)| !t.twin).map(|(_, t)| t.what));
     left.retain(|what| {
         // What another has drawn only rings when it is hit; what breaks has to be one that can.
         for (spot, t) in all.iter().filter(|(_, t)| t.what == *what && (!t.twin || what.row().hit == Does::Moves)).take(14) {
@@ -125,8 +118,7 @@ fn a_shot_does_what_the_table_says() {
         }
         true
     });
-    }
-    left.retain(|w| !matches!(w, Touchy::Hollow | Touchy::HandBell) && alone.contains(w));
+    left.retain(|w| !matches!(w, Touchy::Hollow | Touchy::HandBell));
     for w in &left { says_why(*w) }
     assert!(left.is_empty(), "no shot meets {left:?}");
 }
