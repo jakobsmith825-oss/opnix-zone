@@ -403,9 +403,9 @@ mod tests {
                 let s = draw(Sound::Cue(gun), take);
                 let first = s.iter().position(|x| x.unsigned_abs() > 9000).unwrap_or(s.len());
                 assert!(first < RATE as usize / 40, "{gun:?} {take} comes {} s late", first as f32 / RATE as f32);
-                // Nothing is flattened: only a few are as loud as it gets.
+                // Nothing is flattened: it never stays as loud as it gets.
                 let most = s.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0);
-                assert!(s.iter().filter(|x| x.unsigned_abs() >= most - 1).count() < 24, "{gun:?} {take} is clipped");
+                assert!(!s.windows(9).any(|w| w.iter().all(|x| x.unsigned_abs() >= most - 1)), "{gun:?} {take} is clipped");
             }
         }
         // How often it crosses nought: less often is deeper.

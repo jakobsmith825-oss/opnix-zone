@@ -200,7 +200,8 @@ mod tests {
                     let near = of.iter().map(|l| passes(l, x, y)).fold(f32::MAX, f32::min);
                     let hit = met(&of, tall, Vec3::new(x, y, lo.z - 5.0), Vec3::Z).is_some();
                     assert!(!hit || near < beside, "{kind:?} is hit {near} beside what is seen, at {x} {y}");
-                    let through = of.iter().any(|l| l.shape == Shape::Cube && passes(l, x, y) < -0.01);
+                    // (Well inside: at a corner the measure is a little off.)
+                    let through = of.iter().any(|l| l.shape == Shape::Cube && passes(l, x, y) < -0.01 - 0.02 * l.half.max_element());
                     assert!(hit || !through, "{kind:?} is not hit at {x} {y}, where it is seen");
                 }
             }

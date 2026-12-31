@@ -91,9 +91,9 @@ pub fn part(f: Fit) -> BlockModel {
     m.hulls.retain(|h| !plain.hulls.iter().any(|o| o.points == h.points));
     if m.parts.is_empty() && m.hulls.is_empty() { nothing() } else { m }
 }
-/// One of the pieces of a gun that move by themselves, without its charm: see [`oz_core::handling::pieces`].
+/// One of the pieces of a gun in one's own hands that move by themselves, without its charm: see [`oz_core::handling::pieces`].
 pub fn gun_part(g: &Gun, n: usize) -> BlockModel {
-    let mut m = assemble(&g.def, &g.parts);
+    let mut m = oz_core::handling::past_the_cheek(&g.def, &assemble(&g.def, &g.parts));
     m.parts = oz_core::flush::settled(&m);
     let [body, mag, slide, barrels] = oz_core::handling::pieces(&g.def, &m);
     match n { 1 => mag, 2 => slide, 3 => barrels, _ => body }

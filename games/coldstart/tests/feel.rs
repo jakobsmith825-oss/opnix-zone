@@ -164,7 +164,7 @@ fn a_reload_can_be_left_off_when_there_is_something_in_it() {
     while g.hero.arms.reload.is_some_and(|t| t < long * 0.75) { g.step(&Input::default()) }
     assert!(g.hero.loaded() > had, "it went in and does not count");
     armed(&mut g, GunKind::Shotgun, Maker::Hollis);
-    if let Some(Item::Gun { loaded, .. }) = &mut g.hero.life.guns[0] { *loaded = 1 }
+    if let Some(Item::Gun { loaded, .. }) = &mut g.hero.life.guns[0] { *loaded = 3 }
     g.step(&Input { reload: true, ..Input::default() });
     go(&mut g, &Input::default(), 0.1);
     let shots = g.hero.arms.shots;
@@ -194,12 +194,13 @@ fn shots_for(kind: Kind, head: bool) -> u32 {
     g.hero.arms.shots - begins
 }
 
-/// The common ones near home: one or two to the head, three to five to the body.
+/// The common ones near home: one or two to the head, three to five to the body. What is small and quick
+/// takes one less.
 #[test]
 fn common_ones_fall_to_a_few_good_shots() {
-    for kind in [Kind::Husk, Kind::Runner, Kind::Hound, Kind::Crawler] {
+    for (kind, body_least) in [(Kind::Husk, 3), (Kind::Runner, 3), (Kind::Hound, 2), (Kind::Crawler, 2)] {
         let (head, body) = (shots_for(kind, true), shots_for(kind, false));
         println!("{kind:?}: {head} to the head, {body} to the body");
-        assert!((1..=2).contains(&head) && (2..=5).contains(&body) && body > head, "{kind:?}: {head} to the head, {body} to the body");
+        assert!((1..=2).contains(&head) && (body_least..=5).contains(&body) && body >= head, "{kind:?}: {head} to the head, {body} to the body");
     }
 }

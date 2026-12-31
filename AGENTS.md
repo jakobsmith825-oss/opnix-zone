@@ -100,6 +100,7 @@ pass that on to whoever asked for the build. Never send an old file out of `dist
 | Random numbers, noise, block models, textures, particles, synth, fonts, maps, undo with branches (`history`) | `crates/oz_core` |
 | Join codes, hole punching, LAN, transport | `crates/oz_net` |
 | The picture, creatures, words on the screen, frame pacing, levels of detail, testing by picture | `crates/oz_engine` |
+| How any gun is held, aimed, loaded, worked and thrown about, for one's own hands and for others | `oz_core::handling` |
 | The right size in any window; whether writing can be read; names for what would be bare numbers | `oz_shell::fit`, `oz_core::legible`, `oz_core::named` |
 | Quicker light, a smaller world under sharp words, lamp shadows that take turns | `oz_engine::{swift, small, turns}` |
 | Instruments, songs, sound effects, the mixer | `crates/oz_sound` |

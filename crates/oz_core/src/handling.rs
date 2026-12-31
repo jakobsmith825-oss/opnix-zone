@@ -7,7 +7,7 @@
 //! otherwise.
 
 use crate::{
-    arsenal::{Action, BarrelShape, GripShape, GunClass, MagShape, ReloadStyle, SLOT_COUNT, SightLine, WeaponDef, grip_place, post_grip},
+    arsenal::{Action, BarrelShape, GripShape, GunClass, GunLayout, MagShape, ReloadStyle, SLOT_COUNT, SightLine, WeaponDef, grip_place, post_grip},
     model::{Anim, BlockModel, part_points},
 };
 use glam::{Quat, Vec2, Vec3};
@@ -23,6 +23,8 @@ pub const SHOULDER: Vec3 = Vec3::new(0.27, -0.1, -0.24);
 pub const NEAR_CLEAR: f32 = 0.125;
 /// How close iron sights and an optic come to the eye when the gun allows it.
 pub const EYE_RELIEF: [f32; 2] = [0.24, 0.28];
+/// Metres behind the receiver from which on what belongs to a gun is behind the eye of who holds it.
+const CHEEK: f32 = 0.03;
 /// Degrees seen from top to bottom at the hip, for which guns are laid out.
 pub const VIEW_DEGREES: f32 = 70.0;
 
@@ -217,6 +219,18 @@ pub fn pieces(def: &WeaponDef, model: &BlockModel) -> [BlockModel; 4] {
     };
     let still = |a: Anim| !matches!(a, Anim::Mag | Anim::Slide);
     [of(&|a, z| still(a) && !ahead(z)), of(&|a, _| a == Anim::Mag), of(&|a, _| a == Anim::Slide), of(&|a, z| still(a) && ahead(z))]
+}
+
+/// The gun as whoever holds it sees it: without the stock, which goes past the cheek. A stock that is drawn
+/// all the same is what one looks at down the sights, and hides the hand at the grip. (What is a tube or
+/// has its magazine in its butt stays as it is.)
+pub fn past_the_cheek(def: &WeaponDef, model: &BlockModel) -> BlockModel {
+    let mut m = model.clone();
+    if def.shoulder_fired() || def.frame.is_none_or(|f| f.layout != GunLayout::Conventional) { return m }
+    let from = crate::arsenal::back() + CHEEK;
+    m.parts.retain(|p| p.pos.z < from);
+    m.hulls.retain(|h| h.points.iter().map(|p| p.z).sum::<f32>() / (h.points.len().max(1) as f32) < from);
+    m
 }
 
 /// Where the barrels of a gun begin, along it.

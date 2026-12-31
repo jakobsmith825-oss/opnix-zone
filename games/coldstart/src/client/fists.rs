@@ -19,19 +19,20 @@ const SLEEVE: f32 = 0.92;
 const WRIST: f32 = 0.056;
 const ELBOW: f32 = 0.108;
 
-/// What a hand is made of: the glove, the plates on it, and its joints.
-const GLOVE: P = P::Dark;
+/// What a hand is made of: a glove without fingertips, the plates on it, and what comes out of it. Fingers are
+/// light, for what they close round is dark.
+const GLOVE: P = P::Walnut;
 const PLATE: P = P::Bone;
-const JOINT: P = P::Iron;
+const SKIN: P = P::Cream;
 
-/// A finger along these places, with a plate on the back of its first part.
+/// A finger along these places, the first part of it in the glove.
 fn finger(m: BlockModel, way: &[Vec3], thick: f32) -> BlockModel {
     let mut m = m;
     for (i, w) in way.windows(2).enumerate() {
         // Each part is a little thinner than the one before, so that no two of their faces meet.
         let thick = thick * (1.0 - 0.07 * i as f32);
-        m = m.segment(GLOVE, w[0].to_array(), w[1].to_array(), thick);
-        if i + 2 < way.len() { m = m.ball(JOINT, w[1].to_array(), [thick * 1.16; 3]) }
+        m = m.segment(if i == 0 { GLOVE } else { SKIN }, w[0].to_array(), w[1].to_array(), thick);
+        if i + 2 < way.len() { m = m.ball(SKIN, w[1].to_array(), [thick * 1.16; 3]) }
     }
     m
 }
@@ -100,7 +101,7 @@ pub fn hand(side: f32, held: &Held, trigger: Vec3) -> BlockModel {
         }
     }
     let wrist = wrist(side, held);
-    m.ball(JOINT, wrist.to_array(), [WRIST * 1.02; 3])
+    m.ball(SKIN, wrist.to_array(), [WRIST * 1.02; 3])
 }
 
 /// Where the arm goes on from a hand that holds something so.
@@ -119,7 +120,7 @@ pub fn sleeve(cloth: P) -> BlockModel {
     let ring = |z: f32, r: f32| (0..8).map(move |i| { let a = (i as f32 + 0.5) * std::f32::consts::TAU / 8.0; [a.cos() * r, a.sin() * r, z] });
     let wide = |z: f32| (WRIST + (ELBOW - WRIST) * (z / 0.5).min(1.0)) * 0.5;
     let tube = |m: BlockModel, paint: P, from: f32, to: f32, more: f32| m.hull_points(paint, &ring(from, wide(from) + more).chain(ring(to, wide(to) + more)).collect::<Vec<_>>());
-    let m = tube(BlockModel::new(), JOINT, -0.012, 0.050, -0.004);
+    let m = tube(BlockModel::new(), SKIN, -0.012, 0.050, -0.004);
     let m = tube(m, PLATE, 0.030, 0.058, 0.008);
     let m = tube(m, cloth, 0.046, 0.34, 0.005);
     let m = tube(m, cloth, 0.335, SLEEVE, 0.0055);
@@ -148,7 +149,7 @@ mod tests {
         GunKind::ALL.into_iter().flat_map(|kind| Maker::ALL.into_iter().flat_map(move |maker| [Rare::Plain, Rare::Storied].map(move |rare| GunSeed { seed: 5, maker, kind, rare, level: 3, worked: crate::data::fits::Worked::NOT }.build())))
     }
     fn holds(g: &Gun) -> Holds {
-        Holds::of(&g.def, &g.parts, &assemble(&g.def, &g.parts), &sight_line(&g.def, &g.parts))
+        Holds::of(&g.def, &g.parts, &handling::past_the_cheek(&g.def, &assemble(&g.def, &g.parts)), &sight_line(&g.def, &g.parts))
     }
     fn points(m: &BlockModel) -> Vec<Vec3> {
         m.parts.iter().flat_map(part_points).chain(m.hulls.iter().flat_map(|h| h.points.iter().copied())).collect()

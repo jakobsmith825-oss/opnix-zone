@@ -1181,6 +1181,11 @@ pub fn post_grip(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> Option<(Vec3, 
     }
 }
 
+/// Where the receiver ends and the stock begins, along any gun.
+pub const fn back() -> f32 {
+    BACK
+}
+
 /// Where the receiver ends and the barrel begins, along the gun.
 pub fn front(def: &WeaponDef) -> f32 {
     def.frame.map_or(-0.3, |f| BACK - f.receiver * stretch(def.class))

@@ -8,8 +8,8 @@ use crate::{
 };
 use bevy::prelude::*;
 use oz_core::{
-    arsenal::{GunClass, MagShape, ReloadStyle, assemble, muzzle_distance, sight_line},
-    handling::{self, Grasp, HIP, Held, Holds, Kick, NEAR_CLEAR, Placed, SHOULDER, VIEW_SCALE},
+    arsenal::{GunClass, GunLayout, MagShape, ReloadStyle, assemble, muzzle_distance, sight_line},
+    handling::{self, Grasp, Held, Holds, Kick, NEAR_CLEAR, Placed, SHOULDER, VIEW_SCALE},
     model::{BlockModel, Paint as P},
     noise::smooth,
     spring::Spring,
@@ -18,9 +18,13 @@ use oz_core::{
 
 /// A charm is a little larger in the hand than it would be, or nobody would see what it is.
 const CHARM_IN_HAND: f32 = 1.5;
+/// Where a gun is held at the hip: a little nearer than with its stock drawn, so that both hands are seen.
+/// One with its action in its butt is close in, and the butt goes past the ribs.
+const HIP: Vec3 = Vec3::new(0.20, -0.168, -0.465);
+const HIP_SHORT: Vec3 = Vec3::new(0.215, -0.15, -0.33);
 /// Where the elbows are, as the eye sees them: close to the ribs, at the hip and with the gun at the eye.
-const ELBOW_R: [Vec3; 2] = [Vec3::new(0.27, -0.50, 0.02), Vec3::new(0.17, -0.46, 0.04)];
-const ELBOW_L: [Vec3; 2] = [Vec3::new(-0.13, -0.50, -0.08), Vec3::new(-0.16, -0.46, -0.06)];
+const ELBOW_R: [Vec3; 2] = [Vec3::new(0.33, -0.45, 0.05), Vec3::new(0.17, -0.46, 0.04)];
+const ELBOW_L: [Vec3; 2] = [Vec3::new(-0.20, -0.50, 0.05), Vec3::new(-0.16, -0.46, -0.06)];
 /// How quickly what is loaded round by round is brought round for it and back, and the hand goes to and fro.
 const COMES_ROUND: f32 = 13.0;
 const HAND_QUICK: f32 = 30.0;
@@ -110,7 +114,7 @@ fn round_of(gun: &Gun) -> BlockModel {
 
 /// Where this gun is held.
 fn holds_of(gun: &Gun) -> Holds {
-    Holds::of(&gun.def, &gun.parts, &assemble(&gun.def, &gun.parts), &sight_line(&gun.def, &gun.parts))
+    Holds::of(&gun.def, &gun.parts, &handling::past_the_cheek(&gun.def, &assemble(&gun.def, &gun.parts)), &sight_line(&gun.def, &gun.parts))
 }
 
 /// A hand and its sleeve, as the eye sees them: the hand holds something at `on`, and the arm goes to that elbow.
@@ -330,7 +334,9 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     let steady = 1.0 - AIMED_STEADY * aim;
     // Back into the shoulder, but never into the eye.
     let back = (f.kick.recoil.min(3.0) * 0.07 * steady).min(0.21 + (on.relief - NEAR_CLEAR - 0.21).min(0.0) * aim).max(0.0);
-    let at = (if def.shoulder_fired() { SHOULDER } else { HIP }).lerp(aimed.at, aim) + breath + lower
+    let tune: Vec<f32> = std::env::var("TUNE").unwrap_or_default().split(',').filter_map(|v| v.parse().ok()).collect();
+    let tuned = |n: usize, v: Vec3| if tune.len() > n + 2 { Vec3::new(tune[n], tune[n + 1], tune[n + 2]) } else { v };
+    let at = (if def.shoulder_fired() { SHOULDER } else { tuned(0, if def.frame.is_some_and(|f| f.layout == GunLayout::Bullpup) { HIP_SHORT } else { HIP }) }).lerp(aimed.at, aim) + breath + lower
         + Vec3::new(
             f.bob.sin() * (0.012 + 0.014 * sprint) * steps + settled.x * 0.5 + 0.04 * sprint - tilt * 0.012 * idle + f.kick.side * steady,
             ((f.bob * 2.0).cos() * 0.008 - f.bob.cos().abs() * 0.007 * (1.0 + sprint)) * steps - drawn * 0.3 - land * 0.05 - float * 0.03 * idle - settled.y * 0.5 - 0.06 * sprint - dips,
@@ -385,14 +391,14 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     let elbow = |of: [Vec3; 2]| of[0].lerp(of[1], aim) + Vec3::Y * at.y.min(-0.2) * 0.3 + Vec3::Y * 0.06;
     let right = handling::right_hand(def, &on, &w, load, h.arms.empty, f.kick.cycle);
     let trigger = if right.grasp == Grasp::Trigger { on.trigger } else { Vec3::ZERO };
-    arm_on(easel, meshes, root, cloth, 1, &right, trigger, t, elbow(ELBOW_R));
+    arm_on(easel, meshes, root, cloth, 1, &right, trigger, t, elbow([tuned(6, ELBOW_R[0]), ELBOW_R[1]]));
     let wants = handling::left_hand(def, &on, &w, load, h.arms.empty);
     let left = match f.left {
         Some(was) if single => Held { place: was.place.toward(wants.place, 1.0 - (-HAND_QUICK * dt).exp()), ..wants },
         _ => wants,
     };
     f.left = Some(left);
-    arm_on(easel, meshes, root, cloth, 0, &left, Vec3::ZERO, t, elbow(ELBOW_L));
+    arm_on(easel, meshes, root, cloth, 0, &left, Vec3::ZERO, t, elbow([tuned(3, ELBOW_L[0]), ELBOW_L[1]]));
 }
 
 /// How far the action of a gun that is worked by hand has yet to go when the case flies out of it.
