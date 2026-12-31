@@ -353,6 +353,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     let c = &mut ui.c;
     let (mx, my) = (w / 2, h / 2);
 
+    let part = oz_core::cost::part("  p:signs");
     // ---- How badly it hurts, round the edge ----
     let low = (1.0 - l.health / (hero.most() * 0.35)).clamp(0.0, 1.0);
     let edge = (hud.red * 0.8).max(low * (0.35 + 0.15 * (now * 4.0).sin())).min(0.85);
@@ -416,6 +417,8 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
             for (n, line) in lines.iter().enumerate() { let t: String = line.chars().take(left).collect(); left = left.saturating_sub(line.len()); c.text(x - wide / 2, y0 + n as i32 * 10, 1, PALE, &t) ; }
         }
     }
+    drop(part);
+    let part = oz_core::cost::part("  p:middle");
     // ---- Whatever is being looked at that would rather one did not ----
     let counted = g.pastime.is_some() || g.bout.is_some() && hero.at.distance(crate::sim::pit::MIDDLE) < 45.0;
     let dir = eye.dir();
@@ -511,6 +514,8 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     }
 
     if play.film.spare { return }
+    drop(part);
+    let part = oz_core::cost::part("  p:compass");
     // ---- The compass, the hour ----
     let cw = 300.min(w - 260);
     for k in 0..cw { let i = fade(BLACK, 0.62 * (1.0 - ((k - cw / 2).abs() as f32 / (cw / 2) as f32).powi(3))); c.rect(mx - cw / 2 + k, 5, 1, 16, i) }
@@ -545,6 +550,8 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     let alarm = left < 90.0 || phase != Phase::Grey;
     c.centred(mx, 25, 1, if alarm { mix(night_ink(g.tonight()), PALE, (now * 3.0).sin() * 0.5 + 0.5) } else { fade(DIM, 0.9) }, &clock);
 
+    drop(part);
+    let part = oz_core::cost::part("  p:below");
     // ---- One's own state, bottom left ----
     let (kx, ky) = (hud.knock.x as i32, hud.knock.y as i32);
     let x = 12 + kx;
@@ -640,6 +647,8 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         if !car.runs() && let Some(wrong) = car.wrong() { c.centred(mx, my + 66, 1, BAD, wrong) }
     }
 
+    drop(part);
+    let part = oz_core::cost::part("  p:little map");
     // ---- The little map ----
     let mut under = 34;
     if o.on(Set::Little) {
@@ -803,6 +812,8 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         for (n, line) in lines.iter().enumerate() { let part: String = line.chars().take(left).collect(); left = left.saturating_sub(line.len()); c.text(x + 11, y + 20 + n as i32 * 11, 1, fade(PALE, k), &part); }
     }
 
+    drop(part);
+    let _part = oz_core::cost::part("  p:words");
     // ---- What a button would do ----
     if let Some(t) = &g.task {
         let (x, y, wide) = (mx - 110, my + 40, 220);

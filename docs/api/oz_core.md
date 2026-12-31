@@ -19,6 +19,7 @@ authoritative simulation, the client, and any future tooling.
   archipelagos, themed random towns, and fixed maps indoors and out.
 * [`arsenal`] - weapons, attachments, mods and the stat pipeline.
 * [`content`] - enemy / structure / upgrade definitions and the [`content::Catalog`].
+* [`cost`] - what each part of a program costs.
 * [`history`] - undo with branches.
 * [`kit`] - a ready-made arsenal games can reuse.
 * [`economy`] - shared stock and costs.
@@ -1278,6 +1279,101 @@ pub struct Catalog {
 
 * `pub fn load(&self, guns: &[(usize, [u8; SLOT_COUNT])], perk: u8, gear: u8, gear_count: u8) -> f32` - Kilograms carried: guns (catalog index and fitted parts), the perk's armour and `gear_count` pieces of gear. Feeds [`crate::arsenal::load_speed`].
 * `pub fn bonus(&self, levels: &[u8], effect: UpgradeEffect) -> f32` - Multiplier for an effect given the team's upgrade levels: `1 + sum(level * per_level)`.
+
+
+## `oz_core::cost`
+
+What each part of a program costs, for whoever makes it quicker: name a part with [`part`], begin with
+[`watch`], and [`take`] what was spent. As long as nobody watches, a part costs next to nothing.
+
+Time is that of the processor, for the thread that asks, where the system tells it (Linux): what else
+the computer is doing does not count. Elsewhere it is the wall clock's.
+
+```rust
+pub fn watch(on: bool)
+```
+
+From now on parts are counted, or no longer.
+
+```rust
+pub fn is_watched() -> bool
+```
+
+Whether anybody counts.
+
+```rust
+pub fn thread_ms() -> f64
+```
+
+Milliseconds this thread has had of a processor so far.
+
+```rust
+pub fn thread_ms() -> f64
+```
+
+Milliseconds since the first time this was asked.
+
+```rust
+pub struct Part(Option<(&'static str, f64)>);
+```
+
+A part of the work that goes on until this is dropped.
+
+```rust
+pub fn part(name: &'static str) -> Part
+```
+
+Begins a part. Parts may be in one another: each has all that happened in it.
+
+```rust
+pub fn add(name: &'static str, ms: f64)
+```
+
+Counts so many milliseconds for a part of this thread's.
+
+```rust
+pub fn count(what: &'static str, many: u64)
+```
+
+Counts work instead of time: so much more of something this thread did. A busy machine does not change it, and so a
+test can say how much of it there may be.
+
+```rust
+pub fn counted() -> Vec<(&'static str, u64)>
+```
+
+What this thread counted since the last time, and forgets it.
+
+```rust
+pub fn take() -> Vec<(&'static str, f64)>
+```
+
+What this thread spent on each part since the last time, and forgets it.
+
+```rust
+pub struct Ledger { /* private fields */ }
+```
+
+Many pictures, and what each part took of them.
+
+* `pub fn picture(&mut self, whole: f64, parts: Vec<(&'static str, f64)>)` - Writes down one picture: how long all of it took, and its parts.
+* `pub fn whole(&self) -> Sum` - All pictures together.
+* `pub fn over(&self, ms: f64) -> usize` - How many took longer than this.
+* `pub fn parts(&self) -> Vec<(&'static str, Sum)>` - Each part, the dearest first.
+* `pub fn worst(&self, many: usize) -> Vec<(usize, f64, Vec<(&'static str, f64)>)>` - The worst pictures: which, how long, and what took most of it.
+
+```rust
+pub struct Sum {
+    pub mean: f64,
+    /// One in a hundred is worse than this.
+    pub p99: f64,
+    pub worst: f64,
+}
+```
+
+What so many readings come to, in milliseconds.
+
+* `pub fn of(all: impl Iterator<Item = f64>) -> Self`
 
 
 ## `oz_core::economy`

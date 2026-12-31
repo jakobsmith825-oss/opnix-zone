@@ -49,6 +49,47 @@ pub fn write(dir: &Path, n: usize, k: &Kept) -> std::io::Result<()> {
     std::fs::rename(new, to)
 }
 
+/// Writes lives down on a thread of its own: a disk takes as long as it likes, and no picture waits for it.
+#[derive(Default)]
+pub struct Writer {
+    at_it: Option<std::thread::JoinHandle<std::io::Result<()>>>,
+    /// The last that was given, while the one before it is still being written.
+    next: Option<(PathBuf, usize, Kept)>,
+}
+
+impl Writer {
+    /// Has it written as soon as there is time for it. Of several that wait only the newest is.
+    pub fn give(&mut self, dir: PathBuf, n: usize, k: Kept) {
+        self.next = Some((dir, n, k));
+    }
+    /// Looks after it, once a picture. What went wrong with the last one, if something did.
+    pub fn look(&mut self) -> Option<std::io::Error> {
+        if self.at_it.as_ref().is_some_and(|t| !t.is_finished()) { return None }
+        let wrong = self.wait().err();
+        if let Some((dir, n, k)) = self.next.take() {
+            match std::thread::Builder::new().name("saves".into()).spawn(move || write(&dir, n, &k)) {
+                Ok(t) => self.at_it = Some(t),
+                Err(e) => return Some(e),
+            }
+        }
+        wrong
+    }
+    /// Waits until nothing is being written any more. What has not been begun is let go: something newer comes.
+    pub fn rest(&mut self) -> std::io::Result<()> {
+        self.next = None;
+        self.wait()
+    }
+    fn wait(&mut self) -> std::io::Result<()> {
+        self.at_it.take().map_or(Ok(()), |t| t.join().unwrap_or_else(|_| Err(std::io::Error::other("the thread that writes stopped"))))
+    }
+}
+impl Drop for Writer {
+    fn drop(&mut self) {
+        let _ = self.wait();
+        if let Some((dir, n, k)) = self.next.take() { let _ = write(&dir, n, &k); }
+    }
+}
+
 /// Which life was written down last: the one to go on with.
 pub fn latest(dir: &Path) -> Option<usize> {
     (0..LIVES).filter_map(|n| Some((std::fs::metadata(path(dir, n)).ok()?.modified().ok()?, n))).max().map(|(_, n)| n)
@@ -63,6 +104,28 @@ pub fn forget(dir: &Path, n: usize) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_written_on_another_thread_is_all_there_in_the_end() {
+        let dir = std::env::temp_dir().join(format!("coldstart-writer-{}", std::process::id()));
+        let mut w = Writer::default();
+        for level in 1..=20 {
+            let mut k = Kept { life: Life::new("ROWAN"), world: WorldSave::default() };
+            k.life.level = level;
+            w.give(dir.clone(), 0, k);
+            assert!(w.look().is_none());
+        }
+        drop(w);
+        assert_eq!(read(&dir, 0).map(|k| k.life.level), Some(20));
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Where nothing can be written it is said, a little later.
+        std::fs::write(&dir, b"no folder").unwrap();
+        let mut w = Writer::default();
+        w.give(dir.clone(), 0, Kept { life: Life::new("ROWAN"), world: WorldSave::default() });
+        assert!(w.look().is_none());
+        assert!(w.rest().is_err());
+        std::fs::remove_file(dir).unwrap();
+    }
 
     #[test]
     fn one_goes_on_with_whoever_was_played_last() {

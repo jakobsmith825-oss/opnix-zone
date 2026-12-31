@@ -13,6 +13,7 @@
 //!   archipelagos, themed random towns, and fixed maps indoors and out.
 //! * [`arsenal`] - weapons, attachments, mods and the stat pipeline.
 //! * [`content`] - enemy / structure / upgrade definitions and the [`content::Catalog`].
+//! * [`cost`] - what each part of a program costs.
 //! * [`history`] - undo with branches.
 //! * [`kit`] - a ready-made arsenal games can reuse.
 //! * [`economy`] - shared stock and costs.
@@ -30,6 +31,7 @@ pub mod arsenal;
 pub mod body;
 pub mod collide;
 pub mod content;
+pub mod cost;
 pub mod economy;
 pub mod flush;
 pub mod forge;
