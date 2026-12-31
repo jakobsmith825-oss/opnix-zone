@@ -328,7 +328,7 @@ pub fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<
     if play.fx.contains(&Fx::Enter) || play.later.contains(&Fx::Enter) {
         (eye.yaw, eye.pitch) = (game.body.yaw, 0.0);
     }
-    if game.paused() || play.panel.open || game.dying.is_some() {
+    if game.paused() || play.aside() || game.dying.is_some() {
         return;
     }
     let up = if o.on(Set::Invert) { -1.0 } else { 1.0 };
@@ -735,7 +735,7 @@ pub fn see(
     eye.heave *= (-7.5 * dt).exp();
 
     // The hands.
-    show(&mut hands, !play.photo && !(play.staged() && game.lord_ends().is_some()) && !matches!(lord, Some((_, Act::Entrance, t, long)) if t < long - lords::SHOUT) && game.dying.is_none() && !game.paused() && !play.panel.open);
+    show(&mut hands, !play.photo && !(play.staged() && game.lord_ends().is_some()) && !matches!(lord, Some((_, Act::Entrance, t, long)) if t < long - lords::SHOUT) && game.dying.is_none() && !game.paused() && !play.aside());
     let w = game.weapon();
     let home = rest(w);
     let mut hand = home;

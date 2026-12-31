@@ -523,7 +523,7 @@ impl Game {
             if g.down.is_some() {
                 g.get_up(GOT_UP_WITH);
             }
-            g.save.gold += gold;
+            g.save.earn(gold);
         });
         if let Some(vigil) = &mut self.vigil {
             (vigil.watch.clear, vigil.watch.left) = (true, 0);

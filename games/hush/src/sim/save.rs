@@ -7,7 +7,7 @@ use crate::data::{
     gear::{Held, NAMED, Named, Slot, TRAITS, Thing, Trait, Use, What},
     charms::CHARMS,
     leaves,
-    magic::Spell,
+    magic::{SPELLS, Spell},
     people::{CALLINGS, Calling, PEOPLES, People},
     perks::{Perk, Sum},
     quests::Quest,
@@ -42,6 +42,14 @@ pub const FAVOURS: [(Who, &str, &str, u8, u32); 4] = [
 const GLASS_LIFE: f32 = 2.0 / 3.0;
 pub const CHARMS_WORN: usize = 3;
 pub const SPELLS_READY: usize = 4;
+/// However much of it was given away.
+pub(super) const LEAST_LIFE: u32 = 12;
+/// More than anybody will ever come to. A delver that says more is damaged, or lies.
+const MOST_LEVEL: u32 = 9_999;
+pub const MOST_GOLD: u32 = 999_999_999;
+const MOST_GIVEN: i32 = 99_999;
+const MOST_TIMES: u32 = 999_999_999;
+const MOST_DEEP: u16 = 9_999;
 
 /// A quest that has been taken: which step, and how far along.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -198,8 +206,12 @@ impl Save {
                     save.gain(NAMED[usize::from(named)].what, 0, Vec::new(), Some(named));
                 }
                 Prize::Dye(_) => {}
-                Prize::Start(Start::Tonics(n)) => save.uses[Use::Tonic as usize] += n,
-                Prize::Start(Start::Firepots(n)) => save.uses[Use::Firepot as usize] += n,
+                Prize::Start(Start::Tonics(n)) => {
+                    save.stock(Use::Tonic, n);
+                }
+                Prize::Start(Start::Firepots(n)) => {
+                    save.stock(Use::Firepot, n);
+                }
                 Prize::Start(Start::Gold(n)) => save.gold += n,
                 Prize::Start(Start::Points(n)) => save.points += n,
             }
@@ -261,7 +273,8 @@ impl Save {
     pub fn gain(&mut self, what: What, tier: u8, traits: Vec<Trait>, named: Option<u8>) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
-        if let Some(named) = named {
+        // Put down and taken up again, it is no new find.
+        if let Some(named) = named.filter(|n| !self.named_found.contains(n)) {
             self.named_found.push(named);
         }
         self.wardrobe.learn(what);
@@ -416,7 +429,7 @@ impl Save {
     }
 
     pub fn max_life(&self, sum: &Sum) -> f32 {
-        let life = (4 * i32::from(self.favour(2)) + 60 + 5 * self.level as i32 + sum.get(Perk::Life) - self.given).max(12) as f32;
+        let life = (4 * i32::from(self.favour(2)) + 60 + 5 * self.level as i32 + sum.get(Perk::Life) - self.given).max(LEAST_LIFE as i32) as f32;
         if sum.has(Perk::Glass) { (life * GLASS_LIFE).floor() } else { life }
     }
 
@@ -646,9 +659,74 @@ impl Save {
             save.skills.clear();
         }
         save.skills.resize(SKILLS.len(), 0);
-        // One thing nobody has heard of is no reason to lose the rest.
-        save.pack.retain(is_known);
+        let save = save.made_sound();
         save.is_whole().then_some(save)
+    }
+
+    /// The same delver with nothing about them that cannot be: a file can be damaged, and a
+    /// guest's machine can say anything. Whoever is well is not changed by it.
+    pub fn made_sound(mut self) -> Self {
+        let or = |n: f32, else_: f32| if n.is_finite() { n } else { else_ };
+        (self.life, self.spirit, self.oil, self.played) = (or(self.life, 1.0), or(self.spirit, 1.0), or(self.oil, 1.0).clamp(0.0, 1.0), or(self.played, 0.0).max(0.0));
+        (self.people, self.calling) = (self.people % PEOPLES.len() as u8, self.calling % CALLINGS.len() as u8);
+        self.level = self.level.clamp(1, MOST_LEVEL);
+        self.lesson = self.lesson.min(self.needed() - 1);
+        self.given = self.given.clamp(0, MOST_GIVEN);
+        self.gold = self.gold.min(MOST_GOLD);
+        for count in [&mut self.points, &mut self.nights, &mut self.falls, &mut self.stocked, &mut self.answered, &mut self.again, &mut self.straw_hits] {
+            *count = (*count).min(MOST_TIMES);
+        }
+        self.deepest = self.deepest.min(MOST_DEEP);
+        for (rank, skill) in self.skills.iter_mut().zip(&SKILLS) {
+            *rank = (*rank).min(skill.ranks);
+        }
+        for (had, favour) in self.favours.iter_mut().zip(&FAVOURS) {
+            *had = (*had).min(favour.3);
+        }
+
+        // One thing nobody has heard of is no reason to lose the rest.
+        self.pack.retain(is_known);
+        let mut seen = std::collections::HashSet::new();
+        self.pack.retain(|t| t.id <= MOST_TIMES && seen.insert(t.id));
+        self.pack = self.pack.into_iter().map(Thing::made_sound).collect();
+        self.next_id = self.pack.iter().map(|t| t.id + 1).max().unwrap_or(1).max(self.next_id.min(MOST_TIMES));
+
+        // Nothing is on that is not there, or that does not go there.
+        self.hand %= 2;
+        let what = |id: Option<u32>| id.and_then(|id| self.pack.iter().find(|t| t.id == id)).map(|t| t.what);
+        self.hands = self.hands.map(|on| on.filter(|_| matches!(what(on), Some(What::Arm(_)))));
+        self.off = self.off.map(|on| on.filter(|_| what(on).is_some_and(What::fits_off)));
+        for slot in Slot::ALL {
+            let on = self.worn[slot as usize];
+            self.worn[slot as usize] = on.filter(|_| what(on).and_then(What::slot) == Some(slot));
+        }
+        for n in 0..CHARMS_WORN {
+            let kind = what(self.charms[n]);
+            let twin = kind.is_some() && self.charms[..n].iter().any(|c| what(*c) == kind);
+            self.charms[n] = self.charms[n].filter(|_| !twin && matches!(kind, Some(What::Charm(_))));
+        }
+
+        self.uses.resize(Use::ALL.len(), 0);
+        for thing in Use::ALL {
+            self.uses[thing as usize] = self.count(thing).min(thing.facts().3);
+        }
+        self.ready_use %= Use::ALL.len() as u8;
+        self.spells.retain(|s| usize::from(s.0) < SPELLS.len());
+        self.ready.retain(|s| self.spells.contains(s));
+        self.ready.truncate(SPELLS_READY);
+        self.ready_at = self.ready_at.min((self.ready.len() as u8).saturating_sub(1));
+
+        self.named_found.retain(|n| usize::from(*n) < NAMED.len());
+        self.boons.retain(|(_, b)| usize::from(*b) < BOONS.len());
+        self.leaves.retain(|l| usize::from(*l) < leaves::ALL);
+        self.bells.retain(|b| usize::from(*b) < regions::COUNT);
+        self.vows.retain(|v| usize::from(*v) < vows::GOALS.len());
+        self
+    }
+
+    /// Paid, or found. A purse has a bottom, and a top.
+    pub fn earn(&mut self, gold: u32) {
+        self.gold = self.gold.saturating_add(gold).min(MOST_GOLD);
     }
 
     /// Lists the rules walk by place must be as long as the tables, and what is named must
@@ -671,7 +749,13 @@ fn more_places(bytes: &mut Vec<u8>) -> Option<()> {
 }
 
 fn is_known(t: &Thing) -> bool {
-    !matches!(t.what, What::Charm(c) if usize::from(c) >= crate::data::charms::CHARMS.len())
+    let known = match t.what {
+        What::Charm(c) => usize::from(c) < CHARMS.len(),
+        // Suits have no shields.
+        What::Piece(_, slot) => slot != Slot::Shield,
+        _ => true,
+    };
+    known && t.named.is_none_or(|n| usize::from(n) < NAMED.len())
 }
 
 /// How many lessons somebody of a level needs for the next.

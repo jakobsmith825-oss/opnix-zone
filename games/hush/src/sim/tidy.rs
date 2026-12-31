@@ -77,7 +77,9 @@ impl Save {
             }
         }
         for n in 0..self.charms.len() {
-            if self.charms[n].is_none() && let Some(id) = self.pack.iter().find(|t| matches!(t.what, What::Charm(_)) && !self.is_on(t.id)).map(|t| t.id) {
+            // Never two of the same.
+            let on = |what: What| self.charms.iter().flatten().any(|c| self.thing(*c).is_some_and(|t| t.what == what));
+            if self.charms[n].is_none() && let Some(id) = self.pack.iter().find(|t| matches!(t.what, What::Charm(_)) && !on(t.what)).map(|t| t.id) {
                 self.charms[n] = Some(id);
                 changed += 1;
             }
@@ -149,7 +151,7 @@ impl Game {
                 if junk.is_empty() {
                     return self.sound(Snd::Deny);
                 }
-                self.save.gold += junk.iter().map(|j| j.1).sum::<u32>();
+                self.save.earn(junk.iter().map(|j| j.1).sum::<u32>());
                 self.save.pack.retain(|t| !junk.iter().any(|j| j.0 == t.id));
                 self.save.junk.clear();
                 self.sound(Snd::Urn);

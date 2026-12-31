@@ -41,6 +41,8 @@ pub struct Sheet {
     pub columns: Vec<([i32; 4], usize)>,
     /// Where one's own figure is to stand, if this page has room for it.
     pub figure: Option<super::portrait::Figure>,
+    /// The guide as it was before the page that is being turned.
+    pub(super) leaves: super::magazine::Leaves,
     /// Who that would be.
     own: Option<super::beings::Outfit>,
     numbers: Vec<Number>,
@@ -62,6 +64,18 @@ pub struct Sheet {
 }
 
 impl Sheet {
+    /// Clean, and of this size.
+    #[cfg(test)]
+    pub(super) fn paper(&mut self, (w, h): (i32, i32)) {
+        self.c.fit(w, h);
+        self.spots.clear();
+    }
+
+    /// Pixels of its own there are.
+    pub(super) fn wide_and_tall(&self) -> (i32, i32) {
+        (self.c.w, self.c.h)
+    }
+
     /// Whether the large words of the moment are there, so that nothing else is to be.
     fn under_words(&self, x: i32, y: i32) -> bool {
         self.banner.is_some() && (x - self.c.w / 2).abs() < 130 && (y - self.c.h / 5).abs() < 44
@@ -123,7 +137,7 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
     if let Some(game) = &play.game {
         // While a guardian shows itself there is nothing else to look at.
         let shown = matches!(game.lord_shows(), Some((_, Act::Entrance, ..))) || play.staged();
-        if !shown && !game.paused() && !play.panel.open && !play.photo {
+        if !shown && !game.paused() && !play.aside() && !play.photo {
             marks(s, game, &eye, &o, now);
             hud(s, game, &o, &d, now, dt);
             if let Some(l) = play.lessons.shown().filter(|_| game.dying.is_none()) {
@@ -133,13 +147,15 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
         if !play.photo {
             let enough = play.staged().then(|| super::options::name_buttons("{act} GET ON WITH IT", &o, &d));
             card(s, game, enough);
-            said(s, play.game.as_ref().map_or(0, |g| g.others.len() as i32), play.panel.open || game.view().is_some_and(|v| !matches!(v.shape, Shape::Speech)));
+            said(s, play.game.as_ref().map_or(0, |g| g.others.len() as i32), play.aside() || game.view().is_some_and(|v| !matches!(v.shape, Shape::Speech)));
         }
         if let Some(t) = game.dying {
             let (cw, ch) = (s.c.w, s.c.h);
             s.c.rect(0, 0, cw, ch, fade(BLACK, (t - 0.8) / 1.4));
         }
-        if play.panel.open {
+        if play.guide.open {
+            super::magazine::draw(s, &play.guide, &d, now);
+        } else if play.panel.open {
             page(s, &play.panel.view(&o, &d), &d, Some(game), now, false);
         } else if let Some(v) = game.view() {
             if let Some(f) = v.whose.and_then(|id| game.others.iter().find(|f| f.id == id)) {
@@ -159,6 +175,8 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
             }
             page(s, &named(v, &o, &d), &d, Some(game), now, false);
         }
+    } else if play.guide.open {
+        super::magazine::draw(s, &play.guide, &d, now);
     } else if play.panel.open {
         page(s, &play.panel.view(&o, &d), &d, None, now, false);
     } else {
@@ -447,7 +465,7 @@ fn beside(s: &mut Sheet, game: &Game, at: Vec2, (h, ink): (i32, Ink), words: &st
 }
 
 /// The shape says how it comes; what closes on it says when.
-fn omen_mark(c: &mut Canvas, x: f32, y: f32, omen: Omen, along: f32, left: f32) {
+pub(super) fn omen_mark(c: &mut Canvas, x: f32, y: f32, omen: Omen, along: f32, left: f32) {
     let now = left < 0.17;
     let own = match omen {
         Omen::Ring => PALE,
@@ -1116,7 +1134,8 @@ fn page(s: &mut Sheet, v: &View, d: &Devices, game: Option<&Game>, now: f32, tit
     s.c.centred(w / 2, h - 14, 1, DIM, &hint);
 }
 
-trait Hint {
+/// What a line about buttons says with this in hand.
+pub(super) trait Hint {
     fn family_hint(&self, text: &str) -> String;
 }
 impl Hint for Devices {
@@ -1359,7 +1378,7 @@ fn stand(s: &mut Sheet, near: bool, wide: i32) -> i32 {
     }
     let (x, y, tall) = (w - 26 - wide, 48, h - 48 - 26);
     s.c.plate(x, y, wide, tall, DEEP, LINE);
-    s.figure = Some(super::portrait::Figure { at: [x + 2, y + 2, wide - 4, tall - 4], who, near });
+    s.figure = Some(super::portrait::Figure { at: [x + 2, y + 2, wide - 4, tall - 4], who: super::portrait::Model::Delver(who), near, shown: false });
     x - 10 + 26
 }
 
@@ -1368,7 +1387,7 @@ impl Sheet {
     pub(super) fn stand_at(&mut self, [x, y, w, h]: [i32; 4]) {
         let Some(who) = self.own else { return };
         self.c.plate(x, y, w, h, DEEP, LINE);
-        self.figure = Some(super::portrait::Figure { at: [x + 2, y + 2, w - 4, h - 4], who, near: false });
+        self.figure = Some(super::portrait::Figure { at: [x + 2, y + 2, w - 4, h - 4], who: super::portrait::Model::Delver(who), near: false, shown: false });
     }
 }
 

@@ -35,12 +35,14 @@ const NEAR_COUNT: usize = 3;
 /// Friends nearer than this are not pointed at.
 const BESIDE: f32 = 4.0;
 /// Letters are about this wide in the font names are written in; and room between two names.
-const LETTER: f32 = 6.9;
+const LETTER: f32 = 7.5;
 const GAP: f32 = 8.0;
 /// The rows of names, from the top of the strip.
 const LANES: [f32; 2] = [32.0, 46.0];
 
-const BACK: Color = Color::srgba(0.02, 0.04, 0.06, 0.58);
+const BACK: Color = Color::srgba(0.02, 0.04, 0.06, 0.74);
+/// Fainter under the names, but dark enough to read them on against any sky.
+const NAMES_BACK: Color = Color::srgba(0.02, 0.04, 0.06, 0.68);
 const LINE: Color = Color::srgba(0.80, 0.86, 0.86, 0.55);
 const NOBODY: Color = Color::srgb(0.82, 0.84, 0.86);
 /// What teammates mark.
@@ -196,20 +198,19 @@ fn spawn(mut commands: Commands) {
     // Everything on it is centred on a column without a width.
     let column = |top: f32| Node { position_type: PositionType::Absolute, left: Val::Px(0.0), top: Val::Px(top), width: Val::Px(0.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() };
     commands
-        .spawn((MatchEntity, Bit::Strip, Visibility::Hidden, GlobalZIndex(-39), Node { position_type: PositionType::Absolute, top: Val::Px(TOP), width: Val::Percent(100.0), justify_content: JustifyContent::Center, ..default() }))
+        .spawn((MatchEntity, Bit::Strip, Visibility::Hidden, GlobalZIndex(crate::layers::MODE), Node { position_type: PositionType::Absolute, top: Val::Px(TOP), width: Val::Percent(100.0), justify_content: JustifyContent::Center, ..default() }))
         .with_children(|across| {
             across
                 .spawn((Node { width: Val::Px(WIDTH), height: Val::Px(HEIGHT), overflow: Overflow::clip_x(), ..default() },))
                 .with_children(|strip| {
                     strip.spawn((Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Px(29.0), border: UiRect::bottom(Val::Px(1.0)), ..default() }, BackgroundColor(BACK), BorderColor::all(LINE)));
-                    // Fainter under the names, so that they read against any sky.
-                    strip.spawn((Node { position_type: PositionType::Absolute, top: Val::Px(29.0), width: Val::Percent(100.0), bottom: Val::Px(0.0), ..default() }, BackgroundColor(BACK.with_alpha(0.38))));
+                    strip.spawn((Node { position_type: PositionType::Absolute, top: Val::Px(29.0), width: Val::Percent(100.0), bottom: Val::Px(0.0), ..default() }, BackgroundColor(NAMES_BACK)));
                     for i in 0..TICKS {
                         let degrees = i * STEP;
                         let (size, color) = match degrees {
                             d if d.is_multiple_of(90) => (17.0, ui::TEXT),
                             d if d.is_multiple_of(45) => (14.0, ui::TEXT),
-                            _ => (11.0, ui::DIM),
+                            _ => (oz_core::legible::LEAST_PIXELS, ui::DIM),
                         };
                         strip.spawn((Bit::Tick(i), Visibility::Hidden, Node { height: Val::Px(29.0), justify_content: JustifyContent::SpaceBetween, ..column(0.0) })).with_children(|tick| {
                             tick.spawn(text(word(degrees), size, color));
@@ -220,11 +221,11 @@ fn spawn(mut commands: Commands) {
                         strip
                             .spawn((Bit::Box(i), Visibility::Hidden, Node { position_type: PositionType::Absolute, top: Val::Px(7.0), min_width: Val::Px(19.0), height: Val::Px(19.0), margin: UiRect::left(Val::Px(-9.5)), border: UiRect::all(Val::Px(2.0)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::srgb(0.03, 0.05, 0.07)), BorderColor::all(NOBODY)))
                             .with_children(|b| {
-                                b.spawn((Bit::Letter(i), text(String::new(), 12.0, Color::WHITE)));
+                                b.spawn((Bit::Letter(i), text(String::new(), oz_core::legible::LEAST_PIXELS, Color::WHITE)));
                             });
                     }
                     for i in 0..MARKS {
-                        strip.spawn((Bit::Name(i), Visibility::Hidden, text(String::new(), 12.0, Color::WHITE), Node { position_type: PositionType::Absolute, ..default() }));
+                        strip.spawn((Bit::Name(i), Visibility::Hidden, text(String::new(), oz_core::legible::LEAST_PIXELS, Color::WHITE), Node { position_type: PositionType::Absolute, ..default() }));
                     }
                     // Straight ahead.
                     strip.spawn(Node { left: Val::Px(WIDTH * 0.5), ..column(0.0) }).with_children(|middle| {
@@ -369,6 +370,17 @@ mod tests {
 
     fn named(bearing: f32, name: &str, stays: bool) -> Mark {
         Mark { bearing, letter: String::new(), name: name.into(), color: Color::WHITE, stays }
+    }
+
+    #[test]
+    fn names_can_be_read_against_any_sky() {
+        use bevy::color::ColorToComponents;
+        use oz_core::legible::{WRITING, contrast_on_glass};
+        let flat = |c: Color| c.to_srgba().to_f32_array_no_alpha().into();
+        for writing in [Color::srgb(0.66, 1.0, 0.32), Color::WHITE, CALLED, ui::TEXT] {
+            let contrast = contrast_on_glass(flat(writing), flat(NAMES_BACK), NAMES_BACK.alpha());
+            assert!(contrast > WRITING, "{writing:?}: {contrast}");
+        }
     }
 
     #[test]

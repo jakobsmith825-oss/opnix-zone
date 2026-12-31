@@ -1325,7 +1325,7 @@ impl Game {
         }
         if kind.can(Able::Splits) && !self.foes[i].small {
             for side in [-0.6, 0.6] {
-                let to = self.floor.slide(at + Vec2::new(side, 0.2), 0.4, false);
+                let to = self.floor.go(at, Vec2::new(side, 0.2), 0.4, false);
                 let id = self.add_foe(kind, to, level);
                 if let Some(foe) = self.foes.iter_mut().find(|f| f.id == id) {
                     (foe.small, foe.state, foe.wait) = (true, State::Flinch { t: 0.5 }, 0.8);
@@ -1408,7 +1408,7 @@ impl Game {
                     let (fi, fj) = (self.foes[i].flies(), self.foes[j].flies());
                     self.foes[i].at = self.floor.go(self.foes[i].at, push, wi, fi);
                     if self.foes[j].kind != Kind::Straw && !self.foes[j].hidden {
-                        self.foes[j].at = self.floor.slide(self.foes[j].at - push, wj, fj);
+                        self.foes[j].at = self.floor.go(self.foes[j].at, -push, wj, fj);
                     }
                 }
             }
@@ -1453,7 +1453,7 @@ impl Game {
         for n in 0..raised {
             let small = known.unwrap_or_else(|| self.local());
             let way = Vec2::from_angle(n as f32 * 2.2 + 0.4) * 4.5;
-            let to = self.floor.slide(at + way, 0.5, false);
+            let to = self.floor.go(at, way, 0.5, false);
             if self.floor.tile_at(to).walks() {
                 let id = self.add_foe(small, to, level);
                 if let Some(foe) = self.foes.iter_mut().find(|f| f.id == id) {

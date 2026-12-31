@@ -423,9 +423,15 @@ impl Thing {
         if let What::Charm(c) = &mut self.what {
             *c %= CHARMS.len() as u8;
         }
+        // Suits have no shields.
+        if matches!(self.what, What::Piece(_, Slot::Shield)) {
+            self.what = What::Worn(Slot::Shield);
+        }
         self.tier = self.tier.min(MOST_TIER);
         self.plus = self.plus.min(MOST_PLUS);
+        self.traits.retain(|t| usize::from(t.0) < TRAITS.len());
         self.traits.truncate(MOST_TRAITS);
+        self.named = self.named.filter(|n| usize::from(*n) < NAMED.len());
         self
     }
 

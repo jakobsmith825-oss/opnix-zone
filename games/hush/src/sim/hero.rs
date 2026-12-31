@@ -96,6 +96,8 @@ pub enum Ask {
 }
 
 const ASKS: usize = 7;
+/// How far off the whistle still sounds near, in metres.
+const WHISTLE: f32 = 24.0;
 
 #[derive(Clone, Debug)]
 pub struct Body {
@@ -1085,6 +1087,10 @@ impl Game {
             }
             return;
         }
+        if let Some(why) = self.is_wasted(thing) {
+            self.sound(Snd::Deny);
+            return self.note(why);
+        }
         self.body.begin(Do::Drink { thing, done: false });
         self.body.blocking = false;
         self.sound(if matches!(thing, Use::Firepot | Use::Saltbag) { Snd::Throw } else { Snd::Drink });
@@ -1093,10 +1099,26 @@ impl Game {
         }
     }
 
+    /// Why it would do nothing now, if it would: nobody means to pour it away.
+    fn is_wasted(&self, thing: Use) -> Option<&'static str> {
+        let b = &self.body;
+        let shared = self.sum.has(Perk::Sharecup) && !self.others.is_empty();
+        match thing {
+            Use::Tonic if b.life >= b.max_life && b.burning <= 0.0 && !shared => Some("YOU ARE WHOLE."),
+            Use::Cordial if b.spirit >= b.max_spirit => Some("YOU HAVE ALL YOUR SPIRIT."),
+            Use::Oil if self.save.oil >= 1.0 && self.save.lamp => Some("THE LAMP IS FULL."),
+            _ => None,
+        }
+    }
+
     /// Uses one up.
     pub fn swallow(&mut self, thing: Use) {
         if self.save.count(thing) == 0 {
             return;
+        }
+        if let Some(why) = self.is_wasted(thing) {
+            self.sound(Snd::Deny);
+            return self.note(why);
         }
         if thing == Use::Bellcord {
             if self.in_town() {
@@ -1163,7 +1185,7 @@ impl Game {
             Use::Saltbag => {
                 self.fx.push(Fx::Wave { at, radius: 4.5, element: Element::Light });
                 self.sound(Snd::Knell);
-                for i in self.near(at, 4.5) {
+                for i in self.near_in_sight(at, 4.5) {
                     let foe = &mut self.foes[i];
                     foe.shove += (foe.at - at).normalize_or_zero() * 11.0 / foe.weight();
                     foe.toll += 6.0;
@@ -1172,8 +1194,10 @@ impl Game {
             Use::Whistle => {
                 self.sound(Snd::Talk);
                 for foe in &mut self.foes {
-                    if foe.at.distance(at) < 24.0 {
+                    if foe.at.distance(at) < WHISTLE {
                         foe.wake();
+                    } else {
+                        foe.lose_sight();
                     }
                 }
             }

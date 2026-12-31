@@ -113,6 +113,10 @@ the next ones were asked for before it. And a step has to be large enough to be 
 **Meshes** are mostly given to the graphics card and gone from memory: asking one for its
 vertices then panics. Count on `RenderAssetUsages`.
 
+**A page of words is drawn on the processor**, one point at a time. Full areas are most of it:
+`Canvas::rect` fills whole rows at once, which took a quarter off a page of HUSH's guide (now 2.7 ms
+at 640 x 360). A page that `covers` the world has the world behind it drawn only now and then.
+
 ## Ideas not tried yet
 
 * Gapworks: a quarter of the frame is triangles (380,000, drawn five times). `oz_engine::lod` for its
@@ -120,5 +124,9 @@ vertices then panics. Count on `RenderAssetUsages`.
 * Occlusion at half size, for the shooters and Gapworks.
 * Nightpatch: a dozen small lamps along the light strip, each for every pixel near it. They could be
   baked, or be fewer.
-* `oz_client/src/surfaces.wesl` makes three kinds of noise for each pixel; a texture would do.
+* `oz_client/src/surfaces.wesl` makes two kinds of noise for each pixel; a texture would do.
+* Iron Town's great battlefields draw some 900,000 triangles, each twice (early for the depth, then lit):
+  a third is solid walls and floors, which have no plainer version (`statics.rs`, `Tier::Solid`), the rest
+  land and large props. `OPNIX_FRAMETIME=5` prints who has how many. It is most of a frame for the
+  software renderer; how much for a real card nobody has measured.
 * Everything here on a real, weak graphics card.

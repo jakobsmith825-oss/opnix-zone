@@ -236,7 +236,8 @@ impl Game {
                         self.harm_foe(i, hit(harm));
                         match say.element {
                             Element::Frost => self.foes[i].chill += 6.0,
-                            _ => self.foes[i].burn += 6.0,
+                            Element::Fire => self.foes[i].burn += 6.0,
+                            _ => {}
                         }
                     }
                 }
@@ -316,7 +317,7 @@ impl Game {
             }
             Work::Friend { secs } => self.friend = Some(Friend { at: at + way, left: secs, wait: 0.5 }),
             Work::Pull(reach) => {
-                for i in self.near(at, reach) {
+                for i in self.near_in_sight(at, reach) {
                     let foe = &mut self.foes[i];
                     if turn(self.body.yaw, toward(foe.at - at)).abs() < 0.9 {
                         let to = at - foe.at;

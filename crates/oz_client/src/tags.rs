@@ -41,7 +41,7 @@ impl Plugin for TagsPlugin {
 fn spawn_tags(mut commands: Commands) {
     for i in 0..POOL {
         commands
-            .spawn((MatchEntity, Tag(i), Node { position_type: PositionType::Absolute, width: Val::Px(220.0), margin: UiRect::left(Val::Px(-110.0)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(3.0), ..default() }, Visibility::Hidden, GlobalZIndex(-42)))
+            .spawn((MatchEntity, Tag(i), Node { position_type: PositionType::Absolute, width: Val::Px(220.0), margin: UiRect::left(Val::Px(-110.0)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(3.0), ..default() }, Visibility::Hidden, GlobalZIndex(crate::layers::NAMES)))
             .with_children(|tag| {
                 tag.spawn((Text::new(""), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(Color::WHITE), EDGE, TextLayout::justify(Justify::Center), BackgroundColor(Color::NONE)));
                 tag.spawn((Diamond, Node { width: Val::Px(7.0), height: Val::Px(7.0), border: UiRect::all(Val::Px(1.0)), display: Display::None, ..default() }, BorderColor::all(Color::BLACK), BackgroundColor(Color::WHITE), UiTransform::from_rotation(Rot2::FRAC_PI_4)));
@@ -119,7 +119,7 @@ fn place_tags(
         };
         *visibility = Visibility::Inherited;
         // (Friends' names over everybody else's.)
-        set(&mut layer.0, if *friend { -41 } else { -42 });
+        set(&mut layer.0, if *friend { crate::layers::FRIENDS } else { crate::layers::NAMES });
         node.left = Val::Px(spot.x);
         node.top = Val::Px(spot.y);
         if let Some((mut node, mut tint)) = children.get(1).and_then(|c| diamonds.get_mut(*c).ok()) {

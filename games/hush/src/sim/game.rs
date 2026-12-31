@@ -75,6 +75,8 @@ pub enum Snd {
     /// A guardian draws itself together for something large; it, or the floor, is struck; and a
     /// light comes down where one was marked.
     Gather, Crash, Strike,
+    /// A page of the guide is turned.
+    Page,
 }
 
 impl Input {
@@ -206,7 +208,8 @@ impl Loot {
                 let t = crate::data::gear::Thing { id: 0, what, tier, plus, traits, named, fresh: false, kept: false }.made_sound();
                 Loot::Thing(t.what, t.tier, t.traits, t.named, t.plus)
             }
-            other => other,
+            Loot::Book(spell) => Loot::Book(crate::data::magic::Spell(spell.0 % crate::data::magic::SPELLS.len() as u8)),
+            Loot::Use(thing) => Loot::Use(thing),
         }
     }
 }
@@ -336,6 +339,8 @@ pub struct Game {
     pub mark: super::menu::Bookmark,
     /// The player asked for the settings, which are not the rules' business.
     pub settings: bool,
+    /// Or for the guide, which is not either.
+    pub guide: bool,
     pub rules: Rules,
     /// Whose turn it is in hand, and everyone else ([`super::party`]).
     pub me: u8,
@@ -416,7 +421,7 @@ impl Game {
         Self {
             body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
             fields: Vec::new(), perils: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), night: Default::default(), quiet: 0, pages: Vec::new(),
-            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, met: Vec::new(), ids: 1, leave: None, drafts: Vec::new(), dying: None, shelves: Vec::new(), mark: Default::default(), settings: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, flowing: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, sworn: false, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, vigil: None, glory: Default::default(), beside: Vec::new(), lives: Vec::new(), ways: Default::default(), dread: Default::default(), flags: Vec::new(), way_secs: 0.0, lands: Vec::new(),
+            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, met: Vec::new(), ids: 1, leave: None, drafts: Vec::new(), dying: None, shelves: Vec::new(), mark: Default::default(), settings: false, guide: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, flowing: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, sworn: false, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, vigil: None, glory: Default::default(), beside: Vec::new(), lives: Vec::new(), ways: Default::default(), dread: Default::default(), flags: Vec::new(), way_secs: 0.0, lands: Vec::new(),
         }
     }
 

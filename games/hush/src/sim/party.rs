@@ -44,6 +44,7 @@ pub struct Soul {
     pub fx: Vec<Fx>,
     pub leave: Option<super::menu::Leave>,
     pub settings: bool,
+    pub guide: bool,
     /// Played on another machine.
     pub far: bool,
     pub(super) shared: usize,
@@ -55,7 +56,7 @@ impl Soul {
     pub(super) fn stranger(id: u8, save: Save, sum: Sum, at: Vec2) -> Self {
         Self {
             id, body: Body::new(&save, &sum, at, 0.0), sum, save, input: Input::default(), pages: Vec::new(), shelves: Vec::new(), mark: Default::default(), hitstop: 0.0, friend: None, down: None,
-            fx: Vec::new(), shared: 0, leave: None, settings: false, far: false, flow: Vec::new(), flow_from: IVec2::MIN,
+            fx: Vec::new(), shared: 0, leave: None, settings: false, guide: false, far: false, flow: Vec::new(), flow_from: IVec2::MIN,
         }
     }
 }
@@ -175,6 +176,7 @@ impl Game {
         std::mem::swap(&mut self.far, &mut o.far);
         std::mem::swap(&mut self.leave, &mut o.leave);
         std::mem::swap(&mut self.settings, &mut o.settings);
+        std::mem::swap(&mut self.guide, &mut o.guide);
         std::mem::swap(&mut self.flow, &mut o.flow);
         std::mem::swap(&mut self.flow_from, &mut o.flow_from);
     }
@@ -224,8 +226,9 @@ impl Game {
 
     /// Someone sits down with their own delver. They come in beside the host. Says which
     /// place is theirs, or that there is none.
-    pub fn join(&mut self, mut save: Save) -> Option<u8> {
+    pub fn join(&mut self, save: Save) -> Option<u8> {
         let id = (1..SEATS as u8).find(|id| !self.ids().contains(id))?;
+        let mut save = save.made_sound();
         save.life = save.life.max(1.0);
         let sum = save.sum();
         let at = self.beside(id);

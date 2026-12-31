@@ -33,9 +33,14 @@ cargo run --release -p hush
   Four difficulties, and goals that win gear, dyes and a better start for good.
 * **One book of three pages.** Gear is a plain list that says at once whether a thing is better
   than what is on; one button wears the best of everything, another clears out the junk.
+* **The guide** is a magazine of everything in the game, in the start menu and the pause menu. Every
+  foe, guardian, suit and weapon in it stands up from the page and moves, and a line runs along the
+  score of its blows as it deals them. It is made from the tables the game is played by, so it is
+  never out of date. What would spoil the story is behind a red page at the end.
 * **Friends** opens a door with a code. No server, no account: see the main README.
 
-Every key and button can be changed under **Options**, and **Help** explains what things do.
+Every key and button can be changed under **Settings**. **How to play** says what matters in short,
+and **The guide** says all of it.
 Settings and saves live in the user's config folder under `opnix-zone/hush`, or in `HUSH_HOME`.
 
 ## Where things are
@@ -49,11 +54,20 @@ Settings and saves live in the user's config folder under `opnix-zone/hush`, or 
 | `src/sound` | Which sound goes with what, and the songs. |
 | `src/client` | Pictures, hands and pages. It asks the rules and never decides. |
 | `src/net.rs` | Friends: a lobby with a code, and what is said through it. |
-| `guide` | The guide book, laid out from the game's own tables. Its README says how to print it. |
+| `src/client/magazine.rs` | The guide as it is read in the game. `magazine/issue.rs` says what is on its pages, `magazine/press.rs` lays them out. Whatever is added to a table is in it by itself; advice is written in `src/data/guide.rs`. |
+| `guide` | The same guide as a printed book of about 130 pages. Its README says how to print it. |
 
 For whoever works on it: `HUSH_SHOW=<scene> OPNIX_SHOT=<file.png>` plays a scene, takes its
 picture and closes (`src/client/dev.rs` lists the scenes; `ends:12:GHOUL+DROWNLING` shows how they fall; `lord:3` is a guardian getting up,
-`lord:3:RAIN` one of its feats, `vigil:4:WAVE` and `camp:3` the endless vigil, and `OPNIX_FRAMES=60,90,120` takes several); `OPNIX_BENCH=60` times it instead.
+`lord:3:RAIN` one of its feats, `vigil:4:WAVE` and `camp:3` the endless vigil, `front:0:GUIDE/foe:Ghoul/1` the guide open at the ghoul, one thing further down, and `OPNIX_FRAMES=60,90,120` takes several); `OPNIX_BENCH=60` times it instead.
+
+### Edges
+
+`cargo test -p hush --test edges` takes every weapon, piece, charm, named thing, belt item, spell,
+prop, event and creature to its edges: with none and with too much, twice over, in the wrong place,
+in a friend's hands, kept and read again. It walks the tables, so a new entry is tried by itself.
+`HUSH_MONKEY=5000 HUSH_MONKEY_FROM=1000 cargo test -p hush --test monkey` plays that many games at
+random. What a file or a guest says of a delver goes through `Save::made_sound` first.
 
 ### Guardian models
 

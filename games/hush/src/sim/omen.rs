@@ -496,7 +496,7 @@ impl Game {
             let at = Floor::middle(cell(start));
             self.night.way = way;
             for (i, kind) in kinds.iter().enumerate() {
-                let to = self.floor.slide(at + Vec2::new((i % 2) as f32 * 0.9 - 0.45, ((i / 2) as f32 - 0.5) * apart), 0.35, false);
+                let to = self.floor.go(at, Vec2::new((i % 2) as f32 * 0.9 - 0.45, ((i / 2) as f32 - 0.5) * apart), 0.35, false);
                 let level = self.level();
                 let id = self.add_foe(*kind, to, level);
                 if let Some(f) = self.foes.last_mut() {
@@ -577,7 +577,7 @@ impl Game {
             let step = (next - at).normalize_or_zero() * speed;
             let foe = &mut self.foes[i];
             foe.pace = step;
-            foe.at = self.floor.slide(at + step * dt, 0.35, false);
+            foe.at = self.floor.go(at, step * dt, 0.35, false);
             let to = super::map::toward(step);
             foe.yaw += super::map::turn(foe.yaw, to).clamp(-2.5 * dt * speed, 2.5 * dt * speed);
         }
@@ -603,7 +603,7 @@ impl Game {
         for i in 0..6 {
             let side = i % 2;
             let way = Vec2::from_angle(i as f32 / 6.0 * std::f32::consts::TAU);
-            let at = self.floor.slide(middle + way * 1.6, 0.4, false);
+            let at = self.floor.go(middle, way * 1.6, 0.4, false);
             let id = self.send(if side == 0 { here } else { there }, at);
             sides[side].push(id);
             if let Some(f) = self.foes.last_mut() {
