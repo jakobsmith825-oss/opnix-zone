@@ -13,6 +13,9 @@ crates/
   oz_brick    rapier3d, no Bevy    machines made of brick parts: catalog, building, physics, levels, autopilots that prove them
   oz_client   Bevy render/UI       everything seen, heard and touched
   oz_arcade   on oz_net + oz_core  the shell small games share: rooms, menus, settings, drawing by asking, songs, scripts
+gos-engine/    the game engine to make games with instead of Rust (docs/GOS_ENGINE.md)
+  core         `gos_core`, rapier3d + Luau, no Bevy: projects, nodes, scripts, the stage they run on, co-op, the manual
+  editor       `gos-engine`, on oz_arcade: the program to make such games with, and to play them
 games/
   iron_town    content + deathmatch director
   slipstone    a marble racing game of its own on oz_core, oz_net, oz_input, oz_shell and oz_arcade

@@ -66,7 +66,7 @@ pub struct Ntfy {
 
 /// Asks with ring's sealing (the newer kind needs a C compiler for each system it is built for), and gives up on a board that is silent for `patience`.
 #[allow(deprecated)]
-fn caller(patience: Duration) -> ureq::Agent {
+pub(crate) fn caller(patience: Duration) -> ureq::Agent {
     let sealing = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider())).build();
     ureq::Agent::config_builder().tls_config(sealing).timeout_connect(Some(Duration::from_secs(8))).timeout_per_read(Some(patience)).build().into()
 }

@@ -12,6 +12,7 @@ Begin with [`start::EnginePlugin`].
 
 Making things to look at, all of them from code:
 * [`art`] - block models and hand-built meshes ([`art::MeshBuilder`]).
+* [`net`] - closed forms: turned, cut out, drawn, bent, painted, and cut into one another.
 * [`sculpt`] - soft bodies, cloth, blades and rope, shaped rather than put together.
 * [`rig`], [`skeleton`] - creatures in six pieces, given two dozen springy joints and poses.
 * [`surfaces`] - one material for every kind of ground, wall and metal.
@@ -512,6 +513,83 @@ pub fn coarser(mesh: &Mesh, cell: f32) -> Option<Mesh>
 Corners that share a cell and face the same way become one.
 
 
+## `oz_engine::net`
+
+Closed forms made of triangles, and what can be done to them: turned on a lathe, cut out of a
+sheet, drawn as a tube, rounded, bent, painted, and cut into one another.
+
+A [`Net`] is worked on as plain data, so this needs no window and no renderer; [`Net::mesh`]
+hands it over when it is done.
+
+```rust
+pub struct Net {
+    /// The corners, in metres.
+    pub at: Vec<Vec3>,
+    /// Which way each corner faces.
+    pub normal: Vec<Vec3>,
+    /// The color at each corner.
+    pub color: Vec<Vec3>,
+    /// Which three corners belong together.
+    pub index: Vec<[u32; 3]>,
+}
+```
+
+Triangles with a color at every corner. They are wound so that they look outward.
+
+* `pub fn of(skin: &crate::sculpt::Skin) -> Self` - A skin of clay as it came from the fire.
+* `pub fn solid(faces: &[Vec<Vec3>]) -> Self` - Of flat faces, each with its corners the way round that looks outward.
+* `pub fn block(size: Vec3, round: f32) -> Self` - A block of these measures; `round` is how far in from its edges it is rounded off, in metres.
+* `pub fn spun(line: &[Vec2], sides: usize) -> Self` - Turned on a lathe: a line of (how far from the middle, how high), spun around the upright axis in so many steps. Where it does not end in the middle it is closed.
+* `pub fn ball(size: Vec3) -> Self` - An egg inside a box of these measures.
+* `pub fn ring(size: Vec3) -> Self` - A ring lying in a box of these measures, as thick as the box is high.
+* `pub fn pushed(outline: &[Vec2], thick: f32, bevel: f32) -> Self` - Cut out of a sheet: a closed outline, so thick, with its edges broken by `bevel` metres.
+* `pub fn tube(path: &[(Vec3, f32)], sides: usize) -> Self` - A tube through these places, so thick (from its middle) at each, with round ends.
+* `pub fn painted(mut self, color: Vec3) -> Self` - All of one color.
+* `pub fn moved(mut self, turn: Quat, by: Vec3) -> Self` - Turned, then moved.
+* `pub fn bend(&mut self, by: impl Fn(Vec3) -> Mat4)` - Each corner turned and moved by what is said of its place: a skin over bones.
+* `pub fn scaled(mut self, by: Vec3) -> Self` - Made larger along each axis.
+* `pub fn join(&mut self, other: &Net)` - With another one.
+* `pub fn shaped(mut self, f: impl Fn(Vec3) -> Vec3) -> Self` - Pushed into another form: `f` says where each place goes. Faces turn with it.
+* `pub fn finer(mut self, want: impl Fn(Vec3, Vec3) -> f32) -> Self` - Cut finer: `want` says how long an edge between two places may be.
+* `pub fn bounds(&self) -> (Vec3, Vec3)` - The lowest and the highest corner of the box around it.
+* `pub fn hit(&self, from: Vec3, way: Vec3) -> Option<(f32, Vec3)>` - How far along a ray it is met first from outside, and which way it faces there.
+* `pub fn holds(&self, p: Vec3) -> bool` - Whether a place is inside.
+* `pub fn carve(&mut self, by: &Net)` - Takes away what is inside of another. The new walls have the color of what cut them.
+* `pub fn mesh(&self) -> Mesh` - As the renderer takes it.
+
+```rust
+pub fn area(line: &[Vec2]) -> f32
+```
+
+Twice how much is inside of an outline; below zero if it goes round clockwise.
+
+```rust
+pub fn ears(line: &[Vec2]) -> Vec<[usize; 3]>
+```
+
+An outline as triangles, by its corners' numbers. It may have dents, but must not cross itself.
+
+```rust
+pub fn curve(points: &[Vec3], closed: bool, steps: usize) -> Vec<Vec3>
+```
+
+A soft line through all of these places, with so many steps from one to the next. A closed one
+comes back to where it began (that place is not there twice).
+
+```rust
+pub fn simple(points: &[Vec3], off: f32) -> Vec<Vec3>
+```
+
+A line drawn by hand with only the places that matter: none of those left out was further than
+`off` from what is left.
+
+```rust
+pub fn beside(line: &[Vec2], p: Vec2) -> f32
+```
+
+How far a place is from an outline; below zero inside of it.
+
+
 ## `oz_engine::pace`
 
 How much a machine can be asked to draw, found out by watching it.
@@ -764,6 +842,7 @@ pub struct Skin { /* private fields */ }
 * `pub fn places(&self) -> impl Iterator<Item = (Vec3, bool)> + '_` - Every corner of it, and whether it is held.
 * `pub fn faces(&self) -> impl Iterator<Item = [u32; 3]> + '_` - The three corners of each face, by their place in [`Skin::places`].
 * `pub fn skinned(&self, by: &[[(usize, f32); 4]]) -> Option<Mesh>`
+* `pub fn mesh(&self) -> Option<Mesh>` - As the renderer takes it; none if there is nothing to it.
 
 ```rust
 pub struct Shape {
@@ -830,6 +909,7 @@ Soft forms, one after another: each pressed onto, or cut out of, what was there.
 * `pub fn lathe(&mut self, at: Vec3, line: &[(f32, f32)], deep: f32, s: Stain) -> &mut Self`
 * `pub fn turned(&mut self, at: Vec3, turn: Quat, line: &[(f32, f32)], deep: f32, s: Stain) -> &mut Self`
 * `pub fn robe(&mut self, at: Vec3, line: &[(f32, f32)], deep: f32, folds: f32, many: f32, s: Stain) -> &mut Self`
+* `pub fn own(&mut self, felt: impl Fn(Vec3) -> f32 + Send + Sync + 'static, low: Vec3, high: Vec3, s: Stain) -> &mut Self` - Anything that can be felt: how far a place is from it, below zero inside. It is all in the box from `low` to `high`.
 * `pub fn cut(&mut self) -> &mut Self` - The last form is taken away instead of added, and leaves its own colour in the hole.
 * `pub fn fire(&self, cell: f32, into: &mut Shape)` - Walks a grid of this size through it, and adds its skin to `into`.
 
