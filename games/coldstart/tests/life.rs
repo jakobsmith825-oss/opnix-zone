@@ -53,8 +53,10 @@ fn whoever_wakes_again_has_a_moment_to_get_away() {
         let at = g.hero.at + Vec3::new(4.0, 0.0, 0.0);
         g.spawn(Kind::Runner, 3, at);
         if fights { g.step(&Input { fire: true, ..Input::default() }) }
-        for _ in 0..60 * 15 { g.foes.truncate(1); g.step(&Input::default()) }
-        assert_eq!(g.hero.life.health < g.hero.most() * 0.9 || g.hero.down.is_some(), fights, "health {}", g.hero.life.health);
+        // At any time of it: whoever is killed has woken again, and well, before it is over.
+        let mut hurt = false;
+        for _ in 0..60 * 15 { g.foes.truncate(1); g.step(&Input::default()); hurt |= g.hero.life.health < g.hero.most() * 0.9 || g.hero.down.is_some() }
+        assert_eq!(hurt, fights, "health {}", g.hero.life.health);
     }
 }
 

@@ -40,6 +40,8 @@ const WALL_DEEP: f32 = 0.55;
 const APART: f32 = 0.75;
 /// Metres: a door has nothing hard before it.
 const DOORWAY: f32 = 1.5;
+/// Metres between a wall and what hangs on it or stands against it: near enough to touch it, too far to flicker.
+const OFF_THE_WALL: f32 = 0.005;
 /// The pavement's middle, in from the edge of a chunk; and how thick its stone is.
 const PAVEMENT: f32 = 7.1;
 const KERB_TALL: f32 = 0.12;
@@ -78,8 +80,8 @@ fn fits(what: T) -> Fits {
     match what {
         T::Mirror => wall(0.7, 0.95, 1.95), T::Curtain => wall(1.6, 0.6, 2.4), T::Picture => wall(0.8, 1.25, 1.85), T::Board => wall(1.6, 0.9, 1.9), T::Darts => wall(0.7, 1.25, 1.95), T::Fuses => wall(0.55, 1.1, 1.8), T::Poster => wall(0.7, 1.05, 1.95),
         T::Extinguisher => wall(0.3, 0.6, 1.2), T::Hollow => wall(1.2, 0.1, 2.05), T::PaintedDoor => wall(1.0, 0.1, 2.1), T::Lift => Fits::Wall { wide: 2.0, deep: 0.1, low: 0.1, high: 2.3 },
-        T::Clock => Fits::Wall { wide: 0.5, deep: 0.2, low: 0.1, high: 2.1 }, T::Telephone => Fits::Wall { wide: 0.45, deep: 0.38, low: 0.1, high: 1.0 }, T::Typewriter => Fits::Wall { wide: 0.75, deep: 0.5, low: 0.1, high: 1.1 }, T::NumberRadio | T::Radio => Fits::Wall { wide: 0.55, deep: 0.38, low: 0.1, high: 1.1 }, T::RedBook => Fits::Wall { wide: 0.7, deep: 0.3, low: 0.9, high: 1.7 },
-        T::Washer => Fits::Wall { wide: 0.68, deep: 0.68, low: 0.1, high: 0.9 }, T::Toilet => Fits::Wall { wide: 0.6, deep: 0.75, low: 0.1, high: 0.85 }, T::Jukebox => Fits::Wall { wide: 0.85, deep: 0.65, low: 0.1, high: 1.5 }, T::Arcade => Fits::Wall { wide: 0.8, deep: 0.85, low: 0.1, high: 1.8 }, T::Vending => Fits::Wall { wide: 1.1, deep: 0.8, low: 0.1, high: 1.9 },
+        T::Clock => Fits::Wall { wide: 0.5, deep: 0.2, low: 0.1, high: 2.1 }, T::Telephone => Fits::Wall { wide: 0.45, deep: 0.38, low: 0.1, high: 1.0 }, T::Typewriter => Fits::Wall { wide: 0.75, deep: 0.5, low: 0.1, high: 1.1 }, T::NumberRadio | T::Radio => Fits::Wall { wide: 0.65, deep: 0.38, low: 0.1, high: 1.1 }, T::RedBook => Fits::Wall { wide: 0.7, deep: 0.3, low: 0.9, high: 1.7 },
+        T::Washer => Fits::Wall { wide: 0.68, deep: 0.68, low: 0.1, high: 0.9 }, T::Toilet => Fits::Wall { wide: 0.72, deep: 0.75, low: 0.1, high: 0.85 }, T::Jukebox => Fits::Wall { wide: 0.85, deep: 0.65, low: 0.1, high: 1.5 }, T::Arcade => Fits::Wall { wide: 0.8, deep: 0.85, low: 0.1, high: 1.8 }, T::Vending => Fits::Wall { wide: 1.1, deep: 0.8, low: 0.1, high: 1.9 },
         T::Cooler => Fits::Wall { wide: 0.4, deep: 0.4, low: 0.1, high: 1.25 }, T::Combination => Fits::Wall { wide: 0.9, deep: 0.8, low: 0.1, high: 1.0 }, T::Bottle => Fits::Wall { wide: 0.7, deep: 0.35, low: 0.1, high: 1.0 }, T::KeyBox => Fits::Wall { wide: 0.7, deep: 0.5, low: 0.05, high: 0.4 },
         T::Chandelier => Fits::Ceiling,
         T::Pool => Fits::Floor(1.35), T::Barrel => Fits::Floor(0.4), T::Trolley => Fits::Floor(0.55), T::Tyre => Fits::Floor(0.35), T::Chair => Fits::Floor(0.35), T::Fan | T::Candle | T::Globe | T::MusicBox => Fits::Floor(0.28), T::GasBottle => Fits::Floor(0.3),
@@ -111,7 +113,9 @@ impl Kit<'_> {
         let at = foot - self.w;
         if r.drawn == Drawn::Still { self.c.put(layer, &shape(what, look), at + Vec3::from(pivot(what)), yaw) }
         if let Some(m) = rest(what, look) { self.c.put(layer, &m, at, yaw) }
+        let solids = self.c.solids.len();
         if let Some([x, z, tall]) = r.hard { self.c.turned(foot, Vec2::new(x, z), tall, yaw) }
+        if r.drawn == Drawn::Live { let thing = self.c.touches.len() as u16 + 1; for s in &mut self.c.solids[solids..] { s.thing = thing } }
         self.c.touches.push(Touch { what, foot, yaw, look, part: None, twin: false, find: None });
         self.c.touches.len() - 1
     }
@@ -122,6 +126,34 @@ impl Kit<'_> {
     fn alone(&self, at: Vec3, room: f32) -> bool {
         let far = |p: Vec3, r: f32| (p.y - at.y).abs() > 1.7 || Vec2::new(p.x - at.x, p.z - at.z).length() > r;
         self.c.touches.iter().all(|t| far(t.aim(), room)) && self.c.holds.iter().all(|h| far(h.at, room)) && self.c.stations.iter().all(|s| far(s.1, room)) && self.c.pages.iter().all(|p| far(p.0, room * 0.7)) && self.c.mess.iter().all(|p| far(*p, room))
+    }
+    /// Whether anything is to be seen between two corners, hard or not.
+    fn shows(&self, lo: Vec3, hi: Vec3) -> bool {
+        let (lo, hi) = (lo - self.w, hi - self.w);
+        self.c.layers.iter().flat_map(|l| &l.model.parts).any(|p| {
+            let m = glam::Mat3::from_quat(p.rot);
+            let half = (m.x_axis.abs() * p.size.x + m.y_axis.abs() * p.size.y + m.z_axis.abs() * p.size.z) / 2.0;
+            (p.pos - half).cmplt(hi).all() && (p.pos + half).cmpgt(lo).all()
+        })
+    }
+    /// Whether something else hangs on a wall just there that is wide enough to be in the way of one so wide.
+    fn hangs(&self, wall: Vec3, wide: f32) -> bool {
+        const BETWEEN: f32 = 0.08;
+        self.c.touches.iter().any(|t| matches!(fits(t.what), Fits::Wall { wide: other, .. } if (t.foot.y - wall.y).abs() < 1.0 && Vec2::new(t.foot.x - wall.x, t.foot.z - wall.z).length() < (wide + other) / 2.0 + BETWEEN))
+    }
+    /// How far what is seen of a wall stands out beyond what is hard of it: paper, and whatever else is on it.
+    /// `p` is on its hard face, `out` the way it looks.
+    fn paper(&self, layer: usize, p: Vec3, out: Vec3) -> f32 {
+        /// No wall is papered thicker than this (m).
+        const THICK: f32 = 0.08;
+        let p = p - self.w;
+        let across = Vec3::ONE - out.abs();
+        self.c.layers[layer].model.parts.iter().chain(&self.c.layers[0].model.parts).filter(|k| k.shape == oz_core::model::Shape::Cube && k.rot.is_near_identity()).filter_map(|k| {
+            let d = k.pos - p;
+            if !(d.abs() * across).cmple(k.size / 2.0).all() { return None }
+            let front = d.dot(out) + (k.size / 2.0).dot(out.abs());
+            (front > 0.0 && front < THICK).then_some(front)
+        }).fold(0.0, f32::max)
     }
     fn doorless(&self, at: Vec3, room: f32) -> bool { self.c.gates.iter().all(|g| (g.mid.y - at.y).abs() > 2.4 || Vec2::new(g.mid.x - at.x, g.mid.z - at.z).length() > room + if g.door { DOORWAY } else { 0.4 }) }
 
@@ -142,21 +174,24 @@ impl Kit<'_> {
                 let base = Vec3::new(s.min.x, s.min.y, s.min.z) * along + edge * out.abs() + Vec3::Y * s.min.y + along * t;
                 // Where the wall's face is: the farthest any of it stands into the room, near its edge.
                 let mid = Vec3::Y * (low + high) / 2.0;
+                let mid_high = mid;
                 let face = near.iter().filter(|(a, b, g)| { let p = base + mid; !g && a.y < p.y && b.y > p.y && a.dot(along) < p.dot(along) + 0.05 && b.dot(along) > p.dot(along) - 0.05 }).map(|(a, b, _)| { let f = if out.dot(Vec3::ONE) > 0.0 { b.dot(out) } else { -a.dot(out.abs()) }; f - base.dot(out) }).filter(|f| (-0.3..WALL_DEEP).contains(f)).fold(f32::MIN, f32::max);
                 if face < -0.3 { return None }
                 let wall = base + out * face;
                 // It is a wall all along it, and a little farther.
                 let hard = deep > 0.3;
                 let more = if hard { BESIDE } else { 0.08 };
-                let whole = [-(wide / 2.0 + more), -wide / 4.0, wide / 4.0, wide / 2.0 + more].into_iter().all(|x| [low + 0.02, high.min(s.tall - 0.3)].into_iter().all(|y| { let p = wall + along * x + Vec3::Y * y - out * 0.04; meets(p - 0.01, p + 0.01, false) }));
+                let top = high.min(s.tall - 0.3);
+                // At every height: a window has wall under it and over it.
+                let whole = [-(wide / 2.0 + more), -wide / 4.0, 0.0, wide / 4.0, wide / 2.0 + more].into_iter().all(|x| [low + 0.02, low + (top - low) / 3.0, low + (top - low) / 1.5, top].into_iter().all(|y| { let p = wall + along * x + Vec3::Y * y - out * 0.04; meets(p - 0.01, p + 0.01, false) }));
                 if !whole { return None }
                 let bx = |a: f32, b: f32, y0: f32, y1: f32, x: f32| { let (p, q) = (wall + along * -x + out * a + Vec3::Y * y0, wall + along * x + out * b + Vec3::Y * y1); (p.min(q), p.max(q)) };
                 let (lo, hi) = bx(0.02, deep.max(0.12), low.max(0.06), high, wide / 2.0);
-                if meets(lo, hi, true) { return None }
+                if meets(lo, hi, true) || self.shows(lo, hi) || self.hangs(wall, wide) { return None }
                 // One gets at it, and past it.
                 let (lo, hi) = bx(deep.max(0.12), deep + PAST, 0.5, 1.6, if hard { wide / 2.0 } else { 0.25 });
                 if meets(lo, hi, true) { return None }
-                let foot = wall + out * (0.012 + back(what));
+                let foot = wall + out * (self.paper(s.layer, wall + mid_high, out) + OFF_THE_WALL + back(what));
                 let at = foot + Vec3::Y * 0.9;
                 // Not where the middle of the room is, for something stands there.
                 let mid = (s.min + s.max) / 2.0;
@@ -168,6 +203,7 @@ impl Kit<'_> {
                 let p = Vec3::new(self.rng.range(s.min.x + r + 0.35, s.max.x - r - 0.35), s.min.y, self.rng.range(s.min.z + r + 0.35, s.max.z - r - 0.35));
                 let hard = what.row().hard.is_some();
                 let room = if hard { r + PAST * 0.75 } else { r + 0.12 };
+                if self.shows(p - Vec3::new(r, -0.05, r), p + Vec3::new(r, 1.2, r)) { return None }
                 if meets(p - Vec3::new(room, -0.05, room), p + Vec3::new(room, 1.5, room), true) || !self.alone(p + Vec3::Y * 0.6, r + 0.55) || !self.doorless(p + Vec3::Y, r) { return None }
                 let mid = (s.min + s.max) / 2.0;
                 if what != T::Pool && Vec2::new(mid.x - p.x, mid.z - p.z).length() < r + 0.55 { return None }
@@ -246,9 +282,12 @@ impl Kit<'_> {
     fn wall_at(&self, p: Vec3, along: Vec3, out: Vec3, wide: f32, high: f32) -> Option<(Vec3, f32)> {
         let is = |q: Vec3| self.c.solids.iter().any(|s| s.gate == 0 && s.min.cmplt(q).all() && s.max.cmpgt(q).all());
         // Its face is a hand's breadth further in or out.
-        let face = (-8..8).map(|i| i as f32 * -0.05).find(|d| is(p + out * *d + Vec3::Y * 1.2))?;
-        let p = p + out * (face + 0.012);
-        let p = p + out * 0.05;
+        const IN_OR_OUT: f32 = 0.4;
+        let chest = p + Vec3::Y * 1.2;
+        let across = Vec3::ONE - out.abs();
+        let face = self.c.solids.iter().filter(|s| s.gate == 0 && ((s.min - chest) * across).cmple(Vec3::ZERO).all() && ((s.max - chest) * across).cmpge(Vec3::ZERO).all()).map(|s| ((s.min + s.max) / 2.0 - chest).dot(out) + ((s.max - s.min) / 2.0).dot(out.abs())).filter(|d| d.abs() < IN_OR_OUT).max_by(f32::total_cmp)?;
+        let p = p + out * face;
+        let p = p + out * (self.paper(0, p + Vec3::Y * 1.2, out) + OFF_THE_WALL);
         let whole = [-wide / 2.0, 0.0, wide / 2.0].into_iter().all(|x| [0.4, 1.2, high].into_iter().all(|y| is(p + along * x + Vec3::Y * y - out * 0.12)));
         let clear = |q: Vec3, r: f32| self.c.solids.iter().all(|s| s.max.y < q.y + 0.3 || s.min.y > q.y + 1.6 || s.min.x > q.x + r || s.max.x < q.x - r || s.min.z > q.z + r || s.max.z < q.z - r);
         (whole && clear(p + out * 0.75, 0.4) && self.alone(p + Vec3::Y * 1.2, wide / 2.0 + 0.4)).then_some((p, out.x.atan2(out.z)))
@@ -309,7 +348,7 @@ fn doorstep(k: &mut Kit, home: usize) {
     let clear = |k: &Kit, p: Vec3, r: f32| k.c.solids.iter().all(|s| s.max.y < p.y + 0.15 || s.min.y > p.y + 1.6 || s.min.x > p.x + r || s.max.x < p.x - r || s.min.z > p.z + r || s.max.z < p.z - r);
     for (what, p, off) in [(T::Letterbox, 0.6, 1.0), (T::Gnome, 0.4, -1.1), (T::Gnome, 0.2, -1.5), (T::Bench, 0.12, 2.0)] {
         let at = k.ground(foot + out * 1.9 + along * (off + half * f32::signum(off)));
-        if sort != Sort::Clinic && k.chance(p) && clear(k, at, 0.35) && k.alone(at + Vec3::Y * 0.6, 0.5) { let aside = if what == T::Gnome { k.rng.range(-0.5, 0.5) } else { 0.0 }; k.puts(what, at, out.x.atan2(out.z) + aside, k.out); }
+        if sort != Sort::Clinic && k.chance(p) && clear(k, at, 0.35) && !k.shows(at + Vec3::new(-0.2, 0.05, -0.2), at + Vec3::new(0.2, 1.0, 0.2)) && k.alone(at + Vec3::Y * 0.6, 0.5) { let aside = if what == T::Gnome { k.rng.range(-0.5, 0.5) } else { 0.0 }; k.puts(what, at, out.x.atan2(out.z) + aside, k.out); }
     }
 }
 /// Beside the front door, on whichever side there is wall.
@@ -561,12 +600,12 @@ fn thirteenth(k: &mut Kit, home: usize, ground: &[Space]) {
     let mut m = BlockModel::new().cube(P::Walnut, [0.0, 1.45, 0.015], [1.3, 1.0, 0.03]).cube(P::Haze, [0.0, 1.45, 0.034], [1.18, 0.88, 0.01]).cube(P::Leaf, [0.0, 1.14, 0.04], [1.18, 0.26, 0.01]).ball(P::Glow, [0.2, 1.62, 0.04], [0.3, 0.3, 0.03]).cube(P::Walnut, [0.0, 1.45, 0.05], [0.04, 0.88, 0.01]);
     for i in 0..10 { let a = i as f32 * TAU / 10.0; m = m.segment(P::Mustard, [0.2 + a.cos() * 0.2, 1.62 + a.sin() * 0.2, 0.045], [0.2 + a.cos() * 0.27, 1.62 + a.sin() * 0.27, 0.045], 0.018) }
     k.c.put(layer, &m, q + Vec3::Z * -inner, 0.0);
-    k.c.put(layer, &BlockModel::new().cube(P::Rose, [0.0, 0.01, 0.0], [2.0, 0.02, 1.7]).cube(P::Mustard, [0.0, 0.015, 0.0], [1.6, 0.02, 1.3]).cylinder(P::Glow, [0.0, BOXROOM_TALL - 0.12, 0.0], [0.16, 0.1, 0.16]).cube(P::Walnut, [0.9, 0.35, -1.1], [0.7, 0.5, 0.45]).cube(P::Dark, [0.9, 0.86, -1.1], [0.6, 0.5, 0.42]), q, 0.0);
+    k.c.put(layer, &BlockModel::new().cube(P::Rose, [0.0, 0.01, 0.0], [2.0, 0.02, 1.7]).cube(P::Mustard, [0.0, 0.015, 0.0], [1.6, 0.02, 1.3]).cylinder(P::Glow, [0.0, BOXROOM_TALL - 0.06, 0.0], [0.16, 0.1, 0.16]).cube(P::Walnut, [0.9, 0.31, -1.1], [0.7, 0.59, 0.45]).cube(P::Dark, [0.9, 0.86, -1.1], [0.6, 0.5, 0.42]), q, 0.0);
     k.c.lamps.push(Lamp { at: p + Vec3::Y * (BOXROOM_TALL - 0.35), rgb: [1.0, 0.75, 0.4], power: 0.5, reach: 7.0, flickers: false });
     k.c.turned(p + Vec3::new(0.9, 0.0, -1.1), Vec2::new(0.35, 0.22), 1.1, 0.0);
     k.c.offers(T::Television, p + Vec3::new(0.9, 0.12, -1.1), 0.0);
     k.puts(T::Chair, p + Vec3::new(0.3, 0.02, 0.2), PI, layer);
-    let n = k.puts(T::Lift, p + Vec3::new(0.0, 0.0, inner - 0.012), PI, layer);
+    let n = k.puts(T::Lift, p + Vec3::new(0.0, 0.0, inner - OFF_THE_WALL), PI, layer);
     k.part(n, Secret::Thirteen, 1);
     for s in &below { if k.hint_in(s, Secret::Thirteen) { return } }
     k.hint_in_any(ground, home, Secret::Thirteen);
@@ -679,18 +718,40 @@ mod tests {
         eprintln!("{parts:?}");
     }
 
+    /// What has its back to a wall is not in it, and is no wider than the room that is looked for.
+    #[test]
+    fn nothing_on_a_wall_is_in_the_wall() {
+        /// Metres a leg or a frame may be let into the paper, or stand out to the sides.
+        const LET_IN: f32 = 0.004;
+        const ASIDE: f32 = 0.04;
+        let mut bad = Vec::new();
+        for r in &crate::data::touch::TABLE {
+            let Fits::Wall { wide, .. } = fits(r.what) else { continue };
+            for look in 0..12 {
+                let still = rest(r.what, look).unwrap_or_default();
+                let moves = shape(r.what, look);
+                let all = [(moves, Vec3::from(pivot(r.what))), (still, Vec3::ZERO)];
+                for (m, at) in all { let Some((lo, hi)) = m.bounds() else { continue }; if lo.z + at.z + back(r.what) < -LET_IN || (r.what != T::Curtain && lo.x.abs().max(hi.x.abs()) > wide / 2.0 + ASIDE) { bad.push(format!("{:?} {look}: {lo} to {hi}, and {at}", r.what)); break } }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     /// Nothing that was put here lies in the plane of a wall, a floor or its neighbor, and nothing is there twice.
     #[test]
     fn nothing_put_here_flickers_against_what_is_there() {
         /// Metres round a thing in which something may lie against it.
         const ROUND_IT: f32 = 4.0;
         let mut bad: BTreeMap<String, usize> = BTreeMap::new();
+        let mut first: Vec<String> = Vec::new();
         for seed in [1, 44] {
             let mut places = Places::new(seed);
             for (x, z) in (-6..6).flat_map(|x| (-6..6).map(move |z| (x, z))) {
                 let c = places.chunk(IVec2::new(x, z));
                 for (n, t) in c.touches.iter().enumerate() {
-                    if c.touches[..n].iter().any(|o| o.what == t.what && o.foot.distance(t.foot) < 0.05 && o.part == t.part) { *bad.entry(format!("{:?} is there twice", t.what)).or_default() += 1 }
+                    // It was drawn by whoever put it there, or is the other end of one thing.
+                    if t.twin { continue }
+                    if c.touches[..n].iter().any(|o| o.what == t.what && o.foot.distance(t.foot) < 0.05 && o.part == t.part && !o.twin) { *bad.entry(format!("{:?} is there twice", t.what)).or_default() += 1 }
                     if t.what.row().drawn == crate::data::touch::Drawn::Already { continue }
                     let turn = glam::Quat::from_rotation_y(t.yaw);
                     let mine: Vec<_> = shape(t.what, t.look).parts.into_iter().map(|mut p| { p.pos += Vec3::from(pivot(t.what)); p }).chain(rest(t.what, t.look).into_iter().flat_map(|m| m.parts)).map(|mut p| { p.pos = turn * p.pos; p.rot = turn * p.rot; p }).collect();
@@ -700,11 +761,11 @@ mod tests {
                     let mut all = mine.clone();
                     all.extend(near);
                     for (a, b) in oz_core::flush::fights(&all, oz_core::flush::MODEL_GAP) {
-                        if (a < mine.len()) != (b < mine.len()) { let (a, b) = (a.min(b), a.max(b)); *bad.entry(format!("{:?}: its {:?} and the {:?} there", t.what, all[a].paint, all[b].paint)).or_default() += 1 }
+                        if (a < mine.len()) != (b < mine.len()) { let (a, b) = (a.min(b), a.max(b)); *bad.entry(format!("{:?}: its {:?} and the {:?} there", t.what, all[a].paint, all[b].paint)).or_insert_with(|| { first.push(format!("seed {seed}: {:?} {} yaw {:.2} | {:?} {} {} | {:?} {} {}", t.what, t.foot, t.yaw, all[a].paint, all[a].pos, all[a].size, all[b].paint, all[b].pos, all[b].size)); 0 }) += 1 }
                     }
                 }
             }
         }
-        assert!(bad.is_empty(), "{bad:#?}");
+        assert!(bad.is_empty(), "{bad:#?} {first:#?}");
     }
 }

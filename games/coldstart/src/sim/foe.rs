@@ -152,6 +152,8 @@ const PARCEL_FALLS: f32 = 13.0;
 const BEAM: f32 = 1.5;
 /// Degrees a second it turns while it is about to strike: this is what stepping aside is for.
 const TURNS: f32 = 2.6;
+/// For how much of the time before a blow it still turns after whom it is meant for.
+const AIMS_FOR: f32 = 0.75;
 /// How far one that has lost you still looks, in seconds.
 const FORGETS: f32 = 9.0;
 /// Share of its health the least hurt of them has when a nurse still bothers, and what she gives back.
@@ -709,7 +711,7 @@ impl Game {
             Mood::Wind => {
                 let Some(a) = f.attack() else { f.mood = Mood::Hunt; return };
                 if let Some(p) = prey {
-                    if f.t < a.wind * 0.75 { let want = toward(xz(p.at - f.at)); f.yaw += turn(f.yaw, want).clamp(-TURNS * dt, TURNS * dt) }
+                    if f.t < a.wind * AIMS_FOR { let want = toward(xz(p.at - f.at)); f.yaw += turn(f.yaw, want).clamp(-TURNS * dt, TURNS * dt) }
                     if a.how == How::Beam { f.aim += (p.at - f.aim) * (1.0 - (-3.0 * dt).exp()) }
                 }
                 if f.t >= a.wind { (f.mood, f.t, f.mind.done) = (Mood::Act, 0.0, false) }
@@ -944,7 +946,9 @@ impl Game {
         let level = d.y.abs() < facts.tall.max(2.2);
         if seen && f.mind.wait <= 0.0 {
             // Everything it could do from here.
-            let can: Vec<u8> = facts.attacks.iter().enumerate().filter(|(_, a)| match a.how {
+            // But no blow at what it cannot turn round to in time: it would run past, turn, and miss again for ever.
+            let off = turn(f.yaw, toward(xz(d))).abs();
+            let can: Vec<u8> = facts.attacks.iter().enumerate().filter(|(_, a)| !matches!(a.how, How::Swipe | How::Lunge(_)) || off < a.wind * AIMS_FOR * TURNS).filter(|(_, a)| match a.how {
                 How::Swipe => far < a.from && level,
                 How::Lunge(_) => far < a.from && far > 1.5 && level && d.y.abs() < 1.2,
                 How::Snatch(_) => far < a.from && matches!(p.who, Target::Hero(_)),

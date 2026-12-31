@@ -11,6 +11,7 @@ use coldstart::{
         far::{Hosting, Visiting},
         game::{News, Tell},
         touch::{Fiddle, How, PRICE},
+        world::Land,
     },
     data::stuff::{Stuff, heap},
 };
@@ -83,20 +84,20 @@ fn every_line_is_used_with_the_button() {
 #[test]
 fn a_shot_does_what_the_table_says() {
     let mut left: Vec<Touchy> = TABLE.iter().filter(|r| r.hit != Does::Speaks).map(|r| r.what).collect();
-    // What is only ever a second place at something else is not shot at by itself.
-    let mut alone = std::collections::HashSet::new();
-    for seed in [44, 5, 7] {
-    if left.is_empty() { break }
-    let mut g = game(seed);
-    let all = all_near(&mut g, IVec2::ZERO, 11);
-    alone.extend(all.iter().filter(|(_, t)| !t.twin).map(|(_, t)| t.what));
+    let mut g = game(44);
+    let mut all = all_near(&mut g, IVec2::ZERO, 11);
+    // The glass is in a land of its own, and that is further out than the rest.
+    const OUT: i32 = 160;
+    let glass = (-OUT..=OUT).flat_map(|x| (-OUT..=OUT).map(move |z| IVec2::new(x, z))).filter(|c| g.places.world.land(*c) == Land::Glass).min_by_key(|c| c.length_squared()).expect("there is glass somewhere");
+    all.append(&mut all_near(&mut g, glass, 2));
     left.retain(|what| {
-        for (spot, t) in all.iter().filter(|(_, t)| t.what == *what && !t.twin).take(14) {
+        // What another has drawn only rings when it is hit; what breaks has to be one that can.
+        for (spot, t) in all.iter().filter(|(_, t)| t.what == *what && (!t.twin || what.row().hit == Does::Moves)).take(14) {
             let aim = g.touch_at(*spot, t);
             for (turn, far) in (0..10).flat_map(|n| [3.5_f32, 6.0].map(|far| (n, far))) {
                 let a = t.yaw + [0.0, 0.4, -0.4, 0.9, -0.9, 1.5, -1.5, 2.2, -2.2, 3.1][turn];
                 let p = Vec3::new(aim.x + a.sin() * far, t.foot.y.min(aim.y), aim.z + a.cos() * far);
-                let floor = g.places.support(p + Vec3::Y * 0.5, 0.3, 6.0);
+                let floor = g.places.support(p + Vec3::Y * 0.5, 0.3, 0.5);
                 let p = Vec3::new(p.x, floor, p.z);
                 if g.places.blocked(p + Vec3::Y * 0.4, 0.3, 1.3).is_some() || !g.places.sees(p + Vec3::Y * 1.6, aim + (p + Vec3::Y * 1.6 - aim).normalize_or_zero() * what.row().wide.max(0.4)) { continue }
                 g.move_to(p);
@@ -107,14 +108,17 @@ fn a_shot_does_what_the_table_says() {
                 if touched(&heard, *what) {
                     let s = g.touch_state(*spot);
                     assert!(!matches!(what.row().hit, Does::Breaks | Does::Falls | Does::Bursts) || s.broken, "{what:?} was hit and is whole");
+                    // What is broken is not in the way any more: no wall that nobody sees.
+                    let (foot, own) = (t.foot + Vec3::Y * 0.2, spot.1 + 1);
+                    let other = g.places.chunk(spot.0).solids.iter().any(|b| b.thing != own && b.min.cmple(foot + 0.2).all() && b.max.cmpge(foot - 0.2).all());
+                    if s.broken && !other { assert!(g.places.blocked(foot, 0.05, 0.2).is_none(), "{what:?} is broken and still in the way at {}", t.foot) }
                     return false;
                 }
             }
         }
         true
     });
-    }
-    left.retain(|w| !matches!(w, Touchy::Hollow | Touchy::HandBell) && alone.contains(w));
+    left.retain(|w| !matches!(w, Touchy::Hollow | Touchy::HandBell));
     for w in &left { says_why(*w) }
     assert!(left.is_empty(), "no shot meets {left:?}");
 }

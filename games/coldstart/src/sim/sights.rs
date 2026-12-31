@@ -91,6 +91,8 @@ impl Set<'_> {
             let y = RISE * (s + 1) as f32;
             // Alternately a hair apart, for they overlap at the corners.
             self.block(tread, [x - 0.62, y - 0.1, z - 0.62], [x + 0.62, y, z + 0.62]);
+            // Each stands on the one below.
+            self.seen(P::Iron, [x - 0.05, y - RISE - 0.02, z - 0.05], [x + 0.05, y - 0.1, z + 0.05]);
         }
         let y = RISE * steps as f32;
         self.block(floor, [-TOP, y - 0.12, -TOP], [TOP, y, TOP]);
@@ -143,7 +145,7 @@ fn towers(s: &mut Set, what: Find) {
             let mut m = b();
             for i in 0..6 { let (y0, d) = (i as f32 * 3.27, 3.6 - i as f32 * 0.08); m = m.cylinder(if i % 2 == 0 { P::Cream } else { P::Coral }, [0.0, y0 + 1.63, 0.0], [d, 3.26, d]) }
             for i in 0..5 { let a = i as f32 * 1.4; m = m.cube(P::Dark, [a.sin() * 1.74, 2.4 + i as f32 * 3.4, a.cos() * 1.74], [0.5, 0.8, 0.2]).rotated([0.0, a.to_degrees(), 0.0]) }
-            m = m.cube(P::Walnut, [0.0, 1.05, 1.76], [1.0, 2.1, 0.14]).cylinder(P::Iron, [0.0, y + 0.2, 0.0], [1.5, 0.4, 1.5]).cylinder(P::Glass, [0.0, y + 1.3, 0.0], [0.5, 1.2, 0.5]).cone(P::Coral, [0.0, y + 3.0, 0.0], [2.6, 1.0, 2.6]).cylinder(P::Iron, [0.0, y + 2.4, 0.0], [2.2, 0.12, 2.2]);
+            m = m.cube(P::Walnut, [0.0, 1.05, 1.76], [1.0, 2.1, 0.14]).cylinder(P::Iron, [0.0, y + 0.2, 0.0], [1.5, 0.4, 1.5]).cylinder(P::Glass, [0.0, y + 1.3, 0.0], [0.5, 1.2, 0.5]).cylinder(P::Iron, [0.0, y + 0.55, 0.0], [0.3, 0.36, 0.3]).cone(P::Coral, [0.0, y + 3.0, 0.0], [2.6, 1.0, 2.6]).cylinder(P::Iron, [0.0, y + 2.4, 0.0], [2.2, 0.12, 2.2]);
             for i in 0..8 { let a = i as f32 / 8.0 * TAU; m = m.cube(P::Iron, [a.sin() * 0.82, y + 1.4, a.cos() * 0.82], [0.07, 2.0, 0.07]) }
             s.put(&m, [0.0; 3], 0.0);
             s.hard([0.0; 3], [1.5, 1.5], y - 0.2);
@@ -212,7 +214,7 @@ fn towers(s: &mut Set, what: Find) {
             // The captain, still at it.
             s.put(&b().cylinder(P::Oak, [0.0, 0.5, 0.0], [0.16, 1.0, 0.16]).cylinder(P::Walnut, [0.0, 1.05, 0.1], [0.8, 0.06, 0.8]).rotated([90.0, 0.0, 0.0]).cylinder(P::Gold, [0.0, 1.05, 0.14], [0.2, 0.05, 0.2]).rotated([90.0, 0.0, 0.0]), [-5.9, deck, -0.7], FRAC_PI_2);
             s.one(&reaches(), [-6.6, deck, -0.7], -FRAC_PI_2);
-            s.put(&b().cube(P::Gold, [0.0, 0.0, 0.0], [0.3, 0.1, 0.1]).segment(P::Linen, [0.0, 0.0, 0.0], [0.0, 0.7, 0.0], 0.02), [-7.5, deck + 1.6, 0.9], 0.0);
+            s.put(&b().cube(P::Gold, [0.0, 0.0, 0.0], [0.3, 0.1, 0.1]).segment(P::Linen, [0.0, 0.0, 0.0], [0.0, 0.83, 0.0], 0.02), [-7.5, deck + 1.6, 0.9], 0.0);
             s.touch([-7.5, deck + 1.5, 0.9]);
             s.lamp([-6.6, deck + 2.1, 0.0], WARM, 0.7, 10.0, true);
             s.seen(P::Glow, [-6.7, deck + 2.28, -0.1], [-6.5, deck + 2.4, 0.1]);
@@ -236,6 +238,7 @@ fn towers(s: &mut Set, what: Find) {
             s.sign("NO WIND SINCE APRIL", [2.4, 0.0, 5.4], -0.1, P::Oak, P::Cream);
             s.lamp([0.0, 2.7, 3.6], WARM, 0.8, 13.0, true);
             s.seen(P::Glow, [-0.12, 2.3, 2.9], [0.12, 2.52, 3.06]);
+            s.seen(P::Iron, [-0.04, 2.49, 2.4], [0.04, 2.56, 3.0]);
         }
         Find::Chapel => {
             for (x0, x1, z0, z1) in [(-3.4, -3.2, -5.0, 5.0), (3.2, 3.4, -5.0, 5.0), (-3.2, 3.2, -5.0, -4.8), (-3.2, -0.9, 4.8, 5.0), (0.9, 3.2, 4.8, 5.0)] { s.block(P::Cream, [x0, -0.1, z0], [x1, 3.4, z1]) }
@@ -248,7 +251,7 @@ fn towers(s: &mut Set, what: Find) {
             for i in 0..12 { let a = i as f32 / 12.0 * TAU; m = m.cube([P::Coral, P::Mustard, P::Teal, P::Violet][i % 4], [a.sin() * 0.6, 3.9 + a.cos() * 0.6, 5.02], [0.26, 0.26, 0.06]).rotated([0.0, 0.0, -a.to_degrees()]) }
             m = m.cylinder(P::Glow, [0.0, 3.9, 5.0], [0.66, 0.08, 0.66]).rotated([90.0, 0.0, 0.0]);
             for (x, z) in [(-0.7, 2.6), (0.7, 2.6), (-0.7, 4.0), (0.7, 4.0)] { m = m.cube(P::Cream, [x, 6.6, z], [0.16, 2.6, 0.16]) }
-            m = m.cube(P::Cream, [0.0, 5.4, 3.3], [1.7, 0.5, 1.7]).cone(P::Slate, [0.0, 9.6, 3.3], [2.3, 3.6, 2.3]).cube(P::Gold, [0.0, 11.7, 3.3], [0.1, 0.9, 0.1]).cube(P::Gold, [0.0, 11.8, 3.3], [0.5, 0.1, 0.1]).cone(P::Gold, [0.0, 6.9, 3.3], [0.8, 0.9, 0.8]).cylinder(P::Gold, [0.0, 6.44, 3.3], [0.92, 0.12, 0.92]);
+            m = m.cube(P::Cream, [0.0, 5.4, 3.3], [1.7, 0.5, 1.7]).cone(P::Slate, [0.0, 9.6, 3.3], [2.3, 3.6, 2.3]).cube(P::Gold, [0.0, 11.7, 3.3], [0.1, 0.9, 0.1]).cube(P::Gold, [0.0, 11.8, 3.3], [0.5, 0.1, 0.1]).cone(P::Gold, [0.0, 6.9, 3.3], [0.8, 0.9, 0.8]).cylinder(P::Gold, [0.0, 6.44, 3.3], [0.92, 0.12, 0.92]).cube(P::Iron, [0.0, 7.55, 3.3], [0.08, 0.8, 0.08]);
             m = m.segment(P::Linen, [2.4, 3.6, 4.2], [2.4, 1.1, 4.2], 0.05).shard(P::Coral, [2.4, 1.05, 4.2], [0.12, 0.2, 0.12]);
             s.put(&m, [0.0; 3], 0.0);
             s.touch([2.4, 1.3, 4.2]);
@@ -262,7 +265,7 @@ fn towers(s: &mut Set, what: Find) {
             for x in [-1.2, 1.2] { s.candle([x * 0.4, 1.0, -3.6]) }
             s.one(&stands().set(man::ARM_L, 0.9, 0.0, -0.4).set(man::ARM_R, 0.9, 0.0, 0.4), [0.0, 0.03, -4.3], PI);
             s.crate_at([-2.5, 0.03, -4.1], Rare::Good);
-            s.lamp([0.0, 2.2, -2.8], WARM, 1.1, 15.0, true);
+            s.lamp([0.0, 2.0, -3.0], WARM, 1.1, 15.0, true);
             s.lamp([0.0, 3.7, 6.2], [1.0, 0.6, 0.45], 0.7, 14.0, true);
         }
         _ => {
@@ -456,7 +459,8 @@ fn wide(s: &mut Set, what: Find) {
             s.child(&stands(), [-3.1, 0.0, 5.8], 0.2);
             s.crate_at([-5.8, 0.0, 3.0], Rare::Good);
             s.sign("CHILDREN FREE. ALL CHILDREN.", [0.2, 0.0, 7.4], 0.0, P::Rose, P::Cream);
-            s.lamp([0.0, 3.0, 4.8], [1.0, 0.66, 0.4], 0.8, 14.0, true);
+            s.seen(P::Glow, [-0.14, 2.76, 0.84], [0.14, 3.0, 0.98]);
+            s.lamp([0.0, 2.7, 1.9], [1.0, 0.66, 0.4], 0.8, 14.0, true);
             s.page([-5.2, 0.05, 4.4]);
         }
     }
@@ -476,6 +480,8 @@ fn upland(s: &mut Set, what: Find) {
             const STEPS: usize = 9;
             let y = STEPS as f32 * RISE;
             for i in 0..STEPS { let (x, h) = (-2.9 + i as f32 * TREAD, (i + 1) as f32 * RISE); s.block(P::Planks, [x, h - 0.1, 1.55], [x + TREAD, h, 2.55]) }
+            // The two beams they are nailed to.
+            for z in [1.68_f32, 2.42] { s.put(&b().segment(P::Wood, [-2.9, 0.05, z], [-2.9 + STEPS as f32 * TREAD, STEPS as f32 * RISE - 0.2, z], 0.1), [0.0; 3], 0.0) }
             for (x, h) in [(-1.4, 4), (0.2, 8)] { s.block(P::Wood, [x - 0.06, -0.1, 2.36], [x + 0.06, h as f32 * RISE, 2.48]) }
             s.block(P::Planks, [-1.6, y - 0.12, -1.7], [1.7, y, 1.5]);
             s.block(P::Planks, [0.34, y - 0.12, 1.5], [1.7, y, 2.55]);
@@ -491,7 +497,7 @@ fn upland(s: &mut Set, what: Find) {
             s.hold([-1.1, y + 0.45, -1.2], Holds::Trunk, Rare::Good);
             // Somebody still comes by to see that it stands.
             s.one(&looks_up(), [2.6, 0.0, 3.2], 0.6);
-            s.lamp([2.4, 2.4, 3.0], WARM, 0.5, 9.0, true);
+            s.lamp([2.4, 1.6, 3.0], WARM, 0.5, 9.0, true);
             s.put(&b().cube(P::Glow, [0.0, 0.0, 0.0], [0.1, 0.14, 0.1]), [2.38, 1.0, 2.9], 0.0);
         }
         Find::ToyTea => {
@@ -581,7 +587,7 @@ fn upland(s: &mut Set, what: Find) {
             s.one(&sits(), [-1.0, 0.1, 0.9], 0.1);
             s.sign("BEST SUNSET FOR MILES", [-2.9, 0.0, 0.6], 0.5, P::Teal, P::Cream);
             s.lamp([0.5, 2.0, -0.6], COOL, 0.35, 7.0, false);
-            s.seen(P::Aether, [0.3, 1.7, -1.1], [0.7, 1.75, -1.0]);
+            s.seen(P::Aether, [0.38, 1.6, -1.1], [0.62, 1.66, -1.0]);
         }
         Find::Gondola => {
             s.put(&b().cube(P::Coral, [0.0, 0.5, 0.0], [1.9, 0.9, 2.5]).cube(P::Coral, [0.0, 2.1, 0.0], [1.9, 0.2, 2.5]).cube(P::Cream, [0.0, 1.0, 0.0], [1.94, 0.12, 2.54]).cube(P::Iron, [-0.88, 1.5, -1.18], [0.1, 1.1, 0.1]).cube(P::Iron, [0.88, 1.5, -1.18], [0.1, 1.1, 0.1]).cube(P::Iron, [-0.88, 1.5, 1.18], [0.1, 1.1, 0.1]).cube(P::Iron, [0.88, 1.5, 1.18], [0.1, 1.1, 0.1]).segment(P::Iron, [0.0, 2.2, 0.0], [0.5, 3.3, 0.0], 0.14).cylinder(P::Iron, [0.5, 3.3, 0.0], [0.5, 0.14, 0.5]).rotated([90.0, 0.0, 0.0]).merged(&letters("12", P::Cream, 0.5, 0.08), [0.0, 0.52, 1.265]), [0.0, -0.1, 0.0], 0.0);
@@ -617,7 +623,7 @@ fn upland(s: &mut Set, what: Find) {
             for (x, z) in [(-1.8, 1.5), (-2.4, 1.7)] { s.put(&b().shard(P::Mustard, [0.0, 0.1, 0.0], [0.34, 0.22, 0.3]).cube(P::Glass, [0.0, 0.12, 0.15], [0.09, 0.07, 0.03]), [x, 0.0, z], x) }
             s.one(&sits_low(), [1.9, 0.0, 1.4], PI + 0.2);
             s.lamp([0.0, 2.1, -0.4], WARM, 0.7, 10.0, true);
-            s.seen(P::Glow, [-0.08, 2.22, -0.5], [0.08, 2.4, -0.3]);
+            s.seen(P::Glow, [-0.08, 2.26, -0.5], [0.08, 2.52, -0.3]);
         }
     }
 }
@@ -638,7 +644,7 @@ fn cold(s: &mut Set, what: Find) {
             s.put(&b().shard(P::Snow, [0.0, 0.98, 0.0], [0.3, 0.14, 0.3]).shard(P::Snow, [-0.16, 0.78, 0.0], [0.18, 0.1, 0.2]).shard(P::Snow, [0.16, 0.78, 0.0], [0.18, 0.1, 0.2]).shard(P::Snow, [0.0, 0.1, 0.0], [0.7, 0.4, 0.6]), [1.1, 0.0, 0.1], 0.0);
             s.touch([1.1, 0.95, 0.3]);
             s.put(&letters("98 99 100", P::Dark, 0.16, 0.03), [1.9, 0.75, -1.8], 0.0);
-            s.put(&b().cube(P::Oak, [0.0, 0.5, -0.04], [1.6, 0.9, 0.06]), [1.9, 0.25, -1.8], 0.0);
+            s.put(&b().cube(P::Oak, [0.0, 0.5, -0.04], [1.6, 0.9, 0.06]).cube(P::Wood, [-0.6, 0.1, -0.08], [0.07, 0.72, 0.05]).cube(P::Wood, [0.6, 0.1, -0.08], [0.07, 0.72, 0.05]), [1.9, 0.25, -1.8], 0.0);
             s.lantern([-3.0, 0.0, 1.0], 1.2, true);
         }
         Find::IceHut => {
@@ -742,7 +748,7 @@ fn cold(s: &mut Set, what: Find) {
             let play = stands().set(man::ARM_R, 1.0, 0.4, 0.0).set(man::FORE_R, 1.0, 0.0, 0.0).set(man::ARM_L, 0.9, -0.4, 0.0).set(man::FORE_L, 0.9, 0.0, 0.0);
             for (i, (x, z)) in [(-1.5_f32, -0.8_f32), (-0.4, -1.4), (0.8, -1.3), (1.6, -0.4)].into_iter().enumerate() {
                 s.minds(&if i == 1 { dances() } else { play }, [x, 0.3, z], PI + x * 0.2, -0.5);
-                let m = match i { 0 => b().segment(P::Gold, [0.0, 1.1, 0.25], [0.1, 1.35, 0.9], 0.07).cone(P::Gold, [0.1, 1.38, 0.95], [0.3, 0.3, 0.3]).rotated([110.0, 0.0, 0.0]), 1 => b().cube(P::Walnut, [0.05, 0.75, 0.36], [0.42, 0.8, 0.2]).cube(P::Walnut, [0.05, 1.45, 0.36], [0.08, 0.8, 0.07]), 2 => b().cylinder(P::Coral, [0.0, 0.42, 0.55], [0.6, 0.5, 0.6]).cylinder(P::Cream, [0.0, 0.69, 0.55], [0.58, 0.04, 0.58]), _ => b().cube(P::Carpet, [0.0, 1.05, 0.32], [0.5, 0.34, 0.16]).cube(P::Porcelain, [0.26, 1.05, 0.32], [0.06, 0.3, 0.17]) };
+                let m = match i { 0 => b().segment(P::Gold, [0.0, 1.1, 0.25], [0.1, 1.35, 0.9], 0.07).cone(P::Gold, [0.1, 1.38, 0.95], [0.3, 0.3, 0.3]).rotated([110.0, 0.0, 0.0]), 1 => b().cube(P::Walnut, [0.05, 0.75, 0.36], [0.42, 0.8, 0.2]).cube(P::Walnut, [0.05, 1.45, 0.36], [0.08, 0.8, 0.07]), 2 => b().cylinder(P::Coral, [0.0, 0.345, 0.55], [0.6, 0.65, 0.6]).cylinder(P::Cream, [0.0, 0.69, 0.55], [0.58, 0.04, 0.58]), _ => b().cube(P::Carpet, [0.0, 1.05, 0.32], [0.5, 0.34, 0.16]).cube(P::Porcelain, [0.26, 1.05, 0.32], [0.06, 0.3, 0.17]) };
                 s.put(&m, [x, 0.3, z], x * 0.2);
             }
             s.put(&b().cube(P::Iron, [0.0, 0.5, 0.0], [0.06, 1.0, 0.06]).cube(P::Oak, [0.0, 1.08, 0.05], [0.56, 0.4, 0.05]).rotated([-24.0, 0.0, 0.0]).cube(P::Linen, [0.0, 1.1, 0.02], [0.4, 0.28, 0.05]).rotated([-24.0, 0.0, 0.0]), [0.0, 0.3, 0.9], PI);
@@ -816,7 +822,7 @@ fn open(s: &mut Set, what: Find) {
             s.hold([-2.2, 0.6, -0.5], Holds::Trunk, Rare::Good);
             s.one(&reaches(), [2.4, 0.0, 0.2], 0.1);
             for x in [-1.0, -0.3, 0.3] { s.candle([x, 0.0, -0.6]) }
-            s.lamp([-0.3, 0.9, 0.6], WARM, 0.9, 11.0, true);
+            s.lamp([-0.3, 0.8, 0.0], WARM, 0.9, 11.0, true);
         }
         Find::FireEngine => {
             // Its nose to the left, along the road.
@@ -841,7 +847,7 @@ fn open(s: &mut Set, what: Find) {
             for (x, h, z) in [(4.4, 1.6, 0.6), (4.7, 0.9, -1.2), (4.5, 2.2, -0.4)] { s.put(&b().cube(P::Burnt, [0.0, h / 2.0, 0.0], [0.3, h, 0.3]), [x, 0.0, z], 0.0) }
             s.hold([0.9, 1.5, 1.05], Holds::Toolbox, Rare::Good);
             s.put(&b().cube(P::Steel, [0.0; 3], [0.7, 0.6, 0.06]), [0.9, 1.45, 1.03], 0.0);
-            s.lamp([1.2, 2.9, 1.8], RED, 0.7, 12.0, true);
+            s.lamp([1.2, 2.9, 0.9], RED, 0.7, 12.0, true);
             s.seen(P::Red, [1.0, 2.2, -0.2], [1.4, 2.36, 0.2]);
         }
         Find::LastTree => {
@@ -874,7 +880,7 @@ fn open(s: &mut Set, what: Find) {
             s.one(&stands().set(man::HEAD, 0.0, 0.0, 0.3).set(man::ARM_R, 1.9, 0.5, 0.0).set(man::FORE_R, 1.7, 0.0, 0.0), [-1.5, 0.0, 0.3], 0.1);
             s.crate_at([1.7, 0.0, 0.4], Rare::Good);
             s.reads([-0.8, 0.04, 1.3], 34);
-            s.lamp([0.0, 2.6, 0.7], [0.75, 0.55, 1.0], 0.7, 12.0, false);
+            s.lamp([0.0, 3.2, -0.1], [0.75, 0.55, 1.0], 0.7, 12.0, false);
             s.seen(P::Violet, [-0.5, 3.92, -0.88], [0.5, 4.0, -0.8]);
         }
         Find::GlassOrgan => {
@@ -934,6 +940,8 @@ fn town(s: &mut Set, what: Find) {
             s.block(P::Teal, [-5.25, y - 0.12, 0.04], [-4.35, y, 1.04]);
             for x in [-5.2_f32, -4.4] { s.block(P::Coral, [x - 0.05, -0.1, 0.1], [x + 0.05, y - 0.12, 0.2]) }
             for i in 0..9 { let k = (i + 1) as f32 / 9.0; let (z0, h) = (0.04 - i as f32 * 0.36, y * (1.0 - k) + 0.1); s.block(P::Mustard, [-5.2, h - 0.12, z0 - 0.36], [-4.4, h, z0]) }
+            // What the way down lies on: two beams from the platform to the sand.
+            for x in [-5.1_f32, -4.5] { s.put(&b().segment(P::Coral, [x, y - 0.1, 0.02], [x, 0.0, -3.24], 0.09), [0.0; 3], 0.0) }
             // Swings: one of them moves.
             for x in [-1.4_f32, 2.2] { s.put(&b().segment(P::Coral, [x, 2.6, -2.0], [x, 0.0, -1.0], 0.11).segment(P::Coral, [x, 2.6, -2.0], [x, 0.0, -3.0], 0.11), [0.0; 3], 0.0) }
             s.put(&b().segment(P::Coral, [-1.4, 2.6, -2.0], [2.2, 2.6, -2.0], 0.11), [0.0; 3], 0.0);
@@ -1001,12 +1009,12 @@ fn town(s: &mut Set, what: Find) {
             s.seen(P::Coral, [3.1, 1.7, 3.4], [4.3, 1.8, 4.6]);
             s.seen(P::Coral, [3.1, 1.8, 4.5], [4.3, 2.6, 4.6]);
             s.one(&sits(), [3.7, 1.35, 4.1], 0.0);
-            s.put(&b().segment(P::Linen, [0.0, 0.5, 0.0], [0.0, 0.0, 0.0], 0.015).cube(P::Gold, [0.0, -0.02, 0.0], [0.08, 0.05, 0.05]), [2.9, 1.3, 3.5], 0.0);
-            s.touch([2.95, 1.3, 3.5]);
+            s.put(&b().segment(P::Linen, [0.0, 0.5, 0.0], [0.0, 0.0, 0.0], 0.015).cube(P::Gold, [0.0, -0.02, 0.0], [0.08, 0.05, 0.05]), [3.08, 1.3, 3.5], 0.0);
+            s.touch([3.08, 1.3, 3.5]);
             s.sign("NO RUNNING  NO DIVING", [-3.0, 0.0, 3.8], 0.0, P::Cream, P::Coral);
             for (x, p) in [(-5.0, P::Rose), (-4.1, P::Mustard)] { s.put(&super::tableaux::deck_chair(p), [x, 0.0, 4.6], 0.1) }
             s.crate_at([5.2, 0.0, 3.6], Rare::Good);
-            s.lamp([0.0, 1.0, -0.8], [0.4, 0.85, 1.0], 1.0, 15.0, false);
+            s.lamp([0.0, 0.8, -2.7], [0.4, 0.85, 1.0], 1.0, 15.0, false);
             for x in [-3.0_f32, 0.0, 3.0] { s.seen(P::Aether, [x - 0.2, 0.28, -3.79], [x + 0.2, 0.38, -3.74]) }
         }
         Find::Clock => {
@@ -1035,7 +1043,9 @@ fn town(s: &mut Set, what: Find) {
             s.one(&stands(), [2.4, 0.0, 1.8], 0.0);
             s.suitcase([1.8, 0.0, 1.7], 0.1);
             s.hold([1.8, 0.6, 1.7], Holds::Trunk, Rare::Good);
-            s.lamp([0.0, 2.3, 1.0], COOL, 0.8, 14.0, true);
+            // A light over the door, for whoever gets off.
+            s.seen(P::Glow, [4.0, 2.56, 0.2], [4.7, 2.66, 0.3]);
+            s.lamp([3.7, 2.4, 1.0], COOL, 0.8, 14.0, true);
             s.seen(P::Aether, [-4.4, 2.54, -1.2], [3.4, 2.59, -1.0]);
             s.page([4.4, 0.05, 2.4]);
         }
@@ -1068,7 +1078,7 @@ fn town(s: &mut Set, what: Find) {
             for (x, z) in [(-5.2, -5.2), (5.2, -5.2)] { s.put(&b().cylinder(P::Concrete, [0.0, 0.35, 0.0], [1.2, 0.7, 1.2]).cylinder(P::Walnut, [0.0, 1.6, 0.0], [0.16, 2.0, 0.16]).segment(P::Walnut, [0.0, 2.3, 0.0], [0.5, 3.2, 0.1], 0.09).segment(P::Walnut, [0.0, 2.1, 0.0], [-0.5, 3.0, -0.1], 0.09), [x, 0.0, z], x) }
             s.crate_at([4.6, 0.0, 3.6], Rare::Good);
             s.lamp([0.0, 1.3, 2.4], [0.5, 0.85, 1.0], 1.0, 14.0, false);
-            for x in [-2.0_f32, 2.0] { s.seen(P::Aether, [x - 0.14, 0.32, 2.4], [x + 0.14, 0.4, 2.6]) }
+            for x in [-2.0_f32, 0.0, 2.0] { s.seen(P::Aether, [x - 0.14, 0.32, 2.4], [x + 0.14, 0.4, 2.6]) }
         }
         Find::Heads => {
             for x in [-1.9_f32, 1.9] { s.block(P::Iron, [x - 0.05, -0.1, -1.2], [x + 0.05, 2.3, -0.7]) }
@@ -1098,10 +1108,12 @@ fn town(s: &mut Set, what: Find) {
             s.touch([0.3, 1.4, 0.75]);
             s.reads([-1.2, 0.05, 0.6], 46);
             s.put(&b().cube(P::Mustard, [0.0; 3], [1.6, 0.34, 0.04]).merged(&letters("ONE SIZE", P::Dark, 0.18, 0.03), [0.0, 0.0, 0.03]), [0.0, 2.48, -0.72], 0.0);
+            // What the sign and its lamp are fixed to.
+            s.seen(P::Steel, [-1.86, 2.2, -0.8], [1.86, 2.33, -0.725]);
             s.hold([1.6, 0.5, 0.6], Holds::Toolbox, Rare::Plain);
             s.put(&b().cube(P::Coral, [0.0, 0.18, 0.0], [0.5, 0.36, 0.3]), [1.6, 0.0, 0.6], 0.3);
             s.lamp([0.0, 2.5, 0.4], COOL, 0.8, 10.0, true);
-            s.seen(P::Aether, [-0.6, 2.72, -0.8], [0.6, 2.78, -0.6]);
+            s.seen(P::Aether, [-0.6, 2.63, -0.8], [0.6, 2.7, -0.6]);
         }
         _ => {
             // The end of a shift: a queue at the clock.
@@ -1132,6 +1144,7 @@ fn wayside(s: &mut Set, what: Find) {
         Find::Billboard => {
             let y = 8.0 * RISE;
             for i in 0..8 { let (x, h) = (-3.9 + i as f32 * TREAD, (i + 1) as f32 * RISE); s.block(P::Iron, [x, h - 0.1, -0.1], [x + TREAD, h, 1.0]) }
+            for z in [0.05_f32, 0.85] { s.put(&b().segment(P::Iron, [-3.9, 0.05, z], [-3.9 + 8.0 * TREAD, y - 0.2, z], 0.08), [0.0; 3], 0.0) }
             s.block(P::Planks, [-3.9 + 8.0 * TREAD, y - 0.12, -0.4], [3.6, y, 1.0]);
             s.block(P::Planks, [-3.6, y - 0.115, -0.4], [-3.9 + 8.0 * TREAD, y - 0.005, -0.12]);
             for x in [-3.2_f32, 0.0, 3.2] { s.block(P::Walnut, [x - 0.14, -0.1, -0.75], [x + 0.14, y + 3.0, -0.47]) }
@@ -1182,13 +1195,15 @@ fn wayside(s: &mut Set, what: Find) {
             s.seen(P::Cream, [-3.4, 2.1, -1.8], [1.4, 2.22, 0.4]);
             s.block(P::Coral, [1.7, -0.2, -1.7], [3.4, 1.9, 0.3]);
             s.seen(P::Dark, [2.3, 0.2, 0.3], [3.2, 1.6, 0.33]);
-            for x in [-2.6_f32, 0.6, 2.6] { for y in [0.4_f32, 1.7] { s.put(&b().cylinder(P::Rubber, [0.0; 3], [0.9, 0.3, 0.9]).rotated([90.0, 0.0, 0.0]), [x, y, -1.98], 0.0) } }
+            for x in [-2.6_f32, 0.6, 2.6] { for y in [0.4_f32, 1.7] { s.put(&b().cylinder(P::Rubber, [0.0; 3], [0.9, 0.3, 0.9]).rotated([90.0, 0.0, 0.0]), [x, y, if x > 2.0 { -1.87 } else { -1.98 }], 0.0) } }
             s.put(&letters("SOFT TOYS", P::Coral, 0.5, 0.08), [-1.0, 2.26, -0.7], 0.0);
             for i in 0..46 {
                 let k = i as f32 / 46.0;
                 let (x, z) = (-1.0 + (i as f32 * 2.4).sin() * (1.0 + k * 2.4), -0.9 + k * 4.6 + (i as f32 * 1.7).cos() * 0.4);
-                let y = if z < 0.4 { 0.28 * (i % 3) as f32 } else { 0.0 };
+                let y = if z < 0.4 { (0.28 + (i % 7) as f32 * 0.012) * (i % 3) as f32 } else { 0.0 };
                 if z < 0.5 && !(-3.0..1.0).contains(&x) { continue }
+                // Those further up sit on the boxes they came in.
+                if y > 0.0 { s.put(&b().cube(P::Tan, [0.0, y / 2.0 - 0.05, 0.0], [0.34, y + 0.1, 0.3]), [x, 0.0, z], i as f32 * 1.3) }
                 let mut m = bear().scaled(1.1);
                 let p = [P::Oak, P::Tan, P::Walnut, P::Rose, P::Cream][i % 5];
                 for q in &mut m.parts { if q.paint == P::Oak { q.paint = p } }
@@ -1209,7 +1224,8 @@ fn wayside(s: &mut Set, what: Find) {
                 m = m.segment(P::Walnut, [0.0, 2.4 + i as f32 * 0.12, 0.0], [x, y, z], 0.12);
                 for k in 0..3 {
                     let f = 0.45 + k as f32 * 0.25;
-                    let (sx, sy, sz) = (x * f, 2.4 + (y - 2.4) * f, z * f);
+                    let low = 2.4 + i as f32 * 0.12;
+                    let (sx, sy, sz) = (x * f, low + (y - low) * f, z * f);
                     let long = 0.4 + (i * 3 + k) as f32 % 4.0 * 0.22;
                     let p = [P::Coral, P::Teal, P::Cream, P::Walnut, P::Mustard, P::Navy, P::Dark][(i * 3 + k) % 7];
                     m = m.segment(P::Linen, [sx, sy, sz], [sx, sy - long, sz], 0.015).cube(p, [sx - 0.06, sy - long - 0.05, sz], [0.1, 0.1, 0.26]).cube(p, [sx + 0.06, sy - long - 0.12, sz + 0.03], [0.1, 0.1, 0.26]);
@@ -1228,14 +1244,14 @@ fn wayside(s: &mut Set, what: Find) {
             s.seen(P::Mustard, [-3.8, 0.42, 2.3], [3.8, 0.435, 2.42]);
             for x in [-2.6_f32, 2.6] { s.block(P::Iron, [x - 0.07, 0.42, 0.4], [x + 0.07, 3.0, 0.54]) }
             s.put(&b().cube(P::Teal, [0.0, 3.06, 1.3], [7.2, 0.12, 2.4]).rotated([5.0, 0.0, 0.0]), [0.0; 3], 0.0);
-            s.put(&b().cube(P::Navy, [0.0; 3], [2.6, 0.5, 0.07]).merged(&letters("PLATFORM 1", P::Cream, 0.24, 0.04), [0.0, 0.0, 0.05]), [0.0, 2.55, 0.44], 0.0);
+            s.put(&b().cube(P::Navy, [0.0; 3], [2.6, 0.5, 0.07]).cube(P::Iron, [-1.1, 0.35, 0.0], [0.04, 0.34, 0.04]).cube(P::Iron, [1.1, 0.35, 0.0], [0.04, 0.34, 0.04]).merged(&letters("PLATFORM 1", P::Cream, 0.24, 0.04), [0.0, 0.0, 0.05]), [0.0, 2.55, 0.44], 0.0);
             s.put(&b().cube(P::Oak, [0.0, 0.44, 0.0], [1.7, 0.07, 0.42]).cube(P::Oak, [0.0, 0.76, -0.2], [1.7, 0.3, 0.05]).cube(P::Iron, [-0.7, 0.2, 0.0], [0.07, 0.4, 0.38]).cube(P::Iron, [0.7, 0.2, 0.0], [0.07, 0.4, 0.38]), [-1.3, 0.42, 0.8], 0.0);
             s.one(&sits(), [-1.6, 0.42, 0.8], PI);
             s.one(&stands().set(man::HEAD, 0.0, 0.7, 0.0), [0.6, 0.42, 1.5], PI);
             s.suitcase([1.05, 0.42, 1.5], 0.0);
             s.hold([1.05, 1.0, 1.5], Holds::Trunk, Rare::Good);
             s.put(&b().cylinder(P::Iron, [0.0, 0.0, 0.0], [0.7, 0.14, 0.7]).rotated([90.0, 0.0, 0.0]).cylinder(P::Glow, [0.0, 0.0, 0.0], [0.58, 0.17, 0.58]).rotated([90.0, 0.0, 0.0]).segment(P::Dark, [0.0, 0.0, 0.095], [-0.16, 0.02, 0.095], 0.03).segment(P::Dark, [0.0, 0.0, 0.095], [-0.18, -0.12, 0.095], 0.02), [1.9, 2.5, 0.6], 0.0);
-            s.put(&b().cone(P::Gold, [0.0, 0.0, 0.0], [0.26, 0.28, 0.26]).segment(P::Linen, [0.0, -0.1, 0.0], [0.0, -0.6, 0.0], 0.03), [2.6, 2.2, 0.75], 0.0);
+            s.put(&b().cone(P::Gold, [0.0, 0.0, 0.0], [0.26, 0.28, 0.26]).segment(P::Iron, [0.0, 0.1, 0.0], [0.0, 0.87, 0.0], 0.03).segment(P::Linen, [0.0, -0.1, 0.0], [0.0, -0.6, 0.0], 0.03), [2.6, 2.2, 0.75], 0.0);
             s.touch([2.6, 1.75, 0.8]);
             s.reads([-0.8, 0.96, 0.8], 38);
             s.lamp([0.0, 2.7, 1.6], WARM, 0.9, 14.0, true);
