@@ -62,6 +62,14 @@ const HEAVY: f32 = 44.0;
 /// Heaps come by themselves to whoever is near.
 const LIES: &str = "WHAT LIES THERE";
 
+/// Up there, and how many days until there is somebody again.
+const ROOF: &str = "THE ROOF";
+const TOPS_AGAIN: u32 = 3;
+/// Metres from which on a car is worth it, how near one has to stand, and how near to the place one gets out.
+const DRIVES_FROM: f32 = 520.0;
+const CAR_NEAR: f32 = 45.0;
+const GETS_OUT: f32 = 48.0;
+
 /// What it plays for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Plan {
@@ -98,12 +106,16 @@ enum Doing {
     Bed(Vec3),
     Camp,
     Bell(Vec3),
+    /// Into that car, at its wheel.
+    Car(u32, Vec3),
+    /// Something that waits by the road, to be answered.
+    Answer(u32, Vec3),
 }
 
 impl Doing {
     fn key(&self) -> [i32; 4] {
         let p = |v: Vec3| [v.x as i32, v.y as i32, v.z as i32];
-        let (n, [x, y, z]) = match self { Doing::Errand(id, ..) => (1000 + *id as i32, [0; 3]), Doing::Go(a, ..) => (1, p(*a)), Doing::Take(_, a) => (2, p(*a)), Doing::Open(_, _, a) => (3, p(*a)), Doing::Talk(_, _, a) => (4, p(*a)), Doing::Board(a) => (5, p(*a)), Doing::Bed(a) => (6, p(*a)), Doing::Camp => (7, [0; 3]), Doing::Bell(a) => (8, p(*a)) };
+        let (n, [x, y, z]) = match self { Doing::Errand(id, ..) => (1000 + *id as i32, [0; 3]), Doing::Go(a, ..) => (1, p(*a)), Doing::Take(_, a) => (2, p(*a)), Doing::Open(_, _, a) => (3, p(*a)), Doing::Talk(_, _, a) => (4, p(*a)), Doing::Board(a) => (5, p(*a)), Doing::Bed(a) => (6, p(*a)), Doing::Camp => (7, [0; 3]), Doing::Bell(a) => (8, p(*a)), Doing::Car(id, _) => (9, [*id as i32, 0, 0]), Doing::Answer(id, _) => (10, [*id as i32, 0, 0]) };
         [n, x, y, z]
     }
 }
@@ -125,6 +137,20 @@ struct Walk {
     /// Seconds until it is thought about again, and how often there was no way at all.
     waits: f32,
     hopeless: u32,
+}
+
+/// One errand, from when it was taken.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub id: u32,
+    pub what: Errand,
+    pub name: String,
+    pub chapter: Option<u8>,
+    /// How far out it is.
+    pub level: u8,
+    /// Seconds of the world.
+    pub taken: f64,
+    pub paid: Option<f64>,
 }
 
 /// The one who plays.
@@ -159,6 +185,18 @@ pub struct Player {
     /// Who is fought right now, of what level, with how much health, and how far off.
     foe_was: Option<(crate::data::foes::Kind, u8, f32, f32)>,
     clock: f64,
+    /// The errands there were, and what became of them.
+    pub ledger: Vec<Entry>,
+    /// The way by road, how far along it is, and how often it ran into something.
+    road: Vec<Vec2>,
+    along: usize,
+    trip: Option<Vec3>,
+    backs: f32,
+    slow: f32,
+    crashes: u32,
+    pub drove: f32,
+    rung: Option<u32>,
+    tops: HashMap<[i32; 2], u32>,
     /// What was pressed last.
     last: Input,
 }
@@ -179,7 +217,7 @@ fn eyes_on(from: Vec3, to: Vec3) -> Vec2 {
 
 impl Player {
     pub fn new(plan: Plan, seed: u64) -> Self {
-        Self { plan, story: Vec::new(), paid: Vec::new(), deaths: 0, rng: Rng::new(seed ^ 0x9_1a7e), look: Vec2::ZERO, want: Vec2::ZERO, walk: Walk::default(), doing: None, since: 0.0, let_be: HashMap::new(), seen: HashMap::new(), page: None, boards: HashMap::new(), shopped: HashMap::new(), tapped: 9.0, ate: 9.0, threw: 9.0, at_whom: None, steps_to: Vec2::ZERO, side: 1.0, fired: false, rests: 0.0, thinks: 0, foe_was: None, clock: 0.0, last: Input::default() }
+        Self { plan, story: Vec::new(), paid: Vec::new(), deaths: 0, rng: Rng::new(seed ^ 0x9_1a7e), look: Vec2::ZERO, want: Vec2::ZERO, walk: Walk::default(), doing: None, since: 0.0, let_be: HashMap::new(), seen: HashMap::new(), page: None, boards: HashMap::new(), shopped: HashMap::new(), tapped: 9.0, ate: 9.0, threw: 9.0, at_whom: None, steps_to: Vec2::ZERO, side: 1.0, fired: false, rests: 0.0, thinks: 0, foe_was: None, clock: 0.0, last: Input::default(), ledger: Vec::new(), road: Vec::new(), along: 0, trip: None, backs: 0.0, slow: 0.0, crashes: 0, drove: 0.0, rung: None, tops: HashMap::new() }
     }
 
     /// Asked for with `COLDSTART_BOT=story`.
@@ -196,9 +234,11 @@ impl Player {
                 News::Opens(p) => self.page = Some(*p),
                 News::Moved => { self.walk = Walk::default(); self.doing = None }
                 News::Died => { self.deaths += 1; self.says("DIED") }
-                News::Paid { tokens, words } => { self.paid.push(words.clone()); self.says(format!("PAID {tokens} FOR {words}")) }
+                News::Paid { tokens, words } => {
+                    if let Some(e) = self.ledger.iter_mut().find(|e| e.paid.is_none() && e.name == *words) { e.paid = Some(self.clock) } self.paid.push(words.clone()); self.says(format!("PAID {tokens} FOR {words}")) }
                 News::Tale { title, .. } => self.says(format!("TALE: {title}")),
                 News::Kindled { step, left, .. } => self.says(format!("THE FIRE IS AT {step}, {left} TO GO")),
+                News::Died2 { kind, mine: true, .. } if kind.facts().great => self.says(format!("FELLED {}", kind.facts().name)),
                 News::Level(l) => self.says(format!("LEVEL {l}")),
                 News::Dawn(d) => self.says(format!("DAY {d}")),
                 _ => {}
@@ -246,11 +286,14 @@ impl Player {
             if self.foe(g).is_some_and(|f| f.0.at.distance(g.hero.at) < 6.0) { i.dodge = true }
             return;
         }
-        if g.hero.seat.is_some() { if self.tapped > 0.5 { i.tap = true; self.tapped = 0.0 } return }
+        if g.hero.seat.is_some() { self.drives(g, i); return }
         self.body(g);
         if let Some(p) = self.page.take() { self.reads(g, p) }
         if self.fights(g, i) { return }
         if self.thinks.is_multiple_of(30) { self.pack(g) }
+        if self.thinks.is_multiple_of(20) {
+            for q in &g.quests { if !self.ledger.iter().any(|e| e.id == q.id) { self.ledger.push(Entry { id: q.id, what: q.what, name: q.name.clone(), chapter: q.chapter, level: level_at(xz(q.at)), taken: self.clock, paid: None }) } }
+        }
         self.does(g, i);
         // Rounds in while there is time.
         let (loaded, most) = (g.hero.loaded(), g.hero.gun().map_or(0, |(g, _)| g.stats.mag));
@@ -320,7 +363,7 @@ impl Player {
             if far > MINDS { return None }
             let mine = f.quest.is_some_and(|q| g.quests.iter().any(|k| k.id == q));
             // Those who mind nobody are let be, unless they are worth it and it is safe.
-            let minded = f.hunts() || mine && far < 32.0 || f.mood == Mood::Look && far < 14.0 || strong && !f.kind.facts().great && f.level <= level + 1 && far < 22.0;
+            let minded = f.hunts() || mine && far < 32.0 || f.mood == Mood::Look && far < 14.0 || strong && f.level <= level + 1 && far < 22.0;
             if !minded { return None }
             let sees = g.places.sees(eye, f.middle()) || g.places.sees(eye, f.head().0);
             if !sees && far > 12.0 { return None }
@@ -434,6 +477,8 @@ impl Player {
             let next = match self.doing { Some(d) if self.goes_on(g, &d) => Some(d), _ => self.decides(g) };
             if next.map(|n| n.key()) != self.doing.map(|n| n.key()) { self.since = 0.0; self.walk = Walk::default() }
             self.doing = next;
+            // By car, when it is far and there is one that goes.
+            if let Some(Doing::Errand(_, to, _) | Doing::Go(to, ..)) = next && xz(to - g.hero.at).length() > DRIVES_FROM && let Some(d) = self.car(g) { self.trip = Some(to); self.doing = Some(d) }
         }
         let Some(d) = self.doing else { return };
         // It does not go on for ever about anything.
@@ -445,13 +490,17 @@ impl Player {
             return;
         }
         match d {
-            Doing::Errand(_, at, near) | Doing::Go(at, near, _) => { self.walks(g, at, near, i); }
+            Doing::Errand(_, at, near) | Doing::Go(at, near, _) => if self.walks(g, at, near, i) && matches!(d, Doing::Go(_, _, ROOF)) {
+                self.tops.insert(chunk_of(at).to_array(), g.day());
+            },
             Doing::Take(id, at) => self.uses(g, at, |t| matches!(t, Thing::Drop(n) if *n == id), i),
             Doing::Open(c, n, at) => self.uses(g, at, |t| matches!(t, Thing::Hold(a, b) if (*a, *b) == (c, n)), i),
             Doing::Talk(c, n, at) => self.uses(g, at + Vec3::Y * 1.3, |t| matches!(t, Thing::Person(a, b) if (*a, *b) == (c, n)), i),
             Doing::Board(at) => self.uses(g, at, |t| matches!(t, Thing::Station(Station::Quests | Station::Radio, _) | Thing::Person(..)), i),
             Doing::Bed(at) => self.uses(g, at, |t| matches!(t, Thing::Station(Station::Bed, _)) || matches!(t, Thing::Placed(..)), i),
-            Doing::Bell(at) => self.uses(g, at, |t| matches!(t, Thing::Station(Station::Bell, _)), i),
+            Doing::Bell(at) => { self.uses(g, at, |t| matches!(t, Thing::Station(Station::Bell, _)), i); if i.tap { self.rung = Some(g.day()) } }
+            Doing::Car(id, at) => self.uses(g, at, |t| matches!(t, Thing::Car(n, 0) if *n == id), i),
+            Doing::Answer(id, at) => self.uses(g, at + Vec3::Y, |t| matches!(t, Thing::Event(n) if *n == id), i),
             Doing::Camp => self.camps(g, i),
         }
     }
@@ -486,11 +535,60 @@ impl Player {
     fn goes_on(&self, g: &Game, d: &Doing) -> bool {
         let at = g.hero.at;
         !self.is_let_be(d) && match d {
+            Doing::Car(id, to) => g.cars.iter().any(|c| c.id == *id && c.runs() && c.at.distance(*to) < 3.0),
+            Doing::Answer(id, _) => g.events.iter().any(|e| e.id == *id && e.waits()),
             Doing::Take(id, _) => g.drops.iter().any(|k| k.id == *id && k.age < 1.0e6),
             Doing::Go(to, _, LIES) => g.drops.iter().any(|k| k.at.distance(*to) < 0.3 && k.age < 1.0e6) && to.distance(at) < 24.0,
             Doing::Open(c, n, to) => g.can_open(*c, *n) && to.distance(at) < 30.0 && g.hour() < BED_TIME,
             _ => false,
         }
+    }
+
+    /// One that goes, near enough to be worth the steps.
+    fn car(&self, g: &Game) -> Option<Doing> {
+        g.cars.iter().filter(|c| c.runs() && c.seats[0].is_none() && c.at.distance(g.hero.at) < CAR_NEAR && c.vel.length() < 0.5).map(|c| {
+            let (f, s) = (c.kind.facts(), c.kind.facts().seats[0]);
+            Doing::Car(c.id, c.out(Vec3::new((f.half.x + 0.1).copysign(if s.x == 0.0 { 1.0 } else { s.x }), s.y + 0.3, s.z)))
+        }).filter(|d| !self.is_let_be(d)).min_by(|a, b| spot(a).distance(g.hero.at).total_cmp(&spot(b).distance(g.hero.at)))
+    }
+
+    /// At the wheel: along the way the map shows, back when something is in it, and out near the place.
+    fn drives(&mut self, g: &mut Game, i: &mut Input) {
+        let dt = 1.0 / STEPS as f32;
+        let Some(c) = g.my_car() else { return };
+        self.want = Vec2::new(c.yaw, -0.05);
+        self.look.x = self.want.x;
+        let at = Vec2::new(c.at.x, c.at.z);
+        self.drove += c.vel.length() * dt;
+        let to = self.trip.map(xz);
+        if self.road.is_empty() && let Some(to) = to { self.road = crate::sim::world::way(&g.places.world, at, to); (self.along, self.crashes, self.slow, self.backs) = (0, 0, 0.0, 0.0); self.says(format!("DRIVES A {}", c.kind.facts().name)) }
+        let over = to.is_none_or(|t| t.distance(at) < GETS_OUT) || self.crashes > 7 || !c.runs() || self.along + 1 >= self.road.len();
+        if over {
+            i.brake = if c.vel.length() > 1.0 { 1.0 } else { 0.0 };
+            // The same button is held for something else: a short press is for getting out.
+            if c.vel.length() < 1.5 && self.tapped > 0.6 {
+                i.hold = true;
+                self.tapped = 0.0;
+                if self.crashes > 7 || !c.runs() || self.along + 1 >= self.road.len() { self.let_be.insert(Doing::Car(c.id, Vec3::ZERO).key(), self.clock + f64::from(LET_BE)); }
+                self.road.clear();
+                self.doing = None;
+            }
+            return;
+        }
+        while self.along + 1 < self.road.len() && self.road[self.along].distance(at) < 9.0 + c.vel.length() * 0.45 { self.along += 1 }
+        let off = round(toward(self.road[self.along] - at) - c.yaw);
+        let pace = c.vel.length();
+        if self.backs > 0.0 {
+            self.backs -= dt;
+            i.brake = 1.0;
+            i.go.x = (off * 2.0).clamp(-1.0, 1.0);
+            return;
+        }
+        self.slow = if pace < 1.2 { self.slow + dt } else { 0.0 };
+        if self.slow > 1.4 { (self.slow, self.backs) = (0.0, 1.5); self.crashes += 1 }
+        i.go.x = (-off * 2.2).clamp(-1.0, 1.0);
+        let likes = if off.abs() > 0.7 { 5.0 } else if off.abs() > 0.3 { 10.0 } else { 19.0 };
+        if pace < likes { i.gas = 1.0 } else if pace > likes + 3.0 { i.brake = 0.7 }
     }
 
     fn decides(&mut self, g: &mut Game) -> Option<Doing> {
@@ -518,6 +616,17 @@ impl Player {
         let embers = bag.has(Stuff::Ember);
         let home = crate::sim::ember::HEARTH;
         if embers > 0 && (at.distance(home) < 700.0 || g.chapter >= WALKED) && let Some(d) = free(Doing::Go(home, 3.6, "THE FIRE"), self) { return Some(d) }
+        // In the ring until it is over, and once a day into it, when there is nothing else left to win a piece of the sun with.
+        let day = g.day();
+        if g.bout.is_some() { return Some(Doing::Go(crate::sim::pit::MIDDLE, 6.0, "THE RING")) }
+        let hunts = g.chapter == WALKED;
+        if hunts && self.rung != Some(day) && g.hour() < 400.0 && at.distance(crate::sim::pit::MIDDLE) < 800.0 {
+            let bell = g.places.made.get(&crate::sim::pit::AT).and_then(|k| k.stations.iter().find(|s| s.0 == Station::Bell)).map(|s| s.1);
+            let d = bell.map_or(Doing::Go(crate::sim::pit::MIDDLE, 20.0, "THE PIT"), Doing::Bell);
+            if let Some(d) = free(d, self) { return Some(d) }
+        }
+        // Whoever calls out by the road is answered, by those who are well.
+        if g.hero.life.health > g.hero.most() * 0.7 && embers == 0 && let Some(d) = g.events.iter().filter(|e| e.waits() && e.at.distance(at) < 38.0 && e.facts().asks.is_none_or(|h| bag.has(h.what) >= h.many) && level_at(xz(e.at)) <= g.hero.life.level + 1).map(|e| Doing::Answer(e.id, e.at)).find(|d| !self.is_let_be(d)) { return Some(d) }
         // Cupboards near by. The poorer one is the further one looks.
         let poor = bag.has(Stuff::Patch) < 3 || g.hero.life.bag.has(Stuff::Light) < 60 || bag.has(Stuff::Cloth) < 4 || bag.has(Stuff::Wood) < 3;
         let looks = if g.hour() > BED_TIME - 60.0 { 5.0 } else if poor { 19.0 } else { 5.0 };
@@ -536,7 +645,6 @@ impl Player {
             if let Some(b) = best { return Some(b.1) }
         }
         // People, where there are some: a board and a shop once a day.
-        let day = g.day();
         for k in g.places.made.values().filter(|k| (k.at.as_vec2() * 64.0 + 32.0).distance(xz(at)) < 110.0 && !k.people.is_empty()) {
             let key = k.at.to_array();
             if tokens > 45 && (self.shopped.get(&key) != Some(&day) || dry) && let Some((n, p)) = k.people.iter().enumerate().find(|(_, p)| p.job == Job::Trader) && let Some(d) = free(Doing::Talk(k.at, n as u16, p.at), self) { return Some(d) }
@@ -554,6 +662,11 @@ impl Player {
         let ready = |q: &Quest| level + DARES >= level_at(xz(q.at));
         let pick = all.iter().filter(|q| ready(q)).map(|q| self.errand(g, q)).find(|d| !self.is_let_be(d));
         if pick.is_some() { return pick }
+        // Every tower has somebody at the top of it, and that one has a piece of the sun.
+        if hunts {
+            let top = g.known.iter().filter(|k| k.what == crate::sim::together::Place::Tower && self.tops.get(&k.at.to_array()).is_none_or(|d| *d + TOPS_AGAIN <= day) && level_at(xz(k.spot)) < level + DARES).map(|k| Doing::Go(k.spot, 2.0, ROOF)).filter(|d| !self.is_let_be(d)).min_by(|a, b| spot(a).distance(at).total_cmp(&spot(b).distance(at)));
+            if top.is_some() { return top }
+        }
         // Goods asked for that are there by now are brought home.
         if let Some(b) = people && b.distance(at) > 60.0 && let Some(d) = free(Doing::Go(b, 20.0, "PEOPLE"), self) { return Some(d) }
         // Nothing else to do: one is as ready as one will be.
@@ -725,7 +838,7 @@ impl Player {
 }
 
 fn spot(d: &Doing) -> Vec3 {
-    match d { Doing::Errand(_, a, _) | Doing::Go(a, ..) | Doing::Take(_, a) | Doing::Open(_, _, a) | Doing::Talk(_, _, a) | Doing::Board(a) | Doing::Bed(a) | Doing::Bell(a) => *a, Doing::Camp => Vec3::ZERO }
+    match d { Doing::Errand(_, a, _) | Doing::Go(a, ..) | Doing::Take(_, a) | Doing::Open(_, _, a) | Doing::Talk(_, _, a) | Doing::Board(a) | Doing::Bed(a) | Doing::Bell(a) | Doing::Car(_, a) | Doing::Answer(_, a) => *a, Doing::Camp => Vec3::ZERO }
 }
 
 /// Whether anybody who hunts is too near for lying down.

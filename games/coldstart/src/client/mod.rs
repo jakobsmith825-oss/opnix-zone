@@ -18,7 +18,7 @@ mod pages;
 mod pastimes;
 mod props;
 mod quick;
-mod saves;
+pub mod saves;
 mod scene;
 mod shapes;
 mod signs;
@@ -128,6 +128,8 @@ pub struct Play {
     pub still: bool,
     /// How it is shown while somebody films it.
     film: film::View,
+    /// Somebody who plays the whole of it by themselves (`COLDSTART_BOT=story`).
+    player: Option<Box<crate::player::Player>>,
     /// Seconds left in which everything goes slowly, and how slowly.
     slow: (f32, f32),
     /// Knocks the eye still feels: how far it is leant over, and how far it is drawn in.
@@ -158,7 +160,7 @@ impl Play {
     fn new() -> Self {
         Self {
             game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, film: film::View::default(), slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, film: film::View::default(), player: None, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -291,6 +293,7 @@ impl Play {
         while self.owed >= STEP {
             self.owed -= STEP;
             if let Some(hands) = self.film.hands { self.ask = hands }
+            if let Some(p) = &mut self.player { self.ask = p.plays(game); self.look = Vec2::new(self.ask.yaw, self.ask.pitch) }
             (self.ask.yaw, self.ask.pitch) = (self.look.x, self.look.y);
             let was = game.my_car().map(|c| c.yaw);
             match (&mut self.door, &mut self.visit) {
@@ -299,6 +302,11 @@ impl Play {
                 _ => game.step(&self.ask),
             }
             self.steps += 1;
+            if let Some(p) = &mut self.player {
+                let before = p.story.len();
+                p.hears(&game.news);
+                for (_, words) in &p.story[before..] { info!("The player at {:.0}: {words}", game.hero.at) }
+            }
             self.look += Vec2::new(-game.hero.kick.x, game.hero.kick.y) * KICK_STAYS;
             // Whoever sits in a car is turned with it.
             if let (Some(was), Some(c)) = (was, game.my_car()) { self.look.x += (c.yaw - was + PI).rem_euclid(TAU) - PI }
@@ -577,7 +585,8 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
     let pace = if play.is_slow() { play.slow.1 } else { 1.0 };
     if !stops { play.go_on(dt * pace) }
     let opens = play.news.iter().rev().find_map(|n| if let News::Opens(p) = n { Some(*p) } else { None });
-    if let Some(p) = opens && play.open.is_none() { play.open = Some(Open::World(p)); play.build = None; play.heard.push(Heard::Accept) }
+    // Whoever plays by themselves has read it by now.
+    if let Some(p) = opens && play.open.is_none() && play.player.is_none() { play.open = Some(Open::World(p)); play.build = None; play.heard.push(Heard::Accept) }
     if play.news.iter().any(|n| matches!(n, News::Moved)) { play.black = 1.0; if let Some(g) = &play.game { play.look = Vec2::new(g.hero.yaw, 0.0) } }
     // Whatever happens to the machine or the line, not much is lost.
     play.kept += dt;
