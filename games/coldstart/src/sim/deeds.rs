@@ -631,7 +631,7 @@ impl Game {
         self.hero.vel = Vec3::ZERO;
         self.cue(Cue::Sleep);
         let late = self.phase().curfew() || self.until() < SIREN_SECONDS * 4.0;
-        self.toast(if !late { "A SHORT REST. IT IS TOO EARLY TO SLEEP." } else if self.mates.is_empty() { "SLEEPING UNTIL THE GREY" } else { "THE NIGHT GOES QUICKLY ONCE EVERYBODY LIES DOWN" });
+        self.toast(if !late { "A SHORT REST. IT IS TOO EARLY TO SLEEP." } else if self.mates.is_empty() { "SLEEPING UNTIL THE BLACK HAS GONE BY" } else { "IT PASSES QUICKLY ONCE EVERYBODY LIES DOWN" });
     }
 
     fn at_placed(&mut self, chunk: IVec2, id: u32) {
@@ -652,7 +652,7 @@ impl Game {
             Works::Radio => self.opens(Page::Quests(p.at)),
             Works::Planter => {
                 let ripe = p.heaps.iter().filter(|h| h.what == Stuff::Shroom).map(|h| h.many).sum::<u16>();
-                if ripe == 0 { self.toast("NOTHING IS RIPE. COME BACK AFTER THE NIGHT.") } else { self.ask(Ask::Fetch { chest: Keep::Chest(chunk, id), heap: Some(heap(Stuff::Shroom, ripe)), item: None }); self.learn(Skill::Cooking, 3.0) }
+                if ripe == 0 { self.toast("NOTHING IS RIPE. COME BACK ONCE THE BLACK HAS GONE BY.") } else { self.ask(Ask::Fetch { chest: Keep::Chest(chunk, id), heap: Some(heap(Stuff::Shroom, ripe)), item: None }); self.learn(Skill::Cooking, 3.0) }
             }
             _ => {}
         }

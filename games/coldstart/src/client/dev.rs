@@ -1,6 +1,7 @@
 //! Pictures taken by script, for whoever works on the game. `COLDSTART_SHOW=<scene>` sets one up,
 //! `OPNIX_SHOT=<file>` is where its picture goes; the game then closes. Set `COLDSTART_HOME` as well, so
-//! that nobody's lives are touched.
+//! that nobody's lives are touched. `COLDSTART_CLOCK=720` begins that many seconds into the world: the black is
+//! at the first fire at 780.
 
 use super::{Play, pages::{Front, Open}};
 use crate::{
@@ -69,7 +70,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         _ => {}
     }
     let fresh = matches!(&*name, "first");
-    let mut g = Game::open(WorldSave { seed: std::env::var("COLDSTART_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1), clock: if matches!(&*name, "night" | "camp") { 900.0 } else { 240.0 }, ..WorldSave::default() }, if fresh { Life::new("ROWAN") } else { life });
+    let mut g = Game::open(WorldSave { seed: std::env::var("COLDSTART_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1), clock: std::env::var("COLDSTART_CLOCK").ok().and_then(|s| s.parse().ok()).unwrap_or(if matches!(&*name, "night" | "camp") { 900.0 } else { 240.0 }), ..WorldSave::default() }, if fresh { Life::new("ROWAN") } else { life });
     // `at:x,z,yaw`: somewhere in particular.
     let place = |g: &mut Game, x: f32, z: f32, yaw: f32| { g.need_land(Vec3::new(x, 0.0, z)); let y = g.places.support(Vec3::new(x, g.places.ground(x, z) + 1.0, z), 0.3, 2.0); g.move_to(Vec3::new(x, y + 0.05, z)); g.hero.yaw = yaw };
     match &*name {

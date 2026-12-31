@@ -63,9 +63,12 @@ const BLEED_ALONE: f32 = 6.0;
 /// What an engine that runs near by gives back.
 const POWER_A_SECOND: f32 = 0.2;
 /// What a whole day of being up and about takes from a charge of 100.
-const CHARGE_A_SECOND: f32 = 100.0 / 1500.0;
+const CHARGE_A_SECOND: f32 = 100.0 / 4200.0;
 /// And the cold, out in it at night with nothing on.
-const COLD_A_SECOND: f32 = 100.0 / 420.0;
+const COLD_A_SECOND: f32 = 100.0 / 1200.0;
+/// What a car that runs gives back a second to those inside it: it has a heater, and a socket.
+const HEATER_A_SECOND: f32 = 1.2;
+const SOCKET_A_SECOND: f32 = 0.12;
 const WARM_A_SECOND: f32 = 5.5;
 
 /// What the player asks of their body, this step.
@@ -694,15 +697,18 @@ impl Game {
         let insulated = 1.0 / (1.0 + self.hero.perk(Perk::Insulated));
         // On a bike there is only wind.
         let sheltered = self.my_car().is_some_and(|c| c.kind != super::chunk::CarKind::Bike);
+        let running = sheltered && self.my_car().is_some_and(super::car::Car::runs);
         let h = &mut self.hero;
         let l = &mut h.life;
         let slow = if resting { 0.5 } else { 1.0 };
-        let plugged = if h.power_near { POWER_A_SECOND } else { 0.0 };
+        let plugged = if h.power_near { POWER_A_SECOND } else if running { SOCKET_A_SECOND } else { 0.0 };
         l.charge = (l.charge + (plugged - CHARGE_A_SECOND * slow) * dt).clamp(0.0, 100.0);
         let coat = h.plate.as_ref().map_or(0.0, |p| p.warm);
         let warm = h.fire_near;
         if warm {
             l.warmth = (l.warmth + WARM_A_SECOND * dt).min(100.0);
+        } else if running {
+            l.warmth = (l.warmth + HEATER_A_SECOND * dt).min(100.0);
         } else {
             let out = if h.roofed { 0.28 * (1.0 - 0.7 * h.shelter) / wall_warm } else { 1.0 };
             let night = if curfew { 1.0 } else { 0.5 } * if snow { 1.7 } else { 1.0 };

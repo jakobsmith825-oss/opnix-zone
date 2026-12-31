@@ -70,7 +70,7 @@ pub(super) const BATTERY: usize = 2;
 pub(super) const BODY: usize = 3;
 /// Below this it does not start.
 pub(super) const DEAD: f32 = 0.08;
-const DRINKS: f32 = 0.034;
+const DRINKS: f32 = 0.018;
 const GRAVITY: f32 = 15.0;
 /// How stiff the springs are, how soon they come to rest, and how far they give.
 const SPRING: f32 = 130.0;
@@ -194,7 +194,7 @@ impl Car {
         let r = |k: i32| oz_core::noise::hash3(n, k, id as i32);
         let part = |k: i32| (state * (0.45 + 0.75 * r(k))).clamp(0.0, 1.0);
         Self {
-            id, kind, at, yaw, pitch: 0.0, roll: 0.0, vel: Vec2::ZERO, rise: 0.0, fuel: kind.facts().tank * state * (0.1 + 0.5 * r(1)), parts: [part(2), part(3), part(4), part(5).max(0.3)], seats: [None; 4], steer: 0.0, lamps: false, honks: false, skids: 0.0, paint: Paint2((r(6) * 7.0) as u8), heaps: Vec::new(), items: Vec::new(),
+            id, kind, at, yaw, pitch: 0.0, roll: 0.0, vel: Vec2::ZERO, rise: 0.0, fuel: kind.facts().tank * (0.35 + 0.5 * r(1)), parts: [part(2), part(3), part(4), part(5).max(0.3)], seats: [None; 4], steer: 0.0, lamps: false, honks: false, skids: 0.0, paint: Paint2((r(6) * 7.0) as u8), heaps: Vec::new(), items: Vec::new(),
             used: false, spot: None,
         }
     }

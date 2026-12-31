@@ -427,7 +427,7 @@ pub fn pause(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &Game,
     ui.c.rect(0, 0, w, h, [6, 7, 12, 165]);
     let x = 34;
     ui.c.bold(x, 40, 3, AMBER, if goes_on { "THE WORLD DOES NOT WAIT" } else { "THE WORLD WAITS" });
-    ui.c.text(x, 70, 1, DIM, &format!("DAY {}, {}.  {}", game.day() + 1, game.phase().name(), game.places.world.land(chunk_of(game.hero.at)).name()));
+    ui.c.text(x, 70, 1, DIM, &format!("{}.  {}", game.phase().name(), game.places.world.land(chunk_of(game.hero.at)).name()));
     let mut wants = None;
     let mut y = 100;
     let mut next = |ui: &mut Ui, id, t: &str| { let d = ui.large(id, x, y, 250, t); y += 27; d.accept };
@@ -439,7 +439,7 @@ pub fn pause(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &Game,
     if next(ui, 6, oz_shell::frame::quit_label()) { wants = Some(Wants::Quit) }
     super::pastimes::today(&mut ui.c, game, w - 34, 40, true);
     let l = &game.hero.life;
-    let facts = [format!("LEVEL {}", l.level), format!("{} FELLED", l.felled), format!("{} NIGHTS", l.nights), { let (know, all) = game.acquaintances(); format!("{know} OF {all} KINDS MET") }, format!("{:.1} KM ON FOOT", l.walked / 1000.0), format!("{:.1} KM ON WHEELS", l.driven / 1000.0), format!("PUT BACK TOGETHER {} TIMES", l.deaths), format!("{} PLACES FOUND", game.known.len())];
+    let facts = [format!("LEVEL {}", l.level), format!("{} FELLED", l.felled), format!("{} TIMES THE BLACK WENT BY", l.nights), { let (know, all) = game.acquaintances(); format!("{know} OF {all} KINDS MET") }, format!("{:.1} KM ON FOOT", l.walked / 1000.0), format!("{:.1} KM ON WHEELS", l.driven / 1000.0), format!("PUT BACK TOGETHER {} TIMES", l.deaths), format!("{} PLACES FOUND", game.known.len())];
     for (i, f) in facts.iter().enumerate() { ui.c.right(w - 34, h - 132 + i as i32 * 12, 1, DIM, f) }
     wants
 }
