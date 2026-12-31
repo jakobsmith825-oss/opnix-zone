@@ -6,7 +6,7 @@ use oz_sound::{shelf, tone::*};
 
 /// What goes on for as long as one is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Bed { Wind, Trees, Snow, Room, Fire, Rain, Engine, Heart }
+pub enum Bed { Wind, Trees, Snow, Room, Fire, Rain, Engine, Heart, Train }
 
 /// What is heard now and then, and seldom from near.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -306,6 +306,11 @@ fn bed(b: Bed, seed: u32) -> Vec<i16> {
         Bed::Rain => { t.air(0.0, whole, (3400.0, 3400.0), 0.5, 0.01, 99.0, 0.4).grains(0.0, whole, 700, (1300.0, 5600.0), (0.0006, 0.003), 0.4); }
         // Four strokes to a turn, at a pace the mixer can bend.
         Bed::Engine => { t.put(0.0, whole, |s, dice| { let p = (s * 48.0).fract(); let beat = (s * 12.0).fract(); (saw(p, 48.0 / RATE as f32) * 0.6 + (-p * 9.0).exp() * 0.9 + dice.both() * 0.10) * (0.82 + 0.18 * (beat * std::f32::consts::TAU).sin()) }); t.low(900.0).drive(2.0); }
+        // Weight on rails, and the joint under one pair of wheels after the other.
+        Bed::Train => {
+            t.air(0.0, whole, (110.0, 110.0), 0.8, 0.01, 99.0, 0.9).air(0.0, whole, (420.0, 420.0), 0.5, 0.01, 99.0, 0.16);
+            for i in 0..11 { let at = i as f32 * 0.9; t.thump(at, (95.0, 48.0), 0.02, 0.07, 0.8).thump(at + 0.17, (88.0, 44.0), 0.02, 0.07, 0.6); }
+        }
         Bed::Heart => { t.thump(0.0, (72.0, 40.0), 0.03, 0.08, 1.0).thump(0.26, (62.0, 36.0), 0.03, 0.08, 0.7); t.level(0.8); t.s.truncate(RATE as usize); return t.ink(); }
     }
     let mut t = t.looped(1.0);
@@ -341,7 +346,7 @@ mod tests {
             Groan, Growl, Shriek, Scream, FoeStep, Servo, WindUp, Break, Fall, Beep, Horn, Bark, Caw, Hot, Hatch, Lob, Flash, Blast, Burn, Glass, WoodHit, WoodBreak, Hammer, DoorOpen, DoorShut, Chest, Locked, Click, Siren, SirenFar, Phone, Bell, Knock, TrainHorn, Splash, Shock, Acid, Frost,
             Hurt, Down, Up, Heal, Eat, Pick, Coin, Rare, Storied, LevelUp, Perk, Skill, Quest, QuestDone, Page, Lamp, Ping, Craft, Good, Miss, Sleep, Sizzle, Start, Stall, Crash, CarHorn, Tyre, CarDoor, Move, Accept, Back, Deny, Pluck,
         ].map(Sound::Cue).into();
-        all.extend([Bed::Wind, Bed::Trees, Bed::Snow, Bed::Room, Bed::Fire, Bed::Rain, Bed::Engine, Bed::Heart].map(Sound::Bed));
+        all.extend([Bed::Wind, Bed::Trees, Bed::Snow, Bed::Room, Bed::Fire, Bed::Rain, Bed::Engine, Bed::Heart, Bed::Train].map(Sound::Bed));
         all.extend([Far::Creak, Far::Metal, Far::Howl, Far::Owl, Far::Static, Far::Shots, Far::Rumble, Far::Drip, Far::Settle].map(Sound::Far));
         all.extend([Sound::Hit(false), Sound::Hit(true), Sound::Casing, Sound::Chain]);
         for sound in all {

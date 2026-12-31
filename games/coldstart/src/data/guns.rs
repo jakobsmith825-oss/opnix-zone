@@ -102,7 +102,7 @@ static MAKERS: [MakerFacts; 10] = [
     MakerFacts {
         name: "KESTREL", motto: "HOLD IT DOWN", quirk: Quirk::Settles, says: "THE LONGER YOU HOLD IT DOWN, THE STRAIGHTER IT SHOOTS.",
         bodies: &[Paint::Tan, Paint::Sand], accents: &[Paint::Coral, Paint::Mustard], furniture: &[Paint::Polymer, Paint::Olive], shapes: &[ReceiverShape::Slab, ReceiverShape::Angular],
-        stocks: &[StockShape::Tube, StockShape::Skeleton], barrels: &[BarrelShape::Shroud, BarrelShape::Brake, BarrelShape::Fluted], makes: &[Smg, Rifle, Lmg, Pistol],
+        stocks: &[StockShape::Tube, StockShape::Skeleton], barrels: &[BarrelShape::Shroud, BarrelShape::Brake, BarrelShape::Fluted], makes: &[Smg, Rifle, Lmg],
         harm: 0.8, pace: 1.35, magazine: 1.5, spread: 1.8, recoil: 0.85, reload: 1.15, ..PLAIN
     },
     MakerFacts {
@@ -127,7 +127,7 @@ static MAKERS: [MakerFacts; 10] = [
         name: "TALLOW", motto: "KEEP WARM", quirk: Quirk::Burns, says: "EVERYTHING IT HITS IS ON FIRE.",
         bodies: &[Paint::Burnt, Paint::Copper], accents: &[Paint::Spark, Paint::Glow], furniture: &[Paint::Burnt, Paint::Walnut], shapes: &[ReceiverShape::Round],
         stocks: &[StockShape::Tube, StockShape::Skeleton], barrels: &[BarrelShape::Shroud, BarrelShape::Lug], makes: &[Pistol, Revolver, Smg, Shotgun, Double, Lmg],
-        harm: 0.78, ..PLAIN
+        harm: 0.68, ..PLAIN
     },
     MakerFacts {
         name: "PARALLAX", motto: "IT WAS ALWAYS GOING TO", quirk: Quirk::Bends(0.075), says: "A SHOT THAT NEARLY HIT BENDS UNTIL IT DOES.",
@@ -313,7 +313,7 @@ impl GunSeed {
         let mut kind = *rng.pick(maker.facts().makes).unwrap_or(&Pistol);
         // Launchers and machine guns are not lying about near where it begins.
         if level < 4 && matches!(kind, Launcher | Lmg) {
-            kind = Pistol;
+            kind = if maker.facts().makes.contains(&Pistol) { Pistol } else { Smg };
         }
         Self { seed: rng.next_u64() as u32, maker, kind, rare, level: level.max(1), worked: Worked::NOT }
     }
@@ -389,7 +389,7 @@ impl GunSeed {
         } else {
             Element::None
         };
-        let takes = if element == Element::None { 0.0 } else { (0.14 + 0.07 * self.rare as u8 as f32) * (stats.interval / 0.12).clamp(0.8, 4.0) }.min(0.9);
+        let takes = if m.quirk == Quirk::Burns { 1.0 } else if element == Element::None { 0.0 } else { (0.14 + 0.07 * self.rare as u8 as f32) * (stats.interval / 0.12).clamp(0.8, 4.0) }.min(0.9);
         let ammo = if energy { Stuff::Cell } else {
             match self.kind { Pistol | Smg | Revolver => Stuff::Light, Rifle | Burst | Lever | Sniper | Lmg => Stuff::Heavy, Shotgun | Double => Stuff::Shell, Launcher => Stuff::Rocket }
         };
@@ -400,7 +400,7 @@ impl GunSeed {
             (names::gun(&mut rng, self.maker, self.kind, element, self.rare), None)
         };
         // Rounds that burn set alight whatever the gun itself does.
-        let (element, takes) = if stats.burn > 0.0 { (Element::Fire, takes.max(0.3 * (stats.interval / 0.12).clamp(0.8, 2.5)).min(0.9)) } else { (element, takes) };
+        let (element, takes) = if stats.burn > 0.0 { (Element::Fire, takes.max((0.3 * (stats.interval / 0.12).clamp(0.8, 2.5)).min(0.9))) } else { (element, takes) };
         Gun { seed: self, name, def, parts: equipped, born, stats, quirk: m.quirk, element, takes, ammo, tale }
     }
 }

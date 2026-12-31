@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 /// How many lives there is room for.
 pub const LIVES: usize = 5;
 /// Raised whenever what is written changes.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 /// Those before it are the same, without what a world has at its end since: read with nothing in it.
-const BEFORE: [u32; 3] = [1, 2, 3];
+const BEFORE: [u32; 4] = [1, 2, 3, 4];
 /// More than enough nothing for all of that.
 const NOTHING: usize = 128;
 const MARK: &[u8; 4] = b"COLD";
@@ -29,7 +29,8 @@ pub fn read(dir: &Path, n: usize) -> Option<Kept> {
     [path(dir, n), path(dir, n).with_extension("before")].iter().find_map(|p| {
         let all = std::fs::read(p).ok()?;
         let all = all.strip_prefix(MARK)?;
-        let k: Kept = if let Some(old) = BEFORE.iter().find_map(|v| all.strip_prefix(&v.to_le_bytes())) { let mut old = old.to_vec(); old.extend([0; NOTHING]); bincode::deserialize(&old).ok()? } else { bincode::deserialize(all.strip_prefix(&VERSION.to_le_bytes())?).ok()? };
+        let all = BEFORE.iter().chain([&VERSION]).find_map(|v| all.strip_prefix(&v.to_le_bytes()))?;
+        let k: Kept = bincode::deserialize(all).ok().or_else(|| { let mut old = all.to_vec(); old.extend([0; NOTHING]); bincode::deserialize(&old).ok() })?;
         k.life.is_whole().then_some(k)
     })
 }
@@ -45,6 +46,11 @@ pub fn write(dir: &Path, n: usize, k: &Kept) -> std::io::Result<()> {
     std::fs::rename(new, to)
 }
 
+/// Which life was written down last: the one to go on with.
+pub fn latest(dir: &Path) -> Option<usize> {
+    (0..LIVES).filter_map(|n| Some((std::fs::metadata(path(dir, n)).ok()?.modified().ok()?, n))).max().map(|(_, n)| n)
+}
+
 /// Puts a life aside: it can be had back by hand.
 pub fn forget(dir: &Path, n: usize) -> std::io::Result<()> {
     let _ = std::fs::remove_file(path(dir, n).with_extension("before"));
@@ -54,6 +60,21 @@ pub fn forget(dir: &Path, n: usize) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_goes_on_with_whoever_was_played_last() {
+        use std::time::{Duration, SystemTime};
+        let dir = std::env::temp_dir().join(format!("coldstart-latest-{}", std::process::id()));
+        assert_eq!(latest(&dir), None);
+        let k = Kept { life: Life::new("ROWAN"), world: WorldSave::default() };
+        for n in [0, 2, 4] { write(&dir, n, &k).unwrap() }
+        for (n, ago) in [(0, 50), (2, 10), (4, 90)] {
+            let file = std::fs::File::options().write(true).open(path(&dir, n)).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(ago)).unwrap();
+        }
+        assert_eq!(latest(&dir), Some(2));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_life_comes_back_and_a_broken_file_does_no_harm() {
@@ -73,7 +94,9 @@ mod tests {
         let whole = bincode::serialize(&k).unwrap();
         // 2 + 1 + 2 + 4 bytes, the length of an empty list and 8 more: what is new in version 2. And in
         // version 3 two empty lists and the 12 bytes of a day.
-        const NEW: [usize; 2] = [25, 8 + 12 + 8];
+        const NEW: [usize; 2] = [25, 8 + 12 + 8 + LAST];
+        // And since then three more empty lists.
+        const LAST: usize = 8 + 8 + 8;
         old.extend(&whole[..whole.len() - NEW[0] - NEW[1]]);
         std::fs::write(path(&dir, 2), old).unwrap();
         assert_eq!(read(&dir, 2).map(|k| (k.life.level, k.world.embers, k.world.seed)), Some((7, 0, 5)));
@@ -84,6 +107,13 @@ mod tests {
         old.extend(&whole[..whole.len() - NEW[1]]);
         std::fs::write(path(&dir, 2), old).unwrap();
         assert_eq!(read(&dir, 2).map(|k| (k.world.embers, k.world.hoards.len(), k.world.today.day)), Some((9, 0, 0)));
+        k.world.did.push(((1, 2, 3), 4));
+        let mut old = MARK.to_vec();
+        old.extend(VERSION.to_le_bytes());
+        let whole = bincode::serialize(&k).unwrap();
+        old.extend(&whole[..whole.len() - LAST]);
+        std::fs::write(path(&dir, 2), old).unwrap();
+        assert_eq!(read(&dir, 2).map(|k| (k.world.embers, k.world.did, k.world.lying.len(), k.world.boarded.len())), Some((9, vec![((1, 2, 3), 4)], 0, 0)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

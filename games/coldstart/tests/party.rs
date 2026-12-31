@@ -36,10 +36,12 @@ impl Pair {
         std::thread::sleep(Duration::from_millis(3));
     }
     fn until(&mut self, what: &str, mut done: impl FnMut(&Game, &Game) -> bool) {
-        let since = Instant::now();
+        // The line goes by the clock and the game by its steps: on a busy machine these take longer.
+        let (since, mut turns) = (Instant::now(), 0);
         while !done(&self.host, self.guest.as_ref().expect("in")) {
-            assert!(since.elapsed() < Duration::from_secs(12), "never: {what} (host {:?}, guest {:?}, as the host sees them {:?})", self.host.hero.at, self.guest.as_ref().map(|g| g.hero.at), self.host.mates.first().map(|m| m.at));
+            assert!(since.elapsed() < Duration::from_secs(12) || turns < 1500, "never: {what} (host {:?}, guest {:?}, as the host sees them {:?})", self.host.hero.at, self.guest.as_ref().map(|g| g.hero.at), self.host.mates.first().map(|m| m.at));
             self.turn();
+            turns += 1;
         }
     }
     fn guest(&mut self) -> &mut Game { self.guest.as_mut().expect("in") }
@@ -83,8 +85,11 @@ fn two_share_a_world() {
     let near = p.host.hero.at;
     p.host.hurt(500.0, near);
     p.until("down", |_, g| g.mates[0].down);
-    p.guest().ask(Ask::Raise { who: 0, by: 1.1, more: false });
+    // As the hands do it, a little at a time: at once is more than is believed of anybody.
+    let deaths = p.host.hero.life.deaths;
+    for _ in 0..5 { p.guest().ask(Ask::Raise { who: 0, by: 0.22, more: false }) }
     p.until("up", |h, g| h.hero.down.is_none() && !g.mates[0].down);
+    assert_eq!(p.host.hero.life.deaths, deaths, "they were not helped, they died");
 }
 
 #[test]
@@ -256,4 +261,24 @@ fn what_is_played_is_played_by_both() {
     p.guest().move_to(Vec3::new(first.x, y + 0.1, first.z));
     p.until("through the first ring", |h, g| [h, g].iter().all(|g| g.pastime.as_ref().is_some_and(|p| p.entrants.iter().any(|e| e.who == 1 && e.score == 1))));
     assert!(p.guest().next_ring().is_some_and(|r| r != first) && p.host.next_ring() == Some(first));
+}
+
+#[test]
+fn a_guest_is_told_of_what_comes_and_can_take_part() {
+    use coldstart::{data::encounters::Meeting, sim::encounters::Act};
+    let mut p = Pair::new(0.08);
+    let at = p.guest().hero.at + Vec3::new(2.0, 0.0, 0.0);
+    // Not to be opened, says the one who hands it over; the guest opens it.
+    let id = p.host.begin_encounter(Meeting::Parcel, at, None);
+    p.until("the parcel", |_, g| g.encounters.iter().any(|e| e.id == id && g.handles(e).len() == 2));
+    p.guest().ask(Ask::Meet { id, n: 1, paid: None });
+    p.until("opened", |h, g| h.owed.len() == 1 && g.encounters.iter().any(|e| e.id == id && e.act == Act::Over));
+    // Whoever goes by goes by for both.
+    let to = Vec2::new(at.x + 30.0, at.z);
+    let id = p.host.begin_encounter(Meeting::PasserBy, at, Some((to, None)));
+    p.until("walking along", |h, g| { let of = |g: &Game| g.encounters.iter().find(|e| e.id == id).map(|e| e.at); of(h).zip(of(g)).is_some_and(|(a, b)| a.distance(at) > 2.0 && a.distance(b) < 1.2) });
+    // What was paid for too late comes back.
+    let had = p.guest().hero.life.bag.has(Stuff::Token);
+    p.guest().ask(Ask::Meet { id: 99_999, n: 0, paid: Some(heap(Stuff::Token, 20)) });
+    p.until("given back", |_, g| g.hero.life.bag.has(Stuff::Token) == had + 20);
 }

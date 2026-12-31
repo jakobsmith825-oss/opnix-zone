@@ -322,7 +322,7 @@ impl Game {
             Hears::Done(o) => {
                 let name = self.table.as_ref().map(|t| self.name_of(t.table.across.with)).unwrap_or_default();
                 (self.table, self.sat) = (None, false);
-                for l in o.all() { self.got(l) }
+                for l in o.all() { self.got(l, super::loot::Came::Back) }
                 self.toast(format!("DONE. {name} SHAKES YOUR HAND."));
                 self.cue(Cue::Good);
             }

@@ -52,6 +52,9 @@ const DOOR_HALF: f32 = 0.6;
 const DOOR_TALL: f32 = 2.25;
 const SILL: f32 = 0.95;
 const PARAPET: f32 = 0.95;
+/// How far a pitched roof reaches over its walls, and how high its steps are at most.
+const EAVES: f32 = 0.45;
+const ROOF_STEP: f32 = 0.38;
 /// Where the first flight begins, from the front.
 const FIRST_FLIGHT: f32 = 2.0;
 
@@ -494,7 +497,7 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
     let top = base + f32::from(floors) * tall;
     if sort.pitched() {
         block(c, first_inside + usize::from(floors) - 1, Paint::Wood, Vec2::splat(0.02), size - 0.02, top - 0.2, top - 0.06);
-        let across = size.x / 2.0 + 0.45;
+        let across = size.x / 2.0 + EAVES;
         let slope: f32 = if sort == Sort::Barn { 0.75 } else { 0.62 };
         let (length, mid) = (across / slope.cos(), f.at(size / 2.0));
         let roof = *rng.pick(&[Paint::Slate, Paint::Rust, Paint::Walnut, Paint::Dark]).unwrap_or(&Paint::Slate);
@@ -515,6 +518,16 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
             m = m.cube(Paint::Brick, [size.x * 0.28, top + peak * 0.8, size.y * 0.2], [0.6, 1.6, 0.6]);
         }
         c.put(0, &m, Vec3::new(mid.x, 0.0, mid.y), -FRAC_PI_2 * f32::from(plan.front));
+        // Hard in steps, low enough to be walked up.
+        let rows = (peak / ROOF_STEP).ceil();
+        let half = across / rows / 2.0;
+        for i in 0..rows as usize {
+            let (u, high) = ((i as f32 * 2.0 + 1.0) * half - EAVES, top + peak * (i as f32 + 0.5) / rows);
+            for u in [u, size.x - u] {
+                let (lo, hi) = f.rect(Vec2::new(u - half, -0.4), Vec2::new(u + half, size.y + 0.4));
+                c.solid(Vec3::new(lo.x, top - 0.1, lo.y) + corner, Vec3::new(hi.x, high, hi.y) + corner, 0);
+            }
+        }
     } else {
         let low = top - 0.2;
         if roof_way {
