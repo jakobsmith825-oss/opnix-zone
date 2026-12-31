@@ -82,7 +82,7 @@ A physical key or mouse button.
 * `pub fn pressed(self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool`
 * `pub fn just_pressed(self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool`
 * `pub fn name(self) -> String` - Short name for prompts and the settings file.
-* `pub fn parse(text: &str) -> Option<Bind>`
+* `pub fn parse(text: &str) -> Option<Bind>` - From its name in the settings, or from a longer one that says the same (`MOUSE_LEFT`).
 
 ```rust
 pub const KEYS: &[(KeyCode, &str)];
@@ -529,6 +529,8 @@ Every button a player can move, with its name in settings files.
 ```rust
 pub fn button_named(name: &str) -> Option<GamepadButton>
 ```
+
+The button of that name, or of one of the longer names (`right_trigger`).
 
 ```rust
 pub fn button_id(button: GamepadButton) -> &'static str

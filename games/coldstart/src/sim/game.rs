@@ -329,6 +329,7 @@ pub struct Pose {
     pub vel: Vec3,
     pub yaw: f32,
     pub pitch: f32,
+    /// The share that is left, from 0 to 1.
     pub health: f32,
     pub down: Option<f32>,
     pub crouch: bool,

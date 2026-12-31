@@ -9,6 +9,7 @@ use crate::{
 };
 use bevy::{input::keyboard::Key, prelude::*};
 use oz_engine::{canvas::{self, AMBER, DIM, GREEN, Ink, LINE, PALE, SHADE, fade, wrap}, clipboard};
+use oz_net::doorway::Reach;
 use oz_input::hands::{Action, ActionMap, Bind, Devices, map::Slot as Way};
 
 pub(super) const BAD: Ink = [226, 84, 66, 255];
@@ -449,7 +450,7 @@ pub struct Out {
 
 /// The page that is open over the game. Everything it does, it asks the game for.
 #[allow(clippy::too_many_arguments)]
-pub fn over(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &mut Game, door: Option<(Option<String>, bool, Vec<(u8, u32)>)>, guest: bool, o: &Options, d: &Devices, now: f32) -> Out {
+pub fn over(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &mut Game, door: Option<AtDoor>, guest: bool, o: &Options, d: &Devices, now: f32) -> Out {
     desk.shown = None;
     desk.close = 1.0;
     let mut out = Out { wants: None };
@@ -1187,26 +1188,49 @@ fn own(ui: &mut Ui, g: &mut Game) -> String {
     if l.points > 0 { "(A) TAKE THE PERK   (B) BACK" } else { "SKILLS GROW BY DOING.   (B) BACK" }.into()
 }
 
-fn friends(ui: &mut Ui, g: &mut Game, door: Option<(Option<String>, bool, Vec<(u8, u32)>)>, guest: bool) -> (Option<Wants>, bool) {
+/// What there is to know of a door that stands open.
+pub struct AtDoor {
+    pub code: Option<String>,
+    pub invite: bool,
+    pub reach: Reach,
+    /// Milliseconds there and back to each guest.
+    pub pings: Vec<(u8, u32)>,
+}
+
+/// Whether the code works, in plain words: one that nobody can find looks like any other.
+fn found(reach: Reach) -> (Ink, &'static str) {
+    match reach {
+        Reach::Near => (AMBER, "ONLY FRIENDS IN THIS HOUSE CAN FIND YOU."),
+        Reach::Asking => (DIM, "TELLING THE WORLD ABOUT IT. A FEW SECONDS..."),
+        Reach::Unanswered => (BAD, "NO ANSWER FROM OUTSIDE. IS THE INTERNET THERE? A FIREWALL MAY BE BLOCKING THE GAME."),
+        Reach::Strict => (AMBER, "FRIENDS CAN FIND YOU, BUT YOUR ROUTER IS STRICT. IF THEY CANNOT GET IN, LET THEM OPEN THE DOOR."),
+        Reach::Anywhere => (GOOD, "READY. FRIENDS ANYWHERE CAN COME IN WITH IT."),
+    }
+}
+
+fn friends(ui: &mut Ui, g: &mut Game, door: Option<AtDoor>, guest: bool) -> (Option<Wants>, bool) {
     let w = ui.c.w;
     let mut wants = None;
     let mut trades = false;
     let x = 20;
     let mut y = 40;
-    if guest { ui.c.text(x, y, 1, DIM, "YOU ARE IN SOMEBODY ELSE'S WORLD. WHAT YOU FIND, AND WHAT YOU LEARN, IS YOURS TO KEEP."); y += 18 } else if let Some((code, invite, _)) = &door {
+    if guest { ui.c.text(x, y, 1, DIM, "YOU ARE IN SOMEBODY ELSE'S WORLD. WHAT YOU FIND, AND WHAT YOU LEARN, IS YOURS TO KEEP."); y += 18 } else if let Some(AtDoor { code, invite, reach, .. }) = &door {
         ui.c.text(x, y, 1, DIM, "YOUR DOOR IS OPEN. THIS IS YOUR CODE:");
         if let Some(c) = code { ui.c.bold(x, y + 14, 4, AMBER, c) } else { ui.c.bold(x, y + 16, 2, DIM, "ONE MOMENT...") }
         if ui.row(1, x + 250, y, 170, PALE, "COPY THE CODE", "").accept { wants = Some(Wants::CopyCode) }
         if *invite && ui.row(2, x + 250, y + 17, 170, PALE, "COPY A LONG INVITATION", "").accept { wants = Some(Wants::CopyInvite) }
         if *invite && ui.row(3, x + 425, y + 17, 170, PALE, "PASTE THEIR REPLY", "").accept { wants = Some(Wants::PasteReply) }
         if ui.row(4, x + 425, y, 170, PALE, "SHUT THE DOOR", "").accept { wants = Some(Wants::ShutDoor) }
-        y += 56;
+        // (Whoever has a friend in knows that it works.)
+        let (ink, how) = if g.mates.is_empty() { found(*reach) } else { (GOOD, "THEY FOUND IT. THERE IS ROOM FOR FOUR.") };
+        ui.c.text(x, y + 47, 1, ink, how);
+        y += 64;
     } else {
         ui.c.text(x, y, 1, DIM, "UP TO THREE FRIENDS CAN COME INTO THIS WORLD, FROM ANYWHERE. NO ACCOUNT, NO SERVER.");
         if ui.large(1, x, y + 14, 250, "OPEN THE DOOR").accept { wants = Some(Wants::OpenDoor) }
         y += 54;
     }
-    let pings = door.map_or(Vec::new(), |d| d.2);
+    let pings = door.map_or(Vec::new(), |d| d.pings);
     let mut act: Option<(u8, u8)> = None;
     if g.mates.is_empty() { ui.c.text(x, y + 8, 1, DIM, "NOBODY ELSE IS HERE. THE DOG DOES NOT COUNT."); }
     for m in &g.mates {
@@ -1216,7 +1240,7 @@ fn friends(ui: &mut Ui, g: &mut Game, door: Option<(Option<String>, bool, Vec<(u
         ui.c.bold(x + 12, y + 5, 2, ink, &m.name);
         let how = if m.down { "DOWN! GO TO THEM." } else if m.pose.resting { "ASLEEP" } else if let Some((_, seat)) = m.pose.seat { if seat == 0 { "DRIVING" } else { "ALONG FOR THE RIDE" } } else { "ON THEIR FEET" };
         ui.c.text(x + 12, y + 24, 1, if m.down { BAD } else { DIM }, &format!("LEVEL {}   {how}   {} AWAY{}", m.level, distance(m.at.distance(g.hero.at)), pings.iter().find(|p| p.0 == m.id).map_or(String::new(), |p| format!("   {} MS", p.1))));
-        ui.c.bar(x + 12, y + 36, 150, 3, m.pose.health / 100.0, GOOD);
+        ui.c.bar(x + 12, y + 36, 150, 3, m.pose.health, GOOD);
         let base = 20 + u32::from(m.id) * 8;
         let bx = w - 24 - 4 * 92;
         for (n, t) in ["GO TO THEM", if g.wants_to_trade() == Some(m.id) { "YES, TRADE" } else { "TRADE" }, "SHARE ROUNDS", if guest || g.me != 0 { "" } else { "SEND HOME" }].iter().enumerate() { if !t.is_empty() && ui.row(base + n as u32, bx + n as i32 * 92, y + 4, 89, PALE, t, "").accept { act = Some((m.id, n as u8)) } }

@@ -14,6 +14,8 @@ use oz_input::hands::Devices;
 /// Rows from the top that the compass and the clock take up.
 const UNDER_CLOCK: i32 = 46;
 const BAD: Ink = [226, 72, 56, 255];
+/// The share of health below which a friend's bar turns red.
+const LOW: f32 = 0.3;
 const GOOD: Ink = [134, 214, 120, 255];
 const COLD: Ink = [120, 190, 226, 255];
 const PLATE: Ink = [128, 172, 206, 255];
@@ -380,7 +382,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
             let (x, y, seen) = look.kept(over, 16);
             // One who is not in sight is at the edge of the screen, while they are near enough to matter.
             if !seen { if far > 7.0 { signs::draw(c, s, x, y, None, 0.8, now); c.centred(x, y + 7, 1, fade(s.ink, 0.8), &distance(far)) } continue }
-            let health = g.mates.iter().find(|m| m.id == s.who).map_or(1.0, |m| m.pose.health / 100.0);
+            let health = g.mates.iter().find(|m| m.id == s.who).map_or(1.0, |m| m.pose.health);
             let k = if far < 60.0 { 1.0 } else { 0.75 };
             c.centred(x, y - 13, 1, fade(s.ink, k), &s.name);
             if far < 40.0 { c.rect(x - 15, y - 4, 30, 4, fade(BLACK, 0.7)); c.rect(x - 14, y - 3, (28.0 * health) as i32, 2, if health < 0.3 { BAD } else { GOOD }) } else { c.centred(x, y - 3, 1, fade(s.ink, 0.75), &distance(far)) }
@@ -588,7 +590,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.text(x + 2, y, 1, i, &m.name);
         let far = m.at.distance(hero.at);
         c.right(x + 122, y, 1, if m.down { BAD } else { DIM }, &if m.down { "DOWN".into() } else if m.pose.resting { "ASLEEP".into() } else { distance(far) });
-        c.bar(x + 2, y + 11, 120, 3, m.pose.health / 100.0, if m.pose.health < 30.0 { BAD } else { [206, 74, 56, 255] });
+        c.bar(x + 2, y + 11, 120, 3, m.pose.health, if m.pose.health < LOW { BAD } else { [206, 74, 56, 255] });
         if m.since > 2.0 { c.right(x + 122, y + 9, 1, DIM, "...") }
     }
 

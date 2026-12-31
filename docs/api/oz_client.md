@@ -756,6 +756,52 @@ pub fn clean(text: &str) -> String
 Pasted text on one line: no surrounding whitespace, inner line breaks dropped.
 
 
+## `oz_client::compass`
+
+The compass along the top of a battlefield: which way you look, in words and degrees to call
+out, with the points, what teammates have marked, and your friends by name.
+
+North is up on every map (negative z). A friend is a person on your side, not a bot: they have
+a colour of their own here, over their heads, on the minimap and on the field map.
+
+```rust
+pub const EDGE: TextShadow;
+```
+
+A dark edge for small words: the usual shadow is too far off for them.
+
+```rust
+pub fn friend_color(settings: &Settings) -> Color
+```
+
+The colour of friends, everywhere.
+
+```rust
+pub fn is_friend(them: &Player, me: &Player) -> bool
+```
+
+Is that a person on my side?
+
+```rust
+pub fn metres(far: f32) -> String
+```
+
+Metres as they are said: in fives, and in tens once it is far.
+
+```rust
+pub struct Below { /* private fields */ }
+```
+
+Something else at the top of the screen, which makes room for the compass.
+
+* `pub fn hud(at: f32) -> Self` - Something in the HUD's root.
+* `pub fn screen(at: f32) -> Self` - Something right on the screen.
+
+```rust
+pub struct CompassPlugin;
+```
+
+
 ## `oz_client::cover`
 
 Snap-to-cover, in the style of the third-person cover shooters.
@@ -885,7 +931,8 @@ Developer test hooks driven by environment variables. None of this runs unless a
   is badly hurt after ten seconds; `burn`: another burns out; `pop`: a tank ahead of you is hit,
   then blows up; `field`: your vehicle starts out in the open; `die`: you do; `drop`: you fall
   from high up; `byTank`, `byScout1`, `bySentry`, `bySky`: an enemy gets that 45 m ahead and
-  you can take one hit, for the kill cam (`OPNIX_CREW` looks at you under your parachute too).
+  you can take one hit, for the kill cam (`OPNIX_CREW` looks at you under your parachute too);
+  `friends`: four people (not bots) on your side, for the compass and the rest; `points`: your side holds them all.
 * `OPNIX_FILM=dir`: (offline host, Battlefield) films somebody getting into and out of every
   seat of every vehicle, and from seat to seat, as `dir/<vehicle><seat>/<frame>.ppm` at 30 frames a
   second (however long each takes to draw), then quits. (`OPNIX_FILM_ONLY=Tank0,Jeep0-2`)
@@ -1591,6 +1638,12 @@ pub const NAMES: i32 = -42;
 ```
 
 Names over heads.
+
+```rust
+pub const FRIENDS: i32 = -41;
+```
+
+Friends' names, over everybody else's.
 
 ```rust
 pub const GUN_MARK: i32 = -41;
@@ -2517,6 +2570,8 @@ pub struct Settings {
     pub minimap_size: u8,
     pub minimap_zoom: u8,
     pub minimap_heading: bool,
+    /// The compass along the top of a battlefield.
+    pub compass: bool,
     pub reduced_debris: bool,
     /// How much grows underfoot on the battlefields: 0 (nothing) to [`Settings::UNDERGROWTH`]'s last.
     pub undergrowth: u8,
@@ -3121,7 +3176,8 @@ The helmet flashlight: on by default (it only matters in the dark).
 ## `oz_client::tags`
 
 Name tags: teammates' names float over their heads, and an enemy's name
-shows when your crosshair is on them and nothing is in the way.
+shows when your crosshair is on them and nothing is in the way. In a battle your friends
+(people, not bots) show in their own colour however far off they are, through everything.
 
 ```rust
 pub struct TagsPlugin;
@@ -3290,6 +3346,7 @@ pub enum Setting {
     MinimapSize,
     MinimapZoom,
     MinimapHeading,
+    Compass,
     ReducedDebris,
     Undergrowth,
     Crosshair,
@@ -3332,6 +3389,8 @@ pub enum Act {
     Order(PlayerCommand),
     Place(u16),
     Page(usize),
+    /// Battlefield, while down: back into it, at the place that is chosen.
+    DeployNow,
     Weapon(i32),
     Class(u8, i32),
     Deploy,
@@ -3674,7 +3733,7 @@ pub fn map_button(
     color: Color,
     chosen: bool,
     act: Option<Act>,
-)
+) -> Entity
 ```
 
 A place on a map, centred on (`left`, `top`): a small box with a word in it. With an action it
@@ -4794,6 +4853,12 @@ pub const BUY: usize = 1;
 ```rust
 pub const MAP: usize = 2;
 ```
+
+```rust
+pub struct Going(pub bool);
+```
+
+Down in a battle: has the player said that they want back in?
 
 ```rust
 pub struct WarMenuPlugin;

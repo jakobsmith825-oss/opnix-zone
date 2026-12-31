@@ -33,6 +33,20 @@ These hold without being asked for. A game, mode or screen that lacks one is not
 - A texture stays on what it is on. With `oz_engine::surfaces`, what moves is drawn with
   `Surfaces::moving`, what stands still with `Surfaces::material`.
 
+**Never two faces in the same place.** Two surfaces that lie on each other fight over every pixel:
+they flicker and cut through one another as soon as somebody moves.
+- What lies on something else (a sign on a wall, a stripe on a car, a road, a rug, a puddle, blood)
+  stands off from it. `oz_core::flush` has the least that works (`MODEL_GAP`, `WORLD_GAP`); give more to
+  what is large or seen from far away.
+- `oz_core::flush` also finds such pairs and moves them apart: `fights` for a test, `settled` and `separate`
+  for a model or a map before it is baked. Whatever is built from parts goes through it.
+- Parts that touch either share an edge or go clearly into each other. Never end two boxes in the same
+  plane where both can be seen, and never put a thing in the world twice at the same place.
+- A face that is hidden by another is left out, not left underneath.
+- Do not cure it with a depth bias alone: that only moves it to another distance.
+- Look at it **moving**, near and far, with `tools/playtest/flicker.py`; one still picture never shows it. Have a test
+  that runs `fights` over every model and place of the game and wants none.
+
 **Sound for everything, and music.**
 - Every action, hit, pickup, menu step and success is heard; sounds vary, come from where they
   happen and suit the surface. Places have ambience. Music fits the mood and can be chosen.
@@ -93,6 +107,7 @@ pass that on to whoever asked for the build. Never send an old file out of `dist
 | Shooter rendering, HUD, menus, settings, audio | `crates/oz_client` |
 | Everything a small game needs around its rules: rooms, menus, settings, HUD, drawing by asking, songs, scripts for pictures and films | `crates/oz_arcade` |
 | A game that is not a shooter, start to finish | `games/slipstone`; on `oz_arcade`: `games/ledge`, and with a town, folk and a story: `games/ripcord`; on `oz_engine`: `games/hush` |
+| A game made of nodes and scripts instead of Rust; what a node, a script word or a tool for one can do | `gos-engine/core`, `gos-engine/editor`, [docs/GOS_ENGINE.md](docs/GOS_ENGINE.md) |
 | The smallest whole game | `crates/oz_engine/examples/first_game.rs` |
 
 [`docs/api`](docs/api/README.md) lists every public item of every crate, generated from the source

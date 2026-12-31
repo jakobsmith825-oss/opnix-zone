@@ -13,6 +13,9 @@ crates/
   oz_brick    rapier3d, no Bevy    machines made of brick parts: catalog, building, physics, levels, autopilots that prove them
   oz_client   Bevy render/UI       everything seen, heard and touched
   oz_arcade   on oz_net + oz_core  the shell small games share: rooms, menus, settings, drawing by asking, songs, scripts
+gos-engine/    the game engine to make games with instead of Rust (docs/GOS_ENGINE.md)
+  core         `gos_core`, rapier3d + Luau, no Bevy: projects, nodes, scripts, the stage they run on, co-op, the manual
+  editor       `gos-engine`, on oz_arcade: the program to make such games with, and to play them
 games/
   iron_town    content + deathmatch director
   slipstone    a marble racing game of its own on oz_core, oz_net, oz_input, oz_shell and oz_arcade
@@ -133,12 +136,17 @@ Listen-server model: the host owns the simulation and also plays.
 (segments, cumulative + selective acks, RTT-based resends) and a latest-only
 lane (fragmented, never resent, stale messages dropped). Players find
 each other under a join code through `oz_net::dht`, the BitTorrent DHT, which
-nobody runs; it also reports the socket's internet address.
+nobody runs; it also reports the socket's internet address. Nothing there is done only once: nodes
+leave and packets get lost, so an address is left again until a node confirms it, and a friend who
+stays listed is handed out again (they may be on their second try).
+Beside the address lies a sealed, signed note (BEP 44) with every other address of that side: at home, IPv6, a port
+that was opened. `tools/nat_test.sh` tries it with routers in between.
 In one house `oz_net::house` finds the other side without any of that, and `oz_net::doorway`
-watches the ways in for whoever holds the socket (Sluice does, QUIC and all). No company's
-service is used by default: `oz_net::rendezvous` (encrypted posts on message boards) and
-`oz_net::stun` do nothing until someone names a board or server of their own in `OPNIX_BOARD`
-or `OPNIX_STUN`. `Host::punch` then opens
+watches the ways in for whoever holds the socket (Sluice does, QUIC and all). It asks the DHT's IPv6 half too, and its `reach` says
+whether friends elsewhere would really find us. Beside the DHT, `oz_net::rendezvous`
+(encrypted posts on public message boards) and `oz_net::stun` (which address do we have?) are a
+second way that is quicker and covers networks that block it; either way alone is enough.
+`OPNIX_BOARD` and `OPNIX_STUN` name others, or `none`. `Host::punch` then opens
 the host's router toward the joiner. New games should use `oz_net::meet`:
 `Lobby::open` and `Attempt::join` do all of this behind one `poll` each, and
 `Lobby::invite` gives an address to paste that looks nothing up anywhere.
@@ -240,6 +248,22 @@ cannot be hurt. Building never pauses the clock, or orders would wait.
 On the client `forge/mod.rs` is what the hands do, `draw.rs` keeps the world's models in step
 with the map, `menus.rs` has the screens and `files.rs` the saved maps and rules. Maps come from
 strangers: `ForgeMap::sane` makes any of them safe before it is used.
+
+### Friends and the compass in Battlefield
+
+A friend is a person on your side: an id under `bots::FIRST_BOT_ID`, on your team
+(`compass::is_friend` for the client, `war::friends` for the roster). There is no list of
+friends; whoever is in the game came through its lobby. `versus::team_with_friends` puts
+somebody new where most people are, until that is a `PARTY` of eight; `Dealing::Parties` does the
+same when the lobby switches to Battlefield.
+
+`war::deploy::FRIEND + id` is a deployment choice like the others. `war::respawn_at` tries that
+friend (`deploy_beside`), then any other, then the open choices from the one nearest to them.
+
+`oz_client::compass` lists `Mark`s, the most important first, and `arrange` gives each its place:
+names have two rows and never write over each other, and one without room is left out. Anything
+else at the top centre of the screen carries `compass::Below`, and moves down while there is a
+compass. `OPNIX_WAR=friends` makes four friends for pictures.
 
 ### Vehicles outside Battlefield
 

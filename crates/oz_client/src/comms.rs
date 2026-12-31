@@ -6,6 +6,8 @@ use oz_sim::{comms::Signal, prelude::*};
 
 const HOLD_TIME: f32 = 0.32;
 const MARKER_TIME: f32 = 5.0;
+/// On a battlefield it is further to look, and to go.
+const WIDE_MARKER_TIME: f32 = 10.0;
 
 pub struct CommsPlugin;
 
@@ -167,10 +169,13 @@ pub fn build_wheel(commands: &mut Commands) {
     });
 }
 
+/// Something a teammate has called out, while it shows.
 #[derive(Component)]
-struct Marker {
-    by: u8,
-    at: Vec3,
+pub struct Marker {
+    /// Who called it.
+    pub by: u8,
+    pub at: Vec3,
+    pub signal: Signal,
     expires: f32,
 }
 
@@ -178,6 +183,7 @@ fn spawn_markers(
     mut effects: MessageReader<FxEvent>,
     local: Query<&Player, With<LocalPlayer>>,
     time: Res<Time<Real>>,
+    (rules, state): (Res<Rules>, Res<MatchState>),
     mut commands: Commands,
     old: Query<(Entity, &Marker)>,
 ) {
@@ -192,10 +198,11 @@ fn spawn_markers(
                 commands.entity(entity).try_despawn();
             }
         }
+        let caller = state.roster.iter().find(|r| rules.battle && r.id == by).map_or(String::new(), |r| format!("  {}", r.name));
         commands.spawn((
             MatchEntity,
-            Marker { by, at, expires: time.elapsed_secs() + MARKER_TIME },
-            Text::new(format!("<> {}", signal.label())),
+            Marker { by, at, signal, expires: time.elapsed_secs() + if rules.battle { WIDE_MARKER_TIME } else { MARKER_TIME } },
+            Text::new(format!("<> {}{caller}", signal.label())),
             TextFont { font_size: FontSize::Px(16.0), ..default() },
             TextColor(ui::ACCENT),
             TextShadow::default(),

@@ -110,6 +110,8 @@ const GARRISON_GAP: f32 = 40.0;
 const GARRISON_OUT: f32 = 90.0;
 /// Enemies this close keep a garrison (or a carrier) from being used to deploy.
 const OVERRUN: f32 = 16.0;
+/// How far beside a friend one is set down.
+const BESIDE: f32 = 1.8;
 /// A supply crate looks after everyone this close.
 pub const CRATE_REACH: f32 = 7.0;
 
@@ -194,6 +196,36 @@ pub mod deploy {
     /// Garrison (work id) and carrier (vehicle id).
     pub const GARRISON: u16 = 10_000;
     pub const CARRIER: u16 = 20_000;
+    /// Beside a friend: `FRIEND + ` their player id.
+    pub const FRIEND: u16 = 30_000;
+
+    /// Whose side (literally) a choice is, if it is a friend's.
+    pub fn friend(choice: u16) -> Option<u8> {
+        choice.checked_sub(FRIEND).and_then(|id| u8::try_from(id).ok())
+    }
+}
+
+/// Somebody who can be deployed beside: a person (not a bot) who is up.
+#[derive(Clone, Copy, Debug)]
+pub struct Mate {
+    pub id: u8,
+    pub team: u8,
+    pub at: Vec3,
+}
+
+/// Where somebody comes back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Landing {
+    pub at: Vec3,
+    /// Straight into this vehicle's seat, beside a friend who is in it.
+    pub aboard: Option<(u16, usize)>,
+    /// The friend they came back with.
+    pub with: Option<u8>,
+}
+
+/// The people (not bots) on `team`, without `me`.
+pub fn friends(state: &MatchState, team: u8, me: u8) -> impl Iterator<Item = &crate::state::RosterEntry> {
+    state.roster.iter().filter(move |r| !r.bot && r.id != me && r.team.min(1) == team.min(1))
 }
 
 /// What supplies buy that is not a work.
@@ -395,6 +427,8 @@ pub fn deploy_spot(choice: u16, map: &GameMap, statics: &StaticWorld, state: &Ma
     };
     match choice {
         deploy::HQ => Some(crate::player::clear_spawn(map, team, id, enemies, &[])),
+        // (See [`deploy_beside`].)
+        c if c >= deploy::FRIEND => None,
         c if c >= deploy::CARRIER => {
             let v = state.war.vehicle(c - deploy::CARRIER)?;
             (v.team == team && v.carries() && clear(v.pos, OVERRUN)).then(|| round(v.pos, 4.4, v.yaw)).flatten()
@@ -407,6 +441,46 @@ pub fn deploy_spot(choice: u16, map: &GameMap, statics: &StaticWorld, state: &Ma
             let p = state.obj.points.get((c - deploy::POINT) as usize)?;
             (p.owner == team && !p.contested && clear(p.at, OVERRUN)).then(|| round(p.at, 6.0, 0.0)).flatten()
         }
+        _ => None,
+    }
+}
+
+/// Beside a friend (or in a free seat of what they are in), if that can be done right now: nobody
+/// of the other side on top of them, and firm ground to stand on.
+pub fn deploy_beside(friend: Mate, map: &GameMap, statics: &StaticWorld, state: &MatchState, enemies: &[Vec3]) -> Option<Landing> {
+    if state.is_downed(friend.id) || in_enemy_base(map, friend.team, friend.at) || enemies.iter().any(|e| e.distance(friend.at) < OVERRUN) {
+        return None;
+    }
+    let landing = |at, aboard| Landing { at, aboard, with: Some(friend.id) };
+    let mut from = BESIDE;
+    if let Some((v, _)) = state.war.seat(friend.id) {
+        if v.hp <= 0.0 {
+            return None;
+        }
+        if let Some(seat) = v.free_seat(0) {
+            return Some(landing(v.pos, Some((v.id, seat))));
+        }
+        from += v.spec().half.z;
+    }
+    let chest = friend.at + Vec3::Y * 1.2;
+    (0..12).find_map(|k| {
+        let r = from + (k / 6) as f32 * 1.4;
+        let way = Vec2::from_angle(k as f32 * 1.05) * r;
+        let (x, z) = (friend.at.x + way.x, friend.at.z + way.y);
+        let y = ground_under(map, statics, x, z, friend.at.y + 0.8);
+        let level = map.in_bounds(x, z) && (y - friend.at.y).abs() < 1.2 && !statics.blocked(x, z, y + 0.05, 1.7, 0.45);
+        // (Never on the far side of a wall.)
+        (level && statics.raycast(chest, Vec3::new(way.x, 0.0, way.y) / r, r).is_none()).then(|| landing(Vec3::new(x, y, z), None))
+    })
+}
+
+/// Where a choice is, roughly.
+fn choice_at(choice: u16, map: &GameMap, state: &MatchState, team: u8) -> Option<Vec2> {
+    match choice {
+        deploy::HQ => crate::player::base_centre(map, team),
+        c if c >= deploy::CARRIER => state.war.vehicle(c - deploy::CARRIER).map(|v| v.pos.xz()),
+        c if c >= deploy::GARRISON => state.war.works.iter().find(|w| w.id == c - deploy::GARRISON).map(|w| w.at.xz()),
+        c if c >= deploy::POINT => state.obj.points.get((c - deploy::POINT) as usize).map(|p| p.at.xz()),
         _ => None,
     }
 }
@@ -424,16 +498,29 @@ pub fn deploy_choices(state: &MatchState, team: u8) -> Vec<u16> {
     out.into_iter().map(|(_, c)| c).chain([deploy::HQ]).collect()
 }
 
-/// Where someone comes back: where they asked to, else as near the fighting as is safe.
-pub fn respawn_at(map: &GameMap, statics: &StaticWorld, state: &MatchState, team: u8, id: u8, enemies: &[Vec3]) -> Vec3 {
+/// Where someone comes back: where they asked to, else as near the fighting as is safe. Who asked
+/// for a friend that cannot be reached comes back with another one, else as near them as can be.
+pub fn respawn_at(map: &GameMap, statics: &StaticWorld, state: &MatchState, team: u8, id: u8, enemies: &[Vec3], mates: &[Mate]) -> Landing {
     let wanted = state.war.deploy_choice(id);
     let mut choices = deploy_choices(state, team);
+    if let Some(friend) = deploy::friend(wanted) {
+        let ours = || mates.iter().filter(|m| m.id != id && m.team.min(1) == team);
+        let first = ours().find(|m| m.id == friend);
+        if let Some(landing) = first.into_iter().chain(ours()).find_map(|m| deploy_beside(*m, map, statics, state, enemies)) {
+            return landing;
+        }
+        if let Some(near) = first.or_else(|| ours().next()) {
+            let far = |c: &u16| choice_at(*c, map, state, team).map_or(f32::MAX, |at| at.distance(near.at.xz()));
+            choices.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        }
+    }
     // Bots share themselves out over the best few.
     if wanted == deploy::AUTO && id >= crate::bots::FIRST_BOT_ID && choices.len() > 2 {
         let turn = (id as usize / 2) % 2;
         choices[..2].rotate_left(turn);
     }
-    [wanted].into_iter().chain(choices).find_map(|c| deploy_spot(c, map, statics, state, team, id, enemies)).unwrap_or_else(|| crate::player::safest_spawn(map, team, enemies))
+    let at = [wanted].into_iter().chain(choices).find_map(|c| deploy_spot(c, map, statics, state, team, id, enemies)).unwrap_or_else(|| crate::player::safest_spawn(map, team, enemies));
+    Landing { at, aboard: None, with: None }
 }
 
 /// Run condition.
