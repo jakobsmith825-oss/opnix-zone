@@ -368,6 +368,12 @@ impl Places {
         best
     }
 
+    /// So far that way from a place, or as far as there is room: what starts behind a wall would not meet it.
+    pub fn before(&self, from: Vec3, dir: Vec3, far: f32) -> Vec3 {
+        const ROOM: f32 = 0.12;
+        from + dir * self.ray(from, dir, far + ROOM).map_or(far, |w| (w.far - ROOM).clamp(0.0, far))
+    }
+
     /// Nothing hard lies between two places. Glass counts as nothing.
     pub fn sees(&self, a: Vec3, b: Vec3) -> bool {
         let d = b - a;
@@ -383,6 +389,12 @@ impl Places {
             }
             Some(_) => false,
         }
+    }
+
+    /// How high the topmost thing over a spot is, be it a roof, a bridge or the ground: what comes out
+    /// of the sky ends there, and below it is dry.
+    pub fn dry_below(&self, x: f32, z: f32) -> f32 {
+        self.support(Vec3::new(x, 0.0, z), 0.0, f32::INFINITY)
     }
 
     /// There is a roof overhead.
@@ -479,6 +491,29 @@ mod tests {
         println!("{rooms} rooms, {reached} reached, {seen_tower} towers, {seen:?}");
         assert!(seen_tower >= 5);
         assert!(reached as f32 > rooms as f32 * 0.975, "{reached} of {rooms}");
+    }
+
+    #[test]
+    fn it_is_dry_in_every_room_and_wet_in_the_street() {
+        let (mut rooms, mut wet) = (0, Vec::new());
+        for seed in 0..5_u64 {
+            let mut places = Places::new(seed);
+            let d = places.world.downtown;
+            for c in [d, d + IVec2::X, d + IVec2::Y, IVec2::X, IVec2::new(-1, 1), IVec2::ZERO] {
+                let chunk = places.chunk(c);
+                for h in &chunk.homes {
+                    for p in chunk.lairs.iter().filter(|p| p.cmpge(h.min).all() && p.cmple(h.max).all()) {
+                        rooms += 1;
+                        if places.dry_below(p.x, p.z) < p.y + 1.5 { wet.push((seed, c, h.name.clone(), *p)) }
+                    }
+                }
+            }
+        }
+        assert!(rooms > 100 && wet.is_empty(), "of {rooms} it rains into {}: {:?}", wet.len(), wet.first());
+        let mut places = Places::new(5);
+        let out = Vec3::new(700.0, 0.0, 480.0);
+        places.chunk(crate::sim::world::chunk_of(out));
+        assert!(places.dry_below(out.x, out.z) < places.ground(out.x, out.z) + 0.5);
     }
 
     #[test]

@@ -24,6 +24,15 @@ pub enum Prop {
 }
 
 impl Prop {
+    #[rustfmt::skip]
+    pub const ALL: [Prop; 28] = [
+        Prop::Stranger, Prop::Pinned, Prop::Camper, Prop::Small, Prop::Body, Prop::Phone, Prop::Crate, Prop::Parachute, Prop::Gramophone, Prop::Vending, Prop::Grave, Prop::Piano, Prop::Cage, Prop::Television,
+        Prop::Suitcase, Prop::Pram, Prop::Well, Prop::Statue, Prop::Carousel, Prop::Balloon, Prop::Feast, Prop::Nest, Prop::Engine, Prop::Jukebox, Prop::ScrapMan, Prop::Bike, Prop::Radio, Prop::Door,
+    ];
+    /// There is a lamp, a candle or a fire on it, and so light about it.
+    pub fn is_lit(self) -> bool {
+        matches!(self, Prop::Camper | Prop::Phone | Prop::Vending | Prop::Grave | Prop::Piano | Prop::Television | Prop::Balloon | Prop::Feast | Prop::Nest | Prop::Engine | Prop::Jukebox | Prop::ScrapMan | Prop::Carousel | Prop::Radio | Prop::Door)
+    }
     /// Somebody is there who can say something, if only from the other end of a wire.
     pub fn speaks(self) -> bool {
         matches!(self, Prop::Stranger | Prop::Pinned | Prop::Camper | Prop::Small | Prop::Phone | Prop::Vending | Prop::Television | Prop::Radio | Prop::Well | Prop::ScrapMan | Prop::Cage | Prop::Balloon | Prop::Feast)

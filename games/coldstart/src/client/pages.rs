@@ -1120,7 +1120,7 @@ fn friends(ui: &mut Ui, g: &mut Game, door: Option<(Option<String>, bool, Vec<(u
         ui.c.plate(x, y, w - 40, 44, [16, 16, 23, 225], LINE);
         ui.c.rect(x, y, 4, 44, ink);
         ui.c.bold(x + 12, y + 5, 2, ink, &m.name);
-        let how = if m.down { "DOWN! GO TO THEM." } else if m.pose.resting { "ASLEEP" } else if m.pose.seat.is_some() { "DRIVING" } else { "ON THEIR FEET" };
+        let how = if m.down { "DOWN! GO TO THEM." } else if m.pose.resting { "ASLEEP" } else if let Some((_, seat)) = m.pose.seat { if seat == 0 { "DRIVING" } else { "ALONG FOR THE RIDE" } } else { "ON THEIR FEET" };
         ui.c.text(x + 12, y + 24, 1, if m.down { BAD } else { DIM }, &format!("LEVEL {}   {how}   {} AWAY{}", m.level, distance(m.at.distance(g.hero.at)), pings.iter().find(|p| p.0 == m.id).map_or(String::new(), |p| format!("   {} MS", p.1))));
         ui.c.bar(x + 12, y + 36, 150, 3, m.pose.health / 100.0, GOOD);
         let base = 20 + u32::from(m.id) * 8;

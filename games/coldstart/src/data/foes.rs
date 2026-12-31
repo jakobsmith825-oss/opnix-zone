@@ -252,9 +252,14 @@ impl Kind {
             Build::Crawl => (0.45, 0.2),
             Build::Beast => (0.75 * f.tall / 0.95, 0.22 * f.tall / 0.95),
             Build::Mite => (f.tall * 0.5, if f.great { 0.42 } else { 0.0 }),
-            Build::Tripod => (f.tall - 0.6, 0.75),
-            Build::Flyer => (f.tall * 0.5, f.wide * 0.45),
+            Build::Tripod => (f.tall - 1.0, 0.75),
+            Build::Flyer => match self { Kind::Angel => (1.04, 0.17), Kind::Owl => (0.77, 0.22), Kind::Moth => (0.69, 0.17), Kind::Magpie => (0.42, 0.14), _ => (f.tall * 0.5, f.wide * 0.45) },
         }
+    }
+    /// How far before its feet the head is.
+    pub fn head_ahead(self) -> f32 {
+        let f = self.facts();
+        match f.build { Build::Beast => 0.47 * f.tall, Build::Crawl => 0.4, Build::Tripod => 1.1, Build::Mite => f.tall * 0.4, Build::Flyer if self == Kind::Magpie => 0.28, _ => 0.05 }
     }
     /// It stands about as something else until somebody is close, and no noise wakes it.
     pub fn poses(self) -> bool {

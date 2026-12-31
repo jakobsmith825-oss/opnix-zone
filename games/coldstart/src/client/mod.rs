@@ -634,7 +634,7 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
         if o.n(Set::Seat) == 1 {
             let from = lies.at + Vec3::Y * BEHIND.1;
             let way = -crate::sim::body::look(yaw, pitch - 0.10);
-            let long = game.places.ray(from, way, BEHIND.0).map_or(BEHIND.0, |r| (r.far - 0.4).max(0.6));
+            let long = game.line_past(from, way, BEHIND.0, Some(c.id)).map_or(BEHIND.0, |r| (r.far - 0.4).max(0.6));
             at = from + way * long;
         } else {
             at = lies.out(c.eyes(seat));
@@ -652,7 +652,7 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
         let from = feet + Vec3::Y * 1.5;
         let way = -crate::sim::body::look(yaw, pitch - 0.16);
         let far = STEPS_BACK * oz_core::noise::smooth(g.back);
-        let long = game.places.ray(from, way, far + 0.4).map_or(far, |r| (r.far - 0.4).clamp(0.0, far));
+        let long = game.line(from, way, far + 0.4).map_or(far, |r| (r.far - 0.4).clamp(0.0, far));
         at = at.lerp(from + way * long, oz_core::noise::smooth(g.back));
     }
     if game.hero.down.is_some() { eye.roll += (0.5 - eye.roll) * ease(4.0) } else { let lean = if ridden.is_some() { g.sits.y } else { g.lean }; eye.roll += (lean - eye.roll) * ease(12.0) }
@@ -708,7 +708,7 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
                 // What runs in them comes out behind.
                 fx.pieces(*at, (*at - eye_at).normalize_or(Vec3::Z) * 2.5, 1 + usize::from(*head) * 2, 0.35, &[oz_core::model::Paint::Rust, oz_core::model::Paint::Steel], false);
                 let rgb = if *element == crate::data::stuff::Element::None { [1.0, 0.66, 0.3] } else { element.rgb() }; fx.sparks(*at, (eye_at - *at).normalize_or(Vec3::Y), if *head { 14 } else { 7 }, rgb, 4.4) }
-            News::Struck { at, normal, paint } => fx.struck(*at, *normal, matches!(paint, oz_core::model::Paint::Linen | oz_core::model::Paint::Canvas | oz_core::model::Paint::Oak | oz_core::model::Paint::Wood | oz_core::model::Paint::Planks)),
+            News::Struck { at, normal, paint } => fx.struck(*at, *normal, matches!(paint, oz_core::model::Paint::Linen | oz_core::model::Paint::Canvas | oz_core::model::Paint::Oak | oz_core::model::Paint::Wood | oz_core::model::Paint::Planks), matches!(paint, oz_core::model::Paint::Steel)),
             News::Blast { at, reach, element } => { fx.blast(*at, *reach, *element); let near = 1.0 - (at.distance(game.hero.at) / 30.0).min(1.0); if near > 0.0 { rumble.kick(near, near * 0.6, 0.35) } }
             News::Died2 { at, kind, mine } => {
                 let facts = kind.facts();
@@ -736,7 +736,7 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
             News::Down | News::Curfew => rumble.kick(1.0, 0.4, 0.6),
             News::Level(_) => { fx.rises(game.hero.at, [1.0, 0.72, 0.28]); rumble.kick(0.5, 0.8, 0.5) }
             News::Clean => { fx.sparks(eye_at + eye.dir() * 0.6 - Vec3::Y * 0.2, Vec3::Y, 10, [0.6, 0.85, 1.0], 1.6); rumble.kick(0.0, 0.5, 0.06) }
-            News::Step { surface, loud } => { use oz_core::model::Paint as P; if !matches!(surface, P::Planks | P::Tile | P::Carpet | P::Lino | P::Concrete) && *loud > 0.3 { fx.dust(game.hero.at + Vec3::Y * 0.04 - Vec3::new(game.hero.vel.x, 0.0, game.hero.vel.z) * 0.05, 0.05, loud * 2.5) } }
+            News::Step { surface, loud } => if *loud > 0.3 { fx.thrown_up(*surface, game.hero.at + Vec3::Y * 0.04 - Vec3::new(game.hero.vel.x, 0.0, game.hero.vel.z) * 0.05, 0.05, loud * 2.5, false) }
             News::Rises { at, good } => { fx.rises(*at, if *good { [1.0, 0.8, 0.4] } else { [0.3, 1.0, 0.45] }); fx.flash(*at + Vec3::Y, if *good { [1.0, 0.8, 0.4] } else { [0.3, 1.0, 0.45] }, 1.6, 0.3) }
             News::Flash { at, blinds } => { fx.flash(*at, [0.9, 0.95, 1.0], 9.0, 0.22); fx.hoop(*at, eye_at - *at, 1.6, 0.25, [2.4, 2.6, 3.0]); if *blinds { rumble.kick(0.5, 1.0, 0.3) } }
             News::Robbed(_) => { fx.sparks(eye_at + eye.dir() * 0.7, Vec3::Y, 16, [1.0, 0.8, 0.3], 3.0); rumble.kick(0.6, 0.6, 0.18) }

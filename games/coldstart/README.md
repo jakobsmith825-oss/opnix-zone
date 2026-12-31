@@ -31,7 +31,7 @@ cargo run --release -p coldstart
   before anything is done. Parts are found, bought, made at a bench and traded, and none is ever used up.
 * **Sixty of them, and each has its way.** Every one is introduced when you first see it, with a
   hint. The nesting doll has two more in it. The janitor gets up again unless it was steel or the
-  head. Wallflowers come only while nobody looks; others only while you do. Shoot the gasman while
+  head. Wallflowers come only while you look; others only while nobody does. Shoot the gasman while
   he stands among his friends.
 * **Nobody appears out of nothing.** They are there before you look, or they claw their way out of the
   ground, come down out of the dark or jump out of something, and have to finish that before they can touch you.
@@ -109,6 +109,9 @@ time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n
 To play it from the start as anybody does, use `COLDSTART_SHOW=title` with keys, for instance
 `COLDSTART_KEYS='WAIT*8,ENTER,WAIT*8,ENTER,WAIT*8,UP,WAIT*4,ENTER,WAIT*50,LOOK*25,W*70,E'`. `*` holds a key for
 that many frames, `LOOK` and `BACK` turn right and left, and `COLDSTART_SEED=44` picks the new world.
+`COLDSTART_BOT=7` then lets a bot play on by itself, the number being its luck; `tools/playtest/record.sh` films it
+and finds what flickers. Buttons can be held together: `W+LSHIFT+MOUSE2*20`.
+
 `src/sim/pace.rs` counts how long everybody has walked without anything worth telling and brings the next
 thing. Whatever else you put into the world that is worth stopping for should call `Game::worth_telling`, so
 that it is left alone for a while. A new meeting is an entry in `Meeting` and its facts

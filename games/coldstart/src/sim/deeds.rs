@@ -959,7 +959,7 @@ impl Game {
     }
 
     /// The nearest chest with light rounds in it, on either side of where one piece of the land ends.
-    fn fed_from(&self, at: Vec3) -> Option<(IVec2, u32)> {
+    pub fn fed_from(&self, at: Vec3) -> Option<(IVec2, u32)> {
         let here = chunk_of(at);
         let near = (-1..=1).flat_map(|x| (-1..=1).map(move |z| here + IVec2::new(x, z))).filter_map(|c| Some((c, self.places.changed.get(&c)?)));
         near.flat_map(|(c, k)| k.placed.iter().map(move |p| (c, p)))
