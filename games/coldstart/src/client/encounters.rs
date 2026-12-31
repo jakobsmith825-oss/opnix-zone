@@ -328,7 +328,7 @@ fn one(st: &mut Stage, s: &Shown) {
             st.with(5, key("a shawl"), on, Vec3::Y * 1.2, || b().cone(P::Violet, [0.0; 3], [0.02, 0.02, 0.02]).cone(P::Purple, [0.0, 0.1, 0.02], [0.72, 0.6, 0.6]));
             let k = if e.act == Waits || e.over() { 1.0 } else { f32::from(e.n[0].max(0)) / 100.0 };
             let l = st.with(1, key("lantern"), on, Vec3::new(0.16, 1.12, -0.5), lantern);
-            if k > 0.0 { st.fx.flame(l, 0.05 + 0.08 * k, st.dt * 0.5); st.lit(l + Vec3::Y * 0.3, [1.0, 0.6, 0.25], (0.25 + 1.2 * k) * (1.0 + 0.1 * (now * 11.0).sin()), 6.0 + 9.0 * k) }
+            if k > 0.0 { st.fx.flame(l, 0.05 + 0.08 * k, st.dt * 0.5); st.lit(l + Vec3::Y * 0.2 + ahead * 0.8, [1.0, 0.6, 0.25], (0.15 + 0.4 * k) * (1.0 + 0.1 * (now * 11.0).sin()), 6.0 + 9.0 * k) }
         }
         Meeting::TenPaces => if !turned {
             let s = match e.act { Turns => bodies::stands().set(ARM_R, 1.5, 0.0, 0.0), Begun => bodies::stands().set(ARM_R, 0.35, 0.0, 0.35).set(FORE_R, 0.5, 0.0, 0.0), _ => bodies::stands() };

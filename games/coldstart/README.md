@@ -127,7 +127,7 @@ that it is left alone for a while. A new meeting is an entry in `Meeting` and it
 (`src/data/encounters.rs`), one function with its rules (`src/sim/encounters/`), what can be used of it
 (`Game::handles`) and its picture (`src/client/encounters.rs`); it must end by itself. `tests/encounters.rs`
 plays each of them to every end, leaves each of them alone, and walks through several worlds with a watch in
-its hand. `COLDSTART_SHOW=meet:x,z,yaw,pitch,n,fate,seconds,used,metres` shows the n-th of them.
+its hand. `COLDSTART_SHOW=meet:x,z,yaw,pitch,n,fate,seconds,used,metres,hour,back` shows the n-th of them.
 
 Whatever flies, looks or strikes asks `Game::line`, `Game::sees` or `Game::between` (`src/sim/cover.rs`) what is
 in its way: they know cars and the train too, where `Places::ray` and `Places::sees` know only what stands

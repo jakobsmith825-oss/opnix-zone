@@ -102,8 +102,9 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             e.mind.wait = 1000.0;
         }
     }
-    // `meet:x,z,yaw,pitch,n,fate,seconds,used,metres,hour`: the n-th of those that come one's way, so many
+    // `meet:x,z,yaw,pitch,n,fate,seconds,used,metres,hour,back`: the n-th of those that come one's way, so many
     // metres ahead, after so many seconds, when so many of its handles have been used, one a second.
+    // What goes by begins so many metres back along its way.
     if &*name == "meet" {
         use crate::{data::encounters::Meeting, sim::{Input, game::Ask}};
         g.first_fell = true;
@@ -116,7 +117,10 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         let p = g.hero.at + Vec3::new(f.x, 0.0, f.y) * at(8, 6.0);
         let p = Vec3::new(p.x, g.places.ground(p.x, p.z), p.z);
         // What goes by goes across.
-        let id = g.begin_encounter(what, p, Some((Vec2::new(p.x - f.y * 40.0 + f.x * 8.0, p.z + f.x * 40.0 + f.y * 8.0), Some(at(5, 0.0) as u8))));
+        let to = Vec2::new(p.x - f.y * 40.0 + f.x * 8.0, p.z + f.x * 40.0 + f.y * 8.0);
+        let p = p - Vec3::new(to.x - p.x, 0.0, to.y - p.z).normalize_or_zero() * at(10, 0.0);
+        let p = Vec3::new(p.x, g.places.ground(p.x, p.z), p.z);
+        let id = g.begin_encounter(what, p, Some((to, Some(at(5, 0.0) as u8))));
         let (here, yaw, mut used) = (g.hero.at, g.hero.yaw, 0.0);
         for n in 0..(at(6, 1.0) * 60.0) as u32 {
             g.step(&Input { yaw, ..Input::default() });
