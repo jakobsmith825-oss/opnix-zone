@@ -19,10 +19,13 @@ cargo run --release -p coldstart
 * **Somebody called Marrow** walked out last winter to find the sun, and talks to you over the radio
   while you follow: seven chapters, each with a place to arrive at, a piece of the sun at the end of
   it and a leaf in your journal (**PAGES**, THE ROAD). It has an end, and somebody new by the fire.
-* **Days and curfews.** By day you loot. When the siren goes there is a minute to find four walls:
-  board the windows, put out the lamps, keep low. Behind the boards there is a bench, a stove,
-  a guitar and a lot to mend. Some nights are not like the others: a red one, fog, falling
-  stars, hounds, a quiet one, an aurora.
+* **The black.** It is always dark, but there is worse: a wall of black, kilometres deep, that goes over
+  the land from north to south again and again. You see it stand on the edge of the world long before it
+  is there, it is on your map, and what hunts comes with it. Sit it out behind boards with the lamps out
+  (a bench, a stove, a guitar and a lot to mend), get in a car and drive south before it, or drive
+  through it and have it short. Some bring something else: fog, hounds, falling stars.
+* **Cars go far.** A tank lasts for a very long way, and a car that runs keeps everybody in it warm and
+  charged. There is much more fuel about.
 * **Guns nobody has seen before.** Ten makers, eleven kinds, five rarities, and parts that decide
   how each one looks, sounds and behaves. Blades block, throw blows back and never run dry.
 * **Every gun can be worked on**, anywhere: seven places on it take more than forty parts (sights, muzzles,

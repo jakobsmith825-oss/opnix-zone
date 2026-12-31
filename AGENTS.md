@@ -128,7 +128,9 @@ dropped), and keeps its files in a folder of its own under
 ## Before you say it is done
 
 1. `cargo test -p <crate>` for what you touched, and
-   `cargo clippy -p <crate> --all-targets`. Add a test for what you fixed or made.
+   `cargo clippy -p <crate> --all-targets`. Add a test for what you fixed or made; where it is
+   something that must never be, make it a law and let hands at random play against it
+   ([docs/CHECKING_A_GAME.md](docs/CHECKING_A_GAME.md), part 5).
 2. **Run it and look.** Compiling proves little: shaders are only compiled when they are on
    screen. Without a display:
 
