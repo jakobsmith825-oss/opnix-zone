@@ -103,6 +103,8 @@ local function back()
     busy = 0.11
     sound.play("click", nil, 0.5)
 end
+--- At the desk: the first of them.
+function preview() build(1) end
 function start()
     build(now)
     while true do

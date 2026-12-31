@@ -124,7 +124,7 @@ fn bodies_fall_and_roll_and_are_pushed() {
 fn a_mover_carries_who_stands_on_it() {
     let mut e = with(|_, m| {
         m.add(1, Node::new(Kind::Mover, "Lift").put(0.0, 0.2, 6.0).with("size", [3.0, 0.4, 3.0]).with("path", vec![Vec3::ZERO, Vec3::new(5.0, 3.0, 0.0)]).with("rest", 1.0).with("way", "once"));
-        m.nodes.iter_mut().find(|n| n.name == "Start").unwrap().place.at.y = 0.6;
+        m.nodes.iter_mut().find(|n| n.kind == Kind::Start).unwrap().place.at.y = 0.6;
     });
     run(&mut e, 300);
     let h = at(&e, "Hero");
@@ -1025,4 +1025,20 @@ fn a_property_can_be_read_though_a_function_has_its_name() {
     run(&mut e, 3);
     assert_eq!((var(&e, "Lift", "goes"), var(&e, "Lift", "now"), var(&e, "Lift", "far")), ("true".into(), "false".into(), "5".into()));
     assert!(var(&e, "Lift", "wrong").contains("no function 'nothing'"), "{}", var(&e, "Lift", "wrong"));
+}
+
+#[test]
+fn who_makes_a_game_sees_who_will_play() {
+    let mut p = Project::fresh("TRY");
+    // (One that would bring in the scene it stands in is left alone.)
+    let main = p.scenes.get_mut("main").unwrap();
+    main.add(1, Node::new(Kind::Start, "Round").with("scene", "main"));
+    let mut s = Stage::new(Arc::new(p), 1);
+    s.open("main");
+    let before = s.lives.len();
+    s.show_players();
+    let kinds: Vec<Kind> = s.lives.values().skip(before).map(|l| l.node.kind).collect();
+    assert_eq!(kinds, [Kind::Walker, Kind::Robot], "the player, without their camera");
+    let start = s.lives.values().find(|l| l.node.kind == Kind::Start).unwrap().spot.at;
+    assert_eq!(s.lives.values().find(|l| l.node.kind == Kind::Walker).unwrap().spot.at, start);
 }

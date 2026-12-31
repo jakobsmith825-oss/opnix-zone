@@ -9,10 +9,9 @@ local track = use("track")
 local over = false
 local list = {}
 
-function start()
-    -- How many rivals there are depends on who came.
-    while #players() == 0 do wait(0) end
-    for i = 1, math.max(0, rivals - #players() + 1) do
+--- Rivals at the start: how many there are depends on who came.
+local function line_up(people)
+    for i = 1, math.max(0, rivals - people + 1) do
         local k = (#track.road - 1 - math.floor((i - 1) / 2)) % #track.road + 1
         local at, to = track.road[k], track.road[k % #track.road + 1]
         local across = (to - at):unit():cross(vec(0, 1, 0))
@@ -22,6 +21,13 @@ function start()
         car:find("Look").color = color(inks[(i - 1) % #inks + 1])
         car.skill = 0.87 + i * 0.022
     end
+end
+--- At the desk: as they stand for one who plays alone.
+function preview() line_up(1) end
+
+function start()
+    while #players() == 0 do wait(0) end
+    line_up(#players())
     for i = 3, 1, -1 do
         big = tostring(i)
         sound.play("click", nil, 1, 0.8)

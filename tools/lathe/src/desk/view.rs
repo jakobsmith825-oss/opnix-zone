@@ -161,7 +161,30 @@ impl Desk {
         if self.orbit.flat && self.orbit.pitch.abs() < 0.1 {
             return snap(self.orbit.at.with_z(0.0));
         }
-        snap(self.ground_at(self.pane.center()).unwrap_or(self.orbit.at))
+        // (Players that are only shown are no ground, and nothing is put into what stands there already.)
+        let shown: Vec<Id> = self.stage.iter().flat_map(|s| s.2.lives.iter()).filter(|(_, l)| l.node.kind == Kind::Walker).map(|(id, _)| *id).collect();
+        self.free_from(snap(self.ground_but(self.pane.center(), &shown).unwrap_or(self.orbit.at)), 1.0)
+    }
+    /// A place next to a node of the scene where nothing stands yet, as high as it is.
+    pub(super) fn free_beside(&self, id: Id) -> Vec3 {
+        const GAP: f32 = 0.5;
+        let Some(l) = self.live(id) else { return self.orbit_ground() };
+        let (a, b) = bounds(l, &self.project);
+        let wide = ((b - a) * l.spot.size).x.abs();
+        self.free_from(l.spot.at + Vec3::X * (wide + GAP), wide + GAP)
+    }
+    /// The first place from here to the right, in steps, where nothing stands.
+    fn free_from(&self, mut at: Vec3, step: f32) -> Vec3 {
+        const NEAR: f32 = 0.9;
+        const MOST: usize = 24;
+        let taken = |at: Vec3| self.stage.iter().flat_map(|s| s.2.lives.values()).any(|l| !matches!(l.node.kind, Kind::Group | Kind::Sky | Kind::Grid | Kind::Land) && !l.node.kind.flat() && (l.spot.at - at).with_y(0.0).length() < NEAR && (l.spot.at.y - at.y).abs() < 2.0 * NEAR);
+        for _ in 0..MOST {
+            if !taken(at) {
+                break;
+            }
+            at.x += step.max(NEAR);
+        }
+        at
     }
     /// What lies under a point of the screen.
     fn ground_at(&self, p: Pos2) -> Option<Vec3> {
@@ -232,6 +255,7 @@ impl Desk {
             gizmo::floor(&painter, &lens, self.orbit.at, self.orbit.far * 1.6, self.orbit.flat && self.orbit.pitch.abs() < 0.1);
             self.signs(&painter, &lens);
         }
+        self.building_note(&painter);
         // A grid that is chosen is laid by hand.
         let grid = self.node().filter(|n| n.kind == Kind::Grid).cloned();
         if let Some(g) = grid {
@@ -481,6 +505,15 @@ impl Desk {
                         theme::tick(ui, on);
                         ui.label(word).tip(about);
                     });
+                }
+                let mut on = self.ahead.on;
+                ui.horizontal(|ui| {
+                    theme::tick(ui, &mut on);
+                    ui.label("What scripts build").tip("What a script's `preview` spawns and lays, shown before the game runs");
+                });
+                if on != self.ahead.on {
+                    self.ahead.on = on;
+                    self.stage = None;
                 }
             });
             if theme::press(ui, Icon::Kind(Kind::Menu), "Screen", Press::Quiet).tip("Lay out what is on the screen: numbers, bars, menus (B)").clicked() {

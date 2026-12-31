@@ -3,6 +3,7 @@
 //! an [`Edit`]; that is all there is to undo, to a game that is changed while it runs, and to
 //! building it with friends.
 
+mod ahead;
 mod code;
 mod debug;
 mod ears;
@@ -113,6 +114,8 @@ pub struct Desk {
     open: BTreeMap<Shelf, String>,
     /// The scene as the view has it.
     stage: Option<(Arc<Project>, String, Stage)>,
+    /// What scripts have built in it already.
+    ahead: ahead::Ahead,
     drawer: Drawer,
     orbit: Orbit,
     gizmo: Gizmo,
@@ -191,7 +194,7 @@ impl Drop for Desk {
 impl Desk {
     fn new() -> Self {
         Self {
-            project: Arc::new(Project::fresh("My game")), folder: None, history: History::default(), edition: 0, heard: None, queue: Vec::new(), unsaved: None, space: Space::Scene, scene: "main".into(), chosen: Vec::new(), trail: Vec::new(), open: BTreeMap::new(), stage: None,
+            project: Arc::new(Project::fresh("My game")), folder: None, history: History::default(), edition: 0, heard: None, queue: Vec::new(), unsaved: None, space: Space::Scene, scene: "main".into(), chosen: Vec::new(), trail: Vec::new(), open: BTreeMap::new(), stage: None, ahead: Default::default(),
             drawer: Drawer::default(), orbit: Orbit::default(), gizmo: Gizmo { step: 0.5, ..Gizmo::default() }, pane: egui::Rect::NOTHING, window: egui::Vec2::ONE, boxed: false, session: None, halted: false, held: false, log: Vec::new(), note: None, hear: Vec::new(), ears: Default::default(), loud: (1.0, None, false),
             leave: None, clipboard: Vec::new(), tree: Default::default(), view: Default::default(), arrange: Default::default(), screen: Default::default(), seek: None, ship: Default::default(), cost: Default::default(), parts: Default::default(), tabs: Default::default(), keys: None, gallery: None, flip: false, words: None, stroke: false, code: Default::default(), bug: Default::default(), model: Default::default(), sprite: Default::default(), sound: Default::default(), song: Default::default(), tiles: Default::default(),
             game: Default::default(), help: Default::default(), home: Default::default(), pad: Default::default(), clock: 0.0, dressed: false, output: false,
@@ -473,6 +476,10 @@ impl Desk {
         let quiet = |s: &Shelf| matches!(s, Shelf::Scripts | Shelf::Sounds | Shelf::Songs);
         let things = edits.iter().any(|e| matches!(e, Edit::Thing { shelf, .. } if !quiet(shelf)));
         let mut anew = true;
+        // (Another player stands at a start, or the player is not what they were.)
+        let players = edits.iter().any(|e| matches!(e, Edit::Node { scene, node, .. } if *scene == self.scene && node.kind == oz_lathe::kinds::Kind::Start
+            && self.stage.as_ref().is_some_and(|s| s.2.lives.values().any(|l| l.from.1 == node.id && *l.from.0 == **scene && l.node.get("scene") != node.get("scene")))));
+        let fits = fits && !players;
         if let Some((held, _, stage)) = self.stage.as_mut().filter(|_| fits)
             && stage.follow(self.project.clone(), edits)
         {
@@ -575,6 +582,10 @@ impl Desk {
         }
         let mut stage = Stage::new(self.project.clone(), 1);
         stage.open(&self.scene);
+        if let Some(made) = self.ahead.of(&self.scene) {
+            stage.show(made);
+        }
+        stage.show_players();
         // (Or nothing would be found under the hand.)
         stage.solidify();
         stage.cues.clear();
@@ -796,6 +807,7 @@ fn tend(mut desk: NonSendMut<Desk>, mut work: ResMut<Workshop>, mut kit: Kit, ti
         }
         return;
     }
+    d.build_ahead(dt);
     let began = std::time::Instant::now();
     d.staged();
     d.parts.note("staged", began);

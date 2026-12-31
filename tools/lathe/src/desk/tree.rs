@@ -123,7 +123,7 @@ fn node_acts(ui: &mut egui::Ui, n: &Node, p: &oz_lathe::project::Project) -> Opt
             }
         }
         if i == 2 {
-            if let Some(scene) = Some(n.text("scene")).filter(|s| n.kind == Kind::Scene && p.scenes.contains_key(s)) && parts::act(ui, "Open its scene").clicked() {
+            if let Some(scene) = Some(n.text("scene")).filter(|s| matches!(n.kind, Kind::Scene | Kind::Start | Kind::Spawner) && p.scenes.contains_key(s)) && parts::act(ui, if n.kind == Kind::Start { "Open the player's scene" } else { "Open its scene" }).clicked() {
                 deed = Some(Deed::Drop(0, Carried(Shelf::Scenes, scene)));
             }
             parts::more(ui, "Make it another kind", |ui| {
@@ -765,11 +765,15 @@ impl Desk {
         let Some(scene) = self.sheet() else { return };
         // (What is dropped into the view goes to the top; what is added goes into the chosen one.)
         let top = scene.top().map_or(0, |t| t.id);
-        let under = if at.is_some() { top } else { self.node().map_or(top, |n| n.id) };
+        // (And beside it when it is one more of the same: a box inside a box would not be seen.)
+        let seen = |k: Kind| k.solid() || matches!(k, Kind::Model | Kind::Sprite | Kind::Robot);
+        let beside = self.node().filter(|n| at.is_none() && seen(node.kind) && n.kind == node.kind && n.parent != 0).map(|n| (n.parent, n.id));
+        let under = if at.is_some() { top } else { beside.map_or_else(|| self.node().map_or(top, |n| n.id), |b| b.0) };
+        let at = at.or_else(|| beside.map(|b| self.free_beside(b.1)));
         let on = scene.spot(under);
         if let Some(at) = at.or_else(|| (under == top && node.kind.facts().group != Group::Screen).then(|| self.orbit_ground())) {
             // Boxes have their place in the middle; new ones stand on the ground all the same.
-            let half = if matches!(node.kind, Kind::Solid | Kind::Body | Kind::Zone | Kind::Mover) { node.vec("size").y * 0.5 } else { 0.0 };
+            let half = if beside.is_some() { 0.0 } else if matches!(node.kind, Kind::Solid | Kind::Body | Kind::Zone | Kind::Mover) { node.vec("size").y * 0.5 } else { 0.0 };
             node.place.at = on.inward(at + glam::Vec3::Y * half);
         }
         self.plant(vec![node], under);

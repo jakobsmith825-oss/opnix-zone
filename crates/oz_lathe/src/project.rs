@@ -149,7 +149,7 @@ impl Project {
         let mut main = Scene::new(Node::new(Kind::Group, "Main"));
         main.add(1, Node::new(Kind::Sky, "Sky"));
         main.add(1, Node::new(Kind::Solid, "Ground").put(0.0, -0.5, 0.0).with("size", [40.0, 1.0, 40.0]).with("color", "#5a9a44").with("surface", "ground"));
-        main.add(1, Node::new(Kind::Start, "Start").put(0.0, 0.1, 6.0).with("scene", "hero"));
+        main.add(1, Node::new(Kind::Start, "Player start").put(0.0, 0.1, 6.0).with("scene", "hero"));
         p.scenes.insert("main".into(), main);
         for s in crate::assets::PRESETS {
             p.sounds.insert(s.into(), Sound::preset(s, 0));

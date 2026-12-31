@@ -69,7 +69,7 @@ pub fn chapter(title: &str) -> Option<&'static Chapter> {
 
 /// What the words of Godot's scripts are called here.
 pub const GODOT_WORDS: &[(&str, &str)] = &[
-    ("_ready", "start"), ("_process, _physics_process", "tick"), ("await", "wait"), ("@export", "export"),
+    ("_ready", "start"), ("@tool", "preview"), ("_process, _physics_process", "tick"), ("await", "wait"), ("@export", "export"),
     ("get_node, $Name", "Node.find"), ("get_parent", "Node.parent"), ("get_children", "Node.kids"),
     ("add_child, instantiate", "world.spawn"), ("queue_free", "Node.remove"),
     ("get_nodes_in_group", "world.all"), ("is_in_group", "Node.is"), ("add_to_group", "Node.join"),
@@ -107,6 +107,8 @@ pub const CHAPTERS: &[Chapter] = &[
 - Right-click the zone, Make a scene of it. Now drag that scene from the shelf as often as you like.
 - Add a `Label` to have words on the screen: `Show a number on the screen`.
 - LATHE, Make a program of it: one file to give to your friends.
+# Who plays
+The player is a scene too: hero, to begin with. `Start` says where they come in and which scene they are, and the one you see there is only shown. Right-click the start, Open the player's scene, to change how they look, run and jump. Take the start away, and nobody comes.
 # Nodes
 A scene is a tree of nodes, and each does one thing: a `Solid` is a block, a `Lamp` shines, a `Zone` notices who comes in. Choose one and the right side shows everything there is to change about it. Point at a name to read what it does.
 # Scenes in scenes
@@ -532,6 +534,24 @@ function tick(dt)
         end
     end
 end
+", ..PAGE
+    },
+    Chapter {
+        title: "See what a script builds", brief: "A level a script makes, seen before you press Play", also: "tool @tool editor preview procedural generate generated world empty invisible missing not there wysiwyg", on: Kind::Grid,
+        text: "What you place by hand looks in the view as it does in the game. What a script makes is not there before the game runs, unless the script has a function `preview`: that one runs by itself while you build, whenever something was changed, and what it spawns and lays stands in the view. Nothing of it is saved. Let `start` and `preview` call the same function, and both look the same. View, What scripts build turns it off.",
+        code: "\
+--- A round tower of blocks.
+high = export(\"high\", 8, \"How many blocks high.\", 1, 60)
+local function build()
+    for y = 0, high - 1 do
+        for i = 0, 23 do
+            local at = vec(0, y, -4):turned(vec(0, i * 15, 0))
+            self:put(vec(math.round(at.x), y, math.round(at.z)), if y % 3 == 2 then \"wood\" else \"brick\")
+        end
+    end
+end
+function start() build() end
+function preview() build() end
 ", ..PAGE
     },
     Chapter {

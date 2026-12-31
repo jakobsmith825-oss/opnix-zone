@@ -364,6 +364,7 @@ A jointed robot that runs, jumps and falls by itself when it stands in a walker.
 ## Start
 
 Where players come in. Each gets the scene, on a place of their own beside the others.
+ Who stands here while you build is only shown: change them in that scene.
 
 *In Godot: MultiplayerSpawner.*
 

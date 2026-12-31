@@ -30,6 +30,7 @@ use std::{
 pub const HOOKS: &[(&str, &str, &str)] = &[
     ("start", "", "Once, when the node is there. What stands in it has started before."),
     ("tick", "dt: number", "Sixty times a second. `dt` is the time that has passed. The only place where `wait` cannot be used."),
+    ("preview", "", "At the desk instead of `start`, whenever something was changed: what it spawns and lays is seen in the view, as it will be when the game runs. It is only shown, never saved.\n`function preview() build() end`"),
     ("joined", "player: Player", "Somebody plays from now on. Called for everybody at the beginning too, on every node that has it."),
     ("left", "player: Player", "Somebody is gone. Called on every node that has it."),
 ];
@@ -156,6 +157,8 @@ pub struct Cx {
     laters: RefCell<Vec<Later>>,
     glides: RefCell<Vec<Glide>>,
     broken: RefCell<HashSet<Id>>,
+    /// Nobody plays: only what scripts show at the desk is made.
+    maker: Cell<bool>,
     /// All nodes up to this number have been given their minds.
     seen: Cell<Id>,
     clock: Cell<f32>,
@@ -422,7 +425,7 @@ impl Cx {
         let mut order = Vec::new();
         tops.iter().for_each(|t| down(*t, &kids, &mut order));
         for id in order {
-            self.call(lua, id, "start", MultiValue::new());
+            self.call(lua, id, if self.maker.get() { crate::preview::HOOK } else { "start" }, MultiValue::new());
         }
     }
 
@@ -789,7 +792,7 @@ impl Heart {
         let cx = Rc::new(Cx {
             stage: RefCell::new(Stage::new(project, seed)), now: Cell::new(0), hears: RefCell::default(), saves: RefCell::new((saves, false)), said: RefCell::default(), codes: RefCell::default(), shared: RefCell::default(),
             minds: RefCell::default(), handles: RefCell::default(), faces: RefCell::default(), methods: RefCell::default(), sleepers: RefCell::default(), laters: RefCell::default(), glides: RefCell::default(),
-            broken: RefCell::default(), seen: Cell::new(0), clock: Cell::new(0.0), deep: Cell::new(0), until: Cell::new(None), books: RefCell::default(), watch: Watch::default(),
+            broken: RefCell::default(), maker: Cell::new(false), seen: Cell::new(0), clock: Cell::new(0.0), deep: Cell::new(0), until: Cell::new(None), books: RefCell::default(), watch: Watch::default(),
         });
         lua.set_app_data(cx.clone());
         if let Err(e) = Self::furnish(&lua, &cx) {
@@ -802,6 +805,39 @@ impl Heart {
         let heart = Self { lua, cx };
         heart.compile(|_| true);
         heart
+    }
+
+    /// One in which nobody plays: see [`crate::preview`].
+    pub(crate) fn maker(project: Arc<Project>) -> Self {
+        let heart = Self::new(project, 1, BTreeMap::new(), false);
+        heart.cx.maker.set(true);
+        heart
+    }
+    /// Opens a scene and lets its scripts begin to build. Gives the last number of a node that was
+    /// there before.
+    pub(crate) fn begin_preview(&self, scene: &str) -> Id {
+        self.open(scene);
+        self.cx.stage.borrow().built()
+    }
+    /// Whether something still builds. What happens again and again does not count.
+    pub(crate) fn busy(&self) -> bool {
+        let cx = &self.cx;
+        !cx.sleepers.borrow().is_empty() || !cx.glides.borrow().is_empty() || cx.laters.borrow().iter().any(|l| l.what.as_ref().is_none_or(|w| w.1 <= 0.0))
+    }
+    /// So much time goes by for it, without physics.
+    pub(crate) fn go_on_preview(&self) {
+        self.cx.clock.set(self.cx.clock.get() + DT);
+        self.due(DT);
+        self.cx.born(&self.lua);
+        self.happen();
+    }
+    /// What has become of it.
+    pub(crate) fn end_preview(self) -> (Stage, Vec<Said>) {
+        self.cx.labels();
+        let project = self.cx.stage.borrow().project.clone();
+        let mut stage = self.cx.stage.replace(Stage::new(project, 1));
+        stage.finish_filling(true);
+        (stage, self.cx.said.take())
     }
 
     /// Puts in everything scripts can use.
@@ -1161,7 +1197,7 @@ impl Heart {
                 self.cx.stage.borrow_mut().remove(to);
                 continue;
             }
-            if !self.cx.stage.borrow().lives.contains_key(&to) {
+            if self.cx.maker.get() || !self.cx.stage.borrow().lives.contains_key(&to) {
                 continue;
             }
             let args = args.into_iter().filter_map(|a| api::told(&self.lua, a).ok()).collect();

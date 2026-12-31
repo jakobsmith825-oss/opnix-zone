@@ -479,6 +479,7 @@ kinds! {
     }], signals [];
 
     /// Where players come in. Each gets the scene, on a place of their own beside the others.
+    /// Who stands here while you build is only shown: change them in that scene.
     Start in Play, godot "MultiplayerSpawner", props [props! {
         /// What a player is: a scene, usually with a `Walker` on top.
         scene: Sort::Of(Shelf::Scenes) => "",

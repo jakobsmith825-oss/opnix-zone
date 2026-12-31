@@ -15,6 +15,7 @@ scripts and co-op, without a screen. The design is in `docs/LATHE.md`.
   finding the way over it.
 * [`eye`] - what each player sees it from.
 * [`api`], [`script`] - what scripts can call, and the engine that runs them.
+* [`preview`] - what scripts build at the desk already, before anybody plays.
 * [`debug`] - stopping a game in the middle of a line, and looking around in it.
 * [`net`] - what goes between the host and guests.
 * [`guide`], [`book`] - the manual: what is told, and what is listed, made from all of the above.
@@ -1736,6 +1737,57 @@ A guest's side: shows what the host reports.
 * `pub fn stepped(&mut self, stage: &mut Stage, seat: u8, step: u32)` - After a step of my own walker: where it is now is remembered, and put right a little.
 
 
+## `oz_lathe::preview`
+
+What scripts build before a game begins, for whoever makes it: a script that has a function
+`preview` runs it at the desk, by itself and beside everything else, and what it spawned and laid
+stands in the view. It is only shown: nothing of it gets into the project.
+
+```rust
+pub const HOOK: &str = "preview";
+```
+
+The function that builds what is shown.
+
+```rust
+pub struct Preview {
+    /// Nodes that were spawned, those they stand in first.
+    pub nodes: Vec<Node>,
+    /// Grids, as they were laid.
+    pub laid: Vec<(Id, Laid, Option<Light>)>,
+    /// How models hold their limbs.
+    pub acting: Vec<(Id, Acting)>,
+    /// Words in the world with variables in them, as they are with those. (Often that is nothing yet.)
+    pub words: Vec<(Id, String)>,
+    /// What went wrong, and what was printed.
+    pub said: Vec<Said>,
+    // and private fields
+}
+```
+
+What a scene's scripts have built.
+
+* `pub fn like(&self, other: &Self) -> bool` - Whether it looks the same as another one.
+
+```rust
+pub fn builds(text: &str) -> bool
+```
+
+Whether a script builds something at the desk.
+
+```rust
+pub fn wanted(project: &Project, scene: &str) -> bool
+```
+
+Whether there is anything to run for this scene.
+
+```rust
+pub fn make(project: Arc<Project>, scene: &str, stop: &AtomicBool) -> Preview
+```
+
+Runs it. It may take seconds, so not where somebody waits for a picture; `stop` ends it early.
+
+
 ## `oz_lathe::project`
 
 A whole game as data, and the folder it is kept in: one readable file for each scene, model,
@@ -2437,6 +2489,7 @@ A game that runs.
 * `pub fn finish(&mut self, won: bool, words: String)` - It is over. Only the first time counts.
 * `pub fn signal(&mut self, to: Id, name: &str, args: Vec<Told>)` - Something happened to a node.
 * `pub fn grow(&mut self, scene: &str, place: Place, parent: Id, owner: Option<u8>, deep: usize) -> Option<Id>` - Puts in a scene: all of its nodes, in `parent`. Gives the one on top.
+* `pub fn show_players(&mut self)` - Whoever makes a game sees who will play: what each `Start` brings in stands there already. Only for looking at; a game that runs brings its players in by itself.
 * `pub fn plant(&mut self, node: Node, parent: Id, from: (Arc<str>, Id), owner: Option<u8>) -> Id` - Puts in one node.
 * `pub fn plant_as(&mut self, id: Id, mut node: Node, parent: Id, from: (Arc<str>, Id), owner: Option<u8>)` - The same with a number somebody else gave it.
 * `pub fn remove(&mut self, id: Id)` - Takes a node away, with everything in it.

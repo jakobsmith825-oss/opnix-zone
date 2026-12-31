@@ -451,6 +451,12 @@ local function begin(old, risen)
     if not old then screen.say(if free then "BUILD WHATEVER YOU LIKE" else "DAY 1", "#ffd860") end
 end
 
+--- At the desk: an island as it may be, on a bright morning.
+function preview()
+    rise()
+    herd(14)
+end
+
 function start()
     -- One is there already, to be seen behind the menu.
     local kept = save.get("isle")

@@ -9,6 +9,7 @@
 //!   finding the way over it.
 //! * [`eye`] - what each player sees it from.
 //! * [`api`], [`script`] - what scripts can call, and the engine that runs them.
+//! * [`preview`] - what scripts build at the desk already, before anybody plays.
 //! * [`debug`] - stopping a game in the middle of a line, and looking around in it.
 //! * [`net`] - what goes between the host and guests.
 //! * [`guide`], [`book`] - the manual: what is told, and what is listed, made from all of the above.
@@ -29,6 +30,7 @@ pub mod kit;
 pub mod laid;
 pub mod moves;
 pub mod net;
+pub mod preview;
 pub mod project;
 pub mod scene;
 pub mod script;

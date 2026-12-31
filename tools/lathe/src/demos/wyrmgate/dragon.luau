@@ -16,10 +16,16 @@ local function prey()
     end
 end
 
-function start()
-    -- Asleep: the head lies on the ground, the wings are folded.
+--- Asleep: the head lies on the ground, the wings are folded.
+local function lie_down()
     look:bend("neck", vec(-78, 24, 0))
     look:bend("head", vec(48, 0, 0))
+end
+--- At the desk it sleeps too.
+function preview() lie_down() end
+
+function start()
+    lie_down()
     look:on("cue", function(name, clip)
         if name == "step" then
             sound.play("land", self.at, 0.7, 0.6)

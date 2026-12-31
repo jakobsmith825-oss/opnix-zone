@@ -527,6 +527,27 @@ impl Stage {
         self.furnish(scene, id, owner, deep);
         Some(id)
     }
+    /// Whoever makes a game sees who will play: what each `Start` brings in stands there already. Only
+    /// for looking at; a game that runs brings its players in by itself.
+    pub fn show_players(&mut self) {
+        let home = self.scene.clone();
+        for start in self.all_of(&[Kind::Start]) {
+            let scene = self.lives[&start].node.text("scene");
+            let Some(top) = self.grow(&scene, Place::default(), start, None, 0) else { continue };
+            let all = self.branch(top);
+            // (A scene that would stand in itself is not shown twice.)
+            if all.iter().any(|id| *self.lives[id].from.0 == *home) {
+                self.remove(top);
+                continue;
+            }
+            // What only the player sees and hears is not part of the place.
+            for id in all {
+                if self.lives.get(&id).is_some_and(|l| l.node.kind.flat() || matches!(l.node.kind, Kind::Camera | Kind::Sound | Kind::Timer | Kind::Sky)) {
+                    self.remove(id);
+                }
+            }
+        }
+    }
     /// Everything in a scene but what stands on top, which is there already.
     fn furnish(&mut self, scene: &str, top: Id, owner: Option<u8>, deep: usize) {
         let project = self.project.clone();
@@ -857,7 +878,7 @@ impl Stage {
         }
     }
     /// Sees to grids where much was filled in, once it is over or at once with `now`.
-    fn finish_filling(&mut self, now: bool) {
+    pub(crate) fn finish_filling(&mut self, now: bool) {
         for id in self.of(Kind::Grid).to_vec() {
             let Some(l) = self.lives.get_mut(&id).filter(|l| l.ground.calm > 0) else { continue };
             l.ground.calm = if now { 0 } else { l.ground.calm - 1 };
@@ -875,6 +896,25 @@ impl Stage {
             self.brighten(id);
             // (Not left out for being many: those who play along need every one.)
             self.cues.push(Cue { only: None, what: Show::Pieces(id, pieces) });
+        }
+    }
+    /// The last number a node of the scene itself has: what came later was put in while it ran.
+    pub(crate) fn built(&self) -> Id {
+        self.built - 1
+    }
+    /// A grid is like this now, and lit like this if somebody has worked it out already.
+    pub(crate) fn relay(&mut self, id: Id, laid: Laid, light: Option<Light>) {
+        let project = self.project.clone();
+        let Some(l) = self.lives.get_mut(&id).filter(|l| l.laid.is_some()) else { return };
+        l.ground.rough.extend(l.laid.iter().flat_map(Laid::pieces).chain(laid.pieces()));
+        (l.laid, l.look) = (Some(laid), l.look + 1);
+        l.natures = laid::natures(project.tiles_of(l.node.word("tiles")), |s| project.sprites.get(s));
+        match light {
+            Some(light) => {
+                l.light = Some(light);
+                l.marks.values_mut().for_each(|m| *m += 1);
+            }
+            None => self.brighten(id),
         }
     }
     /// Works out the light of a grid anew, if it has any.

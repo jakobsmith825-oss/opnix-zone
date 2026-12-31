@@ -20,6 +20,8 @@ end
 
 * `function start()` - Once, when the node is there. What stands in it has started before.
 * `function tick(dt: number)` - Sixty times a second. `dt` is the time that has passed. The only place where `wait` cannot be used.
+* `function preview()` - At the desk instead of `start`, whenever something was changed: what it spawns and lays is seen in the view, as it will be when the game runs. It is only shown, never saved.
+`function preview() build() end`
 * `function joined(player: Player)` - Somebody plays from now on. Called for everybody at the beginning too, on every node that has it.
 * `function left(player: Player)` - Somebody is gone. Called on every node that has it.
 
