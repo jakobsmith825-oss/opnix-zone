@@ -27,6 +27,18 @@ pub type PartId = u32;
 ```
 
 ```rust
+pub const MOST_PARTS: usize = 600;
+```
+
+The most parts a machine can have.
+
+```rust
+pub const STICKERS: u8 = 60;
+```
+
+How many pictures there are for stickers.
+
+```rust
 pub enum Finish {
     Gloss,
     Matte,
@@ -130,6 +142,7 @@ pub struct Build {
 }
 ```
 
+* `pub fn tidy(&mut self) -> bool` - Makes a machine that came from a file, a code or the network safe to use: whatever is out of range goes back into it, and what leads nowhere is left out. False if it is beyond that: far too big, or with parts inside each other.
 * `pub fn get(&self, id: PartId) -> Option<&Part>`
 * `pub fn get_mut(&mut self, id: PartId) -> Option<&mut Part>`
 * `pub fn index(&self, id: PartId) -> Option<usize>`

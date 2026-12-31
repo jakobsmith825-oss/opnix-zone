@@ -110,6 +110,12 @@ machines must win each level, so there is never one right answer.
   sensors say the right thing, weapons hurt more than a bare nose, batteries
   gain more than they weigh. A new part that nobody measures fails the test.
 * `gears.rs`: every pair of gears at its ratio, trains up and down, belts, axles.
+* `edges.rs`: machines nobody would build, machines somebody has tampered with,
+  levels made of nothing but trouble, thirty cars in one spot. `Build::tidy` and
+  `Plan::tidy` put right whatever comes from a file, a code or the network.
+  `TRIES=2000` runs more of them.
+* `games/gapworks/src/monkey.rs`: random hands on the bench and in the level editor,
+  and every button on every screen. `MONKEYS=500` runs more of them.
 * `stress.rs`: every face connects, every part runs alone, pairs of parts, and
   machines of random parts in chains and heaps, all switched on. Joints must
   hold. `PAIR_STEP=1` takes every one of the 81,796 pairs and `MAD=1500` more

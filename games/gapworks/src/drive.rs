@@ -92,7 +92,9 @@ pub fn plugin(app: &mut App) {
         .add_systems(PreUpdate, (stick_pointer, hop).chain().after(oz_shell::Deaf).before(UiSystems::Focus))
         .add_systems(PostUpdate, fresh.before(TransformSystems::Propagate))
         .add_systems(Update, (tags::curtain, tags::counter, lobby::tick, picture, outlines))
-        .add_systems(Update, (press, keys, point, maker_view::point, drive, dress_set, table::draw, maker_view::draw, look, tags::draw, tags::shouts, hud::draw, hud::tick, panels::draw, ui::glow, panels::roll, window).chain());
+        .add_systems(Update, (press, keys, point, maker_view::point, drive, dress_set, table::draw, maker_view::draw, look, tags::draw, tags::shouts, hud::draw, hud::tick, panels::draw, ui::glow, panels::roll, window).chain())
+        .init_resource::<Room>()
+        .add_systems(PostUpdate, make_room.after(bevy::ui::UiSystems::Layout));
 }
 
 impl View {
@@ -740,8 +742,52 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, ask: Ask, 
 }
 
 /// Settings that belong to the window.
-fn window(game: Res<Game>, mut window: Single<&mut Window, With<PrimaryWindow>>, mut scale: ResMut<UiScale>) {
-    let fit = (window.height() / 900.0).min(window.width() / 1600.0).max(0.5) * game.settings.ui_scale;
+/// How much smaller than asked for a screen is drawn, so that all of its buttons can be reached.
+#[derive(Resource, Default)]
+struct Room {
+    screens: std::collections::HashMap<Screen, f32>,
+    /// The size of the window and of the text that this holds for.
+    of: (UVec2, f32),
+}
+
+/// Looks at what was laid out. A button outside the window, or under one of another panel, is
+/// a dead end for whoever likes large text or a small window: that screen is drawn smaller then.
+fn make_room(game: Res<Game>, window: Single<&Window, With<PrimaryWindow>>, mut room: ResMut<Room>, buttons: Query<(Entity, &ComputedNode, &UiGlobalTransform), With<ui::Does>>, up: Query<&ChildOf>, rolls: Query<(), With<panels::Roll>>, roots: Query<&GlobalZIndex, With<panels::Panel>>) {
+    const LEAST: f32 = 0.25;
+    const STEP: f32 = 0.96;
+    /// Left free around everything.
+    const EDGE: f32 = 14.0;
+    let of = (window.physical_size(), game.settings.ui_scale);
+    if room.of != of { *room = Room { of, ..default() } }
+    let whole = of.0.as_vec2();
+    let mut fit = 1.0_f32;
+    let mut seen: Vec<(Entity, i32, Rect)> = Vec::new();
+    for (e, node, at) in &buttons {
+        // What rolls can be rolled into view.
+        if node.size().min_element() < 1.0 || up.iter_ancestors(e).any(|a| rolls.contains(a)) { continue }
+        let Some((root, z)) = up.iter_ancestors(e).find_map(|a| roots.get(a).ok().map(|z| (a, z.0))) else { continue };
+        let r = Rect::from_center_size(at.translation, node.size());
+        fit = fit.min(within(r.inflate(EDGE / node.inverse_scale_factor()), whole));
+        if seen.iter().any(|(o, oz, q)| *o != root && *oz == z && { let i = q.intersect(r); i.width().min(i.height()) > 4.0 }) { fit = fit.min(STEP) }
+        seen.push((root, z, r));
+    }
+    if fit < 0.999 {
+        let now = room.screens.entry(game.screen()).or_insert(1.0);
+        *now = (*now * fit).max(LEAST);
+    }
+}
+
+/// By how much everything has to shrink for this to lie in the window.
+fn within(r: Rect, whole: Vec2) -> f32 {
+    let mid = whole / 2.0;
+    // What sticks out on the left or on top hangs in the middle; the rest from the left and the top.
+    let near = (mid / (mid - r.min).max(Vec2::ONE)).min_element();
+    let far = (whole / r.max.max(Vec2::ONE)).min_element();
+    near.min(far).clamp(0.5, 1.0)
+}
+
+fn window(game: Res<Game>, mut window: Single<&mut Window, With<PrimaryWindow>>, mut scale: ResMut<UiScale>, room: Res<Room>) {
+    let fit = (window.height() / 900.0).min(window.width() / 1600.0).max(0.5) * game.settings.ui_scale * room.screens.get(&game.screen()).copied().unwrap_or(1.0);
     if (scale.0 - fit).abs() > 0.01 { scale.0 = fit }
     let sync = if game.settings.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
     if window.present_mode != sync { window.present_mode = sync }
@@ -751,6 +797,16 @@ fn window(game: Res<Game>, mut window: Single<&mut Window, With<PrimaryWindow>>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whatever_sticks_out_is_drawn_in() {
+        let w = vec2(1280.0, 800.0);
+        assert_eq!(within(Rect::new(10.0, 10.0, 1200.0, 790.0), w), 1.0);
+        assert_eq!(within(Rect::new(0.0, 0.0, 1600.0, 100.0), w), 0.8);
+        // A window in the middle that is too tall sticks out at both ends.
+        assert!((within(Rect::new(400.0, -100.0, 500.0, 900.0), w) - 0.8).abs() < 1e-6);
+        assert_eq!(within(Rect::new(400.0, 9000.0, 500.0, 9100.0), w), 0.5, "step by step");
+    }
 
     #[test]
     fn arrows_find_the_next_button() {

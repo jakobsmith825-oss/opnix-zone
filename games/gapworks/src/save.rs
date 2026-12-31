@@ -174,7 +174,7 @@ pub fn rows() -> Vec<Row> {
         r(5, "Show tips", "A hint after a few tries.", Toggle(|s| &mut s.tips)),
         r(5, "Show the controller", "What each button does to your machine.", Toggle(|s| &mut s.show_pad)),
         r(5, "Best run ghost", "Race against your own best run.", Toggle(|s| &mut s.ghost)),
-        r(6, "Text and menu size", "", Slide(|s| &mut s.ui_scale, 0.7, 1.6, 0.05, "%")),
+        r(6, "Text and menu size", "As large as each screen has room for.", Slide(|s| &mut s.ui_scale, 0.7, 1.6, 0.05, "%")),
         r(6, "Solid menus", "No see-through panels, brighter outlines.", Toggle(|s| &mut s.contrast)),
         r(6, "Calm mode", "No shake, no flashes, fewer moving bits.", Toggle(|s| &mut s.calm)),
         r(6, "Numbers on wires", "Tell channels apart without colour.", Toggle(|s| &mut s.wire_marks)),

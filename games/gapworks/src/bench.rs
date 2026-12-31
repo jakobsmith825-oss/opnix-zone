@@ -1767,8 +1767,8 @@ mod tests {
         }
         assert_eq!(full.parts.len(), MOST_PARTS - 1);
         let mut b = Bench::default();
-        b.owned = u8::MAX;
         b.load(full);
+        b.owned = u8::MAX;
         // One more, and then no more.
         let down = |b: &mut Bench, x: f32| { aim(b, Vec3::new(x, 30.0, 0.3), Vec3::new(x + 0.01, 0.0, 0.3)); b.click(false, false) };
         b.pick(kind("beam4"));

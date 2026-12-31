@@ -516,7 +516,7 @@ impl Play {
     pub fn receive(&mut self, frame: &Frame) {
         // Late, or meant for other machines than those standing here.
         let n = self.builds.len();
-        if !(frame.time >= self.now.time) || [frame.bodies.len(), frame.finished.len(), frame.fell.len(), frame.focus.len()] != [n; 4] || !(frame.health.is_empty() || frame.health.len() == n) {
+        if frame.time.is_nan() || frame.time < self.now.time || [frame.bodies.len(), frame.finished.len(), frame.fell.len(), frame.focus.len()] != [n; 4] || !(frame.health.is_empty() || frame.health.len() == n) {
             return;
         }
         // Start from what is on screen, so a late frame never jumps back.
