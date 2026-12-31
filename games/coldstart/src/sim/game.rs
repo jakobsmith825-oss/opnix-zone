@@ -25,7 +25,7 @@ use crate::data::{
     stuff::{Element, Heap, Stuff},
 };
 use glam::{IVec2, Vec2, Vec3};
-use oz_core::{model::Paint, rng::Rng};
+use oz_core::{cost, model::Paint, rng::Rng};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -905,7 +905,9 @@ impl Game {
         }
         for m in &mut self.mates { m.since += STEP }
         self.pass_time();
+        let part = cost::part("  need land");
         self.need_land_near();
+        drop(part);
         if self.steps.is_multiple_of(6) {
             self.look_round();
         }
@@ -915,12 +917,11 @@ impl Game {
         // Whoever starts a fight is in one.
         if input.fire || input.melee || input.throw { self.hero.unseen = 0.0 }
         self.emotes_step(input, STEP);
-        self.body_step(input, STEP);
-        self.arms_step(input, STEP);
-        self.use_step(input, STEP);
-        self.drive_step(input, STEP);
-        self.horns_step();
-        self.shots_step(STEP);
+        { let _p = cost::part("  body"); self.body_step(input, STEP) }
+        { let _p = cost::part("  arms"); self.arms_step(input, STEP) }
+        { let _p = cost::part("  use"); self.use_step(input, STEP) }
+        { let _p = cost::part("  drive"); self.drive_step(input, STEP); self.horns_step() }
+        { let _p = cost::part("  shots"); self.shots_step(STEP) }
         self.drops_step(STEP);
         self.hero.noise = (self.hero.noise - 26.0 * STEP).max(0.0);
         self.pings.retain_mut(|p| { p.left -= STEP; p.left > 0.0 });
@@ -935,9 +936,9 @@ impl Game {
         self.touch_step(STEP);
         self.secrets_step();
         if self.keeps {
-            self.foes_step(STEP);
+            { let _p = cost::part("  foes"); self.foes_step(STEP) }
             self.works_step(STEP);
-            self.direct(STEP);
+            { let _p = cost::part("  direct"); self.direct(STEP) }
             self.quests_step();
             self.pit_step(STEP);
         } else {

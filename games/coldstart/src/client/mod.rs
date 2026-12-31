@@ -12,6 +12,7 @@ mod encounters;
 mod film;
 mod finds;
 mod fx;
+mod gauge;
 mod hands;
 mod hud;
 mod icons;
@@ -44,7 +45,7 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use options::{Do, Options, Set};
-use oz_engine::{clipboard, eye::WorldEye, pace::Worth, present::{Picture, PresentPlugin}, start::{EnginePlugin, present_mode, window_mode}};
+use oz_engine::{clipboard, cost::timed, eye::WorldEye, pace::Worth, present::{Picture, PresentPlugin}, start::{EnginePlugin, present_mode, window_mode}};
 use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, LookStick, Rumble, nav::Repeat, shape};
 use oz_net::rendezvous::Boards;
 use pages::{Desk, Front, Open, Wants};
@@ -229,6 +230,7 @@ impl Play {
 
     /// Writes down whoever plays, and their world if it is theirs.
     fn keep(&mut self) {
+        let _part = oz_core::cost::part("  written down");
         self.kept = 0.0;
         let (Some(game), true) = (&self.game, self.on) else { return };
         let life = game.life_to_keep();
@@ -339,6 +341,7 @@ impl Play {
         self.look.y = self.look.y.clamp(-LOOKS_UP, LOOKS_UP);
         self.between = self.owed / STEP;
         self.rolling.look(game, self.steps, self.between);
+        let _part = oz_core::cost::part("  line");
         if let Some(door) = &mut self.door { door.flush() }
         if let Some(visit) = &mut self.visit { visit.flush() }
     }
@@ -355,9 +358,15 @@ const KICK_STAYS: f32 = 0.6;
 const LOOKS_UP: f32 = 1.42;
 
 pub fn run() {
+    if gauge::asked() { return }
+    app(false).run();
+}
+
+/// The whole of it. Without a screen nothing is drawn, and no window is opened.
+fn app(unseen: bool) -> App {
     let o = Options::load();
     let mut app = App::new();
-    app.add_plugins(EnginePlugin { vsync: o.on(Set::Vsync), fullscreen: o.on(Set::Full), ..EnginePlugin::new("COLD START") });
+    app.add_plugins(EnginePlugin { vsync: o.on(Set::Vsync), fullscreen: o.on(Set::Full), unseen, ..EnginePlugin::new("COLD START") });
     app.configure_sets(PreUpdate, GatherInput.after(oz_shell::Deaf));
     app.add_plugins((PresentPlugin, InputPlugin));
     app.insert_resource(ClearColor(Color::BLACK)).insert_resource(o).insert_resource(Play::new());
@@ -367,9 +376,23 @@ pub fn run() {
     app.add_systems(Startup, (sky::set_up, scene::set_up, scene::set_up_headlights, fx::set_up).chain());
     app.add_systems(PreUpdate, (dev::drive, film::drive).after(GatherInput)).add_plugins(film::FilmPlugin);
     app.add_systems(Update, (
-        (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, film_lamps, easel::hang).chain(), (sky::see, scene::shine, scene::headlights, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
+        (scene::age, weigh, look, timed("step", step), timed("stand", stand), happened).chain(),
+        (timed("land", scene::build), timed("act", actors::act), timed("ghost", ghost), timed("hands", hands::take_up), turntable::turn, timed("fx", fx::draw), timed("fx", fx::scatter), film_lamps, timed("hang", easel::hang)).chain(),
+        (timed("sky", sky::see), timed("shine", scene::shine), scene::headlights, bright).chain(), timed("paper", paper), (timed("lod", oz_engine::lod::make), timed("lod", oz_engine::lod::choose)).chain(), (window, leave).chain(),
     ).chain());
-    app.run();
+    // What the engine does by itself, after all of that.
+    app.add_systems(PostUpdate, began.before(bevy::transform::TransformSystems::Propagate)).add_systems(Last, ended);
+    app
+}
+
+/// Milliseconds at which the engine's own part of a picture began.
+#[derive(Resource, Default)]
+struct Began(f64);
+fn began(mut commands: Commands) {
+    if oz_core::cost::is_watched() { commands.insert_resource(Began(oz_core::cost::thread_ms())) }
+}
+fn ended(began: Option<Res<Began>>) {
+    if let Some(b) = began.filter(|_| oz_core::cost::is_watched()) { oz_core::cost::add("the engine", oz_core::cost::thread_ms() - b.0) }
 }
 
 /// How much slower a stick is over somebody, and how much of their way the view goes with them, with all the help there is.
@@ -531,7 +554,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
     let went = flick.front && !front;
     flick.back = if front && !flick.front { 0.0 } else { flick.back + dt };
     flick.front = front;
-    play.listen();
+    { let _part = oz_core::cost::part("  line"); play.listen() }
     if !play.on {
         if play.game.is_none() {
             // Something to look at behind the title.
@@ -1082,6 +1105,7 @@ fn paper(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Quer
     }
     if play.black > 0.0 { let (w, h) = (ui.c.w, ui.c.h); ui.c.rect(0, 0, w, h, [2, 2, 4, (play.black.min(1.0) * 255.0) as u8]); if play.waited > SAYS_SO && !play.land { ui.c.centred(w / 2, h / 2, 1, oz_engine::canvas::DIM, "IT IS STILL DARK. A MOMENT.") } }
     picture.sheet_each = each;
+    let _part = oz_core::cost::part("  p:lay");
     picture.lay(ui.c.w as u32, &ui.c.data);
     if let Some(wants) = wants { play.does(wants) }
 }

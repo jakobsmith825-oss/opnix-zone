@@ -47,6 +47,12 @@ pub struct Stage {
 }
 
 impl Stage {
+    /// Metres from a place to the nearest land that is not there to be seen.
+    pub fn hole(&self, at: Vec3) -> f32 {
+        let here = chunk_of(at);
+        let p = Vec2::new(at.x, at.z);
+        (-4..=4).flat_map(|x| (-4..=4).map(move |z| here + IVec2::new(x, z))).filter(|c| !self.shown.contains_key(c)).map(|c| { let lo = c.as_vec2() * CHUNK; p.distance(p.clamp(lo, lo + CHUNK)) }).fold(f32::MAX, f32::min)
+    }
     /// Takes everything down: another world is coming.
     pub fn clear(&mut self, commands: &mut Commands) {
         for (_, e) in self.shown.drain() {

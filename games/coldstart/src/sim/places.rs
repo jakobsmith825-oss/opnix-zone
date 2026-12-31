@@ -9,6 +9,7 @@ use super::{
 };
 use crate::data::{recipes::Works, stuff::Heap};
 use glam::{IVec2, Vec2, Vec3};
+use oz_core::cost;
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, HashMap, HashSet, VecDeque}, sync::Arc};
 
@@ -152,7 +153,7 @@ impl Places {
 
     /// The chunk, made now if nobody has yet.
     pub fn chunk(&mut self, c: IVec2) -> Arc<Chunk> {
-        self.made.entry(c).or_insert_with(|| Arc::new(make(&self.world, c))).clone()
+        self.made.entry(c).or_insert_with(|| { let _p = cost::part("    made at once"); Arc::new(make(&self.world, c)) }).clone()
     }
     pub fn at(&self, p: Vec3) -> Option<&Arc<Chunk>> {
         self.made.get(&chunk_of(p))

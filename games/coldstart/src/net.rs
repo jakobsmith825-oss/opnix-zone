@@ -167,8 +167,9 @@ impl Door {
     }
 
     pub fn step(&mut self, game: &mut Game, input: &Input) {
-        for (id, up) in std::mem::take(&mut self.inbox) { self.hosting.hear(game, id, up) }
+        { let _part = oz_core::cost::part("  heard"); for (id, up) in std::mem::take(&mut self.inbox) { self.hosting.hear(game, id, up) } }
         game.step(input);
+        let _part = oz_core::cost::part("  told");
         for (id, word, latest) in self.hosting.after(game) {
             let Some((peer, _)) = self.seats.iter().find(|(_, i)| *i == id) else { continue };
             let word = Hears::Word(word);
@@ -273,7 +274,7 @@ impl Visit {
 
     pub fn step(&mut self, game: &mut Game, input: &Input) {
         let Some(v) = &mut self.visiting else { return };
-        for w in self.waiting.drain(..) { v.hear(game, w) }
+        { let _part = oz_core::cost::part("  heard"); for w in self.waiting.drain(..) { v.hear(game, w) } }
         game.step(input);
         for (up, latest) in v.after(game) {
             let says = Says::Up(up);

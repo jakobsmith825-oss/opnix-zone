@@ -58,6 +58,7 @@ pub fn find_within(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, 
 
 /// The same, for whoever wants to know better and has the time, or does not climb.
 pub fn find_far(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks: bool, looks: Looks) -> Way {
+    let _part = oz_core::cost::part("    a way");
     let wide = wide.min(0.42);
     let tall = tall.min(1.9);
     let key = |p: Vec3| IVec3::new(p.x.round() as i32, (p.y * 1.25).round() as i32, p.z.round() as i32);
