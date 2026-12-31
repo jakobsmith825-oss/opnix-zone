@@ -60,7 +60,7 @@ pub static GAME: Game = Game {
         Deed { id: "map", title: "MAP", about: "THE WHOLE CITY, AND WHERE THE VANS WAIT", keys: [key(KeyCode::KeyM), None], pad: Some(G::DPadDown) },
         Deed { id: "lay", title: "DROP", about: "WHAT IS MARKED: A STASH BAG, A MEDKIT, A CURE OR THE VAN KEY. FRIENDS CAN PICK IT UP", keys: [key(KeyCode::KeyG), None], pad: Some(G::DPadLeft) },
         Deed { id: "pick", title: "CHOOSE WHAT TO DROP", about: "ONE BAG AFTER THE OTHER, THEN MEDKITS, CURES AND THE VAN KEY. THE MARKED BAG IS ALSO THE ONE YOU SWAP", keys: [key(KeyCode::KeyX), None], pad: Some(G::DPadRight) },
-        Deed { id: "home", title: "VAN: DRIVE HOME", about: "AT A VAN, WITH A KEY: ENDS THE TRIP, AND YOU KEEP ALL YOU HAVE", keys: [key(KeyCode::KeyH), None], pad: Some(G::DPadUp) },
+        Deed { id: "home", title: "VAN: DRIVE HOME", about: "AT A VAN, WITH A KEY: ENDS THE TRIP, AND YOU KEEP ALL YOU HAVE", keys: [key(KeyCode::KeyH), None], pad: Some(G::RightThumb) },
     ],
     options: &[],
     songs: heard::SONGS,
@@ -195,6 +195,20 @@ fn words() -> oz_arcade::script::Words {
 
 #[cfg(test)]
 mod tests {
+    /// Nothing is on a button that already does something else.
+    #[test]
+    fn every_button_does_one_thing() {
+        let all = || oz_arcade::controls::COMMON.iter().chain(super::GAME.deeds);
+        let mut pads: Vec<_> = all().filter_map(|d| d.pad).map(|p| format!("{p:?}")).collect();
+        let mut keys: Vec<_> = all().flat_map(|d| d.keys).flatten().map(|k| format!("{k:?}")).collect();
+        for buttons in [&mut pads, &mut keys] {
+            let many = buttons.len();
+            buttons.sort();
+            buttons.dedup();
+            assert_eq!(buttons.len(), many);
+        }
+    }
+
     #[test]
     fn it_sounds_right() {
         oz_arcade::speaker::check(&super::GAME);
