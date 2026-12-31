@@ -150,17 +150,19 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
         let way = (elbow - wrist).normalize_or(Vec3::Z);
         easel.light(meshes, key(("sleeve", side)), key(("sleeve", cloth)), root * Transform { translation: wrist, rotation: Quat::from_rotation_arc(Vec3::Z, way), scale: grip.scale }, || sleeve(cloth));
     };
+    // From outside one is seen whole, and has no loose arms.
+    if play.outside { return }
     if h.seat.is_some_and(|s| s.1 == 0) {
         // Both hands on the wheel.
         let Some(c) = game.my_car() else { return };
         let bike = c.kind == crate::sim::chunk::CarKind::Bike;
         let lies = play.rolling.lies(c);
-        let mid = lies.out(if bike { Vec3::new(0.0, 1.06, -0.4) } else { crate::sim::car::Car::wheel_at(c.kind) });
+        let mid = lies.out(if bike { props::FORK_AT + Vec3::Y * props::BARS_HIGH } else { crate::sim::car::Car::wheel_at(c.kind) });
         let (yaw, back) = (lies.turned(), eye.turn.inverse());
         for side in 0..2 {
             let s = if side == 0 { -1.0 } else { 1.0 };
             let a = -c.steer * 1.6;
-            let off = if bike { Vec3::new(s * 0.33, 0.0, 0.0) } else { Quat::from_rotation_x(-0.45) * Quat::from_rotation_z(a) * Vec3::new(s * 0.18, 0.03, 0.0) };
+            let off = if bike { Quat::from_rotation_y(-c.steer * super::actors::BARS_TURN) * Vec3::new(s * props::GRIPS, 0.03, 0.06) } else { Quat::from_rotation_x(-0.45) * Quat::from_rotation_z(a) * Vec3::new(s * 0.18, 0.03, 0.0) };
             let at = back * (mid + yaw * off - eye.at);
             let turned = back * yaw * Quat::from_rotation_x(0.2) * Quat::from_rotation_z(if bike { 0.0 } else { a - s * 0.3 });
             arm(easel, meshes, side, Transform { translation: at, rotation: turned, scale: Vec3::splat(0.8) }, at + back * (yaw * Vec3::new(s * 0.12, -0.24, 0.5)));

@@ -66,8 +66,9 @@ cargo run --release -p coldstart
   ask for it; hold a find up for everybody to see; hand things and rounds over; pick
   each other up; ride in one car; travel to whoever is far off.
 * **Cars and dirt bikes** want an engine, tyres, a battery and fuel, and are driven from the seat
-  or from behind. Engines and horns of others are heard from where they are, and the train blows
-  its horn for whoever is ahead of it.
+  or from behind. They run common things over; the great ones stop a car. The ice of a lake does not hold one:
+  get off it, or lose it. A bike it bears for as long as you keep moving. The train stops for nobody.
+  Engines and horns of others are heard from where they are, and the train blows its horn for whoever is ahead of it.
 * **Skills grow by doing**, with perks to choose, and things to read that say what happened here.
 
 ## Getting about
@@ -113,6 +114,7 @@ For whoever works on it: `COLDSTART_SHOW=<scene> OPNIX_SHOT=<file.png>` sets up 
 picture and closes (`src/client/dev.rs` lists them: `fight`, `juice`, `night`, `map`, `trade` and
 so on; `at:x,z,yaw,pitch` is any place, `more:x,z,yaw,pitch,0` to `5` the later creatures six at a
 time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n` a special night, `pit`,
+`car:x,z,yaw,pitch,kind,n` at the wheel of one of the five (0 to 4) with n of them in the way (the test `a_lake_takes_a_car_and_gives_its_people_back` prints where a lake is),
 `road:x,z,yaw,pitch,n,metres` the n-th happening by the road,
 `play:x,z,yaw,pitch,n` what is played: 1 a race, 2 the range, 3 a mast, 4 a vault, 5 a gesture, 6 dice, 7 something buried, 8 the wheel;
 `tale:x,z,yaw,pitch,n` a scene of the long story). `OPNIX_FRAMES=60,90,120` takes several,
@@ -181,6 +183,11 @@ that no part is lost, won, or worth more off a gun than on it.
 heaps, recipes and what is built, through what may happen to it: a full bag, one too few, two hands on it at
 once, a wall right in front, a car that is gone, a crooked file. Nothing may be lost or there twice, and what
 cannot be done has to say why. Whoever adds an item adds it to the enum, and the test walks it.
+Cars (`src/sim/car.rs`) are drawn between two steps of the rules by `src/client/glide.rs`: whatever is on, in or
+behind one is placed by `Rolling::lies`, never by the car's own `at`, or it shivers. The tests in both hold that a kerb does
+not launch one, that a long drive is even at any frame rate, that nothing solid gets inside one, and in `props.rs` that
+nothing of a car is before the road from the driver's eyes: they run for all five kinds. `Paint::White`, `Aether` and
+the like glow by themselves; ice and snow are `Haze` or `Snow`.
 
 Whatever puts somebody or something into the world goes through `Game::comes_in` or `comes_by`, never
 straight through `spawn`; `tests/arrivals.rs` walks about by day and by night and fails when anything

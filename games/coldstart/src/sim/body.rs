@@ -870,7 +870,7 @@ impl Game {
         let mut on = None;
         for c in &self.cars {
             let mut to = *at;
-            if let Some(top) = push_from(c, &mut to, tall) { on = Some((top, c.vel)); continue }
+            if let Some(top) = push_from(c, &mut to, tall, WIDE) { on = Some((top, c.vel)); continue }
             // Not into a wall, nor out on its other side.
             if self.places.blocked(to + Vec3::Y * UP, WIDE, tall - UP).is_none() { *at = to }
         }
@@ -912,7 +912,7 @@ impl Game {
 }
 
 /// Keeps a body out of a car, or on top of it: then it says how high that is.
-fn push_from(c: &Car, at: &mut Vec3, tall: f32) -> Option<f32> {
+pub(super) fn push_from(c: &Car, at: &mut Vec3, tall: f32, wide: f32) -> Option<f32> {
     let half = c.half();
     let d = *at - c.at;
     let top = c.at.y + half.y * 2.0;
@@ -920,9 +920,9 @@ fn push_from(c: &Car, at: &mut Vec3, tall: f32) -> Option<f32> {
     let (s, k) = c.yaw.sin_cos();
     // The car's own directions: to its right, and back.
     let (x, z) = (d.x * k - d.z * s, d.x * s + d.z * k);
-    let feet = WIDE * FEET;
+    let feet = wide * FEET;
     if at.y > top - ROOF_HOLDS && x.abs() < half.x + feet && z.abs() < half.z + feet { return Some(top) }
-    let (hx, hz) = (half.x + WIDE, half.z + WIDE);
+    let (hx, hz) = (half.x + wide, half.z + wide);
     if at.y < top - 0.05 && x.abs() < hx && z.abs() < hz {
         let (x, z) = if hx - x.abs() < hz - z.abs() { (hx.copysign(x), z) } else { (x, hz.copysign(z)) };
         at.x = c.at.x + x * k + z * s;

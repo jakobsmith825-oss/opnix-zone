@@ -157,6 +157,45 @@ pub struct Shine {
     pub reach: f32,
 }
 
+/// The light of one lamp of a car, thrown ahead.
+#[derive(Clone, Copy)]
+pub struct Beam {
+    pub at: Vec3,
+    pub turn: Quat,
+    /// It is on what whoever plays sits in, and comes before all others.
+    pub mine: bool,
+}
+
+/// One of the lights that are there for that.
+#[derive(Component)]
+pub struct Headlight;
+/// How many there are: for two cars.
+const HEADLIGHTS: usize = 4;
+/// Lumens of each, metres it reaches, and radians within which it is whole and beyond which it is nothing. The road
+/// near a car is near the edge of it, and so no brighter than what is far.
+const HEADLIGHT_LUMENS: f32 = 55_000_000.0;
+const HEADLIGHT_REACHES: f32 = 95.0;
+const HEADLIGHT_WIDE: (f32, f32) = (0.05, 0.44);
+
+pub fn set_up_headlights(mut commands: Commands) {
+    for _ in 0..HEADLIGHTS {
+        commands.spawn((Headlight, SpotLight { intensity: 0.0, range: HEADLIGHT_REACHES, radius: 0.0, inner_angle: HEADLIGHT_WIDE.0, outer_angle: HEADLIGHT_WIDE.1, color: Color::srgb(1.0, 0.92, 0.76), shadow_maps_enabled: false, ..default() }, Transform::default(), Visibility::Hidden));
+    }
+}
+
+/// Puts them where the lamps are.
+pub fn headlights(play: Res<Play>, eye: Res<Eye>, mut lights: Query<(&mut SpotLight, &mut Transform, &mut Visibility), With<Headlight>>) {
+    let mut all = play.beams.clone();
+    all.sort_by(|a, b| b.mine.cmp(&a.mine).then(a.at.distance(eye.at).total_cmp(&b.at.distance(eye.at))));
+    let mut all = all.into_iter();
+    for (mut light, mut at, mut seen) in &mut lights {
+        let Some(b) = all.next() else { *seen = Visibility::Hidden; light.intensity = 0.0; continue };
+        (at.translation, at.rotation) = (b.at, b.turn);
+        light.intensity = HEADLIGHT_LUMENS;
+        *seen = Visibility::Inherited;
+    }
+}
+
 /// A lamp that reaches no further is for what is held up to the eye, and gets its light before all others.
 pub const CLOSE: f32 = 0.8;
 

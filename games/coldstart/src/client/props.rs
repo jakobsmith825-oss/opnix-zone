@@ -174,15 +174,15 @@ pub fn car(kind: CarKind, paint: P, worn: bool) -> BlockModel {
         CarKind::Hatch => {
             let m = b().cube(paint, [0.0, 0.58, 0.0], [1.7, 0.42, 3.8]).cube(paint, [0.0, 0.77, -1.3], [1.56, 0.06, 1.1]).cube(P::Dark, [0.0, 0.36, 0.0], [1.5, 0.12, 3.6])
                 // The cabin: posts, a roof, and seats behind where the glass was.
-                .cube(paint, [0.0, 1.40, 0.38], [1.36, 0.06, 1.8]).segment(paint, [-0.70, 0.8, -0.78], [-0.65, 1.4, -0.48], 0.06).segment(paint, [0.70, 0.8, -0.78], [0.65, 1.4, -0.48], 0.06).segment(paint, [-0.74, 0.8, 0.35], [-0.67, 1.4, 0.35], 0.07).segment(paint, [0.74, 0.8, 0.35], [0.67, 1.4, 0.35], 0.07).segment(paint, [-0.72, 0.8, 1.75], [-0.66, 1.4, 1.25], 0.09).segment(paint, [0.72, 0.8, 1.75], [0.66, 1.4, 1.25], 0.09)
-                .cube(P::Burnt, [0.0, 0.81, 0.5], [1.4, 0.04, 2.3]).cube(P::Canvas, [-0.38, 0.95, 0.25], [0.5, 0.6, 0.12]).cube(P::Canvas, [0.38, 0.95, 0.25], [0.5, 0.6, 0.12]).cube(P::Canvas, [0.0, 0.95, 1.15], [1.3, 0.5, 0.12])
-                .cube(P::Dark, [0.0, 0.88, -0.72], [1.36, 0.16, 0.22]).cube(P::Iron, [0.0, 0.42, -1.92], [1.66, 0.16, 0.1]).cube(P::Iron, [0.0, 0.42, 1.92], [1.66, 0.16, 0.1]).cube(patch, [0.86, 0.6, 0.7], [0.02, 0.3, 0.7]).cube(P::Walnut, [0.0, 1.48, 0.4], [0.9, 0.12, 1.0]).cube(P::Canvas, [0.1, 1.57, 0.3], [0.6, 0.12, 0.6]);
+                .cube(paint, [0.0, 1.48, 0.38], [1.36, 0.06, 1.8]).segment(paint, [-0.70, 0.8, -0.78], [-0.65, 1.48, -0.48], 0.06).segment(paint, [0.70, 0.8, -0.78], [0.65, 1.48, -0.48], 0.06).segment(paint, [-0.74, 0.8, 0.35], [-0.67, 1.48, 0.35], 0.07).segment(paint, [0.74, 0.8, 0.35], [0.67, 1.48, 0.35], 0.07).segment(paint, [-0.72, 0.8, 1.75], [-0.66, 1.48, 1.25], 0.09).segment(paint, [0.72, 0.8, 1.75], [0.66, 1.48, 1.25], 0.09)
+                .cube(P::Burnt, [0.0, 0.81, 0.5], [1.4, 0.04, 2.3]).cube(P::Canvas, [-0.38, 0.88, 0.25], [0.5, 0.46, 0.12]).cube(P::Canvas, [0.38, 0.88, 0.25], [0.5, 0.46, 0.12]).cube(P::Canvas, [0.0, 0.95, 1.15], [1.3, 0.5, 0.12])
+                .cube(P::Dark, [0.0, 0.86, -0.72], [1.36, 0.14, 0.22]).cube(P::Iron, [0.0, 0.42, -1.92], [1.66, 0.16, 0.1]).cube(P::Iron, [0.0, 0.42, 1.92], [1.66, 0.16, 0.1]).cube(patch, [0.86, 0.6, 0.7], [0.02, 0.3, 0.7]).cube(P::Walnut, [0.0, 1.56, 0.4], [0.9, 0.12, 1.0]).cube(P::Canvas, [0.1, 1.65, 0.3], [0.6, 0.12, 0.6]);
             plate(lamps(m, 0.62, 1.91, 0.62), 1.98)
         }
         CarKind::Pickup => {
             let m = b().cube(paint, [0.0, 0.74, -1.55], [1.86, 0.5, 1.7]).cube(P::Dark, [0.0, 0.46, 0.0], [1.6, 0.16, 4.7]).cube(paint, [-0.9, 0.86, 1.25], [0.08, 0.5, 2.3]).cube(paint, [0.9, 0.86, 1.25], [0.08, 0.5, 2.3]).cube(patch, [0.0, 0.86, 2.4], [1.86, 0.5, 0.08]).cube(P::Planks, [0.0, 0.62, 1.25], [1.74, 0.06, 2.3]).cube(paint, [0.0, 0.86, 0.12], [1.86, 0.5, 0.08])
-                .cube(paint, [0.0, 0.72, -0.4], [1.88, 0.42, 1.0]).cube(paint, [0.0, 1.70, -0.32], [1.6, 0.07, 1.05]).segment(paint, [-0.84, 0.95, -0.98], [-0.76, 1.7, -0.72], 0.07).segment(paint, [0.84, 0.95, -0.98], [0.76, 1.7, -0.72], 0.07).segment(paint, [-0.84, 0.95, 0.1], [-0.76, 1.7, 0.12], 0.09).segment(paint, [0.84, 0.95, 0.1], [0.76, 1.7, 0.12], 0.09)
-                .cube(P::Burnt, [0.0, 1.06, -0.2], [1.6, 0.14, 0.5]).cube(P::Burnt, [0.0, 1.32, 0.02], [1.6, 0.5, 0.1]).cube(P::Dark, [0.0, 1.05, -0.92], [1.6, 0.18, 0.2]).cube(P::Iron, [0.0, 0.52, -2.42], [1.9, 0.24, 0.12]).segment(P::Iron, [-0.5, 0.55, -2.5], [-0.5, 1.05, -2.5], 0.07).segment(P::Iron, [0.5, 0.55, -2.5], [0.5, 1.05, -2.5], 0.07).segment(P::Iron, [-0.5, 1.05, -2.5], [0.5, 1.05, -2.5], 0.07);
+                .cube(paint, [0.0, 0.72, -0.4], [1.88, 0.42, 1.0]).cube(paint, [0.0, 1.80, -0.32], [1.6, 0.07, 1.05]).segment(paint, [-0.84, 0.95, -0.98], [-0.76, 1.8, -0.72], 0.07).segment(paint, [0.84, 0.95, -0.98], [0.76, 1.8, -0.72], 0.07).segment(paint, [-0.84, 0.95, 0.1], [-0.76, 1.8, 0.12], 0.09).segment(paint, [0.84, 0.95, 0.1], [0.76, 1.8, 0.12], 0.09)
+                .cube(P::Burnt, [0.0, 1.06, -0.2], [1.6, 0.14, 0.5]).cube(P::Burnt, [0.0, 1.32, 0.02], [1.6, 0.5, 0.1]).cube(P::Dark, [0.0, 1.05, -0.92], [1.6, 0.18, 0.2]).cube(P::Iron, [0.0, 0.52, -2.42], [1.9, 0.24, 0.12]).segment(P::Iron, [-0.5, 0.55, -2.5], [-0.5, 0.96, -2.5], 0.07).segment(P::Iron, [0.5, 0.55, -2.5], [0.5, 0.96, -2.5], 0.07).segment(P::Iron, [-0.5, 0.96, -2.5], [0.5, 0.96, -2.5], 0.07);
             plate(lamps(m, 0.82, 2.41, 0.72), 2.46)
         }
         CarKind::Van => {
@@ -197,9 +197,35 @@ pub fn car(kind: CarKind, paint: P, worn: bool) -> BlockModel {
             plate(lamps(m, 1.0, 3.67, 0.9), 3.66)
         }
         CarKind::Bike => {
-            let m = b().segment(P::Steel, [0.0, 0.34, 0.72], [0.0, 0.62, 0.1], 0.06).segment(paint, [0.0, 0.62, 0.1], [0.0, 0.92, -0.42], 0.07).segment(P::Steel, [0.0, 0.98, -0.46], [0.0, 0.34, -0.78], 0.05).cube(P::Gunmetal, [0.0, 0.46, 0.0], [0.24, 0.32, 0.36]).cube(paint, [0.0, 0.86, -0.18], [0.24, 0.2, 0.42]).cube(P::Burnt, [0.0, 0.84, 0.36], [0.22, 0.08, 0.76]).cube(paint, [0.0, 0.86, 0.78], [0.18, 0.04, 0.34]).cube(paint, [0.0, 0.7, -0.8], [0.15, 0.03, 0.42]).segment(P::Iron, [-0.36, 1.06, -0.4], [0.36, 1.06, -0.4], 0.035).cylinder(P::Steel, [0.16, 0.42, 0.5], [0.09, 0.5, 0.09]).rotated([80.0, 0.0, 0.0]);
-            m.cube(P::Cream, [0.0, 0.94, -0.6], [0.16, 0.14, 0.05]).cube(P::Red, [0.0, 0.82, 0.96], [0.1, 0.05, 0.02]).shard(P::Gunmetal, [0.0, h.y * 0.9, 0.1], [0.1, 0.1, 0.1])
+            // What turns with the front wheel is [`bars`].
+            let m = b().segment(P::Steel, [0.0, 0.34, 0.72], [0.0, 0.62, 0.1], 0.06).segment(paint, [0.0, 0.62, 0.1], [0.0, 0.92, -0.42], 0.07).cube(P::Gunmetal, [0.0, 0.46, 0.0], [0.24, 0.32, 0.36]).cube(paint, [0.0, 0.86, -0.18], [0.24, 0.2, 0.42]).cube(P::Burnt, [0.0, 0.84, 0.36], [0.22, 0.08, 0.76]).cube(paint, [0.0, 0.86, 0.78], [0.18, 0.04, 0.34]).cylinder(P::Steel, [0.16, 0.42, 0.5], [0.09, 0.5, 0.09]).rotated([80.0, 0.0, 0.0]);
+            m.cube(P::Red, [0.0, 0.82, 0.96], [0.1, 0.05, 0.02]).shard(P::Gunmetal, [0.0, h.y * 0.9, 0.1], [0.1, 0.1, 0.1])
         }
+    }
+}
+
+/// What the front of a bike turns about, and how high its bars are over that.
+pub const FORK_AT: Vec3 = Vec3::new(0.0, 0.0, -0.46);
+pub const BARS_HIGH: f32 = 1.16;
+/// Half as wide as they are, to the middle of the grips.
+pub const GRIPS: f32 = 0.33;
+/// The bars of a bike, its fork, its lamp and what keeps the mud off, round what they turn about.
+pub fn bars(paint: P) -> BlockModel {
+    let y = BARS_HIGH;
+    b().segment(P::Steel, [-0.07, y - 0.08, 0.0], [-0.07, 0.34, -0.32], 0.045).segment(P::Steel, [0.07, y - 0.08, 0.0], [0.07, 0.34, -0.32], 0.045).cube(P::Dark, [0.0, y - 0.08, -0.01], [0.2, 0.05, 0.08])
+        .segment(P::Iron, [-0.2, y - 0.05, 0.0], [0.2, y - 0.05, 0.0], 0.03).segment(P::Iron, [-0.2, y - 0.05, 0.0], [-0.25, y, 0.03], 0.03).segment(P::Iron, [0.2, y - 0.05, 0.0], [0.25, y, 0.03], 0.03)
+        .segment(P::Rubber, [-0.25, y, 0.03], [-0.40, y, 0.06], 0.042).segment(P::Rubber, [0.25, y, 0.03], [0.40, y, 0.06], 0.042)
+        .cube(paint, [0.0, y - 0.15, -0.12], [0.22, 0.2, 0.05]).cube(P::Cream, [0.0, y - 0.16, -0.15], [0.15, 0.13, 0.04]).cube(paint, [0.0, 0.73, -0.36], [0.15, 0.03, 0.5])
+}
+
+/// Where the lamps of a car are, and how far to each side.
+pub fn lamps_at(kind: CarKind) -> (Vec3, f32) {
+    match kind {
+        CarKind::Hatch => (Vec3::new(0.0, 0.62, -1.95), 0.62),
+        CarKind::Pickup => (Vec3::new(0.0, 0.82, -2.45), 0.72),
+        CarKind::Van => (Vec3::new(0.0, 0.82, -2.55), 0.74),
+        CarKind::Truck => (Vec3::new(0.0, 1.0, -3.72), 0.9),
+        CarKind::Bike => (Vec3::new(0.0, BARS_HIGH - 0.16, -0.66), 0.0),
     }
 }
 
@@ -222,7 +248,7 @@ pub fn wheel(r: f32, w: f32) -> BlockModel {
 }
 /// The wheel one steers with.
 pub fn steering() -> BlockModel {
-    let mut m = b().cylinder(P::Dark, [0.0, 0.0, 0.03], [0.07, 0.06, 0.07]).rotated([90.0, 0.0, 0.0]).cube(P::Iron, [0.0, 0.0, 0.0], [0.32, 0.03, 0.02]).cube(P::Iron, [0.0, -0.08, 0.0], [0.03, 0.16, 0.02]);
+    let mut m = b().segment(P::Dark, [0.0, 0.0, -0.01], [0.0, 0.0, -0.36], 0.05).cylinder(P::Dark, [0.0, 0.0, 0.03], [0.07, 0.06, 0.07]).rotated([90.0, 0.0, 0.0]).cube(P::Iron, [0.0, 0.0, 0.0], [0.32, 0.03, 0.02]).cube(P::Iron, [0.0, -0.08, 0.0], [0.03, 0.16, 0.02]);
     for i in 0..12 {
         let at = |i: usize| { let a = i as f32 / 12.0 * std::f32::consts::TAU; [a.sin() * 0.18, a.cos() * 0.18, 0.0] };
         m = m.segment(P::Rubber, at(i), at(i + 1), 0.026);
@@ -446,6 +472,30 @@ mod fit_tests {
             let m = event(h.prop);
             let low = m.parts.iter().flat_map(oz_core::model::part_points).map(|p| p.y).fold(f32::MAX, f32::min);
             assert!((-IN..ABOVE).contains(&low), "{}: its lowest point is at {low} m", h.name);
+        }
+    }
+
+    /// Nothing of a car is before the road from the driver's eyes.
+    #[test]
+    fn the_road_is_seen_from_every_seat_in_front() {
+        for kind in [CarKind::Hatch, CarKind::Pickup, CarKind::Van, CarKind::Truck, CarKind::Bike] {
+            let c = crate::sim::car::Car::new(1, kind, Vec3::ZERO, 0.0, 1.0);
+            let eye = c.eyes(0);
+            let mut model = car(kind, P::Teal, false);
+            if kind == CarKind::Bike { model = model.merged(&bars(P::Teal), FORK_AT.to_array()) }
+            // Ahead, from a little up to as far down as the road ten metres off, nothing is in the way.
+            for down in 0..=8 {
+                let way = Vec3::new(0.0, 0.06 - (0.06 + eye.y / 10.0) * down as f32 / 8.0, -1.0).normalize();
+                for part in &model.parts {
+                    let back = part.rot.inverse();
+                    let (o, d, half) = (back * (eye - part.pos), back * way, part.size / 2.0);
+                    let (a, b) = ((-half - o) / d, (half - o) / d);
+                    let (near, far) = (a.min(b).max_element(), a.max(b).min_element());
+                    assert!(near > far || far < 0.0, "{kind:?}: {:?} at {} is in the way, {down}", part.paint, part.pos);
+                }
+            }
+            let wheel = crate::sim::car::Car::wheel_at(kind);
+            if kind != CarKind::Bike { assert!((eye.y - wheel.y - 0.162) / (eye.z - wheel.z + 0.078) > eye.y / 10.0 + 0.05, "{kind:?}: the wheel is before the road") }
         }
     }
 }

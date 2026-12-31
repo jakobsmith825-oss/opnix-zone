@@ -209,7 +209,8 @@ impl Game {
             if let Loot::Item(i) = d.what { offer(d.at, REACH + 0.4, 0.6, &|| Some((Thing::Drop(d.id), format!("TAKE {}", i.name()), self.place_of(&i).and_then(|s| self.worn(s)).map(|o| format!("SWAP IT FOR {}", o.name()))))) }
         }
         for c in &self.cars {
-            if c.at.distance(eye) > 7.0 { continue }
+            // Nobody is asked into one that goes down.
+            if c.at.distance(eye) > 7.0 || self.is_sinking(c) { continue }
             let f = c.kind.facts();
             let bike = c.kind == super::chunk::CarKind::Bike;
             for (n, s) in f.seats.iter().enumerate().filter(|(n, _)| c.seats[*n].is_none()) {

@@ -751,6 +751,8 @@ impl Game {
                 if let Some(mut car) = fits {
                     let spot = car.at;
                     (car.fuel, car.used, car.lamps) = (car.kind.facts().tank, true, true);
+                    // It drops the last bit, and lies as the ground does.
+                    car.rise = -1.0;
                     self.cars.push(car);
                     self.show_car(id);
                     self.tell(Tell::Cue { cue: Cue::CarHorn, at: spot });

@@ -80,6 +80,12 @@ const LEAST_WIDE: u32 = 400;
 #[derive(Resource)]
 pub struct Play {
     pub game: Option<Game>,
+    /// The lamps of cars, this frame.
+    pub beams: Vec<scene::Beam>,
+    /// Whoever plays sees what they sit in from outside.
+    pub outside: bool,
+    /// Seconds for which whoever just sat down behind a wheel still turns to the road.
+    turns_in: f32,
     /// Somebody is in it. If not, it is only looked at.
     pub on: bool,
     slot: usize,
@@ -166,8 +172,8 @@ fn read_all() -> Vec<Option<Kept>> {
 impl Play {
     fn new() -> Self {
         Self {
-            game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), grey: 1.0, night_eyes: 0.0, head_lamp: 0.0, lamp_ahead: sky::LAMP_AHEAD,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, film: film::View::default(), player: None, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
+            game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), beams: Vec::new(), outside: false, grey: 1.0, night_eyes: 0.0, head_lamp: 0.0, lamp_ahead: sky::LAMP_AHEAD,
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, film: film::View::default(), player: None, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, turns_in: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -303,6 +309,7 @@ impl Play {
             if let Some(p) = &mut self.player { self.ask = p.plays(game); self.look = Vec2::new(self.ask.yaw, self.ask.pitch) }
             (self.ask.yaw, self.ask.pitch) = (self.look.x, self.look.y);
             let was = game.my_car().map(|c| c.yaw);
+            let drove = driving(game);
             match (&mut self.door, &mut self.visit) {
                 (Some(door), _) => door.step(game, &self.ask),
                 (_, Some(visit)) => visit.step(game, &self.ask),
@@ -317,11 +324,15 @@ impl Play {
             self.look += Vec2::new(-game.hero.kick.x, game.hero.kick.y) * KICK_STAYS;
             // Whoever sits in a car is turned with it.
             if let (Some(was), Some(c)) = (was, game.my_car()) { self.look.x += (c.yaw - was + PI).rem_euclid(TAU) - PI }
+            // Down behind the wheel one turns to the road.
+            if !drove && driving(game) { self.turns_in = TURNS_IN }
             self.news.append(&mut game.news);
             // Said once; what is held goes on.
             let a = self.ask;
-            self.ask = Input { go: a.go, run: a.run, crouch: a.crouch, aim: a.aim, fire_held: a.fire_held, melee_held: a.melee_held, hold: a.hold, gas: a.gas, brake: a.brake, horn: a.horn, ..Input::default() };
+            self.ask = Input { go: a.go, run: a.run, crouch: a.crouch, aim: a.aim, fire_held: a.fire_held, melee_held: a.melee_held, hold: a.hold, gas: a.gas, brake: a.brake, horn: a.horn, jump: a.jump && driving(game), ..Input::default() };
         }
+        // A brake that is let go of is off.
+        if self.steps > 0 { self.ask.jump = false }
         self.look.y = self.look.y.clamp(-LOOKS_UP, LOOKS_UP);
         self.between = self.owed / STEP;
         self.rolling.look(game, self.steps, self.between);
@@ -350,10 +361,10 @@ pub fn run() {
     app.init_resource::<Worth>().init_resource::<scene::Stage>().init_resource::<Eye>().init_resource::<easel::Easel>().init_resource::<actors::Cast>().init_resource::<fx::Fx>().init_resource::<hands::Feel>().init_resource::<hud::Hud>().init_resource::<Gait>().init_resource::<Paper>();
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
-    app.add_systems(Startup, (sky::set_up, scene::set_up, fx::set_up).chain());
+    app.add_systems(Startup, (sky::set_up, scene::set_up, scene::set_up_headlights, fx::set_up).chain());
     app.add_systems(PreUpdate, (dev::drive, film::drive).after(GatherInput)).add_plugins(film::FilmPlugin);
     app.add_systems(Update, (
-        (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, film_lamps, easel::hang).chain(), (sky::see, scene::shine, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
+        (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, film_lamps, easel::hang).chain(), (sky::see, scene::shine, scene::headlights, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
     ).chain());
     app.run();
 }
@@ -364,6 +375,9 @@ const FOLLOWS_THEM: f32 = 0.45;
 /// Seconds after which the eyes of whoever drives go back to the road, and how far down that is.
 const LOOKS_ROUND: f32 = 1.1;
 const LOOKS_DOWN: f32 = -0.05;
+/// Seconds it takes to turn to the road after getting in, and how quick that is.
+const TURNS_IN: f32 = 0.7;
+const TURNS_QUICK: f32 = 7.0;
 /// Radians of a mouse's count at a speed of 1.
 const MOUSE: f32 = 0.0044;
 
@@ -399,9 +413,14 @@ fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<Play
     play.look += Vec2::new(-by.x, by.y * up);
     // Behind a wheel one looks where one goes, unless one means to look elsewhere.
     *quiet = if by.length() > 0.0008 { 0.0 } else { *quiet + dt };
-    if let Some(c) = game.my_car().filter(|c| *quiet > LOOKS_ROUND && c.pace() > 3.0) {
+    if let Some(c) = game.my_car().filter(|c| driving(game) && *quiet > LOOKS_ROUND && c.pace() > 3.0) {
         let off = Vec2::new(crate::sim::foe::turn(play.look.x, c.yaw), LOOKS_DOWN - play.look.y);
         play.look += off * (1.0 - (-dt * 2.6 * ((*quiet - LOOKS_ROUND) * 1.5).min(1.0)).exp());
+    }
+    play.turns_in = if by.length() > 0.0008 { 0.0 } else { (play.turns_in - dt).max(0.0) };
+    if play.turns_in > 0.0 && let Some(c) = game.my_car() {
+        let off = Vec2::new(crate::sim::foe::turn(play.look.x, c.yaw), LOOKS_DOWN - play.look.y);
+        play.look += off * (1.0 - (-dt * TURNS_QUICK).exp());
     }
     play.look.y = play.look.y.clamp(-LOOKS_UP, LOOKS_UP);
 }
@@ -613,16 +632,24 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
 
 /// How the eye goes along with the body.
 #[derive(Resource, Default)]
-struct Gait { glide: glide::Glide, step: f32, stride: f32, shake: f32, land: f32, fell: f32, high: f32, lean: f32, punch: f32, back: f32, behind: f32, rush: f32, sits: Vec2 }
+struct Gait { glide: glide::Glide, step: f32, stride: f32, shake: f32, land: f32, fell: f32, high: f32, lean: f32, punch: f32, back: f32, behind: f32, rush: f32, sits: Vec2, long: f32 }
 
 /// Metres off at which the lamp on one's head is as bright as it gets.
 const LAMP_WHOLE: f32 = 9.0;
 /// Where it looks for a wall, off the middle, in radians: one way alone would jump at every edge.
 const LAMP_LOOKS: [(f32, f32); 5] = [(0.0, 0.0), (0.15, 0.0), (-0.15, 0.0), (0.0, 0.15), (0.0, -0.15)];
-/// Metres behind a car the eye is, from outside, and over it.
-const BEHIND: (f32, f32) = (6.4, 2.3);
+/// Metres the eye is behind the back of a car and over its roof, from outside, and no lower than so much.
+const BEHIND: (f32, f32) = (4.6, 0.9);
+const BEHIND_LOWEST: f32 = 2.3;
+/// Metres over the road from where it is asked how much room there is, and how far it stays from what is there.
+const INSIDE: f32 = 1.0;
+const CLEAR_OF: f32 = 0.35;
 /// How much of a car's tilt the head of whoever sits in it takes on: along, and across.
 const GOES_WITH: (f32, f32) = (0.6, 0.45);
+/// Whoever plays here is behind the wheel of something.
+fn driving(game: &Game) -> bool {
+    game.hero.seat.is_some_and(|s| s.1 == 0)
+}
 /// How far somebody looks the way the car goes: 1 ahead, -1 back.
 fn ahead_of(yaw: f32, car: f32) -> f32 {
     (yaw - car).cos()
@@ -692,14 +719,24 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     play.head_lamp += (wants - play.head_lamp) * ease(4.0);
     g.rush += (ridden.map_or(0.0, |(c, _)| (c.pace().abs() * 0.35).min(9.0)) - g.rush) * ease(4.0);
     fov += g.rush;
+    play.outside = ridden.is_some() && o.n(Set::Seat) == 1 && play.film.camera.is_none();
     if let Some((c, lies)) = ridden {
         let (_, seat) = game.hero.seat.unwrap_or_default();
         if o.n(Set::Seat) == 1 {
-            let from = lies.at + Vec3::Y * BEHIND.1;
+            let half = c.half();
+            let (far, up) = (half.z + BEHIND.0, (half.y * 2.0 + BEHIND.1).max(BEHIND_LOWEST) - INSIDE);
+            // Under a low roof it is lower, and never on the other side of one.
+            let base = lies.at + Vec3::Y * INSIDE;
+            let room = |from: Vec3, way: Vec3, far: f32| game.line_past(from, way, far + CLEAR_OF, Some(c.id)).map_or(far, |r| (r.far - CLEAR_OF).max(0.0));
+            let from = base + Vec3::Y * room(base, Vec3::Y, up);
             let way = -crate::sim::body::look(yaw, pitch - 0.10);
-            let long = game.line_past(from, way, BEHIND.0, Some(c.id)).map_or(BEHIND.0, |r| (r.far - 0.4).max(0.6));
-            at = from + way * long;
+            let long = room(from, way, far);
+            // In at once, and out again gently.
+            g.long = if g.long == 0.0 { long } else { long.min(g.long + (long - g.long) * ease(3.0)) };
+            at = from + way * g.long;
+            g.sits = g.sits.lerp(Vec2::ZERO, ease(5.0));
         } else {
+            g.long = 0.0;
             at = lies.out(c.eyes(seat));
             // The head goes some of the way with a hill or a bend, and later than the car does.
             let tilt = Vec2::new(lies.pitch * GOES_WITH.0, lies.roll * GOES_WITH.1) * ahead_of(yaw, lies.yaw);
@@ -707,7 +744,7 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
             g.sits = g.sits.lerp(tilt, k);
             eye.pitch += g.sits.x;
         }
-    } else { g.sits = Vec2::ZERO }
+    } else { (g.sits, g.long) = (Vec2::ZERO, 0.0) }
     // A step back, to see oneself wave.
     let back = f32::from(u8::from(game.hero.emote.is_some()));
     g.back += (back - g.back) * ease(7.0);
@@ -800,8 +837,8 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
             News::Got(l) => rumble.kick(0.0, if matches!(l, crate::sim::loot::Loot::Item(_)) { 0.55 } else { 0.25 }, 0.05),
             News::Crash(k) => { rumble.kick((k * 0.07).clamp(0.2, 1.0), 0.6, 0.3); if let Some(c) = game.my_car() { let front = c.out(Vec3::new(0.0, 0.6, -c.half().z)); fx.sparks(front, Vec3::Y * 2.0, 14, [1.0, 0.7, 0.35], 5.0); fx.dust(front, 0.5, 5.0) } }
             News::Ram { at, way, hard } => { rumble.kick(0.5 + 0.5 * hard, 0.7, 0.12 + 0.14 * hard); fx.sparks(*at, *way * 0.5, 16 + (16.0 * hard) as usize, [1.0, 0.62, 0.28], 4.0 + 5.0 * hard); fx.pieces(*at, *way * 0.45, 3 + (6.0 * hard) as usize, 0.12, &[oz_core::model::Paint::Iron, oz_core::model::Paint::Steel, oz_core::model::Paint::Rust], false) }
-            News::Ice { at, how } => { rumble.kick(0.2 + 0.4 * how, 0.5, 0.15); fx.pieces(*at + Vec3::Y * 0.1, Vec3::Y * (1.0 + 2.0 * how), 5, 0.10, &[oz_core::model::Paint::White, oz_core::model::Paint::Haze], false); fx.dust(*at, 0.4, 3.0) }
-            News::Sinks { at } => { fx.smoke(*at + Vec3::Y * 0.2, 0.5, 0.1, 3.0); fx.pieces(*at, Vec3::Y * 2.4, 3, 0.08, &[oz_core::model::Paint::White, oz_core::model::Paint::Aether], false) }
+            News::Ice { at, how } => { rumble.kick(0.2 + 0.4 * how, 0.5, 0.15); fx.pieces(*at + Vec3::Y * 0.1, Vec3::Y * (1.0 + 2.0 * how), 5, 0.10, &[oz_core::model::Paint::Haze, oz_core::model::Paint::Slate], false); fx.dust(*at, 0.4, 3.0) }
+            News::Sinks { at } => { fx.smoke(*at + Vec3::Y * 0.2, 0.5, 0.1, 3.0); fx.pieces(*at, Vec3::Y * 2.4, 3, 0.08, &[oz_core::model::Paint::Haze, oz_core::model::Paint::Slate], false) }
             News::Down | News::Curfew => rumble.kick(1.0, 0.4, 0.6),
             News::Level(_) => { fx.rises(game.hero.at, [1.0, 0.72, 0.28]); rumble.kick(0.5, 0.8, 0.5) }
             News::Clean => { fx.sparks(eye_at + eye.dir() * 0.6 - Vec3::Y * 0.2, Vec3::Y, 10, [0.6, 0.85, 1.0], 1.6); rumble.kick(0.0, 0.5, 0.06) }
