@@ -808,6 +808,7 @@ fn a_car_takes_no_more_than_it_needs() {
         let price = fix_price(usize::from(part));
         g.hero.life.bag = Bag::new();
         g.drops.clear();
+        assert_eq!(g.cars[0].parts[usize::from(part)], 1.0, "{part} of {:?} at {} v {} {:?}", g.cars[0].parts, g.cars[0].at, g.cars[0].vel, g.foes.iter().map(|f| (f.kind, f.at.distance(g.cars[0].at))).collect::<Vec<_>>());
         g.begin(Doing::Fix(id, part));
         says(&mut g, "NOTHING IS WRONG");
         g.cars[0].parts[usize::from(part)] = 0.2;

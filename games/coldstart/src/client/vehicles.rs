@@ -95,7 +95,7 @@ pub fn hull(kind: CarKind, paint: P, worn: bool) -> BlockModel {
                 .slab(P::Iron, [-0.86, 0.30, -1.95], [0.86, 0.46, -1.87]).slab(paint, [-0.74, 0.935, -1.93], [0.74, 0.955, -1.88])
                 .rounds(P::Iron, [0.62, 0.70, -1.93], 0.24, 0.04).rounds(P::Cream, [0.62, 0.70, -1.945], 0.19, 0.03)
                 // The windscreen's frame: a sill, two posts and a bar, and the roof over all.
-                .slab(paint, [-0.80, 0.95, -1.12], [0.80, 0.985, -1.02]).bars(paint, [0.79, 0.97, -1.05], [0.73, 1.68, -0.56], 0.055).slab(paint, [-0.77, 1.68, -0.60], [0.77, 1.74, 1.88])
+                .slab(paint, [-0.80, 0.95, -1.12], [0.80, 0.985, -1.02]).bars(paint, [0.79, 0.97, -1.05], [0.73, 1.68, -0.56], 0.038).slab(paint, [-0.77, 1.68, -0.60], [0.77, 1.74, 1.88])
                 .slabs(paint, [0.775, 1.625, -0.52], [0.815, 1.66, 1.86])
                 // Between the doors, and behind them.
                 .slabs(paint, [0.745, 0.26, 0.24], [0.785, 1.66, 0.295]).slabs(paint, [0.75, 0.26, 1.125], [0.79, 0.70, 1.15]).slabs(paint, [0.785, 0.70, 1.13], [0.85, 0.95, 1.90]).slabs(patch, [0.77, 0.30, 1.81], [0.85, 0.70, 1.90])
@@ -119,7 +119,7 @@ pub fn hull(kind: CarKind, paint: P, worn: bool) -> BlockModel {
                 .slab(P::Iron, [-0.98, 0.44, -2.45], [0.98, 0.64, -2.36]).bars(P::Iron, [0.50, 0.62, -2.435], [0.50, 1.08, -2.435], 0.05).slab(P::Iron, [-0.525, 1.05, -2.45], [0.525, 1.095, -2.41])
                 .rounds(P::Iron, [0.70, 0.90, -2.395], 0.25, 0.05).rounds(P::Cream, [0.70, 0.90, -2.41], 0.20, 0.05)
                 // The cab.
-                .slab(paint, [-0.93, 1.165, -1.30], [0.93, 1.20, -1.17]).bars(paint, [0.905, 1.19, -1.20], [0.85, 2.0, -0.84], 0.06).slab(paint, [-0.88, 1.985, -0.90], [0.88, 2.05, 0.02]).slabs(paint, [0.885, 1.94, -0.78], [0.925, 1.99, 0.0])
+                .slab(paint, [-0.93, 1.165, -1.30], [0.93, 1.20, -1.17]).bars(paint, [0.905, 1.19, -1.20], [0.85, 2.0, -0.84], 0.038).slab(paint, [-0.88, 1.985, -0.90], [0.88, 2.05, 0.02]).slabs(paint, [0.885, 1.94, -0.78], [0.925, 1.99, 0.0])
                 .slab(paint, [-0.93, 0.53, -0.055], [0.93, 1.24, -0.01]).slabs(paint, [0.80, 1.24, -0.055], [0.93, 1.99, -0.01]).slab(paint, [-0.80, 1.88, -0.05], [0.80, 1.99, -0.015])
                 // The bed, its sides over the wheels, a bench down each of them.
                 .slab(P::Planks, [-0.895, 0.69, 0.01], [0.895, 0.74, 2.37]).slab(P::Dark, [-0.88, 0.62, 0.02], [0.88, 0.69, 2.35])
@@ -141,7 +141,7 @@ pub fn hull(kind: CarKind, paint: P, worn: bool) -> BlockModel {
                 .slabs(paint, [0.90, 0.82, -2.49], [1.0, 1.26, -1.625]).slabs(paint, [0.91, 0.40, -2.50], [0.99, 0.82, -2.41]).slab(P::Dark, [-0.90, 0.52, -2.0], [0.90, 1.255, -1.96])
                 .slab(paint, [-0.90, 0.50, -2.51], [0.90, 1.22, -2.46]).slab(P::Dark, [-0.50, 0.70, -2.525], [0.50, 0.90, -2.50]).slab(P::Iron, [-1.0, 0.38, -2.55], [1.0, 0.58, -2.47]).rounds(P::Iron, [0.72, 0.84, -2.51], 0.26, 0.04).rounds(P::Cream, [0.72, 0.84, -2.525], 0.21, 0.035).slab(P::Cream, [-0.18, 0.43, -2.56], [0.18, 0.53, -2.545])
                 // The windscreen, the roof, and the walls with a hole for each door.
-                .slab(paint, [-0.93, 1.27, -2.0], [0.93, 1.305, -1.92]).bars(paint, [0.93, 1.29, -1.95], [0.89, 2.13, -1.40], 0.06).slab(paint, [-0.955, 2.12, -1.44], [0.955, 2.20, 2.53]).slabs(paint, [0.90, 2.10, -1.30], [0.955, 2.14, -0.66])
+                .slab(paint, [-0.93, 1.27, -2.0], [0.93, 1.305, -1.92]).bars(paint, [0.93, 1.29, -1.95], [0.89, 2.13, -1.40], 0.038).slab(paint, [-0.955, 2.12, -1.44], [0.955, 2.20, 2.53]).slabs(paint, [0.90, 2.10, -1.30], [0.955, 2.14, -0.66])
                 .slabs(paint, [0.93, 0.44, -0.65], [0.995, 2.12, -0.275]).slabs(paint, [0.93, 0.82, 0.81], [0.995, 2.12, 2.47]).slabs(patch, [0.935, 0.44, 0.815], [0.99, 0.82, 1.23]).slabs(paint, [0.935, 0.44, 2.07], [0.99, 0.82, 2.47]).slabs(P::Dark, [0.70, 0.52, 1.24], [0.93, 0.80, 2.06])
                 .slabs(P::Iron, [0.955, 2.075, -0.26], [0.99, 2.12, 0.80]).slabs(P::Dark, [0.91, 0.40, -0.26], [0.985, 0.46, 0.81])
                 .slabs(P::Red, [0.93, 0.94, 2.46], [0.985, 1.30, 2.51]).slab(P::Iron, [-1.0, 0.34, 2.47], [1.0, 0.49, 2.55])
@@ -164,7 +164,7 @@ pub fn hull(kind: CarKind, paint: P, worn: bool) -> BlockModel {
             let m = m.slab(P::Iron, [-1.2, 0.55, -3.70], [1.2, 0.83, -3.62]).rounds(P::Iron, [0.90, 1.30, -3.42], 0.28, 0.20).rounds(P::Cream, [0.90, 1.30, -3.53], 0.23, 0.03).bars(P::Iron, [0.90, 1.15, -3.42], [0.90, 1.20, -3.42], 0.06).slab(P::Cream, [-0.18, 0.62, -3.715], [0.18, 0.74, -3.695])
                 // The cab: steps up to it, a screen in two halves, and a wall behind.
                 .slabs(P::Iron, [1.02, 0.50, -2.36], [1.20, 0.55, -1.12]).slabs(P::Dark, [1.02, 0.55, -2.34], [1.05, 0.88, -1.14]).slabs(paint, [1.045, 0.86, -2.33], [1.115, 0.925, -1.03])
-                .slab(paint, [-1.09, 1.655, -2.56], [1.09, 1.70, -2.40]).slabs(paint, [1.05, 0.93, -2.52], [1.115, 1.68, -2.30]).bars(paint, [1.055, 1.69, -2.44], [1.02, 2.46, -2.14], 0.065).segment(paint, [0.0, 1.69, -2.44], [0.0, 2.46, -2.14], 0.045)
+                .slab(paint, [-1.09, 1.655, -2.56], [1.09, 1.70, -2.40]).slabs(paint, [1.05, 0.93, -2.52], [1.115, 1.68, -2.30]).bars(paint, [1.055, 1.69, -2.44], [1.02, 2.46, -2.14], 0.045).segment(paint, [0.0, 1.69, -2.44], [0.0, 2.46, -2.14], 0.045)
                 .slab(paint, [-1.08, 2.45, -2.20], [1.08, 2.52, -1.0]).slab(paint, [-1.08, 2.50, -2.28], [1.08, 2.53, -2.02]).slabs(paint, [1.045, 2.425, -2.06], [1.085, 2.46, -1.02])
                 .slab(paint, [-1.09, 0.96, -1.07], [1.09, 1.74, -1.02]).slabs(paint, [0.46, 1.74, -1.065], [1.09, 2.45, -1.025]).slab(paint, [-0.46, 2.30, -1.06], [0.46, 2.45, -1.03]).slabs(paint, [1.05, 1.02, -1.18], [1.115, 2.44, -1.03])
                 .cylinder(P::Steel, [1.02, 1.90, -0.95], [0.12, 1.90, 0.12]).cylinder(P::Dark, [1.02, 2.86, -0.95], [0.10, 0.04, 0.10]).slab(P::Iron, [0.93, 1.40, -1.02], [1.11, 1.45, -0.88]).cylinder(P::Gold, [-0.4, 2.60, -1.8], [0.09, 0.5, 0.09]).rotated([90.0, 0.0, 0.0]).cone(P::Gold, [-0.4, 2.60, -2.12], [0.17, 0.16, 0.17]).rotated([90.0, 0.0, 0.0])
@@ -234,6 +234,8 @@ fn engine(m: BlockModel, wide: f32, low: f32, high: f32, front: f32, back: f32) 
 
 /// Metres the front post of a door's window leans back over its height.
 fn slants(kind: CarKind) -> f32 { match kind { CarKind::Hatch => 0.26, CarKind::Pickup => 0.24, CarKind::Van => 0.27, _ => 0.20 } }
+/// How wide that post is: it is before the eyes of whoever drives.
+const SLIM: f32 = 0.03;
 /// How deep a door is, from the skin to the card inside.
 const DOOR_SKIN: f32 = 0.022;
 /// Where on a door its handle outside is: from its rear edge, and under the window.
@@ -264,7 +266,7 @@ pub fn door(kind: CarKind, seat: u8, paint: P, worn: bool) -> Option<BlockModel>
     let mut m = b().slab(paint, [skin.0, low, front], [skin.1, up, back]).slab(P::Walnut, [card.0 + s * 0.008, low + 0.04, front + 0.05], [card.1, up - 0.02, back - 0.04]).slab(P::Dark, [card.0, up - 0.045, front + 0.03], [card.1 + s * 0.002, up + 0.004, back - 0.03])
         // The frame of its window; the glass has been gone for years.
         .slab(paint, [d.mid.x - s * DOOR_SKIN, up, back - window], [d.mid.x + s * DOOR_SKIN, high, back]).slab(paint, [d.mid.x - s * (DOOR_SKIN - 0.002), high - window, front + lean], [d.mid.x + s * (DOOR_SKIN - 0.002), high - 0.001, back - 0.002])
-        .plate(paint, d.mid.x, [up - 0.01, front + window * 0.5], [high - 0.015, front + lean + window * 0.5], DOOR_SKIN * 1.9, window)
+        .plate(paint, d.mid.x, [up - 0.01, front + window * 0.5], [high - 0.015, front + lean + window * 0.5], DOOR_SKIN * 1.9, if lean > 0.0 { SLIM } else { window })
         .shard(P::Glass, [d.mid.x, up + 0.02, back - 0.16], [0.012, 0.11, 0.16]).shard(P::Glass, [d.mid.x, up + 0.01, front + 0.20], [0.012, 0.07, 0.13]);
     let [out, within] = handles(kind, d);
     m = m.cube(P::Steel, [out.x - s * 0.012, out.y, out.z], [0.022, 0.022, 0.13]).cube(P::Dark, [out.x - s * 0.026, out.y - 0.004, out.z], [0.012, 0.05, 0.15]);

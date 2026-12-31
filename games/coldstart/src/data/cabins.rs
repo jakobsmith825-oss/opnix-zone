@@ -163,12 +163,12 @@ static TRUCK: Cabin = Cabin {
         lid(Part::Back, v(0.0, 1.29, 3.63), v(1.08, 0.27, 0.04), v(0.0, 1.02, 3.63), Vec3::X, 1.5),
         lid(Part::Cap, v(1.10, 0.86, -0.42), v(0.07, 0.03, 0.07), v(1.10, 0.86, -0.49), Vec3::X, -1.9),
     ],
-    wheel: Wheel { mid: v(-0.55, 1.815, -1.925), leans: 0.55, round: 0.19, turns: 1.25 },
+    wheel: Wheel { mid: v(-0.55, 1.825, -1.925), leans: 0.55, round: 0.19, turns: 1.25 },
     roof: 2.45,
 };
 static BIKE: Cabin = Cabin {
     places: &[
-        Place { hips: v(0.0, 0.93, 0.20), faces: 0.0, leans: -0.42, floor: 0.36, apart: 0.21, ahead: 0.08, space: Space::Saddle },
+        Place { hips: v(0.0, 0.93, 0.20), faces: 0.0, leans: -0.35, floor: 0.36, apart: 0.21, ahead: 0.08, space: Space::Saddle },
         Place { hips: v(0.0, 0.98, 0.66), faces: 0.0, leans: -0.10, floor: 0.44, apart: 0.25, ahead: 0.16, space: Space::Saddle },
     ],
     doors: &[
@@ -181,7 +181,7 @@ static BIKE: Cabin = Cabin {
         lid(Part::Cap, v(0.0, 0.995, -0.16), v(0.05, 0.02, 0.05), v(0.0, 0.995, -0.21), Vec3::X, -1.9),
     ],
     // The middle of its bars, and half as wide as they are to the middle of the grips.
-    wheel: Wheel { mid: v(0.0, 1.31, -0.50), leans: 0.0, round: 0.34, turns: 0.32 },
+    wheel: Wheel { mid: v(0.0, 1.395, -0.55), leans: 0.0, round: 0.34, turns: 0.32 },
     roof: f32::MAX,
 };
 

@@ -858,6 +858,12 @@ fn car(game: &Game, rolling: &super::glide::Rolling, easel: &mut Easel, meshes: 
         shines.push(Shine { at: root.transform_point(mid + Vec3::new(0.0, -0.15, -1.2)), rgb: [1.0, 0.86, 0.62], power: 0.05, reach: 7.0 });
         shines.push(Shine { at: root.transform_point(Vec3::new(0.0, f.half.y * 0.9, f.half.z + 1.8)), rgb: [1.0, 0.1, 0.06], power: 0.3, reach: 4.0 });
     }
+    // Under the roof a small lamp burns for as long as somebody is in there: friends want to be seen, and the wheel.
+    if !bike && c.parts[2] > 0.08 && !sinks && c.seats.iter().enumerate().any(|(n, s)| s.is_some() && c.kind.place(n as u8).space.is_closed()) {
+        let at = Vec3::new(0.0, c.kind.cabin().roof - 0.02, c.kind.place(0).hips.z - 0.05);
+        easel.light(meshes, key(("cabin", c.id)), key(("cube", Paint::Glow)), root * Transform::from_translation(at).with_scale(Vec3::new(0.16, 0.022, 0.10)), cube(Paint::Glow));
+        shines.push(Shine { at: root.transform_point(at - Vec3::Y * 0.14), rgb: [1.0, 0.76, 0.48], power: CABIN_LAMP, reach: 2.6 });
+    }
     if runs { fx.smoke(root.transform_point(Vec3::new(f.half.x * 0.5, 0.3, f.half.z + 0.1)), 0.09, 0.5, dt * if c.parts[0] < 0.4 { 14.0 } else { 4.0 }) }
     let pace = c.pace().abs();
     let ground = game.surface(c.at);
@@ -869,6 +875,8 @@ fn car(game: &Game, rolling: &super::glide::Rolling, easel: &mut Easel, meshes: 
 const BEAM_HIGH: f32 = 4.0;
 const BEAM_DOWN: f32 = 0.10;
 const BEAM_ASIDE: f32 = 0.12;
+/// How bright the lamp under a roof is: enough to know a face by, and not to take the night out of the windows.
+const CABIN_LAMP: f32 = 0.02;
 
 /// Black water a metre across, and the broken edge of the ice round it, hanging half into it.
 fn hole() -> BlockModel {

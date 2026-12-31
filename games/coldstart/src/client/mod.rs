@@ -386,7 +386,7 @@ const SLOWS_OVER: f32 = 0.45;
 const FOLLOWS_THEM: f32 = 0.45;
 /// Seconds after which the eyes of whoever drives go back to the road, and how far down that is.
 const LOOKS_ROUND: f32 = 1.1;
-const LOOKS_DOWN: f32 = -0.05;
+const LOOKS_DOWN: f32 = -0.09;
 /// Seconds it takes to turn to the road after getting in, and how quick that is.
 const TURNS_IN: f32 = 0.7;
 const TURNS_QUICK: f32 = 7.0;
@@ -431,7 +431,7 @@ fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<Play
     }
     play.turns_in = if by.length() > 0.0008 { 0.0 } else { (play.turns_in - dt).max(0.0) };
     if play.turns_in > 0.0 && let Some(c) = game.my_car() {
-        let off = Vec2::new(crate::sim::foe::turn(play.look.x, c.yaw), LOOKS_DOWN - play.look.y);
+        let off = Vec2::new(crate::sim::foe::turn(play.look.x, c.yaw + game.hero.seat.map_or(0.0, |s| c.kind.place(s.1).faces)), LOOKS_DOWN - play.look.y);
         play.look += off * (1.0 - (-dt * TURNS_QUICK).exp());
     }
     play.look.y = play.look.y.clamp(-LOOKS_UP, LOOKS_UP);

@@ -210,6 +210,9 @@ fn a_flat_battery_has_no_horn_and_lamps_do_not_burn_for_ever() {
     let (mut g, at) = open();
     let car = park(&mut g, CarKind::Hatch, at);
     g.ask(Ask::Sit { car, seat: 0 });
+    // Nobody finds the horn before they have sat down.
+    for _ in 0..60 { g.step(&Input::default()) }
+    assert!(g.sits_still());
     let horn = Input { horn: true, ..Input::default() };
     let honks = |g: &Game| g.news.iter().any(|n| matches!(n, News::Cue(coldstart::data::cues::Cue::CarHorn)));
     g.step(&horn);
