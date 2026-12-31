@@ -2,7 +2,7 @@
 //! their front to +z, and with their back at nought when they belong to a wall.
 
 use super::touch::Touchy as T;
-use oz_core::model::{BlockModel, Paint as P};
+use oz_core::{flush::{WORLD_GAP, separate}, model::{BlockModel, Paint as P}};
 
 fn b() -> BlockModel { BlockModel::new() }
 fn one(of: &[P], look: u32) -> P { of[look as usize % of.len()] }
@@ -12,10 +12,18 @@ fn four_legs(m: BlockModel, paint: P, x: f32, z: f32, tall: f32) -> BlockModel {
     [(-x, -z), (x, -z), (-x, z), (x, z)].into_iter().fold(m, |m, (x, z)| m.cube(paint, [x, tall / 2.0, z], [0.05, tall, 0.05]))
 }
 
+/// With no two faces of different paint in one plane, which would flicker.
+fn apart(mut m: BlockModel) -> BlockModel {
+    separate(&mut m.parts, WORLD_GAP);
+    m
+}
+
 /// The thing itself. Of what swings, spins or rolls, everything that does so, round nought.
 #[must_use]
+pub fn shape(what: T, look: u32) -> BlockModel { apart(shaped(what, look)) }
+
 #[allow(clippy::too_many_lines)]
-pub fn shape(what: T, look: u32) -> BlockModel {
+fn shaped(what: T, look: u32) -> BlockModel {
     match what {
         T::Toilet => b().cube(P::Porcelain, [0.0, 0.62, -0.24], [0.42, 0.42, 0.18]).cube(P::Porcelain, [0.0, 0.2, 0.06], [0.26, 0.4, 0.42]).cylinder(P::Porcelain, [0.0, 0.4, 0.08], [0.42, 0.08, 0.48]).cylinder(P::Tile, [0.0, 0.445, 0.08], [0.26, 0.01, 0.32]).cylinder(P::Metal, [0.12, 0.85, -0.24], [0.05, 0.04, 0.05]).cube(P::Cream, [0.4, 0.62, -0.28], [0.12, 0.12, 0.1]),
         T::Chair => {
@@ -164,7 +172,9 @@ pub fn pivot(what: T) -> [f32; 3] {
 
 /// What of it stands still, where only a part of it moves.
 #[must_use]
-pub fn rest(what: T, look: u32) -> Option<BlockModel> {
+pub fn rest(what: T, look: u32) -> Option<BlockModel> { rests(what, look).map(apart) }
+
+fn rests(what: T, look: u32) -> Option<BlockModel> {
     Some(match what {
         T::Fan => b().cylinder(P::Iron, [0.0, 0.02, 0.0], [0.36, 0.04, 0.36]).cylinder(P::Metal, [0.0, 0.55, -0.06], [0.04, 1.06, 0.04]).cube(P::Metal, [0.0, 1.1, -0.06], [0.1, 0.1, 0.12]),
         T::Clock => { let p = one(&[P::Walnut, P::Oak], look); b().cube(p, [0.0, 0.5, 0.09], [0.38, 1.0, 0.18]).cube(p, [0.0, 1.05, 0.1], [0.44, 0.1, 0.2]).cube(p, [0.0, 1.5, 0.06], [0.34, 0.8, 0.12]).cube(P::Dark, [0.0, 1.36, 0.122], [0.22, 0.46, 0.004]).cube(p, [0.0, 1.98, 0.1], [0.46, 0.32, 0.2]).cylinder(P::Cream, [0.0, 1.98, 0.205], [0.28, 0.01, 0.28]).rotated([90.0, 0.0, 0.0]).segment(P::Dark, [0.0, 1.98, 0.215], [-0.08, 1.98, 0.215], 0.016).segment(P::Dark, [0.0, 1.98, 0.215], [-0.05, 1.89, 0.215], 0.012) }
@@ -182,6 +192,17 @@ pub fn rest(what: T, look: u32) -> Option<BlockModel> {
 /// What is seen more while it is on, or open, or broken: laid over what is there.
 #[must_use]
 pub fn over(what: T, look: u32, open: bool) -> Option<BlockModel> {
+    // It has to stand off from what it lies on as well.
+    let mut whole = shape(what, look);
+    let under = whole.parts.len();
+    let mut m = laid_over(what, look, open)?;
+    whole.parts.append(&mut m.parts);
+    separate(&mut whole.parts, WORLD_GAP);
+    m.parts = whole.parts.split_off(under);
+    Some(m)
+}
+
+fn laid_over(what: T, look: u32, open: bool) -> Option<BlockModel> {
     Some(match what {
         T::Fridge if open => b().cube(P::White, [0.0, 0.95, 0.352], [0.6, 1.55, 0.01]).cube(P::Dark, [0.0, 0.95, 0.359], [0.52, 1.45, 0.004]).cube(P::Haze, [0.0, 0.6, 0.363], [0.52, 0.02, 0.004]).cube(P::Haze, [0.0, 1.1, 0.363], [0.52, 0.02, 0.004]).shard(P::Coral, [0.12, 0.68, 0.38], [0.1, 0.1, 0.05]).cube(P::White, [0.0, 1.64, 0.365], [0.3, 0.05, 0.01]).cube(P::Porcelain, [-0.37, 0.95, 0.68], [0.06, 1.7, 0.66]).cube(P::Metal, [-0.42, 1.1, 0.95], [0.04, 0.4, 0.04]),
         T::Cabinet if open => b().cube(P::Dark, [0.0, 1.1, 0.18], [0.6, 1.0, 0.01]).cube(P::Cream, [-0.15, 1.05, 0.19], [0.1, 0.14, 0.02]).cylinder(P::Copper, [0.1, 1.05, 0.19], [0.08, 0.14, 0.03]).cube(P::Metal, [-0.33, 1.1, 0.34], [0.03, 1.0, 0.3]),
@@ -216,5 +237,26 @@ mod tests {
             assert_eq!(m.parts.is_empty(), r.drawn == Drawn::Already, "{:?}: {} parts, but it is said to be {:?}", r.what, m.parts.len(), r.drawn);
             assert!(m.parts.iter().all(|p| p.pos.is_finite() && p.pos.length() < 4.0), "{:?}", r.what);
         }
+    }
+
+    /// Two faces in one plane flicker: in the thing itself, against what of it stands still, and against what
+    /// is laid over it when it is on.
+    #[test]
+    fn no_two_faces_of_a_thing_are_in_the_same_place() {
+        /// Models differ by what is left of their number after division by this or less.
+        const LOOKS: u32 = 12;
+        let mut bad = Vec::new();
+        for r in TABLE.iter() { for look in 0..LOOKS {
+            let mut m = shape(r.what, look).parts;
+            for p in &mut m { p.pos += glam::Vec3::from(pivot(r.what)) }
+            m.extend(rest(r.what, look).into_iter().flat_map(|m| m.parts));
+            for open in [false, true] {
+                let mut all = m.clone();
+                all.extend(over(r.what, look, open).into_iter().flat_map(|m| m.parts));
+                // A hair less than what they are kept apart by, for the rounding.
+                for (a, b) in oz_core::flush::fights(&all, WORLD_GAP * 0.9) { bad.push(format!("{:?} look {look} open {open}: {:?} and {:?} at {}", r.what, all[a].paint, all[b].paint, all[a].pos)) }
+            }
+        } }
+        assert!(bad.is_empty(), "{} pairs:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
     }
 }

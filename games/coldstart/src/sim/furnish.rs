@@ -677,4 +677,33 @@ mod tests {
         }
         eprintln!("{parts:?}");
     }
+
+    /// Nothing that was put here lies in the plane of a wall, a floor or its neighbor, and nothing is there twice.
+    #[test]
+    fn nothing_put_here_flickers_against_what_is_there() {
+        /// Metres round a thing in which something may lie against it.
+        const ROUND_IT: f32 = 4.0;
+        let mut bad: BTreeMap<String, usize> = BTreeMap::new();
+        for seed in [1, 44] {
+            let mut places = Places::new(seed);
+            for (x, z) in (-6..6).flat_map(|x| (-6..6).map(move |z| (x, z))) {
+                let c = places.chunk(IVec2::new(x, z));
+                for (n, t) in c.touches.iter().enumerate() {
+                    if c.touches[..n].iter().any(|o| o.what == t.what && o.foot.distance(t.foot) < 0.05 && o.part == t.part) { *bad.entry(format!("{:?} is there twice", t.what)).or_default() += 1 }
+                    if t.what.row().drawn == crate::data::touch::Drawn::Already { continue }
+                    let turn = glam::Quat::from_rotation_y(t.yaw);
+                    let mine: Vec<_> = shape(t.what, t.look).parts.into_iter().map(|mut p| { p.pos += Vec3::from(pivot(t.what)); p }).chain(rest(t.what, t.look).into_iter().flat_map(|m| m.parts)).map(|mut p| { p.pos = turn * p.pos; p.rot = turn * p.rot; p }).collect();
+                    // What stands still is in the chunk's own model already.
+                    let own = |p: &oz_core::model::Part| mine.iter().any(|m| m.pos.distance(p.pos) < 0.01 && m.paint == p.paint);
+                    let near = c.layers.iter().flat_map(|l| &l.model.parts).filter_map(|p| { let mut p = *p; p.pos += c.corner() - t.foot; (p.pos.length() < ROUND_IT + p.size.max_element() / 2.0 && !own(&p)).then_some(p) });
+                    let mut all = mine.clone();
+                    all.extend(near);
+                    for (a, b) in oz_core::flush::fights(&all, oz_core::flush::MODEL_GAP) {
+                        if (a < mine.len()) != (b < mine.len()) { let (a, b) = (a.min(b), a.max(b)); *bad.entry(format!("{:?}: its {:?} and the {:?} there", t.what, all[a].paint, all[b].paint)).or_default() += 1 }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
 }
