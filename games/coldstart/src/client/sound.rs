@@ -412,6 +412,21 @@ fn happened(e: &mut Ears, n: &News, g: &Game, eye: &Eye) {
         News::Five(_) => e.play(Sound::Cue(Cue::Clap), NEAR, 1.0, 1.0, 0.0, Bus::Player),
         News::Today => e.play(Sound::Cue(Cue::Skill), NEAR, 0.4, 1.3, 0.0, Bus::Menu),
         News::Robbed(_) => e.play(Sound::Cue(Cue::Down), NEAR, 0.5, 1.6, 0.0, Bus::Player),
+        News::Others { what, .. } => {
+            use crate::sim::shows::Shows;
+            let (cue, at, gain, rate) = match what {
+                Shows::Hits { at, head, .. } => { e.play(Sound::Hit(*head), from_here(eye, g, *at), 0.6, 1.0, 0.0, Bus::World); return }
+                Shows::Parry { at } => (Cue::Parry, at, 0.9, 1.0),
+                Shows::Clean { at } => (Cue::Ring, at, 0.5, 1.0),
+                Shows::Step { at, paint, loud } => (step(*paint), at, 0.16 + 0.34 * loud, 1.0),
+                Shows::Crash { at, hard } => (Cue::Crash, at, 0.4 + 0.6 * hard.min(1.0), 1.0),
+                Shows::Ram { at, hard, .. } => (Cue::Crunch, at, 0.5 + 0.5 * hard, 0.8),
+                Shows::Hurt { at, .. } => (Cue::Hurt, at, 0.6, 1.0),
+                Shows::Five { at } => (Cue::Clap, at, 0.9, 1.0),
+                _ => return,
+            };
+            e.play(Sound::Cue(cue), from_here(eye, g, *at), gain, rate, 0.0, Bus::World);
+        }
         News::Clean => e.play(Sound::Cue(Cue::Good), NEAR, 0.6, 1.0, 0.0, Bus::Player),
         _ => {}
     }

@@ -3,7 +3,7 @@
 use super::{Act, Deal, Encounter, One, passes, round};
 use crate::{
     data::{cues::Cue, foes::Kind, stuff::{Rare, Stuff}},
-    sim::{body::xz, foe::Side, game::{Game, Shot, ShotKind, Tell, Whose}, world::level_at},
+    sim::{body::xz, game::{Game, Shot, ShotKind, Tell, Whose}, world::level_at},
 };
 use crate::data::stuff::Element;
 use glam::{Vec2, Vec3};
@@ -91,7 +91,7 @@ impl Game {
                     0 => { self.pays(at, 1, Rare::Good, 60.0); self.closes(e, "FULL TO THE TOP. SOMEBODY WENT SHOPPING, ONCE.") }
                     1 => { for i in 0..4 { self.lets_out(e, Kind::Tick, 0, round(at, i as f32 * 1.6, 0.9), who); } self.closes(e, "IT WAS NOT CRYING. IT WAS HATCHING.") }
                     2 => { self.says(e, "TICK. TICK. OH. LET GO. LET GO!"); self.goes_to(e, Act::Ends); e.vel = Vec3::ZERO }
-                    _ => { self.closes(e, "THERE IS SOMEBODY IN IT. THEY WERE HAVING THE TIME OF THEIR LIFE."); self.joins(e, Kind::Hound, at) }
+                    _ => { self.closes(e, "THERE IS SOMEBODY IN IT. THEY WERE HAVING THE TIME OF THEIR LIFE."); self.thanks(at) }
                 }
             }
             (Deal::Step(_), Act::Ends) if e.t > 2.4 => { self.explode(e.at + Vec3::Y * 0.4, 5.0, 40.0 * crate::sim::foe::Foe::strength(level_at(xz(e.at)))); self.spills(e.at, Stuff::Token, 30); self.closes(e, "") }
@@ -99,15 +99,9 @@ impl Game {
         }
     }
 
-    /// Somebody comes along, or gives something when there are enough already.
-    pub(super) fn joins(&mut self, e: &mut Encounter, kind: Kind, at: Vec3) {
-        const FRIENDS: usize = 2;
-        if self.foes.iter().filter(|f| f.side == Side::Friend).count() >= FRIENDS { self.pays(at, 1, Rare::Fine, 40.0); return }
-        let name = if kind == Kind::Hound { e.name.split(' ').next().unwrap_or("PATCH").to_string() } else { e.name.clone() };
-        let level = level_at(xz(at)).max(self.party_level());
-        self.befriend(name, kind, level, at);
-        let who = self.led_by(e);
-        if let Some(f) = self.foes.last_mut() { f.mind.leader = who; e.foes.push(f.id) }
+    /// Somebody is grateful. Nobody comes along who was not asked to: they leave something, and go home.
+    pub(super) fn thanks(&mut self, at: Vec3) {
+        self.pays(at, 1, Rare::Fine, 60.0);
     }
 
     /// `n`: which of the places it is, wrong looks, places looked at.

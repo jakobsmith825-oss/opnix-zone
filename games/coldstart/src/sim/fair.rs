@@ -136,7 +136,9 @@ impl Game {
                 (quest.name, quest.about) = (short(quest.name), quest.about.chars().take(300).collect());
                 Ask::Accept { quest }
             }
-            Ask::Raise { who: down, by, more } if near(self.of(down), REACH) => Ask::Raise { who: down, by: within(by, 0.0, 0.25)?, more },
+            Ask::Raise { who: down, on, more } if !on || near(self.of(down), REACH) => Ask::Raise { who: down, on, more },
+            Ask::Shows(mut all) => { all.truncate(super::shows::SHOWS_MOST); all.retain(|s| s.is_sound(from, SHOT)); Ask::Shows(all) }
+            Ask::Friend { id } if self.foes.iter().any(|f| f.id == id && f.side == super::foe::Side::Friend && near(f.at, REACH)) => Ask::Friend { id },
             Ask::Ping { at, what } if ok(at) => Ask::Ping { at, what },
             Ask::Mark { at } if at.is_none_or(ok) => Ask::Mark { at },
             Ask::Note { at, what } if ok(at) => Ask::Note { at, what },

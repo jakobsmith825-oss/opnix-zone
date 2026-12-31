@@ -92,7 +92,8 @@ impl Meets {
         won
     }
     fn new_foes(&self) -> Vec<u32> { self.p.g.foes.iter().filter(|f| f.alive() && f.wild() && !self.foes.contains(&f.id) && (f.hunts() || self.p.far(f.at) < 25.0)).map(|f| f.id).collect() }
-    fn joined(&mut self) { let n = self.p.g.foes.iter().filter(|f| f.side == Side::Friend && f.alive()).count(); if n <= self.friends { self.bad("nobody comes along") } }
+    /// Nobody comes along who was not asked to.
+    fn alone(&mut self) { let n = self.p.g.foes.iter().filter(|f| f.side == Side::Friend && f.alive()).count(); if n > self.friends { self.bad("somebody follows who was not asked") } }
     /// Off, as fast as it goes, away from there.
     fn runs(&mut self, from: Vec3, seconds: f32) {
         self.p.hurries = true;
@@ -173,7 +174,7 @@ fn acts(m: &mut Meets, j: &Job) -> (bool, bool) {
             }
             if !m.uses(0, 40.0) { return (false, false) }
             m.p.hurries = false;
-            match fate { 1 => (m.fights(), false), 2 => { let (at, b) = (m.at(), m.p.log.blasts); m.runs(at, 4.0); if m.p.log.blasts == b { m.bad("it does not go off") } (true, true) } 3 => { m.joined(); (true, false) } _ => (true, true) }
+            match fate { 1 => (m.fights(), false), 2 => { let (at, b) = (m.at(), m.p.log.blasts); m.runs(at, 4.0); if m.p.log.blasts == b { m.bad("it does not go off") } (true, true) } 3 => { m.alone(); (true, true) } _ => (true, true) }
         }
         HideAndSeek => {
             if !m.uses(0, 30.0) { return (false, false) }
@@ -310,7 +311,7 @@ fn acts(m: &mut Meets, j: &Job) -> (bool, bool) {
             for _ in 0..12 { if m.act() == Act::Over { break }
                 if !m.uses(0, 12.0) { return (false, false) } m.until(12.0, "answered", |m| m.act() == Act::Over || m.e().is_some_and(|e| e.who.is_none()), |p, _| p.step(Input::default(), None)); }
             if !m.p.log.said.iter().any(|s| s.starts_with("SOLD!") && !s.contains("NOT TO YOU")) { m.bad("never sold to one") }
-            match fate { 1 => (m.fights(), true), 3 => { m.joined(); (true, false) } _ => (true, true) }
+            match fate { 1 => (m.fights(), true), 3 => { m.alone(); (true, true) } _ => (true, true) }
         }
         BehindYou => {
             m.p.peaceful = true;
@@ -321,7 +322,7 @@ fn acts(m: &mut Meets, j: &Job) -> (bool, bool) {
                 if m.act() == Act::Begun && !m.uses(0, 12.0) { m.p.peaceful = false; return (false, false) }
             }
             m.p.peaceful = false;
-            match fate { 1 => (m.fights(), false), 3 => { m.joined(); (true, false) } _ => (true, true) }
+            match fate { 1 => (m.fights(), false), 3 => { m.alone(); (true, true) } _ => (true, true) }
         }
         LooseSky => {
             // Out of the rings, and else to the lever.
@@ -395,7 +396,7 @@ fn acts(m: &mut Meets, j: &Job) -> (bool, bool) {
             m.p.peaceful = false;
             m.lamp(true);
             if m.p.log.said.iter().any(|s| s.starts_with("THEY SET IT DOWN")) { m.bad("walked with them, and it was not enough"); return (false, false) }
-            match fate { 1 => { m.joined(); (true, false) } _ => (true, true) }
+            match fate { 1 => { m.alone(); (true, true) } _ => (true, true) }
         }
         Giant => {
             let owed = m.p.g.owed.len();
@@ -495,7 +496,7 @@ fn acts(m: &mut Meets, j: &Job) -> (bool, bool) {
             if wrong { if m.n(0) < 3 { m.bad("he takes no third") } return (false, true) }
             if m.p.log.said.iter().any(|s| s.starts_with("OW. I SAID TWO")) { return (false, true) }
             if !m.p.log.said.iter().any(|s| s.starts_with("THAT'S IT")) { m.bad("he goes over unshot"); return (false, false) }
-            match fate { 1 => { m.joined(); (true, false) } 2 => (m.fights(), true), _ => (true, true) }
+            match fate { 1 => { m.alone(); (true, true) } 2 => (m.fights(), true), _ => (true, true) }
         }
         AirMail => {
             m.p.peaceful = true;
@@ -534,7 +535,7 @@ fn acts(m: &mut Meets, j: &Job) -> (bool, bool) {
             if m.act() != Act::Over && !m.uses(first, 6.0) { m.p.peaceful = false; return (false, false) }
             if !other { m.p.waits(0.5); if !m.uses(1, 14.0) { m.p.peaceful = false; return (false, false) } }
             m.p.peaceful = false;
-            if fate == 2 { m.joined(); (true, false) } else { (true, true) }
+            if fate == 2 { m.alone(); (true, true) } else { (true, true) }
         }
         Shelter => {
             let roof = roof_near(&mut m.p);
@@ -570,14 +571,14 @@ fn acts(m: &mut Meets, j: &Job) -> (bool, bool) {
             }
             if m.act() != Act::Over { m.bad("not beaten in two and a half minutes") }
             m.p.waits(0.3);
-            if times + 1 >= 3 { m.joined() } else if m.p.g.owed.len() == owed && !m.p.log.said.iter().any(|s| s.starts_with("THE NOTEBOOK")) { m.bad("they will not come again") }
+            if times + 1 >= 3 { m.alone() } else if m.p.g.owed.len() == owed && !m.p.log.said.iter().any(|s| s.starts_with("THE NOTEBOOK")) { m.bad("they will not come again") }
             (true, true)
         }
         UnderIce => {
             m.until(25.0, "following", |m| m.act() == Act::Begun, |p, e| { p.goes(e.at, 2.0); });
             m.until(25.0, "under one", |m| m.p.far(m.at()) < 2.2, |p, _| p.step(Input::default(), None));
             if !m.uses(0, 12.0) { return (false, false) }
-            match fate { 1 => (m.fights(), false), 2 => { m.joined(); (true, false) } _ => (true, true) }
+            match fate { 1 => (m.fights(), false), 2 => { m.alone(); (true, true) } _ => (true, true) }
         }
         YourFace => {
             let owed = m.p.g.owed.len();
@@ -597,7 +598,7 @@ fn acts(m: &mut Meets, j: &Job) -> (bool, bool) {
                 (Later::Loan, true) => if m.p.g.owed.is_empty() { (m.fights(), false) } else { (true, false) },
                 (Later::ParcelOpened, false) => { m.p.waits(0.2); if m.p.log.pages.len() == m.pages { m.bad("no page") } (true, false) }
                 (Later::ParcelKept | Later::ParcelOpened, true) => (m.fights(), false),
-                (Later::GiantFriend, _) => { m.joined(); (true, true) }
+                (Later::GiantFriend, _) => { m.alone(); (true, true) }
                 (Later::Robber, _) if last.starts_with("I TOLD MY") => (m.fights(), false),
                 (Later::Guest, _) if last.starts_with("THEY GAVE ME") => (m.fights(), false),
                 _ => (true, true),

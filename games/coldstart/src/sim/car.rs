@@ -102,8 +102,8 @@ const TOO_DEEP: f32 = 0.7;
 /// Of life and of warmth, what a bath costs.
 const BATH_HARM: f32 = 14.0;
 const BATH_COLD: f32 = 45.0;
-/// Seconds without a word after which a car somebody else moves no longer goes on by itself.
-const TOLD_WITHIN: f32 = 0.25;
+/// Metres from a seat down to the feet of whoever sits on it.
+const SEAT_DROP: f32 = 0.35;
 /// Metres a second from which a bump moves a car that stands there.
 const PUSHES: f32 = 0.8;
 /// Metres a second from which something in the way is run over.
@@ -220,6 +220,10 @@ impl Car {
         self.out(self.kind.facts().seats.get(usize::from(n)).copied().unwrap_or(Vec3::Y))
     }
 
+    /// Where the feet are of whoever sits there.
+    pub fn sits_at(&self, n: u8) -> Vec3 {
+        self.seat_at(n) - Vec3::Y * SEAT_DROP
+    }
     /// Where it is and how it lies.
     pub fn lies(&self) -> Lies {
         Lies { at: self.at, yaw: self.yaw, pitch: self.pitch, roll: self.roll }
@@ -433,9 +437,9 @@ impl Game {
     pub(super) fn ride(&mut self) {
         let Some((id, seat)) = self.hero.seat else { return };
         let Some(c) = self.cars.iter().find(|c| c.id == id) else { self.hero.seat = None; self.hero.at.y = self.hero.at.y.max(self.places.ground(self.hero.at.x, self.hero.at.z)); return };
-        let (at, vel, deep) = (c.seat_at(seat), c.vel, self.places.ground(c.at.x, c.at.z) - c.at.y);
+        let (at, vel, deep) = (c.sits_at(seat), c.vel, self.places.ground(c.at.x, c.at.z) - c.at.y);
         if deep > TOO_DEEP && self.places.ice(c.at) { self.bathes(); return }
-        self.hero.at = at - Vec3::Y * 0.35;
+        self.hero.at = at;
         self.hero.vel = Vec3::new(vel.x, 0.0, vel.y);
         self.hero.on_ground = true;
         self.hero.run = false;
@@ -455,9 +459,6 @@ impl Game {
             let mine = driving == Some(c.id);
             // Another's is where they say it is.
             if !mine && (!self.keeps || c.seats[0].is_some_and(|s| s != me)) {
-                // Between two tellings it goes on as it went, for as long as there are any.
-                let teller = c.seats[0].unwrap_or(0);
-                if self.mates.iter().any(|m| m.id == teller && m.since < TOLD_WITHIN) { c.at += Vec3::new(c.vel.x, 0.0, c.vel.y) * dt }
                 continue;
             }
             // Through the ice: whoever keeps it says how deep it is.
@@ -530,6 +531,7 @@ impl Game {
         for id in gone { self.is_lost(id) }
         for (car, vel) in shoves { self.ask(Ask::Shove { car, vel }) }
         if self.hero.seat.is_some() { self.ride() }
+        self.mates_ride();
     }
 
     /// The horns of everybody's cars, and of the train to whoever is ahead of it. Every machine hears for itself.

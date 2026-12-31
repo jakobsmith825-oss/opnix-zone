@@ -15,7 +15,6 @@ use super::{
 use crate::data::{
     cues::Cue,
     fits::Fit,
-    foes::Kind,
     guns::GunSeed,
     lore::{CHATTER, RADIO},
     recipes::{Made, Place, RECIPES, Works, board_price},
@@ -198,7 +197,7 @@ impl Game {
             if let Some((what, tap, hold)) = make() { best = Some((worth, Prompt { what, at, tap, hold })) }
         };
         for m in self.mates.iter().filter(|m| m.down) {
-            offer(m.at + Vec3::Y * 0.4, 3.0, 2.0, &|| Some((Thing::Raise(m.id), format!("HOLD TO GET {} UP", m.name), Some("GETTING THEM UP".into()))));
+            offer(m.at + Vec3::Y * 0.4, 3.0, 2.0, &|| Some((Thing::Raise(m.id), format!("GET {} UP", m.name), None)));
         }
         for m in self.mates.iter().filter(|m| !m.down && m.pose.seat.is_none()) {
             if self.offers_five(m.id) { offer(m.at + Vec3::Y * 1.5, 3.0, 2.0, &|| Some((Thing::Five(m.id), format!("HIGH FIVE, {}!", m.name), None))) }
@@ -218,7 +217,7 @@ impl Game {
             offer(h.at, MEETS_FROM, 1.0, &|| Some((Thing::Meet(id, h.n), h.verb.clone(), None)));
         }
         for f in self.foes.iter().filter(|f| f.side == Side::Friend && f.alive()) {
-            offer(f.at + Vec3::Y * 0.9, 2.2, -0.5, &|| Some((Thing::Friend(f.id), format!("{} {}", if f.kind == Kind::Hound { "PAT" } else { "TALK TO" }, f.name.as_deref().unwrap_or("YOUR FRIEND")), None)));
+            offer(f.at + Vec3::Y * 0.9, 2.2, -0.5, &|| Some((Thing::Friend(f.id), f.asks_of(), None)));
         }
         for d in self.drops.iter().filter(|d| d.age > 0.3 && d.age < 1.0e6) {
             if let Loot::Item(i) = d.what { offer(d.at, REACH + 0.4, 0.6, &|| Some((Thing::Drop(d.id), format!("TAKE {}", i.name()), self.place_of(&i).and_then(|s| self.worn(s)).map(|o| format!("SWAP IT FOR {}", o.name()))))) }
@@ -324,10 +323,10 @@ impl Game {
         let was = self.hero.hold;
         if input.hold {
             self.hero.hold = was + dt;
-            if self.hero.hold > HOLD && was <= HOLD || self.hero.hold > HOLD && matches!(p.what, Thing::Raise(_)) {
-                let again = self.held(&p, dt);
+            if self.hero.hold > HOLD && was <= HOLD {
+                let again = self.held(&p);
                 // What takes a hammer goes on while it is held.
-                if again > 0.0 { self.hero.hold = HOLD - again } else if again == 0.0 && !matches!(p.what, Thing::Raise(_)) { self.hero.hold = HOLD + 1.0 }
+                if again > 0.0 { self.hero.hold = HOLD - again } else if again == 0.0 { self.hero.hold = HOLD + 1.0 }
             }
         } else {
             if was > 0.0 && was < HOLD { self.act(&p) }
@@ -346,13 +345,8 @@ impl Game {
     }
 
     /// What holding on does. Seconds until it does it again, 0 for once.
-    fn held(&mut self, p: &Prompt, dt: f32) -> f32 {
+    fn held(&mut self, p: &Prompt) -> f32 {
         match p.what {
-            Thing::Raise(who) => {
-                let medic = self.hero.perk(Perk::Medic);
-                self.ask(Ask::Raise { who, by: dt / 3.2 * (1.0 + medic), more: medic > 0.0 });
-                0.0
-            }
             Thing::Car(..) => { self.change_seat(); 0.0 }
             Thing::Mate(who) => { self.share_rounds(who); 0.0 }
             Thing::Gate(chunk, gate) => {
@@ -389,7 +383,7 @@ impl Game {
 
     fn act(&mut self, p: &Prompt) {
         match p.what {
-            Thing::Raise(_) => {}
+            Thing::Raise(who) => self.helps_up(who),
             Thing::Touch(c, n) => if self.hero.perch.is_some() { self.stands_up() } else { self.touch_tap((c, n)) },
             Thing::Mate(who) => { self.trade_with(who); self.opens(Page::Trade) }
             Thing::Car(car, seat) => if self.hero.seat.is_some() { self.leave_car() } else { self.ask(Ask::Sit { car, seat }) },
@@ -406,9 +400,7 @@ impl Game {
             Thing::Station(s, at) => self.at_station(s, at),
             Thing::Person(chunk, n) => self.talk(chunk, n),
             Thing::Friend(id) => {
-                if let Some(at) = self.foes.iter().find(|f| f.id == id && f.kind == Kind::Hound).map(|f| f.at) { self.news.push(News::CueAt(Cue::Bark, at)); return }
-                let words = CHATTER[self.rng.below(CHATTER.len())].to_string();
-                if let Some(f) = self.foes.iter().find(|f| f.id == id) { self.news.push(News::Speech { at: f.head().0 + Vec3::Y * 0.4, words }) }
+                self.ask(Ask::Friend { id });
             }
             Thing::Event(event) => {
                 let asks = self.events.iter().find(|e| e.id == event).and_then(|e| e.facts().asks);

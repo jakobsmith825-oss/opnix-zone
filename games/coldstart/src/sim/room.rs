@@ -1,0 +1,141 @@
+//! Room for everybody: nobody comes into the world inside somebody else, a wall or a car, and whoever
+//! gets too near to another gives way.
+
+use super::{
+    body::{WIDE, push_from, xz},
+    foe::{Foe, Mood},
+    game::Game,
+};
+use crate::data::foes::{Build, Habit, Kind};
+use glam::{Vec2, Vec3};
+use std::f32::consts::TAU;
+
+/// Metres round a place that are looked at for a free spot, how far those are apart, and in how many directions.
+const LOOKS: f32 = 6.0;
+const LOOKS_EVERY: f32 = 0.35;
+const WAYS: usize = 12;
+/// Metres the ground may be higher or lower there.
+const RISE: f32 = 1.2;
+/// How wide somebody who lives here is (m), and what one keeps from a player when one comes.
+const FOLK_WIDE: f32 = 0.35;
+const FROM_PLAYERS: f32 = 0.6;
+/// The share of how wide two are that stays free between their middles: shoulders may touch.
+const SHOULDERS: f32 = 0.9;
+/// Metres one gives way in a step at the most.
+const GIVES_WAY: f32 = 0.12;
+/// No wall is asked for more room than this (m): great ones are drawn wider than they walk.
+const BODY_WIDE: f32 = 0.45;
+const BODY_TALL: f32 = 1.95;
+/// Metres a shoulder may be over the side of a car, how much is left of the narrow ones, how wide those are that step
+/// over cars, and how near a car has to be to be looked at.
+const LEANS_IN: f32 = 0.2;
+const LEANS_LEAST: f32 = 0.08;
+const GREAT_WIDE: f32 = 0.8;
+const CAR_NEAR: f32 = 9.0;
+
+impl Foe {
+    /// It takes up room where others stand.
+    fn is_solid(&self) -> bool {
+        self.alive() && self.rides.is_none() && self.kind.facts().build != Build::Tripod
+    }
+    /// It stands on top of one there, or that one on it.
+    fn level_with(&self, y: f32, tall: f32) -> bool {
+        self.at.y < y + tall && y < self.at.y + self.kind.facts().tall
+    }
+}
+
+/// How far apart two have to be.
+fn between(a: &Foe, b: &Foe) -> f32 {
+    (a.kind.facts().wide + b.kind.facts().wide) * SHOULDERS
+}
+
+impl Game {
+    /// Whether one of a kind could stand there and touch nobody.
+    pub fn has_place(&self, kind: Kind, at: Vec3) -> bool {
+        let f = kind.facts();
+        let (wide, tall) = (f.wide.min(BODY_WIDE), f.tall.min(BODY_TALL));
+        if self.places.blocked(at + Vec3::Y * 0.05, wide, tall - 0.05).is_some() { return false }
+        if f.build == Build::Tripod { return true }
+        let near = |p: Vec3, r: f32, up: f32| xz(p - at).length() < r && at.y < p.y + up && p.y < at.y + f.tall;
+        !self.foes.iter().any(|o| o.is_solid() && near(o.at, (o.kind.facts().wide + f.wide) * SHOULDERS, o.kind.facts().tall))
+            && !self.everybody().any(|p| near(p, f.wide + FROM_PLAYERS, 1.8))
+            && !self.places.at(at).is_some_and(|k| k.people.iter().any(|p| near(p.at, f.wide + FOLK_WIDE, 1.8)))
+            && !self.cars.iter().any(|c| { let mut to = at; push_from(c, &mut to, tall, wide).is_some() || to != at })
+    }
+
+    /// The place nearest to this one where one of a kind has room; this one, when there is none.
+    pub(super) fn place_near(&self, kind: Kind, at: Vec3) -> Vec3 {
+        if self.has_place(kind, at) { return at }
+        let aloft = kind.aloft() > 0.0;
+        for ring in 1..=(LOOKS / LOOKS_EVERY) as usize {
+            for way in 0..WAYS {
+                let (s, k) = ((way as f32 + 0.5 * (ring % 2) as f32) * TAU / WAYS as f32).sin_cos();
+                let p = at + Vec3::new(s, 0.0, k) * ring as f32 * LOOKS_EVERY;
+                let p = if aloft { p } else { Vec3::new(p.x, self.places.support(p + Vec3::Y * 0.4, 0.3, 0.6), p.z) };
+                // On the same floor, on this side of the wall.
+                if (p.y - at.y).abs() < RISE && self.has_place(kind, p) && self.places.sees(at + Vec3::Y, p + Vec3::Y) { return p }
+            }
+        }
+        at
+    }
+
+    /// Whoever stands in another gives way, and so does whoever stands in a player or in somebody who lives here.
+    pub(super) fn keeps_apart(&mut self) {
+        let mut by = vec![Vec2::ZERO; self.foes.len()];
+        // Those who may not be seen to move, and those nothing moves.
+        let stays: Vec<bool> = self.foes.iter().map(|f| f.stands_fast() || f.climbs() || f.kind.has(Habit::Shy) && self.witnessed(f.at)).collect();
+        for i in 0..self.foes.len() {
+            let a = &self.foes[i];
+            if !a.is_solid() { continue }
+            for j in i + 1..self.foes.len() {
+                let b = &self.foes[j];
+                if !b.is_solid() { continue }
+                let (d, want) = (xz(a.at - b.at), between(a, b));
+                if d.x.abs() > want || d.y.abs() > want || !a.level_with(b.at.y, b.kind.facts().tall) { continue }
+                let gap = want - d.length();
+                if gap <= 0.0 { continue }
+                // Two in the very same place part each in a way of its own.
+                let way = d.try_normalize().unwrap_or_else(|| Vec2::from_angle(a.id as f32 * 2.4 + b.id as f32));
+                let (x, y) = match (stays[i], stays[j]) { (true, false) => (0.0, 1.0), (false, true) => (1.0, 0.0), _ => (0.5, 0.5) };
+                by[i] += way * gap * x;
+                by[j] -= way * gap * y;
+            }
+            // Whoever strikes comes as near as that takes.
+            if a.mood != Mood::Act && !stays[i] {
+                let mut from = |p: Vec3, wide: f32| {
+                    let (d, want) = (xz(a.at - p), (a.kind.facts().wide + wide) * SHOULDERS);
+                    let gap = want - d.length();
+                    if gap > 0.0 && a.level_with(p.y, 1.8) { by[i] += d.try_normalize().unwrap_or_else(|| Vec2::from_angle(a.id as f32 * 2.4)) * gap }
+                };
+                if self.hero.seat.is_none() { from(self.hero.at, WIDE) }
+                for m in self.mates.iter().filter(|m| m.pose.seat.is_none()) { from(m.at, WIDE) }
+                if let Some(k) = self.places.at(a.at) { for p in &k.people { from(p.at, FOLK_WIDE) } }
+            }
+        }
+        for (f, by) in self.foes.iter_mut().zip(by) {
+            if by.length_squared() < 1e-8 { continue }
+            let facts = f.kind.facts();
+            let (at, _) = self.places.walk(f.at, by.clamp_length_max(GIVES_WAY), facts.wide.min(BODY_WIDE), facts.tall.min(BODY_TALL), if f.kind.aloft() > 0.0 { 0.3 } else { 0.5 });
+            f.at = at;
+        }
+        self.out_of_cars();
+    }
+
+    /// Nobody stands in a car, whatever they are doing and whichever of the two came there: they are beside it.
+    fn out_of_cars(&mut self) {
+        for n in 0..self.foes.len() {
+            let f = &self.foes[n];
+            let facts = f.kind.facts();
+            // The great ones step over them, and stop one that is driven.
+            if !f.is_solid() || f.climbs() || facts.wide >= GREAT_WIDE { continue }
+            let (at, wide, tall) = (f.at, (facts.wide.min(BODY_WIDE) - LEANS_IN).max(LEANS_LEAST), facts.tall.min(BODY_TALL));
+            let mut to = at;
+            for c in self.cars.iter().filter(|c| (c.at - at).length_squared() < CAR_NEAR * CAR_NEAR) { push_from(c, &mut to, tall, wide) }
+            if to == at { continue }
+            // Between a car and a wall there is no room: round it then.
+            let kind = f.kind;
+            if self.places.blocked(to + Vec3::Y * 0.05, wide, tall - 0.05).is_some() { to = self.place_near(kind, at) }
+            self.foes[n].at = to;
+        }
+    }
+}

@@ -315,7 +315,7 @@ impl Game {
                 if e.n[0] == 3 { self.sounds(Cue::Fall, at); self.spills(at, Stuff::Scrap, 8); self.spills(at, Stuff::Token, 20); self.closes(e, "OW. I SAID TWO. NO, NO. I'M ALL RIGHT. THAT ARM WAS ALREADY LIKE THAT."); return }
                 match e.fate {
                     0 => { self.pays(at, 2, Rare::Fine, 130.0); self.closes(e, "THERE IS NOTHING UP THERE. I LOOKED. SOMEBODY HAS TO KNOW THAT. THANK YOU.") }
-                    1 => { self.closes(e, "GROUND! LOVELY GROUND! I'M STAYING WITH YOU. YOU'RE GOOD WITH BALLOONS."); self.joins(e, Kind::Usher, at) }
+                    1 => { self.closes(e, "GROUND! LOVELY GROUND! I'M WALKING HOME. ON THE GROUND. TAKE THIS."); self.thanks(at) }
                     _ => { let who = self.nearest(at).0.who; self.comes_running(Kind::Rustler, 1 + self.players(), at, who); self.pays(at, 2, Rare::Fine, 100.0); self.closes(e, "I'LL BE HONEST. I WAS RUNNING FROM THEM. TAKE IT. IT'S THEIRS. BYE.") }
                 }
             }
@@ -425,7 +425,7 @@ impl Game {
             }
             (Deal::Used(..), _) => {
                 let at = e.spot(0);
-                if e.fate == 2 { self.closes(e, "\"IS IT GONE? IS IT LOOKING? I'VE BEEN IN THIS CRATE SINCE SPRING.\""); self.joins(e, Kind::Usher, at) } else { self.pays(at, 2, if e.n[0] == 0 { Rare::Great } else { Rare::Fine }, 120.0); self.closes(e, "IT GOES ROUND, AND ROUND. IT HAS NOTHING LEFT TO LOOK AFTER.") }
+                if e.fate == 2 { self.closes(e, "\"IS IT GONE? IS IT LOOKING? I'VE BEEN IN THIS CRATE SINCE SPRING.\""); self.thanks(at) } else { self.pays(at, 2, if e.n[0] == 0 { Rare::Great } else { Rare::Fine }, 120.0); self.closes(e, "IT GOES ROUND, AND ROUND. IT HAS NOTHING LEFT TO LOOK AFTER.") }
             }
             _ => {}
         }
@@ -459,7 +459,7 @@ impl Game {
                 match e.fate {
                     0 => { self.pays(at, 2, Rare::Great, 120.0); self.closes(e, "A DIVER'S LAMP, AND A BOX TIED TO IT. SOMEBODY SENT IT UP.") }
                     1 => { self.lets_out(e, Kind::Angler, 1, at, who); self.closes(e, "IT KNOCKED SO POLITELY.") }
-                    _ => { self.closes(e, "A HAND. ANOTHER HAND. \"THANK YOU. IS IT STILL TUESDAY?\""); self.joins(e, Kind::Usher, at) }
+                    _ => { self.closes(e, "A HAND. ANOTHER HAND. \"THANK YOU. IS IT STILL TUESDAY?\""); self.thanks(at) }
                 }
             }
             _ => {}

@@ -808,9 +808,12 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         for k in 0..t.need { c.rect(x + i32::from(k) * 12, y + 20, 9, 4, if k < t.hits { GOOD } else { LINE }) }
         for k in 0..t.allowed.min(9) { c.rect(x + wide - 6 - i32::from(k) * 8, y + 20, 5, 4, if k < t.misses { BAD } else { LINE }) }
         c.centred(mx, y + 31, 1, DIM, &name_buttons("{use} NOW!   {dodge} LET IT BE", o, d));
+    } else if let Some(h) = g.helper(g.me) {
+        c.centred(mx, my + 20, 1, PALE, &format!("GETTING {} UP", g.name_of(h.who)));
+        c.bar(mx - 70, my + 32, 140, 4, h.k, GOOD);
     } else if let Some(left) = hero.down {
         c.centred(mx, my - 40, 3, BAD, "DOWN");
-        c.centred(mx, my - 12, 1, PALE, if g.mates.iter().any(|m| !m.down) { "HOLD ON. SOMEBODY CAN GET YOU UP." } else { "NOBODY IS COMING." });
+        c.centred(mx, my - 12, 1, PALE, if let Some(h) = g.helped(g.me) { format!("{} IS GETTING YOU UP.", g.name_of(h.by)) } else if g.mates.iter().any(|m| !m.down) { "HOLD ON. SOMEBODY CAN GET YOU UP.".into() } else { String::from("NOBODY IS COMING.") }.as_str());
         c.bar(mx - 70, my + 4, 140, 4, left / 40.0, BAD);
         if hero.getting_up > 0.0 { c.bar(mx - 70, my + 14, 140, 4, hero.getting_up, GOOD) }
         let words = name_buttons(if g.mates.is_empty() { "HOLD {use} TO GIVE UP" } else { "HOLD {use} TO GIVE UP   {ping} CALL FOR HELP" }, o, d);

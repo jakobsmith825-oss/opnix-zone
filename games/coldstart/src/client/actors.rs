@@ -133,12 +133,10 @@ pub(super) fn stride(phase: f32, pace: f32, mut s: Stance, arms: f32) -> Stance 
 const LEFT_BEHIND: f32 = 45.0;
 /// How near another may come before what is left there makes room for it, in metres.
 const ROOM: f32 = 5.0;
-/// How far to the side of where one looks somebody by the road still is seen, as a cosine.
-const LOOKED_AT: f32 = 0.55;
 
 /// What stands by the road stays when it is over, unless it was used up, turned into something or came along:
 /// things until one has gone on, people until one looks away.
-fn stays(e: &Event, eye: Vec3, looks: Vec3) -> bool {
+fn stays(e: &Event, game: &Game) -> bool {
     use crate::data::happenings::Turn;
     if !matches!(e.stage, Stage::Over(_)) { return true }
     if matches!(e.turn, Turn::Mimic | Turn::Bang | Turn::Follows) { return false }
@@ -146,8 +144,8 @@ fn stays(e: &Event, eye: Vec3, looks: Vec3) -> bool {
         Prop::Bike | Prop::Spilt | Prop::Balloon | Prop::Rockets | Prop::Pinned => false,
         Prop::Drum if e.turn == Turn::Parade => false,
         Prop::Stranger | Prop::Camper | Prop::Small if matches!(e.turn, Turn::Duel | Turn::Ambush | Turn::Thief) => false,
-        Prop::Stranger | Prop::Camper | Prop::Small => { let to = e.at + Vec3::Y - eye; to.length() < LEFT_BEHIND && to.normalize_or_zero().dot(looks) > LOOKED_AT }
-        _ => e.at.distance(eye) < LEFT_BEHIND,
+        Prop::Stranger | Prop::Camper | Prop::Small => game.witnessed(e.at),
+        _ => game.everybody().any(|p| p.distance(e.at) < LEFT_BEHIND),
     }
 }
 
@@ -202,7 +200,7 @@ fn foe_stance(f: &Foe, g: &Gait, now: f32) -> Stance {
     if kind == Kind::Champion && f.awake() { let bob = (now * 5.0).sin() * 0.08; s = s.set(ARM_L, 1.15 + bob, 0.3, -0.1).set(FORE_L, 1.35, 0.0, 0.0).set(ARM_R, 0.95 - bob, -0.3, 0.1).set(FORE_R, 1.55, 0.0, 0.0).set(CHEST, -0.15, -0.25, 0.0) }
     match kind {
         // Beats time on what hangs before him.
-        Kind::DrumMajor => { let beat = (now * if f.mind.spurred > 0.0 || f.awake() { 9.0 } else { 4.0 }).sin(); s = s.set(ARM_L, 0.55, -0.2, 0.0).set(ARM_R, 0.55, 0.2, 0.0).set(FORE_L, 0.9 + 0.35 * beat, 0.0, 0.0).set(FORE_R, 0.9 - 0.35 * beat, 0.0, 0.0) }
+        Kind::DrumMajor => { let beat = (now * if f.spurred > 0.0 || f.awake() { 9.0 } else { 4.0 }).sin(); s = s.set(ARM_L, 0.55, -0.2, 0.0).set(ARM_R, 0.55, 0.2, 0.0).set(FORE_L, 0.9 + 0.35 * beat, 0.0, 0.0).set(FORE_R, 0.9 - 0.35 * beat, 0.0, 0.0) }
         // Comes on the tips of her toes, turning.
         Kind::Ballerina => { let turned = if f.awake() { 0.0 } else { now * 1.4 }; s = s.set(HIPS, 0.0, turned, 0.0).set(ARM_L, 0.6, 0.0, -1.1).set(ARM_R, 0.6, 0.0, 1.1).set(FORE_L, 0.3, 0.0, 0.7).set(FORE_R, 0.3, 0.0, -0.7) }
         // Arms wide open.
@@ -438,6 +436,8 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let look = f.id % bodies::LOOKS;
         let looks = if person { key(("friend", look)) } else { key((f.kind, look)) };
         let who = key(("foe", f.id));
+        // Somebody who goes along and sits in a car sits in it as anybody else does.
+        let seat = f.rides.and_then(|(id, seat)| game.cars.iter().find(|c| c.id == id).map(|c| (rolling.lies(c), c.kind.facts().seats[usize::from(seat).min(c.kind.facts().seats.len() - 1)])));
         let g = cast.goes(who, rolling.foe(f), f.yaw, if facts.build == Build::Tripod { 0.9 } else { 2.9 / (facts.tall / 1.8).max(0.5) }, dt, now);
         let b = cast.bodies.entry(looks).or_insert_with(|| if person { bodies::person((look + 3) as u8, look + 2) } else { bodies::of(f.kind, look) });
         let mut size = if f.twist == Some(Twist::Swollen) { 1.28 } else { 1.0 } * f.grown();
@@ -450,8 +450,10 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let lean = if facts.great { 0.06 } else { 0.24 };
         let thrown = Quat::from_axis_angle(Vec3::Y.cross(way).normalize_or(Vec3::X), hit * lean);
         let root = Transform { translation: at + shakes + Vec3::new(way.x, 0.0, way.z) * hit * 0.09, rotation: thrown * Quat::from_rotation_y(g.yaw) * Quat::from_rotation_z(g.bank()), scale: Vec3::new(1.0 + 0.10 * hit, 1.0 - 0.07 * hit, 1.0 + 0.10 * hit) * size };
+        let root = if let Some((l, place)) = seat { Transform::from_translation(l.out(place) - Vec3::Y * 0.5).with_rotation(l.turned()) } else { root };
         let two = bodies::walks_on_two(f.kind);
         let mut stance = if two { foe_stance(f, &g, now) } else { odd_stance(f, &g, now, b.limbs.len()) };
+        if seat.is_some() { stance = mate_stance(&Pose { seat: f.rides, ..Pose::default() }, &g, now) }
         if f.comes == Comes::Ground && let Some(k) = f.coming() {
             if two { stance = climbing(stance, k, now + f.id as f32) }
             comes_up(&mut fx, f, k, dt);
@@ -471,7 +473,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let limb = |n: usize, off: Vec3| placed.get(n).map_or(root.translation, |(p, q)| root.transform_point(*p + *q * (off * b.size)));
         let turned = |n: usize| root.rotation * placed.get(n).map_or(Quat::IDENTITY, |p| p.1);
         // What it carries.
-        if person || f.kind == Kind::Rustler {
+        if seat.is_none() && (person || f.kind == Kind::Rustler) {
             let long = |r: f32| BlockModel::new().cube(Paint::Gunmetal, [0.0, 0.0, -0.12], [0.05, 0.09, 0.5]).cube(Paint::Oak, [0.0, -0.05, 0.2], [0.05, 0.12, 0.24]).cylinder(Paint::Steel, [0.0, 0.02, -0.48], [0.03, r, 0.03]).rotated([90.0, 0.0, 0.0]).cube(Paint::Dark, [0.0, -0.12, -0.08], [0.04, 0.14, 0.07]);
             easel.put(meshes, key((who, "gun")), key("a rifle"), Transform { translation: limb(FORE_R, Vec3::new(0.0, -0.32, -0.04)), rotation: turned(FORE_R) * Quat::from_rotation_x(-PI / 2.0), scale: Vec3::splat(b.size) }, || long(0.34));
         }
@@ -535,7 +537,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
             _ => {}
         }
         // Gone up in a moment: it says so.
-        if f.mind.spurred > 0.0 && f.wild() { let n = fx.due(dt * 24.0); fx.sparks(f.at + Vec3::Y * 0.1, Vec3::Y, n, [1.0, 0.4, 0.2], 1.6) }
+        if f.spurred > 0.0 && f.wild() { let n = fx.due(dt * 24.0); fx.sparks(f.at + Vec3::Y * 0.1, Vec3::Y, n, [1.0, 0.4, 0.2], 1.6) }
         if let Some(a) = f.attack() && (f.mood == Mood::Act || f.mood == Mood::Wind) && a.how == How::Beam {
             let hot = f.mood == Mood::Act;
             let d = f.aim - head;
@@ -694,19 +696,18 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
 
     // ---- What happens by the road ----
     // Whatever stands there comes and goes by way of the ground; it is never just gone.
-    let looks = eye.turn * Vec3::NEG_Z;
     for (e, k) in cast.by_road.values_mut() {
         let now = game.events.iter().find(|o| o.id == e.id);
         if let Some(o) = now { *e = *o }
         // One that nobody answered goes with its hour; one that is over stays a while.
-        let still = (now.is_some() || matches!(e.stage, Stage::Over(_))) && stays(e, eye.at, looks);
+        let still = (now.is_some() || matches!(e.stage, Stage::Over(_))) && stays(e, game);
         // The next one needs the room.
         let still = still && !(now.is_none() && game.events.iter().any(|o| o.at.distance(e.at) < ROOM));
         *k = (*k + if still { dt } else { -dt } / PROP_EASES).clamp(0.0, 1.0);
         if !still && *k > 0.0 { fx.dust(e.at + Vec3::Y * 0.2, 0.3, dt * 40.0) }
     }
     cast.by_road.retain(|_, (_, k)| *k > 0.0);
-    for e in game.events.iter().filter(|e| stays(e, eye.at, looks)) { cast.by_road.entry(e.id).or_insert((*e, 0.01)); }
+    for e in game.events.iter().filter(|e| stays(e, game)) { cast.by_road.entry(e.id).or_insert((*e, 0.01)); }
     for (e, k) in cast.by_road.values().filter(|(e, _)| near(e.at, 110.0)) {
         let there = smooth(*k);
         let p = e.facts().prop;
