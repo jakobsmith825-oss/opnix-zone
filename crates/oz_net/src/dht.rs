@@ -14,14 +14,21 @@
 //! We only ask, never store for others (`ro`, BEP 43): a player comes and goes too quickly to
 //! be a useful member. The first contacts are a few well-known entry points; nodes met along
 //! the way are remembered on disk, so later sessions do not even need those.
+//!
+//! **What the address alone does not say** goes in a note beside it (BEP 44: a signed entry whose key
+//! comes from the code): the address at home, the IPv6 one, a port the router opened. Without it two
+//! behind one router, or one behind a router that gives every line another port, find each other
+//! and still never get through. Notes are sealed like every post (see [`crate::rendezvous`]).
 
+use crate::rendezvous::{Secret, list, parse_list, stretched};
+use ring::{digest, signature::{Ed25519KeyPair, KeyPair}};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
     net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket},
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const ENTRY_POINTS: [&str; 4] = ["router.bittorrent.com:6881", "dht.transmissionbt.com:6881", "router.utorrent.com:6881", "dht.libtorrent.org:25401"];
@@ -46,6 +53,8 @@ const PEER_AGAIN: Duration = Duration::from_secs(12);
 const MOST_PEERS: usize = 64;
 /// Answers in a row that must agree before we believe that our own address changed.
 const AGREE: usize = 3;
+/// What a packet that leaves our address is called, to know its answer from the others.
+const TAKEN: [u8; 2] = *b"oa";
 
 type Id = [u8; 20];
 
@@ -68,6 +77,50 @@ impl Node {
     fn new(id: Option<Id>, addr: SocketAddr) -> Self {
         Self { id, addr, asked: None, answered: false, missed: 0, token: Vec::new(), announced: None, tries: 0, confirmed: false }
     }
+}
+
+/// Which of the two sides of a code we are.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Side {
+    Host,
+    Guest,
+}
+
+/// Where the host leaves its note, and the places guests share: each takes one by chance.
+const HOST_NOTE: &str = "h";
+const GUEST_NOTES: [&str; 3] = ["a", "b", "c"];
+/// How often a note is left again, and how soon after the first time (a packet may be lost).
+const NOTE_AGAIN: Duration = Duration::from_secs(5 * 60);
+const NOTE_TWICE: Duration = Duration::from_secs(6);
+
+/// What a note is signed and sealed with. Both sides make the same from the code.
+struct Keys {
+    pair: Ed25519KeyPair,
+    secret: Secret,
+}
+
+impl Keys {
+    fn new(code: &str) -> Option<Self> {
+        let seed: [u8; 32] = stretched(code, b"opnix-zone-note-v1");
+        Some(Self { pair: Ed25519KeyPair::from_seed_unchecked(&seed).ok()?, secret: Secret::new(code) })
+    }
+    /// The number a note is kept under.
+    fn place(&self, salt: &str) -> Id {
+        let all = [self.pair.public_key().as_ref(), salt.as_bytes()].concat();
+        digest::digest(&digest::SHA1_FOR_LEGACY_USE_ONLY, &all).as_ref().try_into().unwrap_or_default()
+    }
+}
+
+/// One note that is looked for, or left, with the same search as an address.
+struct Note {
+    salt: &'static str,
+    /// The newest there was: later ones have a higher number.
+    seq: i64,
+    /// What we leave there, and when we did.
+    ours: Option<Vec<u8>>,
+    left: Vec<Instant>,
+    /// What somebody else left there, once.
+    fresh: Option<Vec<u8>>,
 }
 
 /// What the background thread works out: the number to look up and the first nodes to ask.
@@ -104,15 +157,36 @@ pub struct Dht {
     pub public: Option<SocketAddr>,
     seen_as: VecDeque<SocketAddr>,
     remember: Option<PathBuf>,
+    /// What our packets are called, to know whose the answers are.
+    call: [u8; 2],
+    side: Side,
+    keys: Arc<Mutex<Option<Keys>>>,
+    /// The note this search is about, if it is not about addresses.
+    note: Option<Note>,
+    /// Searches for notes beside this one.
+    notes: Vec<Dht>,
+    /// Where we can be reached, as last told.
+    ours: Vec<SocketAddr>,
 }
 
 impl Dht {
     /// Meets under `code`.
-    pub fn meet(code: &str) -> Self {
-        Self::open(code, false)
+    pub fn meet(code: &str, side: Side) -> Self {
+        let mut dht = Self::open(code, false);
+        dht.side = side;
+        let (slot, code) = (dht.keys.clone(), code.to_string());
+        // (Slow on purpose, so on a thread of its own.)
+        std::thread::spawn(move || {
+            let keys = Keys::new(&code);
+            if let Ok(mut slot) = slot.lock() {
+                *slot = keys;
+            }
+        });
+        dht
     }
 
     /// The same among the nodes that speak IPv6. [`Self::poll`] then needs an IPv6 socket.
+    /// (No notes there: an IPv6 address is the same for everybody, so it says enough.)
     pub fn meet_six(code: &str) -> Self {
         Self::open(code, true)
     }
@@ -153,11 +227,105 @@ impl Dht {
         });
     }
 
+    /// Where we can be reached, for the note we leave. Call it as often as you like.
+    pub fn tell(&mut self, ours: Vec<SocketAddr>) {
+        self.ours = ours;
+    }
+
+    fn about(note: Note, target: Id, call: [u8; 2]) -> Self {
+        Self { target, call, note: Some(note), announce: false, ..Self::new(Start::default(), None) }
+    }
+
+    /// Starts looking for the other side's notes, and leaves ours, once there are keys.
+    fn mind_notes(&mut self, socket: &UdpSocket) {
+        let Ok(keys) = self.keys.clone().lock().map(|mut k| k.take()) else { return };
+        let Some(keys) = keys else { return };
+        if self.notes.is_empty() {
+            let mine = GUEST_NOTES[super::random_u64() as usize % GUEST_NOTES.len()];
+            let salts: Vec<&'static str> = if self.side == Side::Host { [HOST_NOTE].into_iter().chain(GUEST_NOTES).collect() } else { vec![HOST_NOTE, mine] };
+            for (i, salt) in salts.into_iter().enumerate() {
+                let mut search = Self::about(Note { salt, seq: 0, ours: None, left: Vec::new(), fresh: None }, keys.place(salt), [b'n', b'0' + i as u8]);
+                search.nodes = self.nodes.iter().map(|n| Node::new(n.id, n.addr)).collect();
+                self.notes.push(search);
+            }
+        }
+        for search in self.notes.iter_mut().filter(|n| n.nodes.len() < CLOSEST) {
+            for n in self.nodes.iter().filter(|n| n.answered) {
+                if !search.nodes.iter().any(|m| m.addr == n.addr) {
+                    search.nodes.push(Node::new(n.id, n.addr));
+                }
+            }
+        }
+        let head = if self.side == Side::Host { "OZH " } else { "OZC " };
+        for (i, search) in self.notes.iter_mut().enumerate() {
+            // (Ours is the host's place for a host and the last one for a guest.)
+            let Some(note) = &mut search.note else { continue };
+            if (note.salt == HOST_NOTE) == (self.side == Side::Host) && (self.side == Side::Host && i == 0 || self.side == Side::Guest) && !self.ours.is_empty() {
+                let text = format!("{head}{}", list(&self.ours));
+                let same = note.ours.as_ref().and_then(|o| keys.secret.open(std::str::from_utf8(o).ok()?)).as_deref() == Some(text.as_str());
+                if !same {
+                    (note.ours, note.left) = (Some(keys.secret.seal(&text).into_bytes()), Vec::new());
+                }
+            } else if let Some(text) = note.fresh.take().and_then(|b| keys.secret.open(std::str::from_utf8(&b).ok()?)) {
+                let theirs = if self.side == Side::Host { "OZC " } else { "OZH " };
+                self.fresh.extend(text.strip_prefix(theirs).map(parse_list).unwrap_or_default());
+            }
+            search.poll(socket);
+            search.leave_note(&keys, socket);
+        }
+        if let Ok(mut slot) = self.keys.lock() {
+            *slot = Some(keys);
+        }
+    }
+
+    /// Whether the nodes nearest to the number are known, and have said how to leave something.
+    fn settled(&self) -> bool {
+        let settled = self.nodes.iter().filter(|n| n.id.is_some()).take(CLOSEST).filter(|n| n.answered).count();
+        let found = self.nodes.iter().filter(|n| n.answered && !n.token.is_empty()).count();
+        found > 0 && settled >= CLOSEST.min(found)
+    }
+
+    fn leave_note(&mut self, keys: &Keys, socket: &UdpSocket) {
+        if !self.settled() {
+            return;
+        }
+        let now = Instant::now();
+        let Some(note) = &mut self.note else { return };
+        let Some(body) = note.ours.clone() else { return };
+        let due = match note.left.last() {
+            None => true,
+            Some(last) => now - *last > if note.left.len() < 3 { NOTE_TWICE } else { NOTE_AGAIN },
+        };
+        if !due {
+            return;
+        }
+        // (The clock, so that it is newer than one from before; or one more than what is there.)
+        let clock = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as i64);
+        note.seq = clock.max(note.seq + 1);
+        note.left.push(now);
+        let salt = note.salt;
+        let value = [format!("{}:", body.len()).as_bytes(), &body].concat();
+        let signed = [format!("4:salt{}:{salt}3:seqi{}e1:v", salt.len(), note.seq).as_bytes(), &value].concat();
+        let (signature, seq) = (keys.pair.sign(&signed), note.seq);
+        for node in self.nodes.iter().filter(|n| n.answered && !n.token.is_empty()).take(CLOSEST) {
+            let mut extra = b"1:k32:".to_vec();
+            extra.extend(keys.pair.public_key().as_ref());
+            extra.extend(format!("4:salt{}:{salt}3:seqi{seq}e3:sig64:", salt.len()).as_bytes());
+            extra.extend(signature.as_ref());
+            extra.extend(format!("5:token{}:", node.token.len()).as_bytes());
+            extra.extend(&node.token);
+            extra.extend(b"1:v");
+            extra.extend(&value);
+            let _ = socket.send_to(&self.query("put", self.call, &extra), node.addr);
+        }
+    }
+
     /// Meets nobody and leaves nothing behind: only finds out our own address, which every
     /// answer mentions.
     pub fn mirror() -> Self {
-        let mut dht = Self::meet(&format!("{:x}", super::random_u64()));
+        let mut dht = Self::meet(&format!("{:x}", super::random_u64()), Side::Guest);
         dht.announce = false;
+        dht.keys = Arc::default();
         dht
     }
 
@@ -172,6 +340,7 @@ impl Dht {
             start, code: None, first: Vec::new(), six: false, target: [0; 20], id, nodes: Vec::new(), dead: HashMap::new(), next: now, began: now,
             refreshed: now, heard: None, started: None, peers: HashMap::new(), fresh: Vec::new(), announce: true, forwarded: None, introduce: false,
             strangers: Vec::new(), public: None, seen_as: VecDeque::new(), remember,
+            call: *b"oz", side: Side::Host, keys: Arc::default(), note: None, notes: Vec::new(), ours: Vec::new(),
         }
     }
 
@@ -218,12 +387,14 @@ impl Dht {
         ports.len() >= AGREE
     }
 
-    fn query(&self, method: &str, mark: &str, extra: &[u8]) -> Vec<u8> {
+    fn query(&self, method: &str, mark: [u8; 2], extra: &[u8]) -> Vec<u8> {
         // Keys in a bencoded dictionary are sorted: a, q, ro, t, y.
         let mut out = b"d1:ad2:id20:".to_vec();
         out.extend(self.id);
         out.extend(extra);
-        out.extend(format!("e1:q{}:{method}2:roi1e1:t2:{mark}1:y1:qe", method.len()).as_bytes());
+        out.extend(format!("e1:q{}:{method}2:roi1e1:t2:", method.len()).as_bytes());
+        out.extend(mark);
+        out.extend(b"1:y1:qe");
         out
     }
 
@@ -233,6 +404,9 @@ impl Dht {
             return;
         }
         self.next = now + Duration::from_millis(100);
+        if !self.nodes.is_empty() {
+            self.mind_notes(socket);
+        }
         if let Some((target, first)) = self.start.lock().ok().and_then(|mut s| s.take()) {
             self.target = target;
             self.started = Some(now);
@@ -260,12 +434,13 @@ impl Dht {
         self.nodes.sort_by_key(|n| n.id.map_or([0xff; 20], |id| distance(&id, &target)));
         self.nodes.truncate(KEEP);
 
-        let mut ask = b"9:info_hash20:".to_vec();
+        let (method, what) = if self.note.is_some() { ("get", &b"6:target20:"[..]) } else { ("get_peers", &b"9:info_hash20:"[..]) };
+        let mut ask = what.to_vec();
         ask.extend(target);
         if self.introduce {
             ask.extend(b"4:wantl2:n42:n6e");
         }
-        let packet = self.query("get_peers", "oz", &ask);
+        let packet = self.query(method, self.call, &ask);
         let waiting = self.nodes.iter().filter(|n| !n.answered && n.asked.is_some()).count();
         // Close in: ask whoever is nearest and has not been asked (the unnamed first ones as well).
         let mut asked = 0;
@@ -305,7 +480,7 @@ impl Dht {
                     extra.extend(target);
                     extra.extend(format!("4:porti{port}e5:token{}:", node.token.len()).as_bytes());
                     extra.extend(&node.token);
-                    let _ = socket.send_to(&self.query("announce_peer", "oa", &extra), node.addr);
+                    let _ = socket.send_to(&self.query("announce_peer", TAKEN, &extra), node.addr);
                 }
                 self.nodes[at].announced = Some(now);
                 self.nodes[at].tries += 1;
@@ -342,6 +517,11 @@ impl Dht {
             return false;
         }
         let Some(message) = parse(packet) else { return false };
+        if let Some(call) = message.get("t").and_then(Value::bytes)
+            && let Some(search) = self.notes.iter_mut().find(|n| n.call == call)
+        {
+            return search.handle(packet, from);
+        }
         let Some(answer) = message.get("r") else { return true };
         let Some(node) = self.nodes.iter_mut().find(|n| n.addr == from) else { return true };
         let now = Instant::now();
@@ -349,7 +529,7 @@ impl Dht {
         node.answered = true;
         node.missed = 0;
         node.id = answer.get("id").and_then(Value::bytes).and_then(|b| b.try_into().ok()).or(node.id);
-        if message.get("t").and_then(Value::bytes) == Some(b"oa") {
+        if message.get("t").and_then(Value::bytes) == Some(&TAKEN[..]) {
             node.confirmed = true;
         }
         if let Some(token) = answer.get("token").and_then(Value::bytes).filter(|t| t.len() <= 64) {
@@ -370,6 +550,12 @@ impl Dht {
                 self.peers.insert(peer, now);
                 self.fresh.push(peer);
             }
+        }
+        if let Some(note) = &mut self.note
+            && let (Some(Value::Int(seq)), Some(body)) = (answer.get("seq"), answer.get("v").and_then(Value::bytes))
+            && *seq > note.seq
+        {
+            (note.seq, note.fresh) = (*seq, Some(body.to_vec()));
         }
         for entry in answer.get("nodes").and_then(Value::bytes).unwrap_or_default().as_chunks::<26>().0 {
             let (Ok(id), Some(addr)) = (entry[..20].try_into(), compact(&entry[20..])) else { continue };
@@ -514,6 +700,8 @@ mod tests {
         /// This many of the nodes that are recommended do not exist (any more).
         dead: usize,
         six: bool,
+        /// Where it is, if not on this machine alone.
+        at: Option<String>,
         /// Nobody answers while this is set.
         silent: Arc<AtomicBool>,
     }
@@ -529,8 +717,8 @@ mod tests {
 
     /// A little DHT on this machine: every node knows a few others and answers like a real one.
     fn swarm(count: usize, life: &Life) -> Vec<SocketAddr> {
-        let home = if life.six { "[::1]:0" } else { "127.0.0.1:0" };
-        let sockets: Vec<UdpSocket> = (0..count).map(|_| UdpSocket::bind(home).unwrap()).collect();
+        let home = life.at.as_ref().map_or(if life.six { "[::1]:0".to_string() } else { "127.0.0.1:0".to_string() }, |ip| format!("{ip}:0"));
+        let sockets: Vec<UdpSocket> = (0..count).map(|_| UdpSocket::bind(&home).unwrap()).collect();
         let nodes: Vec<(Id, SocketAddr)> = sockets
             .iter()
             .map(|s| {
@@ -544,6 +732,7 @@ mod tests {
             std::thread::spawn(move || {
                 let mut stored: HashMap<Vec<u8>, HashSet<SocketAddr>> = HashMap::new();
                 let mut lost = HashSet::new();
+                let mut notes: HashMap<Vec<u8>, (i64, Vec<u8>)> = HashMap::new();
                 let mut buffer = [0u8; 2048];
                 while let Ok((n, from)) = socket.recv_from(&mut buffer) {
                     if silent.load(Ordering::Relaxed) {
@@ -551,11 +740,27 @@ mod tests {
                     }
                     let query = parse(&buffer[..n]).expect("a well-formed query");
                     let args = query.get("a").unwrap();
-                    let hash = args.get("info_hash").and_then(Value::bytes).unwrap().to_vec();
+                    let bytes = |key: &str| args.get(key).and_then(Value::bytes);
+                    let method = query.get("q").and_then(Value::bytes).unwrap();
+                    let hash = if method == b"put" {
+                        let place = [bytes("k").unwrap(), bytes("salt").unwrap()].concat();
+                        digest::digest(&digest::SHA1_FOR_LEGACY_USE_ONLY, &place).as_ref().to_vec()
+                    } else {
+                        bytes("info_hash").or(bytes("target")).unwrap().to_vec()
+                    };
                     let mark = query.get("t").and_then(Value::bytes).unwrap();
                     let mut body = b"d2:id20:".to_vec();
                     body.extend(nodes[at].0);
-                    if query.get("q").and_then(Value::bytes) == Some(b"announce_peer") {
+                    if method == b"put" {
+                        // As real nodes do: only what is signed, and newer than what is there.
+                        let (salt, value, Some(Value::Int(seq))) = (bytes("salt").unwrap(), bytes("v").unwrap(), args.get("seq")) else { panic!("no number") };
+                        let signed = [format!("4:salt{}:", salt.len()).as_bytes(), salt, format!("3:seqi{seq}e1:v{}:", value.len()).as_bytes(), value].concat();
+                        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, bytes("k").unwrap()).verify(&signed, bytes("sig").unwrap()).expect("signed");
+                        assert!(value.len() < 1_000 && bytes("token") == Some(b"tk"));
+                        if notes.get(&hash).is_none_or(|n| n.0 < *seq) {
+                            notes.insert(hash, (*seq, value.to_vec()));
+                        }
+                    } else if method == b"announce_peer" {
                         assert_eq!(args.get("token").and_then(Value::bytes), Some(&b"tk"[..]));
                         if loses_first && lost.insert(from) {
                             continue;
@@ -574,7 +779,13 @@ mod tests {
                         let packed: Vec<u8> = near.iter().take(8).flat_map(|(id, a)| [&id[..], &pack(a)].concat()).collect();
                         body.extend(format!("{}{}:", if six { "6:nodes6" } else { "5:nodes" }, packed.len()).as_bytes());
                         body.extend(packed);
+                        if let Some((seq, _)) = notes.get(&hash) {
+                            body.extend(format!("3:seqi{seq}e").as_bytes());
+                        }
                         body.extend(b"5:token2:tk");
+                        if let Some((_, v)) = notes.get(&hash) {
+                            body.extend([format!("1:v{}:", v.len()).as_bytes(), v].concat());
+                        }
                         if let Some(peers) = stored.get(&hash) {
                             body.extend(b"6:valuesl");
                             peers.iter().map(pack).for_each(|p| body.extend([format!("{}:", p.len()).as_bytes(), &p].concat()));
@@ -594,6 +805,15 @@ mod tests {
             });
         }
         nodes.into_iter().skip(life.dead).map(|(_, a)| a).collect()
+    }
+
+    /// The internet of `tools/nat_test.sh`: such nodes at an address of their own, for a minute.
+    #[test]
+    #[ignore = "a part of tools/nat_test.sh"]
+    fn a_phone_book_for_others() {
+        let life = Life { at: std::env::var("OZ_SWARM").ok(), ..Default::default() };
+        fs::write(std::env::var("OZ_NODES").unwrap(), swarm(40, &life).iter().map(|a| format!("{a}\n")).collect::<String>()).unwrap();
+        std::thread::sleep(Duration::from_secs(60));
     }
 
     struct Player {
@@ -741,5 +961,20 @@ mod tests {
         let moved = SocketAddr::from(([198, 51, 100, 9], 5));
         (0..CLOSEST).for_each(|_| dht.seen_from(moved));
         assert_eq!((dht.public, dht.is_strict()), (Some(moved), false));
+    }
+
+    #[test]
+    fn notes_say_what_the_address_alone_does_not() {
+        let entries = swarm(40, &Life::default());
+        let (at_home, over_there): (SocketAddr, SocketAddr) = ("192.168.1.20:27650".parse().unwrap(), "[2001:db8::7]:5000".parse().unwrap());
+        let mut players = [(3, Side::Host, at_home), (30, Side::Guest, over_there)].map(|(entry, side, ours)| {
+            let mut player = Player::new(entries[entry]);
+            player.dht.side = side;
+            player.dht.keys = Arc::new(Mutex::new(Keys::new("K7Q4MZ")));
+            player.dht.tell(vec![ours]);
+            player
+        });
+        until(&mut players, 20, |p| p[0].found.contains(&over_there) && p[1].found.contains(&at_home));
+        assert!(!players[0].found.contains(&at_home), "nobody is told of themselves");
     }
 }

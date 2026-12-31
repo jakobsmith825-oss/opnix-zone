@@ -42,7 +42,7 @@ use std::{
     net::{SocketAddr, ToSocketAddrs},
     time::{Duration, Instant},
 };
-use dht::Dht;
+use dht::{Dht, Side};
 use stun::Stun;
 use wire::Wire;
 
@@ -64,9 +64,9 @@ const KEEPALIVE: Duration = Duration::from_millis(250);
 const HELLO_EVERY: Duration = Duration::from_millis(100);
 /// How long a host keeps opening its router toward one joiner. A joiner tries for 30 s, and
 /// its post can take a few seconds to arrive, so this outlasts the whole attempt.
-const PUNCH_FOR: Duration = Duration::from_secs(30);
+const PUNCH_FOR: Duration = Duration::from_secs(90);
 /// Punch targets and join candidates come from outside: never fire at more than this many.
-const MAX_TARGETS: usize = 24;
+const MAX_TARGETS: usize = 48;
 
 const MAGIC: [u8; 2] = *b"OZ";
 const VERSION: u8 = 2;
@@ -504,7 +504,15 @@ impl<In: DeserializeOwned, Out: Serialize> Host<In, Out> {
 
     /// Meets the other side under a join code through the DHT, which nobody runs (see `dht`).
     pub fn meet_by_code(&mut self, code: &str) {
-        self.dht = Some(Dht::meet(code));
+        self.dht = Some(Dht::meet(code, Side::Host));
+    }
+
+    /// Where we can be reached, for the note beside our address in the DHT: what it cannot see by
+    /// itself. Call it every frame.
+    pub fn tell(&mut self, ours: &[SocketAddr]) {
+        if let Some(dht) = &mut self.dht {
+            dht.tell(ours.to_vec());
+        }
     }
 
     /// Finds out what this socket looks like from the internet: the DHT and a few public servers say it.
@@ -764,7 +772,11 @@ impl<In: DeserializeOwned, Out: Serialize> Client<In, Out> {
         for addr in addrs {
             // Loopback stands in for "this machine" when the host advertised 0.0.0.0.
             let addr = if addr.ip().is_unspecified() { SocketAddr::from(([127, 0, 0, 1], addr.port())) } else { *addr };
-            if !self.candidates.contains(&addr) && self.candidates.len() < MAX_TARGETS {
+            if !self.candidates.contains(&addr) {
+                // (The oldest give way: under a code used before, those are from earlier evenings.)
+                if self.candidates.len() >= MAX_TARGETS {
+                    self.candidates.remove(0);
+                }
                 self.candidates.push(addr);
                 self.hello_timer = Instant::now();
             }
@@ -773,7 +785,15 @@ impl<In: DeserializeOwned, Out: Serialize> Client<In, Out> {
 
     /// Meets the other side under a join code through the DHT, which nobody runs (see `dht`).
     pub fn meet_by_code(&mut self, code: &str) {
-        self.dht = Some(Dht::meet(code));
+        self.dht = Some(Dht::meet(code, Side::Guest));
+    }
+
+    /// Where we can be reached, for the note beside our address in the DHT: what it cannot see by
+    /// itself. Call it every frame.
+    pub fn tell(&mut self, ours: &[SocketAddr]) {
+        if let Some(dht) = &mut self.dht {
+            dht.tell(ours.to_vec());
+        }
     }
 
     /// Finds out what this socket looks like from the internet: the DHT and a few public servers say it.
@@ -836,9 +856,9 @@ impl<In: DeserializeOwned, Out: Serialize> Client<In, Out> {
             self.dht = None;
         } else if let Some(dht) = &mut self.dht {
             dht.poll(self.socket.v4());
-            // (We are listed there ourselves, and are not who we look for.)
-            let own = dht.public;
             let mut found = dht.take_peers();
+            // (Our own address is under the code too. It is not the host's.)
+            let own = self.public_addr();
             found.retain(|a| Some(*a) != own);
             self.add_candidates(&found);
         }

@@ -6,7 +6,7 @@
 //! socket it does not own: feed it the packets that are not yours, poll it now and then.
 
 use crate::{
-    dht::Dht,
+    dht::{Dht, Side},
     lan::{LEASE, PortStatus, is_internet, open_port},
     meet::candidates,
     rendezvous::{Boards, Rendezvous},
@@ -72,13 +72,13 @@ impl Doorway {
 
     /// Lets those who look for `code` find us.
     pub fn host(&mut self, code: &str, boards: Boards) {
-        self.look_up(code);
+        self.look_up(code, Side::Host);
         self.board = self.router.is_some().then(|| Rendezvous::host(self.allowed(boards), code.into()));
     }
 
     /// Looks for whoever hosts `code`.
     pub fn join(&mut self, code: &str, boards: Boards) {
-        self.look_up(code);
+        self.look_up(code, Side::Guest);
         self.board = self.router.is_some().then(|| Rendezvous::join(self.allowed(boards), code.into()));
     }
 
@@ -86,8 +86,8 @@ impl Doorway {
         if self.lookup { boards } else { Boards::home() }
     }
 
-    fn look_up(&mut self, code: &str) {
-        self.dht = self.lookup.then(|| Dht::meet(code));
+    fn look_up(&mut self, code: &str, side: Side) {
+        self.dht = self.lookup.then(|| Dht::meet(code, side));
         self.dht6 = (self.lookup && self.v6.is_some()).then(|| Dht::meet_six(code));
         if let Some(dht) = &mut self.dht {
             dht.introduce = self.dht6.is_some();
@@ -170,11 +170,12 @@ impl Doorway {
             // It forgets after a while.
             (self.router, self.router_asked) = (Some(open_port(self.port)), Instant::now());
         }
-        let forwarded = self.is_forwarded();
+        let (forwarded, all) = (self.is_forwarded(), self.ours());
         if let Some(dht) = &mut self.dht {
             if forwarded {
                 dht.set_forwarded(self.port);
             }
+            dht.tell(all);
             dht.poll(socket);
             found.extend(dht.take_peers());
             if let Some(dht6) = &mut self.dht6 {
