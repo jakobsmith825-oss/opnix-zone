@@ -29,9 +29,9 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, settings: Res<Setti
     for news in &r.news {
         match *news {
             News::Freed { .. } if house.nursery_next() => hud.toast("THE LAST CHILD IS IN THE NURSERY", RED),
-            News::Freed { .. } if !house.all_lit() => {
+            News::Freed { which, .. } if !house.all_lit() => {
                 // (The copy of the house may be a moment behind the news.)
-                hud.toast(format!("{} STILL CAGED", house.lit.iter().filter(|lit| !**lit).count().max(1)), PALE);
+                hud.toast(format!("{} STILL CAGED", house.lit.iter().enumerate().filter(|(i, lit)| !**lit && *i != which as usize).count().max(1)), PALE);
             }
             News::Gate => hud.toast("THE FRONT DOOR IS OPEN", COLD),
             News::Noticed { who, .. } if who == room.me => hud.toast("IT SAW YOU", RED),
@@ -45,7 +45,6 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, settings: Res<Setti
         match fx {
             Fx::Low => hud.toast("THE OIL IS NEARLY GONE", RED),
             Fx::Out => hud.toast("FIND A FLAME", RED),
-            Fx::NoFlame => hud.toast("ONLY A FLAME OPENS THE LOCK", RED),
             Fx::NotYet => hud.toast("FREE ALL THE OTHERS FIRST", RED),
             Fx::Winded => hud.toast("OUT OF BREATH", PALE),
             Fx::Risen => hud.toast("YOU ARE UP AGAIN", PALE),
@@ -125,7 +124,14 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, settings: Res<Setti
     // What is in reach.
     let reach = d.reach(&r.place, house, &r.others);
     let what = match reach {
-        Some(Thing::Freed(_)) if d.oil < 0.95 => Some("TAKE SOME OF ITS FLAME".to_string()),
+        // (While the key turns there is nothing to say.)
+        Some(Thing::Caged(_)) if d.lifting > 0.0 => None,
+        Some(Thing::Caged(i)) if house.takes_flame(i) && r.place.at_lock(r.place.stands[i], d.at) => Some("HOLD TO UNLOCK THE CAGE".to_string()),
+        Some(Thing::Caged(i)) if house.takes_flame(i) => {
+            hud.word(At::Middle, Vec2::new(0.0, 90.0), 20.0, PALE, "THE LOCK IS ON THE OTHER SIDE");
+            return;
+        }
+        Some(Thing::Freed(_)) if d.oil < 0.95 => Some("FILL THE LANTERN AT THE CANDLE".to_string()),
         Some(Thing::Flask(_)) => Some("TAKE THE OIL".into()),
         Some(Thing::Weapon(i)) => Some(match r.place.weapons[i].1 {
             Weapon::Knife => "TAKE THE KNIFE".into(),
@@ -137,12 +143,12 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, settings: Res<Setti
         _ => None,
     };
     if d.lifting > 0.0 {
-        hud.bar(At::Middle, Vec2::new(-90.0, 122.0), Vec2::new(180.0, 8.0), d.lifting, AMBER);
+        hud.bar(At::Middle, Vec2::new(-90.0, 185.0), Vec2::new(180.0, 8.0), d.lifting, AMBER);
     }
     if let Some(what) = what {
         hud.word(At::Middle, Vec2::new(0.0, 90.0), 20.0, PALE, format!("{}   {what}", menu.prompt(&settings, TOUCH)));
     } else if d.seconds < HINT_SECONDS {
-        hud.word(At::Bottom, Vec2::new(0.0, -90.0), 18.0, PALE, if house.together { "TAKE A LANTERN TO THE FOUR CAGES, THEN TO THE NURSERY. FREE THE CHILDREN" } else { "TAKE THE LANTERN TO THE FOUR CAGES. FREE THE CHILDREN TO GET OUT" });
+        hud.word(At::Bottom, Vec2::new(0.0, -90.0), 18.0, PALE, if house.together { "UNLOCK THE FOUR CAGES, THEN THE ONE IN THE NURSERY. FREE THE CHILDREN" } else { "UNLOCK THE FOUR CAGES. FREE THE CHILDREN TO GET OUT" });
         if d.burning() {
             hud.word(At::Bottom, Vec2::new(0.0, -62.0), 16.0, PALE, format!("{}   HOOD THE LANTERN TO HIDE", menu.prompt(&settings, HOOD)));
         }

@@ -12,7 +12,7 @@ use oz_arcade::{
     controls::Shakes,
     game::Noise,
     prelude::*,
-    song::{Beat, Lead, MINOR, PLAIN, Pad, Song},
+    song::{Beat, Lead, PHRYGIAN, PLAIN, Pad, Song},
 };
 use std::f32::consts::TAU;
 
@@ -37,6 +37,28 @@ sounds! {
     // Asleep on its feet: slowly in through a wet throat, and out again. While this is heard it has seen nobody.
     SNORE: 1.7, 0.35, 0.9, |m| { m.each(0.0, |t, n| { let k = (t * 2.2).min(1.0) * ((1.7 - t) * 2.5).clamp(0.0, 1.0); let flap = (TAU * (17.0 + 5.0 * t) * t).sin().max(0.0).powi(2); let cords = ((TAU * 46.0 * t).sin() * 4.0).tanh(); (cords * 0.45 + n * 0.55) * flap * 0.8 * k }); m.sweep(0.0, |t| 0.35 * (t * 2.0).min(1.0) * ((1.7 - t) * 2.0).clamp(0.0, 1.0), |t| 330.0 + 260.0 * t, 0.4); };
     GROWL: 2.0, 0.35, 1.1, |m| { m.each(0.0, |t, n| { let k = (t * 2.0).min(1.0) * (2.0 - t).clamp(0.0, 1.0); let p = TAU * (39.0 * t - 3.0 * t * t) + 0.6 * (TAU * 13.0 * t).sin(); let cords = (p.sin() * 7.0).tanh() * (0.6 + 0.4 * (TAU * 21.0 * t).sin()); (cords * (0.55 + 0.45 * (TAU * 210.0 * t).sin()) + n * 0.16) * 0.55 * k }); m.sweep(0.0, |t| 0.3 * (t * 2.0).min(1.0) * (2.0 - t).clamp(0.0, 1.0), |t| 480.0 - 150.0 * t, 0.5); };
+    // Metal looks for its hole, goes in, and turns against rust, in two bites.
+    KEY: 1.8, 0.35, 0.8, |m| {
+        for (at, k) in [(0.36, 0.16), (0.44, 0.12), (0.53, 0.3), (0.60, 0.14)] { m.strike(at, k, &[(2350.0, 0.7, 60.0), (3710.0, 0.5, 80.0), (940.0, 0.3, 70.0)]); }
+        for from in [0.85, 1.30] { m.each(from, |t, n| ((TAU * (610.0 + 240.0 * t) * t).sin() * 0.6 + n * 0.5) * (TAU * 38.0 * t).sin().max(0.0) * 0.15 * (t * 20.0).min(1.0) * (1.0 - t / 0.32).max(0.0)); m.strike(from + 0.32, 0.4, &[(410.0, 0.8, 40.0), (1290.0, 0.6, 50.0)]); }
+    };
+    // The lock falls, the door swings, and then somebody laughs who had forgotten how: a bright run of
+    // it, breath, and another that goes up and away.
+    CHEER: 4.6, 0.55, 2.4, |m| {
+        let runs = [(0.75, 5, 640.0, 1.0), (1.85, 4, 720.0, 0.9), (2.75, 6, 790.0, 0.6)];
+        for (from, count, hz, loud) in runs {
+            for i in 0..count {
+                let hz = hz * (1.12 - 0.045 * i as f32);
+                m.each(from + i as f32 * 0.145, move |t, n| {
+                    let p = TAU * (hz * t + 420.0 * t * t - 2600.0 * t * t * t);
+                    // An open "ha": breath first, and then the voice, with a mouth around it.
+                    let voice = p.sin() + 0.55 * (2.0 * p).sin() + 0.22 * (3.0 * p).sin() + 0.10 * (4.0 * p).sin();
+                    (voice * (t * 45.0).min(1.0) + n * 0.7 * (-t * 60.0).exp()) * 0.2 * loud * (1.0 - t / 0.125).max(0.0).sqrt() * (t * 90.0).min(1.0)
+                });
+            }
+        }
+        for (i, n) in [-2.0, 2.0, 5.0, 10.0, 14.0].into_iter().enumerate() { m.bell(2.5 + i as f32 * 0.17, semis(n), 0.06, 2.2); }
+    };
     // A child that has long stopped to hope for an answer.
     SOB: 1.6, 0.6, 1.8, |m| for (from, hz, long) in [(0.0, 520.0, 0.5), (0.55, 470.0, 0.28), (0.85, 430.0, 0.7)] { m.each(from, move |t, n| { let p = TAU * (hz * t - 50.0 * t * t) + 0.5 * (TAU * 6.5 * t).sin(); (p.sin() + 0.3 * (p * 2.0).sin() + n * 0.18) * 0.22 * (t * 14.0).min(1.0) * (1.0 - t / long).max(0.0) }); };
     UNLOCK: 1.4, 0.6, 1.6, |m| { m.strike(0.0, 0.7, &[(620.0, 0.8, 22.0), (1470.0, 0.5, 30.0), (2210.0, 0.3, 40.0)]); m.strike(0.28, 0.5, &[(180.0, 0.8, 20.0), (930.0, 0.4, 34.0)]); m.each(0.35, |t, _| ((TAU * (520.0 + 160.0 * (t * 4.0).sin()) * t).sin() * 3.0).tanh() * (TAU * 31.0 * t).sin().max(0.0) * 0.16 * (t * 8.0).min(1.0) * (1.0 - t).max(0.0)); };
@@ -74,12 +96,14 @@ sounds! {
     DENY: 0.25, 0.3, 0.6, |m| m.strike(0.0, 0.4, &[(104.0, 0.8, 18.0), (111.0, 0.7, 18.0)]);
 }
 
-/// The wind in the house, flames, the blood in one's ears, rain, and the breath of the small ones.
+/// The wind in the house, flames, the blood in one's ears, rain, the breath of the small ones, and a drone
+/// below the music.
 const AIR: usize = 0;
 const FIRE: usize = 1;
 const HEART: usize = 2;
 const RAIN: usize = 3;
 const BREATH: usize = 4;
+const DRONE: usize = 5;
 pub static HUMS: &[Noise] = &[
     Noise { seconds: 8.0, make: |m| { m.sweep(0.0, |t| 0.5 + 0.2 * (t * TAU / 8.0).sin(), |t| 170.0 + 50.0 * (t * TAU / 4.0).sin(), 0.7); m.each(0.0, |t, _| (TAU * 55.0 * t).sin() * 0.05 * (0.6 + 0.4 * (t * TAU / 8.0).sin())); }, wet: 0.0, tail: 0.0 },
     Noise { seconds: 3.0, make: |m| { m.sweep(0.0, |_| 0.3, |t| 420.0 + 120.0 * (t * TAU).sin(), 0.8); for i in 0..26 { m.sweep((i * 709 % 2900) as f32 / 1000.0, |t| 0.5 * (-t * 160.0).exp(), |_| 1500.0 + (i * 397 % 2400) as f32, 0.5); } }, wet: 0.0, tail: 0.0 },
@@ -87,17 +111,21 @@ pub static HUMS: &[Noise] = &[
     Noise { seconds: 5.0, make: |m| { m.sweep(0.0, |t| 0.34 + 0.08 * (t * TAU / 5.0).sin(), |_| 4200.0, 0.95); m.sweep(0.0, |t| 0.3 + 0.1 * (t * TAU / 2.5).sin(), |_| 620.0, 0.9); for i in 0..60 { m.strike((i * 811 % 4900) as f32 / 1000.0, 0.05, &[(1700.0 + (i * 331 % 1900) as f32, 0.7, 90.0)]); } }, wet: 0.0, tail: 0.0 },
     // Many whispers at once, in and out, with a rattle in the throat.
     Noise { seconds: 4.0, make: |m| { m.sweep(0.0, |t| 0.7 * (0.55 + 0.45 * (t * TAU).sin()) * (0.6 + 0.4 * (t * TAU * 6.5).sin()), |t| 1500.0 + 700.0 * (t * TAU * 2.25).sin(), 0.35); m.sweep(0.0, |t| 0.5 * (0.5 - 0.5 * (t * TAU).sin()), |t| 760.0 + 260.0 * (t * TAU * 1.75).sin(), 0.3); m.each(0.0, |t, _| ((TAU * 92.0 * t).sin() * 4.0).tanh() * (TAU * 21.0 * t).sin().max(0.0) * 0.16 * (0.5 + 0.5 * (t * TAU).sin())); }, wet: 0.0, tail: 0.0 },
+    // Two low notes that nearly agree, and a third that never will. (Whole turns in 8 seconds, or the loop would click.)
+    Noise { seconds: 8.0, make: |m| m.each(0.0, |t, _| { let swell = 0.7 + 0.3 * (t * TAU / 8.0).sin(); let low = |hz: f32| (TAU * hz * t).sin() + 0.5 * (TAU * 2.0 * hz * t).sin() + 0.22 * (TAU * 3.0 * hz * t).sin(); (low(41.25) + low(41.75) + 0.45 * low(58.25) * (0.5 - 0.5 * (t * TAU / 4.0).cos())) * 0.16 * swell }), wet: 0.0, tail: 0.0 },
 ];
 
 pub static SONGS: &[Song] = &[
+    // A lullaby that has forgotten how it goes: the half step above the key, where none should be.
     Song {
-        name: "THE NURSERY", bpm: 66.0, key: 45, scale: MINOR, chords: [1, 1, 6, 6, 4, 4, 5, 1],
-        tune: ["1---5---", "3-------", "6---5---", "3-------", "4---6---", "a-------", "7---5---", "1-------"],
-        lead: Lead::Bell, arp: [0, 2, 4, 2, 0, 2, 4, 2], arp_voice: Lead::String, beat: Beat::Soft, grit: 0.0, seed: 81, pad: Pad::Choir, ..PLAIN
+        name: "THE NURSERY", bpm: 52.0, key: 40, scale: PHRYGIAN, chords: [1, 1, 2, 1, 6, 2, 5, 1],
+        tune: ["1---5---", "4---2---", "6---5---", "2---1---", "3---2---", "........", "7---2---", "1-------"],
+        lead: Lead::Bell, arp: [0, 2, 1, 2, 0, 2, 1, 2], arp_voice: Lead::String, beat: Beat::Soft, grit: 0.0, seed: 81, pad: Pad::Choir, ..PLAIN
     },
+    // Hardly music: low, slow, and mostly waiting.
     Song {
-        name: "NOBODY HOME", bpm: 46.0, key: 40, scale: MINOR, chords: [1, 1, 6, 1, 4, 1, 5, 1],
-        tune: ["1-------", "--------", "3---2---", "1-------", "........", "4-------", "2---7---", "1-------"],
+        name: "NOBODY HOME", bpm: 38.0, key: 33, scale: PHRYGIAN, chords: [1, 1, 2, 1, 1, 5, 2, 1],
+        tune: ["1-------", "--------", "2-------", "1-------", "........", "5---4---", "2-------", "--------"],
         lead: Lead::Organ, arp: [0; 8], arp_voice: Lead::Bell, beat: Beat::Soft, grit: 0.0, seed: 82, pad: Pad::Choir, ..PLAIN
     },
 ];
@@ -108,6 +136,8 @@ const SOBS: (f32, f32) = (6.0, 13.0);
 const CREAKS: (f32, f32) = (5.0, 14.0);
 /// And between two noises of a small one, from close by and from afar.
 const NOISES: (f32, f32) = (0.55, 5.0);
+/// How loud the storm is: it must not hide what snores in the next room.
+const STORM: f32 = 0.75;
 /// Rain is loudest at a window, and still heard so many metres from it.
 const RAIN_METRES: f32 = 13.0;
 
@@ -118,14 +148,15 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
     let on = house.end.is_none();
     speaker.quiet();
     speaker.hum(AIR, 0.5, 1.0);
+    speaker.hum(DRONE, 0.4, 1.0);
     speaker.carry = 8.0;
     if scene.thunder {
-        speaker.play_as(S::THUNDER as usize, 0.35 + 0.65 * scene.storm.near, 0.75 + 0.35 * scene.storm.near);
+        speaker.play_as(S::THUNDER as usize, STORM * (0.35 + 0.65 * scene.storm.near), 0.75 + 0.35 * scene.storm.near);
         shakes.0.push((0.3 * scene.storm.near, 0.6));
     }
     if !room.playing() {
         speaker.song = 0;
-        speaker.hum(RAIN, 0.7, 1.0);
+        speaker.hum(RAIN, STORM * 0.7, 1.0);
         return;
     }
     speaker.song = 1;
@@ -133,12 +164,14 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
     let fire = r.place.stands.iter().zip(&house.lit).filter(|(_, lit)| **lit).map(|(p, _)| p.distance(d.at)).fold(f32::MAX, f32::min);
     speaker.hum(FIRE, (1.0 - fire / 12.0).max(0.0).powi(2) * 0.5, 1.0);
     let window = r.place.windows.iter().map(|w| w.at.distance(d.at)).fold(f32::MAX, f32::min);
-    speaker.hum(RAIN, 0.22 + 0.7 * (1.0 - window / RAIN_METRES).max(0.0) + 0.4 * house.gate * (1.0 - r.place.gate.distance(d.at) / RAIN_METRES).max(0.0), 1.0);
+    speaker.hum(RAIN, STORM * (0.22 + 0.7 * (1.0 - window / RAIN_METRES).max(0.0) + 0.4 * house.gate * (1.0 - r.place.gate.distance(d.at) / RAIN_METRES).max(0.0)), 1.0);
     // The nearer, the louder: their breath, and one's own heart.
     let near = if on { house.nearest(d.at).map_or(0.0, |(far, _)| loudness(far)) } else { 0.0 };
     speaker.hum(BREATH, near * 1.25, 0.8 + near * 0.35);
     let fear = if on { d.dread.max(near) } else { 0.0 };
     speaker.hum(HEART, fear, 1.0 + fear * 0.6);
+    // (Fear lifts the drone, louder and a little out of tune.)
+    speaker.hum(DRONE, 0.4 + 0.5 * fear, 1.0 + 0.04 * fear);
     // And each is heard from where it is, more often the closer it comes.
     noises.resize(house.small.len(), 0.5);
     for (small, wait) in house.small.iter().zip(noises.iter_mut()) {
@@ -201,11 +234,14 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             }
         };
         match *news {
-            News::Freed { which, by } if by != room.me => speaker.at(S::KINDLE as usize, on_ground(r.place.stands[which as usize]), 1.0, 1.0),
-            News::Freed { which, .. } => {
-                speaker.at(S::UNLOCK as usize, on_ground(r.place.stands[which as usize]), 1.0, 1.0);
-                speaker.play_as(S::KINDLE as usize, 1.0, 1.0);
-                shakes.0.push((0.6, 0.2));
+            News::Freed { which, by } => {
+                let at = on_ground(r.place.stands[which as usize]);
+                speaker.at(S::UNLOCK as usize, at, 1.0, 1.0);
+                speaker.at(S::KINDLE as usize, at, 0.6, 1.0);
+                speaker.at(S::CHEER as usize, at, 1.0, [1.0, 0.9, 0.95, 1.06, 1.1][which as usize % 5]);
+                if by == room.me {
+                    shakes.0.push((0.6, 0.2));
+                }
             }
             News::Gate => {
                 shakes.0.push((0.5, 1.5));
@@ -259,7 +295,8 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::Hood(_) => (S::HOOD, 0.6, 0.1),
             Fx::Low => (S::LOW, 0.7, 0.3),
             Fx::Out => (S::OUT, 1.0, 0.8),
-            Fx::NoFlame | Fx::NotYet => (S::DENY, 0.8, 0.1),
+            Fx::Key => (S::KEY, 0.8, 0.05),
+            Fx::NotYet => (S::DENY, 0.8, 0.1),
             Fx::Fell(Fall::Caught(_)) => (S::CAUGHT, 1.0, 1.0),
             Fx::Fell(Fall::Dark) => (S::OUT, 1.0, 1.0),
             Fx::Winded => (S::PANT, 0.8, 0.1),

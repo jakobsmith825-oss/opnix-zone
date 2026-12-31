@@ -11,7 +11,7 @@ use bevy::math::Vec2;
 use oz_core::rng::Rng;
 use serde::{Deserialize, Serialize};
 
-/// Who is freed keeps the flame that freed them. How far it keeps the dark away, and all that is in it.
+/// Where a child was freed a candle burns on its cage. How far it keeps the dark away, and all that is in it.
 pub const FIRELIGHT_METRES: f32 = 4.6;
 pub const GATE_SECONDS: f32 = 5.0;
 /// How far open the front door has to be before one fits through.
@@ -33,7 +33,7 @@ const STUNNED_SECONDS: f32 = 12.0;
 /// What a player did that is not theirs alone to decide.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Did {
-    /// Brought a flame to a cage.
+    /// Turned the key of a cage.
     Free(u8),
     Take(u8),
     /// Picks up something to fight with.
@@ -129,7 +129,7 @@ impl House {
     pub fn open(&self) -> bool {
         self.gate > GATE_CLEAR
     }
-    /// Where the freed ones stand with their flames.
+    /// Where candles burn on open cages.
     pub fn fires(&self, place: &Place) -> Vec<Vec2> {
         place.stands.iter().zip(&self.lit).filter(|(_, lit)| **lit).map(|(p, _)| *p).collect()
     }

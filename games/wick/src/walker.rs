@@ -4,7 +4,7 @@
 
 use crate::{
     house::{Did, House, News},
-    place::{Place, Weapon},
+    place::{Place, TILE, Weapon},
 };
 use bevy::math::Vec2;
 use oz_arcade::room::Blend;
@@ -44,8 +44,8 @@ pub const CATCH_METRES: f32 = 0.8;
 pub const LIFT_SECONDS: f32 = 2.5;
 const SPARED_SECONDS: f32 = 3.0;
 pub const METRES_PER_STEP: f32 = 1.35;
-/// How long a lantern has to be near a cage until its lock gives way.
-pub const FREE_SECONDS: f32 = 1.4;
+/// How long it takes to get the key in and to turn an old lock.
+pub const FREE_SECONDS: f32 = 1.8;
 /// How long it takes one to jump into a face.
 pub const LUNGED_SECONDS: f32 = 0.35;
 /// How far up and down one can look, in radians.
@@ -72,7 +72,7 @@ pub struct Hands {
 /// What is close enough to use.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Thing {
-    /// A child in a cage, and one that was let out: it holds the flame that freed it.
+    /// A child in a cage, and one that was let out: a candle burns on its cage.
     Caged(usize),
     Freed(usize),
     Flask(usize),
@@ -95,8 +95,8 @@ pub enum Fx {
     Low,
     /// The lantern went out.
     Out,
-    /// There is no flame to light it with.
-    NoFlame,
+    /// The key goes into a lock.
+    Key,
     /// The cage in the nursery comes last.
     NotYet,
     /// Out of breath.
@@ -244,7 +244,7 @@ impl Walker {
             return (fx, dids);
         }
         self.go(place, house, hands, dt, &mut fx);
-        self.touch(house, self.reach(place, house, friends), hands, dt, &mut fx, &mut dids);
+        self.touch(place, house, self.reach(place, house, friends), hands, dt, &mut fx, &mut dids);
         self.burn(hands.hood, dt, &mut fx);
         self.fear(place, house, friends, dt);
         let caught = || house.small.iter().position(|s| s.catches() && s.at.distance(self.at) < CATCH_METRES && place.sees(s.at, self.at, &house.doors));
@@ -347,7 +347,7 @@ impl Walker {
         }
     }
 
-    fn touch(&mut self, house: &House, thing: Option<Thing>, hands: &Hands, dt: f32, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
+    fn touch(&mut self, place: &Place, house: &House, thing: Option<Thing>, hands: &Hands, dt: f32, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
         // To get somebody up takes a while, and both hands.
         self.lifting = match thing {
             Some(Thing::Fallen(id)) if hands.holds => {
@@ -357,13 +357,16 @@ impl Walker {
                 }
                 far % 1.0
             }
-            // A cage needs no hand, only the lantern.
-            Some(Thing::Caged(i)) if self.burning() && house.takes_flame(i) => {
+            Some(Thing::Caged(i)) if hands.holds && house.takes_flame(i) && place.at_lock(place.stands[i], self.at) => {
+                if self.lifting == 0.0 {
+                    fx.push(Fx::Key);
+                }
                 let far = self.lifting + dt / FREE_SECONDS;
                 if far >= 1.0 {
                     dids.push(Did::Free(i as u8));
                 }
-                far % 1.0
+                // (Just above nothing: it is the same key in the same lock until the host has heard.)
+                if far >= 1.0 { 1e-3 } else { far }
             }
             _ => 0.0,
         };
@@ -371,7 +374,6 @@ impl Walker {
             return;
         }
         match thing {
-            Some(Thing::Caged(_)) if !self.burning() => fx.push(Fx::NoFlame),
             Some(Thing::Caged(i)) if !house.takes_flame(i) => fx.push(Fx::NotYet),
             Some(Thing::Freed(_)) => {
                 self.oil = 1.0;
@@ -420,13 +422,17 @@ pub fn autopilot(me: &Walker, house: &House, friends: &[(u8, Pose)], place: &Pla
         return Hands::default();
     }
     let reach = me.reach(place, house, friends);
-    if matches!(reach, Some(Thing::Fallen(_))) {
+    // (Nobody turns a key with one of them at their heels.)
+    const HEELS_METRES: f32 = 4.0;
+    let hunted = house.small.iter().any(|s| s.hunts() && s.at.distance(me.at) < HEELS_METRES);
+    let unlocks = matches!(reach, Some(Thing::Caged(i)) if house.takes_flame(i) && !hunted && place.at_lock(place.stands[i], me.at));
+    if unlocks || matches!(reach, Some(Thing::Fallen(_))) {
         return Hands { holds: true, hood, ..Default::default() };
     }
     let up: Vec<Vec2> = friends.iter().filter(|(_, p)| !p.down).map(|(_, p)| p.at).collect();
     let mine = |goal: Vec2| up.iter().all(|p| p.distance(goal) > me.at.distance(goal));
     let fallen: Vec<Vec2> = friends.iter().filter(|(_, p)| p.down).map(|(_, p)| p.at).filter(|p| mine(*p)).collect();
-    let cold: Vec<Vec2> = place.stands.iter().zip(&house.lit).enumerate().filter(|(i, (_, lit))| !**lit && house.takes_flame(*i)).map(|(_, (p, _))| *p).collect();
+    let cold: Vec<Vec2> = place.stands.iter().zip(&house.lit).enumerate().filter(|(i, (_, lit))| !**lit && house.takes_flame(*i)).map(|(_, (p, _))| *p + place.front(*p) * TILE).collect();
     let own: Vec<Vec2> = cold.iter().copied().filter(|p| mine(*p)).collect();
     let goals = if !me.burning() && house.lit.contains(&true) && !house.all_lit() {
         house.fires(place)
@@ -442,7 +448,9 @@ pub fn autopilot(me: &Walker, house: &House, friends: &[(u8, Pose)], place: &Pla
     let shun = |p: Vec2| house.small.iter().any(|s| s.at.distance(p) < SHUN_METRES);
     let around = goals.iter().filter_map(|goal| place.way_around(me.at, *goal, house.open(), shun)).min_by_key(Vec::len);
     let Some(way) = around.or_else(|| goals.iter().filter_map(|goal| place.way(me.at, *goal, house.open())).min_by_key(Vec::len)) else { return Hands { hood, ..Default::default() } };
-    let to = way.get(1).or(way.first()).copied().unwrap_or(me.at) - me.at;
+    // Before a cage: up to it.
+    let cage = place.stands.iter().zip(&house.lit).enumerate().find(|(i, (p, lit))| !**lit && house.takes_flame(*i) && Place::under(**p + place.front(**p) * TILE) == Place::under(me.at)).map(|(_, (p, _))| *p);
+    let to = cage.or(way.get(1).or(way.first()).copied()).unwrap_or(me.at) - me.at;
     let turn = (me.yaw - f32::atan2(-to.x, -to.y) + PI).rem_euclid(PI * 2.0) - PI;
     // Shut doors are opened when one gets to them.
     let next = way.get(1).and_then(|p| place.door(Place::under(*p))).or(place.door(Place::under(me.at)));
@@ -572,18 +580,26 @@ mod tests {
     }
 
     #[test]
-    fn a_dead_lantern_lights_nothing_until_it_is_lit_at_a_fire() {
+    fn a_key_frees_a_child_and_its_candle_fills_the_lantern() {
         let mut night = Night::new(1, 1);
         let touch = |_: &Walker, _: &House, _: &[(u8, Pose)], _: &Place| Hands { touch: true, ..Default::default() };
-        // South of the first cage, looking north at it.
-        (night.all[0].at, night.all[0].yaw, night.all[0].oil) = (night.place.stands[0] + Vec2::Y * 1.4, 0.0, 0.0);
-        assert_eq!(night.step(touch).0, [Fx::NoFlame]);
-        // With a flame it takes no hand, but a moment.
-        night.all[0].oil = 0.5;
-        (0..(FREE_SECONDS / FRAME) as usize - 5).for_each(|_| drop(night.step(|_, _, _, _| Hands::default())));
-        assert!(!night.house.lit[0]);
-        (0..10).for_each(|_| drop(night.step(|_, _, _, _| Hands::default())));
+        let stand = night.place.stands[0];
+        let front = night.place.front(stand);
+        (night.all[0].at, night.all[0].yaw) = (stand + front * 1.4, f32::atan2(front.x, front.y));
+        // The key takes a hand, and a moment; letting go too early does nothing.
+        let hold = |_: &Walker, _: &House, _: &[(u8, Pose)], _: &Place| Hands { holds: true, ..Default::default() };
+        assert_eq!(night.step(hold).0, [Fx::Key]);
+        (0..(FREE_SECONDS / FRAME) as usize - 5).for_each(|_| drop(night.step(hold)));
+        night.step(|_, _, _, _| Hands::default());
+        assert!(!night.house.lit[0] && night.all[0].lifting == 0.0);
+        (0..(FREE_SECONDS / FRAME) as usize + 5).for_each(|_| drop(night.step(hold)));
         assert!(night.house.lit[0]);
+        // From behind there is no lock.
+        night.house.lit[0] = false;
+        (night.all[0].at, night.all[0].yaw) = (stand - front * 1.4, f32::atan2(-front.x, -front.y));
+        (0..(FREE_SECONDS / FRAME) as usize + 5).for_each(|_| drop(night.step(hold)));
+        assert!(!night.house.lit[0]);
+        night.house.lit[0] = true;
         night.all[0].oil = 0.0;
         assert_eq!(night.step(touch).0, [Fx::Refilled]);
         assert!(night.all[0].oil > 0.9);

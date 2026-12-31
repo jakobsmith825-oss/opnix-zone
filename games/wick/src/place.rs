@@ -261,6 +261,20 @@ impl Place {
         at.distance(self.exit) < TILE * 0.5
     }
 
+    /// Which way the door of a cage looks: to where one can stand before it.
+    pub fn front(&self, stand: Vec2) -> Vec2 {
+        let (x, y) = Self::under(stand);
+        // (South if possible: most come from there.)
+        let way = BESIDE.into_iter().rev().filter(|(dx, dy)| self.tile(x + dx, y + dy) == Tile::Floor);
+        let (dx, dy) = way.min_by_key(|(_, dy)| -dy).unwrap_or((0, 1));
+        Vec2::new(dx as f32, dy as f32)
+    }
+    /// Whether somebody is on the side of a cage where its lock is.
+    pub fn at_lock(&self, stand: Vec2, from: Vec2) -> bool {
+        const ASIDE: f32 = 0.35;
+        (from - stand).normalize_or_zero().dot(self.front(stand)) > ASIDE
+    }
+
     /// Which door this tile is.
     pub fn door(&self, (x, y): (i32, i32)) -> Option<usize> {
         self.doors.iter().position(|door| Self::under(door.at) == (x, y))
@@ -370,6 +384,15 @@ mod tests {
             }
             let (x, y) = Place::under(at);
             assert!(place.free(at, false, &shut) && !matches!(place.tile(x, y), Tile::Wall | Tile::Window | Tile::Outside | Tile::Gate | Tile::Exit), "in a wall, or out, at {at}");
+        }
+    }
+
+    #[test]
+    fn every_lock_can_be_stood_before() {
+        let place = Place::default();
+        for stand in &place.stands {
+            let before = *stand + place.front(*stand) * (FOOT + BODY + 0.1);
+            assert!(place.free(before, false, &[]) && place.at_lock(*stand, before), "{stand}");
         }
     }
 

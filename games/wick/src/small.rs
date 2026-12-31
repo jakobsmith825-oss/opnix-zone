@@ -1,5 +1,5 @@
 //! The small ones: what they see, where they go, and how loud they are. They come to light, but
-//! not into that of the freed children.
+//! not into that of candles on open cages.
 
 use crate::{
     house::FIRELIGHT_METRES,
@@ -44,7 +44,7 @@ pub struct Prey {
     pub burning: bool,
     pub hooded: bool,
     pub runs: bool,
-    /// By a freed child and its flame: there they do not go.
+    /// By a candle on an open cage: there they do not go.
     pub safe: bool,
 }
 
@@ -160,7 +160,7 @@ impl Small {
                 act.noticed = Some(seen.id);
                 Mood::Spot(SPOT_SECONDS)
             }
-            // (Who made it to a freed child is given up at once.)
+            // (Who made it to a candle is given up at once.)
             (Mood::Hunt(left), None) if left > dt && !fires.iter().any(|f| f.distance(self.goal) < FIRELIGHT_METRES) => Mood::Hunt(left - dt),
             _ => Mood::Roam,
         };

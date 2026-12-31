@@ -11,7 +11,7 @@ use crate::{
     stuff::furniture,
     small::{Mood, SPOT_SECONDS, Small, loudness},
     storm::{self, LINTEL, NIGHT, SILL, Storm},
-    walker::{Fall, Fx, LOW, LUNGED_SECONDS, METRES_PER_STEP, Pose, SWING_SECONDS},
+    walker::{Fall, Fx, LOW, LUNGED_SECONDS, METRES_PER_STEP, Pose, SWING_SECONDS, Thing},
 };
 use oz_arcade::{
     easel::{Air, Surface, around},
@@ -46,13 +46,27 @@ pub const IRON: Vec3 = Vec3::new(0.07, 0.065, 0.06);
 
 /// Half of how wide a cage is, and how high, in metres.
 const CAGE: (f32, f32) = (0.46, 1.18);
+/// Where the lock hangs, on the outside of the door.
+const LOCK: Vec3 = Vec3::new(0.32, 0.86, CAGE.0 + 0.035);
+/// The candle on the lid, and where its wick is.
+const CANDLE: Vec3 = Vec3::new(-0.3, CAGE.1 + 0.025, 0.3);
+const WICK_METRES: f32 = 0.16;
+/// What a freed child does, in seconds since the lock fell: it looks up, comes out, hops for joy, and
+/// is less and less there, until it is gone.
+const COMES_OUT: (f32, f32) = (0.7, 1.6);
+const FADES: (f32, f32) = (2.7, 4.8);
 /// How far a freed child comes out, from the middle of its cage. (+Z is the cage's door.)
 const OUT_METRES: f32 = 0.85;
 /// It waits inside for as long as somebody is this near to where it wants to stand.
 const ROOM_METRES: f32 = 1.0;
-/// What is in a cage has cold eyes, and warm ones once it is free.
-const CHILD_EYE: Vec3 = Vec3::new(0.30, 0.62, 1.0);
-const FREED_EYE: Vec3 = Vec3::new(1.0, 0.62, 0.25);
+/// No two children look the same: their skin, their hair, and whether it is long.
+const CHILDREN: [(Vec3, Vec3, bool); 5] = [
+    (Vec3::new(0.34, 0.235, 0.185), Vec3::new(0.045, 0.024, 0.012), true),
+    (Vec3::new(0.155, 0.085, 0.052), Vec3::new(0.008, 0.006, 0.005), false),
+    (Vec3::new(0.36, 0.26, 0.21), Vec3::new(0.21, 0.13, 0.055), false),
+    (Vec3::new(0.25, 0.155, 0.10), Vec3::new(0.012, 0.009, 0.008), true),
+    (Vec3::new(0.36, 0.25, 0.20), Vec3::new(0.17, 0.05, 0.018), true),
+];
 
 /// Built in pieces this many tiles wide, so that what is not in view is not drawn.
 const PIECE: i32 = 5;
@@ -323,61 +337,99 @@ pub fn stand(s: &mut Sculpt, at: Vec3) {
     s.plain();
 }
 
-/// A child in a cage, or one that is free. It is made like the small ones: it might have become one.
-/// `at`: on the floor of the cage. `free`: if it is, how far it has come out, 0..1.
-fn child(easel: &mut Easel, at: Transform, free: Option<f32>, which: usize, time: f32) {
-    /// So near it comes to the bars, and puts an arm through them.
-    const BEGS_METRES: f32 = 3.2;
+/// A child in a cage, or one that is free. Just a child: tired, cold, and it has cried for a long time.
+/// `at`: on the floor of the cage. `freed`: how many seconds ago, and how far it has come out, 0..1.
+fn child(easel: &mut Easel, at: Transform, freed: Option<(f32, f32)>, which: usize, time: f32) {
+    /// So near it looks up, and takes hold of a bar.
+    const HOPES_METRES: f32 = 4.0;
+    const SIZE: f32 = 0.92;
+    /// (The lantern comes very close: painted as light as they are, they would be only white.)
+    const SHADE: f32 = 0.42;
+    let (skin, hair, long) = CHILDREN[which % CHILDREN.len()];
+    let (skin, hair) = (skin * SHADE, hair * SHADE);
     let time = time + which as f32 * 2.7;
-    let on = at * Transform::from_xyz(0.0, 0.0, free.unwrap_or(0.0) * OUT_METRES);
-    let free = free.is_some();
-    // It turns after whoever is there.
+    let (since, out) = freed.unwrap_or((0.0, 0.0));
+    let free = since > 0.4;
+    let gone = between(since, FADES);
+    // For joy it hops, and at the end the floor no longer holds it.
+    let joy = between(since, (1.4, 1.9));
+    let hop = (since * 7.5).sin().abs() * 0.075 * joy * (1.0 - gone) + 0.55 * gone * gone;
+    let on = at * Transform::from_xyz(0.0, hop, out * OUT_METRES);
+    // It grows bright, then it is only light in the shape of a child, and then not even that. (Not simply
+    // see-through: one would look into its head.)
+    const ONLY_LIGHT: f32 = 0.3;
+    let glows = 1.0 + 5.0 * (gone / ONLY_LIGHT).min(1.0).powi(2);
+    let light = Vec3::new(0.40, 0.27, 0.13) * ((1.0 - gone) / (1.0 - ONLY_LIGHT)).powf(1.5);
+    let paint = |ink: Vec3| if gone < ONLY_LIGHT { Paint::Tint(ink * glows) } else { Paint::Haze(light) };
+    // (Its clothes are dark in themselves, so they need more to be as bright as its hands.)
+    const CLOTH: f32 = 7.0;
+    let cloth = || if gone < ONLY_LIGHT { Paint::Tint(Vec3::splat(glows)) } else { Paint::Haze(light * CLOTH) };
     let off = easel.eye.translation - on.translation;
-    let begs = !free && off.with_y(0.0).length() < BEGS_METRES;
-    let me = Transform::from_translation(on.translation).with_rotation(Quat::from_rotation_y(f32::atan2(-off.x, -off.z)));
-    let rock = (time * 1.1).sin();
-    let hip = me * if free { Transform::from_xyz(0.0, 0.34, 0.0) } else { Transform::from_xyz(0.0, 0.13, 0.1).with_rotation(Quat::from_rotation_x(-0.22 + 0.07 * rock)) }.with_scale(Vec3::splat(0.85));
-    easel.put("small body", hip, Paint::Own);
-    easel.put("small shirt", hip, Paint::Own);
-    let tilt = if free { 0.08 * rock } else { 0.28 * (time * 0.37).sin() };
-    let neck = hip.transform_point(Vec3::Y * 0.52);
-    let head = Transform::from_translation(neck).with_rotation(me.rotation * Quat::from_euler(EulerRot::YXZ, 0.0, 0.12, tilt)).with_scale(Vec3::splat(0.85)) * Transform::from_xyz(0.0, -0.03, -0.03);
-    easel.put("small head", head, Paint::Own);
-    easel.put("small jaw", head * Transform::from_xyz(0.0, 0.005, -0.03).with_rotation(Quat::from_rotation_x(-0.05)), Paint::Own);
-    let blink = (time * 0.23).fract() < 0.03;
+    let hope = if free { 1.0 } else { ((HOPES_METRES - off.with_y(0.0).length()) / 1.5).clamp(0.0, 1.0) };
+    let me = Transform::from_translation(on.translation).with_rotation(Quat::from_rotation_y(f32::atan2(-off.x, -off.z) + (since * 3.75).sin() * 0.22 * joy));
+    // It breathes, and every few breaths a sob goes through its shoulders.
+    let sob = (time * 0.45).sin().max(0.0).powi(6) * (time * 13.0).sin() * if free { 0.0 } else { 0.011 };
+    let breath = (time * 1.4).sin() * 0.004;
+    let hip = me * if free { Transform::from_xyz(0.0, 0.38 + breath, 0.0) } else { Transform::from_xyz(0.0, 0.13 + breath + sob, 0.14).with_rotation(Quat::from_rotation_x(-0.22 + 0.14 * hope)) }.with_scale(Vec3::splat(SIZE));
+    easel.put("child shirt", hip, cloth());
+    if free {
+        easel.put("child skirt", hip, cloth());
+    }
+    // Its head lies on its knees until somebody comes.
+    let nod = -0.55 + hope * 0.80;
+    let head = Transform::from_translation(hip.transform_point(Vec3::Y * 0.43)).with_rotation(me.rotation * Quat::from_euler(EulerRot::YXZ, 0.0, nod, 0.10 * (time * 0.37).sin() + 0.06 + 0.16 * joy * (since * 7.5).sin())).with_scale(Vec3::splat(SIZE));
+    easel.put("child head", head, paint(skin));
+    easel.put(if since > 0.6 { "child glad face" } else { "child face" }, head, paint(Vec3::ONE));
+    easel.put(if long { "child long hair" } else { "child short hair" }, head, paint(hair));
+    // Its eyes are wet, and that is what glimmers from far away. When it blinks, the lids come down.
+    let blink = gone == 0.0 && (time * 0.23).fract() < 0.035;
     for side in [-1.0, 1.0] {
-        easel.put_light("ball", head * Transform::from_xyz(side * 0.048, 0.085, -0.122).with_scale(Vec3::new(0.021, if blink { 0.002 } else { 0.021 }, 0.011)), Paint::Light(if free { FREED_EYE } else { CHILD_EYE } * 2.6));
-    }
-    for (i, side) in [-1.0, 1.0].into_iter().enumerate() {
-        let shoulder = hip.transform_point(Vec3::new(side * 0.09, 0.38, 0.0));
-        let hand = me.transform_point(match (free, begs && i == 1) {
-            // Both hands around the flame.
-            (true, _) => Vec3::new(side * 0.045, 0.60, -0.27),
-            // Out between the bars, and it gropes.
-            (_, true) => Vec3::new(0.12 + 0.05 * (time * 2.1).sin(), 0.62 + 0.04 * (time * 2.9).sin(), -0.72),
-            _ => Vec3::new(side * 0.2, 0.60 + 0.02 * rock, -0.40),
-        });
-        let elbow = shoulder.lerp(hand, 0.5) + me.rotation * Vec3::new(side * 0.08, -0.10, 0.02);
-        let foot = me.transform_point(if free { Vec3::new(side * 0.08, 0.0, 0.0) } else { Vec3::new(side * 0.13, 0.07, -0.22) });
-        let root = hip.transform_point(Vec3::new(side * 0.06, 0.02, 0.0));
-        let knee = if free { root.lerp(foot, 0.5) } else { me.transform_point(Vec3::new(side * 0.17, 0.42, -0.12)) };
-        for (from, to) in [(shoulder, elbow), (elbow, hand), (root, knee), (knee, foot)] {
-            bone(easel, from, to);
+        if blink {
+            easel.put("ball", head * Transform::from_xyz(side * 0.044, 0.118, -0.103).with_scale(Vec3::new(0.026, 0.021, 0.014)), paint(skin * 0.8));
+        } else if gone == 0.0 {
+            easel.put_light("ball", head * Transform::from_xyz(side * 0.044 - 0.005, 0.127, -0.1185).with_scale(Vec3::new(0.0045, 0.0045, 0.002)), Paint::Light(Vec3::new(0.75, 0.88, 1.0) * 1.6));
         }
-        easel.put("small hand", Transform::from_translation(hand).with_rotation(me.rotation * Quat::from_rotation_x(if free { 0.5 } else { 0.0 })).with_scale(Vec3::splat(0.85)), Paint::Own);
-        easel.put("small hand", Transform::from_translation(foot).with_rotation(me.rotation).with_scale(Vec3::splat(0.85)), Paint::Own);
+    }
+    for side in [-1.0, 1.0] {
+        let shoulder = hip.transform_point(Vec3::new(side * 0.10, 0.36, 0.0));
+        let hand = me.transform_point(if free {
+            // One waves, high up; the other is thrown out.
+            let rests = Vec3::new(side * 0.17, 0.36, -0.06);
+            let glad = if side > 0.0 { Vec3::new(0.24 + 0.09 * (since * 11.0).sin(), 1.04, -0.10) } else { Vec3::new(-0.36, 0.62 + 0.06 * (since * 7.5).sin(), -0.08) };
+            rests.lerp(glad, joy)
+        } else {
+            // Around its knees; one goes to a bar when there is hope.
+            let hugs = Vec3::new(side * 0.07, 0.28, -0.27);
+            if side > 0.0 { hugs.lerp(Vec3::new(0.16, 0.56, -0.40), hope) } else { hugs }
+        });
+        let elbow = shoulder.lerp(hand, 0.5) + me.rotation * Vec3::new(side * 0.07, -0.08 * (1.0 - joy), 0.02);
+        let foot = me.transform_point(if free { Vec3::new(side * 0.07, 0.02, 0.0) } else { Vec3::new(side * 0.075, 0.08, -0.24) });
+        let root = hip.transform_point(Vec3::new(side * 0.06, 0.03, 0.0));
+        let knee = if free { root.lerp(foot, 0.5) } else { me.transform_point(Vec3::new(side * 0.085, 0.40, -0.14)) };
+        limb(easel, "child sleeve", shoulder, elbow, cloth());
+        limb(easel, "child limb", elbow, hand, paint(skin));
+        limb(easel, "child sleeve", root, knee, cloth());
+        limb(easel, "child limb", knee, foot, paint(skin));
+        easel.put("child hand", Transform::from_translation(hand).with_rotation(me.rotation * Quat::from_euler(EulerRot::YXZ, side * 0.5, 0.2, 0.0)).with_scale(Vec3::new(side, 1.0, 1.0)), paint(skin));
+        easel.put("ball", Transform::from_translation(foot + me.rotation * Vec3::new(0.0, -0.005, -0.03)).with_rotation(me.rotation).with_scale(Vec3::new(0.03, 0.022, 0.06)), paint(skin * 0.8));
     }
 }
 
-/// How a cage stands: its door is where the room is.
-fn cage(place: &Place, i: usize) -> Transform {
-    Transform::from_translation(v3(place.stands[i], 0.0))
+/// Something 1 long along +Y, between two points.
+fn limb(easel: &mut Easel, shape: &'static str, from: Vec3, to: Vec3, paint: Paint) {
+    let way = to - from;
+    easel.put(shape, Transform::from_translation(from).with_rotation(Quat::from_rotation_arc(Vec3::Y, way.normalize_or(Vec3::Y))).with_scale(Vec3::new(1.0, way.length(), 1.0)), paint);
 }
 
-/// The flame in the hands of a child that is free, for an eye that looks from `eye`.
-fn held_flame(place: &Place, i: usize, out: f32, eye: Vec3) -> Vec3 {
-    let on = cage(place, i).transform_point(Vec3::Z * out * OUT_METRES);
-    on + (eye - on).with_y(0.0).normalize_or(Vec3::Z) * 0.27 + Vec3::Y * 0.70
+/// How a cage stands: +Z is where its door is.
+fn cage(place: &Place, i: usize) -> Transform {
+    let front = place.front(place.stands[i]);
+    Transform::from_translation(v3(place.stands[i], 0.0)).with_rotation(Quat::from_rotation_y(f32::atan2(front.x, front.y)))
+}
+
+/// 0 before the first, 1 after the second.
+fn between(t: f32, (from, to): (f32, f32)) -> f32 {
+    ((t - from) / (to - from)).clamp(0.0, 1.0)
 }
 
 /// What is moved about.
@@ -434,13 +486,108 @@ fn shapes(easel: &mut Easel) {
     easel.shape("lock", make(&|s| {
         s.of(Surface::Corroded).block(Vec3::ZERO, Vec3::new(0.1, 0.12, 0.045), BRASS * 0.8).ring(Vec3::Y * 0.07, Vec3::Z, 0.035, 0.009, IRON * 2.0).ball(Vec3::new(0.0, -0.01, 0.024), Vec3::new(0.012, 0.02, 0.004), Vec3::ZERO);
     }));
-    // What the children wear: it was a nightshirt.
-    easel.shape("small shirt", make(&|s| {
-        s.of(Surface::Fabric).rod(Vec3::Y * -0.06, Vec3::Y * 0.39, 0.15, 0.10, SHEET * 0.55);
-        for (a, out) in around(9) {
-            s.rod(out * 0.14 + Vec3::Y * -0.04, out * 0.16 - Vec3::Y * (0.10 + 0.05 * (a * 5.0).sin()), 0.04, 0.012, SHEET * 0.45);
+    // The children. What is white here gets its color where it is put (see `CHILDREN`).
+    // They wear nightshirts, once white, that are too big for them.
+    let cloth = SHEET * 0.2;
+    easel.shape("child shirt", make(&|s| {
+        s.of(Surface::Fabric).rod(Vec3::Y * -0.05, Vec3::Y * 0.33, 0.145, 0.105, cloth).ball(Vec3::Y * 0.33, Vec3::new(0.125, 0.06, 0.085), cloth).ring(Vec3::Y * 0.385, Vec3::Y, 0.05, 0.012, cloth * 0.8);
+        for i in 0..3 {
+            s.ball(Vec3::new(0.0, 0.33 - i as f32 * 0.05, -0.105 - i as f32 * 0.005), Vec3::splat(0.007), WOOD);
         }
     }));
+    easel.shape("child skirt", make(&|s| {
+        s.of(Surface::Fabric).rod(Vec3::Y * -0.26, Vec3::Y * 0.02, 0.18, 0.14, cloth);
+        for (a, out) in around(12) {
+            s.rod(out * 0.165 + Vec3::Y * -0.27, out * 0.135 + Vec3::Y * 0.02, 0.018 + 0.005 * (a * 3.0).sin(), 0.008, cloth * 0.85);
+        }
+    }));
+    easel.shape("child sleeve", make(&|s| {
+        s.of(Surface::Fabric).rod(Vec3::ZERO, Vec3::Y, 0.044, 0.05, cloth).ball(Vec3::ZERO, Vec3::splat(0.046), cloth).ball(Vec3::Y, Vec3::new(0.05, 0.05, 0.05), cloth);
+    }));
+    easel.shape("child limb", make(&|s| {
+        s.rod(Vec3::ZERO, Vec3::Y, 0.03, 0.021, Vec3::ONE).ball(Vec3::ZERO, Vec3::splat(0.03), Vec3::ONE);
+    }));
+    easel.shape("child hand", make(&|s| {
+        s.ball(Vec3::ZERO, Vec3::new(0.024, 0.028, 0.017), Vec3::ONE).rod(Vec3::new(-0.014, 0.0, -0.005), Vec3::new(-0.034, 0.018, -0.022), 0.009, 0.007, Vec3::ONE);
+        for i in 0..4 {
+            let x = -0.016 + i as f32 * 0.011;
+            s.rod(Vec3::new(x, 0.018, 0.0), Vec3::new(x, 0.045, -0.014), 0.0075, 0.007, Vec3::ONE).ball(Vec3::new(x, 0.045, -0.014), Vec3::splat(0.007), Vec3::ONE);
+        }
+    }));
+    // A face: round cheeks, big eyes, brows that go up in the middle, and a mouth that is about to
+    // give way. The neck begins at the origin, and it looks toward -Z.
+    const HEAD: Vec3 = Vec3::new(0.118, 0.132, 0.116);
+    const MIDDLE: f32 = 0.125;
+    // A point on the face, right and up from its middle.
+    let on = |x: f32, y: f32| Vec3::new(x, MIDDLE + y, -HEAD.z * (1.0 - (x / HEAD.x).powi(2) - (y / HEAD.y).powi(2)).max(0.0).sqrt());
+    easel.shape("child head", make(&|s| {
+        s.ball(Vec3::Y * MIDDLE, HEAD, Vec3::ONE).rod(Vec3::Y * -0.06, Vec3::Y * 0.05, 0.042, 0.04, Vec3::ONE);
+        s.ball(on(0.0, -0.022) - Vec3::Z * 0.002, Vec3::new(0.013, 0.011, 0.012), Vec3::ONE * 1.05).ball(on(0.0, -0.098) + Vec3::Z * 0.012, Vec3::new(0.034, 0.022, 0.022), Vec3::ONE);
+        for side in [-1.0, 1.0] {
+            s.ball(on(side * 0.055, -0.045) + Vec3::Z * 0.016, Vec3::new(0.034, 0.030, 0.022), Vec3::new(1.12, 0.92, 0.9)).ball(Vec3::new(side * 0.117, MIDDLE - 0.012, 0.005), Vec3::new(0.012, 0.028, 0.02), Vec3::new(1.05, 0.9, 0.88));
+        }
+    }));
+    // The same face, sad or glad.
+    let face = |s: &mut Sculpt, glad: bool| {
+        let dark = Vec3::new(0.016, 0.008, 0.006);
+        for side in [-1.0, 1.0] {
+            let eye = on(side * 0.044, -0.004);
+            s.ball(eye + Vec3::Z * 0.002, Vec3::new(0.025, 0.0195, 0.009), Vec3::new(0.27, 0.25, 0.24)).ball(eye - Vec3::Z * 0.0045, Vec3::new(0.0145, 0.0155, 0.0045), Vec3::new(0.02, 0.035, 0.055)).ball(eye - Vec3::Z * 0.0075, Vec3::new(0.0075, 0.008, 0.003), Vec3::splat(0.002));
+            // Heavy lids that hang down on the outside, and brows that do it even more.
+            let sad = [((0.020, 0.010), (0.044, 0.018), 0.003), ((0.044, 0.018), (0.071, 0.002), 0.0032), ((0.018, 0.050), (0.042, 0.044), 0.0042), ((0.042, 0.044), (0.070, 0.030), 0.0036)];
+            let happy = [((0.018, 0.013), (0.044, 0.020), 0.003), ((0.044, 0.020), (0.070, 0.010), 0.0032), ((0.020, 0.046), (0.045, 0.055), 0.0042), ((0.045, 0.055), (0.070, 0.045), 0.0036)];
+            for (from, to, thick) in if glad { happy } else { sad } {
+                let p = |(x, y): (f32, f32)| on(side * x, y) - Vec3::Z * 0.006;
+                s.rod(p(from), p(to), thick, thick * 0.8, dark);
+            }
+            if glad {
+                // Cheeks that push the eyes up.
+                s.ball(on(side * 0.052, -0.034) + Vec3::Z * 0.004, Vec3::new(0.022, 0.013, 0.009), Vec3::new(0.13, 0.05, 0.042));
+                continue;
+            }
+            // It has cried: red below the eyes, and two wet ways down.
+            s.ball(on(side * 0.044, -0.026) + Vec3::Z * 0.0045, Vec3::new(0.022, 0.007, 0.006), Vec3::new(0.10, 0.038, 0.032));
+            s.wet(Surface::Plain);
+            let tear = |y: f32| on(side * (0.047 + 0.1 * (-0.02 - y)), y) - Vec3::Z * 0.0075;
+            for (from, to) in [(-0.022, -0.045), (-0.045, -0.068)] {
+                s.rod(tear(from), tear(to), 0.0028, 0.0032, Vec3::new(0.21, 0.24, 0.27));
+            }
+            s.ball(tear(-0.070), Vec3::new(0.005, 0.0065, 0.004), Vec3::new(0.24, 0.27, 0.30)).plain();
+        }
+        if glad {
+            // A laugh: open, turned up, with a row of small teeth and one missing.
+            for i in -4..=4 {
+                let x = i as f32 / 4.0;
+                let top = on(x * 0.034, -0.050 + 0.010 * x * x) - Vec3::Z * 0.003;
+                let deep = 0.026 * (1.0 - x * x).max(0.0).sqrt();
+                s.rod(top, top - Vec3::Y * deep, 0.0052, 0.0045, Vec3::new(0.035, 0.007, 0.008));
+                if i != 1 {
+                    s.ball(top - Vec3::new(0.0, 0.002, 0.0042), Vec3::new(0.0042, 0.0045, 0.002), Vec3::new(0.24, 0.23, 0.20));
+                }
+            }
+            return;
+        }
+        // The corners of its mouth go down, and the lower lip comes forward.
+        for i in -3..3 {
+            let p = |i: i32| { let x = i as f32 / 3.0; on(x * 0.026, -0.062 - 0.012 * x * x) - Vec3::Z * 0.004 };
+            s.rod(p(i), p(i + 1), 0.0036, 0.0036, Vec3::new(0.055, 0.016, 0.015));
+        }
+        s.ball(on(0.0, -0.073) - Vec3::Z * 0.002, Vec3::new(0.015, 0.005, 0.005), Vec3::new(0.11, 0.04, 0.036));
+    };
+    easel.shape("child face", make(&|s| face(s, false)));
+    easel.shape("child glad face", make(&|s| face(s, true)));
+    let locks = |s: &mut Sculpt, long: f32| {
+        s.of(Surface::Fabric).ball(Vec3::new(0.0, MIDDLE + 0.034, 0.018), Vec3::new(0.131, 0.120, 0.121), Vec3::ONE).ball(Vec3::new(0.0, MIDDLE - 0.02, 0.045), Vec3::new(0.115, 0.11, 0.085), Vec3::ONE);
+        // Nobody has combed it.
+        for (a, out) in around(22) {
+            let front = (-out.z).max(0.0);
+            let from = Vec3::new(out.x * 0.10, MIDDLE + 0.095, 0.012 + out.z * 0.095);
+            let down = if front > 0.75 { 0.052 + 0.014 * (a * 7.0).sin() } else { long + 0.02 * (a * 5.0).sin() };
+            s.rod(from, Vec3::new(out.x * 0.129, MIDDLE + 0.095 - down, 0.010 + out.z * 0.121), 0.022, 0.007, Vec3::ONE);
+        }
+    };
+    easel.shape("child short hair", make(&|s| locks(s, 0.11)));
+    easel.shape("child long hair", make(&|s| locks(s, 0.24)));
     // The hand that holds the lantern, in the lantern's own measure: a leather glove, and a sleeve.
     let leather = Vec3::new(0.12, 0.055, 0.028);
     easel.shape("glove", make(&|s| {
@@ -468,6 +615,21 @@ fn shapes(easel: &mut Easel) {
         }
         s.rod(Vec3::new(0.0, -0.02, 0.05), Vec3::new(-0.03, -0.1, 0.16), 0.034, 0.042, leather);
         s.rod(Vec3::new(-0.03, -0.1, 0.16), Vec3::new(-0.16, -0.42, 0.7), 0.05, 0.085, Vec3::new(0.06, 0.055, 0.07));
+    }));
+    // The key: along -Z, as long as a hand, held by its ring.
+    easel.shape("key", make(&|s| {
+        s.of(Surface::Corroded).ring(Vec3::Z * 0.035, Vec3::X, 0.026, 0.007, BRASS).rod(Vec3::Z * 0.01, Vec3::Z * -0.135, 0.008, 0.0075, BRASS).ring(Vec3::Z * 0.0, Vec3::Z, 0.009, 0.004, BRASS * 1.4);
+        for (z, long) in [(-0.108, 0.034), (-0.126, 0.026)] {
+            s.block(Vec3::new(0.0, -long * 0.5, z), Vec3::new(0.007, long, 0.010), BRASS);
+        }
+    }));
+    // What burns on a cage once it is open: a stub, and what has run down from it.
+    easel.shape("candle", make(&|s| {
+        let wax = SHEET * 0.55;
+        s.plain().rod(Vec3::ZERO, Vec3::Y * (WICK_METRES - 0.02), 0.042, 0.036, wax).rod(Vec3::ZERO, Vec3::Y * 0.012, 0.075, 0.05, wax).rod(Vec3::Y * (WICK_METRES - 0.02), Vec3::Y * WICK_METRES, 0.003, 0.002, Vec3::splat(0.01));
+        for (a, out) in around(5) {
+            s.rod(out * 0.037 + Vec3::Y * (WICK_METRES - 0.03), out * 0.044 + Vec3::Y * (0.05 + 0.03 * (a * 3.0).sin()), 0.008, 0.011, wax);
+        }
     }));
     easel.shape("knife", make(&|s| {
         s.of(Surface::Grain).rod(Vec3::Y * -0.07, Vec3::Y * 0.06, 0.014, 0.012, WOOD);
@@ -582,7 +744,11 @@ pub struct Scene {
     held: Option<Weapon>,
     /// How far each inner door is open, 0..1.
     doors: Vec<f32>,
-    cages: Vec<f32>,
+    /// Seconds since each cage was opened.
+    freed: Vec<f32>,
+    /// 0 looks ahead, 1 looks at the lock.
+    unlocks: f32,
+    lock: Vec3,
     /// How far each freed child has come out, 0..1.
     out: Vec<f32>,
     walked: f32,
@@ -713,8 +879,7 @@ fn one(easel: &mut Easel, small: &Small, which: usize, time: f32, held: Option<T
 }
 
 fn bone(easel: &mut Easel, from: Vec3, to: Vec3) {
-    let way = to - from;
-    easel.put("small bone", Transform::from_translation(from).with_rotation(Quat::from_rotation_arc(Vec3::Y, way.normalize_or(Vec3::Y))).with_scale(Vec3::new(1.0, way.length(), 1.0)), Paint::Own);
+    limb(easel, "small bone", from, to, Paint::Own);
 }
 
 /// Another player: a long coat, a hat, a scarf in their color, and the lantern. Or all that on the floor.
@@ -762,8 +927,8 @@ fn feel(s: &mut Scene, r: &Round, sparks: &mut Sparks, hud: &mut Hud, paused: bo
     for news in r.news.iter().filter(|_| !paused) {
         match news {
             News::Freed { which, .. } => {
-                let at = cage(&r.place, *which as usize).transform_point(Vec3::new(CAGE.0, 0.6, CAGE.0));
-                sparks.flash(at, FIRE * 1.5, 0.7, 0.35);
+                let at = cage(&r.place, *which as usize).transform_point(LOCK);
+                sparks.flash(at, FIRE, 0.35, 0.25);
                 sparks.spray(at, Vec3::Y, FIRE * 3.0, 16, 1.6, 0.6);
                 hud.flash(FIRE, 0.15);
             }
@@ -806,6 +971,20 @@ fn look(s: &mut Scene, r: &Round, easel: &mut Easel, settings: &Settings, dt: f3
     let lies = d.fallen.map_or(0.0, |(fall, since)| ((since - if fall == Fall::Dark { 0.0 } else { LUNGE_SECONDS }) / 0.6).clamp(0.0, 1.0));
     let turned = turned * Quat::from_rotation_z(0.9 * lies);
     easel.eye = Transform::from_translation(v3(d.at, EYES + (0.32 - EYES) * lies) + turned * (bob + shake)).with_rotation(turned);
+    // Who turns a key looks at the lock, and bends down to it.
+    let lock = (d.lifting > 0.0).then(|| d.reach(&r.place, &r.house, &r.others)).flatten().and_then(|thing| match thing {
+        Thing::Caged(i) => Some(cage(&r.place, i)),
+        _ => None,
+    });
+    s.unlocks += (if lock.is_some() { 1.0 } else { 0.0 } - s.unlocks) * (1.0 - (-7.0 * dt).exp());
+    s.lock = lock.map_or(s.lock, |cage| cage.transform_point(LOCK));
+    // (And comes up again as slowly.)
+    if s.unlocks > 0.005 {
+        let at = s.lock;
+        let to = easel.eye.translation.lerp(at + Vec3::Y * 0.42 + (easel.eye.translation - at).with_y(0.0).normalize_or(Vec3::Z) * 0.62, 0.75);
+        let bent = Transform::from_translation(to).looking_at(at - Vec3::Y * 0.02, Vec3::Y);
+        easel.eye = Transform::from_translation(easel.eye.translation.lerp(bent.translation, s.unlocks)).with_rotation(easel.eye.rotation.slerp(bent.rotation, s.unlocks));
+    }
     // From black at the beginning, and back into it, or into the open, at the end.
     let ending = (r.after / 2.4).min(1.0);
     easel.dim = (d.seconds / 1.8).min(1.0) * (1.0 - d.dread * 0.55) * match r.house.end {
@@ -830,7 +1009,10 @@ fn look(s: &mut Scene, r: &Round, easel: &mut Easel, settings: &Settings, dt: f3
     if !d.down() {
         easel.put_light("lantern", hand, Paint::Own);
         easel.put_light("glove", hand, Paint::Own);
-        other_hand(s, r, easel, arms, stride);
+        match lock {
+            Some(cage) => key_hand(easel, cage, d.lifting),
+            None => other_hand(s, r, easel, arms, stride),
+        }
     }
     if d.hooded {
         easel.put_light("hood", hand, Paint::Own);
@@ -871,6 +1053,24 @@ fn other_hand(s: &Scene, r: &Round, easel: &mut Easel, arms: Transform, stride: 
     }
 }
 
+/// The other hand with the key: up to the lock, in, and round in two bites. `k`: 0..1.
+fn key_hand(easel: &mut Easel, cage: Transform, k: f32) {
+    /// How far the key goes in.
+    const DEEP: f32 = 0.055;
+    let smooth = |x: f32| x * x * (3.0 - 2.0 * x);
+    let comes = smooth(between(k, (0.0, 0.20)));
+    let goes_in = smooth(between(k, (0.26, 0.36)));
+    let turn = 0.8 * smooth(between(k, (0.46, 0.64))) + 0.8 * smooth(between(k, (0.71, 0.90)));
+    // (It looks for the hole first, and the lock is old: it trembles while it turns.)
+    let seeks = (1.0 - goes_in) * comes;
+    let tremble = Vec3::new((k * 130.0).sin(), (k * 171.0).cos(), 0.0) * 0.003 * seeks;
+    let tip = 0.135 + 0.03 - DEEP * goes_in;
+    let from = Vec3::new(-0.22, -0.30, 0.34) * (1.0 - comes);
+    let key = cage * Transform::from_translation(LOCK + Vec3::new(0.0, -0.01, tip) + from + tremble).with_rotation(Quat::from_rotation_z(-turn));
+    easel.put_light("key", key, Paint::Own);
+    easel.put_light("fist", key * Transform::from_xyz(0.004, -0.002, 0.062).with_rotation(Quat::from_euler(EulerRot::XYZ, 0.25, -0.25, 0.5)), Paint::Own);
+}
+
 /// How much of an arm's length is free ahead, 0..1.
 fn arm_room(r: &Round) -> f32 {
     /// From the eye to the far side of the lantern, and what panels and frames stand out from a wall.
@@ -905,7 +1105,10 @@ fn near_wall(r: &Round) -> f32 {
     const FACE_METRES: f32 = 2.0;
     let small = r.house.small.iter().map(|s| s.at - r.me.at).filter(|off| off.normalize_or_zero().dot(ahead) > 0.6).map(|off| off.length().max(FACE_METRES)).fold(FULL_METRES, f32::min);
     let small = if r.me.grab.is_some() { FACE_METRES } else { small };
-    let far = far.min(friend).min(small);
+    // (Nor is a child to be blinded.)
+    const CAGE_METRES: f32 = 1.9;
+    let cage = r.place.stands.iter().map(|p| *p - r.me.at).filter(|off| off.normalize_or_zero().dot(ahead) > 0.6).map(|off| off.length().max(CAGE_METRES)).fold(FULL_METRES, f32::min);
+    let far = far.min(friend).min(small).min(cage);
     (far / FULL_METRES).powf(1.3).max(LEAST)
 }
 
@@ -925,44 +1128,55 @@ fn things(s: &mut Scene, r: &Round, playing: bool, easel: &mut Easel, sparks: &m
         easel.put("stand", Transform::from_translation(v3(place.stands[stands - 1], 0.0)), Paint::Own);
     }
     s.out.resize(place.stands.len(), 0.0);
+    s.freed.resize(place.stands.len(), 0.0);
     for (i, p) in place.stands.iter().enumerate().take(stands) {
-        let at = v3(*p, 0.0);
+        const FALL: f32 = 9.8;
+        let stand = cage(place, i);
+        let since = if lit(i) { s.freed[i] + dt } else { 0.0 };
+        s.freed[i] = since;
+        // The door: it waits for the lock to fall, and then swings.
+        let swing = between(since, (0.25, 1.1));
+        let hinge = stand * Transform::from_xyz(-CAGE.0, 0.0, CAGE.0).with_rotation(Quat::from_rotation_y(-2.2 * swing * (2.0 - swing)));
+        easel.put("cage door", hinge, Paint::Own);
+        let y = (LOCK.y - 0.5 * FALL * since * since).max(0.03);
+        let lies = between(LOCK.y - y, (0.0, LOCK.y - 0.03));
+        easel.put("lock", stand * Transform::from_translation(LOCK.with_y(y) + Vec3::Z * 0.12 * lies).with_rotation(Quat::from_rotation_x(-PI * 0.5 * lies)), Paint::Own);
+        easel.put("candle", stand * Transform::from_translation(CANDLE), Paint::Own);
         if playing && !d.takes_flame(i) {
             continue;
         }
         if !lit(i) {
             let breath = 0.6 + 0.4 * (s.time * 1.3 + i as f32).sin();
-            child(easel, cage(place, i), None, i, s.time);
             s.out[i] = 0.0;
-            easel.lamp(at + Vec3::Y * 0.8, COLD, 40.0 * breath, 4.0);
+            child(easel, stand, None, i, s.time);
+            easel.lamp(v3(*p, 0.8), COLD, 40.0 * breath, 4.0);
             continue;
         }
-        let goal = *p + Vec2::Y * OUT_METRES;
+        // Out of its cage, if nobody stands there; and then it is gone.
+        let goal = *p + place.front(*p) * OUT_METRES;
         let room = r.others.iter().map(|(_, pose)| pose.at).chain([r.me.at]).all(|body| body.distance(goal) > ROOM_METRES);
-        if room {
-            s.out[i] = (s.out[i] + dt).min(1.0);
+        if room && since > COMES_OUT.0 {
+            s.out[i] = (s.out[i] + dt / (COMES_OUT.1 - COMES_OUT.0)).min(1.0);
         }
-        child(easel, cage(place, i), Some(s.out[i]), i, s.time);
-        let flame = held_flame(place, i, s.out[i], easel.eye.translation);
-        let f = flicker(s.time * 1.3, i as f32);
-        easel.put_light("ball", Transform::from_translation(flame).with_scale(Vec3::new(0.022, 0.06 * f, 0.022)), Paint::Light(LANTERN * 5.0 * f));
-        // (Higher than the flame itself, or the floor would be bleached and the room dark.)
-        easel.lamp(flame + Vec3::new(0.03 * (s.time * 7.0).sin(), 0.75, 0.03 * (s.time * 8.3).cos()), FIRE.lerp(LANTERN, 0.5), 1100.0 * (0.25 + 0.75 * s.out[i]) * flicker(s.time, i as f32 + 1.0), 10.0);
-        if at.distance(easel.eye.translation) < SPARKS_REACH {
-            for _ in 0..new as usize {
-                let ember = Spark { at: flame, vel: Vec3::new(sparks.rng.range(-0.1, 0.1), sparks.rng.range(0.3, 0.7), sparks.rng.range(-0.1, 0.1)), color: FIRE * 2.0, size: 0.01, life: sparks.rng.range(0.5, 1.1), fall: -0.2, ..default() };
-                sparks.add(ember);
+        if since < FADES.1 {
+            child(easel, stand, Some((since, s.out[i])), i, s.time);
+            if since > FADES.0 && new > 0.0 {
+                let at = stand.transform_point(Vec3::new(sparks.rng.range(-0.2, 0.2), sparks.rng.range(0.2, 1.3), s.out[i] * OUT_METRES));
+                sparks.spray(at, Vec3::Y, Vec3::new(1.6, 1.25, 0.7), 3, 0.5, 0.8);
             }
         }
-    }
-    s.cages.resize(place.stands.len(), 0.0);
-    for i in 0..stands {
-        const PER_SECOND: f32 = 3.0;
-        s.cages[i] += (if lit(i) { 1.0 } else { 0.0 } - s.cages[i]) * (1.0 - (-PER_SECOND * dt).exp());
-        let hinge = cage(place, i) * Transform::from_xyz(-CAGE.0, 0.0, CAGE.0).with_rotation(Quat::from_rotation_y(-2.2 * s.cages[i]));
-        easel.put("cage door", hinge, Paint::Own);
-        if !lit(i) {
-            easel.put("lock", hinge * Transform::from_xyz(CAGE.0 * 2.0 - 0.03, 0.60, 0.03), Paint::Own);
+        // The candle on the lid: it lights by itself.
+        let burns = between(since, (0.3, 1.2));
+        let flame = stand.transform_point(CANDLE + Vec3::Y * (WICK_METRES + 0.03));
+        let f = flicker(s.time * 1.3, i as f32) * burns;
+        easel.put_light("ball", Transform::from_translation(flame).with_scale(Vec3::new(0.016, 0.045, 0.016) * f), Paint::Light(LANTERN * 5.0 * f));
+        // (Higher than the flame itself, or the lid would be bleached and the room dark.)
+        easel.lamp(flame + Vec3::new(0.03 * (s.time * 7.0).sin(), 0.55, 0.03 * (s.time * 8.3).cos()), FIRE.lerp(LANTERN, 0.5), 850.0 * burns * flicker(s.time, i as f32 + 1.0), 10.0);
+        if flame.distance(easel.eye.translation) < SPARKS_REACH {
+            for _ in 0..new as usize {
+                let ember = Spark { at: flame, vel: Vec3::new(sparks.rng.range(-0.1, 0.1), sparks.rng.range(0.3, 0.7), sparks.rng.range(-0.1, 0.1)), color: FIRE * 2.0, size: 0.008, life: sparks.rng.range(0.4, 0.9), fall: -0.2, ..default() };
+                sparks.add(ember);
+            }
         }
     }
     for (i, p) in place.flasks.iter().enumerate().filter(|(i, _)| !playing || !d.taken[*i]) {
