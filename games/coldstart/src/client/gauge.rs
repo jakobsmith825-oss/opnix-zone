@@ -304,7 +304,7 @@ fn measure(ask: &str, picture: &mut dyn FnMut(bool)) -> Option<Loads> {
             if let Some(g) = &app.world().resource::<Play>().game {
                 let h = app.world().resource::<Stage>().hole(g.hero.at);
                 // While one opens one's eyes the far land still comes in behind the haze.
-                if f64::from(measured) < OPENS * PICTURES { first_hole = first_hole.min(h) } else { hole = hole.min(h) }
+                if f64::from(measured) < OPENS * PICTURES { (first_hole, hole) = (first_hole.min(h), h) } else { hole = hole.min(h) }
             }
         }
         match Duration::from_secs_f64(f64::from(n) / PICTURES).checked_sub(begun.elapsed()) { Some(left) => std::thread::sleep(left), None => late += 1 }
