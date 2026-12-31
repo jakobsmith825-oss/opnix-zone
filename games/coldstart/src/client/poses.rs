@@ -323,12 +323,14 @@ pub fn bare_trunk(s: &mut Stance, w: &Swing, of: f32) {
     s.up += Vec3::new(0.0, -k.sinks, -k.goes) * k.in_it;
 }
 /// The hands of it, once the feet are on the ground.
-pub fn bare_hands(b: &Body, s: &mut Stance, w: &Swing, of: f32) {
+/// `beside` is how far out they stay, of one with a shield before it.
+pub fn bare_hands(b: &Body, s: &mut Stance, w: &Swing, of: f32, beside: Option<f32>) {
     let k = keys(w, BladeKind::Machete);
     for (limb, side) in [(Limb::HandL, -1.0_f32), (Limb::HandR, 1.0)] {
         if of * side < 0.0 { continue }
         let mut hand = k.hand * Vec3::new(side, 1.0, 1.0);
         if of == 0.0 { hand.x = 0.13 * side }
+        if let Some(x) = beside { hand.x = (hand.x * side).max(x) * side }
         // Its own arms may be longer or shorter than anybody's: what counts is the way from the shoulder.
         let shoulder = b.at(s, limb.parts().0).0;
         let arm = rig::long(b, limb);
@@ -341,9 +343,11 @@ pub fn bare_hands(b: &Body, s: &mut Stance, w: &Swing, of: f32) {
 }
 /// What is strapped to the left forearm held up before one, upright: the elbow low, the hand up.
 pub fn shields(b: &Body, s: &mut Stance) {
-    let (c, q) = b.at(s, CHEST);
-    let to = within(b, s, Limb::HandL, c + q * (Vec3::new(-0.20, 0.30, -0.34) * b.size));
-    palm(b, s, Limb::HandL, to, q * Vec3::new(-0.45, -1.0, 0.0), q * Vec3::NEG_Z);
+    // It looks ahead however the trunk turns: the hand is right over the elbow, a forearm's length up.
+    let elbow = Vec3::new(0.06, -0.20, -0.23);
+    let shoulder = b.at(s, ARM_L).0;
+    rig::reach(b, s, Limb::HandL, shoulder + (elbow + Vec3::Y * (rig::long(b, Limb::HandL) / b.size - 0.31)) * b.size, elbow);
+    rig::twist(b, s, Limb::HandL, Vec3::NEG_Z);
 }
 /// Arms that are only turned, out of one's own chest.
 pub fn frees(b: &Body, s: &mut Stance) {

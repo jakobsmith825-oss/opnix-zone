@@ -553,9 +553,9 @@ fn foe_stands(b: &Body, f: &Foe, base: Stance, m: &Moves) -> Stance {
     // It is thrown back and catches itself: the knees give.
     if f.mood == Mood::Stagger { s.up.y -= 0.10 * (-f.t * 3.0).exp() }
     let blow = blow(f);
-    if let Some((w, of)) = &blow { poses::bare_trunk(&mut s, w, *of) }
+    if let Some((w, of)) = &blow { poses::bare_trunk(&mut s, w, if shielded(f.kind) { *of * 0.35 } else { *of }) }
     poses::stands_on(b, &mut s, &m.soles);
-    if let Some((w, of)) = &blow { poses::bare_hands(b, &mut s, w, *of) } else { poses::frees(b, &mut s) }
+    if let Some((w, of)) = &blow { poses::bare_hands(b, &mut s, w, *of, shielded(f.kind).then_some(BESIDE_SHIELD)) } else { poses::frees(b, &mut s) }
     if shielded(f.kind) { poses::shields(b, &mut s) }
     s
 }
@@ -563,6 +563,8 @@ fn foe_stands(b: &Body, f: &Foe, base: Stance, m: &Moves) -> Stance {
 /// How far apart its feet stand.
 fn home_of(kind: Kind, armed: bool) -> &'static [Vec2; 2] { if armed || shielded(kind) || kind == Kind::Champion { &poses::BRACED } else { &poses::EASY } }
 
+/// Metres from the middle to where a hand is beside a shield, of one of 1.8 metres.
+const BESIDE_SHIELD: f32 = 0.46;
 /// Those with a shield, or a door, on the left arm.
 fn shielded(kind: Kind) -> bool { matches!(kind, Kind::Warden | Kind::Doorman) }
 
@@ -570,8 +572,9 @@ fn shielded(kind: Kind) -> bool { matches!(kind, Kind::Warden | Kind::Doorman) }
 fn blow(f: &Foe) -> Option<(Swing, f32)> {
     let a = f.attack()?;
     let (path, of) = match a.how {
+        How::Swipe if shielded(f.kind) => (Path::Over, 1.0),
         How::Slam(_) if shielded(f.kind) => (Path::Slam, 1.0),
-        How::Swipe if f.attack.is_multiple_of(2) || shielded(f.kind) => (Path::Right, 1.0),
+        How::Swipe if f.attack.is_multiple_of(2) => (Path::Right, 1.0),
         How::Swipe => (Path::Right, -1.0),
         How::Slam(_) => (Path::Slam, 0.0),
         _ => return None,
