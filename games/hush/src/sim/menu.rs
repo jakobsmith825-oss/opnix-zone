@@ -1655,7 +1655,7 @@ impl Game {
                     return;
                 }
                 for id in ids {
-                    self.save.gold += self.save.thing(id).map_or(0, |t| t.price() / 3);
+                    self.save.earn(self.save.thing(id).map_or(0, |t| t.price() / 3));
                     self.save.pack.retain(|t| t.id != id);
                 }
                 self.sound(Snd::Gold);

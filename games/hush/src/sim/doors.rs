@@ -237,7 +237,7 @@ impl Game {
         let calm = || !self.foes.iter().any(|f| f.alive() && f.awake() && !f.tame && !matches!(f.state, State::Dead { .. }) && self.bodies().any(|(_, b, _)| b.at.distance(f.at) < NEAR));
         if self.vigil.is_none() && w.need > 0 && w.felled >= w.need && calm() {
             let gold = ((PAYS + PAYS_A_LEVEL * self.level()) * w.gold()) as u32;
-            self.everyone(|g| g.save.gold += gold);
+            self.everyone(|g| g.save.earn(gold));
             self.way_pays(&format!("{gold} GOLD FOR EACH OF YOU"));
         }
     }
@@ -260,7 +260,7 @@ impl Game {
         self.everyone(|g| {
             let stake = stakes.iter().find(|s| s.0 == g.me).map_or(0, |s| s.1);
             if stake > 0 && !fallen {
-                g.save.gold += stake * 2;
+                g.save.earn(stake * 2);
                 g.note(format!("YOUR WAGER COMES BACK DOUBLED: {} GOLD.", stake * 2));
             } else if stake > 0 {
                 g.note(format!("SOMEBODY WENT DOWN. YOUR WAGER OF {stake} IS LOST."));

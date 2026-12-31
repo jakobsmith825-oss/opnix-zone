@@ -78,6 +78,9 @@ const UPRISING: f32 = 6.0;
 /// How far from one's side whoever walks beside one stands, and when it is lost.
 const AT_YOUR_SIDE: f32 = 2.2;
 const LOST: f32 = 16.0;
+/// How far behind somebody their company turns up, and how wide it is, in metres.
+const STANDS_BEHIND: f32 = 1.4;
+const COMPANY_WIDE: f32 = 0.35;
 const GOES_FOR: f32 = 8.0;
 
 /// What one's skills have in hand at the moment.
@@ -438,9 +441,9 @@ impl Game {
         }
         let level = self.level();
         for id in self.ids() {
-            let wants = self.with(id, |g| g.sum.has(Perk::Company).then(|| g.body.at - ahead(g.body.yaw)));
-            if let Some(at) = wants {
-                let at = self.floor.slide(at, 0.4, false);
+            let wants = self.with(id, |g| g.sum.has(Perk::Company).then_some((g.body.at, g.body.yaw)));
+            if let Some((hero, yaw)) = wants {
+                let at = self.behind(hero, yaw);
                 let foe = self.add_foe(Kind::HollowSquire, at, level);
                 if let Some(f) = self.foes.iter_mut().find(|f| f.id == foe) {
                     (f.tame, f.ally) = (true, true);
@@ -449,6 +452,11 @@ impl Game {
                 self.beside.push((id, foe));
             }
         }
+    }
+
+    /// A place behind somebody, as far as there is floor: never on the other side of a wall.
+    fn behind(&self, hero: Vec2, yaw: f32) -> Vec2 {
+        self.floor.go(hero, -ahead(yaw) * STANDS_BEHIND, COMPANY_WIDE, false)
     }
 
     /// They keep to one's side, and go for what goes for them.
@@ -468,10 +476,11 @@ impl Game {
             let side = hero - ahead(yaw).perp() * 1.2;
             let far = at.distance(hero);
             let step = if far > AT_YOUR_SIDE { (side - at).normalize_or_zero() * (far * 1.6).clamp(1.5, 6.0) } else { Vec2::ZERO };
-            let to = self.floor.go(at, step * dt, 0.35, false);
+            let to = self.floor.go(at, step * dt, COMPANY_WIDE, false);
             let lost = far > LOST || far > 5.0 && to.distance(at) < step.length() * dt * 0.2;
+            let to = if lost { self.behind(hero, yaw) } else { to };
             let foe = &mut self.foes[i];
-            (foe.pace, foe.at) = (step, if lost { hero - ahead(yaw) * 1.4 } else { to });
+            (foe.pace, foe.at) = (step, to);
             let look = if step == Vec2::ZERO { yaw } else { super::map::toward(step) };
             foe.yaw += super::map::turn(foe.yaw, look).clamp(-6.0 * dt, 6.0 * dt);
         }

@@ -208,7 +208,8 @@ impl Loot {
                 let t = crate::data::gear::Thing { id: 0, what, tier, plus, traits, named, fresh: false, kept: false }.made_sound();
                 Loot::Thing(t.what, t.tier, t.traits, t.named, t.plus)
             }
-            other => other,
+            Loot::Book(spell) => Loot::Book(crate::data::magic::Spell(spell.0 % crate::data::magic::SPELLS.len() as u8)),
+            Loot::Use(thing) => Loot::Use(thing),
         }
     }
 }

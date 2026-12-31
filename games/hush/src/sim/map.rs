@@ -230,7 +230,11 @@ impl Floor {
 
     /// Walks a way that may be longer than a wall is thick, and never through one.
     pub fn go(&self, from: Vec2, way: Vec2, radius: f32, flies: bool) -> Vec2 {
-        let steps = (way.length() / (radius * 0.8).max(0.1)).ceil().clamp(1.0, 40.0);
+        const MOST_STEPS: f32 = 40.0;
+        let longest = (radius * 0.8).max(0.1);
+        // Thrown farther than that, one comes no farther: a longer step would clear a wall.
+        let way = way.clamp_length_max(longest * MOST_STEPS);
+        let steps = (way.length() / longest).ceil().clamp(1.0, MOST_STEPS);
         (0..steps as u32).fold(from, |at, _| self.slide(at + way / steps, radius, flies))
     }
 

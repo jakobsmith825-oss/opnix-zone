@@ -25,6 +25,7 @@ use crate::data::{
     gear::{Slot, Trait, What},
     lords::Feat,
     magic::Spell,
+    story::Who,
 };
 use glam::{IVec2, Vec2};
 use serde::{Deserialize, Serialize};
@@ -699,7 +700,7 @@ impl Hosting {
                     if let Some(gift) = Gift::between(&self.seats[n].known, o) {
                         self.seats[n].out.push(Happen::Gift(Box::new(gift)));
                     }
-                    let mut save = *save;
+                    let mut save = save.made_sound();
                     // The story stays the host's.
                     o.save.trade_tale(&mut save);
                     o.save = save;
@@ -809,6 +810,8 @@ impl Hosting {
                     // The row may have moved since they saw it: only what is asked of the host.
                     Page::Talk(who) => game.is_quest(who, at),
                     Page::Event { event, prop } => game.floor.props.get(prop).is_some_and(|p| !p.used && p.prop == super::map::Prop::Event(event)),
+                    // Only who is still held down there, and only where they are.
+                    Page::Free(who) => matches!(who, Who::Rook | Who::Vex | Who::Orin) && game.floor.find(|p| p == super::map::Prop::Person(who)).is_some(),
                     // These are in the town and nowhere else.
                     Page::Rope | Page::Sleep => game.in_town(),
                     _ => page.is_the_hosts(),
@@ -1766,7 +1769,7 @@ const MOST_AT_ONCE: u32 = 1000;
 
 fn take_gift(game: &mut Game, g: &Gift) {
     let s = &mut game.save;
-    let add = |n: u32, more: i64| (i64::from(n) + more).max(0) as u32;
+    let add = |n: u32, more: i64| i64::from(n).saturating_add(more).clamp(0, u32::MAX.into()) as u32;
     (s.level, s.points, s.gold) = (add(s.level, g.level).max(1), add(s.points, g.points), add(s.gold, g.gold));
     s.lesson = add(s.lesson, g.lesson);
     s.given += g.given;

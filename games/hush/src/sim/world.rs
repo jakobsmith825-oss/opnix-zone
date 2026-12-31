@@ -8,7 +8,7 @@ use super::{
     hero::{Hit, Taken},
     map::{AROUND, Floor, Placed, Prop, Snare, Tile, toward},
     menu::{Page, Tab, Then},
-    save::{usual_harm, usual_life},
+    save::{LEAST_LIFE, usual_harm, usual_life},
 };
 use crate::data::{
     arms::Element,
@@ -121,7 +121,8 @@ impl Game {
         self.act_on(target);
     }
 
-    pub(super) fn act_on(&mut self, target: Target) {
+    /// Does to it whatever is done to such a thing, from however far away.
+    pub fn act_on(&mut self, target: Target) {
         match target {
             Target::Tile(cell) => self.act_tile(cell),
             Target::Prop(i) => self.act_prop(i),
@@ -873,7 +874,7 @@ impl Game {
             match *pay {
                 Pay::Nothing => {}
                 Pay::Gold(gold) => {
-                    self.everyone(|g| g.save.gold += gold);
+                    self.everyone(|g| g.save.earn(gold));
                     got.push(format!("{gold} GOLD"));
                 }
                 Pay::Named(named) => {
@@ -908,7 +909,9 @@ impl Game {
 
     pub fn can_pay(&self, cost: Cost) -> bool {
         match cost {
-            Cost::Nothing | Cost::Forever(_) => true,
+            Cost::Nothing => true,
+            // Whoever has next to none left has none to give.
+            Cost::Forever(n) => self.body.max_life >= (LEAST_LIFE + n) as f32,
             Cost::Gold(g) => self.save.gold >= g * u32::from(self.depth()),
             Cost::Life(p) => self.body.life > self.body.max_life * p as f32 / 100.0,
             Cost::Spirit(p) => self.body.spirit >= self.body.max_spirit * p as f32 / 100.0,
@@ -974,7 +977,7 @@ impl Game {
             Gift::Nothing => return String::new(),
             Gift::Gold(g) => {
                 let gold = (g as f32 * (0.8 + level * 0.3)) as u32;
-                self.save.gold += gold;
+                self.save.earn(gold);
                 self.sound(Snd::Gold);
                 return format!("{gold} GOLD.");
             }
@@ -1018,9 +1021,9 @@ impl Game {
                 self.sound(Snd::Lamp);
             }
             Gift::Tonics(n) => {
-                self.save.stock(Use::Tonic, n);
+                let fitted = self.save.stock(Use::Tonic, n);
                 self.sound(Snd::Find);
-                return format!("{n} TONICS.");
+                return if fitted < n { format!("{fitted} TONICS. THERE IS ROOM FOR NO MORE.") } else { format!("{n} TONICS.") };
             }
             Gift::Map => {
                 self.seen.iter_mut().for_each(|s| *s = true);
@@ -1029,13 +1032,12 @@ impl Game {
             Gift::Fight => {
                 let foes = REGIONS[self.floor.region].foes;
                 for (n, side) in [0.9f32, -0.9, 2.6].into_iter().enumerate() {
-                    let to = self.body.at + super::map::ahead(self.body.yaw + side) * 3.4;
-                    if self.floor.tile_at(to).walks() {
-                        let id = self.add_foe(foes[n % 2], to, level);
-                        if let Some(foe) = self.foes.iter_mut().find(|f| f.id == id) {
-                            foe.wake();
-                            foe.wait = 1.0;
-                        }
+                    // As far as there is floor: in a narrow place they come close.
+                    let to = self.floor.go(self.body.at, super::map::ahead(self.body.yaw + side) * 3.4, 0.4, false);
+                    let id = self.add_foe(foes[n % 2], to, level);
+                    if let Some(foe) = self.foes.iter_mut().find(|f| f.id == id) {
+                        foe.wake();
+                        foe.wait = 1.0;
                     }
                 }
                 self.sound(Snd::Wake);
@@ -1147,7 +1149,7 @@ impl Game {
             self.fx.push(Fx::Wave { at, radius: s.blast, element: s.element });
             self.fx.push(Fx::Shake(0.3));
             self.sound_at(if s.element == Element::Toll { Snd::Knell } else { Snd::Fire }, at);
-            for i in self.near(at, s.blast) {
+            for i in self.near_in_sight(at, s.blast) {
                 self.harm_foe(i, Hit { harm: s.harm * 0.9, shake: s.shake + 1.0, element: s.element, from: at, by_hand: false, heavy: false, last: false });
             }
             if s.element == Element::Fire {
@@ -1232,14 +1234,14 @@ impl Game {
         for loot in taken {
             match loot {
                 Loot::Gold(gold) => {
-                    self.save.gold = self.save.gold.saturating_add(gold);
+                    self.save.earn(gold);
                     self.sound(Snd::Gold);
                     self.gold_rings();
                 }
                 Loot::Use(thing) => {
                     let (name, _, price, _) = thing.facts();
                     if self.save.stock(thing, 1) == 0 {
-                        self.save.gold += price / 3;
+                        self.save.earn(price / 3);
                         self.note(format!("{name}: NO ROOM. {} GOLD FOR IT.", price / 3));
                     } else {
                         self.note(name);
@@ -1275,7 +1277,7 @@ impl Game {
             let poorest = self.save.pack.iter().filter(|t| !t.kept && t.rarity() < 4 && !self.save.is_on(t.id)).min_by_key(|t| t.price()).map(|t| (t.id, t.price() / 3, t.name()));
             let Some((id, price, name)) = poorest else { return };
             self.save.pack.retain(|t| t.id != id);
-            self.save.gold += price;
+            self.save.earn(price);
             self.note(format!("PACK FULL: LET GO OF {name} FOR {price} GOLD."));
         }
     }
