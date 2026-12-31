@@ -43,6 +43,8 @@ pub struct Hud {
     /// Seconds since one of our shots landed, whether on a head, and whether it was the last one needed.
     hit: (f32, bool, bool),
     banner: Option<(String, String, f32, Ink)>,
+    /// The place that was just found, and for how long that has been said: small and high up, for one is looking at it.
+    found: Option<(String, f32)>,
     page: Option<(u16, f32)>,
     /// What of the long story is still to be told: who says it, what, over the radio, and for how long already.
     tales: Vec<(&'static str, &'static str, bool, f32)>,
@@ -216,7 +218,7 @@ impl Hud {
                 News::Reels(won) => if *won > crate::sim::pit::PULL { self.banner = Some((format!("{won} TOKENS"), if *won >= 500 { "THE SUN! THREE OF THEM! THE MACHINE CRIES A LITTLE." } else { "THE MACHINE PAYS." }.into(), 0.8, AMBER)) },
                 News::Robbed(n) => { self.toast(format!("IT TOOK {n} TOKENS! SHOOT IT DOWN"), BAD) }
                 News::Ping { who, what, .. } => self.toast(format!("{}: {}", g.name_of(*who), what.words()), if what.danger() { BAD } else { ink(chart::paint_of(g, *who)) }),
-                News::Found(Known { name, .. }) => self.banner = Some((name.clone(), "ON THE MAP NOW".into(), 0.0, AMBER)),
+                News::Found(Known { name, .. }) => self.found = Some((name.clone(), 0.0)),
                 News::Died => self.banner = Some(("PUT BACK TOGETHER".into(), "HALF OF WHAT YOU CARRIED LIES WHERE YOU FELL.".into(), 0.0, BAD)),
                 News::CueAt(c, at) if o.on(Set::Captions) => if let Some(w) = caption(*c) && at.distance(g.hero.at) > 2.0 {
                     let d = *at - g.hero.at;
@@ -268,10 +270,42 @@ impl Hud {
         if self.knock.length() < 0.5 { self.knock = Vec2::ZERO }
         self.red *= (-2.6 * dt).exp();
         self.parry *= (-5.0 * dt).exp();
-        if let Some(b) = &mut self.banner { b.2 += dt; if b.2 > 4.2 { self.banner = None } }
-        self.calm = if self.banner.is_some() { 0.0 } else { self.calm + dt };
+        if let Some(b) = &mut self.banner { b.2 += dt; if b.2 > BANNER_SECONDS { self.banner = None } } else if let Some(f) = &mut self.found { f.1 += dt; if f.1 > BANNER_SECONDS { self.found = None } }
+        self.calm = if self.banner.is_some() || self.found.is_some() { 0.0 } else { self.calm + dt };
         if let Some(p) = &mut self.page { p.1 += dt; if p.1 > 14.0 { self.page = None } }
     }
+}
+
+/// For how long the big words in the middle are there.
+const BANNER_SECONDS: f32 = 4.2;
+/// How tall the name of a place just found is, with what is below it.
+const FOUND_TALL: i32 = 38;
+/// Between what is said in the world and the edge of the screen.
+const SAID_EDGE: i32 = 14;
+
+/// Where the panel of a tale is, as from where, how far across and how tall. Never through the big words in the middle.
+fn tale_box(words: &str, (w, h): (i32, i32), banner: bool) -> [i32; 3] {
+    let long = 232.min(w / 2 - 30);
+    let tall = 26 + wrap(words, long - 22).len() as i32 * 11;
+    [(h / 2 - tall / 2 - 8).max(if banner { h / 4 + 38 } else { 0 }), long, tall]
+}
+
+/// The middle of what somebody says in the world, `wide` across: on the screen, and beside the panel of a tale.
+fn said_at(x: i32, [y, wide, tall]: [i32; 3], w: i32, told: Option<[i32; 3]>) -> i32 {
+    let x = x.clamp(wide / 2 + SAID_EDGE, (w - wide / 2 - SAID_EDGE).max(wide / 2 + SAID_EDGE));
+    told.filter(|t| y < t[0] + t[2] && y + tall > t[0]).map_or(x, |t| x.max(12 + t[1] + SAID_EDGE + wide / 2))
+}
+
+/// How tall the list of the day is, and how much at the bottom right the gun or the dials of a car take.
+const DAY_LIST: i32 = 44;
+const DIALS: i32 = 62;
+
+/// Lines that end at the right edge, on a dark ground: a bright sign may be behind them.
+pub fn beside(c: &mut canvas::Canvas, right: i32, y: i32, lines: &[(Ink, String)]) {
+    let lines: Vec<_> = lines.iter().filter(|l| !l.1.is_empty()).collect();
+    let wide = lines.iter().map(|l| canvas::width(&l.1)).max().unwrap_or(0) + 8;
+    c.rect(right + 4 - wide, y - 3, wide, lines.len() as i32 * 10 + 4, fade(BLACK, 0.7));
+    for (n, (ink, words)) in lines.iter().enumerate() { c.right(right, y + n as i32 * 10, 1, *ink, words) }
 }
 
 /// How far to either side the compass shows, in radians.
@@ -322,6 +356,11 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
 
     // ---- Marks in the world: friends, pings, marks, errands ----
     let signs = if play.film.spare { Vec::new() } else { signs::all(g) };
+    // While a tale is told, its title stands there and nowhere else.
+    let told = hud.tales.first().filter(|t| t.3 > 0.0).map(|t| tale_box(t.1, (w, h), hud.banner.is_some()));
+    let titled = |s: &signs::Sign| told.is_some() && matches!(s.look, Of::Errand { story: true });
+    // Where the names of friends are: how far off something is goes above it there.
+    let named: Vec<(i32, i32)> = signs.iter().filter(|s| matches!(s.look, Of::Mate { down: false })).filter_map(|s| look.at(s.at + Vec3::Y * s.over())).collect();
     let mut under_eye: Option<(i32, String, Ink)> = None;
     for s in &signs {
         let far = s.at.distance(hero.at);
@@ -347,8 +386,8 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         if let Of::Mate { down: true } = s.look {
             let left = g.mates.iter().find(|m| m.id == s.who).and_then(|m| m.pose.down).unwrap_or(0.0);
             c.centred(x, y + 13, 1, BAD, &format!("{} {left:.0}", s.name));
-        } else { c.centred(x, y + 8, 1, fade(s.ink, share), &distance(far)) }
-        if near_eye < 40 && under_eye.as_ref().is_none_or(|u| u.0 > near_eye) && !matches!(s.look, Of::Mate { .. }) { under_eye = Some((near_eye, s.name.clone(), s.ink)); if near_eye < 26 { c.centred(x, y + 18, 1, fade(s.ink, 0.9), &s.name) } }
+        } else { let meets = named.iter().any(|n| (n.0 - x).abs() < 40 && (n.1 - 9 - (y + 11)).abs() < 14); c.centred(x, if meets { y - 18 } else { y + 8 }, 1, fade(s.ink, share), &distance(far)) }
+        if near_eye < 40 && !titled(s) && under_eye.as_ref().is_none_or(|u| u.0 > near_eye) && !matches!(s.look, Of::Mate { .. }) { under_eye = Some((near_eye, s.name.clone(), s.ink)); if near_eye < 26 { c.centred(x, y + 18, 1, fade(s.ink, 0.9), &s.name) } }
     }
     for s in &hud.said {
         let far = s.at.distance(hero.at);
@@ -359,19 +398,20 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
             let mut left = shown;
             let wide = lines.iter().map(|l| canvas::width(l)).max().unwrap_or(10);
             let y0 = (y - lines.len() as i32 * 10 - 6).clamp(30, h - 90);
-            let x = x.clamp(wide / 2 + 8, w - wide / 2 - 8);
+            let x = said_at(x, [y0 - 4, wide, lines.len() as i32 * 10 + 6], w, told);
             c.rect(x - wide / 2 - 5, y0 - 4, wide + 10, lines.len() as i32 * 10 + 6, fade(BLACK, 0.66));
             for (n, line) in lines.iter().enumerate() { let t: String = line.chars().take(left).collect(); left = left.saturating_sub(line.len()); c.text(x - wide / 2, y0 + n as i32 * 10, 1, PALE, &t) ; }
         }
     }
     // ---- Whatever is being looked at that would rather one did not ----
+    let counted = g.pastime.is_some() || g.bout.is_some() && hero.at.distance(crate::sim::pit::MIDDLE) < 45.0;
     let dir = eye.dir();
     let aimed = g.foes.iter().filter(|f| f.alive() && f.wild()).map(|f| (f, f.middle() - eye.at)).filter(|(f, v)| { let far = v.length(); far < 60.0 && v.normalize_or_zero().dot(dir) > (1.0 - (f.kind.facts().wide.max(0.4) / far.max(1.0)).powi(2)).min(0.9995) }).min_by(|a, b| a.1.length().total_cmp(&b.1.length()));
     if let Some((f, _)) = aimed && g.places.sees(eye.at, f.middle()) {
         let facts = f.kind.facts();
         let wide = if facts.great { 220 } else { 110 };
         // Under the clock of whatever is being played.
-        let y = if g.pastime.is_some() { 92 } else { 46 };
+        let y = if counted { 92 } else { 46 } + if hud.found.is_some() { FOUND_TALL } else { 0 };
         let name = f.twist.map_or(facts.name.to_string(), |t| format!("{} {}", t.name(), facts.name));
         c.centred(mx, y, 1, if f.level > l.level + 2 { BAD } else { PALE }, &format!("{name}   {}", f.level));
         c.bar(mx - wide / 2, y + 11, wide, 3, f.health / f.most, [214, 70, 52, 255]);
@@ -475,7 +515,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         signs::draw(c, s, x, 13, None, k, now);
         let up = s.at.y - hero.at.y;
         if far < 90.0 && up.abs() > signs::STOREY && s.keeps() { for n in 0..3 { c.rect(x - 2 + n, if up > 0.0 { 4 - n + 1 } else { 21 + n }, 5 - 2 * n, 1, PALE) } }
-        if a.abs() < 0.09 && !matches!(s.look, Of::Foe(_)) && ahead.is_none_or(|b| b.0 > a.abs()) { ahead = Some((a.abs(), s)) }
+        if a.abs() < 0.09 && !matches!(s.look, Of::Foe(_)) && !titled(s) && ahead.is_none_or(|b| b.0 > a.abs()) { ahead = Some((a.abs(), s)) }
     }
     c.rect(mx, 20, 1, 3, PALE);
     if let Some((_, s)) = ahead { c.centred(mx, 35, 1, s.ink, &format!("{}  {}", s.name, distance(s.at.distance(hero.at)))) }
@@ -577,7 +617,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.text(x - 152, y + 26, 1, if car.fuel < f.tank * 0.15 { BAD } else { DIM }, "FUEL");
         c.bar(x - 110, y + 28, 106, 3, car.fuel / f.tank, AMBER);
         for (n, p) in ["ENGINE", "TYRES", "BATT", "BODY"].iter().enumerate() { let xx = x - 152 + n as i32 * 38; let v = car.parts[n]; c.text(xx, y + 37, 1, if v < 0.3 { BAD } else { DIM }, &p[..4]); c.bar(xx, y + 47, 32, 2, v, if v < 0.3 { BAD } else if v < 0.6 { AMBER } else { GOOD }) }
-        if !car.runs() && let Some(wrong) = car.wrong() { c.centred(mx, my + 40, 1, BAD, wrong) }
+        if !car.runs() && let Some(wrong) = car.wrong() { c.centred(mx, my + 66, 1, BAD, wrong) }
     }
 
     // ---- The little map ----
@@ -597,21 +637,20 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         signs::on_map(c, g, &play.desk.atlas, &v, &signs, true, eye.yaw, now);
         let k = g.places.at(hero.at);
         let place = k.and_then(|k| k.home(hero.at).map(|h| h.1.name.clone()).or_else(|| k.name.clone())).unwrap_or_else(|| g.places.world.land(crate::sim::world::chunk_of(hero.at)).name().into());
-        c.right(w - 10, LITTLE + 18, 1, PALE, &place.chars().take(28).collect::<String>());
-        c.right(w - 10, LITTLE + 28, 1, if g.level_here() > l.level + 2 { BAD } else { DIM }, &format!("LEVEL {}", g.level_here()));
+        beside(c, w - 10, LITTLE + 18, &[(PALE, place.chars().take(28).collect()), (if g.level_here() > l.level + 2 { BAD } else { DIM }, format!("LEVEL {}", g.level_here()))]);
         under = LITTLE + 44;
     }
+    // The card of what is looked at has this corner to itself.
+    let carded = hud.held_up.is_some() || play.build.is_none() && g.prompt().is_some_and(|p| matches!(p.what, crate::sim::deeds::Thing::Drop(id) if g.drops.iter().any(|x| x.id == id && matches!(x.what, Loot::Item(_)))));
     // What it is all for, wherever one is: how far the fire is, and home with what one carries.
-    {
+    if !carded {
         let (step, left) = fire(g.embers);
         let has = g.carries();
         if has > 0 && !Game::in_sanctuary(hero.at) {
-            c.right(w - 10, under, 1, mix(AMBER, [255, 236, 180, 255], (now * 4.0).sin() * 0.5 + 0.5), &if has == 1 { "CARRY THE EMBER HOME".into() } else { format!("CARRY {has} EMBERS HOME") });
-            c.right(w - 10, under + 10, 1, DIM, &distance(hero.at.distance(crate::sim::ember::HEARTH)));
+            beside(c, w - 10, under, &[(mix(AMBER, [255, 236, 180, 255], (now * 4.0).sin() * 0.5 + 0.5), if has == 1 { "CARRY THE EMBER HOME".into() } else { format!("CARRY {has} EMBERS HOME") }), (DIM, distance(hero.at.distance(crate::sim::ember::HEARTH)))]);
             under += 26;
         } else if step < SUNRISE && (Game::in_sanctuary(hero.at) || has > 0) {
-            c.right(w - 10, under, 1, AMBER, &format!("THE GREAT FIRE  {step} OF {SUNRISE}"));
-            c.right(w - 10, under + 10, 1, DIM, &if has > 0 { "PUT IT INTO THE FIRE".to_string() } else { format!("{left} MORE EMBER{}. THE GREAT ONES KEEP THEM", if left == 1 { "" } else { "S" }) });
+            beside(c, w - 10, under, &[(AMBER, format!("THE GREAT FIRE  {step} OF {SUNRISE}")), (DIM, if has > 0 { "PUT IT INTO THE FIRE".to_string() } else { format!("{left} MORE EMBER{}. THE GREAT ONES KEEP THEM", if left == 1 { "" } else { "S" }) })]);
             under += 26;
         }
     }
@@ -632,27 +671,24 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
             c.centred(x + 27, y + 8, 1, if still { PALE } else { DIM }, crate::sim::pit::REELS[k]);
         }
     }
-    // The card of what is looked at has this corner to itself.
-    let carded = play.build.is_none() && g.prompt().is_some_and(|p| matches!(p.what, crate::sim::deeds::Thing::Drop(id) if g.drops.iter().any(|x| x.id == id && matches!(x.what, Loot::Item(_)))));
-    if !carded && let Some(q) = g.quests.iter().find(|q| q.chapter.is_some()).or_else(|| g.quests.first()) {
-        c.right(w - 10, under, 1, AMBER, &q.name);
-        c.right(w - 10, under + 10, 1, DIM, &format!("{}  {}", q.line(), if q.at == Vec3::ZERO { String::new() } else { distance(q.at.distance(hero.at)) }));
+    if !carded && let Some(q) = g.quests.iter().find(|q| q.chapter.is_some() && told.is_none()).or_else(|| g.quests.iter().find(|q| q.chapter.is_none())) {
+        beside(c, w - 10, under, &[(AMBER, q.name.clone()), (DIM, format!("{}  {}", q.line(), if q.at == Vec3::ZERO { String::new() } else { distance(q.at.distance(hero.at)) }))]);
         under += 26;
     }
     hud.today -= dt;
-    if !carded && (hud.today > 0.0 || Game::in_sanctuary(hero.at)) { under = super::pastimes::today(c, g, w - 10, under, hud.today > 0.0) }
-    for e in g.events.iter().filter(|e| matches!(e.stage, Stage::Race(_) | Stage::Runs(_)) && e.at.distance(hero.at) < 400.0) {
+    // With large words the list of the day may not fit above the gun and the dials; the pause page has it too.
+    if !carded && under + DAY_LIST <= h - DIALS && (hud.today > 0.0 || Game::in_sanctuary(hero.at)) { under = super::pastimes::today(c, g, w - 10, under, hud.today > 0.0) }
+    for e in g.events.iter().filter(|e| hud.held_up.is_none() && matches!(e.stage, Stage::Race(_) | Stage::Runs(_)) && e.at.distance(hero.at) < 400.0) {
         let (Stage::Race(s) | Stage::Runs(s)) = e.stage else { continue };
-        c.right(w - 10, under, 1, BAD, &format!("{} {s:.0}", e.facts().name));
-        if matches!(e.stage, Stage::Race(_)) { c.right(w - 10, under + 10, 1, DIM, &format!("GET THERE: {}", distance(e.goal.distance(hero.at)))) }
+        let there = if matches!(e.stage, Stage::Race(_)) { format!("GET THERE: {}", distance(e.goal.distance(hero.at))) } else { String::new() };
+        beside(c, w - 10, under, &[(BAD, format!("{} {s:.0}", e.facts().name)), (DIM, there)]);
         under += 24;
     }
-    for (what, todo) in g.encounters.iter().filter(|e| e.at.distance(hero.at) < 70.0 || e.who == Some(g.me)).filter_map(|e| g.encounter_lines(e)) {
-        c.right(w - 10, under, 1, AMBER, &what);
-        c.right(w - 10, under + 10, 1, PALE, &todo);
+    for (what, todo) in g.encounters.iter().filter(|e| hud.held_up.is_none() && (e.at.distance(hero.at) < 70.0 || e.who == Some(g.me))).filter_map(|e| g.encounter_lines(e)) {
+        beside(c, w - 10, under, &[(AMBER, what), (PALE, todo)]);
         under += 24;
     }
-    for (n, t) in hud.got.iter().rev().enumerate() {
+    for (n, t) in hud.got.iter().rev().take(4).enumerate() {
         let k = (1.0 - (t.age - 2.8).max(0.0) / 0.8).min(t.age * 8.0);
         let words = if t.many > 0 { format!("+{} {}", t.many, t.words) } else { t.words.clone() };
         // It comes in past where it stays, and settles.
@@ -665,7 +701,18 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.right(x - 26, y, 1, if t.age < 0.12 { [255, 255, 255, 255] } else { fade(t.ink, k) }, &words);
         match t.what { Some(Loot::Heap(heap)) => play.desk.icons.stuff(c, heap.what, [x - 22, y - 3, 20, 13], k), Some(Loot::Item(i)) => play.desk.icons.item(c, &i, [x - 24, y - 3, 24, 13], k), None => {} }
     }
-    let mut y = if g.pastime.is_some() { 74 } else { 62 };
+    let mut y = if counted { 74 } else { 62 };
+    if hud.banner.is_none() && hero.down.is_none() && let Some((name, t)) = &hud.found {
+        let k = (t * 3.0).min(1.0).min((BANNER_SECONDS - t) * 1.6).clamp(0.0, 1.0);
+        let size = if canvas::width(name) * 2 < w - 2 * (LITTLE + 24) { 2 } else { 1 };
+        let top = if counted { y } else { 52 };
+        let wide = (canvas::width(name) * size).max(canvas::width("ON THE MAP NOW")) + 24;
+        c.rect(mx - wide / 2, top - 5, wide, FOUND_TALL - 4, fade(BLACK, 0.5 * k));
+        c.rect(mx - wide / 2, top - 5, wide, 1, fade(AMBER, 0.7 * k));
+        c.centred(mx, top, size, fade(AMBER, k), name);
+        c.centred(mx, top + 19, 1, fade(PALE, k), "ON THE MAP NOW");
+        y = top + FOUND_TALL;
+    }
     for t in &hud.toasts {
         let k = (1.0 - (t.age - 3.2).max(0.0) / 0.8).min(t.age * 8.0);
         let wide = canvas::width(&t.words);
@@ -674,8 +721,8 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         y += 15;
     }
     for (n, (t, age, side)) in hud.captions.iter().enumerate() { let words = if *side < -0.35 { format!("< {t}") } else if *side > 0.35 { format!("{t} >") } else { t.clone() }; c.centred(mx, h - 60 - n as i32 * 11, 1, fade(PALE, 1.0 - (age - 1.8).max(0.0) / 0.7), &format!("[{words}]")) }
-    if let Some((big, small, t, i)) = &hud.banner {
-        let k = (t * 3.0).min(1.0).min((4.2 - t) * 1.6).clamp(0.0, 1.0);
+    if hero.down.is_none() && let Some((big, small, t, i)) = &hud.banner {
+        let k = (t * 3.0).min(1.0).min((BANNER_SECONDS - t) * 1.6).clamp(0.0, 1.0);
         let y = h / 4;
         let size = if canvas::width(big) * 3 < w - 40 { 3 } else { 2 };
         let wide = (canvas::width(big) * size).max(canvas::width(small)) + 50;
@@ -699,11 +746,12 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     }
     if let Some((n, t)) = hud.page {
         let note = &NOTES[usize::from(n) % NOTES.len()];
-        let lines: Vec<String> = wrap(note.text, 250);
+        let sheet = 276.min(mx - 30);
+        let lines: Vec<String> = wrap(note.text, sheet - 26);
         let k = (t * 4.0).min(1.0).min((14.0 - t) * 2.0);
         let (px, ph) = (14 - ((1.0 - k) * 300.0) as i32, 30 + lines.len() as i32 * 11);
-        c.rect(px + 2, 42, 276, ph, [0, 0, 0, 150]);
-        c.rect(px, 40, 276, ph, [206, 194, 164, 245]);
+        c.rect(px + 2, 42, sheet, ph, [0, 0, 0, 150]);
+        c.rect(px, 40, sheet, ph, [206, 194, 164, 245]);
         c.bold(px + 12, 48, 1, [96, 44, 34, 255], note.title);
         for (i, line) in lines.iter().enumerate() { c.text(px + 12, 63 + i as i32 * 11, 1, [44, 40, 44, 255], line); }
     }
@@ -713,23 +761,23 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         // It comes in from the side, and goes the same way.
         let k = (*t * 5.0).min((HELD_UP_SECONDS - *t) * 5.0).clamp(0.0, 1.0);
         let x = w - (176.0 * (1.0 - (1.0 - k).powi(3))) as i32;
-        c.rect(x - 6, 122, 180, 150, fade(BLACK, 0.86));
-        c.right(x + 164, 128, 1, chart::ink(chart::paint_of(g, *by)), &format!("{} SHOWS YOU", g.name_of(*by)));
-        card(c, &mut play.desk.icons, g, i, x, 140);
+        let y = LITTLE + 42;
+        c.rect(x - 6, y, 180, 150, fade(BLACK, 0.86));
+        c.right(x + 164, y + 6, 1, chart::ink(chart::paint_of(g, *by)), &format!("{} SHOWS YOU", g.name_of(*by)));
+        card(c, &mut play.desk.icons, g, i, x, y + 18);
         if *t > HELD_UP_SECONDS { hud.held_up = None }
     }
     if let Some((title, words, radio, t)) = hud.tales.first() {
         // On the left, out of the way of whatever is being shot at.
-        const WIDE: i32 = 232;
-        let lines = wrap(words, WIDE - 22);
+        let [y, long, tall] = tale_box(words, (w, h), hud.banner.is_some());
+        let lines = wrap(words, long - 22);
         let k = (t * 3.0).min((tale_seconds(words) - t) * 2.0).clamp(0.0, 1.0);
-        let (x, tall) = (12 - ((1.0 - k).powi(2) * 40.0) as i32, 26 + lines.len() as i32 * 11);
-        let y = h / 2 - tall / 2 - 8;
-        c.rect(x, y, WIDE, tall, fade(BLACK, 0.68 * k));
+        let x = 12 - ((1.0 - k).powi(2) * 40.0) as i32;
+        c.rect(x, y, long, tall, fade(BLACK, 0.68 * k));
         c.rect(x, y, 2, tall, fade(AMBER, k));
         c.text(x + 11, y + 7, 1, fade(AMBER, k), title);
         // A voice from far away has a line that jumps.
-        if *radio { for n in 0..14 { let up = (((now * 13.0 + n as f32 * 1.7).sin() + (now * 7.3 + n as f32 * 2.9).sin()).abs() * if t * 34.0 < words.len() as f32 { 3.4 } else { 0.4 }) as i32; c.rect(x + WIDE - 52 + n * 3, y + 10 - up, 2, 1 + up * 2, fade(AMBER, 0.8 * k)) } }
+        if *radio { for n in 0..14 { let up = (((now * 13.0 + n as f32 * 1.7).sin() + (now * 7.3 + n as f32 * 2.9).sin()).abs() * if t * 34.0 < words.len() as f32 { 3.4 } else { 0.4 }) as i32; c.rect(x + long - 52 + n * 3, y + 10 - up, 2, 1 + up * 2, fade(AMBER, 0.8 * k)) } }
         let mut left = (t * 34.0) as usize;
         for (n, line) in lines.iter().enumerate() { let part: String = line.chars().take(left).collect(); left = left.saturating_sub(line.len()); c.text(x + 11, y + 20 + n as i32 * 11, 1, fade(PALE, k), &part); }
     }
@@ -753,14 +801,17 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.centred(mx, my - 12, 1, PALE, if g.mates.iter().any(|m| !m.down) { "HOLD ON. SOMEBODY CAN GET YOU UP." } else { "NOBODY IS COMING." });
         c.bar(mx - 70, my + 4, 140, 4, left / 40.0, BAD);
         if hero.getting_up > 0.0 { c.bar(mx - 70, my + 14, 140, 4, hero.getting_up, GOOD) }
-        c.centred(mx, my + 24, 1, DIM, &name_buttons(if g.mates.is_empty() { "HOLD {use} TO GIVE UP" } else { "HOLD {use} TO GIVE UP   {ping} CALL FOR HELP" }, o, d));
+        let words = name_buttons(if g.mates.is_empty() { "HOLD {use} TO GIVE UP" } else { "HOLD {use} TO GIVE UP   {ping} CALL FOR HELP" }, o, d);
+        let wide = canvas::width(&words) + 12;
+        c.rect(mx - wide / 2, my + 21, wide, 13, fade(BLACK, 0.7));
+        c.centred(mx, my + 24, 1, PALE, &words);
         if play.gives_up > 0.0 { c.bar(mx - 40, my + 36, 80, 3, play.gives_up, PALE) }
     } else if hero.resting {
         let asleep = g.mates.iter().filter(|m| m.pose.resting).count() + 1;
         c.centred(mx, my - 10, 2, PALE, if g.sleeping { "ASLEEP" } else { "LYING DOWN" });
         if !g.sleeping { c.centred(mx, my + 14, 1, DIM, &if asleep < g.players() { format!("{asleep} OF {} LIE DOWN. THE NIGHT PASSES WHEN ALL DO.", g.players()) } else if g.phase() == Phase::Grey { "TOO EARLY TO SLEEP. THE FIRE IS NICE, THOUGH.".into() } else { "NOT WITH THEM SO NEAR".into() }) }
         c.centred(mx, my + 30, 1, DIM, &name_buttons("{use} GET UP", o, d));
-    } else if play.build.is_none() && let Some(p) = g.prompt().filter(|_| g.my_car().is_none_or(|c| c.pace().abs() < 2.0)) {
+    } else if play.build.is_none() && let Some(p) = g.prompt().filter(|_| g.my_car().is_none_or(|c| c.pace().abs() < 2.0) && !super::use_loads(d, o, g)) {
         let use_name = o.binds.prompt(d, Do::Use);
         let words = p.tap.clone();
         if hud.prompt.1 != words { hud.prompt = (0.0, words.clone()) }
@@ -903,5 +954,32 @@ mod tests {
     fn every_lesson_fits_and_names_real_buttons() {
         let (o, d) = (Options::default(), Devices::default());
         for l in LESSONS { assert!(!name_buttons(l, &o, &d).contains('{'), "{l}"); assert!(wrap(l, 300).len() <= 4) }
+    }
+
+    #[test]
+    fn what_is_said_stays_on_the_screen_and_beside_a_tale() {
+        let (w, h) = (640, 400);
+        let told = tale_box("MARROW WALKED OUT LAST WINTER TO FIND THE SUN, AND THE RADIO SAYS MARROW IS ALIVE.", (w, h), false);
+        for x in [-300, 0, 90, 320, 600, 2000] {
+            for y in [30, 160, 190, 300] {
+                let (wide, tall) = (180, 26);
+                let left = said_at(x, [y, wide, tall], w, Some(told)) - wide / 2;
+                assert!(left >= SAID_EDGE && left + wide <= w - SAID_EDGE, "{x} {y}");
+                assert!(y >= told[0] + told[2] || y + tall <= told[0] || left > 12 + told[1], "{x} {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_place_that_is_found_waits_for_the_big_words() {
+        let mut hud = Hud { banner: Some(("LEVEL 2".into(), String::new(), 0.0, AMBER)), found: Some(("THE PIT".into(), 0.0)), ..Hud::default() };
+        hud.age(1.0);
+        assert_eq!(hud.found.as_ref().map(|f| f.1), Some(0.0));
+        hud.age(BANNER_SECONDS);
+        hud.age(1.0);
+        assert!(hud.banner.is_none() && hud.found.as_ref().is_some_and(|f| f.1 > 0.0));
+        assert_eq!(hud.calm, 0.0, "lessons wait for it as well");
+        hud.age(BANNER_SECONDS);
+        assert!(hud.found.is_none());
     }
 }

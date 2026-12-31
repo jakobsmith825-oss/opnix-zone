@@ -127,7 +127,7 @@ pub const KNOBS: [Knob; 32] = [
     knob(Set::Sway, 1, "sway", "WALKING SWAY", Kind::Level(0, 100, 10), 80, "TURN IT DOWN IF WALKING MAKES YOU ILL."),
     knob(Set::Flash, 1, "flash", "FLASHES", Kind::Flag, 1, "BRIGHT LIGHT FROM GUNS AND BLASTS."),
     knob(Set::Numbers, 1, "numbers", "NUMBERS ON HITS", Kind::Flag, 1, "HOW MUCH EACH HIT DID, IN THE COLOUR OF WHAT DID IT."),
-    knob(Set::Words, 1, "words", "SIZE OF WORDS", Kind::Pick(&["SMALL", "PLAIN", "LARGE"]), 1, "OF EVERYTHING WRITTEN ON THE SCREEN."),
+    knob(Set::Words, 1, "words", "SIZE OF WORDS", Kind::Pick(&["SMALL", "PLAIN", "LARGE"]), 1, "OF WHAT IS WRITTEN WHILE YOU PLAY. PAGES ARE AS LARGE AS FITS, OR SMALL. A SMALL WINDOW HAS NO ROOM FOR LARGE."),
     knob(Set::Names, 1, "names", "NAMES OF FRIENDS", Kind::Pick(&["NEAR", "ALWAYS"]), 1, "WHETHER YOU SEE WHERE THEY ARE THROUGH WALLS AND FROM FAR OFF."),
     knob(Set::Seat, 1, "seat", "DRIVING VIEW", Kind::Pick(&["FROM THE SEAT", "FROM BEHIND"]), 0, "THE CROUCH BUTTON CHANGES IT WHILE YOU DRIVE."),
     knob(Set::Little, 1, "little_map", "LITTLE MAP", Kind::Pick(&["OFF", "NORTH IS UP", "TURNS WITH YOU"]), 2, "IN THE CORNER: STREETS, FRIENDS, AND WHAT IS AFTER YOU. TURNED WITH YOU, WHAT IS AHEAD IS UP."),
@@ -173,7 +173,7 @@ pub fn name_buttons(text: &str, o: &Options, d: &Devices) -> String {
             let none = d.is_pad() && o.binds.get(*a, Slot::Pad).is_none();
             let name = match a {
                 // What has no button of its own on a pad is had another way.
-                Do::Reload if none => o.binds.prompt(d, Do::Use),
+                Do::Reload if none => format!("{} + {}", o.binds.prompt(d, Do::Aim), o.binds.prompt(d, Do::Use)),
                 Do::Map if none => format!("HOLD {}", o.binds.prompt(d, Do::Pack)),
                 Do::Shout if none => format!("HOLD {}", o.binds.prompt(d, Do::Ping)),
                 Do::First | Do::Second | Do::Blade if none => o.binds.prompt(d, Do::Swap),
