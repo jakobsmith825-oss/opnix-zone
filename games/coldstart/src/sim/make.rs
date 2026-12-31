@@ -321,7 +321,7 @@ fn pavement(c: &mut Chunk) {
     let k = KERB;
     let (i, o) = (k, ROAD_HALF + 0.2);
     for (a, b) in [((o, o), (CHUNK - o, i)), ((o, CHUNK - i), (CHUNK - o, CHUNK - o)), ((o, i), (i, CHUNK - i)), ((CHUNK - i, i), (CHUNK - o, CHUNK - i))] {
-        c.block(0, Paint::Iron, Vec3::new(a.0, -0.3, a.1), Vec3::new(b.0, KERB_TALL, b.1));
+        c.block(0, Paint::Concrete, Vec3::new(a.0, -0.3, a.1), Vec3::new(b.0, KERB_TALL, b.1));
     }
 }
 

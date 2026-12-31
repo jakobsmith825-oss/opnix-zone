@@ -5,7 +5,7 @@ use super::{chart::{self, Atlas, View}, signs::{self, Look, Sign}, options::{Do,
 use crate::{
     data::{bodies::PAINTS, fits::PLACES, lore::{CHAPTERS, ENDS, NOTES}, recipes::{Made, Place, RECIPES, Works}, skills::{Perk, SKILL_MOST, Skill, level_next, skill_next}, stuff::{Element, Heap, KINDS, Rare, Sort, Stuff, heap}},
     net::Visit,
-    sim::{Game, bag::{CARRY, Item, Order}, body::Life, car::{PARTS, fix_price}, deeds::{BAG_FULL, Doing, Slot, heap_fetches, item_fetches}, game::{Ask, Keep, Page}, loot::Loot, trade::Wish, world::chunk_of},
+    sim::{Game, bag::{Item, Order}, body::Life, car::{PARTS, fix_price}, deeds::{BAG_FULL, Doing, Slot, heap_fetches, item_fetches}, game::{Ask, Keep, Page}, loot::Loot, trade::Wish, world::chunk_of},
 };
 use bevy::{input::keyboard::Key, prelude::*};
 use oz_engine::{canvas::{self, AMBER, DIM, GREEN, Ink, LINE, PALE, SHADE, fade, wrap}, clipboard};
@@ -59,6 +59,10 @@ pub struct Desk {
     pub word: String,
     /// The list of what else can be done with something, and with what.
     more: Option<Slot>,
+    /// The place for which something out of the pack is being chosen: only what goes there is shown.
+    fits: Option<Slot>,
+    /// What the pointer pulls along.
+    pulls: Option<Slot>,
     order: Order,
     /// Where the map looks, and how close.
     pub map: Option<(Vec2, f32)>,
@@ -89,6 +93,8 @@ pub struct Desk {
     picks: Option<(Stuff, u16)>,
     /// The other one's things are open at a table, and not one's own.
     theirs: bool,
+    /// Where one goes back to once it is said how many.
+    picked_at: u32,
     note: usize,
     pub lives: Vec<Option<saves::Kept>>,
     /// Which one was played last.
@@ -100,15 +106,16 @@ pub struct Desk {
 
 impl Desk {
     pub fn new(lives: Vec<Option<saves::Kept>>) -> Self {
-        let last = (0..lives.len()).find(|n| lives[*n].is_some()).unwrap_or(0);
-        Self { front: Front::Title, settings: false, page: 0, waiting: false, typed: String::new(), paint: 0, code: String::new(), word: String::new(), more: None, order: Order::Best, map: None, fly: None, pointed: false, lets_go: None, empty: 0, atlas: Atlas::default(), tab: 0, shown: None, turned: Vec2::ZERO, window: Vec2::splat(0.5), close: 1.0, place: 0, to: None, lays: None, picks: None, theirs: false, note: 0, lives, last, icons: super::icons::Icons::default(), away: false }
+        let last = saves::latest(&super::options::home()).filter(|n| lives.get(*n).is_some_and(Option::is_some)).or_else(|| lives.iter().position(Option::is_some)).unwrap_or(0);
+        Self { front: Front::Title, settings: false, page: 0, waiting: false, typed: String::new(), paint: 0, code: String::new(), word: String::new(), more: None, fits: None, pulls: None, order: Order::Best, map: None, fly: None, pointed: false, lets_go: None, empty: 0, atlas: Atlas::default(), tab: 0, shown: None, turned: Vec2::ZERO, window: Vec2::splat(0.5), close: 1.0, place: 0, to: None, lays: None, picks: None, theirs: false, picked_at: 400, note: 0, lives, last, icons: super::icons::Icons::default(), away: false }
     }
     pub fn is_typing(&self) -> bool {
         matches!(self.front, Front::New { .. } | Front::Join { .. })
     }
-    /// Which page of the settings is open, or that one waits for a button.
+    /// Which page of the settings is open. While one waits for a button it is still the same page, or
+    /// it would be forgotten which button is meant.
     pub fn page(&self) -> usize {
-        if self.waiting { 99 } else { self.page }
+        self.page
     }
     /// A list of what else can be done is open.
     pub fn is_choosing(&self) -> bool {
@@ -212,10 +219,12 @@ pub fn front(ui: &mut Ui, desk: &mut Desk, visit: Option<&Visit>, near: &[(Strin
             let name = desk.lives[slot].as_ref().map_or(String::new(), |k| k.life.name.clone());
             ui.c.centred(w / 2, h / 3, 2, PALE, &format!("FORGET {name}?"));
             ui.c.centred(w / 2, h / 3 + 24, 1, DIM, "THEIR WORLD GOES WITH THEM.");
-            if ui.large(1, w / 2 - 110, h / 2, 220, "KEEP THEM").accept || ui.back() { desk.front = Front::Lives { join: false } }
+            if ui.large(1, w / 2 - 110, h / 2, 220, "KEEP THEM").accept || ui.back() { ui.at = 1; desk.front = Front::Lives { join: false } }
             if ui.large(2, w / 2 - 110, h / 2 + 28, 220, "FORGET THEM").accept {
                 if let Err(e) = saves::forget(&super::options::home(), slot) { warn!("Could not put a life aside: {e}") }
                 desk.lives[slot] = None;
+                // The next time the cursor is on keeping them again.
+                ui.at = 1;
                 desk.front = Front::Lives { join: false };
             }
         }
@@ -236,7 +245,7 @@ pub fn front(ui: &mut Ui, desk: &mut Desk, visit: Option<&Visit>, near: &[(Strin
                 if did.accept || did.on && ui.said.step.is_some() { desk.paint = n as u8 }
             }
             letters(ui, &mut desk.typed, NAME_MOST, x, 116, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- ");
-            let did = ui.large(1, x, 226, 250, if desk.typed.trim().is_empty() { "NOBODY REMEMBERS. GO ON." } else { "WAKE UP" });
+            let did = ui.large(1, x, 226, 290, if desk.typed.trim().is_empty() { "NOBODY REMEMBERS. GO ON." } else { "WAKE UP" });
             if did.accept || typed.contains(&Key::Enter) {
                 let name = if desk.typed.trim().is_empty() { crate::data::names::someone(&mut oz_core::rng::Rng::new(super::fresh_seed())).chars().take(NAME_MOST).collect() } else { desk.typed.trim().to_string() };
                 let mut life = Life::new(&name);
@@ -350,18 +359,21 @@ pub fn settings(ui: &mut Ui, desk: &mut Desk, o: &mut Options, d: &Devices) -> b
     if desk.waiting {
         let a = Do::all()[(ui.at.saturating_sub(200)) as usize % Do::all().len()];
         ui.c.centred(w / 2, h / 2 - 30, 2, PALE, a.title());
-        ui.c.centred(w / 2, h / 2, 1, AMBER, "PRESS WHAT IT SHOULD BE: A KEY, A MOUSE BUTTON OR A PAD BUTTON.");
-        ui.c.centred(w / 2, h / 2 + 16, 1, DIM, "ESCAPE LEAVES IT AS IT IS.");
-        if d.hit(Bind::Key(KeyCode::Escape)) { desk.waiting = false } else if let Some(b) = d.first_hit(false).or_else(|| d.first_hit(true)) {
+        // The key that opens this page stays where it is, or there would be no way back.
+        let pause = a == Do::Pause;
+        let menu = Bind::Pad(GamepadButton::Start);
+        ui.c.centred(w / 2, h / 2, 1, AMBER, if pause { "PRESS A PAD BUTTON. THE KEY FOR IT STAYS ESCAPE." } else { "PRESS WHAT IT SHOULD BE: A KEY, A MOUSE BUTTON OR A PAD BUTTON." });
+        ui.c.centred(w / 2, h / 2 + 16, 1, DIM, &if !d.is_pad() { "ESCAPE LEAVES IT AS IT IS.".into() } else if pause { "THE BUTTON IT HAS NOW LEAVES IT AS IT IS.".into() } else { format!("{} LEAVES IT AS IT IS.", d.label(menu)) });
+        if d.hit(Bind::Key(KeyCode::Escape)) || !pause && d.hit(menu) { desk.waiting = false } else if let Some(b) = d.first_hit(false).filter(|_| !pause).or_else(|| d.first_hit(true)) {
             desk.waiting = false;
-            // The key that opens this page stays where it is, or there would be no way back.
-            if a != Do::Pause || b.is_pad() { o.binds.set(a, b); changed = true }
+            o.binds.set(a, b);
+            changed = true;
         }
         // The chosen entry has to be there still when the page comes back.
         ui.spot(ui.at, [0, 0, 1, 1], false, false);
         return changed;
     }
-    desk.page = ui.tabs(&names, desk.page, 14, ("Q", "E"));
+    desk.page = ui.tabs(&names, desk.page, 14, if d.is_pad() { ("<", ">") } else { ("Q", "E") });
     if desk.page == PAGES.len() {
         ui.c.text(x + 290, 38, 1, DIM, "KEYS");
         ui.c.text(x + 410, 38, 1, DIM, "PAD");
@@ -408,11 +420,12 @@ pub fn settings(ui: &mut Ui, desk: &mut Desk, o: &mut Options, d: &Devices) -> b
 
 // ---- During a game ----
 
-pub fn pause(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &Game, guest: bool) -> Option<Wants> {
+/// The page one gets to when one stops. `goes_on`: with a door open, or in somebody else's world, nothing waits.
+pub fn pause(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &Game, guest: bool, goes_on: bool) -> Option<Wants> {
     let (w, h) = (ui.c.w, ui.c.h);
     ui.c.rect(0, 0, w, h, [6, 7, 12, 165]);
     let x = 34;
-    ui.c.bold(x, 40, 3, AMBER, if game.mates.is_empty() { "THE WORLD WAITS" } else { "THE WORLD DOES NOT WAIT" });
+    ui.c.bold(x, 40, 3, AMBER, if goes_on { "THE WORLD DOES NOT WAIT" } else { "THE WORLD WAITS" });
     ui.c.text(x, 70, 1, DIM, &format!("DAY {}, {}.  {}", game.day() + 1, game.phase().name(), game.places.world.land(chunk_of(game.hero.at)).name()));
     let mut wants = None;
     let mut y = 100;
@@ -441,7 +454,7 @@ pub fn over(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &mut Ga
     desk.close = 1.0;
     let mut out = Out { wants: None };
     let Some(what) = *open else { return out };
-    if what == Open::Pause { out.wants = pause(ui, desk, open, game, guest); return out }
+    if what == Open::Pause { out.wants = pause(ui, desk, open, game, guest, guest || door.is_some()); return out }
     let (w, h) = (ui.c.w, ui.c.h);
     let clear = matches!(what, Open::Pack(0) | Open::World(Page::Shop { .. } | Page::Chest(_)));
     // Where a thing is turned round in the light, nothing lies over it.
@@ -455,8 +468,9 @@ pub fn over(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &mut Ga
             let names = TABS.map(|n| if n == "SELF" && points { "SELF +" } else { n });
             let to = ui.tabs(&names, t, 12, if d.is_pad() { ("<", ">") } else { ("Q", "E") });
             let to = ui.said.go.filter(|n| *n < TABS.len()).unwrap_or(to);
-            if to != t { *open = Some(Open::Pack(to)); desk.more = None }
-            desk.tab = to;
+            if to != t { *open = Some(Open::Pack(to)); (desk.more, desk.fits, desk.pulls) = (None, None, None) }
+            // A tap opens what was open last, but for the map: that has its own way in.
+            if to != MAP { desk.tab = to }
             match t {
                 0 => hint = gear(ui, desk, game, side),
                 1 => hint = heaps(ui, desk, game),
@@ -482,7 +496,7 @@ pub fn over(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &mut Ga
     }
     if let Some(to) = desk.to.take() { *open = Some(to) }
     if !desk.is_choosing() && ui.back() || std::mem::take(&mut desk.away) { if *open == Some(Open::World(Page::Trade)) { game.stop_trading() } *open = None }
-    let t = if d.is_pad() { d.family.hint(&hint) } else { hint.replace("(A)", "CLICK").replace("(B)", "ESC").replace("(Y)", "Z").replace("(LS) MOVE   (LT) (RT) NEARER, FARTHER", "DRAG OR WASD MOVES IT   WHEEL NEARER, FARTHER").replace("(RS) TURN IT", "DRAG TURNS IT").replace("(X)", "X").replace("(LB)(RB)", "Q E") };
+    let t = if d.is_pad() { d.family.hint(&hint) } else { hint.replace("(RT) DROP", "G DROP").replace("(A)", "CLICK").replace("(B)", "ESC").replace("(Y)", "Z").replace("(LS) MOVE   (LT) (RT) NEARER, FARTHER", "DRAG OR WASD MOVES IT   WHEEL NEARER, FARTHER").replace("(RS) TURN IT", "DRAG TURNS IT").replace("(X)", "X").replace("(LB)(RB)", "Q E") };
     ui.hint(&name_buttons(&t, o, d));
     out
 }
@@ -518,7 +532,7 @@ pub fn merit(i: &Item) -> f32 {
 fn rival(g: &Game, i: &Item) -> Option<Item> {
     let l = &g.hero.life;
     match i {
-        Item::Gun { seed, .. } => l.guns.iter().flatten().find(|o| matches!(o, Item::Gun { seed: s, .. } if s.kind == seed.kind)).or_else(|| l.guns[own_hand(g)].as_ref()).copied(),
+        Item::Gun { seed, .. } => l.guns.iter().flatten().find(|o| matches!(o, Item::Gun { seed: s, .. } if s.kind == seed.kind)).or_else(|| l.guns[usize::from(g.free_hand())].as_ref()).copied(),
         Item::Blade { .. } => Some(l.blade), Item::Plate { .. } => l.plate, Item::Core { .. } => l.core, Item::Fit { .. } => None,
     }
 }
@@ -527,10 +541,6 @@ fn better(g: &Game, i: &Item) -> i32 {
     // A part is worth a look when there is nothing where it would go.
     if let Item::Fit { fit, .. } = i { return i32::from(g.gun_for(*fit).and_then(|s| g.gun_at(s)).is_some_and(|gun| gun.parts[usize::from(fit.place)] == 0)) }
     rival(g, i).map_or(1, |o| { let (a, b) = (merit(i), merit(&o)); if a > b * 1.04 { 1 } else if a < b * 0.96 { -1 } else { 0 } })
-}
-/// The hand a gun would go into: the one that is empty, or the one in use.
-fn own_hand(g: &Game) -> usize {
-    match g.hero.life.hand { _ if g.hero.life.guns[1].is_none() && g.hero.life.guns[0].is_some() => 1, crate::sim::body::Hand::Gun(n) => usize::from(n), crate::sim::body::Hand::Blade => 0 }
 }
 
 /// Everything there is to know of a thing, beside what is worn now.
@@ -623,75 +633,143 @@ fn worn_line(say: &mut Vec<(String, Ink)>, wear: f32) {
     if wear > 0.12 { say.push((format!("{} WEAR IT DOWN TO {:.0}%. CLEAN IT AT A BENCH.", if wear > 0.6 { "GRIT AND RUST" } else { "DIRT AND DUST" }, (1.0 - wear * 0.5) * 100.0), if wear > 0.6 { BAD } else { DIM })) }
 }
 
+/// Everything that is worn has a place, each with its name.
+const WORN: [(Slot, &str); 5] = [(Slot::Gun(0), "FIRST GUN"), (Slot::Gun(1), "SECOND GUN"), (Slot::Blade, "BLADE"), (Slot::Plate, "PLATE"), (Slot::Core, "CORE")];
+/// Ids of the first thing worn, and of the first in the pack.
+const ON_YOU: u32 = 1;
+const IN_PACK: u32 = 100;
+
+/// What is in the pack that goes there, the best first.
+fn fitting(g: &Game, s: Slot) -> Vec<usize> {
+    let items = &g.hero.life.bag.items;
+    let mut all: Vec<usize> = (0..items.len()).filter(|n| Game::goes_in(&items[*n], s)).collect();
+    all.sort_by(|a, b| merit(&items[*b]).total_cmp(&merit(&items[*a])));
+    all
+}
+
+/// What is worn and what is carried. Choosing a place shows what would go there; the pointer pulls things about.
 fn gear(ui: &mut Ui, desk: &mut Desk, g: &mut Game, side: i32) -> String {
-    let worn = [(Slot::Gun(0), "FIRST GUN"), (Slot::Gun(1), "SECOND GUN"), (Slot::Blade, "BLADE"), (Slot::Plate, "PLATE"), (Slot::Core, "CORE")];
+    if let Some(s) = desk.fits && desk.more.is_none() && ui.back() { desk.fits = None; ui.go_to(ON_YOU + WORN.iter().position(|w| w.0 == s).unwrap_or(0) as u32) }
     ui.c.text(12, 38, 1, AMBER, "ON YOU");
     let mut looks: Option<(Slot, bool)> = None;
     let mut acts: Option<(Slot, Did)> = None;
+    let mut places: Vec<([i32; 4], Slot)> = Vec::new();
     let blocked = desk.more.is_some();
-    for (n, (s, name)) in worn.iter().enumerate() {
+    let pulls = desk.pulls.and_then(|s| g.worn(s).copied());
+    for (n, (s, name)) in WORN.iter().enumerate() {
         let at = [12, 50 + n as i32 * 50, 104, 46];
-        let did = if blocked { Did { on: desk.more == Some(*s), ..Did::default() } } else { ui.spot(1 + n as u32, at, false, true) };
+        let did = if blocked { Did { on: desk.more == Some(*s), ..Did::default() } } else { ui.spot(ON_YOU + n as u32, at, false, true) };
+        places.push((at, *s));
         let i = g.worn(*s).copied();
-        cell(ui, desk, at, i.as_ref(), did.on, name, (false, false, 0));
+        cell(ui, desk, at, i.as_ref(), did.on || desk.fits == Some(*s), name, (false, false, 0));
         if let Some(w) = i.map(|i| i.wear()).filter(|w| *w > 0.02) { ui.c.rect(at[0] + 2, at[1] + 41, 100, 2, LINE); ui.c.rect(at[0] + 2, at[1] + 41, (100.0 * (1.0 - w)) as i32, 2, if w > 0.6 { BAD } else { DIM }) }
-        if did.on { looks = Some((*s, false)); if did.accept || did.alt || did.more { acts = Some((*s, did)) } }
+        // Where what is pulled along could go.
+        if pulls.is_some_and(|p| Game::goes_in(&p, *s)) { ui.c.frame(at[0], at[1], at[2], at[3], GOOD) }
+        if did.on { looks = Some((*s, false)); if did.accept || did.alt || did.more || did.drop { acts = Some((*s, did)) } }
     }
-    if !blocked {
+    if !blocked && desk.fits.is_none() {
         // How many parts in the pack would go on one of the two.
         let spare: usize = (0..2).filter_map(|n| g.gun_at(Slot::Gun(n))).map(|gun| (0..oz_core::arsenal::SLOT_COUNT).map(|p| g.spare(&gun, p)).sum::<usize>()).max().unwrap_or(0);
         if ui.row(82, 12, ui.c.h - 34, 104, AMBER, "GUNSMITH", &if spare > 0 { format!("+{spare}") } else { String::new() }).accept { desk.to = Some(Open::Smith(Slot::Gun(u8::from(g.hero.life.hand == crate::sim::body::Hand::Gun(1))))) }
     }
     let l = &g.hero.life;
-    let (kg, most) = (g.hero.carries(), CARRY);
-    ui.c.text(128, 38, 1, AMBER, &format!("IN THE PACK: {}", l.bag.items.len()));
+    let kg = g.hero.carries();
+    let items = l.bag.items.clone();
+    let shown: Vec<usize> = desk.fits.map_or_else(|| (0..items.len()).collect(), |s| fitting(g, s));
+    let title = match desk.fits { Some(s) => format!("{}: {} TO CHOOSE FROM", WORN.iter().find(|w| w.0 == s).map_or("", |w| w.1), shown.len()), None => format!("IN THE PACK: {}", items.len()) };
+    ui.c.text(128, 38, 1, AMBER, &title);
     let kilos = l.bag.kilograms();
     ui.c.right(side - 10, 38, 1, if g.hero.laden() { BAD } else { DIM }, &format!("{kilos:.0} OF {kg:.0} KG"));
-    let _ = most;
     ui.c.rect(side - 92, 47, 82, 2, LINE);
     ui.c.rect(side - 92, 47, ((82.0 * kilos / kg.max(1.0)) as i32).min(82), 2, if g.hero.laden() { BAD } else { AMBER });
     let cols = ((side - 134) / 72).max(2);
-    let items = g.hero.life.bag.items.clone();
-    let area_h = ui.c.h - 52 - 40;
-    let rows = area_h / 46;
+    let rows = (ui.c.h - 52 - 40) / 46;
     // Rows of cells, the one that is chosen always among them.
-    let on = ui.at.checked_sub(100).map(|n| n as i32).filter(|n| (*n as usize) < items.len());
+    let on = ui.at.checked_sub(IN_PACK).and_then(|id| shown.iter().position(|n| *n as u32 == id)).map(|n| n as i32);
     let row = on.map_or(0, |n| n / cols);
     let off = (row - rows + 1).max(0);
-    if items.is_empty() { ui.c.block(134, 70, 200, DIM, "NOTHING BUT WHAT YOU WEAR. LOOK IN CUPBOARDS. LOOK UNDER THE STAIRS. THE BEST OF IT IS ON ROOFS."); }
-    for (n, i) in items.iter().enumerate() {
-        let (cx, cy) = (n as i32 % cols, n as i32 / cols - off);
+    if shown.is_empty() { ui.c.block(134, 70, 200, DIM, if desk.fits.is_some() { "NOTHING IN THE PACK GOES THERE." } else { "NOTHING BUT WHAT YOU WEAR. LOOK IN CUPBOARDS. LOOK UNDER THE STAIRS. THE BEST OF IT IS ON ROOFS." }); }
+    for (k, n) in shown.iter().enumerate() {
+        let (i, s) = (&items[*n], Slot::Bag(*n));
+        let (cx, cy) = (k as i32 % cols, k as i32 / cols - off);
         let at = [128 + cx * 72, 52 + cy * 46, 69, 43];
         let seen = cy >= 0 && cy < rows;
-        let did = if blocked { Did { on: desk.more == Some(Slot::Bag(n)), ..Did::default() } } else { ui.spot(100 + n as u32, at, false, seen) };
+        let did = if blocked { Did { on: desk.more == Some(s), ..Did::default() } } else { ui.spot(IN_PACK + *n as u32, at, false, seen) };
         if !seen { continue }
+        places.push((at, s));
         cell(ui, desk, at, Some(i), did.on, "", (g.hero.life.bag.is_kept(i), g.hero.life.bag.is_junk(i), better(g, i)));
-        if did.on { looks = Some((Slot::Bag(n), true)); if did.accept || did.alt || did.more { acts = Some((Slot::Bag(n), did)) } }
+        if did.on { looks = Some((s, true)); if did.accept || did.alt || did.more || did.drop { acts = Some((s, did)) } }
     }
     let y = ui.c.h - 34;
-    if !blocked {
+    if !blocked && desk.fits.is_none() {
         if ui.row(80, 128, y, 112, PALE, "SORT", desk.order.name()).accept { g.hero.life.bag.sort(desk.order); desk.order = desk.order.next() }
         if ui.row(81, 244, y, (side - 254).max(100), PALE, "JUNK ALL THAT IS PLAIN", "").accept { g.mark_junk() }
     }
     if let Some((s, compare)) = looks && let Some(i) = g.worn(s).copied() { describe(ui, desk, g, &i, side, compare) }
     if let Some((s, did)) = acts {
         match s {
-            Slot::Bag(n) if did.accept => { let hand = own_hand(g); g.wear(n, hand as u8) }
+            _ if did.drop => if !g.throw_down(s) { ui.deny() },
+            Slot::Bag(n) if did.accept => match desk.fits.take() {
+                Some(to) => { g.put_item(s, to); ui.go_to(ON_YOU + WORN.iter().position(|w| w.0 == to).unwrap_or(0) as u32) }
+                None => { let hand = g.free_hand(); g.wear(n, hand) }
+            },
             Slot::Bag(n) if did.alt => g.hero.life.bag.mark_next(n),
-            _ if g.worn(s).is_some() => { desk.more = Some(s); ui.at = 60 }
+            // Pressed once more, the place that is open shuts.
+            _ if did.accept && desk.fits == Some(s) => desk.fits = None,
+            _ if did.accept => match fitting(g, s).first() { Some(best) => { desk.fits = Some(s); ui.go_to(IN_PACK + *best as u32) } None => ui.deny() },
+            _ if did.more && g.worn(s).is_some_and(|i| !ways_with(g, s, i, false).is_empty()) => desk.more = Some(s),
             _ => {}
         }
     }
-    if let Some(s) = desk.more { more(ui, desk, g, s) }
-    if blocked { "(A) CHOOSE   (B) BACK".into() } else if matches!(looks, Some((Slot::Bag(_), _))) { "(A) PUT IT ON   (X) KEEP OR JUNK   (Y) MORE   (RS) TURN IT   (B) BACK".into() } else { "(A) MORE   (RS) TURN IT   (B) BACK".into() }
+    if let Some(s) = desk.more { more(ui, desk, g, s) } else { pull(ui, desk, g, &places, side) }
+    let ways = |s: Slot| g.worn(s).is_some_and(|i| !ways_with(g, s, i, false).is_empty());
+    match looks {
+        _ if blocked => "(A) CHOOSE   (B) BACK".into(),
+        Some((Slot::Bag(_), _)) if desk.fits.is_some() => "(A) PUT IT THERE   (RT) DROP   (RS) TURN IT   (B) BACK".into(),
+        Some((Slot::Bag(_), _)) => "(A) PUT IT ON   (X) KEEP OR JUNK   (Y) MORE   (RT) DROP   (B) BACK".into(),
+        Some((s, _)) => format!("{}{}{}(B) BACK", if fitting(g, s).is_empty() { "" } else { "(A) CHANGE IT   " }, if ways(s) { "(Y) MORE   " } else { "" }, if s != Slot::Blade && g.worn(s).is_some() { "(RT) DROP   " } else { "" }),
+        None => "(A) CHOOSE   (B) BACK".into(),
+    }
 }
 
-/// What else can be done with a thing.
-fn more(ui: &mut Ui, desk: &mut Desk, g: &mut Game, s: Slot) {
+/// What the pointer pulls along: from the pack onto a place, from there back into the pack, or out of
+/// both, beside the thing that is shown, to throw it down.
+fn pull(ui: &mut Ui, desk: &mut Desk, g: &mut Game, places: &[([i32; 4], Slot)], side: i32) {
+    let (Some(from), Some(at)) = (ui.said.pulls, ui.said.at) else { desk.pulls = None; return };
+    let under = |p| places.iter().find(|(r, _)| super::ui::inside(r, p)).map(|(_, s)| *s);
+    if desk.pulls.is_none() { desk.pulls = under(from).filter(|s| g.worn(*s).is_some()) }
+    let Some((s, i)) = desk.pulls.and_then(|s| Some((s, *g.worn(s)?))) else { return };
+    let out = [side + 8, 40, ui.c.w - side - 16, 60];
+    let can_go = s != Slot::Blade;
+    if can_go {
+        let over = at.0 >= side;
+        ui.c.rect(out[0], out[1], out[2], out[3], if over { [74, 52, 30, 235] } else { [12, 12, 18, 215] });
+        ui.c.frame(out[0], out[1], out[2], out[3], if over { AMBER } else { LINE });
+        ui.c.centred(out[0] + out[2] / 2, out[1] + 26, 1, if over { PALE } else { DIM }, "LET GO HERE TO DROP IT");
+    }
+    if ui.said.lets_go {
+        desk.pulls = None;
+        let to = under(at);
+        let done = match to {
+            _ if to == Some(s) => return,
+            _ if at.0 >= side => g.throw_down(s),
+            Some(to) if !matches!((s, to), (Slot::Bag(_), Slot::Bag(_))) => g.put_item(s, to),
+            None if at.0 > 120 && !matches!(s, Slot::Bag(_)) => g.take_off(s),
+            _ => return,
+        };
+        if done { desk.fits = None; ui.heard.push(super::ui::Heard::Accept) } else { ui.deny() }
+        return;
+    }
+    desk.icons.item(&mut ui.c, &i, [at.0 - 32, at.1 - 16, 64, 32], 0.9);
+}
+
+/// Id of the first entry of what else can be done with a thing.
+const MORE: u32 = 60;
+
+/// Everything else that can be done with a thing just now, each with its number for [`more`].
+fn ways_with(g: &Game, s: Slot, i: &Item, bench: bool) -> Vec<(String, u8)> {
     let mates: Vec<(u8, String)> = g.mates.iter().map(|m| (m.id, m.name.clone())).collect();
     let bag = matches!(s, Slot::Bag(_));
-    let Some(i) = g.worn(s).copied() else { desk.more = None; return };
-    let (bench, _) = g.near_work();
     let mut all: Vec<(String, u8)> = Vec::new();
     if matches!(i, Item::Gun { .. }) { all.push(("PARTS AND PAINT".into(), 6)) }
     if bag { all.push(("PUT IT ON".into(), 0)); if matches!(i, Item::Gun { .. }) { all.push(("IN THE OTHER HAND".into(), 1)) } }
@@ -702,20 +780,31 @@ fn more(ui: &mut Ui, desk: &mut Desk, g: &mut Game, s: Slot) {
         all.push(("THROW IT DOWN".into(), 4));
     } else if !matches!(s, Slot::Blade) { all.push(("TAKE IT OFF".into(), 5)) }
     if !mates.is_empty() { all.push(("SHOW IT TO EVERYBODY".into(), 7)) }
+    all
+}
+
+/// The list of what else can be done with a thing. It always opens at its first entry: at the last one
+/// used, a quick press would take the next thing apart as well.
+fn more(ui: &mut Ui, desk: &mut Desk, g: &mut Game, s: Slot) {
+    let Some(i) = g.worn(s).copied() else { desk.more = None; return };
+    let (bench, _) = g.near_work();
+    let all = ways_with(g, s, &i, bench);
+    if all.is_empty() { desk.more = None; ui.deny(); return }
+
     let (w, y0) = (196, 60);
     let x = 150;
     ui.panel([x, y0, w, 26 + all.len() as i32 * 17], &short(&i.name(), 30));
     let mut did = None;
-    for (n, (t, k)) in all.iter().enumerate() { if ui.row(60 + n as u32, x + 6, y0 + 21 + n as i32 * 17, w - 12, PALE, t, "").accept { did = Some(*k) } }
-    if ui.back() { desk.more = None; return }
+    for (n, (t, k)) in all.iter().enumerate() { if ui.row(MORE + n as u32, x + 6, y0 + 21 + n as i32 * 17, w - 12, PALE, t, "").accept { did = Some(*k) } }
+    if ui.back() { (desk.more, ui.at) = (None, MORE); return }
     let Some(k) = did else { return };
-    desk.more = None;
+    (desk.more, ui.at) = (None, MORE);
     match (k, s) {
-        (0 | 1, Slot::Bag(n)) => { let a = own_hand(g) as u8; g.wear(n, if k == 0 { a } else { 1 - a }) }
+        (0 | 1, Slot::Bag(n)) => { let a = g.free_hand(); g.wear(n, if k == 0 { a } else { 1 - a }) }
         (2, _) => if bench { g.begin(Doing::Mend(s)); desk.away = true } else { ui.deny() },
         (3, Slot::Bag(n)) => g.scrap(n),
         (4, Slot::Bag(n)) => g.toss(n),
-        (5, _) => { let l = &mut g.hero.life; let old = match s { Slot::Gun(n) => l.guns[usize::from(n)].take(), Slot::Plate => l.plate.take(), Slot::Core => l.core.take(), _ => None }; if let Some(o) = old { l.bag.items.push(o) } g.hero.dress() }
+        (5, _) => { g.take_off(s); }
         (6, _) => desk.to = Some(Open::Smith(s)),
         (7, _) => g.show_all(i),
         (id, _) if id >= 20 => { g.trade_with(id - 20); desk.lays = Some(i); desk.to = Some(Open::World(Page::Trade)) }
@@ -786,6 +875,7 @@ fn heaps(ui: &mut Ui, desk: &mut Desk, g: &mut Game) -> String {
 enum Ride { To(u8), Train(IVec2) }
 fn ride(g: &Game, s: &Sign) -> Option<(Ride, String)> {
     match s.look {
+        Look::Mate { .. } if s.who == g.me => None,
         Look::Mate { .. } => Some((Ride::To(s.who), format!("GO TO {}", s.name))),
         Look::Place(_) => { let k = g.known.iter().find(|k| k.spot == s.at)?; g.fare(k).map(|f| (Ride::Train(k.at), format!("TAKE THE TRAIN, {f} TOKENS"))) }
         _ => None,
@@ -812,13 +902,23 @@ fn map(ui: &mut Ui, desk: &mut Desk, g: &mut Game, now: f32) -> String {
     let all = signs::all(g);
     signs::on_map(&mut ui.c, g, &desk.atlas, &v, &all, false, g.hero.yaw, now);
 
+    // What is worth knowing, for the list beside it.
+    let me = Sign { at: g.hero.at, look: Look::Mate { down: false }, ink: PALE, name: "YOU".into(), yaw: g.hero.yaw, who: g.me };
+    let mut list: Vec<&Sign> = vec![&me];
+    let rank = |s: &Sign| match s.look { Look::Mate { .. } => 0, Look::Way { .. } => 1, Look::Errand { story } => 3 - i32::from(story), Look::Ping { .. } => 4, Look::Camp => 5, Look::Car => 6, Look::Note(_) => 7, _ => 8 };
+    let mut rest: Vec<&Sign> = all.iter().filter(|s| !matches!(s.look, Look::Foe(_))).collect();
+    rest.sort_by_key(|s| (rank(s), s.at.distance(g.hero.at) as i32));
+    list.extend(rest);
+
     // ---- What is meant ----
     let over = ui.said.at.filter(|p| v.holds(*p));
     let push = Vec2::new(ui.said.turn.0, ui.said.turn.1);
     let drags = over.is_some() && ui.said.drags;
     if ui.said.moved || ui.said.click { desk.pointed = over.is_some() } else if ui.said.step.is_some() || push != Vec2::ZERO && !drags { desk.pointed = false }
     let focus = over.filter(|_| desk.pointed).map_or(desk.fly.unwrap_or(mid), |p| v.from(p));
-    let near = all.iter().rev().filter(|s| flat(s.at).distance(focus) * scale < 11.0).min_by(|a, b| flat(a.at).distance(focus).total_cmp(&flat(b.at).distance(focus)));
+    // Several may be in one spot: then it is the one chosen in the list.
+    let row = ui.at.checked_sub(100).filter(|_| !desk.pointed).and_then(|n| list.get(n as usize).copied()).filter(|s| flat(s.at).distance(focus) * scale < 11.0);
+    let near = row.or_else(|| all.iter().rev().filter(|s| flat(s.at).distance(focus) * scale < 11.0).min_by(|a, b| flat(a.at).distance(focus).total_cmp(&flat(b.at).distance(focus))));
     let meant = near.map_or(focus, |s| flat(s.at));
     let (cx, cy) = v.to(if desk.fly.is_some() { mid } else { meant });
     if v.holds((cx, cy)) {
@@ -847,12 +947,6 @@ fn map(ui: &mut Ui, desk: &mut Desk, g: &mut Game, now: f32) -> String {
 
     // ---- What is worth knowing, beside it ----
     let x = w - 170;
-    let me = Sign { at: g.hero.at, look: Look::Mate { down: false }, ink: PALE, name: "YOU".into(), yaw: g.hero.yaw, who: g.me };
-    let mut list: Vec<&Sign> = vec![&me];
-    let rank = |s: &Sign| match s.look { Look::Mate { .. } => 0, Look::Way { .. } => 1, Look::Errand { story } => 3 - i32::from(story), Look::Ping { .. } => 4, Look::Camp => 5, Look::Car => 6, Look::Note(_) => 7, _ => 8 };
-    let mut rest: Vec<&Sign> = all.iter().filter(|s| !matches!(s.look, Look::Foe(_))).collect();
-    rest.sort_by_key(|s| (rank(s), s.at.distance(g.hero.at) as i32));
-    list.extend(rest);
     let mut row_of: Option<usize> = None;
     let mut fly = None;
     let (hero, stepped, clicked) = (g.hero.at, ui.said.step.is_some(), ui.said.click);
@@ -860,7 +954,7 @@ fn map(ui: &mut Ui, desk: &mut Desk, g: &mut Game, now: f32) -> String {
     ui.list(100, [x, 34, 160, h - 54 - 74], 17, list.len(), |ui, n, at, did| {
         let s = list[n];
         ui.plate(at, did.on);
-        signs::draw(&mut ui.c, s, at[0] + 12, at[1] + 8, Some(s.yaw), 1.0, 0.0);
+        signs::in_row(&mut ui.c, s, at[0] + 12, at[1] + 8);
         ui.c.text(at[0] + 23, at[1] + 5, 1, if did.on { PALE } else { s.ink }, &cut(&s.name, 15));
         if n > 0 { ui.c.right(at[0] + at[2] - 4, at[1] + 5, 1, DIM, &distance(s.at.distance(hero))) }
         if did.on { row_of = Some(n); chosen = did.accept; if stepped || did.accept && clicked { fly = Some(flat(s.at)) } }
@@ -996,12 +1090,12 @@ fn trade(ui: &mut Ui, desk: &mut Desk, g: &mut Game) -> String {
     if let Some((n, whole)) = lay { match mine[n] {
         Loot::Item(i) => g.lay_item(i),
         Loot::Heap(x) if whole || x.many == 1 => g.lay_heap(x.what, i32::from(x.many)),
-        Loot::Heap(x) => { let on = t.mine.heaps.iter().find(|o| o.what == x.what).map_or(0, |o| o.many); desk.picks = Some((x.what, if on > 0 { on } else { x.many.min(PICK_FIRST) })) }
+        Loot::Heap(x) => { let on = t.mine.heaps.iter().find(|o| o.what == x.what).map_or(0, |o| o.many); desk.picks = Some((x.what, if on > 0 { on } else { x.many.min(PICK_FIRST) })); desk.picked_at = ui.at }
     } }
     if let Some((n, whole)) = back { match give[n] {
         Loot::Item(i) => g.lay_item(i),
         Loot::Heap(x) if whole || have(g, x.what) == 0 => g.lay_heap(x.what, -i32::from(x.many)),
-        Loot::Heap(x) => desk.picks = Some((x.what, x.many)),
+        Loot::Heap(x) => (desk.picks, desk.picked_at) = (Some((x.what, x.many)), ui.at),
     } }
     if desk.picks.is_some() { "(A) LAY IT DOWN   LEFT RIGHT HOW MANY   (B) NEVER MIND" } else if desk.theirs { "(A) ASK FOR IT   (LB)(RB) YOURS, THEIRS   (B) GET UP" } else { "(A) LAY IT DOWN, OR HOW MANY   (X) ALL OF IT   (LB)(RB) YOURS, THEIRS   (B) GET UP" }.into()
 }
@@ -1038,7 +1132,7 @@ fn pick(ui: &mut Ui, desk: &mut Desk, g: &mut Game, laid: &crate::sim::trade::Of
     if ui.row(PICK + 1, x + 6, y + 80, (w - 14) / 2, PALE, "HALF", "").accept { desk.picks = Some((what, (have / 2).max(1))) }
     if ui.row(PICK + 2, x + 8 + (w - 14) / 2, y + 80, (w - 14) / 2, PALE, "ALL", "").accept { desk.picks = Some((what, have)) }
     done |= ui.row(PICK + 3, x + 6, y + 98, w - 12, GOOD, "LAY IT DOWN", &many.to_string()).accept;
-    if done { g.lay_heap(what, i32::from(many) - i32::from(on)); desk.picks = None; ui.at = 400 } else if ui.back() { desk.picks = None; ui.at = 400 }
+    if done { g.lay_heap(what, i32::from(many) - i32::from(on)); desk.picks = None; ui.go_to(desk.picked_at) } else if ui.back() { desk.picks = None; ui.go_to(desk.picked_at) }
     ui.still = true;
 }
 
@@ -1125,7 +1219,7 @@ fn friends(ui: &mut Ui, g: &mut Game, door: Option<(Option<String>, bool, Vec<(u
         ui.c.bar(x + 12, y + 36, 150, 3, m.pose.health / 100.0, GOOD);
         let base = 20 + u32::from(m.id) * 8;
         let bx = w - 24 - 4 * 92;
-        for (n, t) in ["GO TO THEM", if g.wants_to_trade() == Some(m.id) { "YES, TRADE" } else { "TRADE" }, "SHARE ROUNDS", if guest || g.me != 0 { "" } else { "SEND HOME" }].iter().enumerate() { if !t.is_empty() && ui.row(base + n as u32, bx + n as i32 * 92, y + 24, 89, PALE, t, "").accept { act = Some((m.id, n as u8)) } }
+        for (n, t) in ["GO TO THEM", if g.wants_to_trade() == Some(m.id) { "YES, TRADE" } else { "TRADE" }, "SHARE ROUNDS", if guest || g.me != 0 { "" } else { "SEND HOME" }].iter().enumerate() { if !t.is_empty() && ui.row(base + n as u32, bx + n as i32 * 92, y + 4, 89, PALE, t, "").accept { act = Some((m.id, n as u8)) } }
         y += 48;
     }
     match act {
@@ -1327,7 +1421,7 @@ fn board(ui: &mut Ui, g: &mut Game, at: Vec3) {
         if did.accept { take = Some(q.clone()) }
         y += 60;
     }
-    if let Some(q) = take { if g.quests.len() < crate::sim::story::MOST_QUESTS { g.ask(Ask::Accept { quest: q }) } else { g.toast("ENOUGH TO DO ALREADY"); ui.deny() } }
+    if let Some(q) = take { if g.quests.iter().any(|x| x.at == q.at && x.what == q.what) { g.toast("YOU HAVE TAKEN THAT ALREADY"); ui.deny() } else if g.quests.len() < crate::sim::story::MOST_QUESTS { g.toast(if matches!(q.what, crate::sim::story::Errand::Fetch(_)) { "TAKEN. ANY BOARD TAKES IT" } else { "TAKEN. IT IS ON YOUR MAP" }); g.ask(Ask::Accept { quest: q }) } else { g.toast("ENOUGH TO DO ALREADY"); ui.deny() } }
 }
 
 /// Under the bonnet. Says whether something was begun.
@@ -1407,3 +1501,185 @@ pub fn build_bar(ui: &mut Ui, desk: &mut Desk, g: &Game, n: usize, stands: bool,
 
 /// Kept so that nothing here outgrows the bag.
 const _: () = assert!(KINDS == 29);
+
+#[cfg(test)]
+mod tests {
+    use super::super::{easel::key, ui::Said};
+    use super::*;
+
+    const PRESS: Said = Said { step: None, scroll: 0, accept: true, back: false, alt: false, more: false, drop: false, tab: 0, at: None, moved: false, click: false, turn: (0.0, 0.0), zoom: 0.0, drags: false, pulls: None, lets_go: false, go: None };
+
+    /// One frame of the settings, with what was pressed on the devices.
+    fn set(ui: &mut Ui, desk: &mut Desk, o: &mut Options, said: Said, hit: Option<Bind>) {
+        let mut d = Devices::default();
+        if let Some(b) = hit { d.press(b) }
+        ui.begin(640, 360, said, key(("settings", desk.page())));
+        settings(ui, desk, o, &d);
+    }
+
+    #[test]
+    fn the_button_that_was_chosen_is_the_one_that_changes() {
+        let (mut ui, mut desk, mut o) = (Ui::default(), Desk::new(Vec::new()), Options::default());
+        desk.page = PAGES.len();
+        for _ in 0..2 { set(&mut ui, &mut desk, &mut o, Said::default(), None) }
+        let choose = |ui: &mut Ui, desk: &mut Desk, o: &mut Options, a: Do| {
+            ui.at = 200 + a as u32;
+            set(ui, desk, o, PRESS, None);
+            assert!(desk.waiting);
+            set(ui, desk, o, Said::default(), None);
+        };
+        choose(&mut ui, &mut desk, &mut o, Do::Jump);
+        set(&mut ui, &mut desk, &mut o, Said::default(), Some(Bind::Key(KeyCode::KeyJ)));
+        assert!(!desk.waiting);
+        assert_eq!(o.binds.get(Do::Jump, Way::Keys), Some(Bind::Key(KeyCode::KeyJ)));
+        assert_eq!(o.binds.get(Do::North, Way::Keys), Some(Bind::Key(KeyCode::KeyW)));
+        set(&mut ui, &mut desk, &mut o, Said::default(), None);
+        assert_eq!(ui.at, 200 + Do::Jump as u32, "back where one was");
+        // A pad gets out of it as well, and nothing is changed.
+        choose(&mut ui, &mut desk, &mut o, Do::Map);
+        set(&mut ui, &mut desk, &mut o, Said::default(), Some(Bind::Pad(GamepadButton::Start)));
+        assert!(!desk.waiting);
+        assert_eq!((o.binds.get(Do::Map, Way::Pad), o.binds.get(Do::Pause, Way::Pad)), (None, Some(Bind::Pad(GamepadButton::Start))));
+    }
+
+    /// One frame of what is worn and carried.
+    fn pack(ui: &mut Ui, desk: &mut Desk, g: &mut Game, said: Said) -> String {
+        ui.begin(640, 360, said, key(("pack", 0, desk.is_choosing())));
+        gear(ui, desk, g, 640 - 212)
+    }
+
+    #[test]
+    fn what_else_can_be_done_begins_at_its_first_entry_and_leads_back() {
+        let mut life = Life::new("BO");
+        let mut rng = oz_core::rng::Rng::new(3);
+        for _ in 0..9 { life.bag.items.push(crate::sim::loot::thing(&mut rng, 5, 1.0, Rare::Good, None)) }
+        let (mut ui, mut desk, mut g) = (Ui::default(), Desk::new(Vec::new()), Game::new(1, life));
+        for _ in 0..2 { pack(&mut ui, &mut desk, &mut g, Said::default()); }
+        for _ in 0..2 {
+            ui.at = 105;
+            pack(&mut ui, &mut desk, &mut g, Said::default());
+            pack(&mut ui, &mut desk, &mut g, Said { more: true, ..Said::default() });
+            assert_eq!(desk.more, Some(Slot::Bag(5)));
+            for _ in 0..2 { pack(&mut ui, &mut desk, &mut g, Said::default()); }
+            assert_eq!(ui.at, MORE);
+            // Down the list, and out of it.
+            pack(&mut ui, &mut desk, &mut g, Said { step: Some((0, 1)), ..Said::default() });
+            assert_eq!(ui.at, MORE + 1);
+            pack(&mut ui, &mut desk, &mut g, Said { back: true, ..Said::default() });
+            for _ in 0..2 { pack(&mut ui, &mut desk, &mut g, Said::default()); }
+            assert_eq!((desk.more, ui.at), (None, 105));
+        }
+    }
+
+    /// Somebody with two guns, and three guns, two plates and a blade in the pack.
+    fn somebody() -> Game {
+        let mut rng = oz_core::rng::Rng::new(7);
+        let mut one = |fits: fn(&Item) -> bool| std::iter::repeat_with(|| crate::sim::loot::thing(&mut rng, 6, 1.0, Rare::Good, None)).find(fits).unwrap();
+        let mut life = Life::new("BO");
+        life.guns = [Some(one(|i| matches!(i, Item::Gun { .. }))), Some(one(|i| matches!(i, Item::Gun { .. })))];
+        for _ in 0..3 { life.bag.items.push(one(|i| matches!(i, Item::Gun { .. }))) }
+        for _ in 0..2 { life.bag.items.push(one(|i| matches!(i, Item::Plate { .. }))) }
+        life.bag.items.push(one(|i| matches!(i, Item::Blade { .. })));
+        Game::new(1, life)
+    }
+
+    #[test]
+    fn a_place_shows_only_what_goes_there_and_takes_it() {
+        let (mut ui, mut desk, mut g) = (Ui::default(), Desk::new(Vec::new()), somebody());
+        for _ in 0..2 { pack(&mut ui, &mut desk, &mut g, Said::default()); }
+        // The second gun, by pressing twice.
+        ui.at = 2;
+        let first = g.hero.life.guns[0];
+        let best = fitting(&g, Slot::Gun(1));
+        assert_eq!(best.len(), 3);
+        let best = g.hero.life.bag.items[best[0]];
+        pack(&mut ui, &mut desk, &mut g, PRESS);
+        assert_eq!(desk.fits, Some(Slot::Gun(1)));
+        assert!(pack(&mut ui, &mut desk, &mut g, Said::default()).contains("PUT IT THERE"));
+        pack(&mut ui, &mut desk, &mut g, PRESS);
+        assert_eq!((g.hero.life.guns[0], g.hero.life.guns[1], g.hero.life.bag.items.len(), desk.fits), (first, Some(best), 6, None));
+        pack(&mut ui, &mut desk, &mut g, Said::default());
+        assert_eq!(ui.at, 2, "back at the place");
+        // Back shuts the place and not the pack.
+        ui.at = 4;
+        pack(&mut ui, &mut desk, &mut g, PRESS);
+        assert_eq!(desk.fits, Some(Slot::Plate));
+        pack(&mut ui, &mut desk, &mut g, Said { back: true, ..Said::default() });
+        assert_eq!((desk.fits, ui.said.back), (None, false));
+    }
+
+    #[test]
+    fn things_are_pulled_onto_a_place_off_it_and_out() {
+        let (mut ui, mut desk, mut g) = (Ui::default(), Desk::new(Vec::new()), somebody());
+        let mut pull = |g: &mut Game, from: (i32, i32), to: (i32, i32)| {
+            let said = Said { at: Some(from), moved: true, ..Said::default() };
+            for _ in 0..2 { pack(&mut ui, &mut desk, g, said); }
+            pack(&mut ui, &mut desk, g, Said { at: Some(((from.0 + to.0) / 2, (from.1 + to.1) / 2)), pulls: Some(from), ..said });
+            pack(&mut ui, &mut desk, g, Said { at: Some(to), pulls: Some(from), lets_go: true, ..said });
+            assert_eq!(desk.pulls, None);
+        };
+        let (slot, cell, out) = (|n: i32| (60, 60 + n * 50), |n: i32| (140 + n * 72, 70), (600, 200));
+        let (guns, bag) = (g.hero.life.guns, g.hero.life.bag.items.clone());
+        pull(&mut g, slot(0), slot(1));
+        assert_eq!(g.hero.life.guns, [guns[1], guns[0]], "they change places");
+        pull(&mut g, cell(0), slot(0));
+        assert_eq!((g.hero.life.guns[0], g.hero.life.bag.items.len()), (Some(bag[0]), 6));
+        // Where it does not go nothing happens.
+        pull(&mut g, slot(1), slot(3));
+        assert_eq!(g.hero.life.guns[1], guns[0]);
+        pull(&mut g, slot(1), cell(1));
+        assert_eq!((g.hero.life.guns[1], g.hero.life.bag.items.len()), (None, 7));
+        pull(&mut g, cell(0), out);
+        assert_eq!((g.hero.life.bag.items.len(), g.hero.life.guns[1]), (6, None));
+        // The blade stays, whatever is tried.
+        let blade = g.hero.life.blade;
+        pull(&mut g, slot(2), out);
+        assert_eq!((g.hero.life.blade, g.hero.life.bag.items.len()), (blade, 6));
+    }
+
+    #[test]
+    fn one_button_drops_it() {
+        let (mut ui, mut desk, mut g) = (Ui::default(), Desk::new(Vec::new()), somebody());
+        for _ in 0..2 { pack(&mut ui, &mut desk, &mut g, Said::default()); }
+        ui.at = 100;
+        pack(&mut ui, &mut desk, &mut g, Said { drop: true, ..Said::default() });
+        assert_eq!(g.hero.life.bag.items.len(), 5);
+        ui.at = 1;
+        pack(&mut ui, &mut desk, &mut g, Said { drop: true, ..Said::default() });
+        assert_eq!((g.hero.life.guns[0], g.hero.life.bag.items.len()), (None, 5));
+    }
+
+    #[test]
+    fn a_list_with_nothing_in_it_does_not_open() {
+        let (mut ui, mut desk, mut g) = (Ui::default(), Desk::new(Vec::new()), Game::new(1, Life::new("BO")));
+        for _ in 0..2 { pack(&mut ui, &mut desk, &mut g, Said::default()); }
+        ui.at = 3;
+        assert!(!pack(&mut ui, &mut desk, &mut g, Said::default()).contains("MORE"));
+        pack(&mut ui, &mut desk, &mut g, PRESS);
+        assert_eq!(desk.more, None);
+    }
+
+    #[test]
+    fn on_a_pad_the_sights_make_the_use_button_reload() {
+        let mut rng = oz_core::rng::Rng::new(3);
+        let mut life = Life::new("BO");
+        life.guns[0] = std::iter::repeat_with(|| crate::sim::loot::thing(&mut rng, 5, 1.0, Rare::Good, None)).find(|i| matches!(i, Item::Gun { .. }));
+        life.hand = crate::sim::body::Hand::Gun(0);
+        let (mut g, o) = (Game::new(1, life), Options::default());
+        let (ammo, holds) = g.hero.gun().map(|(b, _)| (b.ammo, b.stats.mag)).unwrap();
+        g.hero.life.bag.put(Heap { what: ammo, many: 20 });
+        if let Some(n) = g.hero.loaded_mut() { *n = 0 }
+        let mut d = Devices::default();
+        d.device = oz_input::hands::Device::Pad;
+        assert!(!super::super::use_loads(&d, &o, &g), "without the sights it uses what is near");
+        d.press(Bind::Pad(GamepadButton::LeftTrigger2));
+        assert!(super::super::use_loads(&d, &o, &g));
+        if let Some(n) = g.hero.loaded_mut() { *n = holds }
+        assert!(!super::super::use_loads(&d, &o, &g), "nothing to put in, so it uses what is near");
+    }
+
+    #[test]
+    fn what_is_written_large_on_the_name_page_fits_its_plate() {
+        assert!(canvas::width("NOBODY REMEMBERS. GO ON.") * 2 + 13 < 290);
+    }
+}

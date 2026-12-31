@@ -68,11 +68,19 @@ cargo run --release -p coldstart
 
 ## Getting about
 
-The pack has six pages: gear, stuff, map, self, friends, pages. It opens where you left it; the
-bumpers, Q and E or the number keys change pages, and holding the pack button goes straight to
-the map. On the map one press puts a mark, which everybody sees on the map, the compass, the
+Changing what you hold: tap Q (top button on a pad) for the next weapon, or hold it for a wheel of what you
+wear and the best of your pack; point and let go. Hold X (D-pad down) for the same with patch kits, food and
+things to throw. For what lies on the ground, a tap takes it, and holding swaps it for what you wear, even
+with a full pack. In the pack, choosing a place shows only what goes there, the best first; with the mouse
+things can be pulled onto a place, off it, or out to drop them; G (right trigger) drops what is chosen.
+
+The pack has six pages: gear, stuff, map, self, friends, pages. It opens where you left it, and
+the key that opened it shuts it; the bumpers, Q and E or the number keys change pages, and holding
+the pack button goes straight to the map. On the map one press puts a mark, which everybody sees on the map, the compass, the
 little map and in the world, with a way there by road. Another button leaves a note: loot,
 danger, shelter or a car.
+
+On a pad the button that uses things also reloads, when there is nothing near to use or while you aim.
 
 Every key and button can be changed under **Settings**, and so can shaking, flashes, sway, slow
 moments, rumble and the three volumes. Settings and lives are kept in the user's config folder
@@ -118,7 +126,7 @@ that it is left alone for a while. A new meeting is an entry in `Meeting` and it
 (`src/data/encounters.rs`), one function with its rules (`src/sim/encounters/`), what can be used of it
 (`Game::handles`) and its picture (`src/client/encounters.rs`); it must end by itself. `tests/encounters.rs`
 plays each of them to every end, leaves each of them alone, and walks through several worlds with a watch in
-its hand. `COLDSTART_SHOW=meet:x,z,yaw,pitch,n,fate,seconds,used,metres` shows the n-th of them.
+its hand. `COLDSTART_SHOW=meet:x,z,yaw,pitch,n,fate,seconds,used,metres,hour,back` shows the n-th of them.
 
 `tests/player` is somebody who plays by the rules, with nothing but the buttons: walks, looks, fights, presses
 and drives. `tests/happenings.rs` and `tests/meetings.rs` send them to everything that can happen by the road,
