@@ -114,7 +114,7 @@ that it is left alone for a while. A new meeting is an entry in `Meeting` and it
 (`src/data/encounters.rs`), one function with its rules (`src/sim/encounters/`), what can be used of it
 (`Game::handles`) and its picture (`src/client/encounters.rs`); it must end by itself. `tests/encounters.rs`
 plays each of them to every end, leaves each of them alone, and walks through several worlds with a watch in
-its hand. `COLDSTART_SHOW=meet:x,z,yaw,pitch,n,fate,seconds,used,metres` shows the n-th of them.
+its hand. `COLDSTART_SHOW=meet:x,z,yaw,pitch,n,fate,seconds,used,metres,hour,back` shows the n-th of them.
 
 `tests/loose.rs` plays too: it runs into everything in many worlds, and nobody may get stuck or end up
 inside a wall, and what is seen must be hard.
