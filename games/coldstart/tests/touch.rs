@@ -42,7 +42,11 @@ fn every_line_is_used_with_the_button() {
         let all = all_near(&mut g, IVec2::ZERO, 11);
         left.retain(|what| {
             let row = what.row();
-            for (spot, t) in all.iter().filter(|(_, t)| t.what == *what && t.part.is_none()).take(14) {
+            for (spot, t) in all.iter().filter(|(_, t)| t.what == *what && (t.part.is_none() || *what == Touchy::Scarecrow)).take(14) {
+                // What is in it comes first: it has all been taken out.
+                let (aim, day) = (t.aim(), g.day());
+                let holds: Vec<u16> = g.places.chunk(spot.0).holds.iter().enumerate().filter(|(_, h)| h.at.distance(aim) < 3.0).map(|(n, _)| n as u16).collect();
+                g.places.changed.entry(spot.0).or_default().opened.extend(holds.into_iter().map(|n| (n, day)));
                 if !stands_before(&mut g, *spot) { continue }
                 g.hero.life.bag.put(heap(Stuff::Token, 9));
                 let mut heard = presses(&mut g, false);
@@ -79,10 +83,13 @@ fn every_line_is_used_with_the_button() {
 #[test]
 fn a_shot_does_what_the_table_says() {
     let mut left: Vec<Touchy> = TABLE.iter().filter(|r| r.hit != Does::Speaks).map(|r| r.what).collect();
+    // What is only ever a second place at something else is not shot at by itself.
+    let mut alone = std::collections::HashSet::new();
     for seed in [44, 5, 7] {
     if left.is_empty() { break }
     let mut g = game(seed);
     let all = all_near(&mut g, IVec2::ZERO, 11);
+    alone.extend(all.iter().filter(|(_, t)| !t.twin).map(|(_, t)| t.what));
     left.retain(|what| {
         for (spot, t) in all.iter().filter(|(_, t)| t.what == *what && !t.twin).take(14) {
             let aim = g.touch_at(*spot, t);
@@ -107,7 +114,7 @@ fn a_shot_does_what_the_table_says() {
         true
     });
     }
-    left.retain(|w| !matches!(w, Touchy::Hollow | Touchy::HandBell));
+    left.retain(|w| !matches!(w, Touchy::Hollow | Touchy::HandBell) && alone.contains(w));
     for w in &left { says_why(*w) }
     assert!(left.is_empty(), "no shot meets {left:?}");
 }

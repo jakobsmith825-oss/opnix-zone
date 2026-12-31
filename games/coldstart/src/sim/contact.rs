@@ -169,7 +169,7 @@ pub struct Lies {
 }
 
 /// What is larger than this is a place and not a thing (m).
-const LARGE: Vec3 = Vec3::new(3.4, 3.2, 3.4);
+const LARGE: Vec3 = Vec3::new(4.9, 3.2, 4.9);
 /// How far outside of its box the place may be where something was said to be (m).
 const BESIDE: f32 = 0.35;
 /// Of what was not put down by itself: what lies as near as this to it is part of it, if it is no larger than that (m).
@@ -227,9 +227,15 @@ pub fn settle(c: &mut Chunk) {
     c.lies = Lies { holds, stations, touches, lamps };
 }
 
+/// What begins higher above its foot than this is out of reach: it is used from below (m).
+const OVERHEAD: f32 = 4.0;
+/// Half of what is looked at instead, about the place where one would lay hands on it (m).
+const BELOW: Vec3 = Vec3::new(0.75, 1.0, 0.75);
+
 /// The box of what is drawn by itself, from its own shape.
 fn own_box(t: &Touch) -> Section {
     let turn = Quat::from_rotation_y(t.yaw);
+    if pivot(t.what)[1] > OVERHEAD { return Section { at: t.foot + Vec3::Y * BELOW.y, turn, half: BELOW } }
     let (lo, hi) = shape(t.what, t.look).bounds().unwrap_or((Vec3::splat(-ABOUT), Vec3::splat(ABOUT)));
     Section { at: t.foot + turn * (Vec3::from(pivot(t.what)) + (lo + hi) / 2.0), turn, half: ((hi - lo) / 2.0).max(Vec3::splat(LEAST)) }
 }
