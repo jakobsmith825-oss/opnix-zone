@@ -35,6 +35,7 @@ pub mod cost;
 pub mod economy;
 pub mod flush;
 pub mod forge;
+pub mod handling;
 pub mod history;
 pub mod kit;
 pub mod letters;

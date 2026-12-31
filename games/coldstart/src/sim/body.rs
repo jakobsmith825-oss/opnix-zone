@@ -216,6 +216,10 @@ pub struct Arms {
     pub fills: f32,
     pub jammed: bool,
     pub shots: u32,
+    /// The reload was begun with nothing in it: its action has to be worked at the end.
+    pub empty: bool,
+    /// What the shots do to the aim.
+    pub climb: oz_core::handling::Climb,
 }
 
 impl Arms {
