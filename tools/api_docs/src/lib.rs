@@ -21,9 +21,13 @@ pub fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// A page for every crate in `crates/`, and `README.md`, which lists all of their modules.
+/// Crates that stand elsewhere: their names, and where they are.
+const OTHERS: &[(&str, &str)] = &[("gos_core", "gos-engine/core")];
+
+/// A page for every crate in `crates/` and of [`OTHERS`], and `README.md`, which lists all of their modules.
 pub fn pages() -> Vec<Page> {
-    let mut crates: Vec<PathBuf> = std::fs::read_dir(repository().join("crates")).expect("the crates folder").filter_map(|entry| Some(entry.ok()?.path())).filter(|path| path.join("src/lib.rs").exists()).collect();
+    let mut crates: Vec<(String, PathBuf)> = std::fs::read_dir(repository().join("crates")).expect("the crates folder").filter_map(|entry| Some(entry.ok()?.path())).filter(|path| path.join("src/lib.rs").exists())
+        .map(|path| (path.file_name().expect("a crate has a name").to_string_lossy().into_owned(), path)).chain(OTHERS.iter().map(|(name, folder)| (name.to_string(), repository().join(folder)))).collect();
     crates.sort();
     let mut index = String::from(
         "# Engine API\n\nGenerated from the source by `cargo run -p api_docs`; do not edit by hand.\n\
@@ -31,8 +35,7 @@ pub fn pages() -> Vec<Page> {
          game could want it, add it to the engine (see `AGENTS.md`).\n",
     );
     let mut pages = Vec::new();
-    for folder in crates {
-        let name = folder.file_name().expect("a crate has a name").to_string_lossy().into_owned();
+    for (name, folder) in crates {
         let root = Module::read(name.clone(), &folder.join("src/lib.rs"), &folder.join("src"));
         let _ = write!(index, "\n## [`{name}`]({name}.md)\n\n{}\n\n", first_paragraph(&root.documentation));
         let mut markdown = format!("# `{name}`\n\nGenerated from the source by `cargo run -p api_docs`; do not edit by hand.\n");

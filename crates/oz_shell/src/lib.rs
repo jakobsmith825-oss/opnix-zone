@@ -7,6 +7,7 @@
 pub mod curtain;
 pub mod fit;
 pub mod frame;
+pub mod outside;
 #[cfg(feature = "profile")]
 pub mod profile;
 pub mod shared;
