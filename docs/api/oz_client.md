@@ -3389,6 +3389,8 @@ pub enum Act {
     Order(PlayerCommand),
     Place(u16),
     Page(usize),
+    /// Battlefield, while down: back into it, at the place that is chosen.
+    DeployNow,
     Weapon(i32),
     Class(u8, i32),
     Deploy,
@@ -4851,6 +4853,12 @@ pub const BUY: usize = 1;
 ```rust
 pub const MAP: usize = 2;
 ```
+
+```rust
+pub struct Going(pub bool);
+```
+
+Down in a battle: has the player said that they want back in?
 
 ```rust
 pub struct WarMenuPlugin;

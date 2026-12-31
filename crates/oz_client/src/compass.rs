@@ -42,7 +42,7 @@ const LANES: [f32; 2] = [32.0, 46.0];
 
 const BACK: Color = Color::srgba(0.02, 0.04, 0.06, 0.74);
 /// Fainter under the names, but dark enough to read them on against any sky.
-const NAMES_BACK: Color = Color::srgba(0.02, 0.04, 0.06, 0.68);
+const NAMES_BACK: Color = Color::srgba(0.02, 0.04, 0.06, 0.70);
 const LINE: Color = Color::srgba(0.80, 0.86, 0.86, 0.55);
 const NOBODY: Color = Color::srgb(0.82, 0.84, 0.86);
 /// What teammates mark.

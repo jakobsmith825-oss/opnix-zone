@@ -25,7 +25,7 @@ const PAGES: [&str; 3] = ["BUILD", "BUY", "MAP AND DEPLOYMENT"];
 /// The battle map's side on screen.
 const SIDE: f32 = 540.0;
 /// Most places to come back at that the list beside the map has room for.
-const LISTED: usize = 14;
+const LISTED: usize = 12;
 /// With more than this many in it, the lines that explain them give way.
 const EXPLAINED: usize = 9;
 /// And most friends in it: the others are on the map.
@@ -34,9 +34,36 @@ const DOTS: usize = 128;
 /// How much of a friend's name is on the map.
 const NAME_LETTERS: usize = 10;
 
+/// How long after going down the map comes up: a look at what happened first.
+const LOOK_SECONDS: f32 = 1.3;
+/// Whoever does not say DEPLOY comes back by itself after this long past the respawn delay.
+const DECIDE_SECONDS: f32 = 45.0;
+/// From here on it is counted down.
+const HURRY_SECONDS: f32 = 10.0;
+/// With less than this to go the respawn delay is over, and only waits for you.
+pub(crate) const READY: f32 = 0.01;
+
+/// Down in a battle: has the player said that they want back in?
+#[derive(Resource, Default)]
+pub struct Going(pub bool);
+
+/// Being down, on this machine.
+#[derive(Default)]
+struct Down {
+    /// The map has come up for this death.
+    shown: bool,
+    seconds: f32,
+    jump_was: bool,
+}
+
 /// The line that counts down to coming back.
+
 #[derive(Component)]
 struct Countdown;
+
+/// How long the respawn has waited for the player to decide.
+#[derive(Resource, Default)]
+struct Waited(f32);
 
 /// A friend on the map, by name: also moved every frame.
 #[derive(Component)]
@@ -50,7 +77,7 @@ pub struct WarMenuPlugin;
 
 impl Plugin for WarMenuPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<Going>().init_resource::<Waited>().add_systems(
             Update,
             actions
                 .in_set(ClientSet::Input)
@@ -105,24 +132,39 @@ fn actions(
     (killcam, spectate): (Res<crate::killcam::KillCam>, Res<crate::spectate::Spectate>),
     mut events: MessageReader<ActEvent>,
     mut orders: MessageWriter<CommandEvent>,
-    // Whether the map has come up for this death, how long ago it was, and what the page showed.
-    mut dead: Local<(bool, f32)>,
-    mut last: Local<Option<(u16, u16, bool, Vec<u16>, Vec<(u8, bool)>, Vec<(u8, bool, bool)>)>>,
+    mut down: Local<Down>,
+    (mut going, mut waited, focused, mut request): (ResMut<Going>, ResMut<Waited>, Res<ui::Focused>, ResMut<ui::FocusRequest>),
+    // What the page showed.
+    mut last: Local<Option<(u16, u16, (bool, bool), Vec<u16>, Vec<(u8, bool)>, Vec<(u8, bool, bool)>)>>,
     time: Res<Time>,
 ) {
     let Ok((me, health)) = me.single() else { return };
     let alive = health.alive();
     if alive {
-        if dead.0 && matches!(*screen, Screen::Field { page: MAP }) {
+        if down.shown && matches!(*screen, Screen::Field { page: MAP }) {
             *screen = Screen::None;
         }
-        *dead = (false, 0.0);
+        *down = Down::default();
+        (going.0, waited.0) = (false, 0.0);
     } else if state.phase == Phase::Live && !spectate.observing {
         // The map comes up once there has been a look at what happened.
-        dead.1 += time.delta_secs();
-        if !dead.0 && dead.1 > 1.3 && !killcam.holds_respawn() && *screen == Screen::None {
-            dead.0 = true;
+        down.seconds += time.delta_secs();
+        let watching = killcam.holds_respawn();
+        if !down.shown && down.seconds > LOOK_SECONDS && !watching && matches!(*screen, Screen::None | Screen::Field { .. }) {
+            down.shown = true;
             *screen = Screen::Field { page: MAP };
+            dirty.0 = true;
+            // Whoever does not care where only has to press.
+            request.0 = Some(Act::DeployNow);
+        }
+        if me.respawn < READY && !watching {
+            waited.0 += time.delta_secs();
+        }
+        // With the map put away: jump goes. (Not the press that ended the kill cam.)
+        let jump = controls.jump && !down.jump_was && *screen == Screen::None && down.shown && !watching;
+        down.jump_was = controls.jump;
+        if jump || waited.0 > DECIDE_SECONDS {
+            going.0 = true;
         }
     }
     let Screen::Field { page } = *screen else {
@@ -140,10 +182,14 @@ fn actions(
         *screen = Screen::None;
         return;
     }
-    let now = (state.war.funds(me.id), state.war.deploy_choice(me.id), alive, deploy_choices(&state, me.team.min(1)), state.obj.points.iter().map(|p| (p.owner, p.contested)).collect::<Vec<_>>(), friends(&state, me.team, me.id).map(|r| (r.id, r.alive && !state.is_downed(r.id), state.war.seat(r.id).is_some())).collect::<Vec<_>>());
+    let now = (state.war.funds(me.id), state.war.deploy_choice(me.id), (alive, going.0), deploy_choices(&state, me.team.min(1)), state.obj.points.iter().map(|p| (p.owner, p.contested)).collect::<Vec<_>>(), friends(&state, me.team, me.id).map(|r| (r.id, r.alive && !state.is_downed(r.id), state.war.seat(r.id).is_some())).collect::<Vec<_>>());
     if last.as_ref() != Some(&now) {
         if last.is_some() {
             dirty.0 = true;
+            // Friends come and go in the list: stay on what was chosen in it.
+            if request.0.is_none() {
+                request.0 = focused.0.clone();
+            }
         }
         *last = Some(now);
     }
@@ -162,7 +208,12 @@ fn actions(
             Act::Raise(_) => {
                 orders.write(CommandEvent { player: me.id, command: PlayerCommand::War(WarOrder::Build { kind: WorkKind::Sandbags, at: Vec3::ZERO, turn: 0 }) });
             }
+            Act::DeployNow if !alive => going.0 = true,
             Act::Order(command @ PlayerCommand::War(war)) => {
+                // The place that is chosen already, once more: go. Another: there is time again.
+                if let (WarOrder::Deploy(choice), false) = (war, alive) {
+                    going.0 = *choice == state.war.deploy_choice(me.id);
+                }
                 orders.write(CommandEvent { player: me.id, command: command.clone() });
                 // A strike is aimed with the killstreak key; get out of its way.
                 if matches!(war, WarOrder::Buy(_)) && state.war.funds(me.id) < 20 {
@@ -184,7 +235,7 @@ pub(crate) fn build(
     dirty: Res<UiDirty>,
     state: Option<Res<MatchState>>,
     map: Option<Res<Map>>,
-    (controls, settings): (Res<Controls>, Res<Settings>),
+    (controls, settings, going): (Res<Controls>, Res<Settings>, Res<Going>),
     me: Query<(&Player, &Health), With<LocalPlayer>>,
     images: Query<(&MinimapImage, &ImageNode)>,
 ) {
@@ -198,7 +249,7 @@ pub(crate) fn build(
     let wallet = format!("{funds} SUPPLIES");
     let mut order = Order::default();
     let order = &mut order;
-    let subtitle = if health.alive() { "SUPPLIES COME IN FOR KILLS, CAPTURES, WRECKED ARMOUR AND EVERY POINT YOUR SIDE HOLDS" } else { "PICK WHERE YOU COME BACK" };
+    let subtitle = if health.alive() { "SUPPLIES COME IN FOR KILLS, CAPTURES, WRECKED ARMOUR AND EVERY POINT YOUR SIDE HOLDS" } else { "PICK WHERE YOU COME BACK, THEN DEPLOY. PRESS A PLACE TWICE TO GO AT ONCE" };
     let width = if page == BUILD { 860.0 } else { 1010.0 };
     shop_ui::window(&mut commands, width, "FIELD ORDERS", subtitle, &wallet, |body| {
         shop_ui::tabs(body, order, &PAGES, page, Act::Page);
@@ -239,6 +290,9 @@ pub(crate) fn build(
                     let chosen = if choices.contains(&chosen) { chosen } else { deploy::AUTO };
                     let act = |c: u16| Act::Order(PlayerCommand::War(WarOrder::Deploy(c)));
                     split.spawn(Node { width: Val::Px(410.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), ..default() }).with_children(|list| {
+                        if !health.alive() {
+                            ui::primary(list, order, if going.0 { "DEPLOYING" } else { "DEPLOY" }, Act::DeployNow, Val::Percent(100.0), IVec2::ZERO);
+                        }
                         shop_ui::section(list, "WHERE YOU COME BACK");
                         let long = listed.clone().count() > EXPLAINED;
                         for c in listed {
@@ -295,12 +349,25 @@ pub(crate) fn build(
     });
 }
 
+/// What the map says about coming back.
+fn wait_line(respawn: f32, going: bool, waited: f32) -> String {
+    let left = DECIDE_SECONDS - waited;
+    match (respawn < READY, going) {
+        (false, false) => format!("READY IN {:.0}", respawn.ceil()),
+        (false, true) => format!("DEPLOYING IN {:.0}", respawn.ceil()),
+        (true, true) => "DEPLOYING".into(),
+        (true, false) if left < HURRY_SECONDS => format!("DEPLOYS BY ITSELF IN {:.0}", left.max(0.0).ceil()),
+        (true, false) => "READY WHEN YOU ARE".into(),
+    }
+}
+
 /// The map's people and the countdown, every frame.
 fn live(
     state: Res<MatchState>,
     screen: Res<Screen>,
     players: Query<(&Player, &Transform, &Health, Has<LocalPlayer>)>,
     images: Query<&MinimapImage>,
+    (going, waited): (Res<Going>, Res<Waited>),
     mut dots: Query<(&Dot, &mut Node, &mut BackgroundColor, &mut Visibility)>,
     mut named: Query<(&Friend, &mut Node, &mut Visibility), Without<Dot>>,
     mut lines: Query<&mut Text, With<Countdown>>,
@@ -311,7 +378,7 @@ fn live(
     let (Some((me, _, health, _)), Some(image)) = (players.iter().find(|(.., local)| *local), images.iter().next()) else { return };
     let team = me.team.min(1);
     if let Ok(mut line) = lines.single_mut() {
-        crate::hud::set(&mut line.0, if health.alive() { "YOU ARE IN THE FIELD: THIS IS FOR NEXT TIME".to_string() } else { format!("BACK IN {:.0}", me.respawn.max(0.0).ceil()) });
+        crate::hud::set(&mut line.0, if health.alive() { "YOU ARE IN THE FIELD: THIS IS FOR NEXT TIME".to_string() } else { wait_line(me.respawn, going.0, waited.0) });
     }
     let friend = TEAM_COLORS[team as usize];
     let uav = state.uav[team as usize] > 0.0 || state.sweep[team as usize] > 0.0;
@@ -341,5 +408,20 @@ fn live(
         crate::hud::set(&mut node.width, Val::Px(*size));
         crate::hud::set(&mut node.height, Val::Px(*size));
         crate::hud::set(&mut color.0, *tint);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_map_says_what_it_waits_for() {
+        assert_eq!(wait_line(3.2, false, 0.0), "READY IN 4");
+        assert_eq!(wait_line(3.2, true, 0.0), "DEPLOYING IN 4");
+        assert_eq!(wait_line(0.001, false, 1.0), "READY WHEN YOU ARE");
+        assert_eq!(wait_line(0.001, false, DECIDE_SECONDS - 4.5), "DEPLOYS BY ITSELF IN 5");
+        // The host's own limit is only for a game that never says it.
+        const { assert!(DECIDE_SECONDS < oz_sim::player::CHOICE_HOLD) };
     }
 }

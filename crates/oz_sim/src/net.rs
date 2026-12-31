@@ -48,7 +48,7 @@ use std::{
     time::Duration,
 };
 
-pub const PROTOCOL: u32 = 47;
+pub const PROTOCOL: u32 = 48;
 /// How long the host remembers someone who dropped, so they can reconnect into the same seat.
 pub const REJOIN_WINDOW: f32 = 600.0;
 /// How far behind the host's clock clients play back remote entities.

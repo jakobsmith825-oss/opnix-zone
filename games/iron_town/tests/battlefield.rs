@@ -1285,6 +1285,23 @@ fn deploying_with_a_friend() {
     assert_eq!(f.war().seat(ME).map(|(v, _)| v.id), Some(car), "not in the friend's vehicle");
 }
 
+/// Whoever is still looking at the map stays down until they say so, but not for ever.
+#[test]
+fn coming_back_waits_for_the_choice() {
+    let mut f = Field::new();
+    f.with_mut::<PlayerInput>(ME, |i| i.choosing = true);
+    f.with_mut::<Health>(ME, |h| h.hp = 0.0);
+    f.step(20.0);
+    assert!(!f.alive(ME), "came back while still choosing");
+    f.with_mut::<PlayerInput>(ME, |i| i.choosing = false);
+    f.step(0.2);
+    assert!(f.alive(ME), "said deploy, and nothing happened");
+    f.with_mut::<PlayerInput>(ME, |i| i.choosing = true);
+    f.with_mut::<Health>(ME, |h| h.hp = 0.0);
+    f.step(oz_sim::player::CHOICE_HOLD + 12.0);
+    assert!(f.alive(ME), "stayed down for ever");
+}
+
 /// A battle between bots alone: they drive, shoot from vehicles, dig in and trade ground; nobody
 /// falls out of the world; and it runs well inside its frame.
 #[test]

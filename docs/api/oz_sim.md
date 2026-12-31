@@ -3744,7 +3744,7 @@ Clients spawn the same components the host has (`Enemy`, `Structure`,
 ...), so the presentation layer does not know or care which side it is on.
 
 ```rust
-pub const PROTOCOL: u32 = 47;
+pub const PROTOCOL: u32 = 48;
 ```
 
 ```rust
@@ -4875,6 +4875,8 @@ pub struct Player {
     /// Seconds the respawn has been held past its delay while this player watches their
     /// kill cam (see [`PlayerInput::watching`]).
     pub watch_hold: f32,
+    /// The same for deciding where to come back (see [`PlayerInput::choosing`]).
+    pub choice_hold: f32,
     /// Seconds since last damage (for regeneration).
     pub calm: f32,
     /// Seconds since the last (re)spawn.
@@ -5114,6 +5116,9 @@ pub struct PlayerInput {
     /// Down and watching the kill cam: the respawn waits for it to end (or be skipped), for
     /// at most [`KILLCAM_HOLD`] seconds past the respawn delay.
     pub watching: bool,
+    /// Down in a battle and still deciding where to come back: the respawn waits for that, for
+    /// at most [`CHOICE_HOLD`] seconds past the respawn delay.
+    pub choosing: bool,
     pub reload_mode: ReloadMode,
     /// Magnification selection on optics with more than one setting.
     pub zoom_step: u8,
@@ -5155,6 +5160,13 @@ pub const KILLCAM_HOLD: f32 = 8.0;
 ```
 
 Longest a respawn waits past its delay for a kill cam to finish.
+
+```rust
+pub const CHOICE_HOLD: f32 = 60.0;
+```
+
+Longest somebody can take to decide where to come back in a battle, past the respawn delay.
+Their own game sends them off by itself before that; this is for one that does not.
 
 ```rust
 pub fn cover_yaw(code: u8) -> Option<f32>
@@ -5797,7 +5809,7 @@ Lets through so many a second and no more, with some in hand for a quick row of 
 Bounded, versioned recordings taken from the authoritative simulation.
 
 ```rust
-pub const FORMAT_VERSION: u16 = 5;
+pub const FORMAT_VERSION: u16 = 6;
 ```
 
 ```rust
@@ -5891,7 +5903,7 @@ pub struct Recorder { /* private fields */ }
 Stream an authoritative match to a replay file on a background writer.
 
 ```rust
-pub const ARCHIVE_FORMAT_VERSION: u16 = 8;
+pub const ARCHIVE_FORMAT_VERSION: u16 = 9;
 ```
 
 Format 7: horde state gained boss rounds, special rounds and map quests. Older

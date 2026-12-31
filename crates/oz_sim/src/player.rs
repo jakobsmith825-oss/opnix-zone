@@ -268,6 +268,8 @@ pub struct Player {
     /// Seconds the respawn has been held past its delay while this player watches their
     /// kill cam (see [`PlayerInput::watching`]).
     pub watch_hold: f32,
+    /// The same for deciding where to come back (see [`PlayerInput::choosing`]).
+    pub choice_hold: f32,
     /// Seconds since last damage (for regeneration).
     pub calm: f32,
     /// Seconds since the last (re)spawn.
@@ -400,6 +402,7 @@ impl Player {
             team,
             respawn: 0.0,
             watch_hold: 0.0,
+            choice_hold: 0.0,
             calm: 0.0,
             life: 0.0,
             kills: 0,
@@ -735,6 +738,10 @@ pub struct PlayerInput {
     /// at most [`KILLCAM_HOLD`] seconds past the respawn delay.
     #[serde(default)]
     pub watching: bool,
+    /// Down in a battle and still deciding where to come back: the respawn waits for that, for
+    /// at most [`CHOICE_HOLD`] seconds past the respawn delay.
+    #[serde(default)]
+    pub choosing: bool,
     #[serde(default)]
     pub reload_mode: ReloadMode,
     /// Magnification selection on optics with more than one setting.
@@ -815,6 +822,10 @@ pub fn everyone_paused(mut state: ResMut<MatchState>, players: Query<(&PlayerInp
 
 /// Longest a respawn waits past its delay for a kill cam to finish.
 pub const KILLCAM_HOLD: f32 = 8.0;
+
+/// Longest somebody can take to decide where to come back in a battle, past the respawn delay.
+/// Their own game sends them off by itself before that; this is for one that does not.
+pub const CHOICE_HOLD: f32 = 60.0;
 
 /// The facing (yaw) of a body with its back to the wall, from [`PlayerInput::cover`].
 pub fn cover_yaw(code: u8) -> Option<f32> {
@@ -1716,6 +1727,11 @@ pub fn vitals(
             player.respawn = 1e-3;
             continue;
         }
+        if player.respawn <= 0.0 && rules.battle && input.choosing && player.choice_hold < CHOICE_HOLD && !state.over() {
+            player.choice_hold += dt;
+            player.respawn = 1e-3;
+            continue;
+        }
         if player.respawn <= 0.0 && !state.over() {
             respawn(&content, &map, &rules, &state, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
             if rules.pvp {
@@ -1770,6 +1786,7 @@ pub fn respawn(
 ) {
     player.respawn = 0.0;
     player.watch_hold = 0.0;
+    player.choice_hold = 0.0;
     player.life = 0.0;
     player.down_used = false;
     player.burn_time = 0.0;

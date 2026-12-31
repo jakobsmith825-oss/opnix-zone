@@ -642,6 +642,9 @@ degrees (`oz_core::worldgen::cover`).
     somebody built, a troop carrier - or **with a friend**: beside them, or in
     a free seat of what they are in. With enemies on top of them (or if they
     are down) you come back with another friend, or as near as is safe.
+    **Take your time**: once you are down the map stays up until you press
+    DEPLOY (or the chosen place once more; after 45 seconds you go by
+    yourself). Put the map away and jump deploys, too.
   * **Friends stay together**: up to eight people who join the same game are on
     one side (SWITCH TEAM in the lobby still changes that). A friend is a person,
     not a bot. Friends have a green of their own (white with BLUE / GOLD

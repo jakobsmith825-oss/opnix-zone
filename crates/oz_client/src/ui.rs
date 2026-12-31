@@ -208,6 +208,8 @@ pub enum Act {
     Order(PlayerCommand),
     Place(u16),
     Page(usize),
+    /// Battlefield, while down: back into it, at the place that is chosen.
+    DeployNow,
     Weapon(i32),
     // Loadout: which field (0 primary, 1 secondary, 2 perk, 3 gear) and the step.
     Class(u8, i32),
@@ -935,7 +937,7 @@ fn interact(
     let rank = |order: u32| orders.binary_search(&order).unwrap_or(0);
     let mut before = focus.0.min(orders.len() - 1);
     if let Some(wanted) = request.0.clone()
-        && let Some((_, clickable, ..)) = buttons.iter().find(|(_, clickable, ..)| clickable.act == wanted)
+        && let Some((_, clickable, ..)) = buttons.iter().find(|(_, clickable, ..)| clickable.act == wanted && clickable.order != NO_FOCUS)
     {
         before = rank(clickable.order);
         if editing.0.is_some() && focused.0.as_ref() == Some(&clickable.act) {
@@ -1139,6 +1141,21 @@ fn interact(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_on_a_map_does_not_take_the_cursor_from_its_row() {
+        let mut app = app();
+        let mut order = Order::default();
+        app.world_mut().commands().spawn(Node::default()).with_children(|sheet| {
+            map_button(sheet, Val::ZERO, Val::ZERO, "A", TEXT, false, Some(Act::Host));
+            button(sheet, &mut order, "BACK", Act::Back);
+            button(sheet, &mut order, "HOST", Act::Host);
+        });
+        app.update();
+        app.world_mut().resource_mut::<FocusRequest>().0 = Some(Act::Host);
+        press(&mut app, UiNav::default());
+        assert_eq!(app.world().resource::<Focused>().0, Some(Act::Host));
+    }
 
     #[test]
     fn everything_written_can_be_read() {
