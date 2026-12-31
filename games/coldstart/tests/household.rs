@@ -124,7 +124,8 @@ fn everybody_sees_the_same_programme() {
         let mut heard = (Vec::new(), Vec::new());
         for _ in 0..steps {
             calms(host);
-            guest.hero.at = host.hero.at;
+            // Side by side: two in one place step apart.
+            guest.hero.at = host.hero.at + Vec3::X * 1.2;
             for (up, _) in v.after(guest) { hosting.hear(host, guest.me, up) }
             host.step(&coldstart::sim::Input::default());
             heard.0.append(&mut said(&std::mem::take(&mut host.news)));
@@ -154,7 +155,7 @@ fn everybody_sees_the_same_programme() {
         guest.ask(Ask::Touch { chunk: s.0, n: s.1, how: How::Other, way: Vec2::Y });
         both(&mut host, &mut guest, 30);
     }
-    assert!(t.foot.distance(host.hero.at) < 6.0);
+    assert!(t.foot.distance(host.hero.at) < 6.0, "{} m off, at {} for {}: {:?}", t.foot.distance(host.hero.at), host.hero.at, t.foot, host.hero.down);
 }
 
 #[test]

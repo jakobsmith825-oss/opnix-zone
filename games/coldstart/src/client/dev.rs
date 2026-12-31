@@ -260,7 +260,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             let at = Vec3::new(p.x, g.places.ground(p.x, p.z), p.z);
             let gun = g.hero.life.guns[n % 2].and_then(|i| if let Item::Gun { seed, .. } = i { Some(seed) } else { None });
             let down = (n == 2).then_some(31.0);
-            g.mates.push(Mate { id: n as u8 + 1, name: who.into(), paint: n as u8 * 2 + 1, level: 12, at, down: down.is_some(), stories: false, back_to_back: false, since: 0.0, pose: Pose { at, yaw: g.hero.yaw + 2.6, health: 80.0 - 20.0 * n as f32, gun, down, lamp: n == 0, ..Pose::default() } });
+            g.mates.push(Mate { id: n as u8 + 1, name: who.into(), paint: n as u8 * 2 + 1, level: 12, at, down: down.is_some(), stories: false, back_to_back: false, since: 0.0, pose: Pose { at, yaw: g.hero.yaw + 2.6, health: 0.8 - 20.0 * n as f32, gun, down, lamp: n == 0, ..Pose::default() } });
         }
         let at = g.hero.at + Vec3::new(f.x, 0.4, f.y) * 9.0;
         g.pings.push(crate::sim::together::Pinged { who: 1, at, what: crate::sim::together::Pointed::Chest, left: 99.0 });
@@ -443,7 +443,7 @@ fn aboard(g: &mut Game, more: &[f32]) {
     for (n, seat) in (0..kind.facts().seats.len() as u8).filter(|s| *s != own).enumerate() {
         let who = n as u8 + 1;
         c.seats[usize::from(seat)] = Some(who);
-        let pose = Pose { at: g.hero.at, yaw: yaw + kind.place(seat).faces + at(8), health: 80.0, gun: gun.filter(|_| at(8) != 0.0), aim: f32::from(u8::from(at(8) != 0.0)), seat: Some((id, seat)), board: (at(7) > 0.0 && seat == 1).then(|| way(seat)), ..Pose::default() };
+        let pose = Pose { at: g.hero.at, yaw: yaw + kind.place(seat).faces + at(8), health: 0.8, gun: gun.filter(|_| at(8) != 0.0), aim: f32::from(u8::from(at(8) != 0.0)), seat: Some((id, seat)), board: (at(7) > 0.0 && seat == 1).then(|| way(seat)), ..Pose::default() };
         g.mates.push(Mate { id: who, name: ["WREN", "MOSS", "TIN"][n % 3].into(), paint: n as u8 * 2 + 1, level: 12, at: g.hero.at, down: false, stories: false, back_to_back: false, since: 0.0, pose });
     }
     g.cars.push(c);

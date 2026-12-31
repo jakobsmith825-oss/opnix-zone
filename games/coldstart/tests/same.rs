@@ -239,7 +239,7 @@ fn a_ride_a_fight_and_one_who_comes_late_look_the_same_to_all() {
         // Whoever sits in it is in it, on every screen, in every step.
         for g in t.all() {
             let c = g.cars.iter().find(|c| c.id == id).expect("it is there");
-            for m in &g.mates { if let Some((_, s)) = m.pose.seat { most = most.max(m.at.distance(c.sits_at(s))) } }
+            for m in &g.mates { if let Some((_, s)) = m.pose.seat { most = most.max(m.at.distance(c.rides_at(s, m.pose.board))) } }
         }
     }
     assert!(most < 0.01, "somebody is {most} m from their seat");
