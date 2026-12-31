@@ -375,6 +375,7 @@ fn happens(play: &mut Play, d: &mut Devices, frame: u32, more: &[f32]) {
         play.look = Vec2::new(g.hero.yaw, to.y.atan2(to.x.hypot(to.z)));
     }
     if at(2, -1.0) >= 0.0 && let Some(b) = use_it { if t == ANSWERED { d.press(b) } else if t == ANSWERED + 2 { d.release(b) } }
+}
 
 /// How many frames there are for each place of a tour.
 const TOUR_FRAMES: u32 = 40;
