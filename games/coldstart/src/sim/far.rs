@@ -149,6 +149,10 @@ impl Lines {
     pub fn shown_of(&self, who: Who) -> Option<f64> {
         self.guests.get(&who).and_then(Line::shown)
     }
+    /// The last place one of the guests told of, which is not shown yet.
+    pub(super) fn newest_of(&self, who: Who) -> Option<Vec3> {
+        self.guests.get(&who).and_then(Line::newest).map(|n| n.0.at)
+    }
     /// The car one has just got out of still comes to where the others have it.
     pub fn settles(&self, car: u32) -> bool {
         self.off.contains_key(&car) || self.drove.is_some_and(|d| d.0 == car)

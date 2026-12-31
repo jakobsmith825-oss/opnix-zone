@@ -21,6 +21,8 @@ use glam::{Vec2, Vec3};
 
 /// Out in the country, far from the fire at home.
 const FAR: Vec3 = Vec3::new(560.0, 0.0, 300.0);
+/// Steps after which what one does is seen by another guest: there, and on, each shown a little later.
+const SHOWN: usize = 16;
 
 /// One who keeps the world, and the others.
 struct Party { host: Game, hosting: Hosting, guests: Vec<(Game, Visiting, Input)> }
@@ -83,7 +85,7 @@ fn whoever_comes_last_is_seen_by_all() {
     assert_eq!(names(p.guest(3)), ["AL", "BO", "CY"]);
     // They are where they are, for each other as well as for whoever keeps the world.
     p.guest(3).move_to(FAR);
-    p.turns(8);
+    p.turns(SHOWN);
     let at = p.guest(3).hero.at;
     assert!(p.guest(1).mates.iter().any(|m| m.name == "DI" && m.at.distance(at) < 1.0));
     p.hosting.part(&mut p.host, 2);
@@ -224,7 +226,7 @@ fn a_car_out_of_sight_is_forgotten_and_found_again() {
     p.turns(6);
     assert!(car(p.guest(1), id).is_none(), "it stands where it stood");
     p.guest(1).move_to(there + Vec3::X * 6.0);
-    p.turns(6);
+    p.turns(SHOWN);
     let at = car(&p.host, id).expect("it").at;
     assert!(car(p.guest(1), id).is_some_and(|c| c.at.distance(at) < 1.0));
 }
@@ -242,8 +244,8 @@ fn one_goes_straight_into_a_friends_car_and_keeps_ones_seat() {
     p.guest(1).ask(Ask::Sit { car: id, seat: 0 });
     p.turns(6);
     assert_eq!(p.guest(1).hero.seat, Some((id, 0)));
-    // The other knows nothing of that car: it is far away.
-    assert!(car(p.guest(2), id).is_none());
+    // Somebody sits in it, so everybody knows where it is, however far away.
+    assert!(car(p.guest(2), id).is_some_and(|c| c.seats[0] == Some(1)));
     p.guest(2).go_to(1);
     p.turns(6);
     assert_eq!(p.guest(2).hero.seat, Some((id, 1)));
@@ -291,15 +293,24 @@ fn a_car_somebody_else_moves_goes_on_between_two_tellings() {
     let mut p = Party::new(&["BO"]);
     p.all_go_to(FAR);
     let id = p.car(FAR + Vec3::new(8.0, 0.3, 0.0));
-    p.turns(6);
-    let g = p.guest(1);
-    let from = { let c = g.cars.iter_mut().find(|c| c.id == id).expect("it"); c.seats[0] = Some(0); c.vel = Vec2::new(10.0, 0.0); c.at };
-    g.step(&Input::default());
-    let by = car(g, id).expect("it").at.x - from.x;
-    assert!((by - 10.0 * STEP).abs() < 0.01, "{by}");
+    p.host.ask(Ask::Sit { car: id, seat: 0 });
+    p.turns(SHOWN);
+    for c in &mut p.host.cars { if c.id == id { c.vel = Vec2::new(10.0, 0.0) } }
+    p.turns(SHOWN);
+    // As even as where it is driven: no step without it, none twice as long.
+    let mut last = car(p.guest(1), id).expect("it").at;
+    for _ in 0..30 {
+        p.turn();
+        let at = car(p.guest(1), id).expect("it").at;
+        let by = at.distance(last);
+        assert!(by > 2.0 * STEP && by < 14.0 * STEP, "{by}");
+        last = at;
+    }
     // With nothing heard for a while it does not go on for ever.
+    let g = p.guest(1);
+    let from = last;
     for _ in 0..600 { g.step(&Input::default()) }
-    assert!(car(g, id).expect("it").at.x - from.x < 4.0);
+    assert!(car(g, id).expect("it").at.distance(from) < 4.0);
 }
 
 #[test]
