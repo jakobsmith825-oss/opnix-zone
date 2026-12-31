@@ -9,6 +9,7 @@ use crate::sim::{
 };
 use oz_net::{
     ClientEvent, DEFAULT_PORT, HostEvent, PeerId,
+    doorway::Reach,
     lan::{Beacon, Finder},
     meet::{Attempt, Lobby, Progress},
     rendezvous::{Boards, pretty_code},
@@ -61,14 +62,22 @@ pub struct Door {
 
 impl Door {
     pub fn open(boards: Option<Boards>) -> std::io::Result<Self> {
+        Self::open_as(boards, None)
+    }
+    /// The same under a code of before.
+    pub fn open_as(boards: Option<Boards>, code: Option<&str>) -> std::io::Result<Self> {
         let home = boards.is_none();
         Ok(Self {
-            lobby: Lobby::open(if home { 0 } else { DEFAULT_PORT }, boards)?, beacon: if home { None } else { Beacon::bind() }, hosting: Hosting::default(), seats: Vec::new(), leaving: Vec::new(), inbox: Vec::new(), quiet: Vec::new(),
+            lobby: Lobby::open_as(if home { 0 } else { DEFAULT_PORT }, boards, code)?, beacon: if home { None } else { Beacon::bind() }, hosting: Hosting::default(), seats: Vec::new(), leaving: Vec::new(), inbox: Vec::new(), quiet: Vec::new(),
         })
     }
 
     pub fn code(&self) -> Option<String> {
         self.lobby.code().map(pretty_code)
+    }
+    /// Whether friends elsewhere would find the code now.
+    pub fn reach(&self) -> Reach {
+        self.lobby.reach()
     }
     pub fn invite(&self) -> Option<String> {
         self.lobby.invite()
@@ -248,7 +257,7 @@ impl Visit {
         if let Some(why) = &self.shut { return (Knock::Shut(why.clone()), game) }
         if self.visiting.is_some() { return (Knock::In, game) }
         let word = match self.attempt.progress() {
-            Progress::Failed(why) => return (Knock::Shut(format!("{why}.")), None),
+            Progress::Failed(why) => return (Knock::Shut(if why.ends_with('?') { why.into() } else { format!("{why}.") }), None),
             Progress::LookingUp => "LOOKING FOR THEM...",
             Progress::Connecting => "KNOCKING...",
             Progress::Connected => {

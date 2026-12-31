@@ -5,6 +5,8 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 const RANGE: f32 = 65.0;
+/// On a battlefield there is far more to point at.
+const WIDE_RANGE: f32 = 600.0;
 const COOLDOWN: f32 = 1.5;
 const ORDER_TIME: f32 = 12.0;
 
@@ -71,7 +73,7 @@ impl TeamSignals {
 pub fn send_signals(
     time: Res<Time>,
     state: Res<MatchState>,
-    map: Res<Map>,
+    (map, rules): (Res<Map>, Res<Rules>),
     statics: Res<Statics>,
     players: Query<(&Player, &Transform, &PlayerInput, &Health)>,
     solids: crate::around::Solids,
@@ -83,6 +85,7 @@ pub fn send_signals(
         return;
     }
     let now = time.elapsed_secs();
+    let range = if rules.battle { WIDE_RANGE } else { RANGE };
     for command in commands.read() {
         let PlayerCommand::Signal(signal) = command.command else { continue };
         let Some((player, transform, input, health)) = players.iter().find(|(player, ..)| player.id == command.player) else {
@@ -99,8 +102,8 @@ pub fn send_signals(
             if !direction.is_finite() {
                 continue;
             }
-            let reach = obstruction(&map, &statics, &solids, eye, direction, RANGE);
-            eye + direction * reach.clamp(0.0, RANGE)
+            let reach = obstruction(&map, &statics, &solids, eye, direction, range);
+            eye + direction * reach.clamp(0.0, range)
         } else {
             feet + Vec3::Y * 1.25
         };

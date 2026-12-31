@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "games/*", "tools/*"]
+members = ["crates/*", "games/*", "gos-engine/*", "tools/*"]
 exclude = ["vendor", "tools/playtest"]
 
 [workspace.package]
@@ -21,6 +21,7 @@ oz_engine = { path = "crates/oz_engine", default-features = false }
 oz_client = { path = "crates/oz_client" }
 oz_arcade = { path = "crates/oz_arcade", default-features = false }
 oz_brick = { path = "crates/oz_brick" }
+gos_core = { path = "gos-engine/core" }
 glam = { version = "0.33", features = ["serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
 bincode = "1.3"
