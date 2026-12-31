@@ -199,6 +199,95 @@ impl CarKind {
     pub fn place(self, seat: u8) -> &'static Place { let p = self.cabin().places; p.get(usize::from(seat)).unwrap_or(&p[0]) }
 }
 
+// ---- In and out ----
+
+/// The way somebody goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Way {
+    /// By the door of this seat: their own, or that of the one beside them if their own is blocked.
+    Door(u8),
+    /// From this seat over to theirs.
+    Across(u8),
+}
+
+/// Somebody on their way into a seat or out of it. All that is seen of it follows from this alone, on every
+/// machine: how they move, and how far the door is open.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Board {
+    /// From 0, where they stand outside, to 1, where they sit.
+    pub k: f32,
+    pub out: bool,
+    pub way: Way,
+    /// Where they stand or stood, and the way they look there, as the car sees it.
+    pub spot: Vec3,
+    pub yaw: f32,
+}
+
+/// Seconds it takes to get in by a door, on a saddle, over the side of a bed, and to the seat beside.
+const BY_DOOR: f32 = 0.78;
+const ASTRIDE: f32 = 0.70;
+const OVER_THE_SIDE: f32 = 1.0;
+const BESIDE: f32 = 0.55;
+/// Metres a second somebody takes the last steps to the door with.
+const STEPS_UP: f32 = 4.5;
+/// Metres from a seat's door up to which somebody walks to it; from farther off they are simply there.
+const WALKS_UP: f32 = 3.5;
+/// The parts of the way in at which a door begins to open, is wide open, begins to shut and is shut.
+const OPENS: [f32; 4] = [0.06, 0.27, 0.80, 0.985];
+
+fn eased(k: f32) -> f32 { let k = k.clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) }
+
+impl Board {
+    /// Somebody who stands there gets in.
+    pub fn into(kind: CarKind, seat: u8, spot: Vec3, yaw: f32) -> Self {
+        let to = kind.stands(seat, spot.x);
+        let near = spot.distance(to) < WALKS_UP && (kind == CarKind::Bike || spot.x * to.x > 0.0);
+        Self { k: 0.0, out: false, way: Way::Door(seat), spot: if near { spot } else { to }, yaw }
+    }
+    /// The part of the way that is only steps up to the door, and how long all of it takes.
+    pub fn takes(&self, kind: CarKind) -> (f32, f32) {
+        let Way::Door(door) = self.way else { return (0.0, BESIDE) };
+        let walks = self.spot.with_y(0.0).distance(kind.stands(door, self.spot.x)) / STEPS_UP;
+        let long = match kind.place(door).space { Space::Bed => OVER_THE_SIDE, Space::Saddle => ASTRIDE, _ => BY_DOOR };
+        (walks / (walks + long), walks + long)
+    }
+    /// So many seconds further. Returns whether that is all of it.
+    pub fn goes(&mut self, kind: CarKind, dt: f32) -> bool {
+        let by = dt / self.takes(kind).1;
+        self.k = (self.k + if self.out { -by } else { by }).clamp(0.0, 1.0);
+        self.k == if self.out { 0.0 } else { 1.0 }
+    }
+    /// How far into the way through the door itself they are.
+    pub fn through(&self, kind: CarKind) -> f32 { let walks = self.takes(kind).0; ((self.k - walks) / (1.0 - walks)).clamp(0.0, 1.0) }
+    /// How far they have opened the door of that seat.
+    pub fn opens(&self, kind: CarKind, door: u8) -> f32 {
+        if self.way != Way::Door(door) || !kind.doors().get(usize::from(door)).is_some_and(|d| d.inside) { return 0.0 }
+        let (k, o) = (self.through(kind), OPENS);
+        eased((k - o[0]) / (o[1] - o[0])) * eased((o[3] - k) / (o[3] - o[2]))
+    }
+}
+
+impl CarKind {
+    /// Where one stands to get in by that seat's door, on the ground beside it. `side` tells which side of a
+    /// bike.
+    pub fn stands(self, door: u8, side: f32) -> Vec3 {
+        let Some(d) = self.doors().get(usize::from(door)) else { return Vec3::X };
+        let p = self.place(door);
+        let out = d.mid.x.signum();
+        match p.space {
+            Space::Saddle => v(if side > 0.0 { 0.52 } else { -0.52 }, 0.0, p.hips.z + 0.02),
+            Space::Bed => v(d.mid.x + out * 0.50, 0.0, p.hips.z),
+            // Clear of the door as it swings, or of the one that slides.
+            _ => v(d.mid.x + out * 0.54, 0.0, if matches!(d.hinge, Hinge::Slides { .. }) { p.hips.z - 0.10 } else { d.mid.z + d.half.z + 0.34 }),
+        }
+    }
+    /// Those who sit beside, in the same space.
+    pub fn beside(self, seat: u8) -> impl Iterator<Item = u8> {
+        let space = self.place(seat).space;
+        (0..self.cabin().places.len() as u8).filter(move |n| *n != seat && self.place(*n).space == space)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

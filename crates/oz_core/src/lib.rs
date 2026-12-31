@@ -34,6 +34,7 @@ pub mod economy;
 pub mod flush;
 pub mod forge;
 pub mod history;
+pub mod inside;
 pub mod kit;
 pub mod letters;
 pub mod legible;
