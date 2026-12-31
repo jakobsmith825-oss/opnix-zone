@@ -28,6 +28,9 @@ pub fn find(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks:
 
 /// Metres to the side at which a narrow place is tried as well.
 const SQUEEZES: f32 = 0.33;
+/// Metres from the middle of a window within which somebody is in its frame, and how tall they are there.
+const IN_THE_FRAME: f32 = 0.5;
+const SMALL: f32 = 1.2;
 /// How often within a metre somebody may sink onto a lower tread.
 const TREADS: usize = 4;
 
@@ -75,6 +78,20 @@ pub fn find_within(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, 
             let across = if g.half.x < g.half.z { Vec2::X } else { Vec2::Y };
             let side = if off.dot(across) < 0.0 { -1.0 } else { 1.0 };
             let place = |k: f32| { let q = Vec2::new(g.mid.x, g.mid.z) + across * k; Vec3::new(q.x, at.y, q.y) };
+            // In the frame itself nobody stands upright, and both sides are the way out.
+            if !g.door && off.dot(across).abs() < IN_THE_FRAME && off.dot(across.perp()).abs() < g.half.x.max(g.half.z) {
+                for out in [place(0.8), place(-0.8)] {
+                    let (got, _) = places.walk(at, Vec2::new(out.x - at.x, out.z - at.z), wide * 0.6, SMALL.min(tall), STEP);
+                    if Vec2::new(got.x - out.x, got.z - out.z).length() > 0.3 { continue }
+                    let floor = places.support(got + Vec3::Y * 0.1, wide * 0.6, STEP);
+                    let out = Vec3::new(got.x, floor, got.z);
+                    let (next, cost) = (key(out), cost + 1.0);
+                    if next == k || at.y - floor > 3.2 || places.blocked(out + Vec3::Y * 0.05, wide * 0.6, tall - 0.3).is_some() || seen.get(&next).is_some_and(|o| o.cost <= cost) { continue }
+                    seen.insert(next, Seen { at: out, cost, from: Some(k), through: None });
+                    open.push(Reverse((((cost + guess(out)) * 100.0) as u32, next.to_array())));
+                }
+                continue;
+            }
             let (before, mut past) = (place(side * 0.8), place(-side * 0.8));
             if places.blocked(before + Vec3::Y * STEP, wide * 0.6, tall - STEP).is_some() { continue }
             // One may be near it with a wall in between, as on a stair that goes up beside the door.
@@ -243,6 +260,17 @@ mod tests {
         let way = find_within(&places, from, to, 0.3, 1.78, true, UP_A_TOWER);
         let ends = way.points.last().copied().unwrap_or(from);
         assert!(ends.distance(to) < 1.4, "it ends at {ends}");
+    }
+
+    #[test]
+    fn whoever_sits_in_a_window_gets_out_of_it() {
+        // Bent down in the frame there was no way to either side, and they sat there for days.
+        let mut places = Places::new(3);
+        let home = Vec3::new(32.0, 0.0, 32.0);
+        for x in -1..=1 { for z in -1..=1 { places.chunk(super::super::world::chunk_of(home) + glam::IVec2::new(x, z)); } }
+        let frames: Vec<_> = places.made.values().flat_map(|k| &k.gates).filter(|g| !g.door && g.mid.y < 2.5).map(|g| g.mid - Vec3::Y * (g.half.y - 0.01)).collect();
+        let out = frames.iter().filter(|f| find(&places, **f, **f + Vec3::new(9.0, -1.0, 9.0), 0.3, 1.78, true).points.len() > 1).count();
+        assert!(frames.len() > 20 && out * 100 > frames.len() * 95, "{out} of {}", frames.len());
     }
 
     #[test]
