@@ -164,4 +164,37 @@ mod tests {
         }
         assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
     }
+
+    /// What is outlined is what is there: the box of every part of a car lies on what is drawn of it, on every side.
+    #[test]
+    fn every_outline_lies_on_what_is_drawn() {
+        use crate::{client::vehicles::Stands, sim::{car::Part as Lid, contact::{CarPart, car_parts}}};
+        use oz_core::model::{Paint, part_points};
+        /// Metres an outline may be off what it is round, and what of a door stands out beside the glass: a mirror.
+        const OFF: f32 = 0.045;
+        const MIRROR: f32 = 0.20;
+        let mut wrong = Vec::new();
+        for kind in CarKind::ALL {
+            let ends = |bit: Bit| -> Vec<(Vec3, Vec3)> {
+                let (at, q) = bit.at(kind, &Stands::default());
+                bit.model(kind, Paint::Teal, false).parts.iter().map(|p| part_points(p).into_iter().map(|p| at + q * p).fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)))).collect()
+            };
+            for (part, s) in car_parts(kind) {
+                let lid = |l: Lid| kind.panels().iter().enumerate().filter(|(_, p)| p.part == l).map(|(n, _)| Bit::Panel(n as u8)).collect::<Vec<_>>();
+                let own = match part { CarPart::Door(n) => vec![Bit::Door(n)], CarPart::Back => lid(Lid::Back), CarPart::Bonnet => lid(Lid::Bonnet), CarPart::Cap => lid(Lid::Cap) };
+                let (lo, hi) = (s.at - s.half, s.at + s.half);
+                let mut drawn: Vec<_> = own.into_iter().flat_map(ends).collect();
+                let beside = if matches!(part, CarPart::Door(_)) { Vec3::X * MIRROR } else { Vec3::ZERO };
+                // Nothing of it is outside of its line.
+                for (a, b) in &drawn { if (lo - OFF - beside).cmpgt(*a).any() || (hi + OFF + beside).cmplt(*b).any() && !(kind == CarKind::Bike && part == CarPart::Back) { wrong.push(format!("{kind:?} {part:?}: {a:.2} to {b:.2} is outside of {lo:.2} to {hi:.2}")) } }
+                // What does not open is part of the body: the side of a bed, a saddle, an engine that lies bare, bags.
+                if drawn.is_empty() || kind == CarKind::Bike { drawn.extend(ends(Bit::Body)) }
+                let within: Vec<_> = drawn.iter().filter(|(a, b)| a.cmplt(hi).all() && b.cmpgt(lo).all()).collect();
+                let (a, b) = within.iter().fold((Vec3::MAX, Vec3::MIN), |(x, y), (a, b)| (x.min(*a), y.max(*b)));
+                if (a - OFF).cmpgt(lo).any() || (b + OFF).cmplt(hi).any() { wrong.push(format!("{kind:?} {part:?}: outlined from {lo:.2} to {hi:.2}, drawn from {a:.2} to {b:.2}")) }
+            }
+            assert!(car_parts(kind).iter().any(|p| p.0 == CarPart::Cap), "{kind:?} has no cap");
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 }

@@ -10,7 +10,7 @@ use super::{
     places::Struck,
     touch::{Spot, Touch},
 };
-use crate::data::{touch::{Drawn, Touchy}, touch_shapes::{pivot, shape}};
+use crate::data::{cabins::BAGS, touch::{Drawn, Touchy}, touch_shapes::{pivot, shape}};
 use glam::{IVec2, Quat, Vec3};
 use oz_core::model::Part;
 
@@ -97,6 +97,8 @@ pub fn car_parts(kind: CarKind) -> Vec<(CarPart, Section)> {
         let mut leaves = kind.panels().iter().filter(|p| p.part == is);
         let Some(first) = leaves.next() else { continue };
         let (lo, hi) = leaves.fold((first.mid - first.half, first.mid + first.half), |(lo, hi), p| (lo.min(p.mid - p.half), hi.max(p.mid + p.half)));
+        // On a bike it is all that hangs there, and not only the lid of it.
+        let (lo, hi) = if kind == CarKind::Bike && part == CarPart::Back { (lo.min(BAGS[0]), hi.max(BAGS[1])) } else { (lo, hi) };
         all.push((part, Section::square((lo + hi) / 2.0, thick((hi - lo) / 2.0))));
     }
     all

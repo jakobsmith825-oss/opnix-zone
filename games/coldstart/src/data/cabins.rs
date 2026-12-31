@@ -166,14 +166,16 @@ static TRUCK: Cabin = Cabin {
     wheel: Wheel { mid: v(-0.55, 1.825, -1.925), leans: 0.55, round: 0.19, turns: 1.25 },
     roof: 2.45,
 };
+/// From where to where the box and the bags reach that hang behind on a bike, under the lid of [`Part::Back`].
+pub const BAGS: [Vec3; 2] = [v(-0.18, 0.58, 0.86), v(0.18, 1.0, 1.08)];
 static BIKE: Cabin = Cabin {
     places: &[
         Place { hips: v(0.0, 0.93, 0.20), faces: 0.0, leans: -0.35, floor: 0.36, apart: 0.21, ahead: 0.08, space: Space::Saddle },
         Place { hips: v(0.0, 0.98, 0.66), faces: 0.0, leans: -0.10, floor: 0.44, apart: 0.25, ahead: 0.16, space: Space::Saddle },
     ],
     doors: &[
-        Door { seat: 0, mid: v(0.0, 0.86, 0.08), half: v(0.17, 0.16, 0.33), hinge: Hinge::Stays, inside: false },
-        Door { seat: 1, mid: v(0.0, 0.88, 0.64), half: v(0.17, 0.12, 0.22), hinge: Hinge::Stays, inside: false },
+        Door { seat: 0, mid: v(0.0, 0.835, 0.19), half: v(0.105, 0.075, 0.24), hinge: Hinge::Stays, inside: false },
+        Door { seat: 1, mid: v(0.0, 0.885, 0.65), half: v(0.115, 0.075, 0.20), hinge: Hinge::Stays, inside: false },
     ],
     panels: &[
         Panel { part: Part::Bonnet, mid: v(0.0, 0.50, 0.0), half: v(0.15, 0.17, 0.22), hinge: Hinge::Stays },

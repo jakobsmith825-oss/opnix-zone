@@ -2,7 +2,7 @@
 //! parts that move: doors, lids, wheels, what one steers with and what one treads on. Built round the
 //! numbers in [`crate::data::cabins`], so that people fit into it.
 
-use crate::{data::cabins::{CUSHION, Door, Hinge, Part, Place, SADDLE, Space}, sim::chunk::CarKind};
+use crate::{data::cabins::{BAGS, CUSHION, Door, Hinge, Part, Place, SADDLE, Space}, sim::chunk::CarKind};
 use super::ride::How;
 use glam::{Quat, Vec3};
 use oz_core::model::{BlockModel, Paint as P};
@@ -195,7 +195,9 @@ pub fn hull(kind: CarKind, paint: P, worn: bool) -> BlockModel {
                 // Pegs, one's own and those behind.
                 .segment(P::Iron, [-0.27, one.floor - 0.02, one.hips.z - one.ahead], [0.27, one.floor - 0.02, one.hips.z - one.ahead], 0.03).segment(P::Iron, [-0.31, two.floor - 0.02, two.hips.z - two.ahead], [0.31, two.floor - 0.02, two.hips.z - two.ahead], 0.028)
                 // What one has with one, in a box behind.
-                .slab(P::Oak, [-0.16, 0.86, 0.895], [0.16, 1.0, 1.075]).slabs(P::Canvas, [0.09, 0.58, 0.86], [0.18, 0.82, 1.06])
+                .slab(P::Oak, [-0.16, 0.86, 0.895], [0.16, 1.0, 1.075]).slabs(P::Canvas, [0.09, BAGS[0].y, BAGS[0].z], [BAGS[1].x, 0.82, 1.06])
+                // Straps round the bags beside it, with a buckle each.
+                .slabs(P::Walnut, [0.085, 0.76, BAGS[0].z - 0.006], [BAGS[1].x + 0.008, 0.785, 1.066]).slabs(P::Steel, [BAGS[1].x + 0.004, 0.752, 0.945], [BAGS[1].x + 0.014, 0.793, 0.975])
         }
     }
 }
@@ -300,7 +302,9 @@ pub fn panel(kind: CarKind, n: usize, paint: P, worn: bool) -> BlockModel {
         (Part::Back, CarKind::Truck) => b().slab(P::Wood, lo.to_array(), hi.to_array()).slabs(patch, [0.62, lo.y - 0.005, lo.z - 0.006], [0.70, hi.y + 0.01, hi.z + 0.008]).slab(P::Iron, [-0.10, hi.y - 0.10, hi.z - 0.004], [0.10, hi.y - 0.06, hi.z + 0.02]),
         (Part::Back, CarKind::Bike) => b().slab(P::Walnut, [lo.x, 1.0, lo.z - 0.005], [hi.x, 1.04, hi.z]).cylinder(P::Navy, [0.0, 1.085, l.mid.z], [0.10, l.half.x * 1.9, 0.10]).rotated([0.0, 0.0, 90.0]),
         (Part::Cap, CarKind::Bike | CarKind::Truck) => b().cylinder(P::Steel, l.mid.to_array(), [l.half.x * 1.8, l.half.y * 2.0, l.half.z * 1.8]).cube(P::Iron, [l.mid.x, hi.y + 0.005, l.mid.z], [l.half.x * 1.4, 0.018, 0.014]),
-        (Part::Cap, _) => b().slab(patch, lo.to_array(), [hi.x - 0.012, hi.y, hi.z]).slab(P::Steel, [hi.x - 0.016, l.mid.y - 0.015, hi.z - 0.05], [hi.x - 0.004, l.mid.y + 0.015, hi.z - 0.015]),
+        // A flap of bare metal with a red drop on it: it is to be found in the dark, whatever the car is painted.
+        (Part::Cap, _) => b().slab(P::Steel, lo.to_array(), [hi.x - 0.012, hi.y, hi.z]).slab(P::Dark, [hi.x - 0.016, lo.y + 0.018, lo.z + 0.018], [hi.x - 0.006, hi.y - 0.018, hi.z - 0.018])
+            .cube(P::Red, [hi.x - 0.004, l.mid.y - 0.008, l.mid.z], [0.008, 0.05, 0.05]).cube(P::Red, [hi.x - 0.005, l.mid.y + 0.024, l.mid.z], [0.008, 0.035, 0.022]),
     }
 }
 
