@@ -165,9 +165,10 @@ fn helped(game: &Game) -> Option<(u8, u8, f32)> {
         let by = game.mates.iter().filter(|m| !m.down && m.at.distance(game.hero.at) < 3.4).min_by(|a, b| a.at.distance(game.hero.at).total_cmp(&b.at.distance(game.hero.at)))?;
         return Some((by.id, game.me, game.hero.getting_up));
     }
-    let work = game.work.as_ref()?;
-    let Doing::Raise(who) = work.job else { return None };
-    Some((game.me, who, (work.t / work.long.max(0.1)).min(1.0)))
+    // It was begun with one press and goes on by itself.
+    let w = game.work.as_ref()?;
+    let Doing::Raise(who) = w.job else { return None };
+    Some((game.me, who, w.part()))
 }
 
 impl Walker {

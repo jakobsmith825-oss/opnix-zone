@@ -150,6 +150,9 @@ processor, on the thread that makes them, and what of it took how much (`stand`,
 `tests/budget.rs` fails when a step of the rules, a piece of land or a picture takes much more **work** than it did.
 What was learned from it is in `docs/PERFORMANCE.md`.
 
+`COLDSTART_LAWS=1` has the game look at every step whether the laws of the world hold (`src/laws.rs`: nobody in a wall, the
+dead on the ground, one seat for one) and write each that is broken to the log as an error. Put it on for every bot and film.
+
 How everybody on two legs moves is in `src/client/poses.rs` (what is held is placed first, then the palms reach for it), and where
 their feet are in `src/client/treads.rs` (a foot that is down stays where it is in the world). `src/client/sheet.rs` has a list of every
 motion there is, and its tests go through all of them picture by picture: hands on what they hold, no arm in a chest, elbows and knees the
