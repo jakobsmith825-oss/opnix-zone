@@ -12,6 +12,7 @@ audio = ["oz_arcade/audio"]
 oz_arcade.workspace = true
 oz_core.workspace = true
 oz_input.workspace = true
+serde.workspace = true
 bevy = { workspace = true, features = ["bevy_pbr", "bevy_render", "bevy_core_pipeline"] }
 
 [lints]

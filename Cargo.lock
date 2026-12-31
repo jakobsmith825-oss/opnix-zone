@@ -6868,6 +6868,7 @@ dependencies = [
  "oz_arcade",
  "oz_core",
  "oz_input",
+ "serde",
 ]
 
 [[package]]
