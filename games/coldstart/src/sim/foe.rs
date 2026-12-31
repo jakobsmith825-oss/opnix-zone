@@ -80,6 +80,8 @@ pub struct Mind {
     mourned: u8,
     /// Where it last left a fire.
     lit: Vec3,
+    /// Whose fire or acid clings to it.
+    lit_by: Option<Who>,
     /// It came out of the gates of the Pit.
     pub pit: bool,
 }
@@ -218,8 +220,7 @@ impl Foe {
     /// Where its head is, and how large.
     pub fn head(&self) -> (Vec3, f32) {
         let (up, wide) = self.kind.head();
-        let ahead = match self.kind.facts().build { Build::Beast => 0.47 * self.kind.facts().tall, Build::Crawl => 0.4, Build::Mite => self.kind.facts().tall * 0.4, _ => 0.05 };
-        let f = self.facing() * ahead;
+        let f = self.facing() * self.kind.head_ahead();
         (self.at + Vec3::new(f.x, up + self.lift(), f.y), wide)
     }
     pub fn attack(&self) -> Option<&'static Attack> {
@@ -289,6 +290,8 @@ struct Prey {
 struct Out {
     tells: Vec<Tell>,
     hits: Vec<(u32, u32, f32)>,
+    /// Whom fire or acid finished, and whose it was.
+    burnt: Vec<(u32, Option<Who>)>,
     batters: Vec<(What, f32)>,
     noises: Vec<(Vec3, f32)>,
     gone: Vec<u32>,
@@ -361,6 +364,7 @@ impl Game {
         for t in out.tells { self.tell(t) }
         for (at, metres) in out.noises { self.heard(at, metres) }
         for (from, to, harm) in out.hits { self.hits_foe(from, to, harm) }
+        for (id, by) in out.burnt { self.burns_out(id, by) }
         for (what, harm) in out.batters {
             match what { What::Gate(c, n) => self.batter(c, n, harm, false), What::Placed(c, id) => self.damage(c, id, harm), _ => {} }
         }
@@ -448,6 +452,14 @@ impl Game {
         self.struck_by(Whose::Foe(from), &Blow { foe: to, harm, shake: harm / 22.0, element: Element::None, takes: false, push: Vec2::ZERO, head: false, at, blade: false });
     }
 
+    /// Fire or acid takes the last of it: that is the doing of whoever set it alight.
+    fn burns_out(&mut self, id: u32, by: Option<Who>) {
+        const LAST_OF_IT: f32 = 9.0;
+        let Some(by) = by else { self.hits_foe(id, id, LAST_OF_IT); return };
+        let Some(at) = self.foes.iter().find(|f| f.id == id).map(Foe::middle) else { return };
+        self.struck_by(Whose::Hero(by), &Blow { foe: id, harm: LAST_OF_IT, shake: 0.0, element: Element::None, takes: false, push: Vec2::ZERO, head: false, at, blade: false });
+    }
+
     pub fn struck(&mut self, who: Who, b: &Blow) {
         self.struck_by(Whose::Hero(who), b);
     }
@@ -467,6 +479,7 @@ impl Game {
         f.mind.push += b.push / (0.6 + facts.poise * 0.12);
         if b.takes && b.element != Element::None {
             f.ills[b.element as usize] = 4.0;
+            if matches!(b.element, Element::Fire | Element::Acid) { f.mind.lit_by = if let Whose::Hero(w) = by { Some(w) } else { None } }
             match b.element { Element::Acid => f.plate = 0.0, Element::Shock => f.mind.shake += facts.poise * 0.5, _ => {} }
         }
         f.mind.shake += b.shake;
@@ -571,15 +584,21 @@ impl Game {
         // What clings to it.
         for i in &mut f.ills { *i = (*i - dt).max(0.0) }
         let hot = f.kind.has(Habit::LeavesFire);
-        let burns = !hot && (f.ills[Element::Fire as usize] > 0.0 || self.patches.iter().any(|p| p.what == crate::data::stuff::Stuff::Firebomb && p.at.distance(f.at) < 2.4 && f.kind.aloft() == 0.0));
+        let clings = f.ills[Element::Fire as usize] > 0.0 || f.ills[Element::Acid as usize] > 0.0;
+        let stands_in = if hot || f.kind.aloft() > 0.0 { None } else { self.patches.iter().find(|p| p.what == crate::data::stuff::Stuff::Firebomb && p.at.distance(f.at) < 2.4) };
+        let burns = !hot && f.ills[Element::Fire as usize] > 0.0 || stands_in.is_some();
         if burns || f.ills[Element::Acid as usize] > 0.0 {
             f.health -= dt * f.most.min(400.0 * Foe::strength(f.level)) * if burns { 0.07 } else { 0.035 };
-            if f.health <= 1.0 { f.health = 1.0; out.hits.push((f.id, f.id, 9.0)) }
+            if f.health <= 1.0 {
+                f.health = 1.0;
+                let by = f.mind.lit_by.filter(|_| clings).or(stands_in.and_then(|p| p.by));
+                out.burnt.push((f.id, by));
+            }
         }
         if f.kind.has(Habit::GrowsBack) && f.ills.iter().all(|i| *i <= 0.0) { f.health = (f.health + f.most * GROWS_BACK * dt).min(f.most) }
         if hot && f.hunts() && f.at.distance(f.mind.lit) > FIRES_APART && self.patches.len() < 40 {
             f.mind.lit = f.at;
-            out.tells.push(Tell::Patch(super::game::Patch { at: f.at, what: crate::data::stuff::Stuff::Firebomb, left: FIRE_SECONDS, harm: 8.0 * Foe::strength(f.level) }));
+            out.tells.push(Tell::Patch(super::game::Patch { at: f.at, what: crate::data::stuff::Stuff::Firebomb, left: FIRE_SECONDS, harm: 8.0 * Foe::strength(f.level), by: None }));
         }
         let slow = if f.ills[Element::Frost as usize] > 0.0 { 0.5 } else { 1.0 };
         let fevered = if f.twist == Some(Twist::Fevered) { 1.2 } else { 1.0 } * if f.mind.spurred > 0.0 { SPURRED } else { 1.0 } * if f.kind.has(Habit::Rages) { 1.0 + 0.8 * (1.0 - f.health / f.most) } else { 1.0 };
@@ -610,7 +629,8 @@ impl Game {
         let (shy, eyes) = (f.kind.has(Habit::Shy), f.kind.has(Habit::WantsEyes));
         if (shy || eyes) && f.mood != Mood::Stagger {
             let watched = all.iter().any(|p| matches!(p.who, Target::Hero(_)) && !p.down && { let d = f.middle() - p.eye; d.length() < 45.0 && p.look.dot(d.normalize_or_zero()) > 0.62 && self.places.sees(p.eye, f.middle()) });
-            if watched == shy { return }
+            // A blow it had begun waits as well: nobody is struck by one that never was seen to come.
+            if watched == shy { f.t -= dt; return }
         }
         if f.mind.flees && !matches!(f.mood, Mood::Stagger) {
             // Off with it, and never in a straight line.
@@ -926,7 +946,7 @@ impl Game {
                 if f.t >= long { over(f) }
             }
             How::Volley(many, speed) => {
-                let from = f.head().0 + Vec3::new(way.x, -0.2, way.y) * 0.5;
+                let from = self.places.before(f.head().0, Vec3::new(way.x, -0.2, way.y).normalize_or(Vec3::NEG_Y), 0.5);
                 let to = prey.map_or(from + Vec3::new(way.x, 0.0, way.y) * 10.0, |p| p.at + Vec3::Y * 0.9);
                 // A fan of them, with room between for whoever stands still and sees where.
                 for i in 0..many {
@@ -977,7 +997,7 @@ impl Game {
                 over(f);
             }
             How::Shot(speed) => {
-                let from = f.head().0 + Vec3::new(way.x, -0.15, way.y) * 0.5;
+                let from = self.places.before(f.head().0, Vec3::new(way.x, -0.15, way.y).normalize_or(Vec3::NEG_Y), 0.5);
                 let Some(p) = prey else { over(f); return };
                 let mid = p.at + Vec3::Y * 1.0;
                 let time = from.distance(mid) / speed;

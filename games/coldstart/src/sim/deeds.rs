@@ -8,7 +8,7 @@ use super::{
     chunk::{Job, Station},
     foe::Side,
     game::{Ask, Game, Keep, News, Page, SIREN_SECONDS, Tell, Who},
-    loot::{Loot, thing},
+    loot::{Came, Loot, thing},
     places::{BOARD_HEALTH, BOARDS, Placed},
     world::{chunk_of, chunk_seed, level_at},
 };
@@ -124,6 +124,9 @@ pub enum Slot {
     Core,
     Bag(usize),
 }
+
+/// What is said to whoever can carry no more things.
+pub const BAG_FULL: &str = "YOUR BAG IS FULL. SELL OR STORE SOMETHING.";
 
 /// What a trader gives for so much of something. Less than it costs to make it again from what they sell:
 /// nobody gets rich between two counters.
@@ -347,7 +350,7 @@ impl Game {
                 if let Some(h) = asks && !self.hero.life.bag.pay(&[h]) { self.lack(&[h]); return }
                 self.ask(Ask::Answer { event });
             }
-            Thing::Drop(id) => self.ask(Ask::Grab { id }),
+            Thing::Drop(id) => if self.hero.life.bag.is_full() { self.toast(BAG_FULL); self.cue(Cue::Deny) } else { self.ask(Ask::Grab { id }) },
             Thing::Page(chunk, page) => self.ask(Ask::Page { chunk, page }),
             Thing::Mess(chunk, mess) => {
                 self.ask(Ask::Clear { chunk, mess });
@@ -557,18 +560,18 @@ impl Game {
                 // A steady hand gets more out of the same.
                 let more = 1.0 + if h.many > 1 { 0.02 * skill + if well > 0.95 { 0.2 } else { 0.0 } } else { 0.0 };
                 let extra = u16::from(h.many == 1 && well > 0.95 && self.rng.chance(0.12 + 0.02 * skill));
-                self.got(Loot::Heap(heap(h.what, (f32::from(h.many) * more) as u16 + extra)));
+                self.got(Loot::Heap(heap(h.what, (f32::from(h.many) * more) as u16 + extra)), Came::Made);
             }
-            Made::Gun => { let mut rng = self.rng.fork(); let s = GunSeed::roll(&mut rng, level, luck); self.got(Loot::Item(Item::gun(s))) }
+            Made::Gun => { let mut rng = self.rng.fork(); let s = GunSeed::roll(&mut rng, level, luck); self.got(Loot::Item(Item::gun(s)), Came::Made) }
             Made::Fit => {
                 // One that goes on something they have, if there is such a one.
                 let mut rng = self.rng.fork();
                 let mut fit = Fit::roll(&mut rng, luck);
                 for _ in 0..FIT_TRIES { if self.gun_for(fit).is_some() { break } fit = Fit::roll(&mut rng, luck) }
-                self.got(Loot::Item(Item::Fit { fit, id: rng.next_u64() as u32 }));
+                self.got(Loot::Item(Item::Fit { fit, id: rng.next_u64() as u32 }), Came::Made);
             }
-            Made::Blade => { let mut rng = self.rng.fork(); let t = thing(&mut rng, level, luck, Rare::Plain, Some(1)); self.got(Loot::Item(t)) }
-            Made::Plate => { let mut rng = self.rng.fork(); let t = thing(&mut rng, level, luck, Rare::Plain, Some(2)); self.got(Loot::Item(t)) }
+            Made::Blade => { let mut rng = self.rng.fork(); let t = thing(&mut rng, level, luck, Rare::Plain, Some(1)); self.got(Loot::Item(t), Came::Made) }
+            Made::Plate => { let mut rng = self.rng.fork(); let t = thing(&mut rng, level, luck, Rare::Plain, Some(2)); self.got(Loot::Item(t), Came::Made) }
         }
         let cost: u16 = r.takes.iter().map(|h| h.many).sum();
         self.learn(r.skill, 7.0 + f32::from(cost) * 1.2);
@@ -715,7 +718,7 @@ impl Game {
             }
         }
         self.cue(Cue::Coin);
-        self.got(l);
+        self.got(l, Came::Made);
     }
     pub fn sell(&mut self, n: usize) {
         let Some(i) = self.take_out(n) else { return };
@@ -780,6 +783,12 @@ impl Game {
         let mut s = self.places.shut(c, n);
         let Some(g) = self.places.made.get(&c).map(|k| k.gates[usize::from(n)]) else { return };
         if s.boards >= BOARDS { self.tell_one(who, Tell::Refund(vec![board_price(!g.door)])); return }
+        // What was outermost until now is kept for when it is that again.
+        if s.boards > 0 {
+            let below = self.boarded.entry((c.x, c.y, n)).or_default();
+            below.resize(usize::from(s.boards) - 1, BOARD_HEALTH);
+            below.push(s.health);
+        }
         s.boards += 1;
         s.open = false;
         s.health = health.clamp(1.0, BOARD_HEALTH * 6.0);
@@ -787,12 +796,20 @@ impl Game {
         self.tell(Tell::Cue { cue: Cue::Hammer, at: g.mid });
         self.did_deed(super::pastime::Deed::Board, 1);
     }
+    /// How much the board holds that is outermost now, when so many are left.
+    fn board_below(&mut self, c: IVec2, n: u16, left: u8) -> f32 {
+        let Some(below) = self.boarded.get_mut(&(c.x, c.y, n)) else { return BOARD_HEALTH };
+        below.truncate(usize::from(left));
+        let holds = if below.len() == usize::from(left) { below.pop() } else { None };
+        if below.is_empty() { self.boarded.remove(&(c.x, c.y, n)); }
+        holds.unwrap_or(BOARD_HEALTH)
+    }
     pub(super) fn unboard(&mut self, who: Who, c: IVec2, n: u16) {
         let mut s = self.places.shut(c, n);
         let Some(g) = self.places.made.get(&c).map(|k| k.gates[usize::from(n)]) else { return };
         if s.boards == 0 { return }
         s.boards -= 1;
-        s.health = BOARD_HEALTH;
+        s.health = self.board_below(c, n, s.boards);
         self.change(c, |k| { k.gates.insert(n, s); });
         self.tell(Tell::Cue { cue: Cue::WoodBreak, at: g.mid });
         self.tell_one(who, Tell::Refund(vec![heap(Stuff::Wood, 1)]));
@@ -805,7 +822,7 @@ impl Game {
         s.health -= harm;
         let mut cue = Cue::WoodHit;
         if s.health <= 0.0 {
-            if s.boards > 0 { s.boards -= 1; s.health = if s.boards > 0 { BOARD_HEALTH } else { 20.0 }; cue = Cue::WoodBreak; if s.boards == 0 && !g.door { s.broken = true } } else { s.broken = true; s.health = 0.0; cue = if g.door { Cue::WoodBreak } else { Cue::Glass } }
+            if s.boards > 0 { s.boards -= 1; s.health = if s.boards > 0 { self.board_below(c, n, s.boards) } else { 20.0 }; cue = Cue::WoodBreak; if s.boards == 0 && !g.door { s.broken = true } } else { s.broken = true; s.health = 0.0; cue = if g.door { Cue::WoodBreak } else { Cue::Glass } }
         } else if !g.door && s.boards == 0 { cue = Cue::Glass }
         self.change(c, |k| { k.gates.insert(n, s); });
         self.tell(Tell::Cue { cue, at: g.mid });
@@ -868,8 +885,8 @@ impl Game {
         self.spill(&p);
     }
     fn spill(&mut self, p: &Placed) {
-        for h in &p.heaps { self.throw(Loot::Heap(*h), p.at + Vec3::Y * 0.5, 1.0) }
-        for i in &p.items { self.throw(Loot::Item(*i), p.at + Vec3::Y * 0.5, 1.0) }
+        for h in &p.heaps { self.throw_back(Loot::Heap(*h), p.at + Vec3::Y * 0.5, 1.0) }
+        for i in &p.items { self.throw_back(Loot::Item(*i), p.at + Vec3::Y * 0.5, 1.0) }
     }
     pub(super) fn damage(&mut self, c: IVec2, id: u32, harm: f32) {
         let Some(p) = self.places.changed.get(&c).and_then(|k| k.placed.iter().find(|p| p.id == id)).cloned() else { return };

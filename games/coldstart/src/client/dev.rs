@@ -250,17 +250,22 @@ fn types(d: &mut Devices, frame: u32) -> bool {
     let Ok(keys) = std::env::var("COLDSTART_KEYS") else { return true };
     let Some(mut n) = frame.checked_sub(FIRST_KEY) else { return false };
     if keys.contains("PAD") { d.device = oz_input::hands::Device::Pad }
-    for word in keys.split(',') {
-        let (word, long) = word.split_once('*').map_or((word, KEY_FRAMES), |(w, n)| (w, n.parse().unwrap_or(KEY_FRAMES)));
+    let words: Vec<&str> = keys.split(',').collect();
+    // `W+LSHIFT*30`: two at once; what is in the next word as well is not let go of between them.
+    let binds = |i: usize| -> Vec<&str> { words.get(i).map_or(Vec::new(), |w| w.split('*').next().unwrap_or_default().split('+').collect()) };
+    for (i, word) in words.iter().enumerate() {
+        let (word, long) = word.split_once('*').map_or((*word, KEY_FRAMES), |(w, n)| (w, n.parse().unwrap_or(KEY_FRAMES)));
         // The last frame of each is for letting go.
         if n >= long { n -= long; continue }
         use oz_input::hands::Direction::*;
         let way = match word { "UP" => Some(Up), "DOWN" => Some(Down), "LEFT" => Some(Left), "RIGHT" => Some(Right), _ => None };
         if way.is_some() { if n == 0 { d.nav.step = way } return false }
         match word { "WAIT" => return false, "LOOK" => { d.mouse.x += LOOKS; return false } "BACK" => { d.mouse.x -= LOOKS; return false } _ => {} }
-        let Some(bind) = oz_input::hands::Bind::parse(word) else { warn!("No such button: {word}"); return false };
-        // Held, it is not pressed anew each frame.
-        if n + 1 == long { d.release(bind) } else if n == 0 { d.press(bind) } else { d.hold(bind) }
+        for part in word.split('+') {
+            let Some(bind) = oz_input::hands::Bind::parse(part) else { warn!("No such button: {part}"); continue };
+            // Held, it is not pressed anew each frame.
+            if n + 1 == long && !binds(i + 1).contains(&part) { d.release(bind) } else if n == 0 && !(i > 0 && binds(i - 1).contains(&part)) { d.press(bind) } else { d.hold(bind) }
+        }
         return false;
     }
     true

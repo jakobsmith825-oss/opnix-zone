@@ -15,6 +15,10 @@ const OUTSIDE: f32 = 0.62;
 /// And of how many houses.
 const INSIDE: f32 = 0.55;
 
+/// Metres somebody is high at least who is in the way, and half of how wide.
+const UPRIGHT: f32 = 0.6;
+const BODY: f32 = 0.2;
+
 /// Words in blocks, read from +z: so high, as thick as that, the middle of them at nothing.
 pub fn letters(words: &str, paint: P, high: f32, thick: f32) -> BlockModel {
     let unit = high / 6.0;
@@ -62,7 +66,10 @@ impl Set<'_> {
         self.c.put(self.layer, m, at, self.yaw + yaw);
     }
     fn body(&mut self, body: &bodies::Body, s: &Stance, p: [f32; 3], yaw: f32) {
-        self.put(&body.still(s), p, yaw);
+        let m = body.still(s);
+        self.put(&m, p, yaw);
+        // Whoever does not lie there is walked round.
+        if let Some((_, hi)) = m.bounds() && hi.y > UPRIGHT { self.hard(p, [BODY, BODY], hi.y) }
     }
     /// Somebody who had clothes and a name.
     fn one(&mut self, s: &Stance, p: [f32; 3], yaw: f32) {
@@ -87,8 +94,7 @@ impl Set<'_> {
     }
     fn hard(&mut self, p: [f32; 3], half: [f32; 2], tall: f32) {
         let at = self.lay(Vec3::from(p)) + self.c.corner();
-        let turned = (Quat::from_rotation_y(self.yaw) * Vec3::new(half[0], 0.0, half[1])).abs().max((Quat::from_rotation_y(self.yaw) * Vec3::new(-half[0], 0.0, half[1])).abs());
-        self.c.solid(at - Vec3::new(turned.x, 0.1, turned.z), at + Vec3::new(turned.x, tall, turned.z), 0);
+        self.c.turned(at - Vec3::Y * 0.1, Vec2::from(half), tall + 0.1, self.yaw);
     }
     fn hold(&mut self, p: [f32; 3], kind: Holds, least: Rare) {
         let at = self.lay(Vec3::from(p)) + self.c.corner();
@@ -659,6 +665,28 @@ mod tests {
         outside(&mut Set { c: &mut c, rng: &mut rng, layer, at, yaw: 0.0 }, Out::Birthday);
         let high = |s: Shape| c.layers[layer].model.parts.iter().filter(|p| p.shape == s).map(|p| p.pos.y).fold(f32::MIN, f32::max);
         assert!(high(Shape::Cone) < high(Shape::Cube) + 1.3, "{} {}", high(Shape::Cone), high(Shape::Cube));
+    }
+
+    #[test]
+    fn those_who_wait_are_walked_round_and_the_air_beside_the_sandbags_is_not() {
+        let set = |what: Out, yaw: f32| {
+            let at = IVec2::new(9, 9);
+            let mut c = Chunk::new(at, Land::Homes, 1);
+            c.layers.push(Layer { model: BlockModel::new(), reach: REACH_OUT, middle: Vec3::ZERO });
+            let mut rng = Rng::new(3);
+            outside(&mut Set { c: &mut c, rng: &mut rng, layer: 1, at: Vec3::new(32.0, 0.0, 32.0), yaw }, what);
+            c.sort();
+            let foot = c.corner() + Vec3::new(32.0, 0.0, 32.0);
+            let mut places = crate::sim::places::Places::new(4);
+            places.made.insert(at, std::sync::Arc::new(c));
+            (places, foot)
+        };
+        let (places, foot) = set(Out::Queue, 0.0);
+        for i in 0..5 { assert!(places.blocked(foot + Vec3::new(0.5, 0.0, -2.2 + i as f32 * 0.95), 0.3, 1.75).is_some(), "number {i} is air") }
+        let (places, foot) = set(Out::Roadblock, 0.5);
+        let turn = Quat::from_rotation_y(0.5);
+        assert!(places.blocked(foot + turn * Vec3::new(1.5, 0.0, -1.0), 0.3, 1.75).is_some());
+        assert!(places.blocked(foot + turn * Vec3::new(1.2, 0.0, -1.9), 0.3, 1.75).is_none());
     }
 
     #[test]

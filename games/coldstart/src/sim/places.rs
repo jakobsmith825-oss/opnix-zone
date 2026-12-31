@@ -3,7 +3,7 @@
 
 use super::{
     bag::Item,
-    chunk::Chunk,
+    chunk::{Chunk, OVER},
     make::make,
     world::{CHUNK, World, chunk_of},
 };
@@ -18,6 +18,10 @@ pub const BOARDS: u8 = 3;
 pub const BOARD_HEALTH: f32 = 130.0;
 const DOOR_HEALTH: f32 = 110.0;
 const PANE_HEALTH: f32 = 22.0;
+
+/// Half as wide as the way through a doorway somebody built is, and how high.
+const DOORWAY: f32 = 0.5;
+const LINTEL: f32 = 2.18;
 
 /// How one door or window is.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -65,7 +69,7 @@ impl Placed {
     /// The hard parts of it: corners.
     pub fn boxes(&self) -> Vec<(Vec3, Vec3)> {
         let f = self.what.facts();
-        if !f.solid || (self.what == Works::Doorway && self.on) {
+        if !f.solid {
             return Vec::new();
         }
         let half = self.turned(Vec3::from(f.half));
@@ -78,6 +82,10 @@ impl Placed {
                 (self.at + a.min(b), self.at + a.max(b))
             }).collect(),
             Works::Window => vec![low(1.0), (self.at + Vec3::new(-half.x, 2.1, -half.z), self.at + Vec3::new(half.x, 2.8, half.z))],
+            Works::Doorway if self.on => [(-1.0, -DOORWAY, 0.0), (DOORWAY, 1.0, 0.0), (-DOORWAY, DOORWAY, LINTEL)].map(|(x0, x1, y)| {
+                let (a, b) = (self.turned_point(Vec3::new(x0, y, -f.half[2])), self.turned_point(Vec3::new(x1, 2.0 * f.half[1], f.half[2])));
+                (self.at + a.min(b), self.at + a.max(b))
+            }).to_vec(),
             _ => vec![low(half.y * 2.0)],
         }
     }
@@ -171,7 +179,7 @@ impl Places {
     /// Everything hard that may touch a box.
     fn near(&self, min: Vec2, max: Vec2, mut each: impl FnMut(Vec3, Vec3, What)) {
         // Highways and fences reach a little over the edge of their chunk: so does the search.
-        let (lo, hi) = (((min - 3.0) / CHUNK).floor().as_ivec2(), ((max + 3.0) / CHUNK).floor().as_ivec2());
+        let (lo, hi) = (((min - OVER) / CHUNK).floor().as_ivec2(), ((max + OVER) / CHUNK).floor().as_ivec2());
         for x in lo.x..=hi.x {
             for z in lo.y..=hi.y {
                 let c = IVec2::new(x, z);
@@ -357,6 +365,12 @@ impl Places {
         best
     }
 
+    /// So far that way from a place, or as far as there is room: what starts behind a wall would not meet it.
+    pub fn before(&self, from: Vec3, dir: Vec3, far: f32) -> Vec3 {
+        const ROOM: f32 = 0.12;
+        from + dir * self.ray(from, dir, far + ROOM).map_or(far, |w| (w.far - ROOM).clamp(0.0, far))
+    }
+
     /// Nothing hard lies between two places. Glass counts as nothing.
     pub fn sees(&self, a: Vec3, b: Vec3) -> bool {
         let d = b - a;
@@ -372,6 +386,12 @@ impl Places {
             }
             Some(_) => false,
         }
+    }
+
+    /// How high the topmost thing over a spot is, be it a roof, a bridge or the ground: what comes out
+    /// of the sky ends there, and below it is dry.
+    pub fn dry_below(&self, x: f32, z: f32) -> f32 {
+        self.support(Vec3::new(x, 0.0, z), 0.0, f32::INFINITY)
     }
 
     /// There is a roof overhead.
@@ -471,6 +491,29 @@ mod tests {
     }
 
     #[test]
+    fn it_is_dry_in_every_room_and_wet_in_the_street() {
+        let (mut rooms, mut wet) = (0, Vec::new());
+        for seed in 0..5_u64 {
+            let mut places = Places::new(seed);
+            let d = places.world.downtown;
+            for c in [d, d + IVec2::X, d + IVec2::Y, IVec2::X, IVec2::new(-1, 1), IVec2::ZERO] {
+                let chunk = places.chunk(c);
+                for h in &chunk.homes {
+                    for p in chunk.lairs.iter().filter(|p| p.cmpge(h.min).all() && p.cmple(h.max).all()) {
+                        rooms += 1;
+                        if places.dry_below(p.x, p.z) < p.y + 1.5 { wet.push((seed, c, h.name.clone(), *p)) }
+                    }
+                }
+            }
+        }
+        assert!(rooms > 100 && wet.is_empty(), "of {rooms} it rains into {}: {:?}", wet.len(), wet.first());
+        let mut places = Places::new(5);
+        let out = Vec3::new(700.0, 0.0, 480.0);
+        places.chunk(crate::sim::world::chunk_of(out));
+        assert!(places.dry_below(out.x, out.z) < places.ground(out.x, out.z) + 0.5);
+    }
+
+    #[test]
     fn home_has_what_one_needs() {
         for seed in 0..8 {
             let mut places = Places::new(seed);
@@ -505,6 +548,21 @@ mod tests {
         }
         println!("{:.2} ms each", begun.elapsed().as_secs_f32() * 1000.0 / many as f32);
         assert!(kinds.len() > 8, "{kinds:?}");
+    }
+
+    #[test]
+    fn an_open_doorway_is_open_only_in_the_middle() {
+        for turn in 0..4 {
+            let mut places = Places::new(2);
+            let at = Vec3::new(101.0, 0.0, 102.0);
+            let door = |on| Placed { id: 1, what: Works::Doorway, at, turn, health: 1.0, on, heaps: Vec::new(), items: Vec::new() };
+            let along = if turn % 2 == 0 { Vec3::X } else { Vec3::Z };
+            places.changed.entry(chunk_of(at)).or_default().placed = vec![door(true)];
+            assert!(places.blocked(at, WIDE, TALL).is_none(), "one gets through");
+            assert!(places.blocked(at + along * 0.75, WIDE, TALL).is_some() && places.blocked(at - along * 0.75, WIDE, TALL).is_some(), "but not through its planks");
+            places.changed.entry(chunk_of(at)).or_default().placed = vec![door(false)];
+            assert!(places.blocked(at, WIDE, TALL).is_some());
+        }
     }
 
     #[test]

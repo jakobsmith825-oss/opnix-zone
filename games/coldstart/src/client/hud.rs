@@ -20,6 +20,8 @@ struct Number { at: Vec3, words: String, ink: Ink, age: f32, size: i32, drift: f
 struct Line { words: String, ink: Ink, age: f32, many: u32, what: Option<Loot> }
 struct Said { at: Vec3, words: String, age: f32, long: f32 }
 
+/// How long it is calm before the next thing is told.
+const CALM_FOR: f32 = 0.5;
 /// Seconds something of the long story stays: as long as it takes to be said, and to be read.
 fn tale_seconds(words: &str) -> f32 {
     3.6 + words.len() as f32 * 0.052
@@ -46,6 +48,8 @@ pub struct Hud {
     red: f32,
     shown: (f32, f32),
     lesson: Option<(usize, f32)>,
+    /// Seconds since something large was written across the screen: one thing is told after another.
+    calm: f32,
     /// Those met for the first time, and for how long the first of them has been introduced.
     met: Vec<Kind>,
     met_for: f32,
@@ -241,7 +245,7 @@ impl Hud {
         self.numbers.retain(|n| n.age < 1.0);
         for t in &mut self.toasts { t.age += dt }
         self.toasts.retain(|t| t.age < 4.0);
-        if let Some(t) = self.tales.first_mut().filter(|t| t.3 > 0.0 || self.banner.is_none()) { t.3 += dt; if t.3 > tale_seconds(t.1) { self.tales.remove(0); } }
+        if let Some(t) = self.tales.first_mut().filter(|t| t.3 > 0.0 || self.calm > CALM_FOR) { t.3 += dt; if t.3 > tale_seconds(t.1) { self.tales.remove(0); } }
         for t in &mut self.got { t.age += dt }
         self.got.retain(|t| t.age < 3.6);
         for s in &mut self.said { s.age += dt }
@@ -261,6 +265,7 @@ impl Hud {
         self.red *= (-2.6 * dt).exp();
         self.parry *= (-5.0 * dt).exp();
         if let Some(b) = &mut self.banner { b.2 += dt; if b.2 > 4.2 { self.banner = None } }
+        self.calm = if self.banner.is_some() { 0.0 } else { self.calm + dt };
         if let Some(p) = &mut self.page { p.1 += dt; if p.1 > 14.0 { self.page = None } }
     }
 }
@@ -805,7 +810,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
             c.rect(mx - wide / 2 - 8, y - 5, 2, lines.len() as i32 * 11 + 7, fade(AMBER, k));
             for (i, line) in lines.iter().enumerate() { c.centred(mx, y + i as i32 * 11, 1, fade(PALE, k), line) }
             if *t > 8.0 { o.taught |= 1 << *n; hud.lesson = None; play.taught = true }
-        } else if hud.banner.is_none() && let Some(n) = lesson(g, o) { hud.lesson = Some((n, 0.0)) }
+        } else if hud.calm > CALM_FOR && hud.tales.is_empty() && let Some(n) = lesson(g, o) { hud.lesson = Some((n, 0.0)) }
     }
     // ---- Shouting ----
     if let Some(at) = play.shout {

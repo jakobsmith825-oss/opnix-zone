@@ -21,6 +21,11 @@ const TELLS: f32 = 150.0;
 const TELLS_CARS: f32 = 240.0;
 /// Seconds the clocks may be apart before one of them jumps.
 const APART: f64 = 1.5;
+/// How many times farther off than [`TELLS_CARS`] a car is forgotten: whoever stands right at the edge
+/// is not told of it again and again.
+const FORGETS_CARS: f32 = 1.15;
+/// Metres under the ice from which a car is through it.
+const THROUGH: f32 = 0.05;
 
 /// How a car moves: all of it that changes from one moment to the next.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -105,6 +110,7 @@ impl Hosting {
         all.push(Named { id: who, name, paint: life.paint, level: life.level });
         game.hear(Tell::Roster(all.clone()));
         // Everything that is not as it was made.
+        for s in &mut self.seats { s.out.push(Tell::Roster(all.clone())) }
         let mut out = vec![Tell::Roster(all)];
         out.extend(game.places.changed.iter().filter(|(_, c)| **c != Changed::default()).map(|(c, k)| Tell::Chunk(*c, k.clone())));
         out.extend(game.drops.iter().map(|d| Tell::Drop(*d)));
@@ -143,16 +149,26 @@ impl Hosting {
                 s.step = step;
                 game.posed(who, pose);
                 if let Some(m) = game.mates.iter_mut().find(|m| m.id == who) { (m.level, m.paint) = (level.clamp(1, super::fair::LEVEL_MOST), paint) }
-                if let Some(c) = car.filter(Moves::sound) && let Some(o) = game.cars.iter_mut().find(|o| o.id == c.id && o.seats[0] == Some(who)) { c.to(o) }
+                if let Some(c) = car.filter(Moves::sound) && let Some(o) = game.cars.iter_mut().find(|o| o.id == c.id && o.seats[0] == Some(who)) {
+                    c.to(o);
+                    // Once it is through the ice it goes down, whoever still sits in it.
+                    if c.parts[0] == 0.0 && game.places.ice(c.at) && c.at.y < game.places.ground(c.at.x, c.at.z) - THROUGH { game.director.ice.insert(c.id, 1.0); }
+                }
             }
-            Up::Asks(all) => for a in all.into_iter().take(super::fair::ASKS) { if let Some(a) = game.fair(who, a) { game.settle(who, a) } },
+            Up::Asks(all) => for a in all.into_iter().take(super::fair::ASKS) {
+                let held = super::fair::held_out(&a);
+                if let Some(a) = game.fair(who, a) { game.settle(who, a) } else { game.gives_back(who, held) }
+            },
         }
     }
 
     /// What there is to say after a step, to whom, and whether only the newest matters.
     pub fn after(&mut self, game: &mut Game) -> Vec<(Who, Word, bool)> {
         for (to, tell) in std::mem::take(&mut game.told) {
-            for s in self.seats.iter_mut().filter(|s| to.is_none_or(|t| t == s.who)) { s.out.push(tell.clone()) }
+            for s in self.seats.iter_mut().filter(|s| to.is_none_or(|t| t == s.who)) {
+                if let Tell::Car(c) = &tell { s.cars.insert(c.id); }
+                s.out.push(tell.clone());
+            }
         }
         let mut all = Vec::new();
         if game.steps.is_multiple_of(EVERY) {
@@ -167,7 +183,8 @@ impl Hosting {
                 // Cars are told of once in full, and from then on only how they move.
                 let near: Vec<&Car> = game.cars.iter().filter(|c| c.at.distance(at) < TELLS_CARS || c.seats.contains(&Some(s.who))).collect();
                 for c in &near { if s.cars.insert(c.id) { s.out.push(Tell::Car(Box::new((*c).clone()))) } }
-                let gone: Vec<u32> = s.cars.iter().filter(|id| game.cars.iter().all(|c| c.id != **id)).copied().collect();
+                // One that is far off, nobody tells them of any more: it would stand there for ever as it stood.
+                let gone: Vec<u32> = s.cars.iter().filter(|id| !game.cars.iter().any(|c| c.id == **id && (c.at.distance(at) < TELLS_CARS * FORGETS_CARS || c.seats.contains(&Some(s.who))))).copied().collect();
                 for id in gone { s.cars.remove(&id); s.out.push(Tell::CarGone(id)) }
                 let cars = near.iter().filter(|c| c.used && c.seats[0] != Some(s.who)).map(|c| Moves::of(c)).collect();
                 let who = std::iter::once((game.me, own)).chain(game.mates.iter().filter(|m| m.id != s.who).map(|m| (m.id, m.pose))).collect();

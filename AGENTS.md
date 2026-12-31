@@ -2,7 +2,8 @@
 
 For every agent and contributor, whether you fix one thing or make a new game. Read this
 first, then [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); for a new game also
-[docs/MAKING_A_GAME.md](docs/MAKING_A_GAME.md).
+[docs/MAKING_A_GAME.md](docs/MAKING_A_GAME.md), and before you call anything finished
+[docs/CHECKING_A_GAME.md](docs/CHECKING_A_GAME.md).
 
 ## What the owner wants in every game
 
@@ -114,8 +115,10 @@ dropped), and keeps its files in a folder of its own under
    the log for `ERROR`. Slipstone plays scripts (`SLIPSTONE_SCRIPT`, see `shots.rs`), the
    shooters take pictures with the variables in `oz_client::devshots`.
 3. Go through it once with only a controller in mind and once with only a mouse.
-4. Update the README and `docs/` for what changed for players or for the next contributor.
-5. Say plainly what you could not try: how it sounds, a real controller, a real GPU, Windows.
+4. Go through [docs/CHECKING_A_GAME.md](docs/CHECKING_A_GAME.md) for what you made: does it make sense,
+   how does it handle every edge case, does it flicker, can it be won? It says how to find out.
+5. Update the README and `docs/` for what changed for players or for the next contributor.
+6. Say plainly what you could not try: how it sounds, a real controller, a real GPU, Windows.
 
 ## Style
 

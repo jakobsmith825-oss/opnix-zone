@@ -160,7 +160,9 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::robot::face`](oz_core.md#oz_corerobotface): Facial expressions, in the order they are baked.
 * [`oz_core::sights`](oz_core.md#oz_coresights): Checks a gun's sight picture as it is actually built, block by block.
 * [`oz_core::spread`](oz_core.md#oz_corespread): Shares a big job out over the processor's cores.
+* [`oz_core::spring`](oz_core.md#oz_corespring): A spring for what is held or worn: it goes to where it should be, and may go a little past.
 * [`oz_core::strokes`](oz_core.md#oz_corestrokes): Lettering drawn as strokes on a small grid: thickened into a real font here, or drawn straight onto a picture by whoever needs small signs and labels.
+* [`oz_core::swing`](oz_core.md#oz_coreswing): How a blow with something in the hand goes through the air, as whoever swings it sees it: drawn back, through what it hits, and home again, by the same clock the rules strike by.
 * [`oz_core::synth`](oz_core.md#oz_coresynth): Procedural sound effects. No audio files ship with the game.
 * [`oz_core::synth::engines`](oz_core.md#oz_coresynthengines): Engines, rotors, jets and tracks, modelled on how they make their noise.
 * [`oz_core::particles`](oz_core.md#oz_coreparticles): A small CPU particle system: data-driven emitters, a fixed-capacity pool, and nothing engine-specific, so it runs (and is tested) without a renderer. The client draws the pool as camera-facing quads in two batched meshes (glowing and plain); see `oz_client::particles`.

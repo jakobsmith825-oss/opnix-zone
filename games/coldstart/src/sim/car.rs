@@ -51,6 +51,13 @@ impl CarKind {
     }
 }
 
+/// Steps between two sounds of a horn that is held down: about as long as one lasts.
+const HONK_STEPS: u64 = 36;
+/// Metres a car's horn carries.
+const HONK_CARRIES: f32 = 120.0;
+/// Metres from which the train warns whoever is ahead of it, and steps from one warning to the next.
+const TRAIN_WARNS: f32 = 130.0;
+const TRAIN_BLOWS: u64 = 60 * 8;
 /// What can be worn out, in the order it is kept.
 pub const PARTS: [&str; 4] = ["ENGINE", "TYRES", "BATTERY", "BODY"];
 const ENGINE: usize = 0;
@@ -91,6 +98,10 @@ const TOO_DEEP: f32 = 0.7;
 /// Of life and of warmth, what a bath costs.
 const BATH_HARM: f32 = 14.0;
 const BATH_COLD: f32 = 45.0;
+/// Seconds without a word after which a car somebody else moves no longer goes on by itself.
+const TOLD_WITHIN: f32 = 0.25;
+/// Metres a second from which a bump moves a car that stands there.
+const PUSHES: f32 = 0.8;
 /// Metres a second from which something in the way is run over.
 const RAMS: f32 = 3.0;
 
@@ -377,17 +388,21 @@ impl Game {
 
     pub(super) fn drive_step(&mut self, input: &Input, dt: f32) {
         let driving = self.hero.seat.filter(|s| s.1 == 0).map(|s| s.0);
-        let (engines, roadie) = (self.hero.skill(Skill::Engines), self.hero.perk(Perk::Roadie) + self.mates.iter().filter(|m| m.pose.seat.map(|s| s.0) == driving && driving.is_some()).count() as f32 * 0.0);
+        let (engines, roadie) = (self.hero.skill(Skill::Engines), self.hero.perk(Perk::Roadie) + self.mates.iter().filter(|m| m.pose.roadie && driving.is_some() && m.pose.seat.map(|s| s.0) == driving).count() as f32);
         let mut cars = std::mem::take(&mut self.cars);
         let me = self.me;
-        let (mut gone, mut pushed) = (Vec::new(), Vec::new());
+        let (mut gone, mut pushed, mut shoves) = (Vec::new(), Vec::new(), Vec::new());
         for n in 0..cars.len() {
             let (before, rest) = cars.split_at_mut(n);
             let Some((c, after)) = rest.split_first_mut() else { continue };
             let mine = driving == Some(c.id);
             // Another's is where they say it is.
-            if !mine && c.seats[0].is_some_and(|s| s != me) { continue }
-            if !mine && !self.keeps { continue }
+            if !mine && (!self.keeps || c.seats[0].is_some_and(|s| s != me)) {
+                // Between two tellings it goes on as it went, for as long as there are any.
+                let teller = c.seats[0].unwrap_or(0);
+                if self.mates.iter().any(|m| m.id == teller && m.since < TOLD_WITHIN) { c.at += Vec3::new(c.vel.x, 0.0, c.vel.y) * dt }
+                continue;
+            }
             // Through the ice: whoever keeps it says how deep it is.
             let level = self.places.ground(c.at.x, c.at.z);
             let ice = self.places.ice(c.at);
@@ -405,8 +420,9 @@ impl Game {
             if mine || c.vel.length() > 0.5 {
                 for o in before.iter_mut().chain(after) {
                     let theirs = o.seats[0].is_some_and(|s| s != me);
-                    let k = c.bumps(o, self.keeps && !theirs);
-                    if k > 0.8 && self.keeps && !theirs { pushed.push(o.id) }
+                    let k = c.bumps(o, !theirs);
+                    // Where it goes from there is for whoever keeps the world to say.
+                    if k > PUSHES && !theirs { if self.keeps { pushed.push(o.id) } else { shoves.push((o.id, o.vel)) } }
                     hard = hard.max(k);
                 }
                 hard = hard.max(self.by_train(c));
@@ -442,7 +458,33 @@ impl Game {
         cars.append(&mut self.cars);
         self.cars = cars;
         for id in gone { self.is_lost(id) }
+        for (car, vel) in shoves { self.ask(Ask::Shove { car, vel }) }
         if self.hero.seat.is_some() { self.ride() }
+    }
+
+    /// The horns of everybody's cars, and of the train to whoever is ahead of it. Every machine hears for itself.
+    pub(super) fn horns_step(&mut self) {
+        let (now, ears) = (self.steps, self.hero.at);
+        self.honked.retain(|_, next| *next > now);
+        for c in self.cars.iter().filter(|c| c.honks && c.seats[0].is_some() && c.at.distance(ears) < HONK_CARRIES) {
+            if self.honked.contains_key(&c.id) { continue }
+            self.honked.insert(c.id, now + HONK_STEPS);
+            self.news.push(if self.hero.seat.is_some_and(|s| s.0 == c.id) { News::Cue(Cue::CarHorn) } else { News::CueAt(Cue::CarHorn, c.at + Vec3::Y) });
+        }
+        if now < self.train_blew { return }
+        if let Some((front, _)) = super::world::train::near(ears, self.clock).next() && front.distance(ears) < TRAIN_WARNS && front.z < ears.z + super::world::train::WAGON.z {
+            self.train_blew = now + TRAIN_BLOWS;
+            self.news.push(News::CueAt(Cue::TrainHorn, front));
+        }
+    }
+
+    /// Somebody else has run into it.
+    pub(super) fn shoved(&mut self, id: u32, vel: Vec2) {
+        let Some(c) = self.cars.iter_mut().find(|c| c.id == id && c.seats[0].is_none()) else { return };
+        c.vel = vel;
+        let first = !std::mem::replace(&mut c.used, true);
+        if let Some((chunk, n)) = c.spot.take() { self.change(chunk, |k| if !k.driven.contains(&n) { k.driven.push(n) }) }
+        if first { self.show_car(id) }
     }
 
     /// What the ice says to that. A bike it bears, for as long as nobody stops.
@@ -535,7 +577,8 @@ impl Game {
         let Some(c) = self.cars.iter_mut().find(|c| c.id == car) else { return };
         let many = c.kind.facts().seats.len();
         let want = usize::from(seat).min(many - 1);
-        let Some(free) = std::iter::once(want).chain(0..many).find(|i| c.seats[*i].is_none()) else { return };
+        // Their own seat is free for them too: whoever asks twice stays where they are.
+        let Some(free) = std::iter::once(want).chain(0..many).find(|i| c.seats[*i].is_none_or(|w| w == who)) else { self.tell_one(who, Tell::Toast("NO SEAT IS FREE".into())); return };
         for s in &mut c.seats { if *s == Some(who) { *s = None } }
         c.seats[free] = Some(who);
         c.used = true;
@@ -577,7 +620,10 @@ impl Game {
         let Some(c) = self.cars.iter().find(|c| c.id == id).cloned() else { return };
         let out = c.half().x + 0.55;
         let ways = [Vec3::new(-out, 0.3, -0.2), Vec3::new(out, 0.3, -0.2), Vec3::new(0.0, 0.3, c.half().z + 0.6), Vec3::new(0.0, 0.3, -c.half().z - 0.6), Vec3::new(0.0, c.half().y * 2.0 + 0.1, 0.0)];
-        let to = ways.iter().map(|w| c.out(*w)).find(|p| self.places.blocked(*p, 0.3, 1.75).is_none()).unwrap_or_else(|| c.out(ways[4]));
+        // Not through the wall it stands at.
+        let from = c.at + Vec3::Y;
+        let open = |p: Vec3| { let d = p + Vec3::Y * 0.7 - from; self.places.ray(from, d.normalize_or(Vec3::Y), d.length()).is_none() };
+        let to = ways.iter().map(|w| c.out(*w)).find(|p| self.places.blocked(*p, 0.3, 1.75).is_none() && open(*p)).unwrap_or_else(|| c.out(ways[4]));
         self.hero.at = to;
         self.hero.vel = Vec3::ZERO;
         self.hero.on_ground = false;
@@ -629,6 +675,23 @@ mod tests {
         assert!(c.yaw < yaw - 0.2, "right is right");
         for _ in 0..60 * 4 { c.drive(&p, 0.0, if c.pace() > 0.3 { 1.0 } else { 0.0 }, 0.0, false, Paint::Slate, 1.0 / 60.0); }
         assert!(c.pace().abs() < 0.6);
+    }
+
+    #[test]
+    fn nobody_gets_out_through_a_wall() {
+        let mut g = Game::open(crate::sim::game::WorldSave::default(), crate::sim::body::Life::new("X"));
+        g.places = open_road().0;
+        let at = IVec2::new(1, 0);
+        let mut k = crate::sim::chunk::Chunk::new(at, crate::sim::world::Land::Farms, 1);
+        let (mid, wide) = (Vec3::new(90.0, 0.0, 30.0), CarKind::Hatch.facts().half.x);
+        // A thin wall right along its left side.
+        k.solid(Vec3::new(mid.x - wide - 0.24, 0.0, 10.0), Vec3::new(mid.x - wide, 3.0, 50.0), 0);
+        k.sort();
+        g.places.made.insert(at, std::sync::Arc::new(k));
+        g.cars = vec![Car::new(7, CarKind::Hatch, mid, 0.0, 1.0)];
+        g.hero.seat = Some((7, 0));
+        g.leave_car();
+        assert!(g.hero.at.x > mid.x, "{}", g.hero.at);
     }
 
     #[test]

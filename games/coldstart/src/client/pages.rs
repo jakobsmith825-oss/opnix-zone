@@ -3,9 +3,9 @@
 
 use super::{chart::{self, Atlas, View}, signs::{self, Look, Sign}, options::{Do, KNOBS, Options, PAGES, name_buttons}, saves::{self, LIVES}, ui::{Did, Ui, cut, short}};
 use crate::{
-    data::{bodies::PAINTS, fits::PLACES, lore::{CHAPTERS, ENDS, NOTES}, recipes::{Made, Place, RECIPES, Works}, skills::{Perk, SKILL_MOST, Skill, level_next, skill_next}, stuff::{Element, Heap, KINDS, Rare, Sort, Stuff}},
+    data::{bodies::PAINTS, fits::PLACES, lore::{CHAPTERS, ENDS, NOTES}, recipes::{Made, Place, RECIPES, Works}, skills::{Perk, SKILL_MOST, Skill, level_next, skill_next}, stuff::{Element, Heap, KINDS, Rare, Sort, Stuff, heap}},
     net::Visit,
-    sim::{Game, bag::{CARRY, Item, Order}, body::Life, car::{PARTS, fix_price}, deeds::{Doing, Slot, heap_fetches, item_fetches}, game::{Ask, Keep, Page}, loot::Loot, trade::Wish, world::chunk_of},
+    sim::{Game, bag::{CARRY, Item, Order}, body::Life, car::{PARTS, fix_price}, deeds::{BAG_FULL, Doing, Slot, heap_fetches, item_fetches}, game::{Ask, Keep, Page}, loot::Loot, trade::Wish, world::chunk_of},
 };
 use bevy::{input::keyboard::Key, prelude::*};
 use oz_engine::{canvas::{self, AMBER, DIM, GREEN, Ink, LINE, PALE, SHADE, fade, wrap}, clipboard};
@@ -1258,7 +1258,16 @@ fn chest(ui: &mut Ui, desk: &mut Desk, g: &mut Game, k: Keep, side: i32) -> Stri
     "(A) MOVE IT ACROSS   (RS) TURN IT   (B) BACK".into()
 }
 fn take(g: &mut Game, k: Keep, l: Loot) {
-    let (heap, item) = match l { Loot::Heap(h) => (Some(h), None), Loot::Item(i) => (None, Some(i)) };
+    let (heap, item) = match l {
+        // The rest stays where it is, and not on the floor.
+        Loot::Heap(h) => {
+            let many = h.many.min(g.hero.life.bag.room(h.what));
+            if many == 0 { g.toast(format!("YOU CANNOT CARRY MORE {}", h.what.name())); g.cue(crate::data::cues::Cue::Deny); return }
+            (Some(heap(h.what, many)), None)
+        }
+        Loot::Item(_) if g.hero.life.bag.is_full() => { g.toast(BAG_FULL); g.cue(crate::data::cues::Cue::Deny); return }
+        Loot::Item(i) => (None, Some(i)),
+    };
     g.ask(Ask::Fetch { chest: k, heap, item });
 }
 
