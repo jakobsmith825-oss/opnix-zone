@@ -33,6 +33,20 @@ These hold without being asked for. A game, mode or screen that lacks one is not
 - A texture stays on what it is on. With `oz_engine::surfaces`, what moves is drawn with
   `Surfaces::moving`, what stands still with `Surfaces::material`.
 
+**Never two faces in the same place.** Two surfaces that lie on each other fight over every pixel:
+they flicker and cut through one another as soon as somebody moves.
+- What lies on something else (a sign on a wall, a stripe on a car, a road, a rug, a puddle, blood)
+  stands off from it. `oz_core::flush` has the least that works (`MODEL_GAP`, `WORLD_GAP`); give more to
+  what is large or seen from far away.
+- `oz_core::flush` also finds such pairs and moves them apart: `fights` for a test, `settled` and `separate`
+  for a model or a map before it is baked. Whatever is built from parts goes through it.
+- Parts that touch either share an edge or go clearly into each other. Never end two boxes in the same
+  plane where both can be seen, and never put a thing in the world twice at the same place.
+- A face that is hidden by another is left out, not left underneath.
+- Do not cure it with a depth bias alone: that only moves it to another distance.
+- Look at it **moving**, near and far, with `tools/playtest/flicker.py`; one still picture never shows it. Have a test
+  that runs `fights` over every model and place of the game and wants none.
+
 **Sound for everything, and music.**
 - Every action, hit, pickup, menu step and success is heard; sounds vary, come from where they
   happen and suit the surface. Places have ambience. Music fits the mood and can be chosen.
