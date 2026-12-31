@@ -156,7 +156,7 @@ impl Game {
     pub(super) fn pull(&mut self) {
         let cost = [heap(Stuff::Token, PULL)];
         if self.reels.is_some_and(|r| r.1 < 1.2) { return }
-        if !self.pay(&cost) { self.lack(&cost); return }
+        if !self.pay(&cost) { self.lack_beside(&cost); return }
         let chance = self.rng.below(10_000) as u16;
         let mut under = 0;
         let hit = PAYS_OUT.iter().position(|(often, _)| { under += often; chance < under });
@@ -169,7 +169,7 @@ impl Game {
             [a, b, c]
         };
         let won = hit.map_or(0, |n| PAYS_OUT[n].1);
-        self.hero.life.bag.put(heap(Stuff::Token, won));
+        self.pockets(&[heap(Stuff::Token, won)]);
         self.reels = Some((show, 0.0, won));
         self.cue(Cue::Coin);
     }

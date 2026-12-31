@@ -108,6 +108,11 @@ inside a wall, and what is seen must be hard.
 What hangs on a gun is in `src/data/fits.rs`, moving it about in `src/sim/smith.rs`; `tests/smith.rs` holds
 that no part is lost, won, or worth more off a gun than on it.
 
+`tests/items.rs` takes every item there is, guns of every maker and kind, blades, plates, cores, parts,
+heaps, recipes and what is built, through what may happen to it: a full bag, one too few, two hands on it at
+once, a wall right in front, a car that is gone, a crooked file. Nothing may be lost or there twice, and what
+cannot be done has to say why. Whoever adds an item adds it to the enum, and the test walks it.
+
 Whatever puts somebody or something into the world goes through `Game::comes_in` or `comes_by`, never
 straight through `spawn`; `tests/arrivals.rs` walks about by day and by night and fails when anything
 comes to be where somebody can see it. `tests/tale.rs` plays the long story from the first call to the last.

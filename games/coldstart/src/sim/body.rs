@@ -170,6 +170,12 @@ impl Life {
             plate: None, core: None, hand: Hand::Gun(0), bag, item: Stuff::Patch, health: 100.0, charge: 90.0, warmth: 90.0, cheer: 0.0, tune: 0.0, pages: Vec::new(), felled: 0, nights: 0, walked: 0.0, driven: 0.0, deaths: 0,
         }
     }
+    /// What can be put right about what they carry is, rather than losing all of it: numbers that are none,
+    /// more rounds in a gun than go in, parts nobody ever made.
+    pub fn put_right(&mut self) {
+        self.bag.items.retain(|i| !matches!(i, Item::Fit { fit, .. } if !fit.is_real()));
+        self.bag.items.iter_mut().chain(self.guns.iter_mut().flatten()).chain([&mut self.blade]).chain(&mut self.plate).chain(&mut self.core).for_each(Item::put_right);
+    }
     /// Nothing in it that would break anything: it may come from a file, or from a stranger.
     pub fn is_whole(&self) -> bool {
         self.skills.len() == Skill::ALL.len() && self.skills.iter().all(|s| s.0 <= SKILL_MOST && s.1.is_finite()) && self.bag.items.len() < super::bag::THINGS_EVER && self.name.len() < 40 && self.level >= 1 && [self.health, self.charge, self.warmth, self.cheer, self.tune, self.learned].iter().all(|v| v.is_finite())
@@ -203,6 +209,13 @@ pub struct Arms {
     pub fills: f32,
     pub jammed: bool,
     pub shots: u32,
+}
+
+impl Arms {
+    /// Another gun is in hand: what was begun with the one before is not gone on with.
+    pub(super) fn other_gun(&mut self) {
+        *self = Self { drawn: 0.0, since: 9.0, aim: 0.0, aims: false, reload: None, burst: 0, jammed: false, fresh: false, ..*self };
+    }
 }
 
 /// The one who is played on this machine.

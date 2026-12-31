@@ -331,7 +331,7 @@ impl Game {
     }
     fn take_back(&mut self, o: Offer) {
         self.hero.life.bag.items.extend(o.items);
-        for h in o.heaps { self.hero.life.bag.put(h); }
+        self.pockets(&o.heaps);
     }
 
     /// The hero's life as it is to be written down: with what lies held on a table back in the bag.
@@ -339,7 +339,7 @@ impl Game {
         let mut l = self.hero.life.clone();
         if let Some(o) = self.table.as_ref().and_then(|t| t.table.held.clone()) {
             l.bag.items.extend(o.items);
-            for h in o.heaps { l.bag.put(h); }
+            for h in o.heaps { l.bag.put_back(h) }
         }
         l
     }

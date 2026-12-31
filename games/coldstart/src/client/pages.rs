@@ -712,10 +712,10 @@ fn more(ui: &mut Ui, desk: &mut Desk, g: &mut Game, s: Slot) {
     desk.more = None;
     match (k, s) {
         (0 | 1, Slot::Bag(n)) => { let a = own_hand(g) as u8; g.wear(n, if k == 0 { a } else { 1 - a }) }
-        (2, _) => if bench { g.begin(Doing::Mend(s)); desk.away = true } else { ui.deny() },
+        (2, _) => if bench { g.begin(Doing::Mend(s)); desk.away = true } else { g.toast("ONLY AT A BENCH"); ui.deny() },
         (3, Slot::Bag(n)) => g.scrap(n),
         (4, Slot::Bag(n)) => g.toss(n),
-        (5, _) => { let l = &mut g.hero.life; let old = match s { Slot::Gun(n) => l.guns[usize::from(n)].take(), Slot::Plate => l.plate.take(), Slot::Core => l.core.take(), _ => None }; if let Some(o) = old { l.bag.items.push(o) } g.hero.dress() }
+        (5, _) => g.take_off(s),
         (6, _) => desk.to = Some(Open::Smith(s)),
         (7, _) => g.show_all(i),
         (id, _) if id >= 20 => { g.trade_with(id - 20); desk.lays = Some(i); desk.to = Some(Open::World(Page::Trade)) }
@@ -745,7 +745,7 @@ fn heap_cell(ui: &mut Ui, desk: &mut Desk, at: [i32; 4], s: Stuff, many: u16, on
 
 fn heaps(ui: &mut Ui, desk: &mut Desk, g: &mut Game) -> String {
     let w = ui.c.w;
-    let groups = [("TO MAKE THINGS OF", vec![Sort::Material]), ("ROUNDS", vec![Sort::Ammo]), ("TO EAT AND TO COOK", vec![Sort::Raw, Sort::Meal]), ("TO MEND WITH, TO THROW, TO SPEND", vec![Sort::Aid, Sort::Thrown, Sort::Money])];
+    let groups = [("TO MAKE THINGS OF", vec![Sort::Material]), ("ROUNDS", vec![Sort::Ammo]), ("TO EAT AND TO COOK", vec![Sort::Raw, Sort::Meal]), ("TO MEND WITH, TO THROW, TO SPEND", vec![Sort::Aid, Sort::Thrown, Sort::Money, Sort::Sun])];
     let mut y = 36;
     let mut on = None;
     let wide = (w - 24) / 6;
@@ -1210,7 +1210,7 @@ fn shop(ui: &mut Ui, desk: &mut Desk, g: &mut Game, chunk: IVec2, person: u16, s
     if ui.row(80, 22 + half, ui.c.h - 33, half, PALE, "SELL ALL THE JUNK", "").accept { g.sell_junk() }
     match look { Some(Loot::Item(i)) => describe(ui, desk, g, &i, side, true), Some(Loot::Heap(h)) => { ui.c.block(side + 6, 150, 200, PALE, h.what.facts().about); ui.c.block(side + 6, 180, 200, GOOD, &eaten(h.what)); } None => {} }
     if let Some(n) = buy { g.buy(chunk, person, n) }
-    if let Some(n) = sell { match mine[n] { Loot::Item(_) => g.sell(n), Loot::Heap(h) => g.sell_heap(h.what, h.many.min(10)) } }
+    if let Some(n) = sell { match mine[n] { Loot::Item(_) => { g.sell(n); } Loot::Heap(h) => g.sell_heap(h.what, h.many.min(10)) } }
     "(A) BUY OR SELL   (X) KEEP OR JUNK   (RS) TURN IT   (B) BACK".into()
 }
 
@@ -1352,7 +1352,7 @@ fn car(ui: &mut Ui, desk: &mut Desk, g: &mut Game, id: u32) -> bool {
         let p = fix_price(n);
         ui.c.right(336, y + 5, 1, if g.affords(&[p]) { GOOD } else { BAD }, &format!("{} {}, HAVE {}", p.many, p.what.name(), g.to_hand(p.what)));
         ui.c.right(336, y + 16, 1, DIM, &format!("{:.0}%", v * 100.0));
-        if did.accept { if v > 0.98 || !g.affords(&[p]) { ui.deny() } else { begin = Some(n as u8) } }
+        if did.accept { if v > 0.98 { g.toast("NOTHING IS WRONG WITH THAT"); ui.deny() } else if !g.affords(&[p]) { g.toast(format!("IT TAKES {} {}", p.many, p.what.name())); ui.deny() } else { begin = Some(n as u8) } }
         y += 30;
     }
     let have = g.hero.life.bag.has(Stuff::Fuel);

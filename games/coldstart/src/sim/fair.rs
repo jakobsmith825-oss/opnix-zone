@@ -10,7 +10,7 @@ use super::{
     trade::{Offer, Says},
     world::{CHUNK, chunk_of},
 };
-use crate::data::stuff::Rare;
+use crate::data::{recipes::board_price, stuff::{Rare, Stuff, heap}};
 use glam::{IVec2, Vec3};
 
 /// Metres somebody can reach, with something in the hand or thrown a little, and with a line that lags.
@@ -29,7 +29,10 @@ const WORDS: usize = 90;
 const SEES: usize = 60;
 /// How many things one can ask for with one breath.
 pub const ASKS: usize = 200;
-const FRIENDS: usize = 2;
+/// How many come along with somebody.
+pub(super) const FRIENDS: usize = 2;
+/// Litres that are poured into a tank at once.
+const POURED: f32 = 10.0;
 /// Metres a second at which a car can be sent off by another.
 const SHOVES: f32 = 20.0;
 /// The most a board asks anybody to do for tokens.
@@ -48,13 +51,21 @@ fn short(mut s: String) -> String {
 }
 
 /// What somebody has let go of with that: it is theirs again when nothing comes of it.
-pub(super) fn held_out(ask: &Ask) -> Vec<Loot> {
+pub(super) fn held_out(g: &Game, ask: &Ask) -> Vec<Loot> {
+    let tokens = |many| vec![Loot::Heap(heap(Stuff::Token, many))];
     match ask {
         Ask::Leave { heaps, .. } => heaps.iter().map(|h| Loot::Heap(*h)).collect(),
         Ask::Toss { item, .. } => vec![Loot::Item(*item)],
         Ask::Store { heap, item, .. } => heap.map(Loot::Heap).into_iter().chain(item.map(Loot::Item)).collect(),
         Ask::Hand { what, .. } => vec![*what],
         Ask::Place { what, .. } => what.facts().takes.iter().map(|h| Loot::Heap(*h)).collect(),
+        Ask::Refuel { litres, .. } => vec![Loot::Heap(heap(Stuff::Fuel, litres.clamp(0.0, POURED) as u16))],
+        Ask::Fix { part, .. } => vec![Loot::Heap(super::car::fix_price(usize::from(*part)))],
+        Ask::Board { chunk, gate, .. } => vec![Loot::Heap(board_price(!g.places.made.get(chunk).and_then(|k| k.gates.get(usize::from(*gate))).is_some_and(|x| x.door)))],
+        Ask::Hire { .. } => tokens(super::deeds::HIRE),
+        Ask::Dice { .. } => tokens(super::pastime::STAKE),
+        Ask::Firework { .. } => tokens(super::fairground::FIREWORK),
+        Ask::Kindle { many } => vec![Loot::Heap(heap(Stuff::Ember, (*many).min(super::ember::CARRIES)))],
         _ => Vec::new(),
     }
 }
@@ -68,7 +79,7 @@ impl Game {
         let by = |c: IVec2| { let lo = c.as_vec2() * CHUNK; c.abs().max_element() < 20_000 && { let p = xz(from); p.distance(p.clamp(lo, lo + CHUNK)) < REACH } };
         let keep = |k: Keep| match k { Keep::Stash => true, Keep::Chest(c, _) => by(c), Keep::Boot(id) => self.cars.iter().any(|c| c.id == id && near(c.at, REACH)) };
         let gate = |c: IVec2, n: u16| by(c) && self.places.made.get(&c).is_some_and(|k| usize::from(n) < k.gates.len());
-        let whole = |l: &Loot| match l { Loot::Heap(_) => true, Loot::Item(Item::Fit { fit, .. }) => fit.is_real(), Loot::Item(i) => i.level() <= THING_MOST };
+        let whole = |l: &Loot| match l { Loot::Heap(_) => true, Loot::Item(Item::Fit { fit, .. }) => fit.is_real(), Loot::Item(i) => i.level() <= THING_MOST && (0.0..=super::bag::WORN_OUT).contains(&i.wear()) };
         let all_whole = |o: &Offer| o.items.iter().all(|i| whole(&Loot::Item(*i)));
         let car = |id: u32| self.cars.iter().any(|c| c.id == id && near(c.at, REACH));
         Some(match ask {
@@ -112,7 +123,7 @@ impl Game {
             Ask::Sit { car: id, seat } if car(id) || seat != 0 && self.cars.iter().any(|c| c.id == id && c.seats.iter().flatten().any(|s| *s != who)) => Ask::Sit { car: id, seat },
             Ask::Shove { car: id, vel } if car(id) && vel.is_finite() => Ask::Shove { car: id, vel: vel.clamp_length_max(SHOVES) },
             Ask::Fix { car: id, part, by } if car(id) => Ask::Fix { car: id, part, by: within(by, 0.0, 1.0)? },
-            Ask::Refuel { car: id, litres } if car(id) => Ask::Refuel { car: id, litres: within(litres, 0.0, 10.0)? },
+            Ask::Refuel { car: id, litres } if car(id) => Ask::Refuel { car: id, litres: within(litres, 0.0, POURED)? },
             Ask::Service { car: id } if self.service_price(id).is_some() => Ask::Service { car: id },
             Ask::Hire { at, name } if near(at, REACH) && self.foes.iter().filter(|f| f.side == super::foe::Side::Friend).count() < FRIENDS => Ask::Hire { at, name: short(name) },
             Ask::Accept { mut quest } if ok(quest.at) => {
@@ -160,7 +171,7 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{data::{foes::Kind, stuff::{Element, Stuff, heap}}, sim::{body::Life, far::Hosting, game::Blow}};
+    use crate::{data::{foes::Kind, stuff::Element}, sim::{body::Life, far::Hosting, game::Blow}};
     use glam::Vec2;
 
     fn with_a_guest() -> (Game, Hosting, Who) {
