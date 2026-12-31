@@ -289,7 +289,7 @@ fn the_door_one_sees_is_the_door_one_gets() {
 /// Who may shoot does it with both hands on the gun, out of the window and not into their friends.
 #[test]
 fn a_gun_is_held_with_both_hands_and_into_nobody() {
-    let held = Held { rear: Vec3::new(0.0, 0.09, 0.02), sees: Vec3::NEG_Z, fore: Vec3::new(0.0, -0.03, -0.36) };
+    let held = GUN;
     let (mut found, mut bad) = (Found::default(), Vec::new());
     for kind in CarKind::ALL { for seat in all_seats(kind).skip(1) {
         let (least, most) = kind.field(seat);
@@ -310,12 +310,16 @@ fn a_gun_is_held_with_both_hands_and_into_nobody() {
             let barrel = [(HANDS_ARE, Part { shape: oz_core::model::Shape::Cube, pos: at + q * Vec3::Z * -0.34, rot: q, size: Vec3::new(0.03, 0.05, 0.62), ..seats(kind).parts[0] })];
             // Nor into the car they sit in.
             found.body(&format!("{kind:?} seat {seat}, a gun"), &barrel, &solid, None, &|| format!("looking {look:.2}, up {raise}"));
+            let own: Vec<_> = limbs(&b, &r).into_iter().filter(|(n, _)| matches!(*n, HEAD | CHEST | LEG_L | LEG_R)).collect();
+            found.two(&format!("{kind:?} seat {seat}, a gun in its own"), &barrel, &own, &|| format!("looking {look:.2}, up {raise}"));
             for o in &others { found.two(&format!("{kind:?} seat {seat}, a gun"), &barrel, o, &|| format!("looking {look:.2}, up {raise}")) }
         } } }
     } }
     assert!(bad.is_empty(), "{} times:\n{}", bad.len(), bad.join("\n"));
     found.none();
 }
+/// A gun as long as most.
+const GUN: Held = Held { rear: Vec3::new(0.0, 0.09, 0.02), sees: Vec3::NEG_Z, fore: Vec3::new(0.0, -0.03, -0.36) };
 /// A limb that is not left out: what a gun counts as.
 const HANDS_ARE: usize = HIPS;
 
@@ -337,9 +341,26 @@ fn the_road_is_seen_from_every_seat_in_front() {
                 assert!(near > far || far < 0.0, "{kind:?} seat {seat}: {name}, {:?} at {} is before the road, {down}", p.paint, p.pos);
             }
         } }
-        if seat == 1 && kind == CarKind::Bike { continue }
+        // Who drives sees their own hands on what they steer with, and whoever has a gun sees that, under the road.
+        let below = |p: Vec3| (r.eyes.y - p.y).atan2(Vec2::new(p.x - r.eyes.x, p.z - r.eyes.z).length());
+        if seat == 0 { for steer in [-0.35, 0.0, 0.35] {
+            let r = pose(&b, kind, 0, &How { steer, ..How::default() });
+            for n in 0..2 { let palm = below(hand(&b, &r, n)); assert!(palm < SEES_DOWN && palm > ROAD_ENDS, "{kind:?}: hand {n} is {palm} under the horizon") }
+        } }
+    } }
+    for kind in CarKind::ALL { for seat in all_seats(kind).skip(1) {
+        if kind == CarKind::Bike { continue }
+        let (b, held) = (body(1), GUN);
+        let r = pose(&b, kind, seat, &How { held: Some(held), ..How::default() });
+        let (at, q) = r.gun.expect("a gun");
+        let muzzle = at + q * Vec3::Z * -0.65;
+        let under = (r.eyes.y - muzzle.y).atan2(Vec2::new(muzzle.x - r.eyes.x, muzzle.z - r.eyes.z).length());
+        assert!(under > ROAD_ENDS, "{kind:?} seat {seat}: the muzzle is only {under} under the horizon");
     } }
 }
+/// Radians under the horizon at which what lies in one's hands may begin, and at which the picture ends.
+const ROAD_ENDS: f32 = 0.22;
+const SEES_DOWN: f32 = 0.72;
 
 #[test]
 fn no_two_faces_of_a_vehicle_are_in_one_place() {

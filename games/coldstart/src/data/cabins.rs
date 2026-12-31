@@ -129,7 +129,7 @@ static HATCH: Cabin = Cabin {
         lid(Part::Back, v(0.0, 1.12, 1.93), v(0.74, 0.52, 0.04), v(0.0, 1.64, 1.90), Vec3::X, -1.5),
         lid(Part::Cap, v(0.862, 0.82, 1.42), v(0.02, 0.085, 0.085), v(0.862, 0.82, 1.335), Vec3::Y, 1.9),
     ],
-    wheel: Wheel { mid: v(-0.385, 0.925, -0.465), leans: 0.45, round: 0.18, turns: 1.25 },
+    wheel: Wheel { mid: v(-0.385, 1.05, -0.485), leans: 0.45, round: 0.18, turns: 1.25 },
     roof: 1.66,
 };
 static PICKUP: Cabin = Cabin {
@@ -140,7 +140,7 @@ static PICKUP: Cabin = Cabin {
         lid(Part::Back, v(0.0, 0.99, 2.41), v(0.88, 0.25, 0.035), v(0.0, 0.74, 2.41), Vec3::X, 1.5),
         lid(Part::Cap, v(0.985, 1.0, 0.36), v(0.02, 0.085, 0.085), v(0.985, 1.0, 0.275), Vec3::Y, 1.9),
     ],
-    wheel: Wheel { mid: v(-0.43, 1.25, -0.785), leans: 0.45, round: 0.18, turns: 1.25 },
+    wheel: Wheel { mid: v(-0.43, 1.375, -0.805), leans: 0.45, round: 0.18, turns: 1.25 },
     roof: 1.99,
 };
 static VAN: Cabin = Cabin {
@@ -152,7 +152,7 @@ static VAN: Cabin = Cabin {
         lid(Part::Back, v(0.485, 1.30, 2.51), v(0.475, 0.80, 0.035), v(0.96, 0.0, 2.51), Vec3::Y, 1.9),
         lid(Part::Cap, v(1.005, 0.86, -0.46), v(0.02, 0.085, 0.085), v(1.005, 0.86, -0.545), Vec3::Y, 1.9),
     ],
-    wheel: Wheel { mid: v(-0.47, 1.31, -1.355), leans: 0.55, round: 0.19, turns: 1.25 },
+    wheel: Wheel { mid: v(-0.47, 1.435, -1.375), leans: 0.55, round: 0.19, turns: 1.25 },
     roof: 2.12,
 };
 static TRUCK: Cabin = Cabin {
@@ -163,7 +163,7 @@ static TRUCK: Cabin = Cabin {
         lid(Part::Back, v(0.0, 1.29, 3.63), v(1.08, 0.27, 0.04), v(0.0, 1.02, 3.63), Vec3::X, 1.5),
         lid(Part::Cap, v(1.10, 0.86, -0.42), v(0.07, 0.03, 0.07), v(1.10, 0.86, -0.49), Vec3::X, -1.9),
     ],
-    wheel: Wheel { mid: v(-0.55, 1.70, -1.915), leans: 0.55, round: 0.21, turns: 1.25 },
+    wheel: Wheel { mid: v(-0.55, 1.815, -1.925), leans: 0.55, round: 0.19, turns: 1.25 },
     roof: 2.45,
 };
 static BIKE: Cabin = Cabin {
@@ -181,7 +181,7 @@ static BIKE: Cabin = Cabin {
         lid(Part::Cap, v(0.0, 0.995, -0.16), v(0.05, 0.02, 0.05), v(0.0, 0.995, -0.21), Vec3::X, -1.9),
     ],
     // The middle of its bars, and half as wide as they are to the middle of the grips.
-    wheel: Wheel { mid: v(0.0, 1.17, -0.40), leans: 0.0, round: 0.34, turns: 0.32 },
+    wheel: Wheel { mid: v(0.0, 1.31, -0.50), leans: 0.0, round: 0.34, turns: 0.32 },
     roof: f32::MAX,
 };
 

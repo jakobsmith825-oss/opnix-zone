@@ -326,7 +326,7 @@ pub fn grip(kind: CarKind, side: f32, steer: f32) -> Vec3 {
     at + q * if kind == CarKind::Bike { w.mid - FORK_AT + Vec3::new(side * w.round, 0.0, 0.0) } else { Vec3::new(side * w.round * HOLDS.cos(), w.round * HOLDS.sin(), 0.0) }
 }
 /// Radians over the middle of the wheel at which hands hold it.
-const HOLDS: f32 = 0.16;
+const HOLDS: f32 = 0.45;
 /// Half as thick as its rim.
 pub const RIM: f32 = 0.014;
 

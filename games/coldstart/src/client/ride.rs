@@ -251,8 +251,9 @@ fn holds(kind: CarKind, seat: u8, mut f: Frame, how: &How, held: &Held, body: &B
     let straight = Quat::from_rotation_arc(held.sees, Vec3::NEG_Z);
     let q = Quat::from_euler(EulerRot::YXZ, aim.x, steep, 0.0);
     let up = (first.eyes + q * (v(0.0, 0.0, -RELIEF) - straight * held.rear * GUN_SIZE), q * straight);
-    let (side, faces) = (if p.hips.x < 0.0 { -1.0 } else { 1.0 }, Quat::from_rotation_y(p.faces));
-    let rest = (p.hips + faces * v(0.055, 0.19, -0.25), faces * Quat::from_euler(EulerRot::YXZ, 0.12 * side, 1.15, 0.0));
+    let faces = Quat::from_rotation_y(p.faces);
+    // Across the chest, below where one looks, its muzzle toward the middle of the car or the open side of a bench.
+    let rest = (p.hips + faces * v(0.13, 0.20, -0.24), faces * Quat::from_euler(EulerRot::YXZ, 1.0, 0.55, 0.0));
     let gun = (rest.0.lerp(up.0, raise), rest.1.slerp(up.1, raise));
     let gun = (gun.0 + gun.1 * (v(-0.10, 0.02, -0.02) * how.tip * raise + Vec3::Z * how.kick.x), gun.1 * Quat::from_rotation_x(how.kick.y + 0.34 * how.tip * raise) * Quat::from_rotation_z(-0.62 * how.tip * raise));
     // The left hand is as far along it as an arm is long; it sees to the magazine as well.
