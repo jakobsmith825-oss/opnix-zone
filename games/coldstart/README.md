@@ -68,6 +68,12 @@ cargo run --release -p coldstart
 
 ## Getting about
 
+Changing what you hold: tap Q (top button on a pad) for the next weapon, or hold it for a wheel of what you
+wear and the best of your pack; point and let go. Hold X (D-pad down) for the same with patch kits, food and
+things to throw. For what lies on the ground, a tap takes it, and holding swaps it for what you wear, even
+with a full pack. In the pack, choosing a place shows only what goes there, the best first; with the mouse
+things can be pulled onto a place, off it, or out to drop them; G (right trigger) drops what is chosen.
+
 The pack has six pages: gear, stuff, map, self, friends, pages. It opens where you left it, and
 the key that opened it shuts it; the bumpers, Q and E or the number keys change pages, and holding
 the pack button goes straight to the map. On the map one press puts a mark, which everybody sees on the map, the compass, the

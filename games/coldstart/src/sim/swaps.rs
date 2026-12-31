@@ -59,7 +59,7 @@ impl Game {
 
     /// Puts something from one place into another: out of the bag into a place of its kind, one gun in
     /// the other's place, or with `to` a place in the bag, off again. Whether that was possible.
-    pub fn put(&mut self, from: Slot, to: Slot) -> bool {
+    pub fn put_item(&mut self, from: Slot, to: Slot) -> bool {
         let Some(i) = self.worn(from).copied() else { return false };
         match (from, to) {
             (Slot::Bag(n), _) if Self::goes_in(&i, to) => self.wear(n, if let Slot::Gun(hand) = to { hand } else { 0 }),

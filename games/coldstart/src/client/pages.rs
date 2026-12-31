@@ -5,7 +5,7 @@ use super::{chart::{self, Atlas, View}, signs::{self, Look, Sign}, options::{Do,
 use crate::{
     data::{bodies::PAINTS, fits::PLACES, lore::{CHAPTERS, ENDS, NOTES}, recipes::{Made, Place, RECIPES, Works}, skills::{Perk, SKILL_MOST, Skill, level_next, skill_next}, stuff::{Element, Heap, KINDS, Rare, Sort, Stuff, heap}},
     net::Visit,
-    sim::{Game, bag::{CARRY, Item, Order}, body::Life, car::{PARTS, fix_price}, deeds::{BAG_FULL, Doing, Slot, heap_fetches, item_fetches}, game::{Ask, Keep, Page}, loot::Loot, trade::Wish, world::chunk_of},
+    sim::{Game, bag::{Item, Order}, body::Life, car::{PARTS, fix_price}, deeds::{BAG_FULL, Doing, Slot, heap_fetches, item_fetches}, game::{Ask, Keep, Page}, loot::Loot, trade::Wish, world::chunk_of},
 };
 use bevy::{input::keyboard::Key, prelude::*};
 use oz_engine::{canvas::{self, AMBER, DIM, GREEN, Ink, LINE, PALE, SHADE, fade, wrap}, clipboard};
@@ -710,7 +710,7 @@ fn gear(ui: &mut Ui, desk: &mut Desk, g: &mut Game, side: i32) -> String {
         match s {
             _ if did.drop => if !g.throw_down(s) { ui.deny() },
             Slot::Bag(n) if did.accept => match desk.fits.take() {
-                Some(to) => { g.put(s, to); ui.go_to(ON_YOU + WORN.iter().position(|w| w.0 == to).unwrap_or(0) as u32) }
+                Some(to) => { g.put_item(s, to); ui.go_to(ON_YOU + WORN.iter().position(|w| w.0 == to).unwrap_or(0) as u32) }
                 None => { let hand = g.free_hand(); g.wear(n, hand) }
             },
             Slot::Bag(n) if did.alt => g.hero.life.bag.mark_next(n),
@@ -753,7 +753,7 @@ fn pull(ui: &mut Ui, desk: &mut Desk, g: &mut Game, places: &[([i32; 4], Slot)],
         let done = match to {
             _ if to == Some(s) => return,
             _ if at.0 >= side => g.throw_down(s),
-            Some(to) if !matches!((s, to), (Slot::Bag(_), Slot::Bag(_))) => g.put(s, to),
+            Some(to) if !matches!((s, to), (Slot::Bag(_), Slot::Bag(_))) => g.put_item(s, to),
             None if at.0 > 120 && !matches!(s, Slot::Bag(_)) => g.take_off(s),
             _ => return,
         };
