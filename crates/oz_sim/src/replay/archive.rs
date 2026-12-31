@@ -16,7 +16,7 @@ use std::{
 const MAGIC: &[u8; 8] = b"OPNIXREC";
 /// Format 7: horde state gained boss rounds, special rounds and map quests. Older
 /// recordings no longer decode.
-pub const ARCHIVE_FORMAT_VERSION: u16 = 8;
+pub const ARCHIVE_FORMAT_VERSION: u16 = 9;
 const MAX_PACKET: usize = 4 * 1024 * 1024;
 const QUEUE: usize = 256;
 static FILE_NUMBER: AtomicU64 = AtomicU64::new(0);

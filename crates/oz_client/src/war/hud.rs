@@ -23,6 +23,8 @@ const EDGE: Color = Color::srgba(0.30, 0.40, 0.42, 0.8);
 const OFF: Color = Color::srgba(0.45, 0.88, 0.95, 0.14);
 const GOLD: Color = Color::srgb(1.0, 0.80, 0.36);
 const BAR: f32 = 236.0;
+/// How far down the word on what is being put up stands.
+const PLAN_TOP: f32 = 112.0;
 
 #[derive(Component, Clone, Copy, PartialEq)]
 enum Bit {
@@ -102,7 +104,7 @@ fn spawn(mut commands: Commands) {
         BorderColor::all(GOLD),
         GlobalZIndex(crate::layers::GUN_MARK),
     ));
-    commands.spawn((MatchEntity, Node { top: Val::Percent(19.0), ..wide(Val::Auto) }, GlobalZIndex(crate::layers::MODE))).with_children(|p| {
+    commands.spawn((MatchEntity, crate::compass::Below::screen(PLAN_TOP), Node { top: Val::Px(PLAN_TOP), ..wide(Val::Auto) }, GlobalZIndex(crate::layers::MODE))).with_children(|p| {
         p.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(4.0), ..default() }).with_children(|p| {
             p.spawn((Bit::Plan, text(19.0, ui::TEXT)));
             p.spawn((Bit::PlanWhy, text(15.0, ui::WARN)));

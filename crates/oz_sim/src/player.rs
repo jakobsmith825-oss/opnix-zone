@@ -268,6 +268,8 @@ pub struct Player {
     /// Seconds the respawn has been held past its delay while this player watches their
     /// kill cam (see [`PlayerInput::watching`]).
     pub watch_hold: f32,
+    /// The same for deciding where to come back (see [`PlayerInput::choosing`]).
+    pub choice_hold: f32,
     /// Seconds since last damage (for regeneration).
     pub calm: f32,
     /// Seconds since the last (re)spawn.
@@ -400,6 +402,7 @@ impl Player {
             team,
             respawn: 0.0,
             watch_hold: 0.0,
+            choice_hold: 0.0,
             calm: 0.0,
             life: 0.0,
             kills: 0,
@@ -735,6 +738,10 @@ pub struct PlayerInput {
     /// at most [`KILLCAM_HOLD`] seconds past the respawn delay.
     #[serde(default)]
     pub watching: bool,
+    /// Down in a battle and still deciding where to come back: the respawn waits for that, for
+    /// at most [`CHOICE_HOLD`] seconds past the respawn delay.
+    #[serde(default)]
+    pub choosing: bool,
     #[serde(default)]
     pub reload_mode: ReloadMode,
     /// Magnification selection on optics with more than one setting.
@@ -815,6 +822,10 @@ pub fn everyone_paused(mut state: ResMut<MatchState>, players: Query<(&PlayerInp
 
 /// Longest a respawn waits past its delay for a kill cam to finish.
 pub const KILLCAM_HOLD: f32 = 8.0;
+
+/// Longest somebody can take to decide where to come back in a battle, past the respawn delay.
+/// Their own game sends them off by itself before that; this is for one that does not.
+pub const CHOICE_HOLD: f32 = 60.0;
 
 /// The facing (yaw) of a body with its back to the wall, from [`PlayerInput::cover`].
 pub fn cover_yaw(code: u8) -> Option<f32> {
@@ -1617,6 +1628,13 @@ pub fn vitals(
     let mut fighters: Vec<_> = players.iter().filter(|(_, health, ..)| health.alive()).map(|(player, _, transform, arsenal, _)| {
         crate::spawning::Fighter { team: player.team, at: transform.translation, firing: arsenal.loud > 0.0 }
     }).collect();
+    // Who can be deployed beside in a battle.
+    let mates: Vec<crate::war::Mate> = if rules.battle {
+        let up = players.iter().filter(|(p, h, ..)| p.id < crate::bots::FIRST_BOT_ID && h.alive());
+        up.map(|(p, _, t, ..)| crate::war::Mate { id: p.id, team: p.team, at: t.translation }).collect()
+    } else {
+        Vec::new()
+    };
     for (mut player, mut health, mut transform, mut arsenal, mut input) in &mut players {
         let second_chance = matches!(perk(&content, &player), Some(PerkEffect::SecondChance));
         if player.second_chance != second_chance {
@@ -1709,6 +1727,11 @@ pub fn vitals(
             player.respawn = 1e-3;
             continue;
         }
+        if player.respawn <= 0.0 && rules.battle && input.choosing && player.choice_hold < CHOICE_HOLD && !state.over() {
+            player.choice_hold += dt;
+            player.respawn = 1e-3;
+            continue;
+        }
         if player.respawn <= 0.0 && !state.over() {
             respawn(&content, &map, &rules, &state, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
             if rules.pvp {
@@ -1724,7 +1747,18 @@ pub fn vitals(
                 } else {
                     let enemies: Vec<Vec3> = fighters.iter().filter(|fighter| fighter.team != player.team).map(|fighter| fighter.at).collect();
                     transform.translation = if rules.battle {
-                        crate::war::respawn_at(&map, &statics, &state, player.team.min(1), player.id, &enemies)
+                        let landing = crate::war::respawn_at(&map, &statics, &state, player.team.min(1), player.id, &enemies, &mates);
+                        let vehicle = landing.aboard.and_then(|(id, seat)| state.war.vehicles.iter_mut().find(|v| v.id == id).map(|v| (v, seat)));
+                        if let Some((v, seat)) = vehicle {
+                            v.seats[seat] = player.id;
+                            v.idle = 0.0;
+                        }
+                        if let Some(friend) = landing.with {
+                            fx.write(FxEvent::tell(friend, format!("{} DEPLOYED WITH YOU", player.name)));
+                        } else if let Some(name) = crate::war::deploy::friend(state.war.deploy_choice(player.id)).and_then(|id| state.roster.iter().find(|r| r.id == id)).map(|r| &r.name) {
+                            fx.write(FxEvent::tell(player.id, format!("{name} COULD NOT BE REACHED - SET DOWN AS NEAR AS IS SAFE")));
+                        }
+                        landing.at
                     } else if rules.domination {
                         crate::objective::domination_spawn(&map, &statics, player.team, player.id, &state.obj.points, &enemies)
                     } else {
@@ -1752,6 +1786,7 @@ pub fn respawn(
 ) {
     player.respawn = 0.0;
     player.watch_hold = 0.0;
+    player.choice_hold = 0.0;
     player.life = 0.0;
     player.down_used = false;
     player.burn_time = 0.0;
@@ -1811,7 +1846,7 @@ pub fn clear_spawn(map: &GameMap, team: u8, id: u8, enemies: &[Vec3], friends: &
         let threat = enemies.iter().map(|e| e.distance(*at)).fold(f32::MAX, f32::min).min(SAFE_DISTANCE);
         let crowded = friends.iter().filter(|f| f.xz().distance(at.xz()) < 1.2).count() as f32;
         // A small, id-based preference among otherwise equal spots.
-        let turn = ((i + count - (id as usize / 2) % count) % count) as f32;
+        let turn = ((i + count - turn_of(map, id) % count) % count) as f32;
         threat - crowded * 50.0 - turn * 0.01
     };
     spawns
@@ -1821,6 +1856,12 @@ pub fn clear_spawn(map: &GameMap, team: u8, id: u8, enemies: &[Vec3], friends: &
         .max_by(|a, b| score(a).total_cmp(&score(b)))
         .map(|(_, at)| at)
         .unwrap_or_else(|| spawn_point(map, id, Some(team)))
+}
+
+/// Whose turn it is at a base's spots. Ids alternate between the sides, but for the people of a
+/// battle: they are side by side (see [`crate::versus::PARTY`]).
+fn turn_of(map: &GameMap, id: u8) -> usize {
+    usize::from(if map.war.is_some() && id < crate::bots::FIRST_BOT_ID { id } else { id / 2 })
 }
 
 /// Enemies at least this far from a spawn spot make it as safe as it gets.
@@ -1841,7 +1882,7 @@ pub fn max_health(catalog: &Catalog, state: &MatchState, player: &Player) -> f32
 /// Spawn positions: a team base in versus modes, otherwise a fan around the map's spawn.
 pub fn spawn_point(map: &GameMap, id: u8, team: Option<u8>) -> Vec3 {
     if let Some(spawns) = team.map(|team| &map.team_spawns[(team as usize).min(1)]).filter(|spawns| !spawns.is_empty()) {
-        let p = spawns[(id as usize / 2) % spawns.len()];
+        let p = spawns[turn_of(map, id) % spawns.len()];
         return map.spawn_feet(p);
     }
     // Horde maps start everyone close together in the first zone (bots have big ids).

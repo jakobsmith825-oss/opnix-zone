@@ -9,6 +9,7 @@ use crate::{
 };
 use bevy::{input::keyboard::Key, prelude::*};
 use oz_engine::{canvas::{self, AMBER, DIM, GREEN, Ink, LINE, PALE, SHADE, fade, wrap}, clipboard};
+use oz_net::doorway::Reach;
 use oz_input::hands::{Action, ActionMap, Bind, Devices, map::Slot as Way};
 
 pub(super) const BAD: Ink = [226, 84, 66, 255];
@@ -449,7 +450,7 @@ pub struct Out {
 
 /// The page that is open over the game. Everything it does, it asks the game for.
 #[allow(clippy::too_many_arguments)]
-pub fn over(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &mut Game, door: Option<(Option<String>, bool, Vec<(u8, u32)>)>, guest: bool, o: &Options, d: &Devices, now: f32) -> Out {
+pub fn over(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &mut Game, door: Option<AtDoor>, guest: bool, o: &Options, d: &Devices, now: f32) -> Out {
     desk.shown = None;
     desk.close = 1.0;
     let mut out = Out { wants: None };
@@ -1187,26 +1188,48 @@ fn own(ui: &mut Ui, g: &mut Game) -> String {
     if l.points > 0 { "(A) TAKE THE PERK   (B) BACK" } else { "SKILLS GROW BY DOING.   (B) BACK" }.into()
 }
 
-fn friends(ui: &mut Ui, g: &mut Game, door: Option<(Option<String>, bool, Vec<(u8, u32)>)>, guest: bool) -> (Option<Wants>, bool) {
+/// What there is to know of a door that stands open.
+pub struct AtDoor {
+    pub code: Option<String>,
+    pub invite: bool,
+    pub reach: Reach,
+    /// Milliseconds there and back to each guest.
+    pub pings: Vec<(u8, u32)>,
+}
+
+/// Whether the code works, in plain words: one that nobody can find looks like any other.
+fn found(reach: Reach) -> (Ink, &'static str) {
+    match reach {
+        Reach::Near => (AMBER, "ONLY FRIENDS IN THIS HOUSE CAN FIND YOU."),
+        Reach::Asking => (DIM, "TELLING THE WORLD ABOUT IT. A FEW SECONDS..."),
+        Reach::Unanswered => (BAD, "NO ANSWER FROM OUTSIDE. IS THE INTERNET THERE? A FIREWALL MAY BE BLOCKING THE GAME."),
+        Reach::Strict => (AMBER, "FRIENDS CAN FIND YOU, BUT YOUR ROUTER IS STRICT. IF THEY CANNOT GET IN, LET THEM OPEN THE DOOR."),
+        Reach::Anywhere => (GOOD, "READY. FRIENDS ANYWHERE CAN COME IN WITH IT."),
+    }
+}
+
+fn friends(ui: &mut Ui, g: &mut Game, door: Option<AtDoor>, guest: bool) -> (Option<Wants>, bool) {
     let w = ui.c.w;
     let mut wants = None;
     let mut trades = false;
     let x = 20;
     let mut y = 40;
-    if guest { ui.c.text(x, y, 1, DIM, "YOU ARE IN SOMEBODY ELSE'S WORLD. WHAT YOU FIND, AND WHAT YOU LEARN, IS YOURS TO KEEP."); y += 18 } else if let Some((code, invite, _)) = &door {
+    if guest { ui.c.text(x, y, 1, DIM, "YOU ARE IN SOMEBODY ELSE'S WORLD. WHAT YOU FIND, AND WHAT YOU LEARN, IS YOURS TO KEEP."); y += 18 } else if let Some(AtDoor { code, invite, reach, .. }) = &door {
         ui.c.text(x, y, 1, DIM, "YOUR DOOR IS OPEN. THIS IS YOUR CODE:");
         if let Some(c) = code { ui.c.bold(x, y + 14, 4, AMBER, c) } else { ui.c.bold(x, y + 16, 2, DIM, "ONE MOMENT...") }
         if ui.row(1, x + 250, y, 170, PALE, "COPY THE CODE", "").accept { wants = Some(Wants::CopyCode) }
         if *invite && ui.row(2, x + 250, y + 17, 170, PALE, "COPY A LONG INVITATION", "").accept { wants = Some(Wants::CopyInvite) }
         if *invite && ui.row(3, x + 425, y + 17, 170, PALE, "PASTE THEIR REPLY", "").accept { wants = Some(Wants::PasteReply) }
         if ui.row(4, x + 425, y, 170, PALE, "SHUT THE DOOR", "").accept { wants = Some(Wants::ShutDoor) }
-        y += 56;
+        let (ink, how) = found(*reach);
+        ui.c.text(x, y + 47, 1, ink, how);
+        y += 64;
     } else {
         ui.c.text(x, y, 1, DIM, "UP TO THREE FRIENDS CAN COME INTO THIS WORLD, FROM ANYWHERE. NO ACCOUNT, NO SERVER.");
         if ui.large(1, x, y + 14, 250, "OPEN THE DOOR").accept { wants = Some(Wants::OpenDoor) }
         y += 54;
     }
-    let pings = door.map_or(Vec::new(), |d| d.2);
+    let pings = door.map_or(Vec::new(), |d| d.pings);
     let mut act: Option<(u8, u8)> = None;
     if g.mates.is_empty() { ui.c.text(x, y + 8, 1, DIM, "NOBODY ELSE IS HERE. THE DOG DOES NOT COUNT."); }
     for m in &g.mates {
