@@ -156,6 +156,10 @@ fn words() -> oz_arcade::script::Words {
         kit.stash[1] = thing(items::What::Part(items::Part::ALL[0]), items::Rarity::Rare, 1);
         kit.stash[2] = thing(items::What::Part(items::Part::ALL[1]), items::Rarity::Uncommon, 2);
         (0..3).for_each(|i| { kit.wear(i); });
+        // (And two more sights and a grip in the stash.)
+        for (place, part) in [(3, 0), (4, 0), (5, 1)] {
+            kit.stash[place] = thing(items::What::Part(items::Part::ALL[part]), items::Rarity::ALL[place - 3], 2);
+        }
     }));
     // `turns`: bitten to death, with a friend there. `mate 1.2`: next to the first of the others.
     words.0.push(("turns", |w, _| {

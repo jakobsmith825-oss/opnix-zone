@@ -304,6 +304,10 @@ impl Kit {
         let fits = |place: &usize| self.item(*place).is_some_and(|item| item.what == What::Part(part)) && self.worn_at(*place).is_none_or(|s| s == slot);
         std::iter::once(None).chain((0..STASH).filter(fits).map(Some)).collect()
     }
+    /// How many of these lie in the stash and are on no gun.
+    pub fn spare(&self, part: Part) -> usize {
+        (0..STASH).filter(|p| self.item(*p).is_some_and(|i| i.what == What::Part(part)) && self.worn_at(*p).is_none()).count()
+    }
     pub fn turn(&mut self, slot: usize, by: i32) {
         let all = self.choices(slot);
         let at = all.iter().position(|c| *c == self.slots[slot]).unwrap_or(0) as i32;
@@ -573,6 +577,18 @@ impl Kit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parts_on_no_gun_are_counted() {
+        let mut kit = Kit::default();
+        let sight = Part::ALL[0];
+        for place in 0..3 {
+            kit.stash[place] = Some(Item::new(What::Part(sight), Rarity::Rare));
+        }
+        assert_eq!((kit.spare(sight), kit.spare(Part::ALL[1])), (3, 0));
+        assert!(kit.wear(0));
+        assert_eq!(kit.spare(sight), 2);
+    }
 
     fn full() -> Kit {
         let mut kit = Kit { level: 20, bags: [6, 4, 3, 2, 2], ..default() };

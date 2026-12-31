@@ -402,6 +402,7 @@ impl Room {
     pub fn start(&mut self, wait: f64) {
         self.forget();
         self.shared.seats.retain(|s| s.here);
+        self.unready();
         self.shared.round += 1;
         self.shared.playing = true;
         self.shared.started = self.clock + wait;
@@ -413,10 +414,12 @@ impl Room {
     pub fn finish(&mut self) {
         self.shared.playing = false;
         self.shared.seats.retain(|s| s.here);
-        for s in &mut self.shared.seats {
-            s.ready = false;
-        }
+        self.unready();
         self.dirty = true;
+    }
+    /// Having been ready counts for one round only.
+    fn unready(&mut self) {
+        self.shared.seats.iter_mut().for_each(|s| s.ready = false);
     }
     pub fn chat(&mut self, text: &str) {
         let text: String = text.trim().chars().filter(|c| !c.is_control()).take(LONGEST_LINE).collect();
@@ -527,7 +530,9 @@ impl Room {
                         Up::Pose(t, bytes) => keep(&mut self.poses, id, t.min(self.clock + 0.5), bytes),
                         Up::Ping(sent) => lobby.host.send_latest(peer, &Down::Pong(sent, self.clock)),
                         Up::Talk(text) => talk.push((id, text.chars().take(LONGEST_LINE).collect::<String>())),
+                        // (Said too late, it is not for the next round.)
                         Up::Ready(yes) => {
+                            let yes = yes && !self.shared.playing;
                             if let Some(s) = self.shared.seats.iter_mut().find(|s| s.id == id) {
                                 s.ready = yes;
                                 self.dirty = true;
@@ -782,8 +787,19 @@ mod tests {
         guest.retry = 0.0;
         run(&mut host, &mut guest, &b, |h, g| matches!(g.line, Line::Guest(_)) && h.seats().iter().all(|s| s.here) && g.playing());
         assert_eq!((guest.me, host.seats().len()), (1, 2));
+        assert!(!host.all_ready() && !guest.am_ready(), "used up by the start");
+        // Too late for this round, and it does not count for the next.
+        guest.ready(true);
+        for _ in 0..50 {
+            host.poll(0.002, &a);
+            guest.poll(0.002, &b);
+            std::thread::sleep(Duration::from_millis(2));
+        }
         host.finish();
         run(&mut host, &mut guest, &b, |_, g| !g.playing());
+        assert!(!host.all_ready() && !guest.am_ready());
+        guest.ready(true);
+        run(&mut host, &mut guest, &b, |h, g| h.all_ready() && g.am_ready());
     }
 
     #[test]

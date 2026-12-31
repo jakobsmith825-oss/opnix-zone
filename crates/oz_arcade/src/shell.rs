@@ -221,9 +221,9 @@ fn compose(world: &World, page: Page) -> View<Act> {
                 v.items.push(it("SAY SOMETHING", Act::Go(Page::Typing(Field::Chat))));
                 v.items.push(it("LEAVE THE ROOM", Act::Leave));
             }
-            v.side = (g.brief)(world);
+            // (Who is here comes first: a long brief would push it off the screen.)
             if room.online() {
-                v.side.extend([gap(), big(format!("HERE: {} OF {}", room.seats().len(), g.most), 20.0, v.accent)]);
+                v.side.extend([big(format!("HERE: {} OF {}", room.seats().len(), g.most), 20.0, v.accent)]);
                 for s in room.seats() {
                     let state = if !s.here { "LINE BROKEN".into() } else if s.id == 0 { "HOST".into() } else if s.ready { "READY".into() } else { format!("{} MS", s.ping) };
                     v.side.push(pair(s.name.clone(), state).color(room.color(s.id)));
@@ -231,7 +231,9 @@ fn compose(world: &World, page: Page) -> View<Act> {
                 v.side.push(gap());
                 let from = room.talk.len().saturating_sub(5);
                 v.side.extend(room.talk[from..].iter().map(|(who, what, _)| line(format!("{who}: {what}")).size(14.0)));
+                v.side.push(gap());
             }
+            v.side.extend((g.brief)(world));
         }
         Page::Typing(field) => {
             (v.title, v.big_sub) = (match field { Field::Name => "YOUR NAME", Field::Code => "CODE OR ADDRESS OF THE ROOM", Field::Chat => "SAY SOMETHING" }.into(), true);

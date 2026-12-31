@@ -50,6 +50,8 @@ pub struct Item<A> {
     /// On the right of a list row (between arrows if left and right change it), or small on a card.
     pub value: String,
     pub turns: bool,
+    /// Small, before the arrows: that there is more to choose from.
+    pub more: String,
     /// How far along a slider it is.
     pub along: Option<f32>,
     pub locked: bool,
@@ -61,7 +63,7 @@ pub struct Item<A> {
 
 impl<A> Item<A> {
     pub fn new(label: impl Into<String>, act: A) -> Self {
-        Self { label: label.into(), value: String::new(), turns: false, along: None, locked: false, color: None, marked: false, act }
+        Self { label: label.into(), value: String::new(), turns: false, more: String::new(), along: None, locked: false, color: None, marked: false, act }
     }
     pub fn value(mut self, value: impl Into<String>) -> Self {
         self.value = value.into();
@@ -71,6 +73,10 @@ impl<A> Item<A> {
     pub fn turns(mut self, value: impl Into<String>) -> Self {
         self.value = value.into();
         self.turns = true;
+        self
+    }
+    pub fn more(mut self, more: impl Into<String>) -> Self {
+        self.more = more.into();
         self
     }
     pub fn along(mut self, k: Option<f32>) -> Self {
@@ -393,6 +399,9 @@ fn row<A>(list: &mut ChildSpawnerCommands, faces: &Faces, item: &Item<A>, i: usi
                     .with_child(text(faces, if by < 0 { "<" } else { ">" }, 17.0, value, false));
             };
             r.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, flex_shrink: 0.0, ..default() }).with_children(|r| {
+                if !item.more.is_empty() {
+                    r.spawn(text(faces, item.more.clone(), 17.0, value, true));
+                }
                 arrow(r, -1);
                 if let Some(k) = item.along {
                     r.spawn((Press::Slide(i), Button, RelativeCursorPosition::default(), Node { width: Val::Px(110.0), height: Val::Px(39.0), align_items: AlignItems::Center, ..default() })).with_children(|s| {

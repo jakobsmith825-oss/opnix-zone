@@ -225,7 +225,7 @@ pub fn page(world: &World, which: u8) -> View<Act> {
             v.low = true;
         }
         LOADOUT => {
-            (v.title, v.sub) = ("WHAT YOU TAKE ALONG".into(), "LEFT AND RIGHT CHOOSE WHAT IS IN EACH PLACE".into());
+            (v.title, v.sub) = ("WHAT YOU TAKE ALONG".into(), "LEFT AND RIGHT CHOOSE WHAT IS IN EACH PLACE. +2: TWO MORE YOU HAVE NOT PUT ON".into());
             for slot in ORDER {
                 if !kit.opens(slot) {
                     v.items.push(Item::new(slot_name(slot), Act::None).value(if slot == SIDE { "NEEDS ENCUMBRANCE 1" } else { "NEEDS ENCUMBRANCE 5" }).lock(true));
@@ -238,8 +238,8 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                 }
                 for part in Part::ALL {
                     let item = kit.parts[slot][part as usize].and_then(|p| kit.item(p));
-                    let many = kit.part_choices(slot, part).len() - 1;
-                    let mut i = Item::new(format!("   {}", part.title()), Act::Own(TURN + slot as u16 * EACH + 1 + part as u16)).turns(item.map_or(if many == 0 { "YOU HAVE NONE" } else { "NOTHING" }, |i| i.name())).lock(many == 0);
+                    let (many, spare) = (kit.part_choices(slot, part).len() - 1, kit.spare(part));
+                    let mut i = Item::new(format!("   {}", part.title()), Act::Own(TURN + slot as u16 * EACH + 1 + part as u16)).turns(item.map_or(if many == 0 { "YOU HAVE NONE" } else { "NOTHING" }, |i| i.name())).lock(many == 0).more(if spare > 0 { format!("+{spare}") } else { String::new() });
                     if let Some(item) = item {
                         i = i.color(item.rarity.color());
                     }
@@ -324,10 +324,14 @@ pub fn page(world: &World, which: u8) -> View<Act> {
 fn result(world: &World) -> View<Act> {
     let (round, kit) = (world.resource::<Round>(), world.resource::<Kit>());
     let mut v = View::new("", accent());
-    v.items = vec![Item::new("HIDEOUT", Act::Go(Page::Game(HIDEOUT))).value(waiting(kit)), Item::new("AGAIN", Act::Begin), Item::new("BACK", Act::Back)];
-    if !world.resource::<Room>().hosting() {
-        v.items.remove(1);
-    }
+    // (Nobody is taken along again before they have said so.)
+    let room = world.resource::<Room>();
+    let next = match (room.hosting(), room.all_ready()) {
+        (true, true) => Item::new("AGAIN", Act::Begin),
+        (true, false) => Item::new("AGAIN", Act::None).value("OTHERS NOT READY YET").lock(true),
+        (false, _) => Item::new(if room.am_ready() { "READY!" } else { "READY TO GO AGAIN" }, Act::Ready).mark(room.am_ready()),
+    };
+    v.items = vec![Item::new("HIDEOUT", Act::Go(Page::Game(HIDEOUT))).value(waiting(kit)), next, Item::new("BACK", Act::Back)];
     let Some(last) = &round.last else { return v };
     let out = last.end == End::Out;
     v.title = if out { "YOU GOT OUT" } else { "YOU DIED IN THERE" }.into();
