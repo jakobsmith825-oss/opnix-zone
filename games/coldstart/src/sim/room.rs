@@ -196,14 +196,15 @@ impl Game {
     /// The nearest place that is neither in a wall nor in a car, on this side of the wall if there is one.
     fn free_of_all(&self, at: Vec3, wide: f32, tall: f32) -> Option<Vec3> {
         let mut second = None;
+        let round = self.places.around(at, OUT_OF_WALLS + wide);
         for ring in 0..=(OUT_OF_WALLS / LOOKS_EVERY) as usize {
             for way in 0..if ring == 0 { 1 } else { WAYS } {
                 let o = Vec2::from_angle(way as f32 * TAU / WAYS as f32) * ring as f32 * LOOKS_EVERY;
                 let p = at + Vec3::new(o.x, 0.4, o.y);
-                let p = Vec3::new(p.x, self.places.support(p, wide, 0.6), p.z);
+                let p = Vec3::new(p.x, round.support(p, wide, 0.6), p.z);
                 let in_car = |c: &Car| { let mut to = p; push_from(c, &mut to, tall, wide); to != p };
-                if (p.y - at.y).abs() > RISE || self.places.blocked(p + Vec3::Y * CLEAR, wide, tall - CLEAR).is_some() || self.cars.iter().any(in_car) { continue }
-                if self.places.sees(at + Vec3::Y, p + Vec3::Y) { return Some(p) }
+                if (p.y - at.y).abs() > RISE || round.blocked(p + Vec3::Y * CLEAR, wide, tall - CLEAR) || self.cars.iter().any(in_car) { continue }
+                if round.sees(at + Vec3::Y, p + Vec3::Y) { return Some(p) }
                 second = second.or(Some(p));
             }
         }

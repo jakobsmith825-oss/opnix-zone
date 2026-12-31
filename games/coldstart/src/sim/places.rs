@@ -216,6 +216,14 @@ impl Places {
         cost::count("boxes", asked);
     }
 
+    /// All that is hard no further than so many metres off, to be asked many things without looking it up again.
+    pub(super) fn around(&self, at: Vec3, far: f32) -> Around<'_> {
+        let (p, r) = (Vec2::new(at.x, at.z), Vec2::splat(far));
+        let mut hard = Vec::new();
+        self.near(p - r, p + r, |a, b, _| hard.push((a, b)));
+        Around { places: self, hard }
+    }
+
     /// The highest thing to stand on that is not over `at.y + step`.
     pub fn support(&self, at: Vec3, wide: f32, step: f32) -> f32 {
         let mut best = self.ground(at.x, at.z);
@@ -429,6 +437,30 @@ impl Places {
 
 fn nudge(v: f32) -> f32 {
     if v.abs() < 1e-6 { 1e-6 } else { v }
+}
+
+/// What is hard round a place, looked up once. It says the same as [`Places`] does, but that a pane is as good as a wall.
+pub(super) struct Around<'a> {
+    places: &'a Places,
+    hard: Vec<(Vec3, Vec3)>,
+}
+
+impl Around<'_> {
+    fn beside(&self, at: Vec3, wide: f32) -> impl Iterator<Item = &(Vec3, Vec3)> {
+        self.hard.iter().filter(move |(a, b)| a.x < at.x + wide && b.x > at.x - wide && a.z < at.z + wide && b.z > at.z - wide)
+    }
+    pub(super) fn support(&self, at: Vec3, wide: f32, step: f32) -> f32 {
+        self.beside(at, wide).map(|h| h.1.y).filter(|y| *y <= at.y + step).fold(self.places.ground(at.x, at.z), f32::max)
+    }
+    pub(super) fn blocked(&self, at: Vec3, wide: f32, tall: f32) -> bool {
+        self.beside(at, wide).any(|(a, b)| a.y < at.y + tall && b.y > at.y + 0.02)
+    }
+    pub(super) fn sees(&self, a: Vec3, b: Vec3) -> bool {
+        let far = a.distance(b);
+        let dir = (b - a) / far.max(0.01);
+        let inv = Vec3::ONE / Vec3::new(nudge(dir.x), nudge(dir.y), nudge(dir.z));
+        !self.hard.iter().any(|(lo, hi)| slab(a, inv, *lo, *hi).is_some_and(|h| h.0 < far))
+    }
 }
 
 fn slab(from: Vec3, inv: Vec3, min: Vec3, max: Vec3) -> Option<(f32, Vec3)> {
