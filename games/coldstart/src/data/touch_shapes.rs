@@ -194,14 +194,20 @@ fn rests(what: T, look: u32) -> Option<BlockModel> {
 /// What is seen more while it is on, or open, or broken: laid over what is there.
 #[must_use]
 pub fn over(what: T, look: u32, open: bool) -> Option<BlockModel> {
+    let mut m = laid_over(what, look, open)?;
     // It has to stand off from what it lies on as well.
     let mut whole = shape(what, look);
     let under = whole.parts.len();
-    let mut m = laid_over(what, look, open)?;
     whole.parts.append(&mut m.parts);
     separate(&mut whole.parts, WORLD_GAP);
     m.parts = whole.parts.split_off(under);
     Some(m)
+}
+
+/// Whether anything does: asked of everything near in every picture, so it must not cost a model.
+#[must_use]
+pub fn is_over(what: T, open: bool) -> bool {
+    open && matches!(what, T::Fridge | T::Cabinet | T::Drawers | T::Letterbox | T::Candle | T::GraveLight | T::OldLamp | T::Jukebox | T::MusicBox | T::NumberRadio)
 }
 
 fn laid_over(what: T, look: u32, open: bool) -> Option<BlockModel> {
@@ -231,6 +237,11 @@ pub fn wreckage(what: T) -> BlockModel {
 mod tests {
     use super::*;
     use crate::data::touch::{Drawn, TABLE};
+
+    #[test]
+    fn what_has_something_over_it_is_known_without_making_it() {
+        for r in &TABLE { for open in [false, true] { assert_eq!(is_over(r.what, open), laid_over(r.what, 0, open).is_some(), "{}", r.name) } }
+    }
 
     #[test]
     fn what_is_said_to_be_drawn_here_is() {

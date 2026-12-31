@@ -103,10 +103,34 @@ something is told why** in one short line.
 - Random worlds: several seeds, named in the message when it fails.
 - A long one is `#[ignore]`d with its reason and has a short one beside it that always runs.
 
+### Laws, and somebody who plays at random
+
+A test for one feature finds what its writer thought of. What players run into is the rest: somebody dead
+who hangs in the air, a robot inside a car, a friend who sits in another seat on your screen. For that:
+
+- **Write down what must hold always**, for every step of every game: the dead lie on something, nobody is
+  inside a wall, a car or somebody else, one seat has one body, nobody jumps, two machines show the same.
+  COLD START has them in `games/coldstart/src/laws.rs`; each has a patience, for a stumble is no fault.
+- **Let hands at random play against them** (`tests/laws.rs`): one who keeps the world and two guests over a
+  line that is slow and loses things. They press everything, but mean it for a second or two, or they get
+  nowhere. Put what is rare in their way: cars, every kind of creature, somebody who goes down.
+- **Count that the rare things happened** (rides, downs, fights, the dark) and fail when they did not. A
+  green light after an hour of standing about says nothing.
+- **Say seed and step** of what is found, so that it can be played again; and break each law on purpose in
+  a test of its own, to see that it is seen.
+- **When a player tells of something, ask which law it broke**, and write the law before the cure.
+- What is drawn has laws too: both hands on the gun, no part of a body through a part of a car, feet that
+  do not slide. Check the parts as they are drawn, in every pose and at every moment of it, not numbers
+  that stand beside them. A game of skill is judged by what was on the screen in that very picture.
+
+The first run of this took 14 seconds and found two things a player had complained of the day before.
+
 ## 6. Several at work at once
 
 - Each has a worktree **and a build folder of its own**. With one shared `CARGO_TARGET_DIR` the copies
   overwrite each other's crates, and one tests the code of another without a sign of it.
+- If the build folder has to be shared, whoever comes after another copy touches all of its own sources
+  first, or cargo takes the other's crates for its own.
 - Two or three builds at a time are the most a small machine takes; more take longer for everybody.
 - Whoever changes what is saved or sent adds at the end and says so; the version is raised once, when
   all is put together. After that, everything is tested again: two right halves can be wrong together.

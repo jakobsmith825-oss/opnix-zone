@@ -197,7 +197,8 @@ pub fn of(kind: Kind, look: u32) -> Option<Body> {
             let more = 2.05;
             n.limbs[HIPS].at.y += more;
             for l in [LEG_L, LEG_R] { n.limbs[l].model = b().segment(P::Carpet, [0.0; 3], [0.0, -1.2, 0.0], 0.13).cube(P::Cream, [0.0, -0.3, 0.0], [0.14, 0.12, 0.14]).cube(P::Cream, [0.0, -0.7, 0.0], [0.14, 0.12, 0.14]) }
-            for l in [SHIN_L, SHIN_R] { n.limbs[l].at.y = -1.3; n.limbs[l].model = b().shard(P::Oak, [0.0; 3], [0.17, 0.17, 0.17]).segment(P::Oak, [0.0; 3], [0.0, -1.62, 0.0], 0.07).cube(P::Iron, [0.0, -1.62, -0.02], [0.12, 0.06, 0.2]) }
+            for l in [SHIN_L, SHIN_R] { n.limbs[l].at.y = -1.3; n.limbs[l].model = b().shard(P::Oak, [0.0; 3], [0.17, 0.17, 0.17]).segment(P::Oak, [0.0; 3], [0.0, -1.62, 0.0], 0.07) }
+            for l in [FOOT_L, FOOT_R] { n.limbs[l].at.y = -1.6; n.limbs[l].model = b().cube(P::Iron, [0.0, -0.04, -0.02], [0.12, 0.06, 0.2]) }
             n.limbs[HEAD].model = b().shard(P::Porcelain, [0.0, 0.14, 0.0], [0.27, 0.32, 0.27]).shard(P::Red, [0.0, 0.13, -0.15], [0.09, 0.09, 0.09]).cube(P::Carpet, [0.0, 0.04, -0.125], [0.15, 0.03, 0.02]).cube(P::Glow, [-0.06, 0.2, -0.125], [0.035, 0.05, 0.02]).cube(P::Glow, [0.06, 0.2, -0.125], [0.035, 0.05, 0.02]).shard(P::Coral, [-0.17, 0.2, 0.03], [0.17, 0.2, 0.2]).shard(P::Coral, [0.17, 0.2, 0.03], [0.17, 0.2, 0.2]).cone(P::Teal, [0.0, 0.42, 0.0], [0.22, 0.32, 0.22]);
             for i in 0..8 { let a = i as f32 * TAU / 8.0; add(&mut n, CHEST, b().cube([P::Porcelain, P::Coral][i % 2], [a.sin() * 0.2, 0.48, a.cos() * 0.17], [0.14, 0.04, 0.14])) }
             for a in [FORE_L, FORE_R] { add(&mut n, a, b().segment(P::Oak, [0.0, -0.3, 0.0], [0.0, -1.0, 0.0], 0.05).shard(P::Iron, [0.0, -1.02, 0.0], [0.16, 0.2, 0.16])) }

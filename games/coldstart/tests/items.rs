@@ -108,6 +108,8 @@ fn steady(g: &mut Game) {
     for _ in 0..(60.0 / STEP) as usize {
         let Some(t) = &g.task else { return };
         let tap = (t.needle - t.spot).abs() < t.room * 0.3 && t.since > 0.1;
+        // Whoever is bitten lets go of the work: that is asked for elsewhere.
+        g.foes.clear();
         g.step(&Input { tap, ..Input::default() });
     }
     panic!("it is never done");
@@ -126,7 +128,8 @@ fn chest(g: &mut Game) -> Keep {
 fn car(g: &mut Game) -> u32 {
     let id = g.new_id();
     let mut c = Car::new(id, CarKind::Hatch, g.hero.at + Vec3::X * 3.0, 0.0, 1.0);
-    (c.fuel, c.used) = (20.0, true);
+    // How worn it is found goes by its number.
+    (c.fuel, c.used, c.parts) = (20.0, true, [1.0; 4]);
     g.cars.push(c);
     id
 }

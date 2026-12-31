@@ -1,9 +1,9 @@
 //! What is played, as it looks: the big wheel, the ball, rings, targets, dice, vaults, masts and what is
 //! buried; how somebody waves and dances; and what the screen says about all of it.
 
-use super::{easel::{Easel, key}, fx::Fx, scene::Shine};
+use super::{easel::{Easel, key}, fx::Fx, poses::{self, Moves}, scene::Shine};
 use crate::{
-    data::bodies::{self, Stance, bend, man::*},
+    data::{bodies::{self, Stance, bend, man::*}, rig::{self, Limb}},
     sim::{
         Game,
         ball::{self, ROUND},
@@ -223,30 +223,92 @@ pub fn draw(game: &Game, easel: &mut Easel, meshes: &mut Assets<Mesh>, shines: &
 
 /// How somebody stands who does one of [`crate::sim::game::EMOTES`].
 pub fn emote_stance(doing: u8, t: f32) -> Stance {
-    let s = bodies::stands();
-    let on = smooth((t * 5.0).min(1.0));
-    let to = match doing - EMOTES_FROM {
-        0 => s.set(ARM_R, 2.75, 0.0, 0.25).set(FORE_R, 0.35, 0.0, 0.55 * (t * 9.0).sin()).set(HEAD, 0.05, 0.0, 0.10),
+    let b = rig::bones();
+    let m = Moves::stands(&poses::EASY, t);
+    let mut s = poses::carries(&m);
+    poses::stands_on(b, &mut s, &m.soles);
+    let on = smooth((t * 3.0).min(1.0));
+    // A palm on the way from where it hangs to where it is wanted.
+    let hand = |s: &mut Stance, limb: Limb, to: Vec3, elbow: Vec3, on: f32| {
+        let from = rig::end(b, s, limb).0;
+        poses::palm_on(b, s, limb, from.lerp(to, on), elbow, Vec3::Y, on);
+    };
+    let (left, right) = (Vec3::new(-1.0, -0.5, 0.2), Vec3::new(1.0, -0.5, 0.2));
+    // From the middle of the chest, and from that of the face.
+    let chest = |s: &Stance, p: [f32; 3]| { let (at, q) = b.at(s, CHEST); at + q * Vec3::from_array(p) };
+    let face = |s: &Stance, p: [f32; 3]| { let (at, q) = b.at(s, HEAD); at + q * Vec3::from_array(p) };
+    match doing - EMOTES_FROM {
+        // The elbow stays where it is; the hand goes to and fro over it.
+        0 => { let a = 0.42 * (t * 9.0).sin(); s.turns[HEAD] = bend(0.05, 0.0, 0.08 * on); hand(&mut s, Limb::HandR, Vec3::new(0.44 + 0.26 * a.sin(), 1.50 + 0.28 * a.cos(), -0.16), Vec3::new(1.0, -0.8, 0.0), on) }
         1 => {
-            // Two bars: arms up in turn, then round and round.
+            // One arm up and then the other, a knee with it, and every fourth bar once round.
             let beat = t * 2.1 * TAU / 2.0;
             let (a, h) = (beat.sin(), (beat * 2.0).sin());
-            let mut d = s.set(ARM_R, 1.5 + 1.2 * a, 0.0, 0.35).set(FORE_R, 0.9 - 0.5 * a, 0.0, 0.0).set(ARM_L, 1.5 - 1.2 * a, 0.0, -0.35).set(FORE_L, 0.9 + 0.5 * a, 0.0, 0.0)
-                .set(LEG_L, 0.55 * a.max(0.0), 0.0, -0.10).set(SHIN_L, -0.9 * a.max(0.0), 0.0, 0.0).set(LEG_R, 0.55 * (-a).max(0.0), 0.0, 0.10).set(SHIN_R, -0.9 * (-a).max(0.0), 0.0, 0.0).set(HEAD, 0.12 * h, 0.2 * a, 0.0).set(CHEST, 0.0, 0.35 * a, 0.12 * a);
-            d.turns[HIPS] = bend(0.0, if (t * 0.26).fract() > 0.75 { (t * 0.26).fract() * 4.0 * TAU } else { 0.25 * a }, 0.0);
-            d.up.y = 0.07 * h.abs();
-            d
+            let bar = (t * 0.26).fract();
+            let turned = if bar > 0.75 { smooth((bar - 0.75) * 4.0) * TAU } else { 0.0 };
+            s = poses::carries(&m);
+            s.up.y -= (0.05 + 0.045 * h) * on;
+            s.up.x += 0.05 * a * on;
+            s.turns[HIPS] = bend(0.0, turned + 0.22 * a * on, 0.06 * a * on);
+            s.turns[CHEST] = bend(-0.04 * on, 0.25 * a * on, 0.10 * a * on);
+            s.turns[HEAD] = bend(0.10 * h * on, -0.25 * a * on, 0.0);
+            let round = Quat::from_rotation_y(turned);
+            let soles = m.soles.map(|o| { let up = (-a * o.at.x.signum()).max(0.0) * on; poses::Sole { at: round * (o.at + Vec3::new(0.0, 0.17 * up, -0.10 * up)), yaw: turned, tip: 0.45 * up, bears: 1.0 - up, ..o } });
+            poses::stands_on(b, &mut s, &soles);
+            for (limb, side) in [(Limb::HandL, -1.0_f32), (Limb::HandR, 1.0)] {
+                let up = 0.5 + 0.5 * a * side;
+                let to = chest(&s, [side * (0.34 + 0.06 * up), 0.12 + 0.66 * up, -0.32 + 0.10 * up]);
+                hand(&mut s, limb, to, round * Vec3::new(side, -0.45, 0.1), on);
+            }
         }
-        2 => { let mut d = bodies::sits().set(LEG_L, 1.75, 0.0, -0.3).set(LEG_R, 1.75, 0.0, 0.3).set(SHIN_L, -1.9, 0.0, 0.5).set(SHIN_R, -1.9, 0.0, -0.5).set(HEAD, 0.06 * (t * 0.7).sin(), 0.2 * (t * 0.4).sin(), 0.0); d.up.y = -0.78; d }
-        3 => s.set(ARM_R, 2.65, 0.0, 0.12).set(FORE_R, 0.15 + 0.1 * (t * 6.0).sin(), 0.0, 0.0).set(CHEST, 0.0, 0.15, 0.0),
-        4 => { let k = 0.32 * (t * 15.0).sin().abs(); s.set(ARM_R, 1.15, 0.35 - k, 0.0).set(ARM_L, 1.15, -0.35 + k, 0.0).set(FORE_R, 0.85, 0.0, -0.35).set(FORE_L, 0.85, 0.0, 0.35).set(HEAD, -0.05, 0.0, 0.0) }
-        5 => { let k = (t / 2.4 * PI).sin().max(0.0); let mut d = s.set(ARM_R, 0.6 * k, 0.8 * k, 0.3 * k).set(FORE_R, 1.5 * k, 0.0, 0.0).set(CHEST, -0.95 * k, 0.0, 0.0).set(HEAD, -0.35 * k, 0.0, 0.0).set(LEG_L, 0.3 * k, 0.0, 0.0); d.up.y -= 0.03 * k; d }
-        6 => s.set(ARM_R, 1.35, 0.0, 1.05).set(FORE_R, 2.35, 0.0, -0.35).set(HEAD, 0.08, 0.0, 0.0),
-        7 => { let j = (t * 7.5).sin().abs(); let mut d = s.set(ARM_R, 2.7 + 0.25 * j, 0.0, 0.35).set(ARM_L, 2.7 + 0.25 * j, 0.0, -0.35).set(FORE_R, 0.3 * (1.0 - j), 0.0, 0.0).set(FORE_L, 0.3 * (1.0 - j), 0.0, 0.0).set(HEAD, 0.3, 0.0, 0.0).set(LEG_L, 0.3 * (1.0 - j), 0.0, 0.0).set(LEG_R, 0.3 * (1.0 - j), 0.0, 0.0).set(SHIN_L, -0.6 * (1.0 - j), 0.0, 0.0).set(SHIN_R, -0.6 * (1.0 - j), 0.0, 0.0); d.up.y = 0.26 * j - 0.05; d }
+        2 => {
+            // Legs crossed, hands on the knees.
+            s.up = Vec3::new(0.0, -0.82 * on, 0.10 * on);
+            s.turns[HIPS] = bend(-0.06 * on, 0.0, 0.0);
+            s.turns[CHEST] = bend(-0.05 * on + 0.01 * (t * 1.6).sin(), 0.0, 0.0);
+            s.turns[HEAD] = bend(0.05 * (t * 0.7).sin(), 0.2 * (t * 0.4).sin(), 0.0);
+            for (limb, side) in [(Limb::FootL, -1.0_f32), (Limb::FootR, 1.0)] {
+                let to = Vec3::new(0.115 * side, 0.07, 0.0).lerp(Vec3::new(-0.13 * side, 0.085 + 0.02 * side, -0.36 - 0.05 * side), on);
+                rig::plant(b, &mut s, limb, to, Quat::from_rotation_y(0.9 * side * on) * Quat::from_rotation_z(0.9 * side * on), Vec3::new(side * (0.1 + 1.6 * on), 0.35, -1.0));
+            }
+            for (limb, side) in [(Limb::HandL, -1.0_f32), (Limb::HandR, 1.0)] { let knee = b.at(&s, if side < 0.0 { SHIN_L } else { SHIN_R }).0; hand(&mut s, limb, knee + Vec3::new(-0.03 * side, 0.09, 0.05), Vec3::new(side, -0.4, 0.5), on) }
+        }
+        3 => { s.turns[CHEST] = bend(0.0, 0.22 * on, 0.0); let to = Vec3::new(0.20, 1.96 + 0.02 * (t * 6.0).sin(), -0.28); hand(&mut s, Limb::HandR, to, right, on) }
+        4 => {
+            let apart = 0.03 + 0.15 * (t * 15.0 * 0.5).sin().abs();
+            s.turns[HEAD] = bend(-0.04, 0.0, 0.0);
+            for (limb, side, elbow) in [(Limb::HandL, -1.0_f32, left), (Limb::HandR, 1.0, right)] { let to = chest(&s, [side * apart, 0.30, -0.36]); hand(&mut s, limb, to, elbow, on) }
+        }
+        5 => {
+            // One arm before the belly, the other one out to the side.
+            let k = smooth((t / 2.4 * PI).sin().max(0.0));
+            s = poses::carries(&m);
+            s.turns[HIPS] = bend(-0.35 * k, 0.0, 0.0);
+            s.turns[CHEST] = bend(-0.60 * k, 0.0, 0.0);
+            s.turns[HEAD] = bend(-0.25 * k, 0.0, 0.0);
+            s.up += Vec3::new(0.0, -0.03, 0.12) * k;
+            poses::stands_on(b, &mut s, &m.soles);
+            let to = chest(&s, [-0.02, 0.10, -0.23]);
+            hand(&mut s, Limb::HandR, to, Vec3::new(1.4, -0.3, 0.2), k);
+            let to = chest(&s, [-0.62, 0.16, 0.18]);
+            hand(&mut s, Limb::HandL, to, Vec3::new(-0.6, 0.2, 1.0), k);
+        }
+        6 => { let to = face(&s, [0.135, 0.215, -0.13]); hand(&mut s, Limb::HandR, to, Vec3::new(1.4, -0.35, 0.1), on) }
+        7 => {
+            // Up and down, both arms over the head.
+            let j = (t * 6.0).sin();
+            let (up, down) = (j.max(0.0) * on, (-j).max(0.0) * on);
+            s = poses::carries(&m);
+            s.up.y += 0.16 * up - 0.12 * down;
+            s.turns[HEAD] = bend(0.22 * on, 0.0, 0.0);
+            let soles = m.soles.map(|o| poses::Sole { at: o.at + Vec3::Y * 0.13 * up, tip: 0.5 * up, bears: 1.0 - up, ..o });
+            poses::stands_on(b, &mut s, &soles);
+            for (limb, side) in [(Limb::HandL, -1.0_f32), (Limb::HandR, 1.0)] { let to = chest(&s, [side * 0.33, 0.80 + 0.10 * up, -0.12]); hand(&mut s, limb, to, Vec3::new(side, -0.3, 0.0), on) }
+        }
         RIDES => return bodies::sits(),
-        _ => s,
-    };
-    s.toward(&to, on)
+        _ => {}
+    }
+    s
 }
 
 /// Two dice, flat, for the screen.
