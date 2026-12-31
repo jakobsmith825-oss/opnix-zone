@@ -119,6 +119,14 @@ that it is left alone for a while. A new meeting is an entry in `Meeting` and it
 plays each of them to every end, leaves each of them alone, and walks through several worlds with a watch in
 its hand. `COLDSTART_SHOW=meet:x,z,yaw,pitch,n,fate,seconds,used,metres` shows the n-th of them.
 
+`tests/player` is somebody who plays by the rules, with nothing but the buttons: walks, looks, fights, presses
+and drives. `tests/happenings.rs` and `tests/meetings.rs` send them to everything that can happen by the road,
+once each; `cargo test -p coldstart --test meetings everything -- --ignored --nocapture` plays every outcome,
+answered well, badly and not at all, and prints a table (`JOB=` plays one line of it again, `WATCH=1` tells what
+they do). `tests/outside.rs` does the races, vaults, nights, sieges and everybody great.
+`COLDSTART_SHOW=event:n,every,turn,x,z,far,yaw,clock` shows them one after another, each for so many frames, the
+meetings after the happenings; with a turn from 0 on the key is pressed.
+
 `tests/loose.rs` plays too: it runs into everything in many worlds, and nobody may get stuck or end up
 inside a wall, and what is seen must be hard.
 
