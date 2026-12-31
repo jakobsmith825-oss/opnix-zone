@@ -73,8 +73,7 @@ pub struct Mark {
     pub head: bool,
 }
 
-/// Radians past what a seat gives in which a gun stays up; and seconds it does after a shot.
-const EDGE_GIVES: f32 = 0.12;
+/// Seconds a gun stays up after a shot.
 const STAYS_UP: f32 = 1.4;
 
 impl Game {
@@ -179,10 +178,9 @@ impl Game {
     /// Whether whoever rides along can hold a gun that way: not into somebody beside them, nor the wall behind.
     pub fn may_aim(&self) -> bool {
         let (Some((_, seat)), Some(c)) = (self.hero.seat, self.my_car()) else { return true };
-        let (least, most) = c.kind.field(seat);
-        // Nothing jumps at the edge of it.
-        let to = super::foe::turn(c.yaw + (least + most) / 2.0, self.hero.yaw);
-        to.abs() < (most - least) / 2.0 + EDGE_GIVES
+        // Whatever way is said, it is one of a whole turn round where they sit.
+        let middle = { let (least, most) = c.kind.field(seat); (least + most) / 2.0 };
+        c.kind.may_hold(seat, middle + super::foe::turn(c.yaw + middle, self.hero.yaw))
     }
     /// How far whoever rides along has their gun up: to aim, and for a while after each shot.
     pub fn has_up(&self) -> f32 {

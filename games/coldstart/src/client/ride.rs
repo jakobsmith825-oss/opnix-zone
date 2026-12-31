@@ -218,7 +218,9 @@ const RELIEF: f32 = 0.22;
 const CHEST_TURNS: f32 = 0.95;
 /// Radians up a barrel points over the head of who drives a bike, and over the roof of a cab.
 const STEEPEST: f32 = 0.75;
-const OVER_A_ROOF: f32 = 0.2;
+const OVER_A_ROOF: f32 = 0.10;
+/// How far somebody gets up from a bench to look over a cab.
+const RISES: f32 = 0.42;
 const SHOULDER_AHEAD: f32 = 0.25;
 const HIPS_TURN: f32 = 0.70;
 
@@ -240,9 +242,11 @@ fn holds(kind: CarKind, seat: u8, mut f: Frame, how: &How, held: &Held, body: &B
     // The left shoulder goes ahead, as it does with everybody who shoots.
     f.0[BACK].y += ((own - round).clamp(-CHEST_TURNS, CHEST_TURNS) - SHOULDER_AHEAD) * raise;
     f.0[BACK].x += look.y * 0.25 * raise;
-    let first = f.takes(body, look.lerp(aim, raise));
     // Over the one before them it points up, and from a bed over the cab.
-    let before = if saddle { smooth((1.0 - own.abs() / 0.9) * 1.6) } else if p.space == Space::Bed { smooth((1.0 - aim.x.abs() / 0.8) * 1.8) } else { 0.0 };
+    let before = if saddle { smooth((1.0 - own.abs() / 0.9) * 1.6) } else if p.space == Space::Bed { smooth((1.0 - aim.x.abs() / 1.35) * 3.0) } else { 0.0 };
+    // They half rise for that.
+    if p.space == Space::Bed { f.0[HIP] += v(-0.12 * p.hips.x.signum(), RISES, 0.0) * before * raise }
+    let first = f.takes(body, look.lerp(aim, raise));
     let steep = aim.y + (aim.y.max(if saddle { STEEPEST } else { OVER_A_ROOF }) - aim.y) * before;
     let straight = Quat::from_rotation_arc(held.sees, Vec3::NEG_Z);
     let q = Quat::from_euler(EulerRot::YXZ, aim.x, steep, 0.0);

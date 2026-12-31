@@ -185,6 +185,10 @@ static BIKE: Cabin = Cabin {
     roof: f32::MAX,
 };
 
+/// Radians aside from straight ahead at which the pillar of a windscreen is for whoever sits behind it, and half as
+/// broad as it is to a barrel.
+const PILLAR: (f32, f32) = (0.69, 0.19);
+
 impl CarKind {
     pub const ALL: [CarKind; 5] = [CarKind::Hatch, CarKind::Pickup, CarKind::Van, CarKind::Truck, CarKind::Bike];
     /// Where everybody and everything in it is.
@@ -294,8 +298,14 @@ impl CarKind {
     /// holding it into somebody else or the wall behind.
     pub fn field(self, seat: u8) -> (f32, f32) {
         let p = self.place(seat);
-        let right = match p.space { Space::Front => (-1.9, 0.12), Space::Rear => (-2.0, -0.75), Space::Bed => (-0.42, 2.5), Space::Saddle => (-1.55, 1.6) };
+        let right = match p.space { Space::Front => (-1.8, 0.12), Space::Rear => (-1.85, -0.85), Space::Bed => (-0.42, 2.5), Space::Saddle => (-1.55, 1.6) };
         if p.hips.x < 0.0 { (-right.1, -right.0) } else { right }
+    }
+    /// Whether somebody there can hold a gun that way: within their field, and not into the pillar of the windscreen.
+    pub fn may_hold(self, seat: u8, way: f32) -> bool {
+        let (least, most) = self.field(seat);
+        let before_pillar = self.place(seat).space == Space::Front && (way.abs() - PILLAR.0).abs() < PILLAR.1 && way * self.place(seat).hips.x < 0.0;
+        (least..=most).contains(&way) && !before_pillar
     }
     /// Those who sit beside, in the same space.
     pub fn beside(self, seat: u8) -> impl Iterator<Item = u8> {

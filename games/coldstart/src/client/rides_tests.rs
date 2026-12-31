@@ -293,9 +293,9 @@ fn a_gun_is_held_with_both_hands_and_into_nobody() {
     let (mut found, mut bad) = (Found::default(), Vec::new());
     for kind in CarKind::ALL { for seat in all_seats(kind).skip(1) {
         let (least, most) = kind.field(seat);
-        let b = body(1);
+        let (b, solid) = (body(1), car(kind, &Stands::default()));
         let others: Vec<_> = all_seats(kind).filter(|s| *s != seat).map(|s| { let b = body(u32::from(s)); limbs(&b, &pose(&b, kind, s, &How { look: ahead(kind, s), ..How::default() })) }).collect();
-        for n in 0..=12 { for up in [-0.3, 0.0, 0.3] { for raise in [0.0, 1.0] {
+        for n in (0..=12).filter(|n| kind.may_hold(seat, least + (most - least) * *n as f32 / 12.0)) { for up in [-0.3, 0.0, 0.3] { for raise in [0.0, 1.0] {
             let look = Vec2::new(least + (most - least) * n as f32 / 12.0, up);
             let r = pose(&b, kind, seat, &How { look, raise, held: Some(held), ..How::default() });
             let Some((at, q)) = r.gun else { assert!(kind.place(seat).space == Space::Saddle && raise == 0.0); continue };
@@ -308,6 +308,8 @@ fn a_gun_is_held_with_both_hands_and_into_nobody() {
             }
             // The barrel, thinner than it is.
             let barrel = [(HANDS_ARE, Part { shape: oz_core::model::Shape::Cube, pos: at + q * Vec3::Z * -0.34, rot: q, size: Vec3::new(0.03, 0.05, 0.62), ..seats(kind).parts[0] })];
+            // Nor into the car they sit in.
+            found.body(&format!("{kind:?} seat {seat}, a gun"), &barrel, &solid, None, &|| format!("looking {look:.2}, up {raise}"));
             for o in &others { found.two(&format!("{kind:?} seat {seat}, a gun"), &barrel, o, &|| format!("looking {look:.2}, up {raise}")) }
         } } }
     } }
