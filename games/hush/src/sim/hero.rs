@@ -476,7 +476,7 @@ impl Game {
     fn lock_on(&mut self, input: &Input) {
         let (at, yaw) = (self.body.at, self.body.yaw);
         let candidates = |game: &Self, skip: Option<u32>| {
-            let mut all: Vec<(f32, u32)> = game.foes.iter().filter(|f| f.shows() && Some(f.id) != skip && f.at.distance(at) < 17.0 && game.floor.sees(at, f.at))
+            let mut all: Vec<(f32, u32)> = game.foes.iter().filter(|f| f.is_a_mark() && Some(f.id) != skip && f.at.distance(at) < 17.0 && game.floor.sees(at, f.at))
                 .map(|f| (turn(yaw, toward(f.at - at)), f.id)).collect();
             all.sort_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
             all
@@ -652,7 +652,7 @@ impl Game {
         // The feet carry the blow to whoever it is meant for.
         if w.shot == 0.0 {
             let (at, way) = (self.body.at, self.body.ahead());
-            let near = self.foes.iter().filter(|f| f.shows()).map(|f| (f.at - at, f.wide())).filter(|(to, wide)| to.length() - wide < w.reach + 1.8 + farther && to.normalize_or_zero().dot(way) > 0.8).min_by(|a, b| a.0.length().total_cmp(&b.0.length()));
+            let near = self.foes.iter().filter(|f| f.is_a_mark()).map(|f| (f.at - at, f.wide())).filter(|(to, wide)| to.length() - wide < w.reach + 1.8 + farther && to.normalize_or_zero().dot(way) > 0.8).min_by(|a, b| a.0.length().total_cmp(&b.0.length()));
             let step = match near {
                 Some((to, wide)) => (to.length() - wide - w.reach * 0.6).clamp(0.0, facts.step + 1.2 + farther),
                 None => facts.step * 0.6 + farther * 0.6,
@@ -706,6 +706,10 @@ impl Game {
         let dodging = matches!(b.now, Do::Dodge { .. });
         let mut within = false;
         for foe in &self.foes {
+            // One's own company is never in the way.
+            if foe.ally {
+                continue;
+            }
             if !foe.solid() || dodging && foe.wide() < 0.7 {
                 within |= foe.solid() && to.distance(foe.at) < foe.wide() + WIDE;
                 continue;
@@ -1032,7 +1036,7 @@ impl Game {
     pub(super) fn aim(&self, reach: f32, bend: f32) -> (Vec2, f32) {
         let (at, way, yaw) = (self.body.at, self.body.ahead(), self.body.yaw);
         let climb = self.body.pitch.clamp(-1.5, 1.5).tan();
-        let fair = |f: &&Foe| f.shows() && f.solid() && f.at.distance(at) < reach && self.floor.sees(at, f.at);
+        let fair = |f: &&Foe| f.is_a_mark() && f.solid() && f.at.distance(at) < reach && self.floor.sees(at, f.at);
         let lead = |f: &Foe| f.pace * (f.at.distance(at) / 24.0);
         let locked = self.body.lock.and_then(|id| self.foes.iter().find(|f| f.id == id)).filter(fair).filter(|f| turn(yaw, toward(f.at - at)).abs() < 0.6);
         if let Some(f) = locked {

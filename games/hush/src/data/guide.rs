@@ -224,7 +224,7 @@ pub static STRANGE: [Said; 11] = [
     ("A feud", "Two foes want the same chest. Wait. Then fight the one that is left, which will be tired."),
     ("The stampede", "They are not running at you. They are running from something. Stand by a wall."),
     ("The kneeling", "A bell a long way down, and all of them kneel to it for eleven seconds. You may walk past. You may do worse."),
-    ("Someone beside you", "Old armour, no face. It walks with you for a while and goes for what goes for you. It does not want anything."),
+    ("Someone beside you", "Old armour, no face. It keeps a few steps off and goes for what goes for you. It never raises a hand to you, and it does not want anything."),
 ];
 
 /// Who is in the town: a name, what they are, and what they are good for.
