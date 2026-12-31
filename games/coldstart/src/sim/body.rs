@@ -39,11 +39,15 @@ pub const EYE: f32 = 1.68;
 pub(super) const EYE_LOW: f32 = 1.05;
 pub const TALL: f32 = 1.78;
 const TALL_LOW: f32 = 1.2;
+/// How high somebody is who lies there.
+const LIES_TALL: f32 = 0.6;
 pub const WIDE: f32 = 0.3;
 /// Half of how wide somebody is who stands about.
 const SOMEBODY: f32 = 0.25;
 /// Metres over or under the roof of a car within which the feet find it.
 const ROOF_HOLDS: f32 = 0.35;
+/// Metres somebody is in a car before they are put out on another side of it.
+const DEEP: f32 = 0.1;
 /// Metres somebody is put to the side at most when there is no room where they are.
 const MOVES_ASIDE: f32 = 3.0;
 /// How long a press is remembered.
@@ -309,6 +313,8 @@ pub struct Hero {
     /// Seconds left in which nobody wild minds them: they have only just been put back together.
     pub unseen: f32,
     pub thrown_wait: f32,
+    /// What was thrown or swallowed last, and seconds that takes.
+    pub used: Option<(Stuff, f32)>,
     /// Seconds of seeing nothing but white, and of weighing next to nothing.
     pub blind: f32,
     pub floats: f32,
@@ -329,7 +335,7 @@ impl Hero {
         let mut h = Self {
             life, at, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: true, crouch: false, run: false, now: Do::Stand, t: 0.0, asked: [9.0; 5], next: 0, idle: 9.0, answer: 0.0, block: None, light_for: 0.0, arms: Arms::default(), built: [None, None], blade, plate: None, core: None,
             guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, board: None, starts: false, leaves: false, opens: None, perch: None, borne: Vec2::ZERO, rides: None, rope: [Vec3::ZERO; 2], emote: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, power_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
-            mending: 0.0, ills: [0.0; 5], needles: true, since_hurt: 9.0, unseen: 0.0, thrown_wait: 0.0, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false, quick: 1.0,
+            mending: 0.0, ills: [0.0; 5], needles: true, since_hurt: 9.0, unseen: 0.0, thrown_wait: 0.0, used: None, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false, quick: 1.0,
         };
         h.dress();
         h.guard = h.guard_most();
@@ -379,6 +385,7 @@ impl Hero {
         let up = if self.down.is_some() { 0.5 } else if self.crouch { EYE_LOW } else { EYE } - if self.perch.is_some() { super::touch::SITS_LOW } else { 0.0 };
         self.at + Vec3::Y * up
     }
+    /// How high one is as one stands now, in metres.
     pub fn tall(&self) -> f32 {
         if self.crouch || self.down.is_some() { TALL_LOW } else { TALL }
     }
@@ -821,10 +828,14 @@ impl Game {
         let h = &mut self.hero;
         h.at.y = h.at.y + (floor - h.at.y) * 0.3;
         h.vel = Vec3::ZERO;
-        if h.getting_up >= 1.0 {
-            self.get_up(GETS_UP_WITH);
-            return;
-        }
+        // No car stands on them.
+        let mut at = h.at;
+        self.push_out(&mut at, LIES_TALL);
+        self.hero.at = at;
+        let h = &mut self.hero;
+        // For as long as somebody is at it nothing gets worse.
+        h.getting_up = self.helps.iter().find(|n| n.who == self.me).map_or(0.0, |n| n.k);
+        if h.getting_up > 0.0 { return }
         let Some(left) = &mut self.hero.down else { return };
         *left -= dt;
         if *left <= 0.0 {
@@ -874,6 +885,7 @@ impl Game {
     /// Puts the hero somewhere else altogether.
     pub fn move_to(&mut self, at: Vec3) {
         self.need_land(at);
+        if self.hero.seat.is_some() { self.ask(Ask::Rise) }
         let h = &mut self.hero;
         h.seat = None;
         h.at = at;
@@ -893,7 +905,12 @@ impl Game {
             let mut to = *at;
             if let Some(top) = push_from(c, &mut to, tall, WIDE) { on = Some((top, c.vel)); continue }
             // Not into a wall, nor out on its other side.
-            if self.places.blocked(to + Vec3::Y * UP, WIDE, tall - UP).is_none() { *at = to }
+            if self.places.blocked(to + Vec3::Y * UP, WIDE, tall - UP).is_none() { *at = to } else {
+                // It has come all over them, and there is a wall: out on another side of it.
+                let mut deep = *at;
+                push_from(c, &mut deep, tall, -DEEP);
+                if deep != *at && let Some(p) = self.beside_cars(*at, WIDE, tall) { *at = p }
+            }
         }
         // Whoever lives here is walked round, not through. A wall behind one counts for more.
         let here = super::world::chunk_of(*at);

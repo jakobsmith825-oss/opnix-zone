@@ -56,17 +56,17 @@ impl Game {
                     let show = Show::on(s.turn);
                     let (rate, behind) = show.voice();
                     self.speaks(show.lines(), at, rate, (was, now), s.t);
-                    if let Some(cue) = behind && passes(was - 4.1, now - 4.1, LINE) { self.news.push(News::Played { cue, at, rate: 1.0 }) }
+                    if let Some(cue) = behind && passes(was - 4.1, now - 4.1, LINE) { self.here(News::Played { cue, at, rate: 1.0 }) }
                 }
                 Touchy::Radio => {
                     let station = Station::on(s.turn);
                     if let Some(song) = station.song() { self.plays(song, at, (was, now)) }
                     self.speaks(station.lines(), at, 0.9, (was, now), s.t);
-                    if station == Station::Numbers && passes(was, now, LINE / 2.0) { self.news.push(News::Played { cue: Cue::Static, at, rate: 1.1 }) }
+                    if station == Station::Numbers && passes(was, now, LINE / 2.0) { self.here(News::Played { cue: Cue::Static, at, rate: 1.1 }) }
                 }
                 Touchy::Jukebox => self.plays(&SONGS[usize::from(s.turn) % SONGS.len()], at, (was, now)),
                 Touchy::MusicBox => self.plays(&LULLABY, at, (was, now)),
-                w if is_phone(w) && s.turn == RINGING => if passes(was, now, RINGS) || s.t <= STEP { self.news.push(News::Played { cue: Cue::Phone, at, rate: 1.0 }) },
+                w if is_phone(w) && s.turn == RINGING => if passes(was, now, RINGS) || s.t <= STEP { self.here(News::Played { cue: Cue::Phone, at, rate: 1.0 }) },
                 w if is_phone(w) && s.turn > 0 => {
                     let said = |t: f32| (t / SAYS) as usize;
                     let call = CALLS[usize::from(s.turn - 1) % CALLS.len()];
@@ -88,16 +88,16 @@ impl Game {
         // Turned on in the last moment of a line, it waits for the next.
         let begins = passes(was, now, LINE) || since > 0.15 && since - STEP <= 0.15 && into < LINE - 1.5;
         if begins { self.says_on(at, words, rate) }
-        else if passes(was, now, BREATH) && into < words.len() as f64 * 0.055 { self.news.push(News::Played { cue: Cue::Telly, at, rate }) }
+        else if passes(was, now, BREATH) && into < words.len() as f64 * 0.055 { self.here(News::Played { cue: Cue::Telly, at, rate }) }
     }
     fn says_on(&mut self, at: Vec3, words: &str, rate: f32) {
-        self.news.push(News::Speech { at: at + Vec3::Y * 0.45, words: words.into() });
-        self.news.push(News::Played { cue: Cue::Telly, at, rate });
+        self.here(News::Speech { at: at + Vec3::Y * 0.45, words: words.into() });
+        self.here(News::Played { cue: Cue::Telly, at, rate });
     }
     fn plays(&mut self, song: &Song, at: Vec3, (was, now): (f64, f64)) {
         let Some((rate, first)) = note(song, was, now) else { return };
-        self.news.push(News::Played { cue: Cue::Note, at, rate });
-        if first { self.news.push(News::Played { cue: Cue::Thunk, at, rate: 0.7 }) }
+        self.here(News::Played { cue: Cue::Note, at, rate });
+        if first { self.here(News::Played { cue: Cue::Thunk, at, rate: 0.7 }) }
     }
 
     /// A telephone somewhere near one of them begins to ring.

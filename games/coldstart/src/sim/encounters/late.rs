@@ -159,7 +159,7 @@ impl Game {
                     0 => { self.pays(at, 1, Rare::Great, 90.0); self.pays(at, 1, Rare::Fine, 0.0); self.closes(e, "SOLD! AND WORTH EVERY ONE OF THEM! THE LADY IS FURIOUS.") }
                     1 => { let kind = self.no_person(at); self.lets_out(e, kind, 1, at, who); self.pays(at, 1, Rare::Fine, 70.0); self.closes(e, "SOLD! NO RETURNS! STAND BACK FROM THE CLOTH!") }
                     2 => { self.spills(at, Stuff::Wood, 6); self.spills(at, Stuff::Token, (e.n[0] / 2) as u16); self.closes(e, "SOLD! IT'S... A CHAIR. IT'S A GOOD CHAIR. HALF YOUR MONEY BACK. IT'S A CHAIR.") }
-                    _ => { self.closes(e, "SOLD! TO THE ONLY ONE WHO DIDN'T LAUGH."); self.joins(e, Kind::Hound, at) }
+                    _ => { self.closes(e, "SOLD! TO THE ONLY ONE WHO DIDN'T LAUGH."); self.thanks(at) }
                 }
             }
             _ => {}
@@ -200,8 +200,8 @@ impl Game {
                 if times + 1 >= BEATEN_ENOUGH {
                     self.foes.retain(|f| f.id != id);
                     self.pays(at, 2, Rare::Great, 180.0);
-                    self.closes(e, "ENOUGH. ENOUGH! YOU'RE ON THE LIST. YOU'RE THE WHOLE LIST. WHERE ARE WE GOING?");
-                    self.joins(e, Kind::Usher, at);
+                    self.closes(e, "ENOUGH. ENOUGH! YOU'RE ON THE LIST. YOU'RE THE WHOLE LIST. TAKE THIS, AND GO HOME.");
+                    self.thanks(at);
                     return;
                 }
                 (f.mind.flees, f.mood, f.mind.target) = (true, Mood::Walk, None);
@@ -275,7 +275,7 @@ impl Game {
             (Later::ParcelKept | Later::ParcelOpened, _) => { self.comes_running(Kind::Rustler, 1 + self.players(), at, who); self.closes(e, "\"WHAT PARCEL.\" I SEE. BOYS? IT'S THIS ONE.") }
             (Later::Grateful, _) => { self.pays(at, 2, Rare::Fine, 90.0); self.closes(e, "I FOUND THIS, AND I THOUGHT: I KNOW WHOSE THAT IS. GO ON. TAKE IT.") }
             (Later::Robber, _) => if e.odd(6, 2) == 0 { self.pays(at, 1, Rare::Great, 90.0); self.closes(e, "I WAS THE ONE WHO PUSHED THE OTHER ONE. I'VE CARRIED THIS ROUND EVER SINCE. YOU HAVE IT.") } else { let f = self.lets_out(e, Kind::Rustler, 1, at, who); f.most *= 1.6; f.health = f.most; self.comes_running(Kind::Rustler, 1, at, who); self.closes(e, "I TOLD MY FRIENDS HOW KIND YOU ARE. THEY WANTED TO SEE IT.") },
-            (Later::GiantFriend, _) => { self.pays(at, 1, Rare::Fine, 80.0); self.closes(e, "IT WALKS WITH YOU NOW. IT WALKS CAREFULLY."); self.joins(e, Kind::Hauler, at) }
+            (Later::GiantFriend, _) => { self.pays(at, 1, Rare::Fine, 80.0); self.closes(e, "IT PATS YOU ON THE HEAD WITH ONE FINGER, AND GOES HOME. IT WALKS CAREFULLY."); self.thanks(at) }
             (Later::Guest, _) => if e.n[1] == 0 { self.pays(at, 2, Rare::Fine, 100.0); self.remembers(e); self.closes(e, "I SLEPT! ALL NIGHT! I MENDED THIS FOR YOU. I DIDN'T ASK WHOSE IT WAS.") } else { self.comes_running(Kind::Rustler, 1 + self.players(), at, who); self.closes(e, "THEY GAVE ME SOUP. ALL I HAD TO DO WAS SAY WHERE YOU WALK. IT WAS GOOD SOUP. I'M SORRY.") },
             (Later::Rival | Later::GiantBrother | Later::Hunters, _) => self.closes(e, ""),
         }

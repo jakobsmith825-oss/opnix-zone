@@ -16,7 +16,6 @@ use super::{
 use crate::data::{
     cues::Cue,
     fits::Fit,
-    foes::Kind,
     guns::GunSeed,
     lore::{CHATTER, RADIO},
     recipes::{Made, Place, RECIPES, Works, board_price},
@@ -137,10 +136,6 @@ const WALKS_OFF: f32 = 1.0;
 const BEGUN: f32 = 0.7;
 /// Seconds between two sounds of work.
 const BEATS: f32 = 0.42;
-/// Seconds it takes to get somebody up with bare hands.
-const GETS_UP: f32 = 3.2;
-/// How often the one who is down is told how far it is: every so many steps.
-const RAISES_EVERY: u64 = 6;
 /// How far from a pump a car may stand to be filled up there (m).
 pub const HOSE: f32 = 8.0;
 
@@ -157,8 +152,7 @@ pub enum Doing {
     Make(usize),
     Mend(Slot),
     Tune,
-    /// Getting a friend up, boarding up a door or a window, and filling a tank: out of cans, or at the pump that is that hold.
-    Raise(Who),
+    /// Boarding up a door or a window, and filling a tank: out of cans, or at the pump that is that hold.
     Board(IVec2, u16),
     Pour(u32),
     Pump(u32, (IVec2, u16)),
@@ -180,7 +174,6 @@ impl Doing {
             Doing::Make(n) => format!("MAKING: {}", RECIPES[n].name),
             Doing::Mend(_) => "CLEANING AND MENDING".into(),
             Doing::Tune => "PLAYING".into(),
-            Doing::Raise(_) => "GETTING THEM UP".into(),
             Doing::Board(..) => "BOARDING IT UP".into(),
             Doing::Pour(_) | Doing::Pump(..) => "FILLING THE TANK".into(),
             Doing::TakeDown(..) => "TAKING IT DOWN".into(),
@@ -204,14 +197,14 @@ impl Doing {
     fn seconds(self) -> f32 {
         match self {
             Doing::Lock(..) | Doing::Fish(_) => 2.6, Doing::Fix(..) => 2.2, Doing::Make(_) => 1.1, Doing::Mend(_) => 1.6, Doing::Tune => 7.0, Doing::Dig(_) => 2.4,
-            Doing::Raise(_) => GETS_UP, Doing::Board(..) => 0.65, Doing::TakeDown(..) => 1.2, Doing::Pour(_) => 1.4, Doing::Pump(..) => 1.8, Doing::Darts(_) => 1.8, Doing::Pool(_) => 0.9,
+            Doing::Board(..) => 0.65, Doing::TakeDown(..) => 1.2, Doing::Pour(_) => 1.4, Doing::Pump(..) => 1.8, Doing::Darts(_) => 1.8, Doing::Pool(_) => 0.9,
         }
     }
     /// What is heard of it while it goes on.
     fn sound(self) -> Cue {
         match self {
             Doing::Tune => Cue::Pluck, Doing::Lock(..) => Cue::Click, Doing::Fix(..) => Cue::Rack, Doing::Fish(_) => Cue::Reel, Doing::Dig(_) => Cue::Dig, Doing::Darts(_) => Cue::Thunk, Doing::Pool(_) => Cue::Ding,
-            Doing::Raise(_) => Cue::StepSoft, Doing::Pour(_) | Doing::Pump(..) => Cue::Splash, _ => Cue::Hammer,
+            Doing::Pour(_) | Doing::Pump(..) => Cue::Splash, _ => Cue::Hammer,
         }
     }
 }
@@ -272,7 +265,7 @@ impl Game {
     /// The one thing the button would do something with: what the middle of the view is on.
     pub fn prompt(&self) -> Option<Prompt> {
         let h = &self.hero;
-        if h.down.is_some() || h.resting || self.task.is_some() || self.work.is_some() { return None }
+        if h.down.is_some() || h.resting || self.task.is_some() || self.work.is_some() || self.helper(self.me).is_some() { return None }
         let here = |what: Thing, tap: &str, other: Option<String>| Some(Prompt { what, at: h.at, tap: tap.into(), other, section: about(h.at) });
         if let Some((id, seat)) = h.seat {
             let other = self.next_seat().map(|_| "CHANGE SEATS".into());
@@ -395,7 +388,7 @@ impl Game {
             Thing::Mate(id) => Some((format!("{} {}", if self.wants_to_trade() == Some(id) { "YES, TRADE WITH" } else { "TRADE WITH" }, name(id)), Some("SHARE ROUNDS".into()))),
             Thing::Event(id) => { let f = self.events.iter().find(|e| e.id == id)?.facts(); Some((format!("{}{}", f.verb, f.asks.map_or(String::new(), |h| format!(" ({} {})", h.many, h.what.name()))), None)) }
             Thing::Meet(id, n) => self.meet_prompts().into_iter().find(|(i, h)| *i == id && h.n == n).map(|(_, h)| (h.verb, None)),
-            Thing::Friend(id) => { let f = self.foes.iter().find(|f| f.id == id)?; Some((format!("{} {}", if f.kind == Kind::Hound { "PAT" } else { "TALK TO" }, f.name.as_deref().unwrap_or("YOUR FRIEND")), None)) }
+            Thing::Friend(id) => { let f = self.foes.iter().find(|f| f.id == id)?; Some((f.asks_of(), None)) }
             Thing::Drop(id) => {
                 let Loot::Item(i) = self.drops.iter().find(|d| d.id == id)?.what else { return None };
                 Some((format!("TAKE {}", i.name()), self.place_of(&i).and_then(|s| self.worn(s)).map(|o| format!("SWAP IT FOR {}", o.name()))))
@@ -536,7 +529,7 @@ impl Game {
 
     fn act(&mut self, p: &Prompt) {
         match p.what {
-            Thing::Raise(who) => self.begin(Doing::Raise(who)),
+            Thing::Raise(who) => self.helps_up(who),
             Thing::Cap(car) => self.refuel(car),
             Thing::Touch(c, n) => if self.hero.perch.is_some() { self.stands_up() } else { self.touch_tap((c, n)) },
             Thing::Mate(who) => { self.trade_with(who); self.opens(Page::Trade) }
@@ -555,9 +548,7 @@ impl Game {
             Thing::Station(s, at) => self.at_station(s, at),
             Thing::Person(chunk, n) => self.talk(chunk, n),
             Thing::Friend(id) => {
-                if let Some(at) = self.foes.iter().find(|f| f.id == id && f.kind == Kind::Hound).map(|f| f.at) { self.news.push(News::CueAt(Cue::Bark, at)); return }
-                let words = CHATTER[self.rng.below(CHATTER.len())].to_string();
-                if let Some(f) = self.foes.iter().find(|f| f.id == id) { self.news.push(News::Speech { at: f.head().0 + Vec3::Y * 0.4, words }) }
+                self.ask(Ask::Friend { id });
             }
             Thing::Event(event) => {
                 let asks = self.events.iter().find(|e| e.id == event).and_then(|e| e.facts().asks);
@@ -681,8 +672,7 @@ impl Game {
         self.cue(Cue::Click);
         let Some((need, room)) = job.needle(level).filter(|_| self.hero.needles) else {
             let thing = if let Doing::Mend(s) = job { self.worn(s).map(Item::tag) } else { None };
-            let quick = match job { Doing::Raise(_) => 1.0 + self.hero.perk(Perk::Medic), _ => 1.0 };
-            self.work = Some(Work { job, thing, t: 0.0, long: job.seconds() / quick, from: self.hero.at, beat: BEATS });
+            self.work = Some(Work { job, thing, t: 0.0, long: job.seconds(), from: self.hero.at, beat: BEATS });
             return;
         };
         let h = &self.hero;
@@ -764,14 +754,6 @@ impl Game {
             self.cue(w.job.sound());
             if w.job == Doing::Tune { self.make_noise(20.0) }
         }
-        if let Doing::Raise(who) = w.job {
-            // Whoever is down keeps what has been done for them; when they stand it is over.
-            if !self.mates.iter().any(|m| m.id == who && m.down) { return }
-            if self.steps.is_multiple_of(RAISES_EVERY) { self.ask(Ask::Raise { who, by: dt * RAISES_EVERY as f32 / w.long, more: self.hero.perk(Perk::Medic) > 0.0 }) }
-            // The line may lag: it goes on until they are heard to be up.
-            self.work = Some(w);
-            return;
-        }
         if w.t < w.long { self.work = Some(w); return }
         self.done(w.job, w.thing, 1.0);
     }
@@ -816,7 +798,6 @@ impl Game {
                 self.ask(Ask::Tune { good: well, longer });
                 self.grow(8.0 * well);
             }
-            Doing::Raise(_) => {}
             Doing::Board(chunk, gate) => {
                 let had = self.places.shut(chunk, gate).boards;
                 if self.boards_up(chunk, gate) && had + 1 < BOARDS { self.work = Some(Work { job, thing, t: 0.0, long: job.seconds(), from: self.hero.at, beat: 0.0 }) }

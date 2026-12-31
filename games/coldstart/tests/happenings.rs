@@ -148,13 +148,8 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
             if !won { let left = p.far(goal); if left > 45.0 { trouble.push(format!("far too late: {:.0} m of {:.0}, {:.0} to {:.0}, at {:.0}", left, at.distance(goal), at, goal, p.hero())) } }
         }
         Turn::Follows => {
-            pays = false;
             let now: Vec<u32> = p.g.foes.iter().filter(|o| o.side == Side::Friend).map(|o| o.id).collect();
-            if now.len() <= friends { trouble.push("nobody comes along".into()) }
-            let to = in_land(SEED, land, f.road);
-            p.walk_to(to, 3.0, 30.0);
-            p.waits(3.0);
-            for o in p.g.foes.iter().filter(|o| now.contains(&o.id)) { if p.far(o.at) > 28.0 { trouble.push(format!("they stay behind: {:?} {:.0} m, {:?}", o.kind, p.far(o.at), o.mood)) } }
+            if now.len() > friends { trouble.push("somebody follows who was not asked".into()) }
         }
         Turn::Gamble => { p.waits(0.3); won = p.log.said.iter().any(|s| s.starts_with("WELL")); pays = won; if !won && !p.log.said.iter().any(|s| s.starts_with("NOTHING")) { trouble.push("neither won nor lost".into()) } }
         Turn::Rain => {

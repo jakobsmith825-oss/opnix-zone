@@ -837,7 +837,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.centred(mx, y + 31, 1, DIM, &name_buttons("{use} NOW!   {dodge} LET IT BE", o, d));
     } else if let Some(left) = hero.down {
         c.centred(mx, my - 40, 3, BAD, "DOWN");
-        c.centred(mx, my - 12, 1, PALE, if g.mates.iter().any(|m| !m.down) { "HANG ON. SOMEBODY CAN GET YOU UP." } else { "NOBODY IS COMING." });
+        c.centred(mx, my - 12, 1, PALE, if let Some(h) = g.helped(g.me) { format!("{} IS GETTING YOU UP.", g.name_of(h.by)) } else if g.mates.iter().any(|m| !m.down) { "HANG ON. SOMEBODY CAN GET YOU UP.".into() } else { String::from("NOBODY IS COMING.") }.as_str());
         c.bar(mx - 70, my + 4, 140, 4, left / 40.0, BAD);
         if hero.getting_up > 0.0 { c.bar(mx - 70, my + 14, 140, 4, hero.getting_up, GOOD) }
         let words = name_buttons(match (play.gives_up > 0.0, g.mates.is_empty()) { (true, _) => "{use} AGAIN TO GIVE UP", (_, true) => "{use} TO GIVE UP", _ => "{use} TO GIVE UP   {ping} CALL FOR HELP" }, o, d);
@@ -850,14 +850,12 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.centred(mx, my - 10, 2, PALE, if g.sleeping { "ASLEEP" } else { "LYING DOWN" });
         if !g.sleeping { c.centred(mx, my + 14, 1, DIM, &if asleep < g.players() { format!("{asleep} OF {} LIE DOWN. IT PASSES QUICKLY WHEN ALL DO.", g.players()) } else if g.phase() == Phase::Grey { "TOO EARLY TO SLEEP. THE FIRE IS NICE, THOUGH.".into() } else { "NOT WITH THEM SO NEAR".into() }) }
         c.centred(mx, my + 30, 1, DIM, &name_buttons("{use} GET UP", o, d));
-    } else if let Some(k) = &g.work {
+    } else if let Some((far, left, name)) = g.work.as_ref().map(|k| (k.part(), k.long - k.t, k.job.name())).or_else(|| g.helper(g.me).map(|h| (h.k, h.left(), format!("GETTING {} UP", g.name_of(h.who))))) {
         // It goes on by itself: a ring that fills, and what stops it.
         let (x, y) = (mx as f32, my as f32);
         c.ring(x, y, WORK_RING + 1.5, 6.0, fade(BLACK, 0.55));
-        let far = k.part();
         for n in 0..(far * WORK_DOTS) as i32 { let a = n as f32 / WORK_DOTS * std::f32::consts::TAU; for r in [-1.0, 0.0, 1.0] { c.dot(mx + (a.sin() * (WORK_RING + r)) as i32, my - (a.cos() * (WORK_RING + r)) as i32, AMBER) } }
-        c.centred(mx, my - 3, 1, PALE, &format!("{:.0}", (k.long - k.t).max(0.0).ceil()));
-        let name = k.job.name();
+        c.centred(mx, my - 3, 1, PALE, &format!("{:.0}", left.max(0.0).ceil()));
         let stops = name_buttons("{use} STOPS IT", o, d);
         let wide = canvas::width(&name).max(canvas::width(&stops)) + 14;
         c.rect(mx - wide / 2, my + 28, wide, 27, fade(BLACK, 0.62));

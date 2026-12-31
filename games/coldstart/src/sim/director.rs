@@ -5,7 +5,7 @@ use super::{
     arrive::Comes,
     body::{toward, xz},
     car::Car,
-    foe::{Foe, Mood, Side},
+    foe::{Foe, Heel, Mood, Side},
     game::{Ask, Blow, Game, Phase, Shot, ShotKind, Tell, Who, Whose},
     loot::Loot,
     story::{Errand, Quest},
@@ -46,6 +46,13 @@ const RAIN_EVERY: u64 = 40;
 const STAR_EMBER: f32 = 0.04;
 /// Days until somebody has moved in again.
 const EMPTY_FOR: u32 = 3;
+/// Metres from everybody at which somebody who goes along has been left behind and goes home, metres from a car at
+/// which they get in, and steps between two looks at it.
+const LEFT_BEHIND: f32 = 70.0;
+const GETS_IN: f32 = 2.6;
+const FRIENDS_EVERY: u64 = 6;
+/// How tall one may be to fit in a seat, in metres.
+const SITS_TALL: f32 = 2.1;
 /// How near somebody on their feet has to stay to what is held out for.
 const HOLDS_WITHIN: f32 = 45.0;
 /// Seconds something by the road waits for somebody, for as long as they are near, and how it says that it is over.
@@ -693,17 +700,9 @@ impl Game {
                 if let Some(goal) = goal { self.events[n].goal = goal; stage = Stage::Race(34.0) } else { words = "THE LIGHT IS OUT ALREADY. YOU STOPPED, THOUGH. HERE.".into(); self.reward(at, 1, Rare::Good) }
             }
             Turn::Follows => {
-                let friends = self.foes.iter().filter(|f| f.side == Side::Friend).count();
-                if friends >= 2 { words = "YOU HAVE ENOUGH TO LOOK AFTER. TAKE THIS INSTEAD.".into(); self.reward(at, 1, Rare::Good) } else {
-                    let dog = matches!(e.facts().prop, Prop::Cage) || self.rng.chance(0.3);
-                    let mut rng = self.rng.fork();
-                    let name = crate::data::names::someone(&mut rng);
-                    if dog { words = "IT SEEMS YOU HAVE A FRIEND.".into() }
-                    let name = if dog { name.split(' ').next().unwrap_or("PATCH").to_string() } else { name };
-                    self.befriend(name, if dog { Kind::Hound } else { Kind::Usher }, level.max(self.party_level()), at);
-                    // After whoever asked them along, not after whoever keeps the world.
-                    if let Some(f) = self.foes.last_mut() { f.mind.leader = who }
-                }
+                // Nobody comes along who was not asked to.
+                words = if matches!(e.facts().prop, Prop::Cage) { "IT SHAKES ITSELF, LOOKS AT YOU ONCE, AND TROTS HOME. IT LEFT YOU THIS." } else { "THANK YOU. I KNOW THE WAY HOME FROM HERE. TAKE THIS." }.into();
+                self.reward(at, 1, Rare::Fine);
                 stage = Stage::Over(0.1);
             }
             Turn::Rain => stage = Stage::Runs(13.0),
@@ -778,6 +777,50 @@ impl Game {
         f.mind.leader = 0;
         self.tell(Tell::Toast(format!("{name} WALKS WITH YOU NOW")));
         self.tell(Tell::Cue { cue: Cue::Quest, at });
+    }
+
+    /// One press on somebody who goes along: they wait, or come along again.
+    pub(super) fn friend_told(&mut self, who: Who, id: u32) {
+        let Some(f) = self.foes.iter_mut().find(|f| f.id == id && f.side == Side::Friend && f.alive()) else { return };
+        let dog = f.kind == Kind::Hound;
+        let words = if f.heel == Heel::Follows { f.heel = Heel::Waits; if dog { "IT SITS DOWN." } else { "I'LL WAIT HERE. IF YOU DON'T COME BACK, I KNOW THE WAY HOME." } } else { (f.heel, f.mind.leader) = (Heel::Follows, who); if dog { "IT GETS UP." } else { "COMING." } };
+        (f.mind.target, f.mind.goal, f.rides) = (None, None, None);
+        let at = f.head().0 + Vec3::Y * 0.4;
+        if dog { self.tell(Tell::Cue { cue: Cue::Bark, at }) }
+        self.tell(Tell::Speech { at, words: words.into() });
+    }
+
+    /// Those who go along: into a free seat, out of it again, and home when they were left behind.
+    pub(super) fn friends_step(&mut self) {
+        if !self.steps.is_multiple_of(FRIENDS_EVERY) { return }
+        let mut home = Vec::new();
+        for n in 0..self.foes.len() {
+            let f = &self.foes[n];
+            if f.side != Side::Friend || !f.alive() && f.rides.is_none() { continue }
+            let (at, lead, heel) = (f.at, f.mind.leader, f.heel);
+            let near = self.everybody().map(|p| p.distance(at)).fold(f32::MAX, f32::min);
+            if near > LEFT_BEHIND || heel == Heel::Leaves { if !self.witnessed(at) { home.push(f.id) } else { self.foes[n].heel = Heel::Leaves } continue }
+            let seat = if lead == self.me { self.hero.seat } else { self.mates.iter().find(|m| m.id == lead).and_then(|m| m.pose.seat) }.map(|s| s.0).filter(|_| heel == Heel::Follows && f.alive() && f.kind != Kind::Hound && f.kind.facts().tall < SITS_TALL && f.kind.aloft() == 0.0);
+            let taken = |g: &Self, id: u32, s: u8| g.cars.iter().any(|c| c.id == id && c.seats[usize::from(s)].is_some()) || g.foes.iter().any(|o| o.id != g.foes[n].id && o.rides == Some((id, s)));
+            if let Some((id, s)) = f.rides {
+                if seat == Some(id) && !taken(self, id, s) && self.cars.iter().any(|c| c.id == id) { continue }
+                // Out at the side of it.
+                let kind = f.kind;
+                let side = self.cars.iter().find(|c| c.id == id).map_or(at, |c| c.out(Vec3::new((c.half().x + 0.7).copysign(c.kind.facts().seats[usize::from(s)].x), 0.2, 0.0)));
+                let to = self.place_near(kind, side);
+                let to = Vec3::new(to.x, self.places.support(to + Vec3::Y * 0.4, 0.3, 0.6), to.z);
+                (self.foes[n].rides, self.foes[n].at) = (None, to);
+                if seat != Some(id) { continue }
+            }
+            let Some(c) = seat.and_then(|id| self.cars.iter().find(|c| c.id == id)) else { continue };
+            if xz(c.at - self.foes[n].at).length() > c.half().z + GETS_IN { continue }
+            let id = c.id;
+            if let Some(s) = (1..c.kind.facts().seats.len() as u8).rev().find(|s| !taken(self, id, *s)) { self.foes[n].rides = Some((id, s)) }
+        }
+        for id in home {
+            if let Some(name) = self.foes.iter().find(|f| f.id == id).and_then(|f| f.name.clone()) { self.tell(Tell::Toast(format!("{name} WENT HOME"))) }
+            self.foes.retain(|f| f.id != id);
+        }
     }
 
     /// Whoever a quest is about, once somebody is near enough to meet them.

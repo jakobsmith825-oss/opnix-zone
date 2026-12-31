@@ -654,7 +654,9 @@ impl Game {
         }
         let hit_any = !struck.is_empty();
         if blow.special == Special::Ground {
-            self.news.push(News::Blast { at: at + xz3(ahead) * 1.4, reach: 2.2, element: Element::None });
+            let (at, reach) = (at + xz3(ahead) * 1.4, 2.2);
+            self.news.push(News::Blast { at, reach, element: Element::None });
+            self.ask(Ask::Shows(vec![super::others::Shows::Slam { at, reach }]));
         }
         if hit_any {
             self.hero.answer = 0.0;
@@ -843,6 +845,7 @@ impl Game {
             if self.hero.seat.is_some_and(|s| s.1 == 0) { self.toast("NOT WHILE YOU DRIVE"); self.cue(Cue::Deny); self.hero.thrown_wait = 0.7; return }
             self.hero.life.bag.pay(&[crate::data::stuff::heap(what, 1)]);
             self.hero.thrown_wait = 0.7;
+            self.hero.used = Some((what, 0.7));
             let h = &self.hero;
             let (dir, level) = ((h.dir() + Vec3::Y * 0.16).normalize(), h.life.level);
             let id = self.new_shot_id();
@@ -853,6 +856,7 @@ impl Game {
         } else {
             self.swallow(what);
             self.hero.thrown_wait = 0.9;
+            self.hero.used = Some((what, 0.9));
         }
     }
 

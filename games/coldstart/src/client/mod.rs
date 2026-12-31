@@ -379,7 +379,7 @@ impl Play {
             if let (Some(was), Some(c)) = (was, game.my_car()) { self.look.x += (c.yaw - was + PI).rem_euclid(TAU) - PI }
             // Sitting down one turns to the road, or to whoever sits across.
             if game.hero.seat.is_some() && sat != game.hero.seat { self.turns_in = TURNS_IN }
-            self.news.append(&mut game.news);
+            self.news.append(&mut game.take_news());
             // Said once; what is held goes on.
             let a = self.ask;
             self.ask = Input { go: a.go, run: a.run, crouch: a.crouch, aim: a.aim, fire_held: a.fire_held, gas: a.gas, brake: a.brake, horn: a.horn, jump: a.jump && driving(game), ..Input::default() };
@@ -947,6 +947,7 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
                 // What runs in them comes out behind.
                 fx.pieces(*at, (*at - eye_at).normalize_or(Vec3::Z) * 2.5, 1 + usize::from(*head) * 2, 0.35, &[oz_core::model::Paint::Rust, oz_core::model::Paint::Steel], false);
                 let rgb = if *element == crate::data::stuff::Element::None { [1.0, 0.66, 0.3] } else { element.rgb() }; fx.sparks(*at, (eye_at - *at).normalize_or(Vec3::Y), if *head { 14 } else { 7 }, rgb, 4.4) }
+            News::Others { what, .. } => others(what, eye_at, &mut fx),
             News::Struck { at, normal, paint } => fx.struck(*at, *normal, matches!(paint, oz_core::model::Paint::Linen | oz_core::model::Paint::Canvas | oz_core::model::Paint::Oak | oz_core::model::Paint::Wood | oz_core::model::Paint::Planks), matches!(paint, oz_core::model::Paint::Steel)),
             News::Blast { at, reach, element } => { fx.blast(*at, *reach, *element); let near = 1.0 - (at.distance(game.hero.at) / 30.0).min(1.0); if near > 0.0 { rumble.kick(near, near * 0.6, 0.35) } }
             News::Died2 { at, kind, mine } => {
@@ -1001,6 +1002,29 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
     }
     if play.news.iter().any(|n| matches!(n, News::Harm { .. })) { rumble.kick(0.35, 0.3, 0.07) }
 }
+/// What another did or felt, as it looks from outside: the same sparks and pieces, at the same place, without
+/// what only the one it happened to feels of it.
+fn others(what: &crate::sim::others::Shows, eye_at: Vec3, fx: &mut fx::Fx) {
+    use crate::sim::others::Shows;
+    use oz_core::model::Paint;
+    match what {
+        // How it flinches is in the foe itself (`Foe::felt`), which all of them have.
+        Shows::Hits { at, way, head, element, .. } => {
+            fx.pieces(*at, *way * 2.5, 1 + usize::from(*head) * 2, 0.35, &[Paint::Rust, Paint::Steel], false);
+            let rgb = if *element == crate::data::stuff::Element::None { [1.0, 0.66, 0.3] } else { element.rgb() };
+            fx.sparks(*at, -*way, if *head { 14 } else { 7 }, rgb, 4.4);
+        }
+        Shows::Parry { at } => { fx.sparks(*at, Vec3::Y, 34, [1.0, 0.9, 0.5], 6.5); fx.hoop(*at, *at - eye_at, 1.0, 0.28, [4.0, 3.2, 1.6]) }
+        Shows::Clean { at } => fx.sparks(*at, Vec3::Y, 10, [0.6, 0.85, 1.0], 1.6),
+        Shows::Step { at, paint, loud } => if *loud > 0.3 { fx.thrown_up(*paint, *at + Vec3::Y * 0.04, 0.05, loud * 2.5, false) },
+        Shows::Crash { at, .. } => { fx.sparks(*at, Vec3::Y * 2.0, 14, [1.0, 0.7, 0.35], 5.0); fx.dust(*at, 0.5, 5.0) }
+        Shows::Ram { at, way, hard } => { fx.sparks(*at, *way * 0.5, 16 + (16.0 * hard) as usize, [1.0, 0.62, 0.28], 4.0 + 5.0 * hard); fx.pieces(*at, *way * 0.45, 3 + (6.0 * hard) as usize, 0.12, &[Paint::Iron, Paint::Steel, Paint::Rust], false) }
+        Shows::Hurt { at, from } => fx.sparks(*at, (*from - *at).normalize_or(Vec3::Y), 5, [1.0, 0.35, 0.25], 2.2),
+        Shows::Five { at } => { fx.sparks(*at, Vec3::Y, 40, [1.0, 0.85, 0.4], 5.0); fx.hoop(*at, *at - eye_at, 1.3, 0.3, [4.0, 3.0, 1.2]) }
+        _ => {}
+    }
+}
+
 impl Play {
     fn eye_at(&self) -> Vec3 {
         self.game.as_ref().map_or(Vec3::ZERO, |g| g.hero.eye())

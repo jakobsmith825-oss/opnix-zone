@@ -11,7 +11,7 @@ use coldstart::{
         chunk::CarKind,
         director::{Event, Stage},
         far::{Hosting, Visiting},
-        game::{Ask, Keep, STEP, Tell, Who},
+        game::{Ask, Keep, Tell, Who},
         loot::{CHEST_HOLDS, Loot, thing},
         story::{Errand, Quest},
         world::chunk_of,
@@ -21,6 +21,8 @@ use glam::{Vec2, Vec3};
 
 /// Out in the country, far from the fire at home.
 const FAR: Vec3 = Vec3::new(560.0, 0.0, 300.0);
+/// Steps after which what one does is seen by another guest: there, and on, each shown a little later.
+const SHOWN: usize = 16;
 
 /// One who keeps the world, and the others.
 struct Party { host: Game, hosting: Hosting, guests: Vec<(Game, Visiting, Input)> }
@@ -83,7 +85,7 @@ fn whoever_comes_last_is_seen_by_all() {
     assert_eq!(names(p.guest(3)), ["AL", "BO", "CY"]);
     // They are where they are, for each other as well as for whoever keeps the world.
     p.guest(3).move_to(FAR);
-    p.turns(8);
+    p.turns(SHOWN);
     let at = p.guest(3).hero.at;
     assert!(p.guest(1).mates.iter().any(|m| m.name == "DI" && m.at.distance(at) < 1.0));
     p.hosting.part(&mut p.host, 2);
@@ -224,7 +226,7 @@ fn a_car_out_of_sight_is_forgotten_and_found_again() {
     p.turns(6);
     assert!(car(p.guest(1), id).is_none(), "it stands where it stood");
     p.guest(1).move_to(there + Vec3::X * 6.0);
-    p.turns(6);
+    p.turns(SHOWN);
     let at = car(&p.host, id).expect("it").at;
     assert!(car(p.guest(1), id).is_some_and(|c| c.at.distance(at) < 1.0));
 }
@@ -242,8 +244,8 @@ fn one_goes_straight_into_a_friends_car_and_keeps_ones_seat() {
     p.guest(1).ask(Ask::Sit { car: id, seat: 0 });
     p.turns(6);
     assert_eq!(p.guest(1).hero.seat, Some((id, 0)));
-    // The other knows nothing of that car: it is far away.
-    assert!(car(p.guest(2), id).is_none());
+    // Somebody sits in it, so everybody knows where it is, however far away.
+    assert!(car(p.guest(2), id).is_some_and(|c| c.seats[0] == Some(1)));
     p.guest(2).go_to(1);
     p.turns(6);
     assert_eq!(p.guest(2).hero.seat, Some((id, 1)));
@@ -291,15 +293,29 @@ fn a_car_somebody_else_moves_goes_on_between_two_tellings() {
     let mut p = Party::new(&["BO"]);
     p.all_go_to(FAR);
     let id = p.car(FAR + Vec3::new(8.0, 0.3, 0.0));
-    p.turns(6);
-    let g = p.guest(1);
-    let from = { let c = g.cars.iter_mut().find(|c| c.id == id).expect("it"); c.seats[0] = Some(0); c.vel = Vec2::new(10.0, 0.0); c.at };
-    g.step(&Input::default());
-    let by = car(g, id).expect("it").at.x - from.x;
-    assert!((by - 10.0 * STEP).abs() < 0.01, "{by}");
+    p.host.ask(Ask::Sit { car: id, seat: 0 });
+    p.turns(SHOWN);
+    // As even as where it is driven: every step it takes there is seen here, a little later, and none is left out.
+    let (mut there, mut seen) = (vec![car(&p.host, id).expect("it").at], vec![car(p.guest(1), id).expect("it").at]);
+    for n in 0..120 {
+        let way = if n < 60 { 10.0 } else { -10.0 };
+        for c in &mut p.host.cars { if c.id == id { c.vel = Vec2::new(0.0, way) } }
+        p.turn();
+        there.push(car(&p.host, id).expect("it").at);
+        seen.push(car(p.guest(1), id).expect("it").at);
+    }
+    for _ in 0..SHOWN { p.turn(); seen.push(car(p.guest(1), id).expect("it").at) }
+    let went = |all: &[Vec3]| all.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+    let most = |all: &[Vec3]| all.windows(2).map(|w| w[0].distance(w[1])).fold(0.0, f32::max);
+    assert!(went(&there) > 8.0, "it went nowhere: {}", went(&there));
+    assert!((went(&seen) - went(&there)).abs() < 2.0, "{} seen of {}", went(&seen), went(&there));
+    assert!(most(&seen) < most(&there) * 1.6, "{} in one step, where it is driven {}", most(&seen), most(&there));
+    let last = *seen.last().expect("some");
     // With nothing heard for a while it does not go on for ever.
+    let g = p.guest(1);
+    let from = last;
     for _ in 0..600 { g.step(&Input::default()) }
-    assert!(car(g, id).expect("it").at.x - from.x < 4.0);
+    assert!(car(g, id).expect("it").at.distance(from) < 4.0);
 }
 
 #[test]
@@ -417,12 +433,12 @@ fn one_press_gets_a_friend_up() {
     p.turn();
     p.guests[0].2.tap = false;
     p.turns(60);
-    assert!(p.guest(1).work.is_some() && p.host.hero.getting_up > 0.1, "nothing is seen of it by the one who lies there: {}", p.host.hero.getting_up);
+    assert!(p.guest(1).helper(1).is_some() && p.host.hero.getting_up > 0.1, "nothing is seen of it by the one who lies there: {}", p.host.hero.getting_up);
     // The ring of the one and the bar of the other tell the same.
-    let (a, b) = (p.guest(1).work.unwrap().part(), p.host.hero.getting_up);
+    let (a, b) = (p.guest(1).helper(1).unwrap().k, p.host.hero.getting_up);
     assert!((a - b).abs() < 0.12, "{a} and {b}");
     let mut n = 0;
     while p.host.hero.down.is_some() { p.turn(); n += 1; assert!(n < 400, "never up") }
     p.turns(8);
-    assert!(p.guest(1).work.is_none() && !p.guest(1).mates[0].down);
+    assert!(p.guest(1).helper(1).is_none() && !p.guest(1).mates[0].down);
 }

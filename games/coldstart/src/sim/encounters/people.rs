@@ -135,7 +135,7 @@ impl Game {
             0 => { self.pays(at, 1, Rare::Fine, 70.0); self.closes(e, "YOU DROPPED THIS. NINE MILES AGO. YOU WALK VERY FAST.") }
             1 => { let kind = self.no_person(at); let f = self.lets_out(e, kind, 1, at, who); if !crept { f.health *= 0.6 } self.sounds(Cue::Shriek, at); self.closes(e, if crept { "YOU SHOULD HAVE LOOKED." } else { "IT WAS NOT READY YET." }) }
             2 => { self.spills(at, Stuff::Token, 35); self.thank(at, 60.0); self.closes(e, if crept { "BOO! YOUR FACE! OH, YOUR FACE!" } else { "AW. YOU LOOKED. YOU'RE GOOD. YOU'RE VERY GOOD. HERE." }) }
-            _ => { self.closes(e, "I DON'T LIKE THE DARK. YOU HAVE A LAMP. CAN I WALK WHERE THE LAMP IS?"); self.joins(e, Kind::Usher, at) }
+            _ => { self.closes(e, "I DON'T LIKE THE DARK. BUT IT'S NOT FAR, AND I KNOW THE WAY. HERE. FOR LOOKING."); self.thanks(at) }
         }
     }
 
@@ -165,7 +165,7 @@ impl Game {
                 if e.n[0] < ENOUGH && e.fate != 1 { self.remembers(e); self.closes(e, "THEY SET IT DOWN. THEY SAY A NAME. IT IS NOT ONE YOU KNOW."); return }
                 match e.fate {
                     0 => { self.remembers(e); self.pays(at, 2, Rare::Fine, 130.0); self.closes(e, "THANK YOU FOR WALKING. HE HAD NOBODY. HE WOULD WANT YOU TO HAVE THIS.") }
-                    1 => { self.closes(e, "KNOCK. KNOCK. \"HELLO? I WAS ONLY CHARGING.\""); self.joins(e, Kind::Usher, at) }
+                    1 => { self.closes(e, "KNOCK. KNOCK. \"HELLO? I WAS ONLY CHARGING. IS THIS FOR ME? YOU HAVE IT.\""); self.thanks(at) }
                     _ => { self.pays(at, 1, Rare::Great, 130.0); let me = self.name_of(self.nearest(at).0.who); self.closes(e, &format!("THE COFFIN IS EMPTY. ON THE LID IT SAYS: {me}. THEY ALL SHAKE YOUR HAND.")) }
                 }
             }

@@ -9,8 +9,6 @@ use std::collections::HashMap;
 
 /// Metres in one step that are a leap, and are not drawn as a way.
 const LEAPS: f32 = 3.5;
-/// How much of the way to where somebody else says their car is one that is shown goes in a step.
-const FOLLOWS: f32 = 0.24;
 
 /// Where someone was at the last two steps.
 #[derive(Clone, Copy, Default)]
@@ -108,8 +106,6 @@ impl Rolling {
             for f in &game.foes { self.foes.entry(f.id).or_insert(Glide { before: f.at, after: f.at }).to(f.at, steps, between); }
         }
         if steps == 0 { return }
-        let driven = |c: &Car| game.hero.seat == Some((c.id, 0));
-        let theirs = |c: &Car, me: Who| !driven(c) && c.seats[0].is_some_and(|s| s != me);
         let all = |id: &u32| game.cars.iter().any(|c| c.id == *id);
         self.cars.retain(|id, _| all(id));
         self.feels.retain(|id, _| all(id));
@@ -119,7 +115,8 @@ impl Rolling {
         for c in &game.cars {
             let now = c.lies();
             let (before, after) = self.cars.entry(c.id).or_insert((now, now));
-            let to = if theirs(c, game.me) { (0..steps).fold(*after, |l, _| l.toward(&now, FOLLOWS)) } else { now };
+            // What others drive is as even as one's own by now: see [`crate::sim::far`].
+            let to = now;
             *before = if steps == 1 { *after } else { after.toward(&to, 1.0 - 1.0 / steps as f32) };
             *after = to;
             if before.at.distance(now.at) > LEAPS { (*before, *after) = (now, now) }

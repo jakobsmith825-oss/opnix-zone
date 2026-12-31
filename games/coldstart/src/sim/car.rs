@@ -100,8 +100,6 @@ const TOO_DEEP: f32 = 0.7;
 /// Of life and of warmth, what a bath costs.
 const BATH_HARM: f32 = 14.0;
 const BATH_COLD: f32 = 45.0;
-/// Seconds without a word after which a car somebody else moves no longer goes on by itself.
-const TOLD_WITHIN: f32 = 0.25;
 /// Metres a second from which a bump moves a car that stands there.
 const PUSHES: f32 = 0.8;
 /// Metres a second from which something in the way is run over.
@@ -227,6 +225,15 @@ impl Car {
         self.out(self.kind.facts().seats.get(usize::from(n)).copied().unwrap_or(Vec3::Y))
     }
 
+    /// Where the feet are of whoever sits there.
+    pub fn sits_at(&self, n: u8) -> Vec3 {
+        self.out(self.eyes(n)) - Vec3::Y * super::body::EYE
+    }
+    /// The same for somebody who may still be on the way in through its door: then they are on the way there.
+    pub fn rides_at(&self, n: u8, board: Option<Board>) -> Vec3 {
+        let seat = self.sits_at(n);
+        match board { Some(b) if matches!(b.way, Way::Door(_)) => self.out(b.spot).lerp(seat, b.k * b.k * (3.0 - 2.0 * b.k)), _ => seat }
+    }
     /// Where it is and how it lies.
     pub fn lies(&self) -> Lies {
         Lies { at: self.at, yaw: self.yaw, pitch: self.pitch, roll: self.roll }
@@ -439,11 +446,9 @@ impl Game {
     pub(super) fn ride(&mut self) {
         let Some((id, seat)) = self.hero.seat else { return };
         let Some(c) = self.cars.iter().find(|c| c.id == id) else { self.hero.seat = None; self.hero.at.y = self.hero.at.y.max(self.places.ground(self.hero.at.x, self.hero.at.z)); return };
-        let (at, vel, deep) = (c.out(c.eyes(seat)), c.vel, self.places.ground(c.at.x, c.at.z) - c.at.y);
+        let (vel, deep) = (c.vel, self.places.ground(c.at.x, c.at.z) - c.at.y);
         if deep > TOO_DEEP && self.places.ice(c.at) { self.bathes(); return }
-        self.hero.at = at - Vec3::Y * super::body::EYE;
-        // On the way in they are on the way there.
-        if let Some(b) = self.hero.board && matches!(b.way, Way::Door(_)) && let Some(c) = self.my_car() { let k = b.k * b.k * (3.0 - 2.0 * b.k); self.hero.at = c.out(b.spot).lerp(self.hero.at, k) }
+        self.hero.at = c.rides_at(seat, self.hero.board);
         self.hero.vel = Vec3::new(vel.x, 0.0, vel.y);
         self.hero.on_ground = true;
         self.hero.run = false;
@@ -465,9 +470,6 @@ impl Game {
             let mine = driving == Some(c.id);
             // Another's is where they say it is.
             if !mine && (!self.keeps || c.seats[0].is_some_and(|s| s != me)) {
-                // Between two tellings it goes on as it went, for as long as there are any.
-                let teller = c.seats[0].unwrap_or(0);
-                if self.mates.iter().any(|m| m.id == teller && m.since < TOLD_WITHIN) { c.at += Vec3::new(c.vel.x, 0.0, c.vel.y) * dt }
                 continue;
             }
             // Through the ice: whoever keeps it says how deep it is.
@@ -543,6 +545,7 @@ impl Game {
         for id in gone { self.is_lost(id) }
         for (car, vel) in shoves { self.ask(Ask::Shove { car, vel }) }
         if self.hero.seat.is_some() { self.ride() }
+        self.mates_ride();
     }
 
     /// The horns of everybody's cars, and of the train to whoever is ahead of it. Every machine hears for itself.
@@ -680,6 +683,9 @@ impl Game {
     // ---- In and out ----
 
     pub(super) fn sit(&mut self, who: Who, car: u32, seat: u8) {
+        // Nobody lies down in one, and nobody sits in two.
+        if self.is_down(who) || !self.cars.iter().any(|c| c.id == car) { return }
+        for id in self.cars.iter_mut().filter(|c| c.id != car).filter_map(|c| { let s = c.seats.iter_mut().find(|s| **s == Some(who))?; *s = None; Some(c.id) }).collect::<Vec<_>>() { self.show_car(id) }
         let Some(c) = self.cars.iter_mut().find(|c| c.id == car) else { return };
         let many = c.kind.facts().seats.len() as u8;
         let free = |n: u8| n < many && c.seats[usize::from(n)].is_none_or(|w| w == who);

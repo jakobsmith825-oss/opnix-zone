@@ -74,10 +74,12 @@ pub(super) fn held_out(g: &Game, ask: &Ask) -> Vec<Loot> {
 impl Game {
     /// The same, as far as it can be so. `None` when it cannot.
     pub(super) fn fair(&self, who: Who, ask: Ask) -> Option<Ask> {
+        // Where they are seen to be, or have got to by now: what they do is of this moment, not of a while ago.
         let from = self.of(who);
+        let now = self.lines.newest_of(who).unwrap_or(from);
         let level = self.mates.iter().find(|m| m.id == who).map_or(1, |m| m.level).min(LEVEL_MOST);
-        let near = |at: Vec3, r: f32| ok(at) && at.distance(from) < r;
-        let by = |c: IVec2| { let lo = c.as_vec2() * CHUNK; c.abs().max_element() < 20_000 && { let p = xz(from); p.distance(p.clamp(lo, lo + CHUNK)) < REACH } };
+        let near = |at: Vec3, r: f32| ok(at) && at.distance(from).min(at.distance(now)) < r;
+        let by = |c: IVec2| { let lo = c.as_vec2() * CHUNK; c.abs().max_element() < 20_000 && [from, now].into_iter().map(xz).any(|p| p.distance(p.clamp(lo, lo + CHUNK)) < REACH) };
         let keep = |k: Keep| match k { Keep::Stash => true, Keep::Chest(c, _) => by(c), Keep::Boot(id) => self.cars.iter().any(|c| c.id == id && near(c.at, REACH)) };
         let gate = |c: IVec2, n: u16| by(c) && self.places.made.get(&c).is_some_and(|k| usize::from(n) < k.gates.len());
         let whole = |l: &Loot| match l { Loot::Heap(_) => true, Loot::Item(Item::Fit { fit, .. }) => fit.is_real(), Loot::Item(i) => i.level() <= THING_MOST && (0.0..=super::bag::WORN_OUT).contains(&i.wear()) };
@@ -137,7 +139,9 @@ impl Game {
                 (quest.name, quest.about) = (short(quest.name), quest.about.chars().take(300).collect());
                 Ask::Accept { quest }
             }
-            Ask::Raise { who: down, by, more } if near(self.of(down), REACH) => Ask::Raise { who: down, by: within(by, 0.0, 0.25)?, more },
+            Ask::Raise { who: down, on, more } if !on || near(self.of(down), REACH) => Ask::Raise { who: down, on, more },
+            Ask::Shows(mut all) => { all.truncate(super::others::SHOWS_MOST); all.retain(|s| s.is_sound(from, SHOT) || s.is_sound(now, SHOT)); Ask::Shows(all) }
+            Ask::Friend { id } if self.foes.iter().any(|f| f.id == id && f.side == super::foe::Side::Friend && near(f.at, REACH)) => Ask::Friend { id },
             Ask::Ping { at, what } if ok(at) => Ask::Ping { at, what },
             Ask::Mark { at } if at.is_none_or(ok) => Ask::Mark { at },
             Ask::Note { at, what } if ok(at) => Ask::Note { at, what },
@@ -160,7 +164,7 @@ impl Game {
             Ask::Wheel { at } if near(at, REACH) => Ask::Wheel { at },
             Ask::Dice { at } if near(at, REACH) => Ask::Dice { at },
             Ask::Firework { at } if near(at, REACH) => Ask::Firework { at },
-            Ask::Touch { chunk, n, how, way } if way.is_finite() && self.may_touch(from, (chunk, n), how) => Ask::Touch { chunk, n, how, way: way.clamp_length_max(1.0) },
+            Ask::Touch { chunk, n, how, way } if way.is_finite() && [from, now].into_iter().any(|p| self.may_touch(p, (chunk, n), how)) => Ask::Touch { chunk, n, how, way: way.clamp_length_max(1.0) },
             // These name nothing that could be too much: what they ask is looked at where it is done.
             Ask::Meet { id, n, paid } if paid.is_none_or(|h| h.many <= super::encounters::ASKS_MOST) => Ask::Meet { id, n, paid },
             Ask::Rise | Ask::Answer { .. } | Ask::HandIn { .. } | Ask::Drop { .. } | Ask::Table(_) | Ask::Hello { .. } | Ask::Bye => ask,
