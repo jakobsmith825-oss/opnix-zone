@@ -255,7 +255,7 @@ impl Game {
         let c = chunk_of(at);
         self.did.iter().find(|d| d.0 == (c.x, c.y, kind)).map_or(0, |d| d.1)
     }
-    fn set_today(&mut self, at: Vec3, kind: u8, n: u8) {
+    pub(super) fn set_today(&mut self, at: Vec3, kind: u8, n: u8) {
         let c = chunk_of(at);
         self.did.retain(|d| d.0 != (c.x, c.y, kind));
         self.did.push(((c.x, c.y, kind), n));
@@ -271,7 +271,7 @@ impl Game {
     }
 
     /// The day has changed: a list that was not finished ends the row of days.
-    fn turns_over(&mut self) {
+    pub(super) fn turns_over(&mut self) {
         let day = self.day() + 1;
         if self.today.day == day { return }
         let w = wants(self.places.world.seed, self.today.day.saturating_sub(1));
@@ -496,7 +496,7 @@ impl Game {
     }
 
     /// What can be heard of from up there: the land round about, and what is on it.
-    fn mast_shows(&self, c: IVec2) -> (Vec<IVec2>, Vec<Known>) {
+    pub(super) fn mast_shows(&self, c: IVec2) -> (Vec<IVec2>, Vec<Known>) {
         let world = self.places.world;
         let mut chunks = Vec::new();
         let mut found = Vec::new();

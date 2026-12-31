@@ -21,7 +21,9 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
     let mut c = Chunk::new(at, land, level_at(middle_of(at)));
     let corners = world.corners(at);
     let place = lonely(world, at, land, &mut rng);
-    heights(world, &mut c, &corners, place.is_some() || land == Land::Settlement);
+    let large = super::finds::landmark(world, at, land, place.is_some());
+    let small = if place.is_some() || large.is_some() || at == super::pit::AT || at == super::fairground::AT { Vec::new() } else { super::finds::plan(world, at, land) };
+    heights(world, &mut c, &corners, place.is_some() || large.is_some() || land == Land::Settlement, &small);
     roads(world, &mut c);
     match land {
         Land::Kindling => kindling(&mut c, &mut rng),
@@ -30,7 +32,11 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
         _ if at == super::fairground::AT => super::fairground::build(&mut c, &mut rng),
         Land::City | Land::Homes | Land::Works => town(world, &mut c, &mut rng),
         _ => {
-            wild(world, &mut c, &mut rng, place.is_some());
+            let mut dice = Rng::new(chunk_seed(world.seed ^ 0xf1d5, at));
+            let yaw = dice.below(4) as f32 * FRAC_PI_2;
+            if let Some(what) = large { super::finds::build(&mut c, &mut dice, super::finds::Spot { what, at: Vec2::splat(CHUNK / 2.0), yaw, level: 0.0 }) }
+            for s in small { super::finds::build(&mut c, &mut dice, s) }
+            wild(world, &mut c, &mut rng, place.is_some() || large.is_some());
             if let Some(place) = place {
                 alone(&mut c, &mut rng, place);
             }
@@ -52,7 +58,9 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
 
 /// What stands about and is at least this tall (m) is walked round, not through, and is this wide.
 const HARD_TALL: f32 = 0.6;
-const HARD_WIDE: f32 = 0.3;
+const HARD_WIDE: f32 = 0.15;
+/// What hangs higher than this over the ground is walked under.
+const WALKED_UNDER: f32 = 1.3;
 /// A foot goes over what is lower than this.
 const STEPPED_OVER: f32 = 0.45;
 /// Higher over the ground than this nobody's head is.
@@ -72,7 +80,7 @@ fn harden(c: &mut Chunk) {
         let reach = |size: Vec3| (turn.x_axis.abs() * size.x + turn.y_axis.abs() * size.y + turn.z_axis.abs() * size.z) / 2.0;
         let (at, whole) = (p.pos + corner, reach(p.size));
         let ground = c.height(at.x, at.z);
-        if whole.y * 2.0 < HARD_TALL || whole.x.max(whole.z) * 2.0 < HARD_WIDE || at.y - whole.y > ground + HARD_TALL || at.y + whole.y < ground + HARD_TALL { continue }
+        if whole.y * 2.0 < HARD_TALL || whole.x.max(whole.z) * 2.0 < HARD_WIDE || at.y - whole.y > ground + WALKED_UNDER || at.y + whole.y < ground + HARD_TALL { continue }
         let many = if p.rot.is_near_identity() { Vec3::ONE } else { (p.size / PIECE).ceil().max(Vec3::ONE) };
         // Round things do not fill their corners.
         let piece = p.size / many;
@@ -118,7 +126,7 @@ fn lonely(world: &World, at: IVec2, land: Land, rng: &mut Rng) -> Option<Alone> 
 
 impl Corners {
     /// It is town on every side: nothing here is wild.
-    fn height_free(&self) -> bool {
+    pub(super) fn height_free(&self) -> bool {
         *self == Corners::default()
     }
 }
@@ -137,10 +145,14 @@ fn dress(land: Land, noise: f32) -> Paint {
     }
 }
 
-fn heights(world: &World, c: &mut Chunk, corners: &Corners, pad: bool) {
+/// The least height (m) anything is built at: the lakes are frozen at -2.6.
+const SHORE: f32 = -1.6;
+
+fn heights(world: &World, c: &mut Chunk, corners: &Corners, pad: bool, spots: &[super::finds::Spot]) {
     let corner = c.corner();
     let middle = middle_of(c.at);
-    let level = if pad { world.height(corners, c.at, middle) } else { 0.0 };
+    // Nobody builds on a frozen lake: there it is an island.
+    let level = if pad { world.height(corners, c.at, middle).max(SHORE) } else { 0.0 };
     for k in 0..SIDE {
         for i in 0..SIDE {
             let p = Vec2::new(corner.x + i as f32 * CELL, corner.z + k as f32 * CELL);
@@ -149,6 +161,7 @@ fn heights(world: &World, c: &mut Chunk, corners: &Corners, pad: bool) {
                 let off = (p - middle).abs().max_element();
                 h = level + (h - level) * smooth((off - 20.0) / 11.5);
             }
+            for s in spots { h += (s.level - h) * s.levels(p - Vec2::new(corner.x, corner.z)) }
             c.heights[k * SIDE + i] = h;
         }
     }
@@ -225,6 +238,9 @@ fn lamp_post(c: &mut Chunk, at: Vec3, toward: Vec2, on: bool, warm: bool) {
     }
 }
 
+/// Metres to either side of the rails that are free: half a wagon, and half of the longest car across it.
+const RAILS_CLEAR: f32 = 6.0;
+
 /// A car nobody will ever drive again.
 fn wreck(c: &mut Chunk, rng: &mut Rng, at: Vec3, yaw: f32) {
     let paint = *rng.pick(&[Paint::Rust, Paint::Burnt, Paint::Teal, Paint::Mustard, Paint::Slate, Paint::Bone]).unwrap_or(&Paint::Rust);
@@ -232,9 +248,8 @@ fn wreck(c: &mut Chunk, rng: &mut Rng, at: Vec3, yaw: f32) {
         .cylinder(Paint::Rubber, [-0.85, 0.28, 1.35], [0.2, 0.2, 0.2]).cube(Paint::Iron, [-0.8, 0.2, 1.3], [0.2, 0.4, 0.4]).cube(Paint::Rubber, [0.82, 0.3, 1.3], [0.22, 0.6, 0.6]).cube(Paint::Rubber, [-0.82, 0.3, -1.3], [0.22, 0.6, 0.6]).cube(Paint::Iron, [0.8, 0.2, -1.3], [0.2, 0.4, 0.4]);
     c.put(0, &m, at, yaw);
     let (s, k) = yaw.sin_cos();
-    let half = Vec2::new((k * 0.85).abs() + (s * 2.0).abs(), (s * 0.85).abs() + (k * 2.0).abs());
     let w = c.corner() + at;
-    c.solid(w - Vec3::new(half.x, 0.0, half.y), w + Vec3::new(half.x, 1.3, half.y), 0);
+    c.turned(w, Vec2::new(0.88, 2.1), 1.3, yaw);
     c.holds.push(Hold { at: w + Vec3::new(-s * 1.9, 0.8, -k * 1.9), kind: Holds::Trunk, locked: false, least: Rare::Plain });
 }
 
@@ -281,7 +296,10 @@ fn town(world: &World, c: &mut Chunk, rng: &mut Rng) {
     }
     // What was left in the street.
     for _ in 0..rng.below(3) + usize::from(c.land == Land::City) {
-        let (at, yaw) = if rng.chance(0.5) { (Vec3::new(rng.range(12.0, 52.0), 0.03, rng.range(1.6, 3.4)), FRAC_PI_2 + rng.range(-0.4, 0.4)) } else { (Vec3::new(rng.range(1.6, 3.4), 0.03, rng.range(12.0, 52.0)), rng.range(-0.4, 0.4)) };
+        let (mut at, yaw) = if rng.chance(0.5) { (Vec3::new(rng.range(12.0, 52.0), 0.03, rng.range(1.6, 3.4)), FRAC_PI_2 + rng.range(-0.4, 0.4)) } else { (Vec3::new(rng.range(1.6, 3.4), 0.03, rng.range(12.0, 52.0)), rng.range(-0.4, 0.4)) };
+        // The train still comes through.
+        let off = at.x - CHUNK / 2.0;
+        if rail && off.abs() < RAILS_CLEAR { at.x += RAILS_CLEAR.copysign(off) }
         if rng.chance(0.2) { car(c, rng, at, yaw) } else { wreck(c, rng, at, yaw) }
     }
     let w = c.corner();
@@ -290,27 +308,34 @@ fn town(world: &World, c: &mut Chunk, rng: &mut Rng) {
     }
     if c.land == Land::Works {
         works(c, rng, rail);
+        super::finds::in_town(world, c);
         return;
     }
     let taken = rng.below(4);
+    let find = super::finds::lot(world, c.at, c.land, (c.land == Land::City).then_some(taken));
     for lot in 0..4 {
         let (col, row) = (lot % 2, lot / 2);
         let min = Vec2::new(if col == 0 { KERB + 0.5 } else { 35.0 }, if row == 0 { KERB + 0.5 } else { 33.5 });
         let max = Vec2::new(if col == 0 { 29.0 } else { CHUNK - KERB - 0.5 }, if row == 0 { 30.5 } else { CHUNK - KERB - 0.5 });
         let front = if row == 0 { 0 } else { 2 };
-        if c.land == Land::City {
+        if let Some((n, what)) = find && n == lot {
+            // It looks out over the street.
+            let at = Vec2::new((min.x + max.x) / 2.0, if row == 0 { min.y + 8.6 } else { max.y - 8.6 });
+            super::finds::build(c, rng, super::finds::Spot { what, at, yaw: if row == 0 { PI } else { 0.0 }, level: 0.0 });
+        } else if c.land == Land::City {
             city_lot(world, c, rng, min, max, front, lot == taken);
         } else {
             homes_lot(c, rng, min, max, front);
         }
     }
+    super::finds::in_town(world, c);
 }
 
 fn pavement(c: &mut Chunk) {
     let k = KERB;
     let (i, o) = (k, ROAD_HALF + 0.2);
     for (a, b) in [((o, o), (CHUNK - o, i)), ((o, CHUNK - i), (CHUNK - o, CHUNK - o)), ((o, i), (i, CHUNK - i)), ((CHUNK - i, i), (CHUNK - o, CHUNK - i))] {
-        c.block(0, Paint::Iron, Vec3::new(a.0, -0.3, a.1), Vec3::new(b.0, KERB_TALL, b.1));
+        c.block(0, Paint::Concrete, Vec3::new(a.0, -0.3, a.1), Vec3::new(b.0, KERB_TALL, b.1));
     }
 }
 
@@ -351,11 +376,11 @@ fn city_lot(world: &World, c: &mut Chunk, rng: &mut Rng, min: Vec2, max: Vec2, f
         let shrink = Vec2::new(rng.range(0.8, 3.0), rng.range(0.6, 5.0));
         raise(c, Plan { min: min + 0.4, max: max - shrink, base: 0.0, floors, sort, front, name }, rng);
         if rng.chance(0.5) {
-            // Bins behind the house.
-            let at = Vec3::new(max.x - 1.4, 0.0, max.y - 1.0);
+            // Bins along the side of the house, where there is never a door.
+            let at = Vec3::new(max.x - 0.25, 0.0, (min.y + max.y) / 2.0);
             c.holds.push(Hold { at: w + at + Vec3::Y, kind: Holds::Bin, locked: false, least: Rare::Plain });
-            c.put(0, &BlockModel::new().cube(Paint::Teal, [0.0, 0.6, 0.0], [1.6, 1.2, 0.9]).cube(Paint::Dark, [0.0, 1.24, -0.05], [1.64, 0.08, 0.95]), at, 0.0);
-            let (mid, half) = (c.corner() + at, Vec3::new(0.8, 0.0, 0.45));
+            c.put(0, &BlockModel::new().cube(Paint::Teal, [0.0, 0.6, 0.0], [1.6, 1.2, 0.9]).cube(Paint::Dark, [0.0, 1.24, -0.05], [1.64, 0.08, 0.95]), at, FRAC_PI_2);
+            let (mid, half) = (c.corner() + at, Vec3::new(0.45, 0.0, 0.8));
             c.solid(mid - half, mid + half + Vec3::Y * 1.28, 0);
         }
     }
@@ -559,7 +584,7 @@ fn pit(c: &mut Chunk) {
             c.put(0, &BlockModel::new().cube(paints[i % paints.len()], [0.0, 0.65, 0.0], [2.8, 1.3, 0.2]).cube(Paint::Cream, [0.0, 1.0, -0.11], [2.4, 0.12, 0.02]).cube(Paint::Iron, [0.0, 1.32, 0.0], [2.85, 0.08, 0.26]), at(ring + 0.3, 0.05), -a - FRAC_PI_2);
         }
         let p = w + at(ring + 0.3, 0.0);
-        c.solid(p - Vec3::new(0.9, 0.0, 0.9), p + Vec3::new(0.9, if gate { 3.0 } else { 1.35 }, 0.9), 0);
+        c.turned(p, Vec2::new(1.42, 0.13), if gate { 3.0 } else { 1.35 }, -a - FRAC_PI_2);
         // The seats behind, three rows of them, and who still comes.
         if !gate {
             for row in 0..3_u8 {
@@ -665,7 +690,7 @@ fn wild(world: &World, c: &mut Chunk, rng: &mut Rng, place: bool) {
         let cleared = place && (p - CHUNK / 2.0).abs().max_element() < 21.0;
         let ice = c.height(at.x, at.y) < -2.4;
         let rail = world.rail(c.at) && (p.x - CHUNK / 2.0).abs() < 5.0;
-        if near_road || rail || cleared || ice || (!small && thick < -0.25) {
+        if near_road || rail || cleared || ice || super::finds::taken(c, at, 0.5) || (!small && thick < -0.25) {
             continue;
         }
         tree(c, rng, what, p.x, p.y);
@@ -681,7 +706,7 @@ fn wild(world: &World, c: &mut Chunk, rng: &mut Rng, place: bool) {
     // Something somebody dropped. There is always something.
     if rng.chance(0.3) {
         let p = Vec2::new(rng.range(6.0, 58.0), rng.range(6.0, 58.0));
-        if world.roads_near(Vec2::new(w.x, w.z) + p).iter().all(|d| *d > 8.0) && !(world.rail(c.at) && (p.x - 32.0).abs() < 5.0) {
+        if !super::finds::taken(c, Vec2::new(w.x, w.z) + p, 0.5) && world.roads_near(Vec2::new(w.x, w.z) + p).iter().all(|d| *d > 8.0) && !(world.rail(c.at) && (p.x - 32.0).abs() < 5.0) {
             let y = c.height(w.x + p.x, w.z + p.y);
             c.put(0, &BlockModel::new().cube(Paint::Olive, [0.0, 0.2, 0.0], [0.5, 0.4, 0.34]).cube(Paint::Walnut, [0.0, 0.26, 0.18], [0.3, 0.2, 0.06]), Vec3::new(p.x, y, p.y), rng.range(0.0, TAU));
             c.holds.push(Hold { at: Vec3::new(w.x + p.x, y + 0.5, w.z + p.y), kind: Holds::Bin, locked: false, least: Rare::Plain });
@@ -700,6 +725,12 @@ fn wild(world: &World, c: &mut Chunk, rng: &mut Rng, place: bool) {
     }
 }
 
+/// The large thing to come across in a chunk, if it has one, without anybody making it.
+pub fn large_at(world: &World, at: IVec2) -> Option<crate::data::finds::Find> {
+    let land = world.land(at);
+    super::finds::landmark(world, at, land, lonely(world, at, land, &mut Rng::new(chunk_seed(world.seed, at))).is_some())
+}
+
 /// What somebody up on a mast would know of a chunk, without anybody making it.
 pub fn hearsay(world: &World, at: IVec2) -> Option<(String, super::together::Place)> {
     use super::together::Place as P;
@@ -707,6 +738,7 @@ pub fn hearsay(world: &World, at: IVec2) -> Option<(String, super::together::Pla
     if at == super::fairground::AT { return Some(("THE LAST FAIR".into(), P::Fair)) }
     if land == Land::Settlement { return Some((settlement_name(world, at), P::Settlement)) }
     if post_of(world, at).is_some() && land.urban() { return Some(("A RACE".into(), P::Race)) }
+    if let Some(f) = large_at(world, at) { return Some((f.facts().name.into(), P::Odd)) }
     let (name, what) = match lonely(world, at, land, &mut Rng::new(chunk_seed(world.seed, at)))? {
         Alone::Cabin => ("CABIN", P::Camp), Alone::Camp => ("A CAMP", P::Camp), Alone::Farm => ("FARMHOUSE", P::Farm), Alone::Fuel => ("LAST FUEL", P::Fuel), Alone::Motel => ("A MOTEL", P::Odd), Alone::Mast => ("RADIO MAST", P::Mast),
         Alone::Lodge => ("A TALL HOTEL", P::Tower), Alone::Ring => ("STONES OF GLASS", P::Odd), Alone::Crash => ("FLIGHT 41", P::Odd), Alone::Vault => ("A VAULT", P::Vault), Alone::Range => ("SHOOTING RANGE", P::Range), Alone::Graves => return None,
@@ -902,5 +934,128 @@ struct Thingless;
 impl Thingless {
     fn crate_model() -> BlockModel {
         BlockModel::new().cube(Paint::Wood, [0.0, 0.35, 0.0], [0.9, 0.7, 0.7]).cube(Paint::Oak, [0.0, 0.66, 0.0], [0.94, 0.08, 0.74]).cube(Paint::Oak, [0.0, 0.06, 0.0], [0.94, 0.08, 0.74])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::places::Places;
+
+    const WIDE: f32 = 0.3;
+    const TALL: f32 = 1.75;
+    const SEEDS: u64 = 4;
+
+    #[test]
+    fn there_is_no_wall_of_air_round_a_turned_wreck() {
+        let at = IVec2::new(1, 1);
+        for yaw in [0.0, 0.4, -0.4, FRAC_PI_2 + 0.3] {
+            let mut c = Chunk::new(at, Land::Homes, 1);
+            let mid = Vec3::new(30.0, 0.0, 30.0);
+            wreck(&mut c, &mut Rng::new(1), mid, yaw);
+            c.sort();
+            let foot = c.corner() + mid;
+            let mut places = Places::new(1);
+            places.made.insert(at, std::sync::Arc::new(c));
+            let turn = glam::Quat::from_rotation_y(yaw);
+            for (x, z) in [(1.5, 1.9), (-1.5, 1.9), (1.5, -1.9), (-1.5, -1.9), (1.5, 0.0), (0.0, 2.75)] {
+                assert!(places.blocked(foot + turn * Vec3::new(x, 0.0, z), WIDE, TALL).is_none(), "air at {x} {z}, turned {yaw}");
+            }
+            for (x, z) in [(0.8, 1.9), (-0.8, 1.9), (0.0, 0.0), (0.8, -1.9)] {
+                assert!(places.blocked(foot + turn * Vec3::new(x, 0.0, z), WIDE, TALL).is_some(), "nothing at {x} {z}, turned {yaw}");
+            }
+        }
+    }
+
+    #[test]
+    fn one_gets_to_the_wall_of_the_pit() {
+        let mut places = Places::new(1);
+        let c = places.chunk(super::super::pit::AT);
+        let mid = c.corner() + Vec3::new(CHUNK / 2.0, 0.1, CHUNK / 2.0);
+        let ring = super::super::pit::RING;
+        assert!(places.blocked(mid + Vec3::X * (ring - 0.2), WIDE, TALL).is_none());
+        assert!(places.blocked(mid + Vec3::X * (ring + 0.3), WIDE, TALL).is_some());
+    }
+
+    #[test]
+    fn boards_and_posts_at_home_are_walked_round() {
+        for seed in 0..SEEDS {
+            let mut places = Places::new(seed);
+            places.chunk(IVec2::ZERO);
+            for (what, x, z) in [("the board", 25.6, 23.4), ("the lift", 42.0, 47.0), ("the lift", 46.0, 47.0)] {
+                assert!(places.blocked(Vec3::new(x, 0.1, z), WIDE, TALL).is_some(), "seed {seed}: {what} is air");
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_is_built_on_ice_nor_on_rails_nor_into_houses() {
+        let (mut yards, mut bins, mut crossings) = (0, 0, 0);
+        for seed in 0..SEEDS {
+            let world = World::new(seed);
+            let mut places = Places::new(seed);
+            for x in -9..9 {
+                for z in -9..9 {
+                    let at = IVec2::new(x, z);
+                    let land = world.land(at);
+                    let place = lonely(&world, at, land, &mut Rng::new(chunk_seed(world.seed, at)));
+                    let crossing = world.rail(at) && land.urban();
+                    if place.is_none() && !crossing && land != Land::City { continue }
+                    let c = places.chunk(at);
+                    if place.is_some() {
+                        yards += 1;
+                        let p = c.corner() + Vec3::new(CHUNK / 2.0, 0.0, CHUNK / 2.0);
+                        assert!(!places.ice(p), "seed {seed} {at}: on the ice");
+                    }
+                    for h in c.holds.iter().filter(|h| land == Land::City && h.kind == Holds::Bin && h.at.y == 1.0) {
+                        bins += 1;
+                        assert!(c.home(h.at).is_none(), "seed {seed} {at}: a bin in a wall");
+                        assert!(c.gates.iter().all(|g| !g.door || g.mid.distance(h.at) > 1.5), "seed {seed} {at}: a bin before a door");
+                    }
+                    if crossing {
+                        crossings += 1;
+                        let line = c.corner().x + CHUNK / 2.0;
+                        assert!(c.solids.iter().all(|s| s.max.y < 0.5 || s.max.x < line - 1.5 || s.min.x > line + 1.5), "seed {seed} {at}: something on the rails");
+                    }
+                }
+            }
+        }
+        assert!(yards > 20 && bins > 5 && crossings > 5, "{yards} {bins} {crossings}");
+    }
+
+    #[test]
+    fn a_boulder_is_as_hard_from_the_next_chunk() {
+        let at = IVec2::new(1, 1);
+        let mut c = Chunk::new(at, Land::Hills, 1);
+        let w = c.corner();
+        c.solid(w + Vec3::new(-1.5, -0.5, 20.0), w + Vec3::new(2.5, 2.0, 24.0), 0);
+        c.sort();
+        let mut places = Places::new(1);
+        places.made.insert(at, std::sync::Arc::new(c));
+        assert!(places.blocked(w + Vec3::new(-1.0, 0.0, 22.0), WIDE, TALL).is_some());
+        assert!(places.support(w + Vec3::new(-1.0, 2.0, 22.0), WIDE, 0.1) > 1.9);
+        assert!(places.blocked(w + Vec3::new(-2.0, 0.0, 22.0), WIDE, TALL).is_none());
+    }
+
+    #[test]
+    fn a_pitched_roof_can_be_stood_on() {
+        for front in 0..4 {
+            let at = IVec2::new(1, 1);
+            let mut c = Chunk::new(at, Land::Farms, 1);
+            raise(&mut c, Plan { min: Vec2::new(20.0, 20.0), max: Vec2::new(32.0, 30.0), base: 0.0, floors: 1, sort: Sort::Barn, front, name: "BARN".into() }, &mut Rng::new(3));
+            c.sort();
+            let (w, top) = (c.corner(), c.homes[0].max.y);
+            let mut places = Places::new(1);
+            places.made.insert(at, std::sync::Arc::new(c));
+            // On the ridge, and half way down across it.
+            let across = if front % 2 == 0 { Vec3::X * 3.0 } else { Vec3::Z * 2.5 };
+            let mid = w + Vec3::new(26.0, 30.0, 25.0);
+            let (ridge, side) = (places.support(mid, 0.2, 0.1), places.support(mid + across, 0.2, 0.1));
+            assert!(ridge > top + 4.0 && side > top + 1.5 && side < ridge - 1.5, "front {front}: {top} {side} {ridge}");
+            // And walked up.
+            let mut p = Vec3::new(mid.x, side, mid.z) + across;
+            for _ in 0..40 { p = places.walk(p, -Vec2::new(across.x, across.z) / 30.0, WIDE, TALL, crate::sim::places::STEP).0; }
+            assert!(p.y > ridge - 0.5, "front {front}: only up to {p}");
+        }
     }
 }

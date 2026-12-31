@@ -80,6 +80,9 @@ pub const WARM_RELOAD: f32 = 0.35;
 pub const WARM_PACE: f32 = 0.08;
 const HOT_MENDS: f32 = 0.05;
 
+/// Metres to anybody within which it does not matter who finished somebody great.
+const SEES_IT_FALL: f32 = 60.0;
+
 impl Game {
     // ---- Heat ----
 
@@ -194,7 +197,12 @@ impl Game {
 
     /// Somebody great is down: what they kept is anybody's.
     pub(super) fn great_fell(&mut self, at: Vec3, by: Whose) {
-        if !matches!(by, Whose::Hero(_)) { return }
+        let ours = match by {
+            // Turrets, spikes and what falls from the sky are nobody in particular.
+            Whose::Hero(_) | Whose::Foe(0) => true,
+            Whose::Foe(id) => self.foes.iter().any(|f| f.id == id && f.side == super::foe::Side::Friend),
+        };
+        if !ours && !self.everybody().any(|p| p.distance(at) < SEES_IT_FALL) { return }
         self.leaves_ember(at + Vec3::Y * 0.8);
         // And they are not back tomorrow, however often one comes in again.
         let day = self.day();

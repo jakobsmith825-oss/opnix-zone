@@ -52,7 +52,10 @@ pub struct Hold {
 /// Something to do something at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[rustfmt::skip]
-pub enum Station { Bench, Stove, Bed, Fire, Stash, Radio, Quests, Guitar, Dummy, Piano, Tap, Window, Slots, Bell, Race, Range, Mast, Magnet, Wheel, Dice, Ride, Firework }
+pub enum Station { Bench, Stove, Bed, Fire, Stash, Radio, Quests, Guitar, Dummy, Piano, Tap, Window, Slots, Bell, Race, Range, Mast, Magnet, Wheel, Dice, Ride, Firework,
+    /// One of the things to come across: which of the chunk's.
+    Touch(u8),
+}
 
 /// Somebody who lives here, and what they do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -172,7 +175,14 @@ pub struct Chunk {
     pub throne: Option<Vec3>,
     /// What the place is called, when it has a name.
     pub name: Option<String>,
+    /// What is to be come across here.
+    pub finds: Vec<super::finds::Found>,
 }
+
+/// Metres a solid may reach over the edge of its chunk: a boulder does, and an eave.
+pub const OVER: f32 = 3.0;
+/// Metres: what is turned is hard in pieces of this size, so that there is no wall of air round it.
+const PIECE: f32 = 0.4;
 
 /// Metres along one square of the grid solids are kept in.
 const SQUARE: f32 = 4.0;
@@ -182,7 +192,7 @@ impl Chunk {
     pub fn new(at: IVec2, land: Land, level: u8) -> Self {
         Self {
             at, land, level, heights: vec![0.0; SIDE * SIDE], ground: vec![Paint::Mud; (SIDE - 1) * (SIDE - 1)], layers: vec![Layer::default()], ribbons: Vec::new(), scenery: Vec::new(), solids: Vec::new(), grid: vec![Vec::new(); SQUARES * SQUARES],
-            gates: Vec::new(), holds: Vec::new(), stations: Vec::new(), people: Vec::new(), lamps: Vec::new(), cars: Vec::new(), homes: Vec::new(), mess: Vec::new(), pages: Vec::new(), lairs: Vec::new(), open: Vec::new(), throne: None, name: None,
+            gates: Vec::new(), holds: Vec::new(), stations: Vec::new(), people: Vec::new(), lamps: Vec::new(), cars: Vec::new(), homes: Vec::new(), mess: Vec::new(), pages: Vec::new(), lairs: Vec::new(), open: Vec::new(), throne: None, name: None, finds: Vec::new(),
         }
     }
 
@@ -206,6 +216,22 @@ impl Chunk {
         self.solids.push(Solid { min, max, gate });
     }
 
+    /// Something hard that is turned. `foot` is the middle of its underside, in the world.
+    pub fn turned(&mut self, foot: Vec3, half: Vec2, tall: f32, yaw: f32) {
+        let (s, k) = yaw.sin_cos();
+        let square = (s * k).abs() < 0.02;
+        let many = if square { Vec2::ONE } else { (half * 2.0 / PIECE).ceil().max(Vec2::ONE) };
+        let part = half * 2.0 / many;
+        let reach = Vec3::new(k.abs() * part.x + s.abs() * part.y, 0.0, s.abs() * part.x + k.abs() * part.y) / 2.0;
+        for i in 0..many.x as usize {
+            for j in 0..many.y as usize {
+                let p = (Vec2::new(i as f32, j as f32) + 0.5) * part - half;
+                let mid = foot + Quat::from_rotation_y(yaw) * Vec3::new(p.x, 0.0, p.y);
+                self.solid(mid - reach, mid + reach + Vec3::Y * tall, 0);
+            }
+        }
+    }
+
     /// A block that is both seen and hard, in the chunk's own metres.
     pub fn block(&mut self, layer: usize, paint: Paint, min: Vec3, max: Vec3) {
         self.seen(layer, paint, min, max);
@@ -220,6 +246,7 @@ impl Chunk {
     pub fn put(&mut self, layer: usize, model: &BlockModel, at: Vec3, yaw: f32) {
         let turn = Quat::from_rotation_y(yaw);
         self.layers[layer].model.parts.extend(model.parts.iter().map(|p| Part { pos: at + turn * p.pos, rot: turn * p.rot, ..*p }));
+        self.layers[layer].model.hulls.extend(model.hulls.iter().map(|h| oz_core::model::Hull { points: h.points.iter().map(|p| at + turn * *p).collect(), ..h.clone() }));
     }
 
     /// Sorts the solids into their squares. Once, when all of them are there.
@@ -240,7 +267,8 @@ impl Chunk {
         let c = Vec2::new(self.corner().x, self.corner().z);
         let square = |v: f32| ((v / SQUARE).floor().max(0.0) as usize).min(SQUARES - 1);
         let (lo, hi) = (min - c, max - c);
-        let away = hi.x < 0.0 || hi.y < 0.0 || lo.x > CHUNK || lo.y > CHUNK;
+        // What reaches over the edge is in the squares along it.
+        let away = hi.x < -OVER || hi.y < -OVER || lo.x > CHUNK + OVER || lo.y > CHUNK + OVER;
         let (is, ks) = (square(lo.x)..=square(hi.x), square(lo.y)..=square(hi.y));
         ks.flat_map(move |k| is.clone().map(move |i| k * SQUARES + i)).filter(move |_| !away).flat_map(|n| self.grid[n].iter()).map(|n| &self.solids[*n as usize])
     }

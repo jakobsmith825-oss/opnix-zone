@@ -164,6 +164,7 @@ impl Game {
         if let Some(name) = &k.name { return Some(Known { at: c, name: name.clone(), what: if c == super::fairground::AT { Place::Fair } else if k.land == Land::Kindling { Place::Home } else { Place::Settlement }, spot: k.people.first().map_or(self.hero.at, |p| p.at) }) }
         if let Some(h) = k.homes.iter().find(|h| h.tower && near((h.min + h.max) / 2.0, 30.0)) { return Some(Known { at: c, name: h.name.clone(), what: Place::Tower, spot: k.throne.unwrap_or(h.max) }) }
         if let Some((name, what, spot)) = self.worth_a_visit(c).filter(|w| near(w.2, 34.0)) { return Some(Known { at: c, name, what, spot }) }
+        if let Some(f) = k.finds.iter().find(|f| f.what.large() && near(f.at, 34.0)) { return Some(Known { at: c, name: f.what.facts().name.into(), what: Place::Odd, spot: f.at }) }
         if k.land.urban() { return None }
         let h = k.homes.first()?;
         use super::build::Sort as S;
@@ -199,8 +200,10 @@ impl Game {
         if let Some(w) = self.held_here() { self.toast(w); self.cue(Cue::Deny); return }
         let Some(m) = self.mates.iter().find(|m| m.id == who) else { return };
         let (at, car, name) = (m.at, m.pose.seat, m.name.clone());
-        // Straight into the car, if there is room in it.
-        if let Some((id, _)) = car && self.cars.iter().any(|c| c.id == id && c.seats[..c.kind.facts().seats.len()].iter().any(Option::is_none)) {
+        // Straight into the car, if there is room in it. One that is far off is not known here: then
+        // whoever keeps the world says whether there is.
+        let full = |id: u32| self.cars.iter().any(|c| c.id == id && c.seats[..c.kind.facts().seats.len()].iter().all(Option::is_some));
+        if let Some((id, _)) = car && !full(id) {
             self.move_to(at);
             self.ask(Ask::Sit { car: id, seat: 1 });
             return;
@@ -354,7 +357,7 @@ impl Game {
     pub fn sell_junk(&mut self) {
         let all = self.junk();
         if all.is_empty() { self.toast("NOTHING IS MARKED AS JUNK"); self.cue(Cue::Deny); return }
-        let worth: u32 = all.iter().map(|n| self.hero.life.bag.items[*n].worth()).sum();
+        let worth: u32 = all.iter().map(|n| u32::from(super::deeds::item_fetches(&self.hero.life.bag.items[*n]))).sum();
         let many = all.len();
         for n in all { self.sell(n) }
         self.toast(format!("{many} SOLD FOR {worth} TOKENS"));
