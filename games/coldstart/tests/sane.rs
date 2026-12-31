@@ -48,7 +48,7 @@ impl Found {
     fn tally(&self) {
         let mut all: Vec<_> = self.1.iter().collect();
         all.sort_by_key(|a| std::cmp::Reverse(a.1));
-        for (what, n) in all.into_iter().take(60) { println!("{n:6}  {what}") }
+        for (what, n) in all.into_iter().take(200) { println!("{n:6}  {what}") }
     }
     fn share(&self, what: &str) -> f32 {
         self.0.get(what).map_or(0.0, |e| e.1 as f32 / e.0.max(1) as f32)
@@ -61,12 +61,17 @@ struct Seen { min: Vec3, max: Vec3, paint: Paint, size: Vec3, layer: usize }
 
 fn seen(c: &Chunk) -> Vec<Seen> {
     let corner = c.corner();
+    // Balls and eggs are hulls, not parts: what hangs on one hangs on something.
+    let round = c.layers.iter().enumerate().flat_map(|(layer, l)| l.model.hulls.iter().map(move |h| {
+        let (min, max) = h.points.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+        Seen { min: min + corner, max: max + corner, paint: h.paint, size: max - min, layer }
+    }));
     c.layers.iter().enumerate().flat_map(|(layer, l)| l.model.parts.iter().map(move |p| {
         let m = Mat3::from_quat(p.rot);
         let half = (m.x_axis.abs() * p.size.x + m.y_axis.abs() * p.size.y + m.z_axis.abs() * p.size.z) / 2.0;
         let at = p.pos + corner;
         Seen { min: at - half, max: at + half, paint: p.paint, size: p.size, layer }
-    })).collect()
+    })).chain(round).collect()
 }
 
 /// Which parts hang together, by the number of one of them.
@@ -140,6 +145,8 @@ fn look(f: &mut Found, places: &mut Places, at: IVec2, walks: bool) {
     let kind = hearsay(&world, at).map_or_else(|| c.land.name().to_string(), |h| h.0);
     let say = |what: &str, p: Vec3| format!("seed {seed} chunk {} {} ({kind}): {what} at {:.1} {:.1} {:.1}, in it {:.1} {:.1}", at.x, at.y, p.x, p.y, p.z, p.x - c.corner().x, p.z - c.corner().z);
     let all = seen(&c);
+    // The place to come across that it is part of, if it is.
+    let beside = |p: Vec3| c.finds.iter().filter(|a| Vec2::new(p.x - a.at.x, p.z - a.at.z).length() < a.room + 2.0).map(|a| format!("{:?}", a.what)).collect::<String>();
 
     // What floats, and what is under the ground.
     let of = clusters(&all);
@@ -151,7 +158,7 @@ fn look(f: &mut Found, places: &mut Places, at: IVec2, walks: bool) {
         let held = g.iter().any(|n| low(&all[*n]) || c.scenery.iter().any(|t| Vec2::new(t.at.x, t.at.z).distance(Vec2::new(all[*n].min.x, all[*n].min.z)) < 0.5));
         let first = g.iter().map(|n| all[*n]).min_by(|a, b| a.min.y.total_cmp(&b.min.y)).expect("not empty");
         let mid = (first.min + first.max) / 2.0;
-        if !held { *f.1.entry(format!("floats: layer {} {:?} {:.2?} of {}", if first.layer == 0 { 0 } else if c.layers[first.layer].reach > 50.0 { 74 } else { 26 }, first.paint, first.size.to_array(), g.len())).or_default() += 1 }
+        if !held { *f.1.entry(format!("floats: layer {} {:?} {:.2?} of {} {}", if first.layer == 0 { 0 } else if c.layers[first.layer].reach > 50.0 { 74 } else { 26 }, first.paint, first.size.to_array(), g.len(), beside(mid))).or_default() += 1 }
         f.look("something floats", !held, || say(&format!("{} parts, {:?} {:.2?}, layer {}, {:.2} over the ground", g.len(), first.paint, first.size.to_array(), first.layer, first.min.y - ground(mid)), mid));
         let top = g.iter().map(|n| all[*n].max.y).fold(f32::MIN, f32::max);
         let wide = g.iter().map(|n| all[*n].max.x - all[*n].min.x).fold(0.0, f32::max);
@@ -282,7 +289,7 @@ fn look(f: &mut Found, places: &mut Places, at: IVec2, walks: bool) {
     for l in &c.lamps {
         const NEAR: f32 = 1.3;
         let source = all.iter().any(|s| (s.paint.unlit() || s.paint == Paint::Spark) && l.at.distance(l.at.clamp(s.min, s.max)) < NEAR) || c.stations.iter().any(|s| s.0 == Station::Fire && s.1.distance(l.at) < 1.6) || glass(l.at) || c.land == Land::Glass;
-        if !source { *f.1.entry(format!("light {:?} power {} reach {}", l.rgb, l.power, l.reach)).or_default() += 1 }
+        if !source { *f.1.entry(format!("light {:?} power {} reach {} {}", l.rgb, l.power, l.reach, beside(l.at))).or_default() += 1 }
         f.look("light from nothing", !source, || say(&format!("{:?}", l.rgb), l.at));
         f.look("a lamp is in a wall", !glass(l.at) && c.solids.iter().any(|s| s.min.cmplt(l.at).all() && s.max.cmpgt(l.at).all() && (s.max - s.min).max_element() > 1.6), || say(&format!("{:?}", l.rgb), l.at));
     }

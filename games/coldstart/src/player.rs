@@ -279,7 +279,7 @@ impl Player {
         self.thinks = self.thinks.wrapping_add(1);
         let mut i = Input::default();
         // The kick of a gun goes on in the view, as the program does it.
-        self.look += Vec2::new(-g.hero.kick.x, g.hero.kick.y) * 0.6;
+        self.look += Vec2::new(-g.hero.kick.x, g.hero.kick.y);
         if g.hero.down.is_none() && !g.hero.resting { self.lives(g, &mut i) }
         if g.hero.resting { self.sleeps(g, &mut i) }
         let d = Vec2::new(round(self.want.x - self.look.x), self.want.y - self.look.y);

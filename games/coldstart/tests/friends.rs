@@ -11,7 +11,7 @@ use coldstart::{
         chunk::CarKind,
         director::{Event, Stage},
         far::{Hosting, Visiting},
-        game::{Ask, Keep, STEP, Tell, Who},
+        game::{Ask, Keep, Tell, Who},
         loot::{CHEST_HOLDS, Loot, thing},
         story::{Errand, Quest},
         world::chunk_of,

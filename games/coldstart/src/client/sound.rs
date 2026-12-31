@@ -8,7 +8,7 @@ use crate::{
     sound::{cues::{Bed, Cue, Far, Sound}, songs},
 };
 use bevy::{prelude::*, window::PrimaryWindow};
-use oz_core::model::Paint;
+use oz_core::{model::Paint, synth::Space};
 use oz_engine::speaker::{self, Live, SpeakerPlugin};
 use oz_sound::{mixer::{Bus, Command, Mixer, OneShot}, score::Piece, shelf::Shelf, tone::Dice};
 use std::{collections::HashMap, sync::{Arc, mpsc::Sender}};
@@ -83,6 +83,8 @@ fn begin(mut commands: Commands, mut live: ResMut<Assets<Live>>) {
         Bell, Phone, Scream, Knock, SirenFar, Horn, TrainHorn, CarHorn, Dig, Crash, Stall, Tyre, Splash, StepMetal, StepSnow, Whistle, Ding, Cheer, Kick, Rocket, Rolls, Vault, Zap, Burn, Hot, Sizzle, Skill, Perk, QuestDone, Storied, Bark, Caw, Beep, Hatch, Lob, Flash, Hush, Heavy, Long,
         Launcher, Jam, Locked, Ring, Clap,
     ].map(Sound::Cue));
+    first.extend((0..3).flat_map(|size| [Space::Street, Space::Open, Space::Room].map(|place| Sound::Tail(size, place))));
+    first.push(Sound::Crack);
     first.push(Sound::Bed(Bed::Train));
     shelf.want(&first);
     commands.insert_resource(Ears { say, shelf, dice: Dice::new(super::fresh_seed() as u32), levels: None, room: None, feet: HashMap::new(), lately: HashMap::new(), gulp: 0.0, was_on: false, far: 9.0, song: None, played: 0.0, heat: 0.0, chain: (0, 0.0) });
@@ -190,6 +192,20 @@ fn place(land: Land, roofed: bool) -> ([f32; 3], Bed, &'static [Far]) {
         Land::Snow => ([0.8, 0.75, 0.08], Bed::Snow, &[Far::Howl, Far::Rumble]),
         Land::Ash | Land::Glass => ([3.4, 0.35, 0.34], Bed::Snow, &[Far::Rumble, Far::Metal, Far::Static]),
     }
+}
+
+/// Which way a place answers a shot.
+fn answers(land: Land, roofed: bool) -> Space {
+    if roofed { Space::Room } else if matches!(land, Land::City | Land::Works | Land::Kindling | Land::Settlement | Land::Homes) { Space::Street } else { Space::Open }
+}
+
+/// Metres from one's ear at which a round that goes by is heard.
+const PASSES_NEAR: f32 = 2.5;
+/// How near a shot from there to there comes to somebody it did not end at.
+fn past(from: Vec3, to: Vec3, ear: Vec3) -> f32 {
+    let way = to - from;
+    let k = (ear - from).dot(way) / way.length_squared().max(0.01);
+    if (0.05..1.0).contains(&k) { (from + way * k).distance(ear) } else { f32::MAX }
 }
 
 /// How fast an engine turns at so many metres a second. It changes up as it goes: the note climbs,
@@ -368,12 +384,21 @@ fn happened(e: &mut Ears, n: &News, g: &Game, eye: &Eye) {
             if matches!(c, Cue::Parry | Cue::LevelUp | Cue::Storied | Cue::Down) { e.tell(Command::Duck(0.6)) }
         }
         News::CueAt(c, at) => { let h = from_here(eye, g, *at); let h = if matches!(c, Cue::Siren | Cue::SirenFar | Cue::Horn | Cue::TrainHorn | Cue::Blast) { Heard { gain: h.gain.max(0.3), ..h } } else { h }; e.play(Sound::Cue(*c), h, weight(*c), 1.0, 0.0, Bus::World) }
-        News::Fired { who, from, gun, silent: false, .. } => {
+        News::Fired { who, from, to, gun, silent: false } => {
             let built = gun.build();
             let cue = if built.element == Element::Shock { Cue::Zap } else if built.loud() < 14.0 { Cue::Hush } else { Game::gun_cue(gun.kind) };
             let mine = *who == g.me;
             let h = if mine { NEAR } else { from_here(eye, g, *from) };
-            e.play(Sound::Cue(cue), h, if mine { 0.9 } else { 1.0 }, 1.0, 0.0, if mine { Bus::Player } else { Bus::World });
+            let bus = if mine { Bus::Player } else { Bus::World };
+            e.play(Sound::Cue(cue), h, if mine { 0.9 } else { 1.0 }, 1.0, 0.0, bus);
+            // What comes back of it, from where it is heard.
+            if !matches!(cue, Cue::Zap | Cue::Hush) {
+                let size = built.def.sound.answer().min(2);
+                e.play(Sound::Tail(size, answers(g.places.world.land(chunk_of(g.hero.at)), g.hero.roofed)), Heard { wet: 0.0, ..h }, 0.5 + 0.12 * f32::from(size), 1.0, 0.0, bus);
+            }
+            if !mine && past(*from, *to, eye.at) < PASSES_NEAR { e.play(Sound::Crack, NEAR, 0.5, 1.0, 0.0, Bus::World) }
+            // Whoever has to work it is heard doing that.
+            if oz_core::handling::worked_by_hand(&built.def) { e.play(Sound::Cue(Cue::Rack), h, 0.6, 1.0, built.stats.interval * oz_core::handling::WORKED, bus) }
             if mine && cue != Cue::Zap && cue != Cue::Launcher { e.play(Sound::Casing, Heard { pan: 0.35, gain: 0.3, ..NEAR }, 0.6, 1.0, 0.42, Bus::Player) }
         }
         News::Harm { at, head, .. } => { let h = from_here(eye, g, *at); e.play(Sound::Hit(*head), Heard { gain: h.gain.max(0.5), ..h }, if *head { 1.0 } else { 0.7 }, 1.0, 0.0, Bus::Player) }

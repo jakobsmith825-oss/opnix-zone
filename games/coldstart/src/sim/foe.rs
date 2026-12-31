@@ -101,6 +101,24 @@ pub struct Mind {
     pub pit: bool,
 }
 
+/// The last thing that hit somebody, as everybody is to see it: how they flinch, and how they go down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Felt {
+    /// How many there were, so that one tells a new one.
+    pub count: u8,
+    /// Which way it threw them, on the ground.
+    pub way: Vec2,
+    /// How high up it was, from the feet at 0 to the top at 1, and how far to their right in metres.
+    pub high: f32,
+    pub aside: f32,
+    /// How hard, for what stands so fast: 1 throws them back.
+    pub hard: f32,
+    pub head: bool,
+}
+
+/// How hard a hit has to be, for somebody it kills, to take off what it hit.
+pub const TAKES_OFF: f32 = 0.7;
+
 /// One of them.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Foe {
@@ -129,6 +147,8 @@ pub struct Foe {
     /// How it came into the world, and seconds since.
     pub comes: Comes,
     pub age: f32,
+    /// What hit it last.
+    pub felt: Felt,
     /// Somebody beats time for it: seconds left of going faster.
     pub spurred: f32,
     /// What one that is a friend was told to do, and the seat of a car it sits in.
@@ -177,6 +197,8 @@ const PARCEL_FALLS: f32 = 13.0;
 const BEAM: f32 = 1.5;
 /// Degrees a second it turns while it is about to strike: this is what stepping aside is for.
 const TURNS: f32 = 2.6;
+/// For how much of the time before a blow it still turns after whom it is meant for.
+const AIMS_FOR: f32 = 0.75;
 /// How far one that has lost you still looks, in seconds.
 const FORGETS: f32 = 9.0;
 /// Share of its health the least hurt of them has when a nurse still bothers, and what she gives back.
@@ -217,7 +239,7 @@ const NEAR: f32 = 60.0;
 impl Foe {
     pub fn new(id: u32, kind: Kind, level: u8, at: Vec3) -> Self {
         let most = kind.facts().health * 1.15_f32.powi(i32::from(level.max(1)) - 1);
-        Self { id, kind, twist: None, level: level.max(1), side: if kind == Kind::Rustler { Side::Rustler } else { Side::Wild }, at, yaw: 0.0, health: most, most, plate: 1.0, mood: Mood::Idle, t: 0.0, comes: Comes::Before, age: 0.0, attack: 0, aim: at, ills: [0.0; 5], name: None, quest: None, mind: Mind::default(), spurred: 0.0, heel: Heel::default(), rides: None }
+        Self { id, kind, twist: None, level: level.max(1), side: if kind == Kind::Rustler { Side::Rustler } else { Side::Wild }, at, yaw: 0.0, health: most, most, plate: 1.0, mood: Mood::Idle, t: 0.0, comes: Comes::Before, age: 0.0, felt: Felt::default(), attack: 0, aim: at, ills: [0.0; 5], name: None, quest: None, mind: Mind::default(), spurred: 0.0, heel: Heel::default(), rides: None }
     }
     pub fn twisted(mut self, twist: Option<Twist>) -> Self {
         self.twist = twist;
@@ -521,6 +543,16 @@ impl Game {
         if !harm.is_finite() { return }
         f.health -= harm;
         f.mind.push += b.push / (0.6 + facts.poise * 0.12);
+        if let Some((_, from)) = from {
+            let way = if b.push.length_squared() > 1e-4 { b.push } else { xz(f.at - from) }.normalize_or(f.facing());
+            let right = Vec2::new(-f.facing().y, f.facing().x);
+            f.felt = Felt {
+                count: f.felt.count.wrapping_add(1), way, head: b.head,
+                high: ((b.at.y - f.at.y - f.lift()) / facts.tall.max(0.1)).clamp(0.0, 1.0),
+                aside: right.dot(xz(b.at - f.at)).clamp(-facts.wide, facts.wide),
+                hard: (b.harm / (facts.health * 0.45) * if b.head { 1.4 } else { 1.0 }).clamp(0.15, 1.5),
+            };
+        }
         if b.takes && b.element != Element::None {
             f.ills[b.element as usize] = 4.0;
             if matches!(b.element, Element::Fire | Element::Acid) { f.mind.lit_by = if let Whose::Hero(w) = by { Some(w) } else { None } }
@@ -728,7 +760,7 @@ impl Game {
             Mood::Wind => {
                 let Some(a) = f.attack() else { f.mood = Mood::Hunt; return };
                 if let Some(p) = prey {
-                    if f.t < a.wind * 0.75 { let want = toward(xz(p.at - f.at)); f.yaw += turn(f.yaw, want).clamp(-TURNS * dt, TURNS * dt) }
+                    if f.t < a.wind * AIMS_FOR { let want = toward(xz(p.at - f.at)); f.yaw += turn(f.yaw, want).clamp(-TURNS * dt, TURNS * dt) }
                     if a.how == How::Beam { f.aim += (p.at - f.aim) * (1.0 - (-3.0 * dt).exp()) }
                 }
                 if f.t >= a.wind { (f.mood, f.t, f.mind.done) = (Mood::Act, 0.0, false) }
@@ -978,7 +1010,9 @@ impl Game {
         let level = d.y.abs() < facts.tall.max(2.2);
         if seen && f.mind.wait <= 0.0 {
             // Everything it could do from here.
-            let can: Vec<u8> = facts.attacks.iter().enumerate().filter(|(_, a)| match a.how {
+            // But no blow at what it cannot turn round to in time: it would run past, turn, and miss again for ever.
+            let off = turn(f.yaw, toward(xz(d))).abs();
+            let can: Vec<u8> = facts.attacks.iter().enumerate().filter(|(_, a)| !matches!(a.how, How::Swipe | How::Lunge(_)) || off < a.wind * AIMS_FOR * TURNS).filter(|(_, a)| match a.how {
                 How::Swipe => far < a.from && level,
                 How::Lunge(_) => far < a.from && far > 1.5 && level && d.y.abs() < 1.2,
                 How::Snatch(_) => far < a.from && matches!(p.who, Target::Hero(_)),
