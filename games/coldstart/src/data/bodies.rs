@@ -141,7 +141,7 @@ pub(super) fn frame(w: &Suit, size: f32) -> Body {
     for side in [-1.0_f32, 1.0] {
         let arm = limbs.len();
         limbs.push(Limb { on: Some(CHEST), at: Vec3::new(sh * side, 0.38, 0.0), model: b().cube(w.shell, [0.02 * side, 0.0, 0.0], [0.13 * t, 0.14 * t, 0.15 * t]).cylinder(w.joint, [0.0, -0.17, 0.0], [0.075 * t, 0.26, 0.075 * t]).cube(w.shell, [0.0, -0.15, 0.0], [0.092 * t, 0.15, 0.1 * t]) });
-        limbs.push(Limb { on: Some(arm), at: Vec3::new(0.0, -0.31, 0.0), model: b().shard(w.joint, [0.0, 0.0, 0.0], [0.10 * t, 0.10 * t, 0.10 * t]).cube(w.shell, [0.0, -0.13, 0.0], [0.085 * t, 0.2, 0.095 * t]).cube(w.joint, [0.0, -0.265, 0.0], [0.07 * t, 0.08, 0.10 * t]).cube(w.joint, [0.0, -0.318, -0.018 * t], [0.062 * t, 0.05, 0.066 * t]).cube(w.joint, [-0.026 * side * t, -0.272, -0.055 * t], [0.024, 0.056, 0.026]) });
+        limbs.push(Limb { on: Some(arm), at: Vec3::new(0.0, -0.31, 0.0), model: b().shard(w.joint, [0.0, 0.0, 0.0], [0.10 * t, 0.10 * t, 0.10 * t]).cube(w.shell, [0.0, -0.13, 0.0], [0.085 * t, 0.2, 0.095 * t]).cube(w.joint, [0.0, -0.265, 0.0], [0.07 * t, 0.08, 0.10 * t]).cube(w.joint, [0.0, -0.319, -0.018 * t], [0.062 * t, 0.05, 0.066 * t]).cube(w.joint, [-0.026 * side * t, -0.272, -0.055 * t], [0.024, 0.056, 0.026]) });
     }
     for side in [-1.0_f32, 1.0] {
         let leg = limbs.len();

@@ -253,7 +253,7 @@ pub fn emote_stance(doing: u8, t: f32) -> Stance {
             s.turns[CHEST] = bend(-0.04 * on, 0.25 * a * on, 0.10 * a * on);
             s.turns[HEAD] = bend(0.10 * h * on, -0.25 * a * on, 0.0);
             let round = Quat::from_rotation_y(turned);
-            let soles = m.soles.map(|o| { let up = (a * o.at.x.signum() * -1.0).max(0.0) * on; poses::Sole { at: round * (o.at + Vec3::new(0.0, 0.17 * up, -0.10 * up)), yaw: turned, tip: 0.45 * up, bears: 1.0 - up, ..o } });
+            let soles = m.soles.map(|o| { let up = (-a * o.at.x.signum()).max(0.0) * on; poses::Sole { at: round * (o.at + Vec3::new(0.0, 0.17 * up, -0.10 * up)), yaw: turned, tip: 0.45 * up, bears: 1.0 - up, ..o } });
             poses::stands_on(b, &mut s, &soles);
             for (limb, side) in [(Limb::HandL, -1.0_f32), (Limb::HandR, 1.0)] {
                 let up = 0.5 + 0.5 * a * side;

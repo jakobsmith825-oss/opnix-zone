@@ -26,10 +26,12 @@ pub struct Motion {
     pub name: String,
     pub body: Body,
     pub thing: Thing,
-    /// What that looks like.
+    /// What that looks like, for the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub model: BlockModel,
     pub seconds: f32,
     /// The soles are on the ground, and stay where they are while they bear.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub treads: bool,
     /// How it is at a moment, and where whoever does it is by then.
     #[allow(clippy::type_complexity)]
@@ -160,7 +162,7 @@ pub fn all() -> Vec<Motion> {
     }
     // ---- For the fun of it ----
     for (n, name) in crate::sim::game::EMOTES.iter().enumerate() {
-        with(format!("{name}"), person(), Thing::Nothing, 2.4, false, Box::new(move |t| (only(pastimes::emote_stance(crate::sim::game::EMOTES_FROM + n as u8, t)), Vec3::ZERO)));
+        with(name.to_string(), person(), Thing::Nothing, 2.4, false, Box::new(move |t| (only(pastimes::emote_stance(crate::sim::game::EMOTES_FROM + n as u8, t)), Vec3::ZERO)));
     }
     let _ = rig::bones;
     out
@@ -415,6 +417,23 @@ mod tests {
     }
 
     #[test]
+    fn who_helps_and_who_is_helped_have_each_other_by_the_hand() {
+        let b = bodies::person(1, 1);
+        for n in 0..=60 {
+            let k = n as f32 / 60.0 * 0.84;
+            let up = poses::raised(&b, k * 3.0, Some(poses::clasp(k)), k);
+            let (hand, shoulder) = poses::from_beside(k);
+            let by = poses::helps(&b, k * 3.0, hand, shoulder, 1.0, k);
+            let seen = |p: Vec3| poses::BESIDE + Quat::from_rotation_y(poses::BESIDE_YAW) * p;
+            let (one, other) = (rig::end(&b, &up, Limb::HandR).0, seen(rig::end(&b, &by, Limb::HandR).0));
+            assert!(one.distance(other) < 0.06, "their hands are {:.3} apart at {k:.2}: {one} and {other}", one.distance(other));
+            // Nor are they in one another.
+            let (a, c) = (b.at(&up, CHEST).0, seen(b.at(&by, CHEST).0));
+            assert!(a.xz().distance(c.xz()) > 0.34 || (a.y - c.y).abs() > 0.5, "one is in the other at {k:.2}: {a} and {c}");
+        }
+    }
+
+    #[test]
     fn a_muzzle_points_where_one_looks() {
         for kind in GUNS {
             let g = gun(kind);
@@ -489,7 +508,8 @@ mod tests {
                     let Some((place, size)) = h.thing else { continue };
                     let put = |off: Vec3| move |p: Vec3| yaw * (place.out((p + off) * size) + up);
                     match &m.thing {
-                        Thing::Gun(g) => for n in 0..3 { if n == 1 { if let Mag::Out(off) = h.mag { page.model(&props::gun_part(g, n), put(off), mid) } if h.mag != Mag::In { continue } } page.model(&props::gun_part(g, n), put(Vec3::ZERO), mid) },
+                        Thing::Gun(g) => for n in 0..3 { if n == 1 { if let Mag::Out(off) = h.mag { page.model(&props::gun_part(g, n), put(off), mid) }
+                                if h.mag != Mag::In { continue } } page.model(&props::gun_part(g, n), put(Vec3::ZERO), mid) },
                         Thing::Blade(kind) => page.model(&props::blade(*kind, Rare::Good), put(Vec3::ZERO), mid),
                         Thing::Stuff(s) => page.model(&props::stuff(*s), put(Vec3::NEG_Y * 0.08), mid),
                         Thing::Nothing => {}

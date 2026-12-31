@@ -546,7 +546,7 @@ fn foe_stands(b: &Body, f: &Foe, base: Stance, m: &Moves) -> Stance {
     let mut s = base;
     s.up += c.up;
     s.turns[HIPS] = c.turns[HIPS] * s.turns[HIPS];
-    s.turns[CHEST] = s.turns[CHEST] * c.turns[CHEST];
+    s.turns[CHEST] *= c.turns[CHEST];
     let arms = if matches!(f.mood, Mood::Wind | Mood::Act | Mood::Rest) { 0.0 } else if f.awake() && m.runs < 0.5 { 0.3 } else { 0.8 };
     for l in [ARM_L, ARM_R, FORE_L, FORE_R] { s.turns[l] *= Quat::IDENTITY.slerp(c.turns[l], arms) }
     if f.mood == Mood::Wind && matches!(f.attack().map(|a| a.how), Some(How::Lunge(_))) { s.up.y -= 0.10 * smooth((f.t * 3.0).min(1.0)) }
