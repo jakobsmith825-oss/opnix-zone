@@ -85,7 +85,6 @@ pub struct Input {
     pub fire_held: bool,
     pub aim: bool,
     pub melee: bool,
-    pub melee_held: bool,
     pub dodge: bool,
     pub reload: bool,
     pub swap: i8,
@@ -93,7 +92,8 @@ pub struct Input {
     pub throw: bool,
     pub item: i8,
     pub tap: bool,
-    pub hold: bool,
+    /// The second button of what is looked at.
+    pub other: bool,
     pub lamp: bool,
     pub ping: bool,
     /// Of a car: go and brake, from 0 to 1, and the horn.
@@ -299,8 +299,8 @@ pub struct Hero {
     pub stride: f32,
     pub mending: f32,
     pub ills: [f32; 5],
-    /// How long the use button has been held on what is in front.
-    pub hold: f32,
+    /// Whether locks and the like ask for a steady hand: a setting of their own, as [`Self::mercy`] is.
+    pub needles: bool,
     pub since_hurt: f32,
     /// Seconds left in which nobody wild minds them: they have only just been put back together.
     pub unseen: f32,
@@ -325,7 +325,7 @@ impl Hero {
         let mut h = Self {
             life, at, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: true, crouch: false, run: false, now: Do::Stand, t: 0.0, asked: [9.0; 5], next: 0, idle: 9.0, answer: 0.0, block: None, light_for: 0.0, arms: Arms::default(), built: [None, None], blade, plate: None, core: None,
             guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, board: None, starts: false, leaves: false, opens: None, perch: None, borne: Vec2::ZERO, rides: None, rope: [Vec3::ZERO; 2], emote: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, power_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
-            mending: 0.0, ills: [0.0; 5], hold: 0.0, since_hurt: 9.0, unseen: 0.0, thrown_wait: 0.0, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false, quick: 1.0,
+            mending: 0.0, ills: [0.0; 5], needles: true, since_hurt: 9.0, unseen: 0.0, thrown_wait: 0.0, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false, quick: 1.0,
         };
         h.dress();
         h.guard = h.guard_most();
@@ -513,7 +513,7 @@ impl Game {
             self.ride();
             return;
         }
-        if self.rides_wheel(input.jump || input.dodge || input.tap, dt) || self.perches(input, dt) { return }
+        if self.rides_wheel(input.jump || input.dodge, dt) || self.perches(input, dt) { return }
         if input.go.length() > 0.4 || input.jump || input.dodge {
             self.hero.resting = false;
         }

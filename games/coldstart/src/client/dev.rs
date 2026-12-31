@@ -52,6 +52,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         if s.typed == 0 && !warmup.is_done() { return }
         s.typed += 1;
         tours(&mut play, s.typed);
+        if name == "outlines" { outlines(&mut play, s.typed, &more) }
         if name == "event" { happens(&mut play, &mut d, s.typed, &more) }
         if !types(&mut d, s.typed) { return }
         if !std::mem::replace(&mut s.asked, true) { s.bot = super::bot::Bot::called(); play.player = crate::player::Player::called().map(Box::new); resumes(&mut play) }
@@ -470,12 +471,12 @@ fn hold(name: &str, play: &mut Play) {
     if let Ok(bare) = std::env::var("COLDSTART_BARE") {
         play.film.bare = bare != "0";
     }
-    // `quick` and `quick2`: the wheel of weapons and that of things, as they are while their button is held.
+    // `quick` and `quick2`: the wheel of weapons and that of things, as they are once they are open.
     if let Some(n) = name.strip_prefix("quick") {
         play.still = true;
         if let Some(g) = &play.game { let by = if n.is_empty() { super::options::Do::Swap } else { super::options::Do::ItemNext }; let mut q = super::quick::Quick::new(g, by, (g.hero.life.hand, g.hero.life.item)); q.turn(1); for _ in 0..3 { q.turn(1) } play.quick = Some(q) }
     }
-    // The wheel of gestures, as it is while its button is held.
+    // The wheel of gestures, as it is once it is open.
     if name == "wheel" { (play.shout, play.gestures, play.still) = (Some(Vec2::new(0.7, 0.05)), true, true); if let Some(g) = &mut play.game { g.hero.emote = None } }
     if let Some(g) = &mut play.game && matches!(name, "fight" | "juice" | "night" | "friends") { g.hero.life.health = g.hero.life.health.max(60.0) }
     if name == "juice" && let Some(g) = &mut play.game {
@@ -514,7 +515,111 @@ fn stands_at_touch(g: &mut Game, n: usize, which: usize, metres: f32, how: u8, a
     g.clock = f64::from(clock);
     let to = t.aim() - g.hero.eye();
     (g.hero.yaw, g.hero.pitch) = (toward(Vec2::new(to.x, to.z)), to.y.atan2(to.x.hypot(to.z)));
+    // That it was moved is nothing to be told of: the view would be levelled.
+    g.news.clear();
     info!("{:?} at {} {}", t.what, spot.0, t.foot);
-    let how = match how { 1 => How::Tap, 2 => How::Hold, 3 => How::Struck, _ => return };
+    let how = match how { 1 => How::Tap, 2 => How::Other, 3 => How::Struck, _ => return };
     g.settle(0, Ask::Touch { chunk: spot.0, n: spot.1, how, way: crate::sim::body::flat(g.hero.yaw) });
+}
+
+/// Which things are gone through by [`outlines`] after the parts of the cars.
+const OUTLINED: [crate::data::touch::Touchy; 16] = {
+    use crate::data::touch::Touchy as T;
+    [T::Television, T::Fridge, T::Drawers, T::Cabinet, T::Sofa, T::Radio, T::Jukebox, T::Telephone, T::Tub, T::Washer, T::Curtain, T::Chair, T::Till, T::Shelf, T::Vending, T::Bench]
+};
+
+/// `outlines:n,every,clock`: stands before one thing that can be used after another, from the so-many-th on, each for so many frames, at
+/// that hour: first every part of every car, then some of what is in houses, then a door, a chest, a lamp, a tap and what lies about.
+fn outlines(play: &mut Play, frame: u32, more: &[f32]) {
+    use crate::sim::{Input, car::Car, contact::{CarPart, Section, car_parts}, deeds::Thing};
+    const KINDS: [CarKind; 5] = [CarKind::Hatch, CarKind::Pickup, CarKind::Van, CarKind::Truck, CarKind::Bike];
+    /// Chunks round home that are looked through.
+    const REACH: i32 = 9;
+    let at = |n: usize, usual: f32| more.get(n).copied().unwrap_or(usual);
+    let every = at(1, 20.0).max(4.0) as u32;
+    let Play { game: Some(g), look, .. } = play else { return };
+    g.clock = f64::from(at(2, 240.0));
+    g.foes.retain(|f| !f.wild());
+    g.events.clear();
+    g.hero.life.health = g.hero.most();
+    if !(frame - 1).is_multiple_of(every) { return }
+    let n = at(0, 0.0) as usize + ((frame - 1) / every) as usize;
+    let parts: Vec<(CarKind, CarPart)> = KINDS.into_iter().flat_map(|k| car_parts(k).into_iter().map(move |p| (k, p.0))).collect();
+    // Looks at the middle of a box from so far, from the side its front is on or else from any other; whether it is meant then.
+    let mut looks = |g: &mut Game, b: Section, is: &dyn Fn(&Thing) -> bool, foot: f32| -> bool {
+        for far in [1.5_f32, 1.1, 2.0] { for turn in [0.35_f32, 0.0, -0.4, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4, 3.1] {
+            let out = b.turn * Quat::from_rotation_y(turn) * Vec3::Z * (far + b.half.x.min(b.half.z));
+            let p = Vec3::new(b.at.x + out.x, foot, b.at.z + out.z);
+            let y = g.places.support(p + Vec3::Y * 0.6, 0.3, 1.6);
+            let p = Vec3::new(p.x, y + 0.02, p.z);
+            if g.places.blocked(p + Vec3::Y * 0.4, 0.3, 1.3).is_some() { continue }
+            g.move_to(p);
+            for _ in 0..3 {
+                let to = b.at - g.hero.eye();
+                g.step(&Input { yaw: toward(Vec2::new(to.x, to.z)), pitch: to.y.atan2(to.x.hypot(to.z)), ..Input::default() });
+            }
+            // That it was moved is nothing to be told of: it would get dark, and the view be levelled.
+            g.news.clear();
+            *look = Vec2::new(g.hero.yaw, g.hero.pitch);
+            if g.prompt().is_some_and(|p| is(&p.what)) { return true }
+        } }
+        false
+    };
+    if let Some((kind, part)) = parts.get(n) {
+        let spot = Vec3::new(560.0, 0.0, 300.0);
+        g.need_land(spot);
+        g.cars.clear();
+        let id = g.new_id();
+        let mut c = Car::new(id, *kind, spot, 0.7, 1.0);
+        (c.fuel, c.used, c.parts[0]) = (4.0, true, 0.4);
+        let foot = spot.y;
+        let b = c.part(*part);
+        g.cars.push(c);
+        let Some(mut b) = b else { return };
+        // Whoever looks at a side of it stands on that side.
+        let out = b.at - spot;
+        b.turn = Quat::from_rotation_y(out.x.atan2(out.z));
+        let met = looks(g, b, &|t| matches!((t, part), (Thing::Car(..), CarPart::Door(_)) | (Thing::Boot(_), CarPart::Back) | (Thing::Cap(_), CarPart::Cap) | (Thing::Hood(_), CarPart::Bonnet)), foot);
+        info!("{n}: {kind:?} {part:?}: {met}");
+        return;
+    }
+    // Last of all what goes on after a press: the needle, and work with its ring.
+    if n >= parts.len() + OUTLINED.len() + 4 {
+        if n == parts.len() + OUTLINED.len() + 4 { g.hero.needles = true; g.begin(crate::sim::deeds::Doing::Lock(IVec2::ZERO, u16::MAX)) } else {
+            g.task = None;
+            let id = g.new_id();
+            let mut c = Car::new(id, CarKind::Pickup, g.hero.at + Vec3::new(2.2, 0.0, 0.0), 0.0, 1.0);
+            c.fuel = 1.0;
+            g.cars.push(c);
+            g.hero.life.bag.put(crate::data::stuff::heap(crate::data::stuff::Stuff::Fuel, 30));
+            g.refuel(id);
+        }
+        return;
+    }
+    g.cars.clear();
+    let n = n - parts.len();
+    let mut chunks: Vec<IVec2> = (-REACH..=REACH).flat_map(|x| (-REACH..=REACH).map(move |z| IVec2::new(x, z))).collect();
+    chunks.sort_by_key(|c| c.length_squared());
+    for c in chunks {
+        let k = g.places.chunk(c);
+        let all: Vec<(Section, f32, Thing)> = if let Some(what) = OUTLINED.get(n) {
+            k.touches.iter().zip(&k.lies.touches).enumerate().filter(|(_, (t, _))| t.what == *what && t.part.is_none()).map(|(i, (t, l))| (Section { turn: Quat::from_rotation_y(t.yaw), ..l.section }, t.foot.y, Thing::Touch(c, i as u16))).collect()
+        } else {
+            match n - OUTLINED.len() {
+                0 => k.holds.iter().zip(&k.lies.holds).enumerate().map(|(i, (h, l))| (l.section, h.at.y - 0.6, Thing::Hold(c, i as u16))).collect(),
+                1 => k.gates.iter().enumerate().map(|(i, h)| (crate::sim::contact::Section::square(h.mid, h.half), h.mid.y - h.half.y, Thing::Gate(c, i as u16))).collect(),
+                2 => k.stations.iter().zip(&k.lies.stations).map(|(s, l)| (l.section, s.1.y - 0.6, Thing::Station(s.0, s.1))).collect(),
+                3 => k.lamps.iter().zip(&k.lies.lamps).enumerate().map(|(i, (h, l))| (l.section, h.at.y - 1.0, Thing::Lamp(c, i as u16))).collect(),
+                _ => return,
+            }
+        };
+        for (b, foot, thing) in all.into_iter().take(6) {
+            if !looks(g, b, &|t| *t == thing, foot) { continue }
+            info!("{thing:?} at {}", b.at);
+            // What goes on is on.
+            if let (Thing::Touch(c, i), Some(what)) = (thing, OUTLINED.get(n)) && !matches!(what.row().does, crate::data::touch::Does::Sits) { g.settle(0, crate::sim::game::Ask::Touch { chunk: c, n: i, how: crate::sim::touch::How::Tap, way: Vec2::Y }) }
+            return;
+        }
+    }
+    warn!("nothing of the {n}th sort is in sight");
 }

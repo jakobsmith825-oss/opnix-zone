@@ -8,7 +8,7 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum Do {
-    North, South, West, East, Run, Crouch, Jump, Dodge, Fire, Aim, Melee, Throw, Use, Reload, Swap, First, Second, Blade, ItemNext, Lamp, Build, Ping, Shout, Pack, Map, Pause,
+    North, South, West, East, Run, Crouch, Jump, Dodge, Fire, Aim, Melee, Throw, Use, Other, Reload, Swap, First, Second, Blade, ItemNext, Lamp, Build, Ping, Shout, Pack, Map, Pause,
 }
 
 const fn k(key: KeyCode) -> Option<Bind> {
@@ -25,20 +25,20 @@ impl Action for Do {
     #[rustfmt::skip]
     fn all() -> &'static [Self] {
         &[
-            Do::North, Do::South, Do::West, Do::East, Do::Run, Do::Crouch, Do::Jump, Do::Dodge, Do::Fire, Do::Aim, Do::Melee, Do::Throw, Do::Use, Do::Reload, Do::Swap,
+            Do::North, Do::South, Do::West, Do::East, Do::Run, Do::Crouch, Do::Jump, Do::Dodge, Do::Fire, Do::Aim, Do::Melee, Do::Throw, Do::Use, Do::Other, Do::Reload, Do::Swap,
             Do::First, Do::Second, Do::Blade, Do::ItemNext, Do::Lamp, Do::Build, Do::Ping, Do::Shout, Do::Pack, Do::Map, Do::Pause,
         ]
     }
     fn id(self) -> &'static str {
         [
-            "north", "south", "west", "east", "run", "crouch", "jump", "dodge", "fire", "aim", "melee", "throw", "use", "reload", "swap", "first", "second", "blade", "item_next", "lamp",
+            "north", "south", "west", "east", "run", "crouch", "jump", "dodge", "fire", "aim", "melee", "throw", "use", "other", "reload", "swap", "first", "second", "blade", "item_next", "lamp",
             "build", "ping", "shout", "pack", "map", "pause",
         ][self as usize]
     }
     fn title(self) -> &'static str {
         [
             "WALK FORWARD", "WALK BACK", "STEP LEFT", "STEP RIGHT", "RUN", "CROUCH", "JUMP", "DODGE", "FIRE OR STRIKE", "AIM OR BLOCK", "QUICK BLADE, HEAVY STRIKE, HORN", "USE THE THING READY",
-            "USE, OPEN, TAKE", "RELOAD", "NEXT WEAPON (HOLD: CHOOSE)", "FIRST GUN", "SECOND GUN", "BLADE", "NEXT THING (HOLD: CHOOSE)", "LAMP", "BUILD", "POINT IT OUT (HOLD: SHOUT)", "SHOUT", "PACK (HOLD: MAP)", "MAP", "PAUSE",
+            "USE, OPEN, TAKE", "THE OTHER THING, CHANGE SEATS", "RELOAD", "NEXT WEAPON (TWICE: CHOOSE)", "FIRST GUN", "SECOND GUN", "BLADE", "NEXT THING (TWICE: CHOOSE)", "LAMP", "BUILD", "POINT IT OUT (TWICE: SHOUT)", "SHOUT", "PACK", "MAP", "PAUSE",
         ][self as usize]
     }
     fn defaults(self) -> [Option<Bind>; 2] {
@@ -58,6 +58,8 @@ impl Action for Do {
             Do::Melee => [k(K::KeyV), p(G::RightTrigger)],
             Do::Throw => [k(K::KeyG), p(G::LeftTrigger)],
             Do::Use => [k(K::KeyE), p(G::West)],
+            // The cross has no way left. Building needs nothing in front of one, and this always does: they get on.
+            Do::Other => [k(K::KeyC), p(G::DPadLeft)],
             Do::Reload => [k(K::KeyR), None],
             Do::Swap => [k(K::KeyQ), p(G::North)],
             Do::First => [k(K::Digit1), None],
@@ -88,7 +90,7 @@ pub enum Set {
     // Hands.
     Mouse, StickX, StickY, AimSpeed, Dead, Invert, RunHolds, CrouchHolds, AimHolds, Help, Rumble,
     // The game.
-    Stops, Hard, Teach,
+    Stops, Hard, Teach, Steady,
 }
 
 pub enum Kind {
@@ -117,7 +119,7 @@ const fn knob(set: Set, page: usize, id: &'static str, title: &'static str, kind
 
 /// In the order of [`Set`].
 #[rustfmt::skip]
-pub const KNOBS: [Knob; 33] = [
+pub const KNOBS: [Knob; 34] = [
     knob(Set::Detail, 0, "detail", "DETAIL", Kind::Pick(&["AUTO", "LOW", "MEDIUM", "HIGH"]), 0, "HOW MUCH IS DRAWN, HOW FAR OUT, AND HOW MANY LAMPS THROW LIGHT. AUTO WATCHES HOW WELL YOUR MACHINE KEEPS UP."),
     knob(Set::Edges, 0, "edges", "SMOOTH EDGES", Kind::Flag, 0, "WIRES, FENCES AND FAR ROOFS STAND STILL INSTEAD OF GLITTERING. IT ASKS SOMETHING OF THE GRAPHICS CARD."),
     knob(Set::Bright, 0, "bright", "BRIGHTNESS", Kind::Level(50, 200, 10), 100, "TURN IT UP UNTIL YOU CAN JUST SEE INTO A DARK HALLWAY."),
@@ -151,6 +153,7 @@ pub const KNOBS: [Knob; 33] = [
     knob(Set::Stops, 4, "stops", "PACK STOPS TIME ALONE", Kind::Flag, 1, "WITH NOBODY ELSE THERE, THE WORLD WAITS WHILE YOU LOOK INTO YOUR PACK OR AT THE MAP. AT A BENCH OR A FIRE IT GOES ON."),
     knob(Set::Hard, 4, "hard", "HOW HARD THEY HIT", Kind::Pick(&["GENTLY", "FAIRLY", "AS THEY MEAN IT", "CRUELLY"]), 2, "ONLY YOU ARE HURT LESS OR MORE. CHANGE IT WHENEVER YOU LIKE."),
     knob(Set::Teach, 4, "teach", "LESSONS", Kind::Flag, 1, "A LINE ON WHAT TO PRESS THE FIRST TIME IT WOULD HELP. OFF AND ON AGAIN TELLS YOU EVERYTHING ONCE MORE."),
+    knob(Set::Steady, 4, "steady", "STEADY HAND GAMES", Kind::Flag, 1, "STOPPING THE NEEDLE ON THE LIGHT, AT LOCKS AND FISHING. OFF, IT TAKES A MOMENT AND ALWAYS WORKS."),
 ];
 
 #[derive(Resource, Clone, Debug)]
@@ -175,8 +178,8 @@ pub fn name_buttons(text: &str, o: &Options, d: &Devices) -> String {
             let name = match a {
                 // What has no button of its own on a pad is had another way.
                 Do::Reload if none => format!("{} + {}", o.binds.prompt(d, Do::Aim), o.binds.prompt(d, Do::Use)),
-                Do::Map if none => format!("HOLD {}", o.binds.prompt(d, Do::Pack)),
-                Do::Shout if none => format!("HOLD {}", o.binds.prompt(d, Do::Ping)),
+                Do::Map if none => format!("{}, THEN MAP,", o.binds.prompt(d, Do::Pack)),
+                Do::Shout if none => format!("{} TWICE", o.binds.prompt(d, Do::Ping)),
                 Do::First | Do::Second | Do::Blade if none => o.binds.prompt(d, Do::Swap),
                 _ => o.binds.prompt(d, *a),
             };
@@ -346,7 +349,7 @@ mod tests {
     #[test]
     fn no_two_things_share_a_button() {
         for slot in 0..2 {
-            let mut all: Vec<Bind> = Do::all().iter().filter_map(|a| a.defaults()[slot]).collect();
+            let mut all: Vec<Bind> = Do::all().iter().filter(|a| slot == 0 || **a != Do::Other).filter_map(|a| a.defaults()[slot]).collect();
             let many = all.len();
             all.sort_by_key(|b| b.name());
             all.dedup();

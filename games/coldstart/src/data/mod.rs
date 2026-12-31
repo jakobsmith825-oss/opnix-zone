@@ -19,6 +19,7 @@ pub mod rig;
 pub mod secrets;
 pub mod skills;
 pub mod stuff;
+pub mod shows;
 pub mod touch;
 pub mod touch_shapes;
 pub mod worn;
