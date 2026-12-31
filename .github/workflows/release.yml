@@ -38,12 +38,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo build --release -p opnix_zone -p iron_town -p slipstone -p nightpatch -p reflex -p ledge -p starbreak -p ripcord -p hush -p gapworks -p sluice --bins
+        env:
+          # The C and C++ libraries go into the program: not every Windows has them.
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release -p opnix_zone -p iron_town -p slipstone -p nightpatch -p reflex -p ledge -p starbreak -p ripcord -p hush -p gapworks -p gos-engine -p sluice --bins
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          foreach ($g in @(@("opnix_zone","OpnixZone",""), @("iron_town","IronTown","iron_server"), @("slipstone","Slipstone",""), @("nightpatch","Nightpatch",""), @("reflex","Reflex",""), @("ledge","Ledge",""), @("starbreak","Starbreak",""), @("ripcord","Ripcord",""), @("hush","Hush",""), @("gapworks","Gapworks",""), @("sluice","Sluice",""))) {
+          foreach ($g in @(@("opnix_zone","OpnixZone",""), @("iron_town","IronTown","iron_server"), @("slipstone","Slipstone",""), @("nightpatch","Nightpatch",""), @("reflex","Reflex",""), @("ledge","Ledge",""), @("starbreak","Starbreak",""), @("ripcord","Ripcord",""), @("hush","Hush",""), @("gapworks","Gapworks",""), @("gos-engine","GosEngine",""), @("sluice","Sluice",""))) {
             $stage = "target/zip/$($g[1])"
             New-Item -ItemType Directory -Force $stage | Out-Null
             Copy-Item "target/release/$($g[0]).exe" "dist/$($g[1]).exe"

@@ -13,6 +13,9 @@ crates/
   oz_brick    rapier3d, no Bevy    machines made of brick parts: catalog, building, physics, levels, autopilots that prove them
   oz_client   Bevy render/UI       everything seen, heard and touched
   oz_arcade   on oz_net + oz_core  the shell small games share: rooms, menus, settings, drawing by asking, songs, scripts
+gos-engine/    the game engine to make games with instead of Rust (docs/GOS_ENGINE.md)
+  core         `gos_core`, rapier3d + Luau, no Bevy: projects, nodes, scripts, the stage they run on, co-op, the manual
+  editor       `gos-engine`, on oz_arcade: the program to make such games with, and to play them
 games/
   iron_town    content + deathmatch director
   slipstone    a marble racing game of its own on oz_core, oz_net, oz_input, oz_shell and oz_arcade
@@ -239,6 +242,22 @@ cannot be hurt. Building never pauses the clock, or orders would wait.
 On the client `forge/mod.rs` is what the hands do, `draw.rs` keeps the world's models in step
 with the map, `menus.rs` has the screens and `files.rs` the saved maps and rules. Maps come from
 strangers: `ForgeMap::sane` makes any of them safe before it is used.
+
+### Friends and the compass in Battlefield
+
+A friend is a person on your side: an id under `bots::FIRST_BOT_ID`, on your team
+(`compass::is_friend` for the client, `war::friends` for the roster). There is no list of
+friends; whoever is in the game came through its lobby. `versus::team_with_friends` puts
+somebody new where most people are, until that is a `PARTY` of eight; `Dealing::Parties` does the
+same when the lobby switches to Battlefield.
+
+`war::deploy::FRIEND + id` is a deployment choice like the others. `war::respawn_at` tries that
+friend (`deploy_beside`), then any other, then the open choices from the one nearest to them.
+
+`oz_client::compass` lists `Mark`s, the most important first, and `arrange` gives each its place:
+names have two rows and never write over each other, and one without room is left out. Anything
+else at the top centre of the screen carries `compass::Below`, and moves down while there is a
+compass. `OPNIX_WAR=friends` makes four friends for pictures.
 
 ### Vehicles outside Battlefield
 

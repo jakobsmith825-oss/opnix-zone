@@ -135,6 +135,17 @@ pub const GAMES: &[Game] = &[
         call: gapworks::shelf::call,
     },
     Game {
+        id: "gos-engine",
+        title: "GOS-ENGINE",
+        blurb: "The engine to make your own games: models, scripts, sounds and songs. Then play them with friends.",
+        players: "MAKE ALONE, PLAY TOGETHER ONLINE OR ON ONE SCREEN",
+        accent: [1.0, 0.54, 0.19],
+        play: gos_engine::run,
+        serve: None,
+        scene: workbench,
+        call: gos_engine::shelf::call,
+    },
+    Game {
         id: "sluice",
         title: "SLUICE",
         blurb: "Not a game: a room for sharing files with friends, straight from computer to computer.",
@@ -345,6 +356,27 @@ fn sluice(props: &mut Props, root: Entity) {
     }
     props.lamp(root, Vec3::new(0.0, 1.0, 0.6), Vec3::new(0.35, 0.85, 1.0), 90_000.0);
     props.lamp(root, Vec3::new(1.3, 2.4, 1.0), Vec3::new(1.0, 0.75, 0.45), 40_000.0);
+}
+
+/// A king on the bench, half made: scaffolding, a grid, and the arrows to move him by.
+fn workbench(props: &mut Props, root: Entity) {
+    let mut bench = BlockModel::new()
+        .cylinder(Paint::Dark, [0.0, 0.05, 0.0], [5.9, 0.1, 5.9])
+        .cube(Paint::Slate, [0.0, 0.16, 0.0], [3.6, 0.14, 3.6]);
+    for k in -3..=3 {
+        let at = k as f32 * 0.55;
+        bench = bench.cube(Paint::Aether, [at, 0.235, 0.0], [0.018, 0.01, 3.5]).cube(Paint::Aether, [0.0, 0.235, at], [3.5, 0.01, 0.018]);
+    }
+    // The blocks he was begun with.
+    for (paint, x, z, size) in [(Paint::Mustard, 1.35, 1.0, 0.42), (Paint::Coral, 0.95, 1.4, 0.32), (Paint::Teal, -1.45, 1.15, 0.38)] {
+        bench = bench.cube(paint, [x, 0.24 + size * 0.5, z], [size; 3]);
+    }
+    props.model(root, &bench, Transform::IDENTITY);
+    props.drawn(root, gos_engine::shelf::work, Transform::from_xyz(0.0, 0.24, -0.2).with_rotation(Quat::from_rotation_y(PI - 0.35)));
+    let arrows = props.drawn(root, gos_engine::shelf::arrows, Transform::from_xyz(-1.0, 0.55, 0.9));
+    props.commands.entity(arrows).insert(Motion::Bob { base: 0.55, by: 0.08, speed: 1.4 });
+    props.lamp(root, Vec3::new(1.6, 2.6, 1.8), Vec3::new(1.0, 0.66, 0.36), 260_000.0);
+    props.lamp(root, Vec3::new(-1.9, 2.2, 1.2), Vec3::new(0.45, 0.65, 1.0), 160_000.0);
 }
 
 #[cfg(test)]

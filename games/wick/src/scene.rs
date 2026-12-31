@@ -19,7 +19,7 @@ use oz_arcade::{
     sparks::Spark,
 };
 use oz_core::rng::Rng;
-use std::f32::consts::PI;
+use std::{f32::consts::PI, sync::Arc};
 
 pub const HIGH: f32 = 3.5;
 const EYES: f32 = 1.62;
@@ -120,7 +120,7 @@ fn build(easel: &mut Easel, place: &Place) -> Vec<Picture> {
     easel.build(s);
     easel.air = Some(Air {
         name: "mansion".into(),
-        sky: |way| NIGHT * (0.010 + 0.015 * way.y.max(0.0)),
+        sky: Arc::new(|way: Vec3| NIGHT * (0.010 + 0.015 * way.y.max(0.0))),
         sun_from: Vec3::Y,
         sun: Vec3::ZERO,
         lux: 0.0,
