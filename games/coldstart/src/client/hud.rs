@@ -294,9 +294,14 @@ fn tale_box(words: &str, (w, h): (i32, i32), banner: bool) -> [i32; 3] {
     [(h / 2 - tall / 2 - 8).max(if banner { h / 4 + 38 } else { 0 }), long, tall]
 }
 
+/// How far below the little map the lines on what there is to do reach.
+const AIMS_TALL: i32 = 70;
+
 /// The middle of what somebody says in the world, `wide` across: on the screen, and beside the panel of a tale.
 fn said_at(x: i32, [y, wide, tall]: [i32; 3], w: i32, told: Option<[i32; 3]>) -> i32 {
-    let x = x.clamp(wide / 2 + SAID_EDGE, (w - wide / 2 - SAID_EDGE).max(wide / 2 + SAID_EDGE));
+    // At the top right are the little map and what there is to do, and both are written over whatever is there.
+    let right = if y < LITTLE + AIMS_TALL { LITTLE + SAID_EDGE + 16 } else { SAID_EDGE };
+    let x = x.clamp(wide / 2 + SAID_EDGE, (w - wide / 2 - right).max(wide / 2 + SAID_EDGE));
     told.filter(|t| y < t[0] + t[2] && y + tall > t[0]).map_or(x, |t| x.max(12 + t[1] + SAID_EDGE + wide / 2))
 }
 
