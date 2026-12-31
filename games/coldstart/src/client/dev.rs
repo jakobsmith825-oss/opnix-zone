@@ -49,6 +49,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     let _ = &time;
     if s.done {
         hold(&name, &mut play);
+        if name == "guns" && s.typed > 0 { all_guns(&mut play, s.typed - 1, &more) }
         if s.typed == 0 && !warmup.is_done() { return }
         s.typed += 1;
         tours(&mut play, s.typed);
@@ -74,7 +75,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     // `at:x,z,yaw`: somewhere in particular.
     let place = |g: &mut Game, x: f32, z: f32, yaw: f32| { g.need_land(Vec3::new(x, 0.0, z)); let y = g.places.support(Vec3::new(x, g.places.ground(x, z) + 1.0, z), 0.3, 2.0); g.move_to(Vec3::new(x, y + 0.05, z)); g.hero.yaw = yaw };
     match &*name {
-        "at" | "road" | "meet" | "aimed" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "aboard" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
+        "at" | "road" | "meet" | "aimed" | "guns" | "range" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "aboard" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
         "event" => { g.first_fell = true; if at(7, -1.0) >= 0.0 { g.clock = f64::from(at(7, 0.0)) } place(&mut g, at(3, 220.0), at(4, -70.0), at(6, 0.0)) }
         _ => {}
     }
@@ -239,6 +240,17 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             e.yaw = toward(Vec2::new(to.x - p.x, to.z - p.z));
             e.mood = Mood::Hunt;
             if n == 0 { e.health *= 0.6; e.plate = 0.4 }
+        }
+    }
+    if name == "range" {
+        // `range:x,z,yaw,pitch,kind`: three of a kind that stand still and are shot at: see `at_the_range`.
+        let f = face(&g);
+        for n in [-1.0, 0.0, 1.0_f32] {
+            let p = g.hero.at + Vec3::new(f.x, 0.0, f.y) * 4.6 + Vec3::new(-f.y, 0.0, f.x) * (n * 1.5 - 0.9);
+            let to = g.hero.at;
+            let e = g.spawn(Kind::ALL[at(4, 0.0) as usize % Kind::ALL.len()], 1, Vec3::new(p.x, g.places.ground(p.x, p.z), p.z));
+            e.yaw = toward(Vec2::new(to.x - p.x, to.z - p.z));
+            e.mind.calm = true;
         }
     }
     if matches!(&*name, "friends" | "camp" | "party" | "shown" | "map" | "trade") {
@@ -489,12 +501,67 @@ fn hold(name: &str, play: &mut Play) {
         if n == 60 { let at = g.hero.at + Vec3::new(face_of(g).x, 0.6, face_of(g).y) * 3.0; for i in g.hero.life.bag.items.iter().take(4).copied().collect::<Vec<_>>() { g.settle(g.me, crate::sim::game::Ask::Toss { at, vel: Vec3::new(0.4, 2.0, 0.6), item: i }); g.news.push(crate::sim::game::News::Got(crate::sim::loot::Loot::Item(i))) } }
         if n == 75 { g.news.push(crate::sim::game::News::Level(9)) }
     }
+    if name == "range" && let Some(g) = &mut play.game { at_the_range(g) }
     if name == "aimed" && std::env::var("COLDSTART_SHOW").is_ok_and(|s| s.split(',').nth(7) != Some("0")) { play.film.hands = Some(crate::sim::Input { aim: true, ..Default::default() }) }
     if matches!(name, "friends" | "play") && let Some(g) = &mut play.game { for m in &mut g.mates { m.since = 0.0 } }
 }
 
+/// The steps at which those at the range are hit: a little first, and then for good.
+const RANGE_HITS: [u64; 2] = [140, 300];
+
+/// One is hit in the head, one in a shoulder and one in a leg, by the rules that a real shot goes by.
+fn at_the_range(g: &mut Game) {
+    let (ahead, from) = (face_of(g), g.hero.at);
+    let mut ids: Vec<u32> = g.foes.iter().map(|f| f.id).collect();
+    ids.sort_unstable();
+    for f in g.foes.iter_mut().filter(|f| f.alive()) {
+        // They stand where they were put, whatever they would rather do.
+        let n = ids.iter().position(|id| *id == f.id).unwrap_or(0) as f32;
+        let p = from + Vec3::new(ahead.x, 0.0, ahead.y) * 4.6 + Vec3::new(-ahead.y, 0.0, ahead.x) * (n * 1.5 - 2.4);
+        (f.at.x, f.at.z, f.yaw, f.mind.target) = (p.x, p.z, toward(Vec2::new(from.x - p.x, from.z - p.z)), None);
+        if f.mood != Mood::Stagger { f.mood = Mood::Look }
+    }
+    let Some(round) = g.foes.iter().filter(|f| f.alive()).map(|f| usize::from(f.felt.count)).min().filter(|n| RANGE_HITS.get(*n).is_some_and(|at| g.steps >= *at)) else { return };
+    let mut all: Vec<_> = g.foes.iter().filter(|f| f.alive()).map(|f| (f.id, f.at, f.most, f.head(), f.facing(), f.kind.facts())).collect();
+    all.sort_by_key(|f| f.0);
+    for (n, (foe, at, most, head, ahead, facts)) in all.into_iter().enumerate() {
+        let right = Vec3::new(-ahead.y, 0.0, ahead.x);
+        let hit = match n { 0 => head.0, 1 => at + Vec3::Y * facts.tall * 0.72 + right * facts.wide * 0.8, _ => at + Vec3::Y * facts.tall * 0.25 + right * facts.wide * 0.3 };
+        let way = Vec2::new(hit.x - g.hero.at.x, hit.z - g.hero.at.z).normalize_or(Vec2::Y);
+        g.settle(g.me, crate::sim::game::Ask::Blow(crate::sim::game::Blow { foe, harm: most * if round == 0 { 0.3 } else { 1.2 }, shake: 1.0, element: crate::data::stuff::Element::None, takes: false, push: way, head: n == 0, at: hit, blade: false }));
+    }
+}
+
 fn face_of(g: &Game) -> Vec2 {
     crate::sim::body::flat(g.hero.yaw)
+}
+
+/// `guns:x,z,yaw,pitch,maker,aimed,do,moments,frames,rare,from`: one kind of gun after the other in one's own hands, each at
+/// so many moments of what is done with it, for so many frames: 0 only held, 1 a reload with a round left in it,
+/// 2 one of an empty gun, 3 worked after a shot, 4 run with.
+fn all_guns(play: &mut Play, frame: u32, more: &[f32]) {
+    use crate::{data::{guns::{GunKind, GunSeed, Maker}, stuff::Rare}, sim::body::Hand};
+    let at = |n: usize, usual: f32| more.get(n).copied().unwrap_or(usual);
+    let (moments, every) = (at(7, 1.0).max(1.0) as u32, at(8, 6.0).max(1.0) as u32);
+    let n = frame / every;
+    let k = (n % moments) as f32 / moments as f32;
+    let kind = GunKind::ALL[((n / moments) as usize + at(10, 0.0) as usize) % GunKind::ALL.len()];
+    let seed = GunSeed { seed: 5, maker: Maker::ALL[at(4, 0.0) as usize % Maker::ALL.len()], kind, rare: [Rare::Plain, Rare::Good, Rare::Fine, Rare::Great, Rare::Storied][at(9, 0.0) as usize % 5], level: 10, worked: crate::data::fits::Worked::NOT };
+    let (aim, what) = (at(5, 0.0) > 0.5, at(6, 0.0) as u8);
+    let Some(g) = &mut play.game else { return };
+    g.foes.clear();
+    if g.hero.gun().is_none_or(|(g, _)| g.seed != seed) || g.hero.life.hand != Hand::Gun(0) {
+        g.hero.life.guns[0] = Some(Item::gun(seed));
+        g.hero.life.hand = Hand::Gun(0);
+        g.hero.dress();
+    }
+    g.hero.arms.drawn = 9.0;
+    let whole = g.hero.gun().map_or(1.0, |(g, _)| g.stats.reload);
+    g.hero.arms.reload = matches!(what, 1 | 2).then_some(whole * k);
+    g.hero.arms.empty = what == 2;
+    play.film.fired = Some(if what == 3 { (1.0 - k, 2.2 * (1.0 - k * 3.0).max(0.0)) } else { (0.0, 0.0) });
+    play.film.hands = Some(crate::sim::Input { aim, ..Default::default() });
+    (play.aims, play.runs) = (f32::from(u8::from(aim)), f32::from(u8::from(what == 4)));
 }
 
 /// Stands before the so-many-th thing of that kind near home, and looks at it.

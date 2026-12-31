@@ -89,6 +89,24 @@ pub struct Mind {
     pub pit: bool,
 }
 
+/// The last thing that hit somebody, as everybody is to see it: how they flinch, and how they go down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Felt {
+    /// How many there were, so that one tells a new one.
+    pub count: u8,
+    /// Which way it threw them, on the ground.
+    pub way: Vec2,
+    /// How high up it was, from the feet at 0 to the top at 1, and how far to their right in metres.
+    pub high: f32,
+    pub aside: f32,
+    /// How hard, for what stands so fast: 1 throws them back.
+    pub hard: f32,
+    pub head: bool,
+}
+
+/// How hard a hit has to be, for somebody it kills, to take off what it hit.
+pub const TAKES_OFF: f32 = 0.7;
+
 /// One of them.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Foe {
@@ -117,6 +135,8 @@ pub struct Foe {
     /// How it came into the world, and seconds since.
     pub comes: Comes,
     pub age: f32,
+    /// What hit it last.
+    pub felt: Felt,
     /// Where the other machine says it is, on one that only shows it.
     #[serde(skip)]
     pub told: Option<(Vec3, f32)>,
@@ -194,7 +214,7 @@ const NEAR: f32 = 60.0;
 impl Foe {
     pub fn new(id: u32, kind: Kind, level: u8, at: Vec3) -> Self {
         let most = kind.facts().health * 1.15_f32.powi(i32::from(level.max(1)) - 1);
-        Self { id, kind, twist: None, level: level.max(1), side: if kind == Kind::Rustler { Side::Rustler } else { Side::Wild }, at, yaw: 0.0, health: most, most, plate: 1.0, mood: Mood::Idle, t: 0.0, comes: Comes::Before, age: 0.0, attack: 0, aim: at, ills: [0.0; 5], name: None, quest: None, mind: Mind::default(), told: None }
+        Self { id, kind, twist: None, level: level.max(1), side: if kind == Kind::Rustler { Side::Rustler } else { Side::Wild }, at, yaw: 0.0, health: most, most, plate: 1.0, mood: Mood::Idle, t: 0.0, comes: Comes::Before, age: 0.0, felt: Felt::default(), attack: 0, aim: at, ills: [0.0; 5], name: None, quest: None, mind: Mind::default(), told: None }
     }
     pub fn twisted(mut self, twist: Option<Twist>) -> Self {
         self.twist = twist;
@@ -506,6 +526,16 @@ impl Game {
         if !harm.is_finite() { return }
         f.health -= harm;
         f.mind.push += b.push / (0.6 + facts.poise * 0.12);
+        if let Some((_, from)) = from {
+            let way = if b.push.length_squared() > 1e-4 { b.push } else { xz(f.at - from) }.normalize_or(f.facing());
+            let right = Vec2::new(-f.facing().y, f.facing().x);
+            f.felt = Felt {
+                count: f.felt.count.wrapping_add(1), way, head: b.head,
+                high: ((b.at.y - f.at.y - f.lift()) / facts.tall.max(0.1)).clamp(0.0, 1.0),
+                aside: right.dot(xz(b.at - f.at)).clamp(-facts.wide, facts.wide),
+                hard: (b.harm / (facts.health * 0.45) * if b.head { 1.4 } else { 1.0 }).clamp(0.15, 1.5),
+            };
+        }
         if b.takes && b.element != Element::None {
             f.ills[b.element as usize] = 4.0;
             if matches!(b.element, Element::Fire | Element::Acid) { f.mind.lit_by = if let Whose::Hero(w) = by { Some(w) } else { None } }

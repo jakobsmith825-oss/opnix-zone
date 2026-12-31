@@ -137,15 +137,6 @@ pub fn lamps_turn(c: &Car, rolling: &Rolling) -> Quat {
     if c.kind == CarKind::Bike { Quat::from_rotation_y(vehicles::turned(c.kind, rolling.stands(c).how.steer)) } else { Quat::IDENTITY }
 }
 
-/// One's own gun, from behind it, in the parts that move.
-pub fn own_gun(easel: &mut Easel, meshes: &mut Assets<Mesh>, gun: &Gun, t: Transform, mag: f32, slide: f32) {
-    for part in 0..3 {
-        let off = match part { 1 => Vec3::new(0.0, -0.36 * mag, 0.05 * mag), 2 => Vec3::Z * 0.075 * slide, _ => Vec3::ZERO };
-        easel.light(meshes, key(("gun in hand", part)), key(("gun part", gun.seed, part)), t * Transform::from_translation(off), || props::gun_part(gun, part));
-    }
-}
-
-
 #[cfg(test)]
 mod tests {
     use super::*;

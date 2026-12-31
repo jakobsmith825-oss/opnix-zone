@@ -13,6 +13,7 @@ mod encounters;
 mod film;
 mod finds;
 mod fx;
+mod fists;
 pub mod gauge;
 mod hands;
 mod hud;
@@ -44,6 +45,7 @@ mod turntable;
 mod ui;
 mod vehicles;
 mod wall;
+mod wrecks;
 
 use crate::{
     net::{Door, Knock, Near, Visit},
@@ -150,6 +152,8 @@ pub struct Play {
     /// How far a gun is up to the eye as it is drawn, and how far into a run the hands are.
     pub aims: f32,
     pub runs: f32,
+    /// How far the last shots opened the cross in the middle.
+    pub opens: f32,
     pub taught: bool,
     /// How dark the screen is, coming in and going out.
     pub black: f32,
@@ -197,7 +201,7 @@ impl Play {
     fn new() -> Self {
         Self {
             game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), beams: Vec::new(), outside: false, grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, prompt: None, aims: 0.0, runs: 0.0, taught: false, black: 1.0, land: false, waited: 0.0, quit: false, kept: 0.0, writer: saves::Writer::default(), still: false, film: film::View::default(), player: None, watch: None, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, turns_in: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, prompt: None, aims: 0.0, runs: 0.0, opens: 0.0, taught: false, black: 1.0, land: false, waited: 0.0, quit: false, kept: 0.0, writer: saves::Writer::default(), still: false, film: film::View::default(), player: None, watch: None, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, turns_in: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -370,7 +374,7 @@ impl Play {
                 p.hears(&game.news);
                 for (_, words) in &p.story[before..] { info!("The player at {:.0}: {words}", game.hero.at) }
             }
-            self.look += Vec2::new(-game.hero.kick.x, game.hero.kick.y) * KICK_STAYS;
+            self.look += Vec2::new(-game.hero.kick.x, game.hero.kick.y);
             // Whoever sits in a car is turned with it.
             if let (Some(was), Some(c)) = (was, game.my_car()) { self.look.x += (c.yaw - was + PI).rem_euclid(TAU) - PI }
             // Sitting down one turns to the road, or to whoever sits across.
@@ -397,8 +401,9 @@ const RUNS_FROM: f32 = 6.0;
 const RUNS_QUICK: f32 = 8.0;
 const AIMS_QUICK: f32 = 15.0;
 const RUNS_WIDE: f32 = 5.0;
-/// How much of a gun's kick has to be pulled back by hand; the rest settles by itself.
-const KICK_STAYS: f32 = 0.6;
+/// How much a shot nods the head at the hip, for a kick of one, in radians; and how many degrees more one sees.
+const KICK_NODS: f32 = 0.012;
+const KICK_WIDE: f32 = 0.9;
 const LOOKS_UP: f32 = 1.42;
 
 pub fn run() {
@@ -440,9 +445,8 @@ fn ended(began: Option<Res<Began>>) {
     if let Some(b) = began.filter(|_| oz_core::cost::is_watched()) { oz_core::cost::add("the engine", oz_core::cost::thread_ms() - b.0) }
 }
 
-/// How much slower a stick is over somebody, and how much of their way the view goes with them, with all the help there is.
+/// How much slower a stick is over somebody, with all the help there is.
 const SLOWS_OVER: f32 = 0.45;
-const FOLLOWS_THEM: f32 = 0.45;
 /// Seconds after which the eyes of whoever drives go back to the road, and how far down that is.
 const LOOKS_ROUND: f32 = 1.1;
 const LOOKS_DOWN: f32 = -0.09;
@@ -452,7 +456,7 @@ const TURNS_QUICK: f32 = 7.0;
 /// Radians of a mouse's count at a speed of 1.
 const MOUSE: f32 = 0.0044;
 
-fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<Play>, mut stick: Local<LookStick>, mut quiet: Local<f32>, mut followed: Local<Option<(u32, f32, f32)>>) {
+fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<Play>, mut stick: Local<LookStick>, mut quiet: Local<f32>) {
     let dt = time.delta_secs().min(0.05);
     let play = &mut *play;
     if play.pages_open() || play.shout.is_some() || play.quick.is_some() || play.black > 0.7 { return }
@@ -464,7 +468,7 @@ fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<Play
     stick.deadzone = o.part(Set::Dead);
     let up = if o.on(Set::Invert) { 1.0 } else { -1.0 };
     let mouse = d.mouse * MOUSE * o.part(Set::Mouse);
-    // Over somebody one aims at, a stick is slower, and goes with them a little.
+    // Over somebody one aims at, a stick is slower. It never turns by itself, and a mouse is left alone.
     let mut drag = 1.0;
     let help = o.part(Set::Help);
     let gun = matches!(game.hero.life.hand, crate::sim::body::Hand::Gun(_));
@@ -473,15 +477,11 @@ fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<Play
         let off = Vec2::new((yaw - play.look.x + PI).rem_euclid(TAU) - PI, pitch - play.look.y);
         drag = 1.0 - SLOWS_OVER * help * (1.0 - off.length() / 0.11).clamp(0.0, 1.0);
     }
-    // It goes part of the way with whoever moves, and never pulls toward somebody by itself.
-    if let (Some((id, yaw, pitch)), Some(was)) = (over, *followed) && was.0 == id && (d.right.length() > 0.2 || d.left.length() > 0.3) {
-        let went = Vec2::new((yaw - was.1 + PI).rem_euclid(TAU) - PI, pitch - was.2);
-        if went.length() < 0.2 { play.look += went * FOLLOWS_THEM * help }
-    }
-    *followed = over;
     let push = stick.turn(d.right, 2.0 * drag, dt) * Vec2::new(o.part(Set::StickX), o.part(Set::StickY));
     let by = (mouse + push) * slow;
     play.look += Vec2::new(-by.x, by.y * up);
+    // What is pulled down by hand does not come back by itself as well.
+    let pulled = -by.y * up;
     // Behind a wheel one looks where one goes, unless one means to look elsewhere.
     *quiet = if by.length() > 0.0008 { 0.0 } else { *quiet + dt };
     if let Some(c) = game.my_car().filter(|c| driving(game) && *quiet > LOOKS_ROUND && c.pace() > 3.0) {
@@ -494,6 +494,7 @@ fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<Play
         play.look += off * (1.0 - (-dt * TURNS_QUICK).exp());
     }
     play.look.y = play.look.y.clamp(-LOOKS_UP, LOOKS_UP);
+    if let Some(g) = &mut play.game { g.hero.arms.climb.pulled(pulled) }
 }
 
 #[derive(Default)]
@@ -828,16 +829,17 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     let walks = if h.on_ground && h.seat.is_none() && h.down.is_none() { (pace / 5.0).min(1.5) } else { 0.0 };
     g.stride += (walks - g.stride) * ease(8.0);
     g.step += pace * dt * 1.55;
-    g.punch = g.punch * (-9.0 * dt).exp() + h.kick.y * (1.0 - KICK_STAYS) * play.steps as f32;
+    g.punch = feel.kick.recoil * KICK_NODS * (1.0 - oz_core::noise::smooth(play.aims));
     let side = h.vel.x * -flat(h.yaw).y + h.vel.z * flat(h.yaw).x;
     g.lean += ((-side * 0.0022).clamp(-0.03, 0.03) * sway - g.lean) * ease(8.0);
     let run = h.run && pace > RUNS_FROM;
     let handling = h.gun().map_or(1.0, |(g, _)| g.stats.handling.max(0.4));
     play.aims += (f32::from(u8::from(h.arms.aims)) - play.aims) * ease(AIMS_QUICK * handling);
     play.runs += (f32::from(u8::from(run)) - play.runs) * ease(RUNS_QUICK);
+    play.opens = feel.kick.recoil;
     let aim = play.aims;
     let scope = h.gun().map_or(1.0, |(g, _)| g.narrows());
-    let mut fov = o.n(Set::View) as f32 * (1.0 + (scope - 1.0) * aim) + RUNS_WIDE * play.runs * (1.0 - aim);
+    let mut fov = o.n(Set::View) as f32 * (1.0 + (scope - 1.0) * aim) + RUNS_WIDE * play.runs * (1.0 - aim) + feel.kick.wide * KICK_WIDE * shake;
     let feet = g.glide.to(h.at, play.steps, play.between);
     let mut at = feet + Vec3::Y * (g.high - g.land + (g.step * 2.0).cos() * 0.022 * g.stride * sway * (1.0 - aim * 0.8));
     // Whoever sits in something is turned with it as it is drawn, not as the last step left it.
@@ -914,7 +916,7 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
 
 /// What happened, as light, sparks and a knock in the hand.
 #[allow(clippy::too_many_arguments)]
-fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<hands::Feel>, mut cast: ResMut<actors::Cast>, mut fx: ResMut<fx::Fx>, mut rumble: ResMut<Rumble>) {
+fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<hands::Feel>, cast: Res<actors::Cast>, mut fx: ResMut<fx::Fx>, mut rumble: ResMut<Rumble>) {
     rumble.level = o.part(Set::Rumble);
     let play = &mut *play;
     let eye_at = play.eye_at();
@@ -934,18 +936,13 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
                     fx.flash(at, [1.0, 0.72, 0.38], power * bright, 0.10);
                 }
                 if mine {
-                    // The case goes out to the right, and what is left of the powder ahead.
-                    let (right, ahead) = (eye.turn * Vec3::X, eye.dir());
-                    let class = g.def.class;
-                    use oz_core::arsenal::GunClass as C;
-                    if g.element == crate::data::stuff::Element::None && !matches!(class, C::Launcher) { let shell = g.stats.pellets > 1; fx.casing(from.lerp(eye.at, 0.72) + right * 0.03, right * 2.1 + Vec3::Y * 1.7 + game.hero.vel, eye.turn * Quat::from_rotation_x(1.57), if shell { 0.055 } else { 0.03 }, if shell { oz_core::model::Paint::Coral } else { oz_core::model::Paint::Gold }) }
+                    let ahead = eye.dir();
                     if !silent { fx.sparks(from, ahead * 1.6, 4, [1.0, 0.7, 0.35], 6.0) }
                     fx.smoke(from + ahead * 0.1, 0.03, 0.2, 0.7);
                 }
                 if mine { let k = (g.stats.recoil * 14.0).clamp(0.2, 1.0); rumble.kick(k * 0.7, k, 0.05 + 0.06 * k) }
             }
-            News::Harm { at, element, head, amount, foe } => {
-                cast.flinches(*foe, (*at - eye_at).normalize_or(Vec3::Z), (amount / 40.0).clamp(0.25, 1.0));
+            News::Harm { at, element, head, .. } => {
                 if *head { fx.hoop(*at, *at - eye_at, 0.35, 0.16, [3.0, 2.2, 0.9]); play.drawn = play.drawn.max(0.35) }
                 // What runs in them comes out behind.
                 fx.pieces(*at, (*at - eye_at).normalize_or(Vec3::Z) * 2.5, 1 + usize::from(*head) * 2, 0.35, &[oz_core::model::Paint::Rust, oz_core::model::Paint::Steel], false);
@@ -957,8 +954,7 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
                 fx.falls_apart(*at, (*at - eye_at).normalize_or(Vec3::Z) * if *mine { 3.4 } else { 1.2 }, facts.tall / 1.8, &[oz_core::model::Paint::Rust, oz_core::model::Paint::Steel, oz_core::model::Paint::Bone, oz_core::model::Paint::Dark, oz_core::model::Paint::Copper]);
                 if *mine {
                     play.drawn = 1.0;
-                    let last = !game.foes.iter().any(|f| f.alive() && f.wild() && f.hunts() && f.at.distance(game.hero.at) < 40.0);
-                    if o.on(Set::Slow) { play.slow = if facts.great || last { GREAT_MOMENT } else { GOOD_MOMENT } }
+                    if o.on(Set::Slow) { play.slow = if facts.great { GREAT_MOMENT } else { GOOD_MOMENT } }
                     rumble.kick(0.6, 0.5, 0.14);
                 } else if at.distance(eye_at) < FELT_FROM { rumble.kick(0.2, 0.2, 0.1) }
             }

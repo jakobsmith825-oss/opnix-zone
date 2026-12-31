@@ -16,12 +16,17 @@ use crate::data::{
     stuff::{Element, Sort, Stuff},
 };
 use glam::{Quat, Vec2, Vec3};
-use oz_core::arsenal::{Action, Bracing, FireMode, RECOIL_RADIANS, ReloadStyle, falloff, pellet_offset, shot_kick};
+use oz_core::arsenal::{Action, Bracing, FireMode, ReloadStyle, falloff, pellet_offset, shot_kick};
+use oz_core::handling::{MAG_IN, MAG_OUT, RACKED, ROUND_IN};
 
 /// Seconds to have the other thing in hand.
 pub const SWAP: f32 = 0.3;
 /// Seconds to bring it up to the eye, for a light gun.
 const TO_THE_EYE: f32 = 0.16;
+/// And for the heaviest: nobody waits longer for the sights.
+const TO_THE_EYE_MOST: f32 = 0.23;
+/// How much harder a hit to the head knocks somebody.
+const HEAD_KNOCKS: f32 = 1.7;
 /// A block raised this short a time ago is a parry.
 const PERFECT: f32 = 0.17;
 /// How long the answer to a parry or a clean dodge is open, and what it is worth.
@@ -85,7 +90,7 @@ impl Game {
         a.drawn += dt;
         a.bloom = (a.bloom - dt * 2.6).max(0.0);
         h.thrown_wait = (h.thrown_wait - dt).max(0.0);
-        h.kick = Vec2::ZERO;
+        h.kick = a.climb.step(dt);
         if h.down.is_some() || h.resting {
             (h.arms.aim, h.arms.aims) = (0.0, false);
             h.block = None;
@@ -203,7 +208,7 @@ impl Game {
         let ready = ready && clear;
         let wants_aim = input.aim && ready && h.arms.reload.is_none();
         h.arms.aims = wants_aim;
-        let by = dt / (TO_THE_EYE / handling * (1.0 + gun.stats.weight * 0.05));
+        let by = dt / (TO_THE_EYE / handling * (1.0 + gun.stats.weight * 0.05)).min(TO_THE_EYE_MOST);
         h.arms.aim = (h.arms.aim + if wants_aim { by } else { -by * 1.2 }).clamp(0.0, 1.0);
         h.arms.held = if input.fire_held && h.loaded() > 0 { h.arms.held + dt } else { 0.0 };
 
@@ -227,7 +232,10 @@ impl Game {
             return;
         }
         let automatic = gun.def.action == Action::Auto;
-        let pull = if automatic { input.fire_held } else { h.asked[Asked::Fire as usize] < REMEMBER };
+        // A press is kept until it can be answered, by an automatic one too: a tap is a shot. Between two
+        // rounds that are pushed in one by one, holding the trigger is asking as well.
+        let asked = h.asked[Asked::Fire as usize] < REMEMBER;
+        let pull = asked || input.fire_held && (automatic || h.arms.reload.is_some());
         if !pull || h.arms.cool > 0.0 {
             return;
         }
@@ -278,13 +286,28 @@ impl Game {
             h.arms.reload = None;
             return;
         }
-        let (t, long) = (t + dt * quick, gun.stats.reload);
-        if t < long {
-            h.arms.reload = Some(t);
-            return;
-        }
-        let mag = gun.stats.mag;
+        // What is done at which share of it, for whoever sees it and for whoever hears it.
+        let long = gun.stats.reload.max(dt);
+        let (was, t) = (t, t + dt * quick);
+        let passes = |at: f32| was < long * at && t >= long * at;
         let single = gun.def.reload_style == ReloadStyle::Single;
+        h.arms.reload = (t < long).then_some(t);
+        if !single && passes(MAG_OUT) { self.cue(Cue::MagOut) }
+        if passes(if single { ROUND_IN } else { MAG_IN }) { self.loads(gun, single) }
+        if !single && self.hero.arms.empty && passes(RACKED) { self.cue(Cue::Rack) }
+        let h = &mut self.hero;
+        if t < long || !single { return }
+        if h.loaded() < gun.stats.mag && h.life.bag.has(gun.ammo) > 0 && !input.fire_held {
+            h.arms.reload = Some(0.0);
+        } else if h.arms.empty && !oz_core::handling::has_lever(&gun.def) {
+            self.cue(Cue::Rack);
+        }
+    }
+
+    /// The new magazine is in, or one more round.
+    fn loads(&mut self, gun: &crate::data::guns::Gun, single: bool) {
+        let h = &mut self.hero;
+        let mag = gun.stats.mag;
         let have = h.life.bag.has(gun.ammo);
         let want = mag - h.loaded().min(mag);
         let take = if single { 1.min(want) } else { want }.min(have);
@@ -292,11 +315,8 @@ impl Game {
         if let Some(l) = h.loaded_mut() { *l += take }
         h.arms.fresh = take > 0;
         // Whoever has taken it apart to load it has cleared it as well.
-        (h.arms.reload, h.arms.jammed) = (None, false);
-        let more = single && h.loaded() < mag && h.life.bag.has(gun.ammo) > 0 && !input.fire_held;
-        if more { h.arms.reload = Some(0.0) }
+        h.arms.jammed = false;
         self.cue(if single { Cue::Shell } else { Cue::MagIn });
-        if !more { self.cue(Cue::Rack) }
     }
 
     pub fn reload_haste(&self) -> f32 {
@@ -316,10 +336,7 @@ impl Game {
             }
             return;
         }
-        (h.arms.reload, h.arms.burst) = (Some(0.0), 0);
-        if gun.def.reload_style != ReloadStyle::Single {
-            self.cue(Cue::MagOut);
-        }
+        (h.arms.reload, h.arms.burst, h.arms.empty) = (Some(0.0), 0, h.loaded() == 0);
     }
 
     /// How much harm this one does now, all told.
@@ -353,7 +370,7 @@ impl Game {
         h.arms.shots += 1;
         let kick = shot_kick(gun.def.class, s.recoil, if h.crouch && s.bracing != Bracing::None { BRACED } else if h.crouch { 0.75 } else { 1.0 }, h.arms.aim > 0.6);
         let settles = if gun.quirk == Quirk::Settles { 1.0 - 0.6 * (h.arms.held / 1.3).min(1.0) } else { 1.0 };
-        h.kick += Vec2::new(rng.range(-0.35, 0.35), 1.0) * kick * RECOIL_RADIANS * settles;
+        h.arms.climb.shot(kick * settles, gun.seed.seed as f32 % 7.0);
         h.arms.bloom = (h.arms.bloom + 0.16 * kick.max(0.5)).min(1.6);
         h.shake = h.shake.max(0.05 + kick * 0.035);
         if let Hand::Gun(n) = h.life.hand && let Some(w) = h.life.guns[usize::from(n)].as_mut().and_then(Item::wear_mut) {
@@ -424,7 +441,7 @@ impl Game {
             let foe = &self.foes[i];
             let id = foe.id;
             let taken = rng.chance(gun.takes * slow_burn);
-            self.land(Hit { foe: id, harm, shake: harm / 26.0, element: gun.element, takes: taken, push, head, at: end, blade: false });
+            self.land(Hit { foe: id, harm, shake: harm / 26.0 * if head { HEAD_KNOCKS } else { 1.0 }, element: gun.element, takes: taken, push, head, at: end, blade: false });
             if head { self.warms(super::ember::Warms::Head) }
             self.learn(Skill::Guns, 0.5 + harm.min(200.0) * 0.012);
             if let Quirk::Mends(share) = gun.quirk {

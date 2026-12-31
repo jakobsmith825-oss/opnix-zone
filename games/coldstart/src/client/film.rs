@@ -79,6 +79,8 @@ pub struct View {
     pub camera: Option<Camera>,
     /// What the hands do instead of those of whoever sits there.
     pub hands: Option<Input>,
+    /// How far from ready the gun in hand is shown, and how far it is thrown back, whatever was fired.
+    pub fired: Option<(f32, f32)>,
     /// Without anything written over it.
     pub bare: bool,
     /// Only what is written in the middle: the cross, the numbers, what fell.
