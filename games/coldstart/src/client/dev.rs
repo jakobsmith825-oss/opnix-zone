@@ -75,7 +75,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     // `at:x,z,yaw`: somewhere in particular.
     let place = |g: &mut Game, x: f32, z: f32, yaw: f32| { g.need_land(Vec3::new(x, 0.0, z)); let y = g.places.support(Vec3::new(x, g.places.ground(x, z) + 1.0, z), 0.3, 2.0); g.move_to(Vec3::new(x, y + 0.05, z)); g.hero.yaw = yaw };
     match &*name {
-        "at" | "road" | "meet" | "aimed" | "guns" | "range" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
+        "at" | "road" | "meet" | "aimed" | "guns" | "range" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "aboard" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
         "event" => { g.first_fell = true; if at(7, -1.0) >= 0.0 { g.clock = f64::from(at(7, 0.0)) } place(&mut g, at(3, 220.0), at(4, -70.0), at(6, 0.0)) }
         _ => {}
     }
@@ -281,7 +281,9 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         c.vel = face(&g) * 17.0;
         g.cars.push(c);
         g.settle(g.me, crate::sim::game::Ask::Sit { car: id, seat: 0 });
+        g.hero.board = None;
     }
+    if name == "aboard" { aboard(&mut g, &more) }
     // `shown`: a friend holds something up.
     if name == "shown" { let what = loot_of(3).into_iter().find(|i| matches!(i, Item::Gun { .. })).unwrap_or(g.hero.life.bag.items[0]); g.news.push(crate::sim::game::News::Shown { by: 1, what }) }
     if name == "smith" {
@@ -426,10 +428,57 @@ fn tours(play: &mut Play, frame: u32) {
     if frame % TOUR_FRAMES < TOUR_FRAMES / 2 { std::thread::sleep(std::time::Duration::from_millis(60)) }
 }
 
+/// Everybody in or on something that stands: `aboard:x,z,yaw,pitch,kind,view,steer,board,aim`. It is seen from the front,
+/// the left, the right, behind and above (view 0 to 4), or out of the eyes of whoever sits in seat `view - 5`. With `board` somebody is so far on the way to the seat beside the driver, or to
+/// theirs if they play; with `aim` guns are up, so far to the left.
+fn aboard(g: &mut Game, more: &[f32]) {
+    let at = |n: usize| more.get(n).copied().unwrap_or(0.0);
+    let kind = CarKind::ALL[at(4) as usize % CarKind::ALL.len()];
+    let own = own_seat(at(5)).min(kind.facts().seats.len() as u8 - 1);
+    let (id, yaw) = (g.new_id(), g.hero.yaw);
+    let mut c = crate::sim::car::Car::new(id, kind, g.hero.at + Vec3::Y * 0.2, yaw, 1.0);
+    (c.fuel, c.used, c.lamps, c.steer) = (20.0, true, true, at(6));
+    let way = |seat: u8| crate::sim::car::Board { k: at(7), ..crate::sim::car::Board::into(kind, seat, kind.stands(seat, -1.0), 1.57 * kind.stands(seat, -1.0).x.signum()) };
+    let gun = g.hero.life.guns[0].and_then(|i| if let Item::Gun { seed, .. } = i { Some(seed) } else { None });
+    for (n, seat) in (0..kind.facts().seats.len() as u8).filter(|s| *s != own).enumerate() {
+        let who = n as u8 + 1;
+        c.seats[usize::from(seat)] = Some(who);
+        let pose = Pose { at: g.hero.at, yaw: yaw + kind.place(seat).faces + at(8), health: 80.0, gun: gun.filter(|_| at(8) != 0.0), aim: f32::from(u8::from(at(8) != 0.0)), seat: Some((id, seat)), board: (at(7) > 0.0 && seat == 1).then(|| way(seat)), ..Pose::default() };
+        g.mates.push(Mate { id: who, name: ["WREN", "MOSS", "TIN"][n % 3].into(), paint: n as u8 * 2 + 1, level: 12, at: g.hero.at, down: false, stories: false, back_to_back: false, since: 0.0, pose });
+    }
+    g.cars.push(c);
+    g.settle(g.me, crate::sim::game::Ask::Sit { car: id, seat: own });
+    g.hero.board = (at(7) > 0.0 && at(5) >= 5.0).then(|| way(own));
+    g.hero.yaw = yaw + kind.place(own).faces + at(8);
+}
+/// Whose eyes a view of `aboard` is out of.
+fn own_seat(view: f32) -> u8 { if view >= 5.0 { view as u8 - 5 } else { 0 } }
+
+/// Holds the wheel and everybody on their way where they are, and looks at them from where it was asked.
+fn holds_aboard(play: &mut Play) {
+    let Ok(scene) = std::env::var("COLDSTART_SHOW") else { return };
+    let more: Vec<f32> = scene.split(':').nth(1).unwrap_or_default().split(',').filter_map(|p| p.parse().ok()).collect();
+    let at = |n: usize| more.get(n).copied().unwrap_or(0.0);
+    let Some(g) = &mut play.game else { return };
+    let Some(c) = g.cars.iter_mut().find(|c| g.hero.seat.is_some_and(|s| s.0 == c.id)) else { return };
+    c.steer = at(6);
+    if at(7) > 0.0 && let Some(b) = &mut g.hero.board { b.k = at(7) }
+    let half = c.half();
+    let (way, to) = match at(5) as u32 {
+        0 => (Vec3::new(-0.75, 0.42, -1.0), 0.0), 1 => (Vec3::new(-1.0, 0.16, 0.0), 0.0), 2 => (Vec3::new(1.0, 0.30, -0.35), 0.0), 3 => (Vec3::new(0.5, 0.5, 1.0), 0.0), 4 => (Vec3::new(-0.01, 1.0, 0.25), 0.0),
+        _ => return,
+    };
+    let from = c.out(Vec3::Y * (half.y + to) + way.normalize() * (half.z * 1.55 + 1.9));
+    let d = (c.out(Vec3::Y * half.y) - from).normalize();
+    play.film.camera = Some(super::film::Camera { at: from, yaw: (-d.x).atan2(-d.z), pitch: d.y.asin(), roll: 0.0, fov: 52.0 });
+    play.film.shows_me = true;
+}
+
 /// What has to stay as it is until the picture is taken.
 fn hold(name: &str, play: &mut Play) {
     // Played from the title, it is seen as a player sees it.
     if name != "title" { play.black = 0.0 }
+    if name == "aboard" { holds_aboard(play) }
     // `COLDSTART_BARE=1` leaves the words off.
     if let Ok(bare) = std::env::var("COLDSTART_BARE") {
         play.film.bare = bare != "0";

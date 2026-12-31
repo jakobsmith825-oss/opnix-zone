@@ -369,6 +369,10 @@ pub struct Pose {
     pub hot: bool,
     /// Any car they sit in lasts longer.
     pub roadie: bool,
+    /// On the way into their seat, or out of it.
+    pub board: Option<super::car::Board>,
+    /// What of a car they have open.
+    pub opens: Option<(u32, super::car::Part)>,
 }
 
 /// Another player.
@@ -1515,8 +1519,8 @@ impl Game {
             _ => h.arms.reload.map_or((0, 0.0, 0), |t| (4, t, 0)),
         };
         Pose {
-            at: h.at, vel: h.vel, yaw: emote.map_or(h.yaw, |e| e.yaw), pitch: h.pitch, health: h.life.health / h.most(), down: h.down, crouch: h.crouch, lamp: h.lamp, resting: h.resting, aim: h.arms.aim, doing, t, blow, gun: h.gun().map(|g| g.0.seed), blade: Some(h.blade.seed), seat: h.seat, seen: h.seen, noise: h.noise,
-            stories: h.perk(Perk::Campfire) > 0.0, back_to_back: h.perk(Perk::BackToBack) > 0.0, shares: h.perk(Perk::Quartermaster) > 0.0, ember: self.carries() > 0, hot: h.hot > 0.0, roadie: h.perk(Perk::Roadie) > 0.0,
+            at: h.at, vel: h.vel, yaw: emote.map_or(h.yaw, |e| e.yaw), pitch: h.pitch, health: h.life.health / h.most(), down: h.down, crouch: h.crouch, lamp: h.lamp, resting: h.resting, aim: if h.seat.is_some() { self.has_up() } else { h.arms.aim }, doing, t, blow, gun: h.gun().map(|g| g.0.seed), blade: Some(h.blade.seed), seat: h.seat, seen: h.seen, noise: h.noise,
+            stories: h.perk(Perk::Campfire) > 0.0, back_to_back: h.perk(Perk::BackToBack) > 0.0, shares: h.perk(Perk::Quartermaster) > 0.0, ember: self.carries() > 0, hot: h.hot > 0.0, roadie: h.perk(Perk::Roadie) > 0.0, board: h.board, opens: h.opens,
         }
     }
     /// How another is, from their own machine.

@@ -69,7 +69,8 @@ cargo run --release -p coldstart
   ask for it; hold a find up for everybody to see; hand things and rounds over; pick
   each other up; ride in one car; travel to whoever is far off.
 * **Cars and dirt bikes** want an engine, tyres, a battery and fuel, and are driven from the seat
-  or from behind. They run common things over; the great ones stop a car. The ice of a lake does not hold one:
+  or from behind. Every door gives the seat behind it: one opens it, sits down, and it shuts, and the others see just that.
+  Inside one may slide over to a seat beside, never out of the cab into the bed. Who does not drive can shoot, wherever there is a window to do it from. They run common things over; the great ones stop a car. The ice of a lake does not hold one:
   get off it, or lose it. A bike it bears for as long as you keep moving. The train stops for nobody.
   its horn for whoever is ahead of it.
 * **A hand can be laid on nearly everything**: sit on it, turn it on, open it, ring it, read it, roll it,
@@ -139,6 +140,7 @@ For whoever works on it: `COLDSTART_SHOW=<scene> OPNIX_SHOT=<file.png>` sets up 
 picture and closes (`src/client/dev.rs` lists them: `fight`, `juice`, `night`, `map`, `trade` and
 so on; `at:x,z,yaw,pitch` is any place, `more:x,z,yaw,pitch,0` to `5` the later creatures six at a
 time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n` a special night, `pit`,
+`aboard:x,z,yaw,pitch,kind,view,steer,board,aim` everybody in or on one of the five that stands: from the front, left, right, behind, above (view 0 to 4) or out of the eyes in seat view - 5; steer from -1 to 1; board how far somebody is on their way in; aim guns up, so far to the left,
 `car:x,z,yaw,pitch,kind,n` at the wheel of one of the five (0 to 4) with n of them in the way (the test `a_lake_takes_a_car_and_gives_its_people_back` prints where a lake is),
 `road:x,z,yaw,pitch,n,metres` the n-th happening by the road,
 `play:x,z,yaw,pitch,n` what is played: 1 a race, 2 the range, 3 a mast, 4 a vault, 5 a gesture, 6 dice, 7 something buried, 8 the wheel;
@@ -228,8 +230,12 @@ once, a wall right in front, a car that is gone, a crooked file. Nothing may be 
 cannot be done has to say why. Whoever adds an item adds it to the enum, and the test walks it.
 Cars (`src/sim/car.rs`) are drawn between two steps of the rules by `src/client/glide.rs`: whatever is on, in or
 behind one is placed by `Rolling::lies`, never by the car's own `at`, or it shivers. The tests in both hold that a kerb does
-not launch one, that a long drive is even at any frame rate, that nothing solid gets inside one, and in `props.rs` that
-nothing of a car is before the road from the driver's eyes: they run for all five kinds. `Paint::White`, `Aether` and
+not launch one, that a long drive is even at any frame rate, that nothing solid gets inside one: they run for all five kinds.
+What a vehicle is (seats, doors with their hinges, lids, wheel, pedals) is in `src/data/cabins.rs`; its parts are drawn in
+`src/client/vehicles.rs`; how anybody sits in it, steers, aims, gets in or out is `ride::rides`, one pose for one's own eyes and for
+everybody else's; who is drawn with it is in `src/client/riders.rs`. `src/client/rides_tests.rs` takes those drawn parts, not
+numbers beside them, for every kind, seat, way of the wheel and moment: nothing of a body goes into the car or into who sits beside,
+hands are on the wheel, feet on the floor, the road is in sight. Whoever changes a vehicle or a pose runs `rides_tests`. `Paint::White`, `Aether` and
 the like glow by themselves; ice and snow are `Haze` or `Snow`.
 
 Whatever puts somebody or something into the world goes through `Game::comes_in` or `comes_by`, never

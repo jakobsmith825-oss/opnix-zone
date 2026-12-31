@@ -173,6 +173,7 @@ fn drives(g: &mut Game, kind: CarKind, pace: f32) -> u32 {
     c.vel = flat(g.hero.yaw) * pace;
     g.cars.push(c);
     g.settle(g.me, Ask::Sit { car: id, seat: 0 });
+    g.hero.board = None;
     id
 }
 /// The middle of the road that runs north and south here, so far along.

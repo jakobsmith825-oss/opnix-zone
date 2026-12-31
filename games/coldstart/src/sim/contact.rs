@@ -3,14 +3,14 @@
 //! and what the button uses. Nothing is chosen for being near.
 
 use super::{
-    car::Car,
+    car::{Car, Part as Lid},
     chunk::{CarKind, Chunk},
     deeds::Thing,
     game::Game,
     places::Struck,
     touch::{Spot, Touch},
 };
-use crate::data::{touch::{Drawn, Touchy}, touch_shapes::{pivot, shape}};
+use crate::data::{cabins::BAGS, touch::{Drawn, Touchy}, touch_shapes::{pivot, shape}};
 use glam::{IVec2, Quat, Vec3};
 use oz_core::model::Part;
 
@@ -87,45 +87,25 @@ pub enum CarPart {
 /// How thick what is only a side of something counts as, half of it (m).
 const THIN: f32 = 0.05;
 
-/// The boxes of a kind of car, as it sees them itself: its front is to -z and its middle on the ground.
+/// The boxes of a kind of car, as it sees them itself: its front is to -z and its middle on the ground. They are
+/// those of the doors and lids that are drawn ([`crate::data::cabins`]), so that what one points at is what moves.
 pub fn car_parts(kind: CarKind) -> Vec<(CarPart, Section)> {
-    let f = kind.facts();
-    let h = f.half;
-    let side = |seat: u8, low: f32, high: f32, z: f32, long: f32| {
-        let x = (h.x - THIN * 0.5).copysign(f.seats[usize::from(seat)].x);
-        (CarPart::Door(seat), Section::square(Vec3::new(x, (low + high) / 2.0, z), Vec3::new(THIN, (high - low) / 2.0, long / 2.0)))
-    };
-    let put = |part: CarPart, at: [f32; 3], half: [f32; 3]| (part, Section::square(at.into(), half.into()));
-    match kind {
-        CarKind::Hatch => vec![
-            side(0, 0.40, 1.44, -0.16, 1.06), side(1, 0.40, 1.44, -0.16, 1.06), side(2, 0.40, 1.44, 0.86, 0.90), side(3, 0.40, 1.44, 0.86, 0.90),
-            put(CarPart::Back, [0.0, 0.92, 1.86], [0.76, 0.52, 0.12]), put(CarPart::Cap, [h.x, 0.70, 1.52], [THIN, 0.10, 0.10]), put(CarPart::Bonnet, [0.0, 0.78, -1.34], [0.80, 0.08, 0.52]),
-        ],
-        CarKind::Pickup => vec![
-            side(0, 0.52, 1.78, -0.42, 1.06), side(1, 0.52, 1.78, -0.42, 1.06), side(2, 0.62, 1.14, 1.10, 1.50), side(3, 0.62, 1.14, 1.10, 1.50),
-            put(CarPart::Back, [0.0, 0.86, 2.42], [0.92, 0.27, THIN]), put(CarPart::Cap, [h.x, 0.88, 2.08], [THIN, 0.11, 0.11]), put(CarPart::Bonnet, [0.0, 0.98, -1.62], [0.90, 0.08, 0.72]),
-        ],
-        CarKind::Van => vec![
-            side(0, 0.56, 2.00, -1.40, 1.10), side(1, 0.56, 2.00, -1.40, 1.10), side(2, 0.56, 1.98, 0.30, 1.40), side(3, 0.56, 1.98, 0.30, 1.40),
-            put(CarPart::Back, [0.0, 1.26, 2.52], [0.96, 0.78, THIN]), put(CarPart::Cap, [h.x, 0.92, 1.72], [THIN, 0.11, 0.11]), put(CarPart::Bonnet, [0.0, 1.16, -2.28], [0.92, 0.10, 0.26]),
-        ],
-        CarKind::Truck => vec![
-            side(0, 0.80, 2.64, -2.72, 1.60), side(1, 0.80, 2.64, -2.72, 1.60), side(2, 0.96, 1.72, 0.90, 2.40), side(3, 0.96, 1.72, 0.90, 2.40),
-            put(CarPart::Back, [0.0, 1.36, 3.58], [1.12, 0.36, THIN]), put(CarPart::Cap, [h.x, 0.86, -1.30], [THIN * 1.4, 0.14, 0.14]), put(CarPart::Bonnet, [0.0, 1.10, -3.68], [0.74, 0.36, 0.10]),
-        ],
-        CarKind::Bike => vec![
-            put(CarPart::Door(0), [0.0, 0.84, 0.20], [0.15, 0.10, 0.24]), put(CarPart::Door(1), [0.0, 0.86, 0.68], [0.14, 0.08, 0.20]),
-            put(CarPart::Back, [0.0, 0.62, 0.92], [0.14, 0.12, 0.10]), put(CarPart::Cap, [0.0, 0.99, -0.20], [0.10, 0.05, 0.16]), put(CarPart::Bonnet, [0.0, 0.46, 0.0], [0.16, 0.18, 0.20]),
-        ],
+    let thick = |half: Vec3| half.max(Vec3::splat(THIN));
+    let mut all: Vec<_> = kind.doors().iter().map(|d| (CarPart::Door(d.seat), Section::square(d.mid, thick(d.half)))).collect();
+    for (part, is) in [(CarPart::Back, Lid::Back), (CarPart::Cap, Lid::Cap), (CarPart::Bonnet, Lid::Bonnet)] {
+        // One of two leaves is one thing all the same.
+        let mut leaves = kind.panels().iter().filter(|p| p.part == is);
+        let Some(first) = leaves.next() else { continue };
+        let (lo, hi) = leaves.fold((first.mid - first.half, first.mid + first.half), |(lo, hi), p| (lo.min(p.mid - p.half), hi.max(p.mid + p.half)));
+        // On a bike it is all that hangs there, and not only the lid of it.
+        let (lo, hi) = if kind == CarKind::Bike && part == CarPart::Back { (lo.min(BAGS[0]), hi.max(BAGS[1])) } else { (lo, hi) };
+        all.push((part, Section::square((lo + hi) / 2.0, thick((hi - lo) / 2.0))));
     }
+    all
 }
 
 /// Whether two seats are in one space, so that one gets from one to the other without getting out.
-pub fn one_space(kind: CarKind, a: u8, b: u8) -> bool {
-    /// The first seat that is out in the open, behind the cab.
-    const BED: u8 = 2;
-    match kind { CarKind::Pickup | CarKind::Truck => (a < BED) == (b < BED), CarKind::Hatch | CarKind::Van | CarKind::Bike => true }
-}
+pub fn one_space(kind: CarKind, a: u8, b: u8) -> bool { a == b || kind.beside(a).any(|n| n == b) }
 
 impl Car {
     /// Where a part of it is now.

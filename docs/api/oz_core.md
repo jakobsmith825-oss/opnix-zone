@@ -2215,6 +2215,24 @@ pub struct Row {
 A step as a list of branches shows it, newest first.
 
 
+## `oz_core::inside`
+
+How far one solid thing is in another: for tests that want nobody's knee in a door. Both are the parts
+models are made of, as they are drawn, so that what is tested is what is seen.
+
+```rust
+pub fn depth(a: &Part, b: &Part) -> f32
+```
+
+Metres one of them would have to be moved to be clear of the other; nothing or less when it is.
+
+```rust
+pub fn deepest(a: &[Part], b: &[Part]) -> Option<(usize, usize, f32)>
+```
+
+The two that are deepest in each other, of all the pairs of two things, and how deep that is.
+
+
 ## `oz_core::kit`
 
 A ready-made arsenal any game can start from.

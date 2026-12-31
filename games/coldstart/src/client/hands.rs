@@ -1,7 +1,7 @@
 //! One's own two hands, and what is in them: how it is held, brought up to the eye, fired, reloaded,
 //! swung and put away.
 
-use super::{Play, easel::{Easel, key}, fists, props, sky::Eye};
+use super::{Play, easel::{Easel, key}, fists, props, riders::{self, Shown}, sky::Eye};
 use crate::{
     data::{blades::{BladeKind, Path}, guns::{Gun, GunSeed}},
     sim::{Game, arms::SWAP, bag::Item, body::{Do, Hand}},
@@ -96,20 +96,61 @@ pub struct Feel {
     flash: f32,
     lower: f32,
     pub sway_level: f32,
+    /// Which way they look who sit in something, as it is drawn: to the left, and up.
+    pub looks: Vec2,
 }
 
-/// A hand on the wheel or round a handle.
-fn palm(side: f32) -> BlockModel {
-    let mut hand = BlockModel::new().cube(P::Dark, [side * 0.034, -0.005, 0.02], [0.03, 0.095, 0.085]).cube(P::Bone, [side * 0.051, 0.0, 0.025], [0.008, 0.06, 0.055]);
-    for i in 0..4 {
-        let y = 0.032 - i as f32 * 0.024;
-        hand = hand.cube(P::Bone, [side * 0.026, y, -0.032], [0.03, 0.02, 0.03]).cube(P::Dark, [-side * 0.006, y, -0.044], [0.05, 0.019, 0.019]).cube(P::Bone, [-side * 0.031, y, -0.026], [0.018, 0.018, 0.032]);
-    }
-    hand.segment(P::Bone, [side * 0.026, 0.045, 0.03], [-side * 0.008, 0.052, -0.012], 0.022)
+/// The gun that is in one's hands.
+fn in_hand(game: &Game) -> Option<&crate::data::guns::Gun> {
+    let Hand::Gun(n) = game.hero.life.hand else { return None };
+    game.hero.built[usize::from(n)].as_ref()
 }
-/// A forearm from the wrist back along +Z, in one's own colours.
-fn sleeve(cloth: P) -> BlockModel {
-    BlockModel::new().cube(P::Iron, [0.0, 0.0, 0.05], [0.06, 0.06, 0.1]).cube(P::Bone, [0.0, 0.0, 0.14], [0.085, 0.085, 0.1]).cube(cloth, [0.0, 0.0, 0.38], [0.11, 0.11, 0.42]).cube(cloth, [0.0, 0.0, 0.2], [0.125, 0.125, 0.05]).cube(P::Walnut, [0.0, 0.0, 0.1], [0.09, 0.09, 0.02])
+
+/// Whoever plays, if they sit in something: held just as everybody else sees them.
+pub fn aboard(game: &Game, rolling: &super::glide::Rolling, f: &Feel) -> Option<Shown> {
+    let (h, (_, seat)) = (&game.hero, game.hero.seat?);
+    if h.down.is_some() { return None }
+    let gun = in_hand(game).filter(|_| seat != 0).map(|g| {
+        let whole = g.stats.reload / game.reload_haste().max(0.1);
+        (riders::held(g).0, riders::Works { kick: Vec2::new(0.036, 0.040) * f.kick.recoil, load: h.arms.reload.map(|t| (t / whole.max(0.1)).clamp(0.0, 1.0)) })
+    });
+    Some(riders::shown(rolling, game.my_car()?, game.me, seat, f.looks, gun))
+}
+
+/// One's own body in a car, without the head one looks out of, and what it holds.
+fn rides(game: &Game, outside: bool, eye: &Eye, f: &mut Feel, s: &Shown, easel: &mut Easel, meshes: &mut Assets<Mesh>) {
+    let h = &game.hero;
+    let gun = s.gun.and_then(|t| in_hand(game).map(|g| (t, g)));
+    if let Some((t, gun)) = gun { f.muzzle = t.transform_point(Vec3::new(0.0, 0.03, -muzzle_distance(&gun.def, &gun.parts) - 0.05)) }
+    // Seen from outside it is drawn with everybody else.
+    if outside { return }
+    if let Some((_, gun)) = gun && gun.has_tube() && h.arms.aim > super::hud::THROUGH_TUBE { f.muzzle = eye.at + eye.dir() * 1.5 - Vec3::Y * 0.12; return }
+    static MINE: std::sync::Mutex<Option<(u8, u8, crate::data::bodies::Body)>> = std::sync::Mutex::new(None);
+    let paint = h.life.paint;
+    let Ok(mut mine) = MINE.lock() else { return };
+    if mine.as_ref().is_none_or(|m| (m.0, m.1) != (paint, game.me)) { *mine = Some((paint, game.me, super::ride::seated(&crate::data::bodies::person(paint, riders::looks_of(game.me))))) }
+    let Some((.., body)) = &*mine else { return };
+    riders::body(easel, meshes, body, key("oneself in a car"), key(("oneself in a car", paint, game.me)), s, &s.rides.stance, false);
+    let Some((t, gun)) = gun else { return };
+    let (load, haste) = (h.arms.reload, game.reload_haste().max(0.1));
+    let k = load.map(|t| (t / (gun.stats.reload / haste).max(0.1)).clamp(0.0, 1.0));
+    // Its pieces go as they do on foot, but for the magazine: that is where the hand is that takes it.
+    if f.held.is_none_or(|(seed, _)| seed != gun.seed) { f.held = Some((gun.seed, holds_of(gun))) }
+    let Some((_, on)) = f.held else { return };
+    let (w, out) = (handling::works(&gun.def, k, h.arms.empty, f.kick.cycle), riders::loads(k).1);
+    for part in 0..4 {
+        let place = match part { 1 => Placed::at(Vec3::new(0.0, -0.36, 0.05) * out), 2 => w.action(&on), 3 if handling::breaks_open(&gun.def) => w.barrels(&on), 3 => continue, _ => Placed::IDENTITY };
+        easel.light(meshes, key(("gun in hand", part)), key(("gun part", gun.seed, part)), t * Transform::from_translation(place.at).with_rotation(place.turn), || props::gun_part(gun, part));
+    }
+    flashes(gun, h.arms.shots, eye, f, easel, meshes);
+}
+
+/// The fire before the muzzle.
+fn flashes(gun: &crate::data::guns::Gun, shots: u32, eye: &Eye, f: &Feel, easel: &mut Easel, meshes: &mut Assets<Mesh>) {
+    if f.flash <= 0.0 { return }
+    let p = if gun.element == crate::data::stuff::Element::None { P::Spark } else { gun.element.paint() };
+    let s = (0.06 + 0.12 * f.flash) * if shots.is_multiple_of(2) { 1.0 } else { 1.3 } * (f32::from(gun.stats.muzzle_flash) / 100.0).clamp(0.25, 1.0);
+    easel.light(meshes, key("flash"), key(("shard", p)), Transform { translation: f.muzzle, rotation: eye.turn * Quat::from_rotation_z(shots as f32 * 2.4), scale: Vec3::new(s, s, s * 2.8) }, move || BlockModel::new().shard(p, [0.0; 3], [1.0; 3]));
 }
 
 /// One round for this gun, or the two of one that breaks open, lying ahead.
@@ -198,36 +239,24 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     if h.on_ground && f.fell < -3.0 { f.land.velocity += (-f.fell / 9.0).min(1.3) * 22.0 }
     f.fell = if h.on_ground { 0.0 } else { h.vel.y };
     let land = f.land.update(0.0, 150.0, 0.55, dt);
-    let busy = play.film.camera.is_some() || game.task.is_some() || h.emote.is_some() || h.rides.is_some() || h.perch.is_some() || game.fiddle.is_some() || play.pages_open() || h.down.is_some() || h.resting || h.seat.is_some_and(|s| s.1 == 0);
+    let busy = play.film.camera.is_some() || game.task.is_some() || h.emote.is_some() || h.rides.is_some() || h.perch.is_some() || game.fiddle.is_some() || play.pages_open() || h.down.is_some() || h.resting;
     f.lower += (f32::from(u8::from(busy)) - f.lower) * (1.0 - (-10.0 * dt).exp());
     let root = Transform::from_translation(eye.at).with_rotation(eye.turn);
     let cloth = crate::data::bodies::PAINTS[usize::from(h.life.paint) % 8];
-    let arm = |easel: &mut Easel, meshes: &mut Assets<Mesh>, side: usize, grip: Transform, elbow: Vec3| {
-        let s = if side == 0 { -1.0 } else { 1.0 };
-        easel.light(meshes, key(("palm", side)), key(("palm", side)), root * grip, || palm(s));
-        let wrist = grip.transform_point(Vec3::new(0.0, 0.0, 0.05));
-        let way = (elbow - wrist).normalize_or(Vec3::Z);
-        easel.light(meshes, key(("sleeve", side)), key(("sleeve", cloth)), root * Transform { translation: wrist, rotation: Quat::from_rotation_arc(Vec3::Z, way), scale: grip.scale }, || sleeve(cloth));
-    };
-    // From outside one is seen whole, and has no loose arms.
-    if play.outside { return }
-    if h.seat.is_some_and(|s| s.1 == 0) {
-        // Both hands on the wheel.
-        let Some(c) = game.my_car() else { return };
-        let bike = c.kind == crate::sim::chunk::CarKind::Bike;
-        let lies = play.rolling.lies(c);
-        let mid = lies.out(if bike { props::FORK_AT + Vec3::Y * props::BARS_HIGH } else { crate::sim::car::Car::wheel_at(c.kind) });
-        let (yaw, back) = (lies.turned(), eye.turn.inverse());
-        for side in 0..2 {
-            let s = if side == 0 { -1.0 } else { 1.0 };
-            let a = -c.steer * 1.6;
-            let off = if bike { Quat::from_rotation_y(-c.steer * super::actors::BARS_TURN) * Vec3::new(s * props::GRIPS, 0.03, 0.06) } else { Quat::from_rotation_x(-0.45) * Quat::from_rotation_z(a) * Vec3::new(s * 0.18, 0.03, 0.0) };
-            let at = back * (mid + yaw * off - eye.at);
-            let turned = back * yaw * Quat::from_rotation_x(0.2) * Quat::from_rotation_z(if bike { 0.0 } else { a - s * 0.3 });
-            arm(easel, meshes, side, Transform { translation: at, rotation: turned, scale: Vec3::splat(0.8) }, at + back * (yaw * Vec3::new(s * 0.12, -0.24, 0.5)));
+    // In a car one has all of oneself, just as others see it.
+    if h.seat.is_some() && let Some(gun) = in_hand(game) && h.arms.shots != f.shots {
+        if f.shots != 0 || h.arms.shots == 1 {
+            f.kick.shot(oz_core::arsenal::shot_kick(gun.def.class, gun.stats.recoil, 1.0, h.arms.aim > 0.6), h.arms.shots);
+            f.flash = 1.0;
         }
+        f.shots = h.arms.shots;
+    }
+    if let Some(s) = aboard(game, &play.rolling, f) {
+        rides(game, play.outside || play.film.camera.is_some(), &eye, f, &s, easel, meshes);
         return;
     }
+    // From outside one is seen whole, and has no loose arms.
+    if play.outside { return }
     if f.lower > 0.98 { return }
     let aim = play.aims;
     let idle = 1.0 - aim;
@@ -388,11 +417,7 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     }
     let long = muzzle_distance(def, &gun.parts);
     f.muzzle = (root * t).transform_point(Vec3::new(0.0, 0.03, -long - 0.05));
-    if f.flash > 0.0 {
-        let p = if gun.element == crate::data::stuff::Element::None { P::Spark } else { gun.element.paint() };
-        let s = (0.06 + 0.12 * f.flash) * if h.arms.shots.is_multiple_of(2) { 1.0 } else { 1.3 } * (f32::from(gun.stats.muzzle_flash) / 100.0).clamp(0.25, 1.0);
-        easel.light(meshes, key("flash"), key(("shard", p)), Transform { translation: f.muzzle, rotation: eye.turn * Quat::from_rotation_z(h.arms.shots as f32 * 2.4), scale: Vec3::new(s, s, s * 2.8) }, move || BlockModel::new().shard(p, [0.0; 3], [1.0; 3]));
-    }
+    flashes(gun, h.arms.shots, &eye, f, easel, meshes);
     // The case goes out to the right when the action opens: at once, or when somebody works it.
     if f.case && (!handling::worked_by_hand(def) || f.kick.cycle < OPENS) {
         f.case = false;

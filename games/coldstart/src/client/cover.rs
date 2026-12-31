@@ -15,10 +15,8 @@ pub fn camp() -> BlockModel {
     let mut m = BlockModel::new().cylinder(P::Dark, [0.0, 0.05, 0.0], [5.9, 0.1, 5.9]).cylinder(P::Slate, [0.0, 0.11, 0.0], [5.3, 0.03, 5.3]);
     for (x, z) in [(-1.6, 1.9), (0.3, 1.9), (2.0, 1.4)] { m = m.cube(P::Mustard, [x, 0.13, z], [0.9, 0.01, 0.12]) }
     let kind = CarKind::Pickup;
-    let mut car = props::car(kind, P::Teal, true);
-    let (wheels, r, w) = props::wheels(kind);
-    for at in wheels { car = car.merged(&props::wheel(r, w), at.to_array()) }
-    turned(m, &car, Vec3::new(0.0, 0.12 + kind.facts().half.y, -1.35), Quat::from_rotation_y(1.42), 0.86).merged(&props::works(Works::Fire, true), [0.1, 0.12, 0.75])
+    let car = super::vehicles::whole(kind, P::Teal, true);
+    turned(m, &car, Vec3::new(0.0, 0.12, -1.35), Quat::from_rotation_y(1.42), 0.86).merged(&props::works(Works::Fire, true), [0.1, 0.12, 0.75])
 }
 
 /// Joins something turned and made smaller.

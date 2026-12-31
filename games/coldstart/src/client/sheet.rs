@@ -216,7 +216,7 @@ pub fn gun_drawn(easel: &mut Easel, meshes: &mut Assets<Mesh>, who: u64, g: &Gun
     let Some((place, size)) = held.thing else { return };
     let t = |off: Vec3| Transform { translation: root.transform_point(place.at + place.turn * (off * size)), rotation: root.rotation * place.turn, scale: root.scale * size };
     if held.mag == Mag::In { easel.put(meshes, key((who, "hand")), key(("gun", g.seed)), t(Vec3::ZERO), || props::gun(g)); return }
-    for n in [0, 2] { easel.put(meshes, key((who, "hand", n)), key(("gun part", g.seed, n)), t(Vec3::ZERO), || props::gun_part(g, n)) }
+    for n in [0, 2, 3] { easel.put(meshes, key((who, "hand", n)), key(("gun part", g.seed, n)), t(Vec3::ZERO), || props::gun_part(g, n)) }
     if let Mag::Out(off) = held.mag { easel.put(meshes, key((who, "hand", 1_usize)), key(("gun part", g.seed, 1_usize)), t(off), || props::gun_part(g, 1)) }
 }
 

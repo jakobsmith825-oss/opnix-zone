@@ -75,7 +75,7 @@ pub enum Word {
 }
 
 fn sound(p: &Pose) -> bool {
-    p.at.is_finite() && p.vel.is_finite() && [p.yaw, p.pitch, p.health, p.aim, p.t, p.seen, p.noise].iter().all(|v| v.is_finite()) && p.at.abs().max_element() < 1.0e6
+    p.at.is_finite() && p.vel.is_finite() && [p.yaw, p.pitch, p.health, p.aim, p.t, p.seen, p.noise].iter().all(|v| v.is_finite()) && p.at.abs().max_element() < 1.0e6 && p.board.is_none_or(|b| b.k.is_finite() && b.yaw.is_finite() && b.spot.is_finite())
 }
 
 /// What is known of one of the guests.

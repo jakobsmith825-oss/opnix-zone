@@ -110,7 +110,7 @@ impl Grips {
         }
     }
     /// Where the other palm would lie, so far ahead.
-    fn below(&self, z: f32) -> Vec3 {
+    pub fn below(&self, z: f32) -> Vec3 {
         let n = (-z / SLICE).clamp(0.0, (self.under.len() - 1) as f32);
         let (i, k) = (n as usize, n.fract());
         let y = self.under[i] + (self.under[(i + 1).min(self.under.len() - 1)] - self.under[i]) * k;

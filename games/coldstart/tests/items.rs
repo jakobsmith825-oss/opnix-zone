@@ -808,6 +808,8 @@ fn a_car_takes_no_more_than_it_needs() {
     g.settle(0, Ask::Refuel { car: id, litres: 10.0 });
     g.settle(0, Ask::Refuel { car: 424_242, litres: 10.0 });
     assert_eq!(all_of(&g, Stuff::Fuel), 47, "ten for each");
+    // How worn one is when it is found is a matter of luck.
+    g.cars[0].parts = [1.0; PARTS.len()];
     for part in 0..PARTS.len() as u8 {
         let price = fix_price(usize::from(part));
         g.hero.life.bag = Bag::new();

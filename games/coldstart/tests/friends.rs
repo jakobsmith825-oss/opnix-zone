@@ -388,8 +388,10 @@ fn a_guest_gets_the_seat_they_looked_at_or_none() {
             let got = p.guest(1).hero.seat;
             assert_eq!(got, if taken { None } else { Some((id, seat)) }, "seat {seat}, taken {taken}");
             for g in [&p.host, &p.guests[0].0] { let seats = &car(g, id).unwrap().seats; assert_eq!(seats[usize::from(seat)], Some(if taken { 0 } else { 1 })); assert_eq!(seats.iter().flatten().count(), 1) }
+            // One sits down, and gets out again: both take their time.
+            p.turns(60);
             if taken { p.host.leave_car() } else { p.guest(1).leave_car() }
-            p.turns(8);
+            p.turns(90);
             assert!(car(&p.host, id).unwrap().seats.iter().all(Option::is_none));
         }
     }

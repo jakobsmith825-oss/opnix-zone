@@ -1,11 +1,11 @@
 //! Everybody and everything that moves or has been changed: asked for anew every frame, from what the
 //! rules say of them.
 
-use super::{Play, finds, pastimes, easel::{Easel, key}, fx::Fx, poses::{self, Falls, Grips, Hands, Held, Moves, Swing}, props, sheet, wrecks, treads::{Goes, Tread}, scene::{Beam, Shine}, sky::Eye};
+use super::{Play, finds, pastimes, easel::{Easel, key}, fx::Fx, poses::{self, Falls, Grips, Hands, Held, Moves, Swing}, props, riders, vehicles, sheet, wrecks, treads::{Goes, Tread}, scene::{Beam, Shine}, sky::Eye};
 use crate::{
     data::{blades::Path, bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, guns::{Gun, GunKind, GunSeed, Maker}, fits::Worked, lore::Scene, rig, recipes::Works, stuff::{Element, Rare, Stuff}},
     sim::{
-        Game, body::flat, shown, car::{Car, Lies}, chunk::{CarKind, Job}, director::{Event, Stage},
+        Game, body::flat, shown, car::Car, chunk::{CarKind, Job}, director::{Event, Stage},
         arrive::Comes, foe::{Foe, Mood, Side, turn}, game::{EMOTES_FROM, Mate, News, Pose, ShotKind, Whose}, loot::Loot, world::{CHUNK, chunk_of, train},
     },
 };
@@ -60,8 +60,9 @@ pub struct Cast {
     /// The world they are all in: what is remembered of one is of no use in another.
     seed: Option<u64>,
     gaits: HashMap<u64, Gait>,
+    /// For how long somebody has sat.
+    pub(super) sits: HashMap<u64, f32>,
     pub(super) bodies: HashMap<u64, Body>,
-    spin: HashMap<u32, f32>,
     doors: HashMap<(IVec2, u16), f32>,
     /// Bodies that are on their way.
     ahead: super::ahead::Ahead,
@@ -72,15 +73,15 @@ pub struct Cast {
     /// What lies about and has been seen.
     known: std::collections::HashSet<u32>,
     /// How each held itself a moment ago.
-    held: HashMap<u64, Stance>,
+    pub(super) held: HashMap<u64, Stance>,
     /// What stands by the road, and how much of it is there.
     by_road: HashMap<u32, (Event, f32)>,
     /// What came one's way, as it is shown.
     pub(super) meets: HashMap<u32, super::encounters::Shown>,
     /// Everybody on two legs, from one frame to the next.
-    people: HashMap<u64, Walker>,
+    pub(super) people: HashMap<u64, Walker>,
     /// How each gun is held.
-    grips: HashMap<GunSeed, (Gun, Grips)>,
+    pub(super) grips: HashMap<GunSeed, (Gun, Grips)>,
     /// Where the muzzle is of whoever aims, for what comes out of it.
     pub(super) muzzles: HashMap<u8, Vec3>,
     /// Which shots have been seen leaving a hand.
@@ -92,7 +93,7 @@ pub struct Cast {
 
 /// What is remembered of how somebody on two legs moves.
 #[derive(Clone, Copy, Default)]
-struct Walker {
+pub(super) struct Walker {
     tread: Tread,
     /// Eased: how much one runs, is crouched, aims, guards; how far what one holds is drawn; how much one was just kicked.
     runs: f32,
@@ -171,6 +172,10 @@ fn helped(game: &Game) -> Option<(u8, u8, f32)> {
 }
 
 impl Walker {
+    /// Somebody who held themself like that a moment ago, seeing to something that is no business of ours.
+    pub(super) fn was(stance: Stance, now: f32) -> Self { Self { last: stance, from: stance, fades: 1.0, seen: now, ..Self::default() } }
+    /// How they held themself.
+    pub(super) fn stance(&self) -> Stance { self.last }
     /// Goes on, and says how it goes. `legs` is how long they are next to those of somebody of 1.8 metres.
     #[allow(clippy::too_many_arguments)]
     fn goes(&mut self, game: &Game, g: &Gait, size: f32, legs: f32, home: [Vec2; 2], aloft: bool, drags: f32, near: bool, dt: f32, now: f32) -> Moves {
@@ -486,17 +491,8 @@ fn odd_stance(f: &Foe, g: &Gait, now: f32, n: usize) -> Stance {
     s
 }
 
-/// In a car, hands before one.
-fn seated() -> Stance { bodies::sits().set(ARM_L, 1.1, 0.1, 0.0).set(ARM_R, 1.1, -0.1, 0.0).set(FORE_L, 0.3, 0.0, 0.0).set(FORE_R, 0.3, 0.0, 0.0) }
-
 /// Where a lamp hangs on a chest: on the left, under the shoulder.
 const LAMP: Vec3 = Vec3::new(-0.145, 0.405, -0.172);
-
-/// On a bike: astride, leaning to the bars, or holding on to who does.
-fn rides(drives: bool) -> Stance {
-    let s = bodies::sits().set(LEG_L, 1.15, 0.0, -0.34).set(LEG_R, 1.15, 0.0, 0.34).set(SHIN_L, -1.5, 0.0, 0.0).set(SHIN_R, -1.5, 0.0, 0.0);
-    if drives { s.set(CHEST, -0.30, 0.0, 0.0).set(HEAD, 0.26, 0.0, 0.0).set(ARM_L, 1.25, 0.0, -0.22).set(ARM_R, 1.25, 0.0, 0.22).set(FORE_L, 0.25, 0.0, 0.0).set(FORE_R, 0.25, 0.0, 0.0) } else { s.set(CHEST, -0.12, 0.0, 0.0).set(ARM_L, 0.8, 0.0, -0.1).set(ARM_R, 0.8, 0.0, 0.1) }
-}
 
 /// The gun such a one carries: always the same for the same one.
 fn carried_gun(f: &Foe) -> GunSeed {
@@ -984,31 +980,27 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
             }
         }
         cast.bodies.entry(looks).or_insert_with(|| bodies::person(m.paint, u32::from(m.id) * 2 + 1));
-        let (mut at, mut yaw, mut sits) = (g.at, g.yaw, None);
-        let mut bike = None;
-        if let Some((id, seat)) = m.pose.seat && let Some(c) = game.cars.iter().find(|c| c.id == id) { let l = rolling.lies(c); if c.kind == CarKind::Bike { bike = Some(seat) } at = l.out(c.kind.facts().seats[usize::from(seat).min(c.kind.facts().seats.len() - 1)]) - Vec3::Y * 0.5; yaw = l.yaw; sits = Some(l.turned()) }
+        // Whoever has a seat is drawn as they sit in it.
+        let aboard = m.pose.seat.and_then(|(id, seat)| game.cars.iter().find(|c| c.id == id).map(|c| (c, seat)));
+        if let Some((c, seat)) = aboard.filter(|_| m.pose.down.is_none()) {
+            let at = riders::rider(easel, meshes, cast, rolling, c, m, seat, dt, now);
+            if m.pose.ember { shines.push(Shine { at: at + Vec3::Y * 1.2, rgb: [1.0, 0.55, 0.18], power: 1.5, reach: 16.0 }) }
+            continue;
+        }
+        if cast.sits.remove(&who).is_some() { cast.held.remove(&who); }
+        let (at, yaw) = (g.at, g.yaw);
         // Whoever comes along comes with a little light, and is not simply there.
         let here = if film.plays() || m.id == game.me { 1.0 } else { ((now - g.since) / JOINS).clamp(0.0, 1.0) };
         if here < 1.0 { fx.mote(at + Vec3::Y * 0.9, [1.0, 0.72, 0.36], dt * 60.0) }
-        let bank = if m.pose.seat.is_some() { 0.0 } else { g.bank() };
-        let root = Transform::from_translation(at).with_rotation(sits.unwrap_or(Quat::from_rotation_y(yaw) * Quat::from_rotation_z(bank))).with_scale(Vec3::splat(0.4 + 0.6 * smooth(here)));
-        let mut stance = Stance::default();
-        let mut held = None;
-        if m.pose.seat.is_some() {
-            // How one sits, and gets in and out, is seen to elsewhere.
-            stance = cast.eased(who, match bike { Some(seat) if m.pose.down.is_none() => rides(seat == 0), _ => seated() }, EASES, dt);
-            if let Some(w) = cast.people.get_mut(&who) { *w = Walker { last: stance, seen: now, ..Walker::default() } }
-        } else {
-            cast.held.remove(&who);
-            if let Some(s) = m.pose.gun { cast.grips.entry(s).or_insert_with(|| { let g = s.build(); let at = Grips::of(&g); (g, at) }); }
-            let grips = m.pose.gun.and_then(|s| cast.grips.get(&s)).map(|g| &g.1);
-            let h = mate_goes(cast.people.entry(who).or_default(), &cast.bodies[&looks], game, &m.pose, &g, grips, role, dt, now);
-            stance.clone_from(&h.stance);
-            held = Some(h);
-        }
+        let bank = g.bank();
+        let root = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw) * Quat::from_rotation_z(bank)).with_scale(Vec3::splat(0.4 + 0.6 * smooth(here)));
+        if let Some(s) = m.pose.gun { cast.grips.entry(s).or_insert_with(|| { let g = s.build(); let at = Grips::of(&g); (g, at) }); }
+        let grips = m.pose.gun.and_then(|s| cast.grips.get(&s)).map(|g| &g.1);
+        let h = mate_goes(cast.people.entry(who).or_default(), &cast.bodies[&looks], game, &m.pose, &g, grips, role, dt, now);
+        let stance = h.stance;
         let b = &cast.bodies[&looks];
         body(easel, meshes, b, who, looks, root, &stance);
-        if let Some(h) = &held && let Some((place, size)) = h.thing {
+        if let Some((place, size)) = h.thing {
             let w = cast.people.get(&who).copied().unwrap_or_default();
             let throws = w.threw.is_some() || matches!(m.pose.doing, THROWS | EATS);
             let blade = m.pose.blade.filter(|_| matches!(m.pose.doing, 1 | 3) || m.pose.gun.is_none());
@@ -1018,7 +1010,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
             } else if let Some(blade) = blade {
                 easel.put(meshes, key((who, "hand")), key(("blade", blade.kind, blade.rare)), Transform { translation: root.transform_point(place.at), rotation: root.rotation * place.turn, scale: root.scale * size }, || props::blade(blade.kind, blade.rare));
             } else if let Some((gun, grips)) = m.pose.gun.and_then(|s| cast.grips.get(&s)) {
-                sheet::gun_drawn(easel, meshes, who, gun, h, root);
+                sheet::gun_drawn(easel, meshes, who, gun, &h, root);
                 if w.aim > 0.75 { cast.muzzles.insert(m.id, root.transform_point(place.out(grips.muzzle * size))); }
             }
         }
@@ -1078,7 +1070,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
             easel.put(meshes, key(("floe", *id, i)), key("a floe"), Transform { translation: *at + place, rotation: turn, scale: Vec3::splat((long * 0.5 * there).max(0.01)) }, floe);
         }
     }
-    for c in game.cars.iter().filter(|c| near(c.at, eye.far + 20.0)) { car(game, cast, easel, meshes, (shines, beams), fx.as_mut(), c, game.is_sinking(c), rolling.lies(c), dt, now) }
+    for c in game.cars.iter().filter(|c| near(c.at, eye.far + 20.0)) { car(game, rolling, easel, meshes, (shines, beams), fx.as_mut(), c, game.is_sinking(c), dt, now) }
     for (i, (at, _)) in train::near(eye.at, game.clock).enumerate().filter(|(_, w)| near(w.0, eye.far + 30.0)) {
         let first = i == 0;
         easel.put(meshes, key(("train", i)), key(("train", first, i % 3)), Transform::from_translation(at), move || wagon(first, i));
@@ -1299,43 +1291,40 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
 }
 
 #[allow(clippy::too_many_arguments)]
-fn car(game: &Game, cast: &mut Cast, easel: &mut Easel, meshes: &mut Assets<Mesh>, (shines, beams): (&mut Vec<Shine>, &mut Vec<Beam>), fx: &mut Fx, c: &Car, sinks: bool, lies: Lies, dt: f32, now: f32) {
-    let who = key(("car", c.id));
+fn car(game: &Game, rolling: &super::glide::Rolling, easel: &mut Easel, meshes: &mut Assets<Mesh>, (shines, beams): (&mut Vec<Shine>, &mut Vec<Beam>), fx: &mut Fx, c: &Car, sinks: bool, dt: f32, now: f32) {
+    let lies = rolling.lies(c);
     let mine = game.hero.seat.is_some_and(|s| s.0 == c.id);
     let turned = lies.turned();
     let runs = c.runs() && c.seats[0].is_some();
     // It hums, but not round the ears of whoever looks out of it.
     let hum = if runs && !mine { Vec3::Y * 0.0015 * (now * 31.0).sin() } else { Vec3::ZERO };
     let root = Transform::from_translation(lies.at + hum).with_rotation(turned);
-    let worn = c.parts[3] < 0.5;
-    let paint = c.paint.paint();
-    easel.put(meshes, who, key(("car", c.kind, paint, worn)), root, || props::car(c.kind, paint, worn));
+    riders::car(easel, meshes, rolling, c, root);
     let bike = c.kind == CarKind::Bike;
-    let (wheels, r, w) = props::wheels(c.kind);
-    let spin = cast.spin.entry(c.id).or_default();
-    *spin = (*spin - c.pace() * dt / r).rem_euclid(TAU);
-    for (i, p) in wheels.iter().enumerate() {
-        let steer = if p.z < 0.0 { -c.steer * if bike { BARS_TURN } else { 0.45 } } else { 0.0 };
-        // That of a bike turns with its fork.
-        let p = if bike && p.z < 0.0 { props::FORK_AT + Quat::from_rotation_y(steer) * (*p - props::FORK_AT) } else { *p };
-        easel.put(meshes, key((who, i)), key(("wheel", (r * 100.0) as i32, (w * 100.0) as i32)), Transform { translation: root.transform_point(p), rotation: turned * Quat::from_rotation_y(steer) * Quat::from_rotation_x(*spin), scale: Vec3::ONE }, || props::wheel(r, w));
-    }
+    let (wheels, ..) = vehicles::wheels(c.kind);
     let f = c.kind.facts();
-    if bike {
-        easel.put(meshes, key((who, "bars")), key(("bars", paint)), Transform { translation: root.transform_point(props::FORK_AT), rotation: turned * Quat::from_rotation_y(-c.steer * BARS_TURN), scale: Vec3::ONE }, || props::bars(paint));
-    } else {
-        easel.light(meshes, key((who, "steer")), key("steering"), Transform { translation: root.transform_point(Car::wheel_at(c.kind)), rotation: turned * Quat::from_rotation_x(-0.45) * Quat::from_rotation_z(-c.steer * 1.6), scale: Vec3::ONE }, props::steering);
-    }
     // Water puts them out.
     if c.lamps && c.parts[2] > 0.08 && !sinks {
         // Two beams that cross the road far ahead, and a little of it spilt on what is near.
-        let (mid, aside) = props::lamps_at(c.kind);
-        let steer = if bike { Quat::from_rotation_y(-c.steer * BARS_TURN) } else { Quat::IDENTITY };
-        for s in [-1.0, 1.0] {
+        let (mid, aside) = vehicles::lamps_at(c.kind);
+        let steer = if bike { riders::lamps_turn(c, rolling) } else { Quat::IDENTITY };
+        for (n, s) in [-1.0, 1.0].into_iter().enumerate() {
+            // The glass of it burns: light comes from something.
+            if n == 0 || !bike {
+                let own = mid + Vec3::new(aside * s, 0.0, -0.012);
+                let own = if bike { vehicles::FORK_AT + steer * (own - vehicles::FORK_AT) } else { own };
+                easel.light(meshes, key(("lamp", c.id, n)), key(("cube", Paint::Glow)), root * Transform::from_translation(own).with_rotation(steer).with_scale(LAMP_GLASS), cube(Paint::Glow));
+            }
             beams.push(Beam { at: root.transform_point(mid + Vec3::new(aside * s, BEAM_HIGH - mid.y, 0.0)), turn: turned * steer * Quat::from_rotation_y(-s * BEAM_ASIDE) * Quat::from_rotation_x(-BEAM_DOWN), mine });
         }
         shines.push(Shine { at: root.transform_point(mid + Vec3::new(0.0, -0.15, -1.2)), rgb: [1.0, 0.86, 0.62], power: 0.05, reach: 7.0 });
         shines.push(Shine { at: root.transform_point(Vec3::new(0.0, f.half.y * 0.9, f.half.z + 1.8)), rgb: [1.0, 0.1, 0.06], power: 0.3, reach: 4.0 });
+    }
+    // Under the roof a small lamp burns for as long as somebody is in there: friends want to be seen, and the wheel.
+    if !bike && c.parts[2] > 0.08 && !sinks && c.seats.iter().enumerate().any(|(n, s)| s.is_some() && c.kind.place(n as u8).space.is_closed()) {
+        let at = Vec3::new(0.0, c.kind.cabin().roof - 0.02, c.kind.place(0).hips.z - 0.05);
+        easel.light(meshes, key(("cabin", c.id)), key(("cube", Paint::Glow)), root * Transform::from_translation(at).with_scale(Vec3::new(0.16, 0.022, 0.10)), cube(Paint::Glow));
+        shines.push(Shine { at: root.transform_point(at - Vec3::Y * 0.14), rgb: [1.0, 0.76, 0.48], power: CABIN_LAMP, reach: 2.6 });
     }
     if runs { fx.smoke(root.transform_point(Vec3::new(f.half.x * 0.5, 0.3, f.half.z + 0.1)), 0.09, 0.5, dt * if c.parts[0] < 0.4 { 14.0 } else { 4.0 }) }
     let pace = c.pace().abs();
@@ -1343,13 +1332,15 @@ fn car(game: &Game, cast: &mut Cast, easel: &mut Easel, meshes: &mut Assets<Mesh
     if pace > 5.0 { for p in wheels.iter().filter(|p| p.z > 0.0) { fx.thrown_up(ground, root.transform_point(Vec3::new(p.x, 0.05, p.z)), 0.16 + 0.2 * c.skids.min(1.0), dt * (pace * 0.35 + c.skids * 14.0), c.skids > 0.5) } }
 }
 
-/// Radians the bars of a bike turn at most.
-pub const BARS_TURN: f32 = 0.32;
 /// Metres over the road the light of lamps comes from, and radians they squint outward and look down. From as low as
 /// lamps are, all but the first metres of a road would stay dark while whoever stands on it is blinding.
 const BEAM_HIGH: f32 = 4.0;
 const BEAM_DOWN: f32 = 0.10;
 const BEAM_ASIDE: f32 = 0.12;
+/// How large what burns in a lamp is.
+const LAMP_GLASS: Vec3 = Vec3::new(0.12, 0.11, 0.012);
+/// How bright the lamp under a roof is: enough to know a face by, and not to take the night out of the windows.
+const CABIN_LAMP: f32 = 0.02;
 
 /// Black water a metre across, and the broken edge of the ice round it, hanging half into it.
 fn hole() -> BlockModel {
