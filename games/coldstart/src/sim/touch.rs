@@ -375,7 +375,7 @@ impl Game {
         };
         self.hero.at = t.out(to);
         (self.hero.vel, self.hero.on_ground, self.hero.crouch, self.hero.run) = (Vec3::ZERO, true, false, false);
-        for at in [SITTING] { if was < f32::from(at) && p.t >= f32::from(at) { self.lays_hand(p.spot, How::Sat(at)) } }
+        if was < f32::from(SITTING) && p.t >= f32::from(SITTING) { self.lays_hand(p.spot, How::Sat(SITTING)) }
         true
     }
     /// Whether somebody sits at the other end of it.

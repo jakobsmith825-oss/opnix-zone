@@ -31,6 +31,8 @@ const REACH: f32 = 2.6;
 /// How much what is only there to be touched counts against what is of use, and things that lie about for it.
 const TOUCHES: f32 = -0.12;
 const LIES: f32 = 0.12;
+/// Where something is buried: what lies on top of it can be picked up afterwards.
+const DUG: f32 = 0.4;
 /// Whoever is down comes before all else, and so does a hand held up.
 const FIRST: f32 = 1.5;
 
@@ -315,7 +317,7 @@ impl Game {
             self.car_meant(c, &mut l);
         }
         let leisure = self.at_leisure();
-        for at in &self.hoards { l.offer(Thing::Hoard(*at), Section::square(*at + Vec3::Y * 0.1, Vec3::new(0.6, 0.2, 0.6)), REACH + 0.6, LOW_MISS, 0.2) }
+        for at in &self.hoards { l.offer(Thing::Hoard(*at), Section::square(*at + Vec3::Y * 0.1, Vec3::new(0.6, 0.2, 0.6)), REACH + 0.6, LOW_MISS, DUG) }
         let here = chunk_of(eye);
         for x in -1..=1 {
             for z in -1..=1 {
@@ -480,6 +482,8 @@ impl Game {
     pub(super) fn use_step(&mut self, input: &Input, dt: f32) {
         if self.task.is_some() { self.task_step(input, dt); return }
         if self.work.is_some() { self.work_step(input, dt); return }
+        // One press gets out of a cabin or lets go of a rope, and does nothing else where one lands.
+        if self.hero.rides.is_some() && input.tap { self.rides_wheel(true, 0.0); return }
         let h = &mut self.hero;
         if h.resting && (input.tap || input.jump) { h.resting = false; return }
         if h.seat.is_none() && input.lamp { h.lamp = !h.lamp; self.cue(Cue::Lamp) }

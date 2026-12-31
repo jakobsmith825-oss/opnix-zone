@@ -493,7 +493,7 @@ fn outlines(play: &mut Play, frame: u32, more: &[f32]) {
     g.foes.retain(|f| !f.wild());
     g.events.clear();
     g.hero.life.health = g.hero.most();
-    if (frame - 1) % every != 0 { return }
+    if !(frame - 1).is_multiple_of(every) { return }
     let n = at(0, 0.0) as usize + ((frame - 1) / every) as usize;
     let parts: Vec<(CarKind, CarPart)> = KINDS.into_iter().flat_map(|k| car_parts(k).into_iter().map(move |p| (k, p.0))).collect();
     // Looks at the middle of a box from so far, from the side its front is on or else from any other; whether it is meant then.
@@ -532,6 +532,19 @@ fn outlines(play: &mut Play, frame: u32, more: &[f32]) {
         b.turn = Quat::from_rotation_y(out.x.atan2(out.z));
         let met = looks(g, b, &|t| matches!((t, part), (Thing::Car(..), CarPart::Door(_)) | (Thing::Boot(_), CarPart::Back) | (Thing::Cap(_), CarPart::Cap) | (Thing::Hood(_), CarPart::Bonnet)), foot);
         info!("{n}: {kind:?} {part:?}: {met}");
+        return;
+    }
+    // Last of all what goes on after a press: the needle, and work with its ring.
+    if n >= parts.len() + OUTLINED.len() + 4 {
+        if n == parts.len() + OUTLINED.len() + 4 { g.hero.needles = true; g.begin(crate::sim::deeds::Doing::Lock(IVec2::ZERO, u16::MAX)) } else {
+            g.task = None;
+            let id = g.new_id();
+            let mut c = Car::new(id, CarKind::Pickup, g.hero.at + Vec3::new(2.2, 0.0, 0.0), 0.0, 1.0);
+            c.fuel = 1.0;
+            g.cars.push(c);
+            g.hero.life.bag.put(crate::data::stuff::heap(crate::data::stuff::Stuff::Fuel, 30));
+            g.refuel(id);
+        }
         return;
     }
     g.cars.clear();

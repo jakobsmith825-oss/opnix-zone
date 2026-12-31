@@ -505,7 +505,7 @@ impl Game {
             self.ride();
             return;
         }
-        if self.rides_wheel(input.jump || input.dodge || input.tap, dt) || self.perches(input, dt) { return }
+        if self.rides_wheel(input.jump || input.dodge, dt) || self.perches(input, dt) { return }
         if input.go.length() > 0.4 || input.jump || input.dodge {
             self.hero.resting = false;
         }
