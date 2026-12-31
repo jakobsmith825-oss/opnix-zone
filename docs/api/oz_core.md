@@ -736,6 +736,45 @@ The sight line of the gun as [`assemble`] builds it with these parts: the rear n
 front post with iron sights, or the fitted optic's aim mark and axis.
 
 ```rust
+pub struct GripPlace {
+    pub at: Vec3,
+    pub rake: f32,
+    pub half: glam::Vec2,
+    pub trigger: Vec3,
+}
+```
+
+Where a gun is gripped: the middle of the grip, how it is raked (degrees about X), half of how wide and
+how deep it is, and the trigger blade. Must match what [`assemble`] builds; a test checks it does.
+
+```rust
+pub fn grip_place(def: &WeaponDef) -> GripPlace
+```
+
+The grip of the gun as [`assemble`] builds it.
+
+```rust
+pub fn post_grip(
+    def: &WeaponDef,
+    equipped: &[u8; SLOT_COUNT],
+) -> Option<(Vec3, glam::Vec2)>
+```
+
+The post a left hand closes round, if one stands out under the barrel: its middle, and half its width and depth.
+
+```rust
+pub const fn back() -> f32
+```
+
+Where the receiver ends and the stock begins, along any gun.
+
+```rust
+pub fn front(def: &WeaponDef) -> f32
+```
+
+Where the receiver ends and the barrel begins, along the gun.
+
+```rust
 pub fn assemble(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> BlockModel
 ```
 
@@ -1740,6 +1779,295 @@ pub fn starters() -> Vec<ForgeMap>
 ```
 
 Every starter map.
+
+
+## `oz_core::handling`
+
+How two hands hold a gun and work it: where the grip, the fore end, the magazine and the bolt of any
+gun are, where each hand is at every moment of a shot and a reload, how a gun kicks and comes back,
+and where it sits when the eye looks down its sights. One's own hands and those of a friend across the
+street ask the same functions, so the two cannot differ.
+
+Everything is in the space of the gun's model (+Y up, -Z ahead, the grip at the origin) unless it says
+otherwise.
+
+```rust
+pub const VIEW_SCALE: f32 = 0.62;
+```
+
+A gun in one's own hands is drawn smaller than life, so that it frames the view and does not fill it.
+
+```rust
+pub const HIP: Vec3 = Vec3::new(0.21, -0.19, -0.50);
+```
+
+Where a gun is held before the eye, and where a tube is: up on the right shoulder.
+
+```rust
+pub const SHOULDER: Vec3 = Vec3::new(0.27, -0.1, -0.24);
+```
+
+```rust
+pub const NEAR_CLEAR: f32 = 0.125;
+```
+
+Nearest the eye any part of a gun may come down the sights while still in view: just
+past the camera's 0.1 m near plane, so nothing is sliced open across the screen.
+
+```rust
+pub const EYE_RELIEF: [f32; 2] = [0.24, 0.28];
+```
+
+How close iron sights and an optic come to the eye when the gun allows it.
+
+```rust
+pub const VIEW_DEGREES: f32 = 70.0;
+```
+
+Degrees seen from top to bottom at the hip, for which guns are laid out.
+
+```rust
+pub struct Placed {
+    pub at: Vec3,
+    pub turn: Quat,
+}
+```
+
+A place, and how what is there is turned.
+
+* `pub const IDENTITY: Placed`
+* `pub fn new(at: Vec3, turn: Quat) -> Self` - There, and turned like that.
+* `pub fn at(at: Vec3) -> Self` - There, as it is.
+* `pub fn point(self, p: Vec3) -> Vec3` - Where a point of it is.
+* `pub fn then(self, on: Placed) -> Self` - Something placed on this.
+* `pub fn toward(self, to: Placed, k: f32) -> Self` - So far on the way to another place.
+
+```rust
+pub enum Grasp {
+    /// Round the grip, a finger at the trigger.
+    Trigger,
+    /// All the fingers round something that stands up: a grip, a magazine, the other hand.
+    Post,
+    /// Under something, the fingers up its far side and the thumb along the near one.
+    Under,
+    /// Over the top of something.
+    Over,
+    /// Something small between thumb and fingers: a round, the knob of a bolt.
+    Pinch,
+}
+```
+
+What a hand does with what it holds.
+
+```rust
+pub struct Held {
+    pub grasp: Grasp,
+    pub half: Vec2,
+    pub place: Placed,
+}
+```
+
+A hand that holds something: `half` is half of how wide that is, and half of how deep.
+
+```rust
+pub struct Holds {
+    /// The right hand, and where its finger finds the trigger, as the hand sees it.
+    pub grip: Held,
+    pub trigger: Vec3,
+    /// The left hand while the gun is only held.
+    pub fore: Held,
+    /// The left hand on the magazine, and where a single round goes in.
+    pub mag: Held,
+    pub port: Vec3,
+    /// What the hand works that readies the next round: the right one on a bolt, the left one over a slide.
+    pub action: Held,
+    /// What a lever turns about, and what the barrels of a gun that breaks open do.
+    pub hinge: Vec3,
+    /// How far ahead of the eye the sights are when aimed.
+    pub relief: f32,
+}
+```
+
+Where a gun is taken hold of, found once for each gun.
+
+* `pub fn of(def: &WeaponDef, equipped: &[u8; SLOT_COUNT], model: &BlockModel, sight: &SightLine) -> Self` - Those of the gun that `model` was assembled for.
+
+```rust
+pub fn breaks_open(def: &WeaponDef) -> bool
+```
+
+Whether this one is loaded by breaking it open.
+
+```rust
+pub fn has_lever(def: &WeaponDef) -> bool
+```
+
+Whether a lever under the grip works it.
+
+```rust
+pub fn worked_by_hand(def: &WeaponDef) -> bool
+```
+
+Whether somebody has to work it by hand after every shot.
+
+```rust
+pub fn has_slide(def: &WeaponDef) -> bool
+```
+
+Whether a hand over the top of it pulls it back: a pistol, but no revolver.
+
+```rust
+pub fn pieces(def: &WeaponDef, model: &BlockModel) -> [BlockModel; 4]
+```
+
+The pieces of a gun that move by themselves: what stands still, the magazine, the action, and the barrels
+of one that [`breaks_open`].
+
+```rust
+pub fn past_the_cheek(def: &WeaponDef, model: &BlockModel) -> BlockModel
+```
+
+The gun as whoever holds it sees it: without the stock, which goes past the cheek. A stock that is drawn
+all the same is what one looks at down the sights, and hides the hand at the grip. (What is a tube or
+has its magazine in its butt stays as it is.)
+
+```rust
+pub fn breech(def: &WeaponDef) -> f32
+```
+
+Where the barrels of a gun begin, along it.
+
+```rust
+pub const MAG_OUT: f32 = 0.12;
+```
+
+When, as a share of a reload, the magazine is out, the new one is home, and the action is let go.
+
+```rust
+pub const MAG_IN: f32 = 0.70;
+```
+
+```rust
+pub const RACKED: f32 = 0.86;
+```
+
+```rust
+pub const ROUND_IN: f32 = 0.62;
+```
+
+The share of a single round's time at which it is in.
+
+```rust
+pub const WORKED: f32 = 0.22;
+```
+
+The share of the time between two shots at which a pump or a bolt is heard.
+
+```rust
+pub struct Works {
+    /// How far the gun is brought round to be loaded, 0 to 1, and how it is tipped, lowered and rolled for it.
+    pub reload_pose: f32,
+    pub tilt: f32,
+    pub dip: f32,
+    pub roll: f32,
+    /// How far the magazine is out, and whether it is out of sight.
+    pub mag: Vec3,
+    pub mag_hidden: bool,
+    /// How far the action is back, and how far a lever is down.
+    pub slide: Vec3,
+    pub lever: f32,
+    /// How far barrels are dropped open.
+    pub open: f32,
+    /// A round on its way in.
+    pub shell: Option<Vec3>,
+}
+```
+
+Where everything that moves about a gun is, at a moment of a shot or a reload.
+
+* `pub fn action(&self, holds: &Holds) -> Placed` - The action as it stands, about its hinge.
+* `pub fn barrels(&self, holds: &Holds) -> Placed` - The barrels of a gun that breaks open, about theirs.
+
+```rust
+pub fn works(def: &WeaponDef, reload: Option<f32>, empty: bool, cycle: f32) -> Works
+```
+
+The mechanics of a gun: `reload` is how far a reload is (0 to 1), `empty` whether it was begun with
+nothing in the gun, and `cycle` goes from 1 at a shot to 0 when the next can be fired.
+
+```rust
+pub fn left_hand(
+    def: &WeaponDef,
+    holds: &Holds,
+    w: &Works,
+    reload: Option<f32>,
+    empty: bool,
+) -> Held
+```
+
+Where the left hand is at that moment.
+
+```rust
+pub fn right_hand(
+    def: &WeaponDef,
+    holds: &Holds,
+    w: &Works,
+    reload: Option<f32>,
+    empty: bool,
+    cycle: f32,
+) -> Held
+```
+
+Where the right hand is: on the grip, unless there is a bolt to work, a lever or the handle of an empty gun.
+
+```rust
+pub struct Kick {
+    /// How far back and up the gun is thrown.
+    pub recoil: f32,
+    /// Twisted, in radians, and shoved aside, in metres.
+    pub roll: f32,
+    pub side: f32,
+    /// How far the view widens.
+    pub wide: f32,
+    /// 1 at a shot, and 0 when the next one can be fired.
+    pub cycle: f32,
+}
+```
+
+What a shot does to a gun in the hands, and how it dies away. Every shot is a little different.
+
+* `pub fn shot(&mut self, strength: f32, count: u32)` - The `count`-th shot goes off, as hard as [`crate::arsenal::shot_kick`] says.
+* `pub fn settle(&mut self, dt: f32, interval: f32)` - It dies away for `dt` seconds; `interval` lies between two shots of this gun.
+
+```rust
+pub struct Climb { /* private fields */ }
+```
+
+Where the aim goes while a gun fires: each shot climbs, a burst climbs harder and wanders to the sides in a
+way that can be learned, and what was not pulled down by hand comes back partly by itself.
+
+* `pub fn shot(&mut self, kick: f32, seed: f32)` - A shot that kicks so hard; `seed` tells one gun's way of wandering from another's.
+* `pub fn step(&mut self, dt: f32) -> Vec2` - How far the aim moves in the next `dt` seconds: to the side and up, in radians.
+* `pub fn pulled(&mut self, down: f32)` - Whoever aims pulled it down by so much themself.
+
+```rust
+pub fn eye_relief(model: &BlockModel, sight: &SightLine) -> f32
+```
+
+How far ahead of the eye a gun's rear sight (or optic) sits when aimed: as close as
+[`EYE_RELIEF`] wants unless some part of it (a stock's comb, a carry handle, a charging
+handle) would then come nearer the eye than [`NEAR_CLEAR`] inside the view; then just
+far enough out that it does not. A stock passes below and behind the eye; on screen it
+must not be cut off by the near plane.
+
+```rust
+pub fn aimed(sight: &SightLine, relief: f32) -> Placed
+```
+
+Where the gun sits fully aimed, in camera space: its sight line (the rear notch and the
+front post, or the optic's axis) along the camera's forward axis, so the post's tip, the
+dot or the lens centre is on the screen centre and the barrel runs straight away from
+the eye, with the rear sight `relief` metres ahead of it (see [`eye_relief`]).
 
 
 ## `oz_core::history`

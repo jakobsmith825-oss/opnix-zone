@@ -130,8 +130,8 @@ fn draw(sound: Sound, take: u32) -> Vec<i16> {
             t.grains(0.0, 0.12, 12, (2600.0, 7600.0), (0.001, 0.004), 0.4).drive(1.8);
             t.done(0.85)
         }
-        Sound::Tail(size, space) => return shared(Sfx::Tail(size), take, space, TAIL_PEAK),
-        Sound::Crack => return shared(Sfx::Crack, take, Space::Open, 0.7),
+        Sound::Tail(size, space) => shared(Sfx::Tail(size), take, space, TAIL_PEAK),
+        Sound::Crack => shared(Sfx::Crack, take, Space::Open, 0.7),
         Sound::Casing => {
             let mut t = Tape::new(0.5, seed);
             let hz = d.range(3300.0, 4600.0);

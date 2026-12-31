@@ -185,6 +185,7 @@ scripts and co-op, without a screen. The design is in `docs/GOS_ENGINE.md`.
 * [`oz_core::forge::file`](oz_core.md#oz_coreforgefile): Forged maps as text files: one line per setting, then one line per object.
 * [`oz_core::forge::props`](oz_core.md#oz_coreforgeprops): The prop catalogue: everything that can be placed in Forge, made from primitives.
 * [`oz_core::forge::starters`](oz_core.md#oz_coreforgestarters): Maps to start from: played as they are, or opened in Forge and taken apart to see how a map with every kind of place in it is made.
+* [`oz_core::handling`](oz_core.md#oz_corehandling): How two hands hold a gun and work it: where the grip, the fore end, the magazine and the bolt of any gun are, where each hand is at every moment of a shot and a reload, how a gun kicks and comes back, and where it sits when the eye looks down its sights. One's own hands and those of a friend across the street ask the same functions, so the two cannot differ.
 * [`oz_core::history`](oz_core.md#oz_corehistory): Undo that never forgets: going back and doing something else starts a new branch, and the old one stays there to return to.
 * [`oz_core::kit`](oz_core.md#oz_corekit): A ready-made arsenal any game can start from.
 * [`oz_core::kit::gun`](oz_core.md#oz_corekitgun): Index of each kit gun in [`standard_guns`].
