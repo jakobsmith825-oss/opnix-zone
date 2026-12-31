@@ -3,7 +3,7 @@
 
 use super::{Play, finds, pastimes, easel::{Easel, key}, fx::Fx, poses::{self, Falls, Grips, Hands, Held, Moves, Swing}, props, sheet, treads::{Goes, Tread}, scene::{Beam, Shine}, sky::Eye};
 use crate::{
-    data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, guns::{Gun, GunKind, GunSeed, Maker}, fits::Worked, lore::Scene, rig, recipes::Works, stuff::{Element, Rare, Stuff}},
+    data::{blades::Path, bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, guns::{Gun, GunKind, GunSeed, Maker}, fits::Worked, lore::Scene, rig, recipes::Works, stuff::{Element, Rare, Stuff}},
     sim::{
         Game, body::flat, shown, car::{Car, Lies}, chunk::{CarKind, Job}, director::{Event, Stage},
         arrive::Comes, foe::{Foe, Mood, Side, turn}, game::{EMOTES_FROM, Mate, News, Pose, ShotKind, Whose}, loot::Loot, world::{CHUNK, chunk_of, train},
@@ -133,7 +133,7 @@ const STAYS_UP: f32 = 1.2;
 const DRAWS_IN: f32 = 0.28;
 const THROWS_IN: f32 = 0.75;
 /// What share of a throw is over when the thing leaves the hand.
-const LEAVES_HAND: f32 = 0.52;
+const LEAVES_HAND: f32 = 0.55;
 /// Seconds from one sort of doing to another.
 const FADES: f32 = 0.22;
 /// Seconds getting up takes to be seen, after somebody is up.
@@ -230,6 +230,24 @@ impl Cast {
         g.phase += g.steps() * dt * stride;
         g.seen = now;
         *g
+    }
+
+    /// Somebody one meets: as they stand while they stand, on their own feet while they go. `looks` is whose body, and
+    /// `size` how much larger it is drawn than it is made.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn walks(&mut self, game: &Game, who: u64, looks: u64, g: &Gait, still: Stance, size: f32, dt: f32, now: f32) -> Stance {
+        let goes = g.pace > 0.35;
+        let s = self.eased(who, if goes { bodies::stands() } else { still }, 12.0, dt);
+        let b = &self.bodies[&looks];
+        let w = self.people.entry(who).or_default();
+        let on = w.goes(game, g, b.size * size, rig::long(b, rig::Limb::FootL) * size / LEG, poses::EASY, false, 0.0, true, dt, now);
+        ease(&mut w.guard, f32::from(u8::from(goes)), EASES, dt);
+        // Whoever sits, lies or kneels has feet of their own.
+        if s.up.y.abs() > 0.06 && w.guard < 0.5 { return s }
+        let c = poses::carries(&on);
+        let mut s = s.toward(&Stance { up: s.up.lerp(c.up, w.guard), ..c }, w.guard);
+        poses::stands_on(b, &mut s, &on.soles);
+        s
     }
 
     /// The stance they get to this frame, from the one they had.
@@ -350,7 +368,8 @@ fn foe_stance(f: &Foe, now: f32) -> Stance {
         Mood::Wind => {
             let k = smooth((t / a.map_or(0.6, |a| a.wind)).clamp(0.0, 1.0) * 1.15);
             let up = match a.map(|a| a.how) {
-                Some(How::Slam(_)) => s.set(ARM_L, 3.0, 0.0, -0.1).set(ARM_R, 3.0, 0.0, 0.1).set(FORE_L, 0.3, 0.0, 0.0).set(FORE_R, 0.3, 0.0, 0.0).set(CHEST, 0.35, 0.0, 0.0).set(HEAD, -0.2, 0.0, 0.0),
+                // Blows are worked out from the shoulder: see `poses::bare_hands`.
+                Some(How::Slam(_)) => s,
                 Some(How::Lunge(_)) => { let mut s = s.set(HIPS, -0.35, 0.0, 0.0).set(ARM_L, -0.7, 0.0, -0.3).set(ARM_R, -0.7, 0.0, 0.3).set(LEG_L, 0.9, 0.0, 0.0).set(SHIN_L, -1.2, 0.0, 0.0).set(LEG_R, 0.5, 0.0, 0.0).set(SHIN_R, -1.2, 0.0, 0.0).set(HEAD, 0.4, 0.0, 0.0); s.up.y -= 0.24; s }
                 Some(How::Scream | How::Blast(_)) => s.set(ARM_L, 0.5, 0.0, -1.1).set(ARM_R, 0.5, 0.0, 1.1).set(CHEST, 0.4, 0.0, 0.0).set(HEAD, 0.5, 0.0, 0.1 * (now * 50.0).sin()),
                 Some(How::Mend(_)) => s.set(ARM_L, 2.6, 0.0, -0.5).set(ARM_R, 2.6, 0.0, 0.5).set(HEAD, 0.5, 0.0, 0.0).set(CHEST, 0.2 + 0.05 * (now * 14.0).sin(), 0.0, 0.0),
@@ -360,7 +379,7 @@ fn foe_stance(f: &Foe, now: f32) -> Stance {
                 Some(How::Blink(_)) => { let mut s = s.set(HIPS, 0.0, k * 9.0, 0.0).set(ARM_L, 1.3, -0.9, 0.0).set(ARM_R, 1.3, 0.9, 0.0); s.up.y -= 0.12; s }
                 Some(How::Pull(_)) => s.set(ARM_R, 2.9, 0.0, 0.2).set(FORE_R, 0.7, 0.0, 0.0).set(CHEST, 0.3, -0.4, 0.0),
                 Some(How::Shot(_) | How::Beam) => s.set(ARM_R, 1.55, 0.0, 0.0).set(FORE_R, 0.0, 0.0, 0.0).set(CHEST, 0.05, -0.2, 0.0),
-                _ => if f.attack.is_multiple_of(2) { s.set(ARM_R, 2.5, -0.3, 0.7).set(FORE_R, 0.9, 0.0, 0.0).set(CHEST, 0.12, -0.6, 0.0).set(ARM_L, 0.7, 0.0, -0.2) } else { s.set(ARM_L, 2.5, 0.3, -0.7).set(FORE_L, 0.9, 0.0, 0.0).set(CHEST, 0.12, 0.6, 0.0).set(ARM_R, 0.7, 0.0, 0.2) },
+                _ => s,
             };
             s = s.toward(&up, k);
         }
@@ -368,7 +387,7 @@ fn foe_stance(f: &Foe, now: f32) -> Stance {
             let rest = a.map_or(0.6, |a| a.rest);
             let k = if f.mood == Mood::Act { 1.0 } else { 1.0 - smooth((t / rest).clamp(0.0, 1.0)) };
             let out = match a.map(|a| a.how) {
-                Some(How::Slam(_)) => { let mut s = s.set(ARM_L, 0.6, 0.0, 0.05).set(ARM_R, 0.6, 0.0, -0.05).set(FORE_L, 0.0, 0.0, 0.0).set(FORE_R, 0.0, 0.0, 0.0).set(CHEST, -0.85, 0.0, 0.0).set(HEAD, 0.4, 0.0, 0.0); s.up.y -= 0.1; s }
+                Some(How::Slam(_)) => s,
                 Some(How::Lunge(_)) => s.set(HIPS, -0.55, 0.0, 0.0).set(ARM_L, 2.0, 0.0, 0.1).set(ARM_R, 2.0, 0.0, -0.1).set(HEAD, 0.6, 0.0, 0.0).set(LEG_L, -0.4, 0.0, 0.0).set(LEG_R, 0.5, 0.0, 0.0),
                 Some(How::Scream | How::Blast(_)) => s.set(ARM_L, 0.3, 0.0, -1.4).set(ARM_R, 0.3, 0.0, 1.4).set(HEAD, 0.6, 0.0, 0.15 * (now * 60.0).sin()),
                 Some(How::Mend(_)) => s.set(ARM_L, 1.6, 0.0, -1.3).set(ARM_R, 1.6, 0.0, 1.3),
@@ -378,7 +397,7 @@ fn foe_stance(f: &Foe, now: f32) -> Stance {
                 Some(How::Volley(..) | How::Rally(_)) => s.set(ARM_L, 1.4, 0.0, -0.7).set(ARM_R, 1.4, 0.0, 0.7).set(CHEST, -0.2, 0.0, 0.0),
                 Some(How::Blink(_)) => s,
                 Some(How::Beam) => s.set(ARM_R, 1.55, 0.0, 0.0).set(HEAD, 0.0, 0.0, 0.05 * (now * 40.0).sin()),
-                _ => if f.attack.is_multiple_of(2) { s.set(ARM_R, 0.75, 0.9, -0.3).set(FORE_R, 0.1, 0.0, 0.0).set(CHEST, -0.32, 0.75, 0.0) } else { s.set(ARM_L, 0.75, -0.9, 0.3).set(FORE_L, 0.1, 0.0, 0.0).set(CHEST, -0.32, -0.75, 0.0) },
+                _ => s,
             };
             s = s.toward(&out, k);
         }
@@ -504,8 +523,7 @@ fn foe_goes(w: &mut Walker, b: &Body, game: &Game, f: &Foe, g: &Gait, grips: Opt
     let own = f.climbs() || whirls || !f.awake() && matches!(kind, Kind::Vendor | Kind::Ballerina);
     let leaps = f.mood == Mood::Act && matches!(f.attack().map(|a| a.how), Some(How::Lunge(_)));
     let shambles = if matches!(kind, Kind::Husk | Kind::Screamer) { 0.75 } else { 0.0 };
-    let home = if grips.is_some() || matches!(kind, Kind::Champion | Kind::Doorman | Kind::Warden) { poses::BRACED } else { poses::EASY };
-    let m = w.goes(game, g, whole, legs, home, leaps, shambles, near, dt, now);
+    let m = w.goes(game, g, whole, legs, *home_of(kind, grips.is_some()), leaps, shambles, near, dt, now);
     if own { return only(base) }
     if let Some(gun) = grips {
         let to = f.aim - g.at;
@@ -519,19 +537,72 @@ fn foe_goes(w: &mut Walker, b: &Body, game: &Game, f: &Foe, g: &Gait, grips: Opt
         w.last = h.stance;
         return h;
     }
-    let c = poses::carries(&m);
+    only(foe_stands(b, f, base, &m))
+}
+
+/// The same with nothing in its hands: its trunk and arms on top of how it goes, and its feet where they are.
+fn foe_stands(b: &Body, f: &Foe, base: Stance, m: &Moves) -> Stance {
+    let c = poses::carries(m);
     let mut s = base;
     s.up += c.up;
     s.turns[HIPS] = c.turns[HIPS] * s.turns[HIPS];
     s.turns[CHEST] = s.turns[CHEST] * c.turns[CHEST];
-    let arms = if matches!(f.mood, Mood::Wind | Mood::Act | Mood::Rest) { 0.0 } else if f.awake() && w.runs < 0.5 { 0.3 } else { 0.8 };
+    let arms = if matches!(f.mood, Mood::Wind | Mood::Act | Mood::Rest) { 0.0 } else if f.awake() && m.runs < 0.5 { 0.3 } else { 0.8 };
     for l in [ARM_L, ARM_R, FORE_L, FORE_R] { s.turns[l] *= Quat::IDENTITY.slerp(c.turns[l], arms) }
     if f.mood == Mood::Wind && matches!(f.attack().map(|a| a.how), Some(How::Lunge(_))) { s.up.y -= 0.10 * smooth((f.t * 3.0).min(1.0)) }
     // It is thrown back and catches itself: the knees give.
     if f.mood == Mood::Stagger { s.up.y -= 0.10 * (-f.t * 3.0).exp() }
+    let blow = blow(f);
+    if let Some((w, of)) = &blow { poses::bare_trunk(&mut s, w, *of) }
     poses::stands_on(b, &mut s, &m.soles);
-    only(s)
+    if let Some((w, of)) = &blow { poses::bare_hands(b, &mut s, w, *of) } else { poses::frees(b, &mut s) }
+    if shielded(f.kind) { poses::shields(b, &mut s) }
+    s
 }
+
+/// How far apart its feet stand.
+fn home_of(kind: Kind, armed: bool) -> &'static [Vec2; 2] { if armed || shielded(kind) || kind == Kind::Champion { &poses::BRACED } else { &poses::EASY } }
+
+/// Those with a shield, or a door, on the left arm.
+fn shielded(kind: Kind) -> bool { matches!(kind, Kind::Warden | Kind::Doorman) }
+
+/// The blow it is in the middle of, by the clock it strikes by, and with which hand: every other one with the left, a heavy one with both.
+fn blow(f: &Foe) -> Option<(Swing, f32)> {
+    let a = f.attack()?;
+    let (path, of) = match a.how {
+        How::Slam(_) if shielded(f.kind) => (Path::Slam, 1.0),
+        How::Swipe if f.attack.is_multiple_of(2) || shielded(f.kind) => (Path::Right, 1.0),
+        How::Swipe => (Path::Right, -1.0),
+        How::Slam(_) => (Path::Slam, 0.0),
+        _ => return None,
+    };
+    let t = match f.mood { Mood::Wind => f.t.min(a.wind), Mood::Act => a.wind + f.t, Mood::Rest => a.wind + f.t, _ => return None };
+    Some((Swing { path, t, wind: a.wind, rest: a.rest, heavy: false }, of))
+}
+
+/// One of its blows from the wind-up until it has caught itself again, or how it is thrown back when there is no such blow:
+/// how it stands after so long.
+pub fn strikes(b: &Body, kind: Kind, attack: u8, t: f32) -> Stance {
+    let mut f = Foe::new(1, kind, 3, Vec3::ZERO);
+    f.attack = attack;
+    let m = Moves::stands(home_of(kind, false), 0.0);
+    let m = Moves { soles: m.soles.map(|o| poses::Sole { at: o.at * b.size, ..o }), ..m };
+    f.mood = Mood::Hunt;
+    let mut base = foe_stance(&f, 0.0);
+    let dt = 1.0 / 60.0;
+    for n in 0..=(t / dt).round() as usize {
+        let t = n as f32 * dt;
+        (f.mood, f.t) = match f.attack() {
+            None => (Mood::Stagger, t),
+            Some(a) if t < a.wind => (Mood::Wind, t),
+            Some(a) => { let lands = if blow(&f).is_some() { dt } else { LANDS }; if t < a.wind + lands { (Mood::Act, t - a.wind) } else { (Mood::Rest, t - a.wind - lands) } }
+        };
+        base = base.toward(&foe_stance(&f, t), 1.0 - (-(if f.mood == Mood::Act { SNAPS } else { EASES }) * dt).exp());
+    }
+    foe_stands(b, &f, base, &m)
+}
+/// Seconds it is out, of whatever is not a blow of the hand: those are over as soon as they have hit.
+const LANDS: f32 = 0.18;
 
 /// How long the legs of somebody of 1.8 metres are, from the hip to the ankle.
 const LEG: f32 = 0.84;

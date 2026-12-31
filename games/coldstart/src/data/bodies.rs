@@ -146,7 +146,7 @@ pub(super) fn frame(w: &Suit, size: f32) -> Body {
     for side in [-1.0_f32, 1.0] {
         let leg = limbs.len();
         limbs.push(Limb { on: Some(HIPS), at: Vec3::new(0.105 * d * side, -0.02, 0.0), model: b().cylinder(w.joint, [0.0, -0.2, 0.0], [0.09 * t, 0.42, 0.09 * t]).cube(w.shell, [0.0, -0.21, -0.005], [0.12 * t, 0.26, 0.13 * t]) });
-        limbs.push(Limb { on: Some(leg), at: Vec3::new(0.0, -0.44, 0.0), model: b().shard(w.joint, [0.0, 0.0, 0.0], [0.13 * t, 0.12, 0.13 * t]).cylinder(w.joint, [0.0, -0.2, 0.0], [0.065 * t, 0.36, 0.065 * t]).cube(w.shell, [0.0, -0.2, -0.01], [0.10 * t, 0.24, 0.11 * t])});
+        limbs.push(Limb { on: Some(leg), at: Vec3::new(0.0, -0.44, 0.0), model: b().shard(w.joint, [0.0, 0.0, 0.0], [0.13 * t.min(1.15), 0.12, 0.13 * t.min(1.15)]).cylinder(w.joint, [0.0, -0.2, 0.0], [0.065 * t, 0.36, 0.065 * t]).cube(w.shell, [0.0, -0.2, -0.01], [0.10 * t, 0.24, 0.11 * t])});
     }
     for shin in [SHIN_L, SHIN_R] {
         limbs.push(Limb { on: Some(shin), at: Vec3::new(0.0, -ANKLE, 0.0), model: b().cube(w.trim, [0.0, -0.036, -0.005], [0.11 * t, 0.068, 0.17]).cube(w.trim, [0.0, -0.043, -0.12], [0.102 * t, 0.046, 0.07]) });
@@ -180,8 +180,8 @@ pub fn person(paint: u8, look: u32) -> Body {
     let mut n = frame(&Suit { shell: Paint::Bone, trim: cloth, joint: Paint::Iron, eye: Paint::Glow, broad: 1.0, thick: 1.0 }, 1.0);
     // A face that means it: two eyes and a mouth, on glass.
     n.limbs[HEAD].model = b().cube(Paint::Cream, [0.0, 0.14, 0.01], [0.24, 0.24, 0.22]).cube(Paint::Iron, [0.0, 0.02, 0.0], [0.13, 0.05, 0.13]).cube(Paint::Dark, [0.0, 0.14, -0.105], [0.20, 0.17, 0.02]).cube(Paint::Glow, [-0.045, 0.165, -0.117], [0.028, 0.045, 0.008]).cube(Paint::Glow, [0.045, 0.165, -0.117], [0.028, 0.045, 0.008]).cube(Paint::Glow, [0.0, 0.095, -0.117], [0.075, 0.012, 0.008]).cylinder(Paint::Iron, [0.125, 0.14, 0.0], [0.05, 0.07, 0.05]);
-    add(&mut n, CHEST, b().cube(cloth, [0.0, 0.24, 0.0], [0.434, 0.44, 0.274]).cube(Paint::Walnut, [0.0, 0.03, 0.0], [0.446, 0.05, 0.286]));
-    for a in [ARM_L, ARM_R] { add(&mut n, a, b().cube(cloth, [0.0, -0.11, 0.0], [0.125, 0.25, 0.13])) }
+    add(&mut n, CHEST, b().cube(cloth, [0.0, 0.24, 0.0], [0.408, 0.44, 0.274]).cube(Paint::Walnut, [0.0, 0.03, 0.0], [0.420, 0.05, 0.286]));
+    for a in [ARM_L, ARM_R] { add(&mut n, a, b().cube(cloth, [0.0, -0.11, 0.0], [0.118, 0.25, 0.122])) }
     add(&mut n, LEG_L, b().cube(Paint::Navy, [0.0, -0.2, 0.0], [0.14, 0.38, 0.15]));
     add(&mut n, LEG_R, b().cube(Paint::Navy, [0.0, -0.2, 0.0], [0.14, 0.38, 0.15]));
     match look % 7 {
@@ -342,7 +342,7 @@ pub fn of(kind: Kind, look: u32) -> Body {
         Kind::Warden => {
             let mut n = frame(&suit(P::Navy, P::Gunmetal, P::Dark, P::Red, 1.18, 1.35), size);
             n.limbs[HEAD].model = b().cube(P::Navy, [0.0, 0.15, 0.0], [0.27, 0.28, 0.28]).cube(P::Dark, [0.0, 0.14, -0.14], [0.24, 0.12, 0.03]).cube(P::Red, [0.0, 0.15, -0.158], [0.2, 0.025, 0.012]).cube(P::Blue, [0.0, 0.31, 0.0], [0.16, 0.05, 0.08]);
-            add(&mut n, FORE_L, b().cube(P::Gunmetal, [-0.08, -0.12, -0.16], [0.66, 1.05, 0.05]).cube(P::Dark, [-0.08, 0.22, -0.19], [0.44, 0.12, 0.03]).cube(P::Mustard, [-0.08, -0.12, -0.19], [0.5, 0.07, 0.02]));
+            add(&mut n, FORE_L, b().cube(P::Gunmetal, [-0.08, -0.12, -0.16], [0.66, 1.05, 0.05]).cube(P::Dark, [-0.08, -0.46, -0.19], [0.44, 0.12, 0.03]).cube(P::Mustard, [-0.08, -0.12, -0.19], [0.5, 0.07, 0.02]));
             add(&mut n, FORE_R, b().segment(P::Dark, [0.0, -0.3, 0.06], [0.0, -0.36, -0.62], 0.045).segment(P::Blue, [0.0, -0.33, -0.28], [0.0, -0.36, -0.6], 0.055));
             add(&mut n, CHEST, b().cube(P::Gunmetal, [0.0, 0.27, -0.13], [0.42, 0.3, 0.08]).cube(P::Cream, [0.0, 0.33, -0.178], [0.24, 0.06, 0.01]));
             n
@@ -420,7 +420,7 @@ pub fn of(kind: Kind, look: u32) -> Body {
             let mut n = frame(&suit(P::Teal, P::Gold, P::Iron, P::Glow, 1.06, 1.05), size);
             n.limbs[HEAD].model = b().cube(P::Bone, [0.0, 0.13, 0.0], [0.2, 0.24, 0.21]).cube(P::Dark, [0.0, 0.16, -0.106], [0.17, 0.05, 0.01]).cube(P::Red, [-0.04, 0.16, -0.113], [0.03, 0.02, 0.01]).cube(P::Red, [0.04, 0.16, -0.113], [0.03, 0.02, 0.01]).cylinder(P::Teal, [0.0, 0.34, 0.0], [0.26, 0.24, 0.26]).cylinder(P::Teal, [0.0, 0.23, 0.0], [0.38, 0.02, 0.38]).cylinder(P::Gold, [0.0, 0.26, 0.0], [0.27, 0.04, 0.27]);
             let door = [P::Oak, P::Coral, P::Navy, P::Cream][(look % 4) as usize];
-            add(&mut n, FORE_L, b().cube(door, [0.12, -0.12, -0.22], [0.96, 1.9, 0.08]).cube(P::Walnut, [0.12, 0.36, -0.267], [0.68, 0.62, 0.02]).cube(P::Walnut, [0.12, -0.52, -0.267], [0.68, 0.7, 0.02]).cylinder(P::Gold, [0.5, -0.14, -0.29], [0.09, 0.07, 0.09]).rotated([90.0, 0.0, 0.0]).cube(P::Gold, [0.12, 0.76, -0.268], [0.2, 0.09, 0.02]).cube(P::Gold, [0.12, -0.04, -0.268], [0.3, 0.05, 0.02]).cube(P::Rust, [-0.34, 0.5, -0.2], [0.06, 0.2, 0.12]).cube(P::Rust, [-0.34, -0.7, -0.2], [0.06, 0.2, 0.12]));
+            add(&mut n, FORE_L, b().cube(door, [-0.12, -0.12, -0.22], [0.96, 1.9, 0.08]).cube(P::Walnut, [-0.12, -0.60, -0.267], [0.68, 0.62, 0.02]).cube(P::Walnut, [-0.12, 0.28, -0.267], [0.68, 0.7, 0.02]).cylinder(P::Gold, [-0.5, -0.10, -0.29], [0.09, 0.07, 0.09]).rotated([90.0, 0.0, 0.0]).cube(P::Gold, [-0.12, -1.0, -0.268], [0.2, 0.09, 0.02]).cube(P::Gold, [-0.12, -0.20, -0.268], [0.3, 0.05, 0.02]).cube(P::Rust, [0.34, 0.5, -0.2], [0.06, 0.2, 0.12]).cube(P::Rust, [0.34, -0.7, -0.2], [0.06, 0.2, 0.12]));
             n
         }
         Kind::Vendor => {

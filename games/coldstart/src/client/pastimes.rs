@@ -227,7 +227,7 @@ pub fn emote_stance(doing: u8, t: f32) -> Stance {
     let m = Moves::stands(&poses::EASY, t);
     let mut s = poses::carries(&m);
     poses::stands_on(b, &mut s, &m.soles);
-    let on = smooth((t * 5.0).min(1.0));
+    let on = smooth((t * 3.0).min(1.0));
     // A palm on the way from where it hangs to where it is wanted.
     let hand = |s: &mut Stance, limb: Limb, to: Vec3, elbow: Vec3, on: f32| {
         let from = rig::end(b, s, limb).0;

@@ -35,6 +35,8 @@ pub struct Foot {
     pub slope: f32,
     /// Where it was lifted, with what tip.
     from: (Vec3, f32, f32),
+    /// Where it is going to come down, of one who stands still.
+    to: Vec3,
     /// How far through its step it is, from 0 to 1, if it is not down; and where in the stride that began.
     swing: Option<(f32, f32)>,
 }
@@ -176,7 +178,8 @@ impl Tread {
                 let left = (1.0 - now) * (1.0 - down) * takes;
                 let side = w.home[i].x.signum() * (w.home[i].x.abs() * (1.0 - run) + 0.055 * run) * w.legs;
                 let to = w.at + Vec3::new(self.way.x, 0.0, self.way.y) * left + ahead * (0.42 - 0.08 * run) * down * long + turned * Vec3::X * side;
-                step(f, lies(to), w.yaw, s, w.legs * (0.045 + 0.02 * pace.min(3.0) + 0.11 * run) * (1.0 - 0.7 * w.drags), run);
+                f.to = lies(to);
+                step(f, f.to, w.yaw, s, w.legs * (0.045 + 0.02 * pace.min(3.0) + 0.11 * run) * (1.0 - 0.7 * w.drags), run);
                 // Not through what it goes over.
                 f.at.y = f.at.y.max(ground(f.at));
                 f.swing = Some((s, began));
@@ -188,7 +191,11 @@ impl Tread {
             for (i, f) in self.feet.iter_mut().enumerate() {
                 let Some((s, began)) = f.swing else { continue };
                 let s = (s + dt / (STEP_SECONDS * quick)).min(1.0);
-                step(f, lies(home(i)), w.yaw, s, 0.05 * w.legs * (1.0 - 0.6 * w.drags), 0.0);
+                // It keeps to the stair it was lifted for.
+                let to = lies(home(i));
+                if s < 0.15 || (to.y - f.to.y).abs() < 0.04 * w.legs { f.to = to }
+                step(f, f.to, w.yaw, s, 0.05 * w.legs * (1.0 - 0.6 * w.drags), 0.0);
+                f.at.y = f.at.y.max(ground(f.at));
                 f.swing = (s < 1.0).then_some((s, began));
                 if f.swing.is_none() { f.tip = 0.0; f.slope = steep(f.at, f.yaw) }
             }
@@ -254,7 +261,7 @@ mod tests {
                             if a.down() && b.down() { assert!(a.at.distance(b.at) < 1e-4, "slides from {} to {}", a.at, b.at); }
                             if a.down() && !b.down() { steps += 1 }
                             if b.down() { assert!((b.at.y - ground(b.at)).abs() < 0.01) } else { assert!(b.at.y > ground(b.at) - 0.12, "through the ground at {}: {}", b.at, ground(b.at)) }
-                            assert!(a.at.distance(b.at) < 0.09 + pace * 0.075, "a foot leaps {} at {pace}", a.at.distance(b.at));
+                            assert!(a.at.distance(b.at) < 0.09 + pace * 0.075 + (ground(a.at) - ground(b.at)).abs(), "a foot leaps {} at {pace}", a.at.distance(b.at));
                         }
                         if pace > 1.0 || turns > 0.0 { assert!(steps > 2, "nobody goes {way} at {pace} without a step") }
                     }
