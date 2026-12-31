@@ -61,6 +61,14 @@ For whoever works on it: `HUSH_SHOW=<scene> OPNIX_SHOT=<file.png>` plays a scene
 picture and closes (`src/client/dev.rs` lists the scenes; `ends:12:GHOUL+DROWNLING` shows how they fall; `lord:3` is a guardian getting up,
 `lord:3:RAIN` one of its feats, `vigil:4:WAVE` and `camp:3` the endless vigil, `front:0:GUIDE/foe:Ghoul/1` the guide open at the ghoul, one thing further down, and `OPNIX_FRAMES=60,90,120` takes several); `OPNIX_BENCH=60` times it instead.
 
+### Edges
+
+`cargo test -p hush --test edges` takes every weapon, piece, charm, named thing, belt item, spell,
+prop, event and creature to its edges: with none and with too much, twice over, in the wrong place,
+in a friend's hands, kept and read again. It walks the tables, so a new entry is tried by itself.
+`HUSH_MONKEY=5000 HUSH_MONKEY_FROM=1000 cargo test -p hush --test monkey` plays that many games at
+random. What a file or a guest says of a delver goes through `Save::made_sound` first.
+
 ### Guardian models
 
 The six animated body parts are built in `src/client/beings.rs` and `beings/aside.rs`.

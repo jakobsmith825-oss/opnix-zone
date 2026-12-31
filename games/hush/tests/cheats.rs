@@ -8,7 +8,7 @@ use hush::{
         far::{Dealt, Hosting, Up, Want},
         game::{Loot, STEP, Shot},
         menu::Page,
-        save::Save,
+        save::{MOST_GOLD, Save},
     },
 };
 use hush::data::arms::Element;
@@ -107,13 +107,15 @@ fn leaving_while_one_falls_is_still_falling() {
 #[test]
 fn gifts_that_cannot_be_are_made_into_some_that_can() {
     let (mut game, mut host, id) = hosting(4);
-    game.save.gold = u32::MAX - 5;
+    game.save.gold = MOST_GOLD - 5;
+    let charms = |game: &Game| game.save.pack.iter().filter(|t| matches!(t.what, What::Charm(_))).cloned().collect::<Vec<_>>();
+    assert!(charms(&game).is_empty());
     let odd = Loot::Thing(What::Charm(255), 255, vec![gear::Trait(200); 60], Some(255), 255);
     says(&mut game, &mut host, id, vec![Want::Give(0, Loot::Gold(u32::MAX)), Want::Give(0, odd)]);
     wait(&mut game, 3.0);
-    assert_eq!(game.save.gold, u32::MAX, "it does not come round to nothing");
-    let got = game.save.pack.iter().find(|t| t.named == Some(255)).expect("it was given");
-    assert!(got.tier <= gear::MOST_TIER && got.plus <= gear::MOST_PLUS && got.traits.len() <= gear::MOST_TRAITS);
+    assert_eq!(game.save.gold, MOST_GOLD, "it does not come round to nothing");
+    let got = charms(&game).pop().expect("it was given");
+    assert!(got.named.is_none() && got.tier <= gear::MOST_TIER && got.plus <= gear::MOST_PLUS && got.traits.len() <= gear::MOST_TRAITS);
     assert!(game.save.is_whole(), "and it can be read again tomorrow");
 }
 

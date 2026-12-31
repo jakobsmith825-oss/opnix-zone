@@ -85,7 +85,7 @@ impl Game {
         let level = self.level();
         if step > 0 {
             let gold = (kind.facts().hits * (0.8 + level * 0.32) * PAYS * step as f32).ceil() as u32;
-            self.everyone(|g| g.save.gold += gold);
+            self.everyone(|g| g.save.earn(gold));
         }
         if step > before {
             self.sound_at(Snd::Ready, at);
@@ -151,7 +151,7 @@ impl Game {
             self.everyone(|g| {
                 g.note(line.clone());
                 if g.me == who {
-                    g.save.gold += purse;
+                    g.save.earn(purse);
                 }
             });
         }

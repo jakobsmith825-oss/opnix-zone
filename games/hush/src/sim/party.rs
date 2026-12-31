@@ -226,8 +226,9 @@ impl Game {
 
     /// Someone sits down with their own delver. They come in beside the host. Says which
     /// place is theirs, or that there is none.
-    pub fn join(&mut self, mut save: Save) -> Option<u8> {
+    pub fn join(&mut self, save: Save) -> Option<u8> {
         let id = (1..SEATS as u8).find(|id| !self.ids().contains(id))?;
+        let mut save = save.made_sound();
         save.life = save.life.max(1.0);
         let sum = save.sum();
         let at = self.beside(id);
