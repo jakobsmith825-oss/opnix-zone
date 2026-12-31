@@ -3,7 +3,7 @@
 
 use coldstart::{
     data::{encounters::{Meeting, Where}, stuff::{Stuff, heap}},
-    sim::{Game, Input, bag::Item, body::Life, encounters::Act, game::{Ask, DAY_SECONDS, WorldSave}, pace::{Came, flavour}, world::chunk_of},
+    sim::{Game, Input, bag::Item, body::{Life, TALL, WIDE}, encounters::Act, game::{Ask, DAY_SECONDS, WorldSave}, pace::{Came, flavour}, world::chunk_of},
 };
 use glam::{IVec2, Vec2, Vec3};
 use std::collections::HashSet;
@@ -126,19 +126,37 @@ fn what_was_given_for_nothing_comes_back() {
     assert_eq!(g.hero.life.bag.has(Stuff::Token), had + 20);
 }
 
-/// Walks and walks. The longest anybody went without anything, what came, and what came in plain sight.
-fn walks(seed: u64, clock: f64, minutes: f32) -> (f32, Vec<Came>, Vec<String>) {
+/// Walks and walks. The longest anybody went without anything, what came, how many large places lay on the
+/// way (nothing else comes while one is there), and what came in plain sight.
+fn walks(seed: u64, clock: f64, minutes: f32) -> (f32, Vec<Came>, usize, Vec<String>) {
+    /// Metres from the middle of its room at which one is at a place.
+    const AT_IT: f32 = 6.0;
+    /// Ticks between two looks at how far it got, metres that are nowhere, and metres it is taken on.
+    const LOOKS_BACK: u32 = 1500;
+    const GOT_NOWHERE: f32 = 25.0;
+    const FURTHER_ON: f32 = 50.0;
+    let mut places: HashSet<(IVec2, usize)> = HashSet::new();
     let mut g = out_there(seed, clock, OPEN + Vec3::new(seed as f32 * 90.0, 0.0, 0.0));
     let (mut longest, mut came, mut bad): (f32, Vec<Came>, Vec<String>) = (0.0, Vec::new(), Vec::new());
     let mut known: HashSet<u32> = HashSet::new();
-    let (mut yaw, mut was) = (0.4_f32, g.hero.at);
+    let (mut yaw, mut was, mut lately) = (0.4_f32, g.hero.at, g.hero.at);
     for n in 0..(minutes * 60.0 / STEP) as u32 {
         g.hero.life.health = g.hero.most();
         (g.hero.life.charge, g.hero.life.warmth, g.hero.down) = (100.0, 100.0, None);
         if n % 20 == 0 { let c = chunk_of(g.hero.at); for x in -2..=2 { for z in -2..=2 { g.places.chunk(c + IVec2::new(x, z)); } } }
         // Round what is in the way.
         if n % 60 == 59 { if g.hero.at.distance(was) < 2.0 { yaw += 1.9 } was = g.hero.at }
-        if n % 1500 == 0 { yaw += 0.5 }
+        if n % LOOKS_BACK == 0 {
+            yaw += 0.5;
+            // In a garden with a fence it would go round and round. A player finds the gate: on it goes from further on.
+            if n > 0 && g.hero.at.distance(lately) < GOT_NOWHERE {
+                let on = g.hero.at + Vec3::new(-yaw.sin(), 0.0, -yaw.cos()) * FURTHER_ON;
+                g.need_land(on);
+                let y = g.places.ground(on.x, on.z);
+                g.hero.at = g.places.free_near(Vec3::new(on.x, y + 0.1, on.z), WIDE, TALL, 20.0).unwrap_or(g.hero.at);
+            }
+            lately = g.hero.at;
+        }
         let before = g.pace.came.back().copied();
         let many = g.encounters.len() + g.events.len();
         g.step(&Input { go: Vec2::Y, yaw, ..Input::default() });
@@ -149,10 +167,14 @@ fn walks(seed: u64, clock: f64, minutes: f32) -> (f32, Vec<Came>, Vec<String>) {
         }
         if g.pace.came.back().copied() != before || g.encounters.len() + g.events.len() > many && g.pace.came.back().is_some() && came.is_empty() { came.extend(g.pace.came.back()) }
         longest = longest.max(g.quiet_for(0));
+        if n % 30 == 0 {
+            let c = chunk_of(g.hero.at);
+            for (n, f) in g.places.chunk(c).finds.iter().enumerate() { if f.what.large() && Vec2::new(f.at.x - g.hero.at.x, f.at.z - g.hero.at.z).length() < f.room + AT_IT { places.insert((c, n)); } }
+        }
         // Fights would make it easy.
         if n % 30 == 0 { g.foes.retain(|f| !f.wild()) }
     }
-    (longest, came, bad)
+    (longest, came, places.len(), bad)
 }
 
 #[test]
@@ -160,10 +182,10 @@ fn nobody_walks_long_without_anything() {
     const LONGEST: f32 = 45.0;
     const MINUTES: f32 = 12.0;
     for (seed, clock) in [(3, 60.0), (8, 400.0), (21, 800.0), (34, 100.0)] {
-        let (longest, came, bad) = walks(seed, clock, MINUTES);
-        println!("world {seed}: at most {longest:.0} s of quiet, {} things: {came:?}", came.len());
+        let (longest, came, places, bad) = walks(seed, clock, MINUTES);
+        println!("world {seed}: at most {longest:.0} s of quiet, {} things and {places} places: {came:?}", came.len());
         assert!(longest <= LONGEST, "world {seed}: {longest} s without anything");
-        assert!(came.len() as f32 >= MINUTES, "world {seed}: only {}", came.len());
+        assert!((came.len() + places) as f32 >= MINUTES, "world {seed}: only {} and {places} places", came.len());
         assert!(bad.is_empty(), "world {seed}: {bad:?}");
         let of = |c: &Came| match c { Came::Happening(n) => flavour(*n), Came::Meeting(m) => m.facts().flavour };
         for two in came.windows(2) { assert!(two[0] != two[1] && of(&two[0]) != of(&two[1]) || matches!(two[1], Came::Meeting(Meeting::CallsAgain | Meeting::Rival)), "world {seed}: {two:?}") }
