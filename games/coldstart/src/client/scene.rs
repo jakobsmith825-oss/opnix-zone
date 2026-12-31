@@ -3,13 +3,14 @@
 use super::{Play, shapes::{self, Built}, sky::Eye};
 use crate::sim::{chunk::Chunk, make::make, world::{CHUNK, chunk_of}};
 use bevy::{prelude::*, tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future::poll_once}};
+use oz_core::noise::smooth;
 use oz_engine::{art::Art, lod::{AsItIs, AtMost, Reach}, pace::Worth, surfaces::{Surfaces, Textured}};
 use std::{collections::HashMap, sync::Arc};
 
 /// How far out land is kept in memory for whoever is not here: a little further than it is drawn.
 const KEEPS: f32 = CHUNK * 4.5;
 /// Metres to which land is drawn, at each level of detail.
-const DRAWS: [f32; 3] = [105.0, 140.0, 175.0];
+pub const DRAWS: [f32; 3] = [105.0, 140.0, 175.0];
 /// How near small things have to be.
 const SMALL: f32 = 46.0;
 /// How many chunks are worked on at once.
@@ -37,6 +38,7 @@ pub struct Stage {
     making: HashMap<IVec2, Task<Painted>>,
     /// What is a light itself.
     pub glow: Handle<StandardMaterial>,
+    /// The last is kept for shots and blasts, so that none of them puts a lamp out.
     pub lights: Vec<Entity>,
 }
 
@@ -74,7 +76,7 @@ fn paint(chunk: Arc<Chunk>) -> Painted {
 /// The part of the city that is not of the city: what is one with its material.
 pub fn set_up(mut commands: Commands, mut stage: ResMut<Stage>, mut materials: ResMut<Assets<StandardMaterial>>) {
     stage.glow = materials.add(StandardMaterial { base_color: Color::linear_rgb(3.4, 3.4, 3.4), unlit: true, ..default() });
-    stage.lights = (0..6).map(|_| commands.spawn((PointLight { intensity: 0.0, range: 12.0, radius: 0.1, ..default() }, Transform::default())).id()).collect();
+    stage.lights = (0..=6).map(|_| commands.spawn((PointLight { intensity: 0.0, range: 12.0, radius: 0.1, ..default() }, Transform::default())).id()).collect();
 }
 
 /// Brings land in and lets it go.
@@ -133,10 +135,18 @@ pub fn build(mut commands: Commands, mut play: ResMut<Play>, eye: Res<Eye>, wort
         let have = game.places.made.get(&c).cloned();
         stage.making.insert(c, AsyncComputeTaskPool::get().spawn(async move { paint(have.unwrap_or_else(|| Arc::new(make(&world, c)))) }));
     }
+    // Nobody opens their eyes on a world that is not there yet.
+    let ready = (-1..=1).all(|x| (-1..=1).all(|z| stage.shown.contains_key(&(here + IVec2::new(x, z)))));
+    if !ready && play.black > 0.0 { play.black = 1.0 }
 }
 
 /// How much one lamp of power 1 gives, in lumens.
 const LUMENS: f32 = 1_500_000.0;
+
+/// How far a shot or a blast lights things up, in metres.
+const FLASH_REACH: f32 = 16.0;
+/// How much of its light an old lamp loses when it dips.
+const DIPS: f32 = 0.35;
 
 /// A light that wants to be seen this frame.
 #[derive(Clone, Copy)]
@@ -151,7 +161,7 @@ pub struct Shine {
 pub const CLOSE: f32 = 0.8;
 
 /// There are more lamps than any machine can light by: the nearest ones get the lights there are.
-pub fn shine(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, stage: Res<Stage>, mut lights: Query<(&mut PointLight, &mut Transform)>) {
+pub fn shine(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, stage: Res<Stage>, fx: Res<super::fx::Fx>, mut lights: Query<(&mut PointLight, &mut Transform)>) {
     let mut all: Vec<Shine> = play.shines.clone();
     let now = time.elapsed_secs();
     if let Some(game) = &play.game {
@@ -165,18 +175,30 @@ pub fn shine(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>,
                     if dark.is_some_and(|d| d.contains(&(n as u16))) {
                         continue;
                     }
-                    // Old lamps stutter; fires breathe.
-                    let k = if !l.flickers { 1.0 } else if l.rgb[2] < 0.2 { 0.86 + 0.14 * (now * 11.0 + n as f32).sin() * (now * 7.3).sin() } else if ((now * 9.0 + n as f32 * 3.7).sin() * (now * 1.7 + l.at.x).sin()) > 0.72 { 0.15 } else { 1.0 };
+                    // Old lamps dip, slowly enough not to be a strobe; fires breathe.
+                    let k = if !l.flickers { 1.0 } else if l.rgb[2] < 0.2 { 0.86 + 0.14 * (now * 11.0 + n as f32).sin() * (now * 7.3).sin() } else { let s = (now * 1.1 + n as f32 * 3.7).sin() * (now * 0.4 + l.at.x).sin(); 1.0 - DIPS * smooth(((s - 0.45) / 0.45).clamp(0.0, 1.0)) };
                     all.push(Shine { at: l.at, rgb: l.rgb, power: l.power * k, reach: l.reach });
                 }
             }
         }
     }
-    let weight = |s: &Shine| if s.reach <= CLOSE { f32::MIN } else { s.at.distance(eye.at) - s.reach * 0.7 - if (s.at - eye.at).dot(eye.dir()) > 0.0 { 4.0 } else { 0.0 } };
+    // What is ahead counts as nearer, and by no jump: a lamp must not go out because of a turn of the head.
+    let weight = |s: &Shine| if s.reach <= CLOSE { f32::MIN } else { let to = s.at - eye.at; to.length() - s.reach * 0.7 - 2.0 * (1.0 + to.normalize_or_zero().dot(eye.dir())) };
     all.sort_by(|a, b| weight(a).total_cmp(&weight(b)));
     let most = worth.lights();
     let edge = all.get(most).map_or(f32::MAX, weight);
-    for (n, e) in stage.lights.iter().enumerate() {
+    let Some((blast, lamps)) = stage.lights.split_last() else { return };
+    if let Ok((mut light, mut at)) = lights.get_mut(*blast) {
+        // The brightest of the flashes has a light of its own.
+        light.intensity = 0.0;
+        if let Some((f, power)) = fx.flashes.iter().map(|f| (f, f.2 * (f.3 / f.4).powi(2))).max_by(|a, b| a.1.total_cmp(&b.1)) {
+            at.translation = f.0;
+            light.color = Color::linear_rgb(f.1[0], f.1[1], f.1[2]);
+            light.intensity = LUMENS * power;
+            light.range = FLASH_REACH;
+        }
+    }
+    for (n, e) in lamps.iter().enumerate() {
         let Ok((mut light, mut at)) = lights.get_mut(*e) else { continue };
         match all.get(n).filter(|_| n < most) {
             Some(s) => {

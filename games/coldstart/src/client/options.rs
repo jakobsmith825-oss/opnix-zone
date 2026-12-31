@@ -80,7 +80,7 @@ impl Action for Do {
 #[rustfmt::skip]
 pub enum Set {
     // The picture.
-    Detail, Bright, View, Full, Vsync,
+    Detail, Edges, Bright, View, Full, Vsync,
     // What is on it.
     Shake, Sway, Flash, Numbers, Words, Names, Seat, Little, Slow,
     // Sound.
@@ -117,8 +117,9 @@ const fn knob(set: Set, page: usize, id: &'static str, title: &'static str, kind
 
 /// In the order of [`Set`].
 #[rustfmt::skip]
-pub const KNOBS: [Knob; 32] = [
+pub const KNOBS: [Knob; 33] = [
     knob(Set::Detail, 0, "detail", "DETAIL", Kind::Pick(&["AUTO", "LOW", "MEDIUM", "HIGH"]), 0, "HOW MUCH IS DRAWN, HOW FAR OUT, AND HOW MANY LAMPS THROW LIGHT. AUTO WATCHES HOW WELL YOUR MACHINE KEEPS UP."),
+    knob(Set::Edges, 0, "edges", "SMOOTH EDGES", Kind::Flag, 0, "WIRES, FENCES AND FAR ROOFS STAND STILL INSTEAD OF GLITTERING. IT ASKS SOMETHING OF THE GRAPHICS CARD."),
     knob(Set::Bright, 0, "bright", "BRIGHTNESS", Kind::Level(50, 200, 10), 100, "TURN IT UP UNTIL YOU CAN JUST SEE INTO A DARK HALLWAY."),
     knob(Set::View, 0, "width", "WIDTH OF VIEW", Kind::Level(60, 110, 2), 74, "IN DEGREES, FROM TOP TO BOTTOM OF WHAT YOU SEE. WIDER SHOWS MORE."),
     knob(Set::Full, 0, "full", "WHOLE SCREEN", Kind::Flag, 0, "FOR ALL THE GAMES."),

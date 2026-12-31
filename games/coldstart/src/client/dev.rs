@@ -341,7 +341,8 @@ fn tours(play: &mut Play, frame: u32) {
 
 /// What has to stay as it is until the picture is taken.
 fn hold(name: &str, play: &mut Play) {
-    play.black = 0.0;
+    // Whoever comes in by the title sees it come up out of the black, as everybody does.
+    if name != "title" { play.black = 0.0 }
     // `COLDSTART_BARE=1` leaves the words off.
     if let Ok(bare) = std::env::var("COLDSTART_BARE") {
         play.film.bare = bare != "0";

@@ -84,6 +84,13 @@ fails: bright lines thinner than a pixel (cables, strips of light) fall into das
 little thicker, or keep MSAA for the best setting and let it go first when the machine falls
 behind (`nightpatch::app::edges`). There is no two-sample MSAA everywhere: asking for it crashes.
 
+**Every threshold needs two values.** What is chosen anew each frame (which version of a model, which
+few lamps are lit, how small the picture is) flickers when it stands at the limit. `lod` keeps a version
+until the thing is a tenth past the edge, lamps fade by how near they are to being left out, and `pace`
+waits forty times as long after a step up that failed. In Cold Start that was most of the flicker.
+Four-sample MSAA there (SMOOTH EDGES, off by default) took about 13% more on the software renderer,
+measured on a busy machine and never on a real GPU.
+
 **Shadows.** Every lamp with shadows draws all it shines on again, a round one six times. `turns`
 draws them only when due. For the sun it is cascades times triangles; three were as good as four.
 Things that throw no useful shadow should carry `NotShadowCaster`.
