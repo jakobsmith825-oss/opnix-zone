@@ -285,10 +285,22 @@ impl Game {
         self.change(c, |k| { k.opened.insert(key, day); });
         if !t.says.is_empty() { self.tell(Tell::Speech { at: at + Vec3::Y * 0.7, words: t.says.into() }) }
         let level = f32::from(level_at(Vec2::new(at.x, at.z)));
+        self.worth_telling(at);
         // One learns something from a large one, and is told what it was.
         let large = self.places.chunk(c).finds.get(n).map(|f| f.what).filter(|f| f.large());
         if let Some(f) = large { self.tell(Tell::Paid { tokens: 12, learned: 50.0 + 8.0 * level, words: f.facts().name.into() }) }
         for g in t.gives { self.gives(who, *g, c, at) }
+    }
+
+    /// Whoever is at a large one that still has something to give has enough to do: nothing else comes for them.
+    pub(super) fn finds_are_enough(&mut self, ones: &[super::encounters::One]) {
+        /// So far from the middle of its room one is still there, in metres.
+        const ROUND_IT: f32 = 6.0;
+        for o in ones {
+            let c = chunk_of(o.at);
+            let there = self.places.made.get(&c).into_iter().flat_map(|k| k.finds.iter().enumerate()).find(|(_, f)| f.what.large() && super::body::xz(f.at - o.at).length() < f.room + ROUND_IT).map(|(n, f)| (n, f.at));
+            if let Some((n, at)) = there && !self.touched(c, n) { self.worth_telling(at) }
+        }
     }
 
     fn gives(&mut self, who: Who, what: Gives, c: IVec2, at: Vec3) {

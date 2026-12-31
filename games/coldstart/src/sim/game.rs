@@ -6,13 +6,13 @@ use super::{
     bag::Item,
     body::{Hero, Input, Life, TALL, WIDE, xz},
     car::Car,
-    director::{Director, Event},
+    director::{Director, Event, Stage},
     foe::{Foe, Side},
-    places::{Changed, Places},
+    places::{Changed, Places, What},
     story::Quest,
     together::{Known, Pinged, Pointed, Note, Noted},
     deeds::Task,
-    loot::{Drop, Loot},
+    loot::{Came, Drop, Loot},
     world::{CHUNK, chunk_of},
 };
 use crate::data::{
@@ -26,7 +26,7 @@ use crate::data::{
 use glam::{IVec2, Vec2, Vec3};
 use oz_core::{model::Paint, rng::Rng};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Seconds of one step of the rules.
 pub const STEP: f32 = 1.0 / 60.0;
@@ -52,6 +52,8 @@ const MEETS_FROM: f32 = 26.0;
 const MEETING: f32 = 15.0;
 /// And what counts as close by, for whoever fights.
 const CLOSE: f32 = 6.0;
+/// Health the Reaper gives for each one felled with a blade.
+const REAPS: f32 = 9.0;
 
 /// Which of the players: the one who keeps the world is 0.
 pub type Who = u8;
@@ -116,6 +118,9 @@ pub struct Patch {
     pub what: Stuff,
     pub left: f32,
     pub harm: f32,
+    /// Who threw it. Only whoever keeps the world has to know.
+    #[serde(skip)]
+    pub by: Option<Who>,
 }
 
 /// A hit on its way to whoever keeps count.
@@ -177,6 +182,8 @@ pub enum Ask {
     /// The whole of it, for tokens.
     Service { car: u32 },
     Answer { event: u32 },
+    /// Something of a meeting is used, and what was given for it.
+    Meet { id: u32, n: u8, paid: Option<Heap> },
     Hire { at: Vec3, name: String },
     Accept { quest: Quest },
     HandIn { quest: u32 },
@@ -215,8 +222,12 @@ pub enum Ask {
     Stolen { foe: u32, many: u16 },
     /// Something handed to another, wherever they are.
     Hand { to: Who, what: Loot },
+    /// A car nobody drives was run into, and goes on like that.
+    Shove { car: u32, vel: Vec2 },
     /// A thing held up for the others to see.
     Show { what: Item },
+    /// A part of a car is hit, and that much worse for it.
+    Dent { car: u32, part: u8, by: f32 },
     /// Land that has been seen, and what was found on it.
     Seen { chunks: Vec<IVec2>, found: Option<Known> },
     /// Taken straight out of a chest, for something made or built beside it.
@@ -234,13 +245,19 @@ pub enum Tell {
     Chunk(IVec2, Changed),
     Drop(Drop),
     Gone(u32),
+    /// Something found.
     Give(Loot),
+    /// Something that had been somebody's already: it is no find, and nothing is added to it.
+    Back(Loot),
     /// It was not there any more: what was given for it comes back.
     Refund(Vec<Heap>),
     Quests(Vec<Quest>, u8),
     /// Something of the long story is told: of which chapter, and what.
     Tale(u8, super::story::Beat),
     Events(Vec<Event>),
+    Encounters(Vec<super::encounters::Encounter>),
+    /// Everybody so near is thrown aside, and hurt.
+    Shoved { at: Vec3, reach: f32, harm: f32, push: Vec3 },
     Shot(Shot),
     Patch(Patch),
     Blast { at: Vec3, reach: f32, element: Element },
@@ -334,6 +351,8 @@ pub struct Pose {
     /// They carry an ember, or run hot: seen from far off.
     pub ember: bool,
     pub hot: bool,
+    /// Any car they sit in lasts longer.
+    pub roadie: bool,
 }
 
 /// Another player.
@@ -470,7 +489,29 @@ pub struct WorldSave {
     pub hoards: Vec<Vec3>,
     pub today: super::pastime::Today,
     pub did: Vec<((i32, i32, u8), u8)>,
+    // At the end since: one written before has nothing of these.
+    /// What lies about, that somebody meant to come back for.
+    pub lying: Vec<Drop>,
+    pub boarded: Boarded,
+    /// Who will call again, and why.
+    pub owed: Vec<super::encounters::Owed>,
 }
+
+impl WorldSave {
+    /// For one from before the land was made differently: the same numbers in a chunk are other cupboards,
+    /// lamps, heaps and pages now, so what is known of those is forgotten. What people built, boarded up and
+    /// stashed stays, and so do vaults and masts, which have numbers of their own.
+    pub fn after_the_land_changed(&mut self) {
+        for (_, c) in &mut self.changed {
+            c.opened.retain(|n, _| *n >= super::pastime::VAULT);
+            for list in [&mut c.dark, &mut c.cleared, &mut c.taken] { list.clear() }
+        }
+        self.changed.retain(|(_, c)| *c != Changed::default());
+    }
+}
+
+/// What the boards under the outermost one of a door or window hold, the lowest first: by chunk and gate.
+pub type Boarded = BTreeMap<(i32, i32, u16), Vec<f32>>;
 
 /// What the shops of one world have sold somebody. Kept, so that going out and coming in again fills no
 /// shelf and buys no second lesson.
@@ -498,6 +539,11 @@ pub struct Game {
     pub shots: Vec<Shot>,
     pub patches: Vec<Patch>,
     pub events: Vec<Event>,
+    pub encounters: Vec<super::encounters::Encounter>,
+    /// Something of them has changed that the others have not been told yet.
+    pub(super) meets_changed: bool,
+    pub pace: super::pace::Pace,
+    pub owed: Vec<super::encounters::Owed>,
     pub quests: Vec<Quest>,
     pub chapter: u8,
     /// What stands where the last chapter ended, and where that was.
@@ -522,6 +568,10 @@ pub struct Game {
     /// What the hero has bought, and what they were offered, today.
     pub bought: BTreeMap<(i32, i32, u16), u32>,
     pub taught: u32,
+    /// The day on which one last drank, counted from 1.
+    pub drank: u32,
+    /// The stove last cooked on, and until which step it stays warm.
+    pub stove: Option<(Vec3, u64)>,
     trades: Vec<Traded>,
     pub met: u64,
     pub embers: u16,
@@ -532,8 +582,13 @@ pub struct Game {
     pub best_round: u16,
     /// Something has just left the hands of the hero for good: worth writing down.
     pub gave: bool,
+    /// What lies there and is to be put on as soon as one has it.
+    pub(super) wish: super::swaps::Wish,
     pub(super) pit_ember: u32,
     pub(super) pit_hurries: f32,
+    /// From which step on each car, and the train, is heard to sound its horn again.
+    pub(super) honked: HashMap<u32, u64>,
+    pub(super) train_blew: u64,
     /// What the reels show, for how long they have run, and what was won.
     pub reels: Option<([u8; 3], f32, u16)>,
     /// What they are at together, and the rings when it is a race.
@@ -552,6 +607,7 @@ pub struct Game {
     pub rolled: Option<(super::pastime::Rolled, f32)>,
     pub today: super::pastime::Today,
     pub did: Vec<((i32, i32, u8), u8)>,
+    pub(super) boarded: Boarded,
     pub ball: super::ball::Ball,
     pub(super) touched: f32,
     pub pings: Vec<Pinged>,
@@ -569,6 +625,12 @@ pub struct Game {
 }
 
 /// Where everybody begins, looking north at the great fire, and where they wake when there is no bed for them.
+/// How much of what a shot does to somebody it does to a door, a pane or a wall that was built.
+const THROUGH_A_DOOR: f32 = 0.4;
+/// Metres from whatever burns within which nothing is taken to be between: it may stand in something.
+const STANDS_IN: f32 = 0.9;
+/// Metres from an engine within which one is plugged into it.
+const PLUGS: f32 = 5.0;
 const BY_THE_FIRE: Vec3 = Vec3::new(32.0, 0.1, 39.0);
 
 impl Game {
@@ -581,9 +643,13 @@ impl Game {
         let mut places = Places::new(save.seed);
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
-            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: Vec::new(), shots: Vec::new(), patches: Vec::new(), events: Vec::new(), quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
-            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
+            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), encounters: Vec::new(), meets_changed: false, pace: super::pace::Pace::default(), owed: save.owed, quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
+            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, drank: 0, stove: None, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
+        // Before anything is held against the most there can be.
+        g.hero.hearth = g.hearth_health();
+        // Whoever left while they were down gets up again.
+        if g.hero.life.health <= 0.0 { g.hero.life.health = g.hero.most() * super::body::GETS_UP_WITH }
         let bed = g.bed();
         g.move_to(bed);
         g.face_the_room();
@@ -640,10 +706,11 @@ impl Game {
 
     pub fn save(&self) -> WorldSave {
         WorldSave {
-            hoards: self.hoards.clone(), today: self.today, did: self.did.clone(),
-            embers: self.embers, first_fell: self.first_fell, best_round: self.best_round, pit_ember: self.pit_ember, trades: self.dealt(), met: self.met,
+            hoards: self.hoards.clone(), today: self.today, did: self.did.clone(), lying: self.drops.iter().filter(|d| d.is_there()).copied().collect(), boarded: self.boarded.clone(), owed: self.all_owed(),
+            embers: self.embers, // One still on its way down has to come again.
+            first_fell: self.first_fell && !self.owes_ember, best_round: self.best_round, pit_ember: self.pit_ember, trades: self.dealt(), met: self.met,
             seed: self.places.world.seed, clock: self.clock, changed: self.places.changed.iter().filter(|(_, c)| **c != Changed::default()).map(|(c, k)| (*c, k.clone())).collect(), cars: self.cars.iter().filter(|c| c.used).cloned().map(|mut c| { c.seats = [None; 4]; c }).collect(),
-            quests: self.quests.clone(), chapter: self.chapter, stash: self.stash.clone(), friends: self.foes.iter().filter(|f| f.side == Side::Friend && f.alive()).map(|f| (f.name.clone().unwrap_or_default(), f.kind, f.level)).collect(), ids: self.ids, seen: self.seen.iter().copied().collect(), known: self.known.clone(), notes: self.notes.clone(),
+            quests: self.quests.clone(), chapter: self.chapter, stash: self.stash.clone(), friends: self.foes.iter().filter(|f| f.side == Side::Friend).map(|f| (f.name.clone().unwrap_or_default(), f.kind, f.level)).collect(), ids: self.ids, seen: self.seen.iter().copied().collect(), known: self.known.clone(), notes: self.notes.clone(),
         }
     }
 
@@ -799,6 +866,7 @@ impl Game {
                 return;
             }
         }
+        for m in &mut self.mates { m.since += STEP }
         self.pass_time();
         self.need_land_near();
         if self.steps.is_multiple_of(6) {
@@ -810,6 +878,7 @@ impl Game {
         self.arms_step(input, STEP);
         self.use_step(input, STEP);
         self.drive_step(input, STEP);
+        self.horns_step();
         self.shots_step(STEP);
         self.drops_step(STEP);
         self.hero.noise = (self.hero.noise - 26.0 * STEP).max(0.0);
@@ -830,14 +899,17 @@ impl Game {
             self.pit_step(STEP);
         } else {
             if let Some(b) = &mut self.bout { b.wait = (b.wait - STEP).max(0.0) }
+            self.encounters_step(STEP);
             self.beams_step(STEP);
+            // What runs out runs out here as well: it is told of only when something comes of it.
+            for e in &mut self.events { if let Stage::Runs(t) | Stage::Race(t) | Stage::Over(t) = &mut e.stage { *t = (*t - STEP).max(0.0) } }
         }
     }
 
     fn pass_time(&mut self) {
         let was = (self.day(), self.phase());
         let everybody = self.hero.resting && self.mates.iter().all(|m| m.pose.resting);
-        let hunted = self.keeps && self.foes.iter().any(|f| f.wild() && f.alive() && f.hunts() && self.everybody().any(|p| p.distance(f.at) < 14.0));
+        let hunted = self.foes.iter().any(|f| f.wild() && f.alive() && f.hunts() && self.everybody().any(|p| p.distance(f.at) < 14.0));
         self.sleeping = everybody && !hunted && (self.phase().curfew() || self.hour() > GREY_SECONDS - 240.0);
         self.clock += f64::from(STEP) * if self.sleeping { SLEEP_TIMES } else { 1.0 };
         let now = (self.day(), self.phase());
@@ -887,6 +959,8 @@ impl Game {
         let c = chunk_of(at);
         let mut lit = 0.0_f32;
         let mut fire = false;
+        let mut power = false;
+        let eye = self.hero.eye();
         let mut shelter = 0.0;
         for d in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
             let c = c + IVec2::new(d.0, d.1);
@@ -897,14 +971,14 @@ impl Game {
                     lit = lit.max(l.power * (1.0 - l.at.distance(at) / l.reach));
                 }
             }
-            fire |= chunk.stations.iter().any(|s| matches!(s.0, super::chunk::Station::Fire | super::chunk::Station::Stove) && s.1.distance(at) < 5.0);
+            fire |= chunk.stations.iter().any(|s| s.1.distance(at) < 5.0 && self.is_hot(chunk, s.0, s.1) && self.shines_on(s.1 + Vec3::Y * 0.6, eye, None));
             for p in changed.iter().flat_map(|k| &k.placed) {
                 let far = p.at.distance(at);
-                if p.on && far < 9.0 {
+                if p.on && far < 9.0 && matches!(p.what, Works::Fire | Works::Lamp | Works::Generator) && self.shines_on(p.at + Vec3::Y * 0.5, eye, Some(What::Placed(c, p.id))) {
                     match p.what {
                         Works::Fire => { lit = lit.max(1.2 - far / 9.0); fire |= far < 5.5 }
                         Works::Lamp => lit = lit.max(1.0 - far / 9.0),
-                        Works::Generator => fire |= far < 9.0,
+                        Works::Generator => { fire |= far < 9.0; power |= far < PLUGS }
                         _ => {}
                     }
                 }
@@ -913,13 +987,14 @@ impl Game {
         if roofed {
             shelter = self.shelter(at);
         }
-        for p in self.patches.iter().filter(|p| matches!(p.what, Stuff::Flare | Stuff::Firebomb)) {
+        for p in self.patches.iter().filter(|p| matches!(p.what, Stuff::Flare | Stuff::Firebomb) && p.at.distance(at) < 12.0) {
+            if !self.shines_on(p.at + Vec3::Y * 0.3, eye, None) { continue }
             lit = lit.max(1.0 - p.at.distance(at) / 12.0);
         }
         let night = self.phase().curfew();
         let ember = self.carries() > 0;
         let h = &mut self.hero;
-        (h.roofed, h.shelter, h.fire_near) = (roofed, shelter, fire);
+        (h.roofed, h.shelter, h.fire_near, h.power_near) = (roofed, shelter, fire, power);
         h.lit = lit.clamp(0.0, 1.0);
         let lamp = if h.lamp && h.seat.is_none() { 0.34 } else { 0.0 };
         let open = if roofed { 1.0 - 0.85 * shelter } else { 1.0 };
@@ -929,6 +1004,24 @@ impl Game {
         let want = ((base + moving) * low + (h.lit * 0.5).max(lamp) + if h.seat.is_some() { 0.3 } else { 0.0 }) * open;
         let want = if ember { want * super::ember::SHOWS } else { want };
         h.seen += (want.clamp(0.02, 1.0) - h.seen) * 0.35;
+    }
+
+    /// The warmth and the light of something reach a place: no wall is between. What burns may stand in
+    /// something, so the last of the way does not count.
+    fn shines_on(&self, from: Vec3, eye: Vec3, own: Option<What>) -> bool {
+        let d = from - eye;
+        let far = d.length();
+        far < STANDS_IN || self.places.ray(eye, d / far, far).is_none_or(|w| w.far > far - STANDS_IN || Some(w.what) == own || matches!(w.what, What::Gate(c, n) if !self.places.made.get(&c).is_some_and(|k| k.gates[usize::from(n)].door) && self.places.shut(c, n).boards == 0))
+    }
+
+    /// Whether something to cook on is lit: a stove is where somebody lives, or for a while after it was used.
+    fn is_hot(&self, chunk: &super::chunk::Chunk, s: super::chunk::Station, at: Vec3) -> bool {
+        use super::chunk::Station;
+        match s {
+            Station::Fire => true,
+            Station::Stove => chunk.home(at + Vec3::Y * 0.5).is_some_and(|h| h.1.sort == super::build::Sort::Home) || self.stove.is_some_and(|(p, until)| p.distance(at) < 0.5 && self.steps < until),
+            _ => false,
+        }
     }
 
     /// How closed the room is somebody is in, from 0 to 1.
@@ -967,7 +1060,7 @@ impl Game {
             let by = s.vel * dt;
             let far = by.length();
             let dir = by.normalize_or(Vec3::NEG_Y);
-            let wall = self.places.ray(s.at, dir, far + 0.05);
+            let wall = self.line(s.at, dir, far + 0.05);
             let reach = wall.map_or(far, |w| w.far);
             match s.whose {
                 Whose::Hero(_) => {
@@ -996,7 +1089,7 @@ impl Game {
                     let off = s.at + dir * t - mid;
                     if xz(off).length() < 0.42 && off.y.abs() < h.tall() * 0.6 && h.down.is_none() && s.reach == 0.0 {
                         let from = s.at - s.vel * 0.2;
-                        self.taken(Some(id), s.harm, s.element, true, from);
+                        if !self.car_takes(s.harm) { self.taken(Some(id), s.harm, s.element, true, from) }
                         return false;
                     }
                     let hit_other = self.keeps && s.reach == 0.0 && self.shot_meets(s, dir, reach);
@@ -1004,7 +1097,16 @@ impl Game {
                     if let Some(w) = wall {
                         let at = s.at + dir * w.far;
                         if s.reach > 0.0 { self.comes_down(s, at + w.normal * 0.1); return false }
-                        self.news.push(News::Struck { at, normal: w.normal, paint: Paint::Concrete });
+                        let paint = self.made_of(&w, at);
+                        self.news.push(News::Struck { at, normal: w.normal, paint });
+                        if self.keeps {
+                            match w.what {
+                                What::Gate(c, n) => self.batter(c, n, s.harm * THROUGH_A_DOOR, false),
+                                What::Placed(c, n) => self.damage(c, n, s.harm * THROUGH_A_DOOR),
+                                What::Car(car) => self.shot_dents(car, at),
+                                _ => {}
+                            }
+                        }
                         return false;
                     }
                 }
@@ -1018,9 +1120,9 @@ impl Game {
         let mut burn = 0.0_f32;
         for p in &mut self.patches {
             p.left -= dt;
-            if p.what == Stuff::Firebomb && p.at.distance(me) < 2.3 { burn = burn.max(6.0) }
         }
-        if burn > 0.0 && self.steps.is_multiple_of(30) && self.hero.seat.is_none() {
+        if self.steps.is_multiple_of(30) && self.patches.iter().any(|p| p.what == Stuff::Firebomb && p.at.distance(me) < 2.3 && self.shines_on(p.at + Vec3::Y * 0.3, self.hero.eye(), None)) { burn = 6.0 }
+        if burn > 0.0 && self.hero.seat.is_none() {
             let at = self.hero.at;
             self.hurt(burn, at);
         }
@@ -1033,12 +1135,12 @@ impl Game {
         self.news.push(News::CueAt(Cue::Blast, at));
         let h = &self.hero;
         let off = at.distance(h.at + Vec3::Y * 0.4);
-        if h.down.is_none() && off < s.reach && self.places.sees(at + Vec3::Y * 0.3, h.eye()) {
+        if h.down.is_none() && off < s.reach && self.sees(at + Vec3::Y * 0.3, h.eye()) {
             let harm = s.harm * (1.0 - 0.55 * off / s.reach);
             let from = match s.whose { Whose::Foe(id) => Some(id), Whose::Hero(_) => None };
-            self.taken(from, harm, s.element, false, at);
+            if !self.car_takes(harm) { self.taken(from, harm, s.element, false, at) }
         }
-        if self.keeps { self.heard(at, 34.0); if s.kind == ShotKind::Star { self.star_fell(at, s.level) } }
+        if self.keeps { self.breaks(at, s.reach); self.heard(at, 34.0); if s.kind == ShotKind::Star { self.star_fell(at, s.level) } }
     }
 
     /// Where something that falls will come down, and in how many seconds.
@@ -1048,7 +1150,7 @@ impl Game {
         while t < 6.0 {
             vel.y -= s.gravity * BY;
             let by = vel * BY;
-            if let Some(w) = self.places.ray(at, by.normalize_or(Vec3::NEG_Y), by.length()) { return (at + by.normalize_or(Vec3::NEG_Y) * w.far, t) }
+            if let Some(w) = self.line(at, by.normalize_or(Vec3::NEG_Y), by.length()) { return (at + by.normalize_or(Vec3::NEG_Y) * w.far, t) }
             at += by;
             t += BY;
         }
@@ -1062,11 +1164,11 @@ impl Game {
                 self.make_noise(70.0);
                 // One's own as well: it does not ask who threw it.
                 let off = at.distance(self.hero.at + Vec3::Y);
-                if off < s.reach * 0.75 { self.hurt(34.0 * (1.0 - off / s.reach), at) }
+                if off < s.reach * 0.75 && self.places.sees(at + Vec3::Y * 0.3, self.hero.eye()) { self.hurt(34.0 * (1.0 - off / s.reach), at) }
             }
             ShotKind::Thrown(what) => {
                 let left = match what { Stuff::Flare => 45.0, Stuff::Firebomb => 8.0, _ => 16.0 };
-                self.ask(Ask::Patch(Patch { at, what, left, harm: s.harm }));
+                self.ask(Ask::Patch(Patch { at, what, left, harm: s.harm, by: None }));
                 if what == Stuff::Firebomb { self.burst(at, 2.4, s.harm * 0.7, Element::Fire, 0.6) }
             }
             _ => {}
@@ -1077,9 +1179,9 @@ impl Game {
 
     pub fn settle(&mut self, who: Who, ask: Ask) {
         match ask {
-            Ask::Leave { at, heaps } => for h in heaps { self.throw(Loot::Heap(h), at + Vec3::Y * 0.6, 2.2) },
-            Ask::Toss { at, vel, item } => { let id = self.new_id(); self.tell(Tell::Drop(Drop { id, at, vel, what: Loot::Item(item), age: 0.0, rests: false })) }
-            Ask::Fired { from, to, gun } => self.tell_others(who, Tell::Fired { who, from, to, gun }),
+            Ask::Leave { at, heaps } => for h in heaps { self.throw_back(Loot::Heap(h), at + Vec3::Y * 0.6, 2.2) },
+            Ask::Toss { at, vel, item } => { let id = self.new_id(); self.tell(Tell::Drop(Drop { id, at, vel, what: Loot::Item(item), had: true, age: 0.0, rests: false })) }
+            Ask::Fired { from, to, gun } => { self.shot_past(who, from, to); self.tell_others(who, Tell::Fired { who, from, to, gun }) }
             Ask::MendNear { at, by } => {
                 let near: Vec<Who> = self.mates.iter().filter(|m| m.at.distance(at) < 9.0).map(|m| m.id).collect();
                 near.into_iter().filter(|m| *m != who).for_each(|m| self.tell_one(m, Tell::Mend(by)));
@@ -1087,11 +1189,11 @@ impl Game {
             }
             Ask::Batter { chunk, gate, harm } => self.batter(chunk, gate, harm, true),
             Ask::Damage { chunk, id, harm } => self.damage(chunk, id, harm),
-            Ask::Blasted { at, reach, element } => self.tell_others(who, Tell::Blast { at, reach, element }),
+            Ask::Blasted { at, reach, element } => { self.breaks(at, reach); self.tell_others(who, Tell::Blast { at, reach, element }) }
             Ask::Blow(b) => self.struck(who, &b),
             Ask::Parried { foe } => self.parried(foe),
             Ask::Launch(s) => self.tell_others(who, Tell::Shot(s)),
-            Ask::Patch(p) => self.tell(Tell::Patch(p)),
+            Ask::Patch(p) => self.tell(Tell::Patch(Patch { by: Some(who), ..p })),
             Ask::Noise { at, metres } => self.heard(at, metres),
             Ask::Gate { chunk, gate } => self.swing_gate(chunk, gate),
             Ask::Board { chunk, gate, health } => self.board(who, chunk, gate, health),
@@ -1110,7 +1212,8 @@ impl Game {
             Ask::Grab { id } => {
                 if let Some(d) = self.drops.iter().find(|d| d.id == id).cloned() {
                     self.tell(Tell::Gone(id));
-                    self.tell_one(who, Tell::Give(d.what));
+                    self.tell_one(who, if d.had { Tell::Back(d.what) } else { Tell::Give(d.what) });
+                    if !d.had { self.shares_rounds(who, d.what) }
                 }
             }
             Ask::Store { chest, heap, item } => self.store(who, chest, heap, item),
@@ -1118,18 +1221,25 @@ impl Game {
             Ask::Sit { car, seat } => self.sit(who, car, seat),
             Ask::Rise => self.rise(who),
             Ask::Fix { car, part, by } => { if let Some(c) = self.cars.iter_mut().find(|c| c.id == car) { c.used = true; if let Some(p) = c.parts.get_mut(usize::from(part)) { *p = (*p + by).min(1.0) } } self.show_car(car) }
+            Ask::Dent { car, part, by } => self.dent(car, part, by),
             Ask::Refuel { car, litres } => { if let Some(c) = self.cars.iter_mut().find(|c| c.id == car) { c.used = true; c.fuel = (c.fuel + litres).min(c.kind.facts().tank) } self.show_car(car) }
             Ask::Service { car } => { if let Some(c) = self.cars.iter_mut().find(|c| c.id == car) { c.used = true; c.parts = [1.0; 4]; c.fuel = c.kind.facts().tank } self.show_car(car) }
             Ask::Answer { event } => self.answer(who, event),
+            Ask::Meet { id, n, paid } => self.meets_used(who, id, n, paid),
             Ask::Hire { at, name } => { let level = super::world::level_at(xz(at)).max(self.party_level()); self.befriend(name, crate::data::foes::Kind::Usher, level, at) }
             Ask::Accept { mut quest } => {
                 if self.quests.len() >= super::story::MOST_QUESTS || self.quests.iter().any(|q| q.at == quest.at && q.what == quest.what) { return }
                 quest.id = self.new_id();
+                self.turns_over();
+                self.set_today(quest.at, quest.what.mark(), 1);
                 self.quests.push(quest);
                 self.tell_quests();
             }
             Ask::HandIn { quest } => self.hand_in(who, quest),
-            Ask::Drop { quest } => { self.quests.retain(|q| q.id != quest || q.chapter.is_some()); self.tell_quests() }
+            Ask::Drop { quest } => {
+                // Whoever thinks better of it can ask for it again.
+                if let Some((at, mark)) = self.quests.iter().find(|q| q.id == quest && q.chapter.is_none()).map(|q| (q.at, q.what.mark())) { self.set_today(at, mark, 0) }
+                self.quests.retain(|q| q.id != quest || q.chapter.is_some()); self.tell_quests() }
             Ask::Raise { who: down, by, more } => self.tell_one(down, Tell::Raised { by, more }),
             Ask::Ping { at, what } => self.tell(Tell::Ping { who, at, what }),
             Ask::Mark { at } => {
@@ -1158,7 +1268,12 @@ impl Game {
             Ask::Firework { at } => self.lights_firework(at),
             Ask::Table(says) => self.at_table(who, says),
             Ask::Show { what } => self.tell_others(who, Tell::Shown { by: who, what }),
-            Ask::Hand { to, what } => self.tell_one(to, Tell::Handed { from: who, what }),
+            // Whoever it was for may have gone home on the way.
+            Ask::Hand { to, what } => if to == self.me || self.mates.iter().any(|m| m.id == to) { self.tell_one(to, Tell::Handed { from: who, what }) } else {
+                self.tell_one(who, Tell::Back(what));
+                self.tell_one(who, Tell::Toast("THEY ARE GONE. YOU HAVE IT BACK.".into()));
+            },
+            Ask::Shove { car, vel } => self.shoved(car, vel),
             Ask::Seen { chunks, found } => { if found.as_ref().is_some_and(|k| who == self.me || !self.known.iter().any(|o| o.at == k.at)) { self.did_deed(super::pastime::Deed::Find, 1) } self.tell_others(who, Tell::Seen { chunks, found: found.into_iter().collect() }) }
             Ask::Spend { chest, heaps } => self.spend_from(chest, &heaps),
             Ask::Tell { words } => self.tell_others(who, Tell::Toast(words)),
@@ -1201,11 +1316,14 @@ impl Game {
             Tell::Chunk(c, k) => { self.places.changed.insert(c, k); }
             Tell::Drop(d) => self.drops.push(d),
             Tell::Gone(id) => self.drops.retain(|d| d.id != id),
-            Tell::Give(l) => self.got(l),
+            Tell::Give(l) => self.got(l, Came::Found),
+            Tell::Back(l) => self.got(l, Came::Back),
             Tell::Refund(heaps) => for h in heaps { self.hero.life.bag.put(h); },
             Tell::Quests(q, chapter) => (self.quests, self.chapter) = (q, chapter),
             Tell::Tale(n, beat) => self.tale(n, beat),
             Tell::Events(e) => self.events = e,
+            Tell::Encounters(e) => self.encounters = e,
+            Tell::Shoved { at, reach, harm, push } => self.feels_shove(at, reach, harm, push),
             Tell::Shot(s) => self.shots.push(s),
             Tell::Patch(p) => { self.patches.push(p); if p.what == Stuff::Firebomb { self.news.push(News::CueAt(Cue::Burn, p.at)) } }
             Tell::Blast { at, reach, element } => self.news.push(News::Blast { at, reach, element }),
@@ -1221,7 +1339,7 @@ impl Game {
             Tell::Toast(t) => self.toast(t),
             Tell::Speech { at, words } => self.news.push(News::Speech { at, words }),
             Tell::Note(n) => self.page(n),
-            Tell::Raised { by, more } => if self.hero.down.is_some() { self.hero.getting_up += by; if self.hero.getting_up >= 1.0 { self.get_up(if more { 0.7 } else { 0.35 }) } },
+            Tell::Raised { by, more } => if self.hero.down.is_some() { self.hero.getting_up += by; if self.hero.getting_up >= 1.0 { self.get_up(if more { 0.7 } else { super::body::GETS_UP_WITH }) } },
             Tell::Mend(by) => self.mend(by),
             Tell::Feast { at } => {
                 self.news.push(News::Rises { at, good: true });
@@ -1257,7 +1375,7 @@ impl Game {
             Tell::Notes(n) => self.notes = n,
             Tell::Table(h) => self.table_says(h),
             Tell::Shown { by, what } => self.news.push(News::Shown { by, what }),
-            Tell::Handed { from, what } => { let name = self.name_of(from); self.got(what); self.toast(format!("{name} GAVE YOU {}", super::together::words_for(&what))); self.news.push(News::Handed { from, what }) }
+            Tell::Handed { from, what } => { let name = self.name_of(from); self.got(what, Came::Back); self.toast(format!("{name} GAVE YOU {}", super::together::words_for(&what))); self.news.push(News::Handed { from, what }) }
             Tell::Seen { chunks, found } => { self.seen.extend(chunks); for f in found { if !self.known.iter().any(|k| k.at == f.at) { self.known.push(f) } } }
             Tell::Say { who, words } => {
                 let name = self.name_of(who);
@@ -1307,6 +1425,8 @@ impl Game {
             self.hero.life.felled += 1;
             let near = self.hero.at.distance(at) < CLOSE;
             self.warms(super::ember::Warms::Felled { near, blade, great: kind.facts().great });
+            let reaps = self.hero.perk(Perk::Reaper);
+            if blade && reaps > 0.0 { self.mend(REAPS * reaps) }
             if !blade { self.learn(Skill::Guns, 2.0 * kind.facts().threat) }
         }
     }
@@ -1325,7 +1445,7 @@ impl Game {
         };
         Pose {
             at: h.at, vel: h.vel, yaw: emote.map_or(h.yaw, |e| e.yaw), pitch: h.pitch, health: h.life.health / h.most(), down: h.down, crouch: h.crouch, lamp: h.lamp, resting: h.resting, aim: h.arms.aim, doing, t, blow, gun: h.gun().map(|g| g.0.seed), blade: Some(h.blade.seed), seat: h.seat, seen: h.seen, noise: h.noise,
-            stories: h.perk(Perk::Campfire) > 0.0, back_to_back: h.perk(Perk::BackToBack) > 0.0, shares: h.perk(Perk::Quartermaster) > 0.0, ember: self.carries() > 0, hot: h.hot > 0.0,
+            stories: h.perk(Perk::Campfire) > 0.0, back_to_back: h.perk(Perk::BackToBack) > 0.0, shares: h.perk(Perk::Quartermaster) > 0.0, ember: self.carries() > 0, hot: h.hot > 0.0, roadie: h.perk(Perk::Roadie) > 0.0,
         }
     }
     /// How another is, from their own machine.

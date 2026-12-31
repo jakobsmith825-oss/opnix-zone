@@ -13,7 +13,7 @@ use crate::data::{
     foes::Kind,
     lore::{BY_THE_FIRE, CALLS_AT, CHAPTERS, ENDS, Goes, Scene},
     names,
-    stuff::{Heap, Rare, Stuff, heap},
+    stuff::{Heap, KINDS, Rare, Stuff, heap},
 };
 use glam::{IVec2, Vec3};
 use oz_core::rng::Rng;
@@ -80,6 +80,17 @@ pub struct Quest {
     pub chapter: Option<u8>,
 }
 
+impl Errand {
+    /// Under which number it is written down that a place has asked for this today. Those of the
+    /// [sports](super::pastime::Sport) are all below [`ASKED`].
+    pub(super) fn mark(self) -> u8 {
+        const OTHERS: u8 = ASKED + KINDS as u8;
+        match self { Self::Fetch(h) => ASKED + h.what as u8, Self::Find => OTHERS, Self::Climb => OTHERS + 1, Self::Slay(_) => OTHERS + 2, Self::Nest(_) => OTHERS + 3, Self::Deliver => OTHERS + 4 }
+    }
+}
+/// The first of the numbers for errands.
+const ASKED: u8 = 100;
+
 impl Quest {
     /// One line on what is left to be done.
     pub fn line(&self) -> String {
@@ -108,12 +119,31 @@ fn seek(w: &World, rng: &mut Rng, from: Vec3, away: f32, fits: impl Fn(Land) -> 
     chunk_of(from + Vec3::X * away)
 }
 
+/// The same, but to the south of it if there is one there: that is where the lamp on the roof points.
+fn seek_south(w: &World, rng: &mut Rng, from: Vec3, away: f32, fits: impl Fn(Land) -> bool) -> IVec2 {
+    /// Radians to either side that are south still.
+    const WIDE: f32 = std::f32::consts::FRAC_PI_3;
+    const RINGS: usize = 9;
+    const STEPS: usize = 8;
+    for ring in 0..RINGS {
+        let r = away + CHUNK * match ring { 0 => 0.0, n if n % 2 == 1 => n as f32 * 1.5, n => n as f32 * -0.5 };
+        let first = rng.below(STEPS);
+        for i in 0..STEPS {
+            let a = -WIDE + ((first + i) % STEPS) as f32 / (STEPS - 1) as f32 * WIDE * 2.0;
+            let c = chunk_of(from + Vec3::new(a.sin(), 0.0, a.cos()) * r);
+            if fits(w.land(c)) { return c }
+        }
+    }
+    seek(w, rng, from, away, fits)
+}
+
 impl Game {
-    /// Three things to do that a board or a radio knows of today.
+    /// Three things to do that a board or a radio knows of today, without those taken already.
     pub fn offers(&mut self, at: Vec3) -> Vec<Quest> {
         let c = chunk_of(at);
         let mut rng = Rng::new(chunk_seed(self.places.world.seed ^ u64::from(self.day()) << 8, c));
-        (0..3).filter_map(|_| self.errand(&mut rng, at)).collect()
+        let all: Vec<Quest> = (0..3).filter_map(|_| self.errand(&mut rng, at)).collect();
+        all.into_iter().filter(|q| self.did_today(q.at, q.what.mark()) == 0).collect()
     }
 
     pub(super) fn offer_near(&mut self, at: Vec3) -> Option<Quest> {
@@ -197,13 +227,13 @@ impl Game {
             }
             Goes::Slay => {
                 what = Errand::Slay(if n == 2 { Kind::Strider } else { Kind::Collector });
-                let c = seek(&w, &mut rng, from, ch.away, |l| if n == 2 { !l.urban() } else { l == Land::Snow || l == Land::Hills });
+                let c = if n == 2 { seek_south(&w, &mut rng, from, ch.away, |l| !l.urban()) } else { seek(&w, &mut rng, from, ch.away, |l| l == Land::Snow || l == Land::Hills) };
                 let k = self.places.chunk(c);
                 let m = middle_of(c);
                 at = k.open.first().copied().unwrap_or(Vec3::new(m.x, k.height(m.x, m.y), m.y));
             }
             Goes::Find => {
-                let c = seek(&w, &mut rng, from, ch.away, |l| match n { 0 => matches!(l, Land::Homes | Land::Hills | Land::Woods), 3 => l == Land::Glass, _ => !l.urban() });
+                let c = if n == 3 { seek_south(&w, &mut rng, from, ch.away, |l| l == Land::Glass) } else { seek(&w, &mut rng, from, ch.away, |l| if n == 0 { matches!(l, Land::Homes | Land::Hills | Land::Woods) } else { !l.urban() }) };
                 let k = self.places.chunk(c);
                 let m = middle_of(c);
                 // Indoors, if there is an indoors.
@@ -243,13 +273,13 @@ impl Game {
         let all: Vec<Vec3> = self.everybody().collect();
         let near = |p: Vec3| all.iter().map(|a| xz(*a - p).length()).fold(f32::MAX, f32::min);
         if self.chapter >= WALKED && self.chapter <= TOLD {
-            if self.chapter == WALKED && self.fire_step() == super::ember::SUNRISE && near(super::ember::HEARTH) < 24.0 {
+            if self.chapter == WALKED && self.fire_step() == super::ember::SUNRISE && !self.phase().curfew() && near(super::ember::HEARTH) < 24.0 {
                 self.chapter = TOLD;
                 self.tell(Tell::Tale(WALKED, Beat::Ends));
                 self.tell_quests();
             } else if self.steps.is_multiple_of(MARROW_SPEAKS) && near(BY_THE_HEARTH) < HEARS_MARROW {
                 let last = BY_THE_FIRE.len() - 1;
-                let n = if self.chapter == TOLD { last } else { self.rng.below(last) };
+                let n = if self.chapter == TOLD && !self.phase().curfew() { last } else { self.rng.below(last) };
                 self.tell(Tell::Speech { at: BY_THE_HEARTH + Vec3::Y * 1.9, words: BY_THE_FIRE[n].into() });
             }
             return;
@@ -291,7 +321,7 @@ impl Game {
             }
         }
         for q in meet { let q = Quest { what: if let Errand::Nest(_) = q.what { Errand::Nest(q.left) } else { q.what }, ..q }; self.bring(&q) }
-        for id in done { self.finish(id) }
+        for id in done { self.finish(id, self.me) }
     }
 
     pub(super) fn quest_kill(&mut self, f: &Foe) {
@@ -299,6 +329,8 @@ impl Game {
         let Some(id) = f.quest else { return };
         if let Some(q) = self.quests.iter_mut().find(|q| q.id == id) {
             q.left = q.left.saturating_sub(1);
+            // They went for somebody, and fell where that was: what they had lies there too.
+            if q.left == 0 && matches!(q.what, Errand::Slay(_)) { q.at = f.at }
             if !self.mates.is_empty() { let q = self.quests.clone(); let c = self.chapter; self.told.push((None, Tell::Quests(q, c))) }
         }
     }
@@ -307,8 +339,8 @@ impl Game {
         let Some(q) = self.quests.iter().find(|q| q.id == id) else { return };
         if let Errand::Fetch(h) = q.what {
             // What was handed over has been paid by whoever brought it; only the world is told.
-            let _ = (who, h);
-            self.finish(id);
+            let _ = h;
+            self.finish(id, who);
         }
     }
 
@@ -318,14 +350,15 @@ impl Game {
         if self.hero.life.bag.pay(&[h]) { self.ask(super::game::Ask::HandIn { quest: id }) } else { self.toast(format!("{} OF {} {}", self.hero.life.bag.has(h.what), h.many, h.what.name())); self.cue(Cue::Deny) }
     }
 
-    fn finish(&mut self, id: u32) {
+    /// It is done: what it pays lies where it was done, or beside whoever brought what was asked for.
+    fn finish(&mut self, id: u32, by: Who) {
         let Some(n) = self.quests.iter().position(|q| q.id == id) else { return };
         let q = self.quests[n].clone();
         let level = f32::from(level_at(xz(q.at)));
         let learned = (70.0 + f32::from(q.pays) * 0.6) * (1.0 + 0.08 * level) * if q.chapter.is_some() { 3.0 } else { 1.0 };
         self.tell(Tell::Paid { tokens: q.pays, learned, words: q.name.clone() });
         self.did_deed(super::pastime::Deed::Errand, 1);
-        let at = if matches!(q.what, Errand::Fetch(_)) { self.hero.at } else { q.at };
+        let at = if matches!(q.what, Errand::Fetch(_)) { self.of(by) } else { q.at };
         for _ in 0..self.players() { self.reward(at, 1, q.least) }
         if matches!(q.what, Errand::Find) && q.chapter.is_none() { self.tell(Tell::Speech { at: q.at + Vec3::Y * 1.8, words: "YOU CAME. NOBODY EVER COMES. TAKE THIS, I'LL FIND MY OWN WAY NOW.".into() }) }
         if let Some(c) = q.chapter {

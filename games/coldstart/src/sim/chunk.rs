@@ -179,6 +179,11 @@ pub struct Chunk {
     pub finds: Vec<super::finds::Found>,
 }
 
+/// Metres a solid may reach over the edge of its chunk: a boulder does, and an eave.
+pub const OVER: f32 = 3.0;
+/// Metres: what is turned is hard in pieces of this size, so that there is no wall of air round it.
+const PIECE: f32 = 0.4;
+
 /// Metres along one square of the grid solids are kept in.
 const SQUARE: f32 = 4.0;
 const SQUARES: usize = 16;
@@ -209,6 +214,22 @@ impl Chunk {
 
     pub fn solid(&mut self, min: Vec3, max: Vec3, gate: u16) {
         self.solids.push(Solid { min, max, gate });
+    }
+
+    /// Something hard that is turned. `foot` is the middle of its underside, in the world.
+    pub fn turned(&mut self, foot: Vec3, half: Vec2, tall: f32, yaw: f32) {
+        let (s, k) = yaw.sin_cos();
+        let square = (s * k).abs() < 0.02;
+        let many = if square { Vec2::ONE } else { (half * 2.0 / PIECE).ceil().max(Vec2::ONE) };
+        let part = half * 2.0 / many;
+        let reach = Vec3::new(k.abs() * part.x + s.abs() * part.y, 0.0, s.abs() * part.x + k.abs() * part.y) / 2.0;
+        for i in 0..many.x as usize {
+            for j in 0..many.y as usize {
+                let p = (Vec2::new(i as f32, j as f32) + 0.5) * part - half;
+                let mid = foot + Quat::from_rotation_y(yaw) * Vec3::new(p.x, 0.0, p.y);
+                self.solid(mid - reach, mid + reach + Vec3::Y * tall, 0);
+            }
+        }
     }
 
     /// A block that is both seen and hard, in the chunk's own metres.
@@ -246,7 +267,8 @@ impl Chunk {
         let c = Vec2::new(self.corner().x, self.corner().z);
         let square = |v: f32| ((v / SQUARE).floor().max(0.0) as usize).min(SQUARES - 1);
         let (lo, hi) = (min - c, max - c);
-        let away = hi.x < 0.0 || hi.y < 0.0 || lo.x > CHUNK || lo.y > CHUNK;
+        // What reaches over the edge is in the squares along it.
+        let away = hi.x < -OVER || hi.y < -OVER || lo.x > CHUNK + OVER || lo.y > CHUNK + OVER;
         let (is, ks) = (square(lo.x)..=square(hi.x), square(lo.y)..=square(hi.y));
         ks.flat_map(move |k| is.clone().map(move |i| k * SQUARES + i)).filter(move |_| !away).flat_map(|n| self.grid[n].iter()).map(|n| &self.solids[*n as usize])
     }

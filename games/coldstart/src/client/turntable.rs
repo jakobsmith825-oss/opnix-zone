@@ -12,6 +12,8 @@ const CLOTH: f32 = 0.31;
 /// How large the longest and the highest of it may be, as shares of how high the view is there.
 const LONG: f32 = 0.50;
 const HIGH: f32 = 0.24;
+/// How much of how deep it is counts as height: it is seen a little from above, and what is near is larger.
+const DEEP: f32 = 0.6;
 /// Radians a second it turns by itself.
 const TURNS: f32 = 0.35;
 
@@ -37,7 +39,7 @@ pub fn turn(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, windows: Que
     // A gun is seen from its side; a blade stands on end, and is laid down.
     let long = size.y > size.x.max(size.z) * 1.9;
     let lies = if long { Quat::from_rotation_z(-1.2) } else { Quat::IDENTITY };
-    let k = if long { LONG / size.y } else { (LONG / size.x.max(size.z).max(0.05)).min(HIGH / size.y.max(0.05)) } * tall * NEAR * play.desk.close;
+    let k = if long { LONG / size.y } else { (LONG / size.x.max(size.z).max(0.05)).min(HIGH / (size.y + size.x.min(size.z) * DEEP).max(0.05)) } * tall * NEAR * play.desk.close;
     let sideways = if size.z > size.x * 1.3 { FRAC_PI_2 } else { 0.0 };
     let turned = eye.turn * Quat::from_rotation_x(0.12 + play.desk.turned.y) * Quat::from_rotation_y(sideways + spun.1.sin() * 0.7 + play.desk.turned.x) * lies;
     let at = off(NEAR) - turned * ((lo + hi) * 0.5 * k);

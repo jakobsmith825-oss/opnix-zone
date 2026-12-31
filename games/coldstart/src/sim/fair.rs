@@ -30,6 +30,8 @@ const SEES: usize = 60;
 /// How many things one can ask for with one breath.
 pub const ASKS: usize = 200;
 const FRIENDS: usize = 2;
+/// Metres a second at which a car can be sent off by another.
+const SHOVES: f32 = 20.0;
 /// The most a board asks anybody to do for tokens.
 const QUEST_PAYS: u16 = 6000;
 
@@ -45,6 +47,18 @@ fn short(mut s: String) -> String {
     s
 }
 
+/// What somebody has let go of with that: it is theirs again when nothing comes of it.
+pub(super) fn held_out(ask: &Ask) -> Vec<Loot> {
+    match ask {
+        Ask::Leave { heaps, .. } => heaps.iter().map(|h| Loot::Heap(*h)).collect(),
+        Ask::Toss { item, .. } => vec![Loot::Item(*item)],
+        Ask::Store { heap, item, .. } => heap.map(Loot::Heap).into_iter().chain(item.map(Loot::Item)).collect(),
+        Ask::Hand { what, .. } => vec![*what],
+        Ask::Place { what, .. } => what.facts().takes.iter().map(|h| Loot::Heap(*h)).collect(),
+        _ => Vec::new(),
+    }
+}
+
 impl Game {
     /// The same, as far as it can be so. `None` when it cannot.
     pub(super) fn fair(&self, who: Who, ask: Ask) -> Option<Ask> {
@@ -58,7 +72,8 @@ impl Game {
         let all_whole = |o: &Offer| o.items.iter().all(|i| whole(&Loot::Item(*i)));
         let car = |id: u32| self.cars.iter().any(|c| c.id == id && near(c.at, REACH));
         Some(match ask {
-            Ask::Leave { at, heaps } if near(at, REACH) && heaps.len() <= 64 => Ask::Leave { at, heaps },
+            // It is out of their bag already, and with a line that lags they may be far off by now.
+            Ask::Leave { at, heaps } if ok(at) && heaps.len() <= 64 => Ask::Leave { at, heaps },
             Ask::Toss { at, vel, item } if near(at, REACH) && ok(vel) && whole(&Loot::Item(item)) => Ask::Toss { at, vel: vel.clamp_length_max(20.0), item },
             Ask::Fired { from: a, to, gun } if near(a, REACH) && near(to, SHOT * 2.0) => Ask::Fired { from: a, to, gun },
             Ask::MendNear { at, by } if near(at, REACH) => Ask::MendNear { at, by: within(by, 0.0, 200.0)? },
@@ -93,8 +108,12 @@ impl Game {
             Ask::Grab { id } if self.drops.iter().any(|d| d.id == id && near(d.at, REACH)) => Ask::Grab { id },
             Ask::Store { chest, heap, item } if keep(chest) && item.is_none_or(|i| whole(&Loot::Item(i))) => Ask::Store { chest, heap, item },
             Ask::Fetch { chest, heap, item } if keep(chest) => Ask::Fetch { chest, heap, item },
-            Ask::Sit { car: id, seat } if car(id) => Ask::Sit { car: id, seat },
+            // To a friend one can go from anywhere, but not behind the wheel.
+            Ask::Sit { car: id, seat } if car(id) || seat != 0 && self.cars.iter().any(|c| c.id == id && c.seats.iter().flatten().any(|s| *s != who)) => Ask::Sit { car: id, seat },
+            Ask::Shove { car: id, vel } if car(id) && vel.is_finite() => Ask::Shove { car: id, vel: vel.clamp_length_max(SHOVES) },
             Ask::Fix { car: id, part, by } if car(id) => Ask::Fix { car: id, part, by: within(by, 0.0, 1.0)? },
+            // Shot at from far off as well.
+            Ask::Dent { car: id, part, by } if usize::from(part) < 4 && self.cars.iter().any(|c| c.id == id && near(c.at, SHOT)) => Ask::Dent { car: id, part, by: within(by, 0.0, 0.5)? },
             Ask::Refuel { car: id, litres } if car(id) => Ask::Refuel { car: id, litres: within(litres, 0.0, 10.0)? },
             Ask::Service { car: id } if self.service_price(id).is_some() => Ask::Service { car: id },
             Ask::Hire { at, name } if near(at, REACH) && self.foes.iter().filter(|f| f.side == super::foe::Side::Friend).count() < FRIENDS => Ask::Hire { at, name: short(name) },
@@ -130,6 +149,7 @@ impl Game {
             Ask::Dice { at } if near(at, REACH) => Ask::Dice { at },
             Ask::Firework { at } if near(at, REACH) => Ask::Firework { at },
             // These name nothing that could be too much: what they ask is looked at where it is done.
+            Ask::Meet { id, n, paid } if paid.is_none_or(|h| h.many <= super::encounters::ASKS_MOST) => Ask::Meet { id, n, paid },
             Ask::Rise | Ask::Answer { .. } | Ask::HandIn { .. } | Ask::Drop { .. } | Ask::Table(_) | Ask::Hello { .. } | Ask::Bye => ask,
             _ => return None,
         })

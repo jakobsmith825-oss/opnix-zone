@@ -23,7 +23,7 @@ use bevy::{camera::RenderTarget, core_pipeline::tonemapping::Tonemapping, light:
 use oz_engine::{art::Art, retro::Retro};
 use oz_input::hands::{Devices, LookStick};
 use std::f32::consts::{PI, TAU};
-use oz_core::noise::smooth;
+use oz_core::{noise::smooth, swing::{Pose, Way, pose}};
 use oz_engine::sculpt::Shape;
 
 /// How near the mist comes to the eye.
@@ -38,6 +38,10 @@ const STEEP: f32 = 1.05;
 /// Degrees the view narrows while a guardian shows itself.
 const CLOSER: f32 = 13.0;
 pub const HIGH: f32 = 1.64;
+/// Metres from the middle of a hall within which its fires light one's way, and how much they do.
+const HALL_GLOWS: f32 = 26.0;
+const BY_THE_FIRES: f32 = 420.0;
+const ON_THE_STAGE: f32 = 520.0;
 
 #[derive(Resource, Default)]
 pub struct Eye {
@@ -67,6 +71,10 @@ pub struct Eye {
     pub bleed: f32,
     /// How far the lamps are out, and how red the hour is.
     pub gloom: f32,
+    /// How many of the bowls of the hall one is in burn, 0..1.
+    fires: f32,
+    /// How much of the light of a play there is, 0..1: see [`Play::staged`].
+    shown: f32,
     /// Seconds of the stair still to come, and which way it lies.
     arrive: f32,
     stair: Vec2,
@@ -142,31 +150,8 @@ const INKS: [u32; 46] = [
 #[derive(Resource)]
 pub struct Target(pub Handle<Image>);
 
-#[derive(Clone, Copy)]
-struct Pose {
-    at: Vec3,
-    /// Yaw (left), pitch (up), and roll of the wrist, in degrees.
-    turn: Vec3,
-}
-
-const fn pose(x: f32, y: f32, z: f32, yaw: f32, pitch: f32, roll: f32) -> Pose {
-    Pose { at: Vec3::new(x, y, z), turn: Vec3::new(yaw, pitch, roll) }
-}
-
-impl Pose {
-    fn to(self, other: Self, t: f32) -> Self {
-        Self { at: self.at.lerp(other.at, t), turn: self.turn.lerp(other.turn, t) }
-    }
-    /// The same, by the other hand.
-    fn mirror(self) -> Self {
-        Self { at: self.at * Vec3::new(-1.0, 1.0, 1.0), turn: self.turn * Vec3::new(-1.0, 1.0, -1.0) }
-    }
-    fn quat(self) -> Quat {
-        Quat::from_euler(EulerRot::YXZ, self.turn.x.to_radians(), self.turn.y.to_radians(), self.turn.z.to_radians())
-    }
-    fn place(self) -> Transform {
-        Transform { translation: self.at, rotation: self.quat(), scale: Vec3::ONE }
-    }
+fn put(p: Pose) -> Transform {
+    Transform { translation: p.at, rotation: p.quat(), scale: Vec3::ONE }
 }
 
 fn rest(w: Weapon) -> Pose {
@@ -243,50 +228,35 @@ fn blow(path: Path, w: Weapon) -> [Pose; 3] {
 }
 
 fn usual_blow(path: Path, w: Weapon) -> [Pose; 3] {
-    let long = if matches!(w, Weapon::Greatblade | Weapon::Scythe | Weapon::Maul | Weapon::Halberd) { 1.0 } else { 0.0 };
-    match path {
-        Path::Right => [pose(0.60, -0.10, -0.42, -72.0 - long * 14.0, 26.0, -70.0), pose(0.10, -0.16, -0.72, 6.0, 4.0, -88.0), pose(-0.44, -0.26, -0.48, 86.0, -10.0, -98.0)],
-        Path::Left => [pose(-0.42, -0.06, -0.46, 78.0 + long * 10.0, 24.0, 72.0), pose(0.04, -0.16, -0.72, -4.0, 4.0, 88.0), pose(0.58, -0.28, -0.46, -80.0, -12.0, 98.0)],
-        Path::Over => [pose(0.26, 0.16, -0.30, 8.0, 118.0, -8.0), pose(0.08, -0.10, -0.74, 6.0, 8.0, 0.0), pose(0.00, -0.50, -0.56, 6.0, -52.0, 4.0)],
-        Path::Slam => [pose(0.16, 0.26, -0.24, 4.0, 138.0, 0.0), pose(0.04, -0.14, -0.76, 3.0, 2.0, 0.0), pose(0.02, -0.52, -0.62, 2.0, -48.0, 0.0)],
-        Path::Up => [pose(0.34, -0.60, -0.36, -6.0, -58.0, -20.0), pose(0.10, -0.20, -0.72, 4.0, 12.0, -10.0), pose(-0.06, 0.18, -0.46, 14.0, 104.0, 0.0)],
-        Path::Thrust => [pose(0.34, -0.24, -0.08, 5.0, 5.0, -30.0), pose(0.08, -0.14, -1.02, 3.0, 2.0, -60.0), pose(0.10, -0.16, -0.94, 4.0, 3.0, -60.0)],
-        Path::Spin => [pose(0.62, -0.16, -0.36, -104.0, 10.0, -84.0), pose(0.08, -0.18, -0.74, 8.0, 0.0, -90.0), pose(-0.52, -0.22, -0.34, 128.0, -4.0, -94.0)],
-        Path::Shot => match w {
+    let long = matches!(w, Weapon::Greatblade | Weapon::Scythe | Weapon::Maul | Weapon::Halberd);
+    let way = match path {
+        Path::Right => Way::Right,
+        Path::Left => Way::Left,
+        Path::Over => Way::Over,
+        Path::Slam => Way::Slam,
+        Path::Up => Way::Up,
+        Path::Thrust => Way::Thrust,
+        Path::Spin => Way::Spin,
+        Path::Shot => return match w {
             Weapon::Bow => [pose(0.02, -0.12, -0.80, 2.0, 0.0, -8.0), pose(0.02, -0.12, -0.78, 2.0, 3.0, -8.0), pose(0.10, -0.24, -0.76, 4.0, -4.0, -18.0)],
             Weapon::Crossbow => [pose(0.12, -0.17, -0.56, 3.0, 2.0, -4.0), pose(0.10, -0.15, -0.62, 3.0, 1.0, 0.0), pose(0.16, -0.12, -0.46, 4.0, 24.0, 0.0)],
             _ => [pose(0.40, -0.16, -0.40, 4.0, 84.0, -8.0), pose(0.16, -0.20, -0.80, 4.0, 14.0, 0.0), pose(0.14, -0.30, -0.74, 4.0, -8.0, 0.0)],
         },
-    }
+    };
+    oz_core::swing::blow(way, long)
 }
 
 /// Where the weapon is, this long into a blow.
 fn swing(w: Weapon, path: Path, t: f32, wind: f32, rest_for: f32) -> Pose {
-    let home = rest(w);
-    let [back, mid, end] = blow(path, w);
-    let draw = wind * 0.58;
-    if t < draw {
-        let k = 1.0 - (1.0 - t / draw).powi(3);
-        let mut p = home.to(back, k);
-        if w == Weapon::Flail {
-            // Its head goes once round on the way.
-            let a = (1.0 - t / draw) * TAU;
-            p.at += Vec3::new(a.sin() * 0.07, (1.0 - a.cos()) * 0.04, 0.0);
-            p.turn.z += a.to_degrees();
-        }
-        return p;
+    let mut p = oz_core::swing::swing(rest(w), blow(path, w), t, wind, rest_for);
+    let draw = wind * oz_core::swing::DRAWS;
+    if w == Weapon::Flail && t < draw {
+        // Its head goes once round on the way.
+        let a = (1.0 - t / draw) * TAU;
+        p.at += Vec3::new(a.sin() * 0.07, (1.0 - a.cos()) * 0.04, 0.0);
+        p.turn.z += a.to_degrees();
     }
-    if t < wind {
-        let k = (t - draw) / (wind - draw);
-        return back.to(mid, k * k);
-    }
-    let after = t - wind;
-    let through = (rest_for * 0.30).min(0.11);
-    if after < through {
-        let k = 1.0 - (1.0 - after / through).powi(2);
-        return mid.to(end, k);
-    }
-    end.to(home, smooth((after - through - rest_for * 0.10) / (rest_for * 0.6)))
+    p
 }
 
 pub fn set_up(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
@@ -320,7 +290,7 @@ pub fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<
     if play.fx.contains(&Fx::Enter) || play.later.contains(&Fx::Enter) {
         (eye.yaw, eye.pitch) = (game.body.yaw, 0.0);
     }
-    if game.paused() || play.panel.open || game.dying.is_some() {
+    if game.paused() || play.aside() || game.dying.is_some() {
         return;
     }
     let up = if o.on(Set::Invert) { -1.0 } else { 1.0 };
@@ -361,25 +331,60 @@ pub fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<
 /// Seconds it takes to leave one's own eyes when a guardian is to be looked at.
 const LEAVES: f32 = 0.9;
 
-/// Where an entrance is looked at from, and what is looked at, `k` of the way to the shout. Twice
-/// round it, low: first close by its feet, coming up it; then from in front, from the floor, so
-/// that it stands over everything.
+/// The shares of an entrance at which it is looked at from somewhere else.
+const FROM_AFAR: f32 = 0.34;
+const FROM_CLOSE: f32 = 0.66;
+
+/// How much of the way in it comes meanwhile, and how many metres to either side have to be free
+/// of pillars for it not to look past one.
+const COMES_IN: f32 = 0.38;
+const LOOKS_PAST: f32 = 1.7;
+
+/// How far off, at most `far`, something can be looked at from with nothing sliding across it on
+/// the way in.
+fn room_to_look(floor: &crate::sim::map::Floor, at: Vec2, way: Vec2, far: f32) -> f32 {
+    let open = |out: f32| [-LOOKS_PAST, 0.0, LOOKS_PAST].iter().all(|side| floor.sees(at, at + way * out + way.perp() * *side));
+    let all_the_way = |far: f32| (0..=8).all(|n| open(far * (1.0 - COMES_IN * n as f32 / 8.0)));
+    (0..12).map(|n| far * (1.0 - n as f32 * 0.06)).find(|far| all_the_way(*far)).unwrap_or(far)
+}
+
+/// Where an entrance is looked at from, and what is looked at, `k` of the way to the shout. First
+/// from high up by the door, the whole hall with the bowls taking fire along it; then close by its
+/// feet, coming up it as it gets up; then from in front, from the floor, so that it stands over
+/// everything.
 fn staged(floor: &crate::sim::map::Floor, lord: &crate::sim::foe::Foe, hero: Vec2, k: f32) -> (Vec3, Vec3) {
-    /// The share of it that is seen from close by.
-    const CLOSE: f32 = 0.46;
     let tall = lord.tall().max(1.4);
     let front = (hero - lord.at).normalize_or(Vec2::Y);
-    let (turn, out, high, look) = if k < CLOSE {
-        let k = smooth(k / CLOSE);
-        (2.3 - 1.2 * k, tall * 0.55 + 1.2, 0.25 + tall * 0.55 * k, tall * (0.25 + 0.60 * k))
+    let door = floor.hall.map(|(_, gate)| crate::sim::map::Floor::middle(gate) - lord.at).filter(|d| d.length() < 40.0);
+    let (way, out, high, look) = if k < FROM_AFAR {
+        // Down and in, slowly.
+        let k = smooth(k / FROM_AFAR);
+        let far = door.map_or(13.0, |d| d.length() - 4.2);
+        let way = door.map_or(front, |d| d.normalize_or(front));
+        (way, room_to_look(floor, lord.at, way, far) * (1.0 - COMES_IN * k), 3.3 - 1.7 * k, tall * (0.75 - 0.10 * k))
+    } else if k < FROM_CLOSE {
+        let k = smooth((k - FROM_AFAR) / (FROM_CLOSE - FROM_AFAR));
+        (Vec2::from_angle(2.3 - 1.2 * k).rotate(front), tall * 0.55 + 1.2, 0.25 + tall * 0.55 * k, tall * (0.25 + 0.60 * k))
     } else {
-        let k = ((k - CLOSE) / (1.0 - CLOSE)).clamp(0.0, 1.0);
-        (-0.55 + 0.75 * k, tall * (1.55 - 0.45 * k) + 1.2, 0.30, tall * (0.62 + 0.10 * k))
+        let k = ((k - FROM_CLOSE) / (1.0 - FROM_CLOSE)).clamp(0.0, 1.0);
+        (Vec2::from_angle(-0.55 + 0.75 * k).rotate(front), tall * (1.55 - 0.45 * k) + 1.2, 0.30, tall * (0.62 + 0.10 * k))
     };
-    let way = Vec2::from_angle(turn).rotate(front);
+    from_there(floor, lord.at, way, out, high, look)
+}
+
+/// Its end: from in front and low, going round it and back, so that what gets out of it has room.
+fn ending(floor: &crate::sim::map::Floor, lord: &crate::sim::foe::Foe, hero: Vec2, t: f32) -> (Vec3, Vec3) {
+    let tall = lord.tall().max(1.4);
+    let front = (hero - lord.at).normalize_or(Vec2::Y);
+    let (k, burst) = (smooth(t / lords::BURST), smooth((t - lords::BURST) / 0.25));
+    let way = Vec2::from_angle(0.9 - 1.1 * k).rotate(front);
+    from_there(floor, lord.at, way, tall * (1.15 + 0.35 * k + 0.5 * burst) + 1.6, 0.35 + 0.5 * k, tall * (0.62 - 0.12 * k))
+}
+
+fn from_there(floor: &crate::sim::map::Floor, at: Vec2, way: Vec2, out: f32, high: f32, look: f32) -> (Vec3, Vec3) {
     // Never from inside a wall.
-    let out = (0..10).map(|n| out * (1.0 - n as f32 * 0.08)).find(|r| floor.sees(lord.at, lord.at + way * (r + 0.4))).unwrap_or(out * 0.25);
-    (v3(lord.at + way * out, high), v3(lord.at, look))
+    let out = (0..10).map(|n| out * (1.0 - n as f32 * 0.08)).find(|r| floor.sees(at, at + way * (r + 0.4))).unwrap_or(out * 0.25);
+    (v3(at + way * out, high), v3(at, look))
 }
 
 /// Which way whatever a blow just begun was meant for lies, if there is any doubt.
@@ -441,6 +446,18 @@ pub fn see(
     let lamp_on = play.game.as_ref().is_none_or(|g| g.save.lamp && g.save.oil > 0.0);
     eye.dark += (if lamp_on || town { 0.0 } else { 1.0 } - eye.dark) * (1.0 - (-dt * if lamp_on { 5.0 } else { 0.9 }).exp());
     ambient.brightness = if town { 300.0 } else { 190.0 * glow.sqrt() * (1.0 - eye.dark) + eye.dark * (430.0 + 62.0 * glow) };
+    // The bowls light a hall as far up as it goes: each that burns is so much less of the dark.
+    if let Some(g) = play.game.as_ref().filter(|g| g.floor.hall.is_some_and(|(middle, _)| middle.distance(g.body.at) < HALL_GLOWS)) {
+        let (all, lit) = g.floor.props.iter().filter(|p| p.prop == Prop::Brazier).fold((0, 0), |(all, lit), p| (all + 1, lit + i32::from(p.used)));
+        eye.fires += (lit as f32 / all.max(1) as f32 - eye.fires) * (1.0 - (-2.5 * dt).exp());
+    } else {
+        eye.fires = 0.0;
+    }
+    // And while a guardian has the picture to itself there is light enough to see its hall by.
+    let shows = f32::from(u8::from(play.staged()));
+    eye.shown += (shows - eye.shown) * (1.0 - (-3.0 * dt).exp());
+    ambient.brightness += BY_THE_FIRES * eye.fires + ON_THE_STAGE * eye.shown;
+    ambient.color = Color::from(ambient.color.to_linear().mix(&LinearRgba::rgb(1.0, 0.62, 0.36), 0.55 * eye.fires));
     if let Ok(mut m) = moon.single_mut() {
         m.shadow_maps_enabled = town && o.on(Set::Shadows) && worth.moon_shadows();
         m.illuminance = if town { 900.0 } else if matches!(region.layout, Layout::Streets | Layout::Fair) { 260.0 } else if region.layout == Layout::Snow { 620.0 } else if region.layout == Layout::Islands { 160.0 } else { 0.0 };
@@ -614,6 +631,13 @@ pub fn see(
         eye.yaw = toward(lord.at - at);
         eye.pitch = 0.05;
     }
+    if let Some((lord, t)) = game.lord_ends().filter(|_| play.staged()) {
+        let (from, to) = ending(floor, lord, at, t);
+        let k = smooth(t / LEAVES) * (1.0 - smooth((t - lords::BURST - lords::SEEN_OUT + LEAVES) / LEAVES));
+        let turn = Transform::from_translation(from).looking_at(to, Vec3::Y).rotation;
+        eye.at = own_eyes.lerp(from, k) + turn * quake * 0.5;
+        eye.turn = eye.turn.slerp(turn, k);
+    }
     *place = Transform::from_translation(eye.at).with_rotation(eye.turn);
     let wide = (o.n(Set::View) as f32 + rush + 5.0 * ((speed - hero::WALK) / (hero::RUN - hero::WALK)).clamp(0.0, 1.0) - eye.punch * 90.0 - lord.filter(|l| l.1 == Act::Entrance).map_or(0.0, |(_, _, t, long)| CLOSER * smooth(t / (long * 0.7)) * (1.0 - smooth((t - long + lords::SHOUT) / 0.12)))).to_radians();
     eye.fov += (wide - eye.fov) * (1.0 - (-14.0 * dt).exp());
@@ -673,7 +697,7 @@ pub fn see(
     eye.heave *= (-7.5 * dt).exp();
 
     // The hands.
-    show(&mut hands, !play.photo && !matches!(lord, Some((_, Act::Entrance, t, long)) if t < long - lords::SHOUT) && game.dying.is_none() && !game.paused() && !play.panel.open);
+    show(&mut hands, !play.photo && !(play.staged() && game.lord_ends().is_some()) && !matches!(lord, Some((_, Act::Entrance, t, long)) if t < long - lords::SHOUT) && game.dying.is_none() && !game.paused() && !play.aside());
     let w = game.weapon();
     let home = rest(w);
     let mut hand = home;
@@ -786,7 +810,7 @@ pub fn see(
     let shiver = if game.hitstop > 0.0 { (now * 170.0).sin() * 0.010 * eye.jar } else { 0.0 };
     let thrown = (-eye.slash * 0.055 * eye.jar).extend(0.045 * eye.jar + 0.07 * eye.guard);
     if let Ok(mut t) = right.single_mut() {
-        *t = hand.place();
+        *t = put(hand);
         let two = w.facts().two_hands || game.hands() == hero::Hands::Both;
         t.translation += idle + thrown + drive(pump * if two { 0.4 } else { 1.0 }) + Vec3::new(shiver, -shiver, 0.0);
         // The point of it comes round last.
@@ -853,7 +877,7 @@ pub fn see(
         let was = eye.left.unwrap_or(p);
         let p = was.to(other.unwrap_or(p), 1.0 - (-if other.is_some() { 90.0 } else if two { 60.0 } else { 20.0 } * dt).exp());
         eye.left = Some(p);
-        *t = p.place();
+        *t = put(p);
         if b.swapped < 0.26 {
             t.translation.y -= (1.0 - b.swapped / 0.26) * 0.7;
         }
