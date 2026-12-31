@@ -273,7 +273,8 @@ fn types(d: &mut Devices, frame: u32) -> bool {
 
 /// What has to stay as it is until the picture is taken.
 fn hold(name: &str, play: &mut Play) {
-    play.black = 0.0;
+    // Whoever comes in by the title sees it come up out of the black, as everybody does.
+    if name != "title" { play.black = 0.0 }
     // The wheel of gestures, as it is while its button is held.
     if name == "wheel" { (play.shout, play.gestures, play.still) = (Some(Vec2::new(0.7, 0.05)), true, true); if let Some(g) = &mut play.game { g.hero.emote = None } }
     if let Some(g) = &mut play.game && matches!(name, "fight" | "juice" | "night" | "friends") { g.hero.life.health = g.hero.life.health.max(60.0) }
