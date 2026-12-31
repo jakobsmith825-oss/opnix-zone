@@ -861,7 +861,7 @@ impl City {
                                 } else {
                                     go(exit, m);
                                 }
-                            } else if m.spot.is_some_and(|s| place.spots[s].at.distance(b.at) < REACH_METRES + 0.6) {
+                            } else if m.spot.is_some_and(|s| place.reaches(b.at, place.spots[s].at, REACH_METRES + 0.6)) {
                                 (b.mood, m.searching) = (Mood::Searches, 0.0);
                             } else {
                                 let free = |i: &usize| place.spots[*i].find.lock().is_none() && !self.opened.contains(&(*i as u16)) && !taken.contains(i) && place.spots[*i].find != Find::Strongbox && place.spots[*i].at.distance(b.at) < 45.0;

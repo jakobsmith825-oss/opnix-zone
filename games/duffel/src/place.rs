@@ -569,6 +569,12 @@ impl Place {
         self.ray(from, to, Tile::stops_shots).is_none()
     }
 
+    /// Whether hands get from there to there: no farther than that, and not through walls or panes. (Over a
+    /// counter they do, and through a window that is broken.)
+    pub fn reaches(&self, from: Vec2, to: Vec2, metres: f32) -> bool {
+        from.distance(to) < metres && self.ray(from, to, |t| t.stops_eyes() || t == Tile::Glass).is_none()
+    }
+
     /// Where somebody ends up who wants to stand there: out of everything that stops them.
     pub fn slide(&self, mut at: Vec2) -> Vec2 {
         for _ in 0..3 {
@@ -1167,7 +1173,7 @@ impl Place {
                 }
             }
         }
-        let near = |at: Vec2| (-4..=4).any(|y| (-4..=4).any(|x| { let p = at + Vec2::new(x as f32, y as f32) * TILE; p.distance(at) < REACH_METRES && seen[self.index(p)] }));
+        let near = |at: Vec2| (-4..=4).any(|y| (-4..=4).any(|x| { let p = at + Vec2::new(x as f32, y as f32) * TILE; seen[self.index(p)] && self.reaches(self.middle_of(self.index(p)), at, REACH_METRES) }));
         self.spots = self.spots.iter().copied().filter(|s| near(s.at)).collect();
         // Nobody walks into a room without a way in either.
         self.free.iter_mut().zip(seen).for_each(|(free, seen)| *free &= seen);
@@ -1221,12 +1227,14 @@ impl Finder {
         open.push((Reverse((far(start) * 16.0) as u32), start));
         let (mut best, mut looked) = (start, 0);
         while let Some((_, i)) = open.pop() {
-            if far(i) < far(best) {
+            // (One tile beside it is close enough: what one wants may be in the way itself. But not on the
+            // other side of a wall.)
+            let there = i == goal || far(i) < 1.6 && place.reaches(place.middle_of(i), to, REACH_METRES);
+            if there || far(i) < far(best) {
                 best = i;
             }
             looked += 1;
-            // (One tile beside it is close enough: what one wants may be in the way itself.)
-            if i == goal || far(best) < 1.6 || looked > LOOKED_AT {
+            if there || looked > LOOKED_AT {
                 break;
             }
             let can = |x: isize, y: isize| {
@@ -1311,6 +1319,26 @@ mod tests {
             arrived += (at.distance(spot) < REACH_METRES + 0.5) as u32;
         }
         assert!(arrived > 50, "only {arrived} arrived");
+    }
+
+    /// Everything to look through can be reached by somebody who stands in the same room, and nothing from
+    /// the other side of a wall.
+    #[test]
+    fn hands_do_not_go_through_walls() {
+        let mut through = 0;
+        for seed in 0..12 {
+            let p = Place::new(seed);
+            assert_eq!(p.spots.iter().filter(|s| s.find == Find::Strongbox).count(), 3, "seed {seed}");
+            for s in &p.spots {
+                let around = (-4..=4).flat_map(|y| (-4..=4).map(move |x| Vec2::new(x as f32, y as f32) * TILE)).map(|d| p.middle_of(p.index(s.at + d))).filter(|at| p.fits_at(*at));
+                let (by_hand, all): (Vec<Vec2>, Vec<Vec2>) = around.filter(|at| at.distance(s.at) < REACH_METRES + 0.5).partition(|at| p.reaches(*at, s.at, REACH_METRES + 0.5));
+                assert!(!by_hand.is_empty() || s.find == Find::Strongbox, "seed {seed}: nobody gets at {:?} at {}", s.find, s.at);
+                assert!(by_hand.iter().all(|at| p.sees(*at, s.at)));
+                through += all.len();
+            }
+        }
+        // (So often one could have.)
+        assert!(through > 100, "{through}");
     }
 
     /// Shut, nobody comes near what is in it; open, everybody does.

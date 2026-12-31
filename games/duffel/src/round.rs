@@ -692,6 +692,39 @@ mod tests {
         }
     }
 
+    /// Gun cases and the vault's boxes are looked through from inside, not from the street or next door.
+    #[test]
+    fn nobody_searches_through_a_wall() {
+        use crate::{kit::Skill, place::Find, walker::Busy};
+        let mut kit = Kit { level: 20, ..default() };
+        assert!(kit.learn(Skill::Lockpicking) && kit.learn(Skill::Safecracking));
+        let (mut outside, mut inside) = (0, 0);
+        for seed in 0..6 {
+            let mut a = Alone::new(seed, &kit);
+            a.city.drops.clear();
+            for i in 0..a.place.spots.len() {
+                let s = a.place.spots[i];
+                if !matches!(s.find, Find::GunCase | Find::Strongbox | Find::Crate) {
+                    continue;
+                }
+                for n in 0..32 {
+                    a.me.at = s.at + Vec2::from_angle(n as f32 * 0.2) * 1.9;
+                    if !a.place.fits_at(a.me.at) && s.find != Find::Strongbox {
+                        continue;
+                    }
+                    let does = a.me.at_hand(&a.place, &a.city, &[]) == Busy::Search(i as u16);
+                    if a.place.sees(a.me.at, s.at) {
+                        inside += does as u32;
+                    } else {
+                        assert!(!does, "seed {seed}: {:?} at {} from {}", s.find, s.at, a.me.at);
+                        outside += 1;
+                    }
+                }
+            }
+        }
+        assert!(inside > 200 && outside > 50, "{inside} inside, {outside} outside");
+    }
+
     /// Some districts belong to the dead: they come, they bite, and who they bite gets up again.
     #[test]
     fn the_dead_walk_in_some_districts() {

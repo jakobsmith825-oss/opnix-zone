@@ -423,31 +423,33 @@ impl Walker {
 
     /// What E would do here.
     pub fn at_hand(&self, place: &Place, city: &City, others: &[(u8, Pose)]) -> Busy {
-        let friend = others.iter().filter(|(_, p)| p.state == State::Down && !city.free).find(|(_, p)| p.at.distance(self.at) < REACH_METRES);
+        let friend = others.iter().filter(|(_, p)| p.state == State::Down && !city.free).find(|(_, p)| place.reaches(self.at, p.at, REACH_METRES));
         if let Some((id, _)) = friend {
             return Busy::Raise(*id);
         }
         let near = |at: Vec2| at.distance(self.at);
-        if self.cures > 0 && let Some(id) = city.bodies.iter().filter(|b| near(b.at) < REACH_METRES + 0.4).find_map(|b| b.player) {
+        // (Walls are in the way of hands.)
+        let reach = |at: Vec2, metres: f32| place.reaches(self.at, at, metres);
+        if self.cures > 0 && let Some(id) = city.bodies.iter().filter(|b| reach(b.at, REACH_METRES + 0.4)).find_map(|b| b.player) {
             return Busy::Cure(id);
         }
-        if let Some((site, _)) = city.job.open().find(|(_, at)| near(*at) < REACH_METRES + 0.3) {
+        if let Some((site, _)) = city.job.open().find(|(_, at)| reach(*at, REACH_METRES + 0.3)) {
             return Busy::Job(site as u8);
         }
         if place.vault_is_shut() && near(place.vault.door_at) < DOOR_METRES {
             return Busy::Drill;
         }
-        let drop = city.drops.iter().filter(|d| matches!(d.loot, Loot::Bag(_)) && near(d.at) < REACH_METRES).min_by(|a, b| near(a.at).total_cmp(&near(b.at)));
+        let drop = city.drops.iter().filter(|d| matches!(d.loot, Loot::Bag(_)) && reach(d.at, REACH_METRES)).min_by(|a, b| near(a.at).total_cmp(&near(b.at)));
         if let Some(d) = drop {
             return Busy::Take(d.id);
         }
-        let spot = place.spots.iter().enumerate().filter(|(i, s)| near(s.at) < REACH_METRES + 0.5 && !city.is_open(*i) && self.perks.opens(s.find.lock())).min_by(|a, b| near(a.1.at).total_cmp(&near(b.1.at)));
+        let spot = place.spots.iter().enumerate().filter(|(i, s)| !city.is_open(*i) && self.perks.opens(s.find.lock()) && reach(s.at, REACH_METRES + 0.5)).min_by(|a, b| near(a.1.at).total_cmp(&near(b.1.at)));
         spot.map_or(Busy::No, |(i, _)| Busy::Search(i as u16))
     }
     /// Something in reach that stays shut for who has not learnt to open it.
     pub fn locked_out(&self, place: &Place, city: &City) -> Option<usize> {
         let near = |i: usize| place.spots[i].at.distance(self.at);
-        (0..place.spots.len()).filter(|i| near(*i) < REACH_METRES + 0.5 && !city.is_open(*i) && !self.perks.opens(place.spots[*i].find.lock())).min_by(|a, b| near(*a).total_cmp(&near(*b)))
+        (0..place.spots.len()).filter(|i| place.reaches(self.at, place.spots[*i].at, REACH_METRES + 0.5) && !city.is_open(*i) && !self.perks.opens(place.spots[*i].find.lock())).min_by(|a, b| near(*a).total_cmp(&near(*b)))
     }
     pub fn at_exit(&self, place: &Place) -> Option<usize> {
         place.exits.iter().position(|e| e.at.distance(self.at) < EXIT_METRES)
@@ -553,7 +555,7 @@ impl Walker {
             *left = left.filter(|at| at.distance(self.at) < LEFT_METRES);
         }
         // What lies on the ground and weighs nothing is just picked up.
-        if self.waits < 0.0 && let Some(d) = city.drops.iter().find(|d| d.at.distance(self.at) < 1.2 && match d.loot { Loot::Ammo => true, Loot::Medkit => self.takes(Extra::Medkit), Loot::Key => self.takes(Extra::Key), Loot::Cure => self.takes(Extra::Cure), _ => false }) {
+        if self.waits < 0.0 && let Some(d) = city.drops.iter().find(|d| place.reaches(self.at, d.at, 1.2) && match d.loot { Loot::Ammo => true, Loot::Medkit => self.takes(Extra::Medkit), Loot::Key => self.takes(Extra::Key), Loot::Cure => self.takes(Extra::Cure), _ => false }) {
             self.waits = 0.4;
             dids.push(Did::Take(d.id));
         }
