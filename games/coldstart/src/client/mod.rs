@@ -110,6 +110,8 @@ pub struct Play {
     pub night_eyes: f32,
     /// How bright the lamp on one's head is: less when what it falls on is near, as an eye would have it.
     pub head_lamp: f32,
+    /// Metres ahead of the eye that it is: less before a wall, or it would be inside.
+    lamp_ahead: f32,
     pub desk: Desk,
     pub open: Option<Open>,
     /// Which of the works is about to be put up, and how it is turned.
@@ -162,7 +164,7 @@ fn read_all() -> Vec<Option<Kept>> {
 impl Play {
     fn new() -> Self {
         Self {
-            game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
+            game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), grey: 1.0, night_eyes: 0.0, head_lamp: 0.0, lamp_ahead: sky::LAMP_AHEAD,
             desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, film: film::View::default(), slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
@@ -343,7 +345,7 @@ pub fn run() {
     app.add_systems(Startup, (sky::set_up, scene::set_up, fx::set_up).chain());
     app.add_systems(PreUpdate, (dev::drive, film::drive).after(GatherInput)).add_plugins(film::FilmPlugin);
     app.add_systems(Update, (
-        (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, flashes, easel::hang).chain(), (sky::see, scene::shine, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
+        (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, film_lamps, easel::hang).chain(), (sky::see, scene::shine, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
     ).chain());
     app.run();
 }
@@ -602,10 +604,12 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
 
 /// How the eye goes along with the body.
 #[derive(Resource, Default)]
-struct Gait { glide: glide::Glide, step: f32, stride: f32, shake: f32, land: f32, fell: f32, high: f32, lean: f32, punch: f32, back: f32, rush: f32, sits: Vec2 }
+struct Gait { glide: glide::Glide, step: f32, stride: f32, shake: f32, land: f32, fell: f32, high: f32, lean: f32, punch: f32, back: f32, behind: f32, rush: f32, sits: Vec2 }
 
 /// Metres off at which the lamp on one's head is as bright as it gets.
 const LAMP_WHOLE: f32 = 9.0;
+/// Where it looks for a wall, off the middle, in radians: one way alone would jump at every edge.
+const LAMP_LOOKS: [(f32, f32); 5] = [(0.0, 0.0), (0.15, 0.0), (-0.15, 0.0), (0.0, 0.15), (0.0, -0.15)];
 /// Metres behind a car the eye is, from outside, and over it.
 const BEHIND: (f32, f32) = (6.4, 2.3);
 /// How much of a car's tilt the head of whoever sits in it takes on: along, and across.
@@ -671,8 +675,12 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     let (yaw, pitch) = (play.look.x + ridden.map_or(0.0, |(c, l)| crate::sim::foe::turn(c.yaw, l.yaw)), play.look.y);
     // A swing takes the head a little of the way with it.
     (eye.yaw, eye.pitch) = (yaw - feel.carry.x * shake, pitch + g.punch + feel.carry.y * shake);
-    let wants = if game.hero.lamp && game.hero.seat.is_none() { let far = game.places.ray(at, crate::sim::body::look(yaw, pitch), LAMP_WHOLE).map_or(LAMP_WHOLE, |r| r.far); (far / LAMP_WHOLE).powf(1.4).max(0.03) } else { 0.0 };
-    play.head_lamp += (wants - play.head_lamp) * ease(7.0);
+    let wants = if game.hero.lamp && game.hero.seat.is_none() { let far = LAMP_LOOKS.iter().map(|(y, p)| game.places.ray(at, crate::sim::body::look(yaw + y, pitch + p), LAMP_WHOLE).map_or(LAMP_WHOLE, |r| r.far)).sum::<f32>() / LAMP_LOOKS.len() as f32; (far / LAMP_WHOLE).powf(1.4).max(0.03) } else { 0.0 };
+    let room = game.places.ray(at, crate::sim::body::look(yaw, pitch), LAMP_WHOLE).map_or(LAMP_WHOLE, |r| r.far);
+    let goes = (room - 0.3).clamp(0.0, sky::LAMP_AHEAD);
+    // Back at once, for a wall is hard, and out again slowly.
+    play.lamp_ahead = if goes < play.lamp_ahead { goes } else { play.lamp_ahead + (goes - play.lamp_ahead) * ease(6.0) };
+    play.head_lamp += (wants - play.head_lamp) * ease(4.0);
     g.rush += (ridden.map_or(0.0, |(c, _)| (c.pace().abs() * 0.35).min(9.0)) - g.rush) * ease(4.0);
     fov += g.rush;
     if let Some((c, lies)) = ridden {
@@ -699,8 +707,10 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
         let way = -crate::sim::body::look(yaw, pitch - 0.16);
         let far = STEPS_BACK * oz_core::noise::smooth(g.back);
         let long = game.line(from, way, far + 0.4).map_or(far, |r| (r.far - 0.4).clamp(0.0, far));
-        at = at.lerp(from + way * long, oz_core::noise::smooth(g.back));
-    }
+        // In at once, out again slowly: a post one turns past is not a jolt.
+        g.behind = if long < g.behind { long } else { g.behind + (long - g.behind) * ease(3.0) };
+        at = at.lerp(from + way * g.behind, oz_core::noise::smooth(g.back));
+    } else { g.behind = 0.0 }
     if game.hero.down.is_some() { eye.roll += (0.5 - eye.roll) * ease(4.0) } else { let lean = if ridden.is_some() { g.sits.y } else { g.lean }; eye.roll += (lean - eye.roll) * ease(12.0) }
     let n = |f: f32| (now * f).sin() * (now * f * 0.63 + 1.7).sin();
     let k = g.shake * g.shake * 0.12 + g.shake * 0.008;
@@ -736,7 +746,11 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
                 let mine = *who == game.me;
                 let from = if mine { feel.muzzle } else { *from };
                 fx.tracer(from, *to, g.element, if g.stats.pellets > 1 { 0.6 } else { 1.0 });
-                if !silent { fx.flash(from, [1.0, 0.72, 0.38], 1.1 * bright, 0.07) }
+                if !silent {
+                    // One's own is so near that it would turn the snow white.
+                    let (at, power) = if mine { (from + eye.dir() * 0.8, 0.35) } else { (from, 0.8) };
+                    fx.flash(at, [1.0, 0.72, 0.38], power * bright, 0.10);
+                }
                 if mine {
                     // The case goes out to the right, and what is left of the powder ahead.
                     let (right, ahead) = (eye.turn * Vec3::X, eye.dir());
@@ -831,11 +845,10 @@ fn ghost(time: Res<Time>, mut play: ResMut<Play>, mut easel: ResMut<easel::Easel
     }
 }
 
-/// The light of shots and blasts.
-fn flashes(fx: Res<fx::Fx>, mut play: ResMut<Play>) {
+/// The lamps a film brings along.
+fn film_lamps(mut play: ResMut<Play>) {
     let Play { shines, film, .. } = &mut *play;
     shines.append(&mut film.lamps);
-    for (at, rgb, power, left, of) in &fx.flashes { play.shines.push(scene::Shine { at: *at, rgb: *rgb, power: power * left / of, reach: 16.0 }) }
 }
 
 fn bright(o: Res<Options>, mut commands: Commands, eyes: Query<Entity, With<WorldEye>>) {
@@ -847,10 +860,15 @@ fn bright(o: Res<Options>, mut commands: Commands, eyes: Query<Entity, With<Worl
 }
 
 /// How much is drawn, by what was chosen or by how well the machine keeps up.
-fn weigh(o: Res<Options>, w: Res<Worth>, mut eyes: Query<&mut WorldEye>, mut point: ResMut<PointLightShadowMap>, mut moon: ResMut<DirectionalLightShadowMap>, mut last: Local<Option<usize>>) {
+fn weigh(mut commands: Commands, o: Res<Options>, w: Res<Worth>, mut eyes: Query<(Entity, &mut WorldEye, &Msaa)>, mut point: ResMut<PointLightShadowMap>, mut moon: ResMut<DirectionalLightShadowMap>, mut last: Local<Option<usize>>) {
     let asked = std::env::var("COLDSTART_DETAIL").ok().and_then(|d| d.parse().ok());
     // The eye watches how the machine keeps up, and is the only one to: it is told what was chosen.
-    for mut e in &mut eyes { e.detail = asked.or_else(|| (o.n(Set::Detail) as usize).checked_sub(1)) }
+    let edges = std::env::var("COLDSTART_EDGES").map_or(o.on(Set::Edges), |v| v != "0");
+    let edges = if edges { Msaa::Sample4 } else { Msaa::Off };
+    for (id, mut e, now) in &mut eyes {
+        e.detail = asked.or_else(|| (o.n(Set::Detail) as usize).checked_sub(1));
+        if *now != edges { commands.entity(id).insert(edges); }
+    }
     let level = w.level.min(2);
     if last.replace(level) != Some(level) {
         point.size = [256, 512, 1024][level];

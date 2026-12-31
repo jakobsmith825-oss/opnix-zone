@@ -404,12 +404,16 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
             }
             let line = |c: &mut Chunk, a: f32, b: f32, y0: f32, y1: f32| {
                 let inward = -out * WALL;
-                let (p, q) = (from + along * a, from + along * b + inward);
-                block(c, 0, outer, p, q, y0, y1);
+                // Two of the four have the corners and the others stand between them: where two walls
+                // are in one place, they fight over which is seen.
+                let (a1, b1) = (a.max(WALL), b.min(length - WALL));
+                let (a0, b0) = if side >= 2 { (a1, b1) } else { (a, b) };
+                if b0 > a0 { block(c, 0, outer, from + along * a0, from + along * b0 + inward, y0, y1) }
                 // The same wall as it is from inside.
-                let (p, q) = (from + along * a + inward, from + along * b + inward * 1.12);
-                let (lo, hi) = f.rect(p, q);
-                c.seen(inside, paper, Vec3::new(lo.x, y0, lo.y), Vec3::new(hi.x, y1, hi.y));
+                if b1 > a1 {
+                    let (lo, hi) = f.rect(from + along * a1 + inward, from + along * b1 + inward * 1.12);
+                    c.seen(inside, paper, Vec3::new(lo.x, y0, lo.y), Vec3::new(hi.x, y1, hi.y));
+                }
             };
             line(c, 0.0, length, y + DOOR_TALL, y + tall - 0.2);
             let mut at = 0.0;
@@ -467,7 +471,9 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
             let side = Vec2::new(dir.y, dir.x).abs() * INNER / 2.0;
             for (a, b, y0) in [(0.0, way - DOOR_HALF, 0.0), (way + DOOR_HALF, p.distance(*q), 0.0), (way - DOOR_HALF, way + DOOR_HALF, DOOR_TALL)] {
                 if b - a > 0.02 {
-                    block(c, inside, paper, *p + dir * a - side, *p + dir * b + side, y + y0, y + tall - 0.2);
+                    // It ends where the outer wall begins, or its end shows on the outside.
+                    let (lo, hi) = ((*p + dir * a - side).max(Vec2::splat(WALL)), (*p + dir * b + side).min(size - WALL));
+                    if hi.x > lo.x && hi.y > lo.y { block(c, inside, paper, lo, hi, y + y0, y + tall - 0.2) }
                 }
             }
         }
@@ -480,7 +486,7 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
                 for s in 0..steps {
                     let (rise, run) = (tall / steps as f32, RUN / steps as f32);
                     let top = y + rise * (s + 1) as f32;
-                    block(c, inside, Paint::Slate, Vec2::new(WALL, a + run * s as f32), Vec2::new(FLIGHT - 0.06, a + run * (s + 1) as f32 + 0.02), top - rise - TREAD, top);
+                    block(c, inside, Paint::Slate, Vec2::new(WALL, a + run * s as f32), Vec2::new(FLIGHT - 0.06, a + run * (s + 1) as f32 + if s + 1 < steps { 0.02 } else { 0.0 }), top - rise - TREAD, top);
                 }
                 if blocked == Some(i) {
                     // Somebody did not want to be followed.
@@ -555,7 +561,7 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
     // The roof.
     let top = base + f32::from(floors) * tall;
     if sort.pitched() {
-        block(c, first_inside + usize::from(floors) - 1, Paint::Wood, Vec2::ZERO, size, top - 0.2, top - 0.06);
+        block(c, first_inside + usize::from(floors) - 1, Paint::Wood, Vec2::splat(0.02), size - 0.02, top - 0.2, top - 0.06);
         let across = size.x / 2.0 + EAVES;
         let slope: f32 = if sort == Sort::Barn { 0.75 } else { 0.62 };
         let (length, mid) = (across / slope.cos(), f.at(size / 2.0));
@@ -600,7 +606,7 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
         } else {
             block(c, 0, Paint::Slate, Vec2::ZERO, size, low, top);
         }
-        for (a, b) in [(Vec2::ZERO, Vec2::new(size.x, WALL)), (Vec2::new(0.0, size.y - WALL), size), (Vec2::ZERO, Vec2::new(WALL, size.y)), (Vec2::new(size.x - WALL, 0.0), size)] {
+        for (a, b) in [(Vec2::ZERO, Vec2::new(size.x, WALL)), (Vec2::new(0.0, size.y - WALL), size), (Vec2::new(0.0, WALL), Vec2::new(WALL, size.y - WALL)), (Vec2::new(size.x - WALL, WALL), Vec2::new(size.x, size.y - WALL))] {
             block(c, 0, outer, a, b, top, top + PARAPET);
         }
         let world = |p: Vec2, up: f32| { let q = f.at(p); Vec3::new(q.x + corner.x, top + up, q.y + corner.z) };
@@ -765,4 +771,52 @@ fn stand(c: &mut Chunk, rng: &mut Rng, f: &Frame, layer: usize, thing: Thing, (a
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::sim::{make::make, world::World};
+    use glam::{IVec2, Vec3};
+    use oz_core::model::{Paint, Shape};
+    use std::collections::HashMap;
+
+    /// Faces of houses that lie in one plane and look the same way: which is seen changes with every
+    /// step. Those one after the other in a list are drawn a hair apart and do not count.
+    #[test]
+    fn no_wall_fights_with_another_over_which_is_seen() {
+        // Metres: what is thinner than this is a line nobody sees.
+        const LEAST: f32 = 0.03;
+        let (mut worst, mut all) = (HashMap::<String, (usize, String)>::new(), 0);
+        for (seed, x, z) in [(44, 0, 0), (44, 1, 0), (44, 0, 1), (44, 4, -2), (44, 3, -2), (44, 4, -1), (1, 1, 1), (1, -1, 0), (7, 5, 3), (7, 2, 2)] {
+            let c = make(&World::new(seed), IVec2::new(x, z));
+            let boxes: Vec<(usize, usize, Paint, Vec3, Vec3)> = c.layers.iter().enumerate().flat_map(|(l, layer)| layer.model.parts.iter().enumerate().filter(|(_, p)| p.shape == Shape::Cube && p.rot.is_near_identity()).map(move |(i, p)| (l, i, p.paint, p.pos - p.size / 2.0, p.pos + p.size / 2.0))).filter(|b| (b.4 - b.3).max_element() > 1.0).collect();
+            let mut planes: HashMap<(usize, bool, i32), Vec<usize>> = HashMap::new();
+            for (n, b) in boxes.iter().enumerate() {
+                for k in 0..3 { for up in [false, true] { planes.entry((k, up, ((if up { b.4[k] } else { b.3[k] }) * 2000.0).round() as i32)).or_default().push(n) } }
+            }
+            for ((k, up, _), list) in planes {
+                for (n, a) in list.iter().enumerate() {
+                    for b in &list[n + 1..] {
+                        let (a, b) = (&boxes[*a], &boxes[*b]);
+                        if a.0 == b.0 && a.1 % 12 != b.1 % 12 { continue }
+                        let (mut lo, mut hi) = (a.3.max(b.3), a.4.min(b.4));
+                        if (0..3).any(|i| i != k && hi[i] - lo[i] < LEAST) { continue }
+                        let at = if up { a.4[k] } else { a.3[k] };
+                        (lo[k], hi[k]) = (at, at);
+                        // Under something else nobody sees it, nor from below the ground.
+                        let mut out = (lo + hi) / 2.0;
+                        out[k] += if up { 0.01 } else { -0.01 };
+                        if boxes.iter().any(|b| out.cmpgt(b.3).all() && out.cmplt(b.4).all()) || (k == 1 && !up && at < 0.3) { continue }
+                        all += 1;
+                        let what = format!("{:?} {:?} {}{}", a.2, b.2, if up { '+' } else { '-' }, ['x', 'y', 'z'][k]);
+                        let e = worst.entry(what).or_insert((0, format!("{seed} {x},{z}: {lo} to {hi}, layers {} {}", a.0, b.0)));
+                        e.0 += 1;
+                    }
+                }
+            }
+        }
+        let mut worst: Vec<_> = worst.into_iter().collect();
+        worst.sort_by_key(|w| std::cmp::Reverse(w.1.0));
+        assert!(all == 0, "{all} of them: {worst:#?}");
+    }
 }

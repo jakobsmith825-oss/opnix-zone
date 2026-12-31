@@ -117,7 +117,7 @@ impl Game {
         match (d, e.act) {
             (Deal::Step(dt), Act::Waits | Act::Begun) => {
                 let (one, near) = self.nearest(e.at);
-                if self.witnessed(e.at) { if e.vel != Vec3::ZERO { e.vel = Vec3::ZERO; self.meets_changed = true } } else if near > AT_ONES_NECK {
+                if self.looked_at(e.at) { if e.vel != Vec3::ZERO { e.vel = Vec3::ZERO; self.meets_changed = true } } else if near > AT_ONES_NECK {
                     self.walks_to(e, one.at, PACE, dt);
                     if (e.age / STEPS).floor() > ((e.age - dt) / STEPS).floor() { self.sounds(Cue::StepHard, e.at) }
                 } else { self.asked_what(e, one.who, true); return }
@@ -128,7 +128,7 @@ impl Game {
             _ => {}
         }
     }
-    fn asked_what(&mut self, e: &mut Encounter, who: Who, crept: bool) {
+    pub(super) fn asked_what(&mut self, e: &mut Encounter, who: Who, crept: bool) {
         let at = e.at;
         e.vel = Vec3::ZERO;
         match e.fate {
@@ -200,7 +200,7 @@ impl Game {
             },
             (Deal::Used(who, _), Act::Waits) => { (e.who, e.at) = (Some(who), e.spot(0)); self.says(e, "SHE IS STILL THERE? STILL? IS MY TIE STRAIGHT?"); self.goes_to(e, Act::Begun) }
             (Deal::Step(dt), Act::Begun) => {
-                let who = e.who.unwrap_or(0);
+                let who = self.led_by(e);
                 let far = self.goes_with(e, who, dt);
                 let left = xz(e.at - e.spot(1)).length();
                 if left < THERE {
@@ -267,7 +267,7 @@ impl Game {
         match (d, e.act) {
             (Deal::Used(who, _), Act::Waits) => { e.who = Some(who); self.says(e, format!("{}. MY NAME, I MEAN. LEAD ON. QUICK.", e.name)); self.goes_to(e, Act::Begun) }
             (Deal::Step(dt), Act::Begun) => {
-                let who = e.who.unwrap_or(0);
+                let who = self.led_by(e);
                 let far = self.goes_with(e, who, dt);
                 if (e.t / TALKS).floor() > ((e.t - dt) / TALKS).floor() { self.says(e, WORDS[(e.t / TALKS) as usize % WORDS.len()]) }
                 if self.places.roofed(e.at) || Self::in_sanctuary(e.at) {

@@ -45,7 +45,7 @@ pub struct Drop {
 impl Drop {
     /// It lies there still, and is not on its way into a bag.
     pub fn is_there(&self) -> bool {
-        self.age < 1.0e6
+        self.age >= 0.0
     }
 }
 
@@ -66,6 +66,12 @@ const FILLS_AGAIN: u32 = 4;
 const LASTS: f32 = 600.0;
 /// Metres from which heaps come by themselves.
 const COMES: f32 = 2.1;
+/// Metres within which something lies at one's feet, and seconds after which it is said again that there is
+/// no room for it.
+const AT_FEET: f32 = 1.2;
+const SAYS_FULL_EVERY: f32 = 30.0;
+/// Seconds something is on its way into a bag before it is taken not to have got there.
+const ON_ITS_WAY: f32 = 4.0;
 /// How much more a magpie finds in everything.
 const MAGPIE_MORE: f32 = 0.4;
 /// Metres from a quartermaster within which everybody has rounds of what they pick up.
@@ -156,7 +162,7 @@ impl Game {
         let chunk = self.places.chunk(c);
         let Some(hold) = chunk.holds.get(usize::from(n)).copied() else { return };
         let day = self.day();
-        if !self.can_open(c, n) { return }
+        if !self.can_open(c, n) { self.tell_one(_who, Tell::Toast("SOMEBODY WAS HERE FIRST".into())); return }
         self.change(c, |k| { k.opened.insert(n, day); });
         let mut rng = Rng::new(super::world::chunk_seed(chunk.level.into(), c) ^ (u64::from(n) << 20) ^ (u64::from(day / FILLS_AGAIN) << 40) ^ self.rng.next_u64());
         let house = chunk.home(hold.at).map_or(House::House, |h| h.1.sort);
@@ -205,22 +211,45 @@ impl Game {
         }
     }
 
+    /// Puts heaps into the bag. What there is no room for lies at their feet, and that is said: nothing
+    /// anybody has paid for or won is ever simply gone.
+    pub(super) fn pockets(&mut self, all: &[Heap]) {
+        let over: Vec<Heap> = all.iter().filter_map(|h| { let left = self.hero.life.bag.put(*h); (left > 0).then(|| heap(h.what, left)) }).collect();
+        let Some(first) = over.first() else { return };
+        self.toast(format!("NO ROOM FOR {}. IT LIES AT YOUR FEET.", first.what.name()));
+        let until = self.steps + (SAYS_FULL_EVERY / STEP) as u64;
+        self.no_room.retain(|n| !over.iter().any(|h| h.what == n.0));
+        self.no_room.extend(over.iter().map(|h| (h.what, until)));
+        let at = self.hero.at;
+        self.ask(Ask::Leave { at, heaps: over });
+    }
+
+    /// Says why something is not picked up, once for each kind in a while.
+    fn no_room_for(&mut self, what: Stuff) {
+        if self.no_room.iter().any(|(s, until)| *s == what && self.steps < *until) { return }
+        self.no_room.retain(|n| n.0 != what);
+        self.no_room.push((what, self.steps + (SAYS_FULL_EVERY / STEP) as u64));
+        self.toast(format!("YOU CANNOT CARRY MORE {}", what.name()));
+        self.cue(Cue::Deny);
+    }
+
     pub(super) fn drops_step(&mut self, dt: f32) {
         let me = self.hero.at + Vec3::Y * 0.6;
         let can = self.hero.down.is_none();
-        let mut grabs = Vec::new();
+        let (mut grabs, mut full) = (Vec::new(), None);
         let mut drops = std::mem::take(&mut self.drops);
         for d in &mut drops {
             d.age += dt;
             let far = d.at.distance(me);
             if let (Loot::Heap(h), true) = (d.what, can && d.age > 0.55 && far < COMES) {
                 // Only what there is room for.
-                let mut bag = self.hero.life.bag.clone();
-                if bag.put(h) < h.many {
+                if self.hero.life.bag.room(h.what) > 0 {
                     d.at += (me - d.at) * (1.0 - (-9.0 * dt).exp());
-                    if far < 0.7 && d.age < 1.0e6 { grabs.push(d.id); d.age = 1.0e6 }
+                    // It is on its way. Should nobody hand it over, it lies there again after that.
+                    if far < 0.7 { grabs.push(d.id); d.age = -ON_ITS_WAY }
                     continue;
                 }
+                if far < AT_FEET { full = Some(h.what) }
             }
             // Where the land is not in memory there is no ground: it would fall through the hill.
             if d.rests || self.places.at(d.at).is_none() { continue }
@@ -240,8 +269,11 @@ impl Game {
         drops.append(&mut self.drops);
         self.drops = drops;
         for id in grabs { self.ask(Ask::Grab { id }) }
+        if let Some(what) = full { self.no_room_for(what) }
         if self.keeps && self.steps.is_multiple_of(300) {
-            let old: Vec<u32> = self.drops.iter().filter(|d| (d.age > LASTS && d.age < 1.0e6) || d.age > 1.0e6 + 5.0).map(|d| d.id).collect();
+            // What the sun left behind does not go anywhere: there are only so many of them.
+            let stays = |d: &Drop| matches!(d.what, Loot::Heap(h) if h.what == Stuff::Ember);
+            let old: Vec<u32> = self.drops.iter().filter(|d| d.age > LASTS && !stays(d)).map(|d| d.id).collect();
             for id in old { self.tell(Tell::Gone(id)) }
         }
         let _ = STEP;
@@ -256,8 +288,7 @@ impl Game {
                 let more = if came == Came::Found && matches!(h.what.facts().sort, Sort::Ammo | Sort::Money) { 1.0 + MAGPIE_MORE * self.hero.perk(Perk::Magpie) } else { 1.0 };
                 let h = heap(h.what, (f32::from(h.many) * more).round() as u16);
                 shown = Loot::Heap(h);
-                let left = self.hero.life.bag.put(h);
-                if left > 0 { let at = self.hero.at; self.ask(Ask::Leave { at, heaps: vec![heap(h.what, left)] }) }
+                self.pockets(&[h]);
                 self.cue(if h.what == Stuff::Token { Cue::Coin } else { Cue::Pick });
                 if came != Came::Back { self.learn(Skill::Scavenging, 0.4) }
             }
@@ -279,7 +310,7 @@ impl Game {
         if !shares || h.what.facts().sort != Sort::Ammo { return }
         let (at, half) = (self.of(who), heap(h.what, (h.many / 2).max(1)));
         let near: Vec<Who> = self.mates.iter().map(|m| m.id).chain([self.me]).filter(|m| *m != who && self.of(*m).distance(at) < SHARES_WITHIN).collect();
-        for m in near { self.tell_one(m, Tell::Refund(vec![half])) }
+        for m in near { self.tell_one(m, Tell::Shared(half)) }
     }
 
     /// The first gun one finds is taken in hand, and the first coat put on.
@@ -287,7 +318,7 @@ impl Game {
         let l = &mut self.hero.life;
         let Some(i) = l.bag.items.last().copied() else { return };
         match i {
-            Item::Gun { .. } if l.guns[1].is_none() => { l.guns[1] = Some(i); l.bag.items.pop(); }
+            Item::Gun { .. } if l.guns.iter().any(Option::is_none) => { let hand = usize::from(l.guns[1].is_none()); l.guns[hand] = Some(i); l.bag.items.pop(); }
             Item::Plate { .. } if l.plate.is_none() => { l.plate = Some(i); l.bag.items.pop(); }
             Item::Core { .. } if l.core.is_none() => { l.core = Some(i); l.bag.items.pop(); }
             _ => return,

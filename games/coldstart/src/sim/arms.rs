@@ -90,6 +90,7 @@ impl Game {
         }
         self.fill_up(dt);
         self.swap(input);
+        self.hand_step();
         if input.throw {
             self.use_item();
         }
@@ -144,8 +145,8 @@ impl Game {
     pub(super) fn draw(&mut self, to: Hand) {
         let h = &mut self.hero;
         h.life.hand = to;
-        h.arms = super::body::Arms { drawn: 0.0, cool: SWAP, since: 9.0, aim: 0.0, aims: false, ..h.arms };
-        (h.arms.reload, h.arms.burst, h.arms.jammed) = (None, 0, false);
+        h.arms.other_gun();
+        h.arms.cool = SWAP;
         self.cue(Cue::Swap);
     }
 
@@ -192,8 +193,8 @@ impl Game {
         if !ready {
             return;
         }
-        // What is left of a burst goes with the magazine.
-        if h.loaded() == 0 || h.arms.reload.is_some() { h.arms.burst = 0 }
+        // What is left of a burst goes with the magazine, and nothing goes on by itself once it is stuck.
+        if h.loaded() == 0 || h.arms.reload.is_some() || h.arms.jammed { h.arms.burst = 0 }
         if h.arms.burst > 0 {
             h.arms.burst_in -= dt;
             if h.arms.burst_in <= 0.0 && h.loaded() > 0 {
@@ -270,8 +271,9 @@ impl Game {
         let take = if single { 1.min(want) } else { want }.min(have);
         h.life.bag.pay(&[crate::data::stuff::heap(gun.ammo, take)]);
         if let Some(l) = h.loaded_mut() { *l += take }
-        h.arms.fresh = true;
-        h.arms.reload = None;
+        h.arms.fresh = take > 0;
+        // Whoever has taken it apart to load it has cleared it as well.
+        (h.arms.reload, h.arms.jammed) = (None, false);
         let more = single && h.loaded() < mag && h.life.bag.has(gun.ammo) > 0 && !input.fire_held;
         if more { h.arms.reload = Some(0.0) }
         self.cue(if single { Cue::Shell } else { Cue::MagIn });
@@ -295,7 +297,7 @@ impl Game {
             }
             return;
         }
-        h.arms.reload = Some(0.0);
+        (h.arms.reload, h.arms.burst) = (Some(0.0), 0);
         if gun.def.reload_style != ReloadStyle::Single {
             self.cue(Cue::MagOut);
         }
@@ -350,7 +352,7 @@ impl Game {
         if let FireMode::Projectile { speed, gravity } = gun.def.mode {
             let id = self.new_shot_id();
             let dir = look(yaw + rng.range(-1.0, 1.0) * spread, pitch + rng.range(-1.0, 1.0) * spread);
-            let shot = Shot { id, whose: Whose::Hero(self.me), at: from, vel: dir * speed, gravity, kind: ShotKind::Rocket, harm, reach: s.splash.max(3.0), element: gun.element, left: 6.0, level: gun.seed.level };
+            let shot = Shot { id, whose: Whose::Hero(self.me), at: self.before_a_wall(from), vel: dir * speed, gravity, kind: ShotKind::Rocket, harm, reach: s.splash.max(3.0), element: gun.element, left: 6.0, level: gun.seed.level };
             self.launch(shot);
             self.news.push(News::Fired { who: self.me, from, to: from + dir * 3.0, gun: gun.seed, silent: false });
             self.ask(Ask::Fired { from, to: from + dir * 3.0, gun: gun.seed });
@@ -782,8 +784,9 @@ impl Game {
 
     fn next_item(&mut self, by: i8) {
         let all: Vec<Stuff> = Stuff::ALL.into_iter().filter(|s| s.handy() && self.hero.life.bag.has(*s) > 0).collect();
-        if all.is_empty() { return }
-        let at = all.iter().position(|s| *s == self.hero.life.item).unwrap_or(0) as i32;
+        if all.is_empty() { self.toast("YOU HAVE NOTHING TO EAT, MEND WITH OR THROW"); self.cue(Cue::Deny); return }
+        // What was ready is used up: the next one is the first, not the second.
+        let at = all.iter().position(|s| *s == self.hero.life.item).map_or(if by > 0 { -1 } else { 0 }, |n| n as i32);
         self.hero.life.item = all[(at + i32::from(by)).rem_euclid(all.len() as i32) as usize];
         self.cue(Cue::Click);
     }
@@ -793,12 +796,13 @@ impl Game {
         let what = self.hero.life.item;
         if self.hero.thrown_wait > 0.0 { return }
         if self.hero.life.bag.has(what) == 0 {
+            self.toast(format!("NO {} LEFT", what.name()));
             self.next_item(1);
             self.cue(Cue::Deny);
             return;
         }
         if what.facts().sort == Sort::Thrown {
-            if self.hero.seat.is_some_and(|s| s.1 == 0) { return }
+            if self.hero.seat.is_some_and(|s| s.1 == 0) { self.toast("NOT WHILE YOU DRIVE"); self.cue(Cue::Deny); self.hero.thrown_wait = 0.7; return }
             self.hero.life.bag.pay(&[crate::data::stuff::heap(what, 1)]);
             self.hero.thrown_wait = 0.7;
             let h = &self.hero;
@@ -814,12 +818,35 @@ impl Game {
         }
     }
 
+    /// Where something leaves the hand on its way there: never beyond a wall one stands close to.
+    pub(super) fn before_a_wall(&self, to: Vec3) -> Vec3 {
+        let eye = self.hero.eye();
+        (to - eye).try_normalize().map_or(to, |dir| self.places.before(eye, dir, eye.distance(to)))
+    }
+
+    /// Why one of something would do nothing now, if it would not.
+    fn no_use_for(&self, what: Stuff) -> Option<&'static str> {
+        let (h, e) = (&self.hero, what.facts().eaten);
+        if h.down.is_some() { return Some("NOT WHILE YOU ARE DOWN") }
+        let hurt = h.life.health + h.mending < h.most() - 0.5;
+        let low = |v: f32| v < 99.5;
+        let helps = match what {
+            Stuff::Patch => hurt,
+            Stuff::Surge => h.life.health < h.most() - 0.5,
+            Stuff::Battery => low(h.life.charge),
+            _ => e.charge > 0.0 && low(h.life.charge) || e.warmth > 0.0 && low(h.life.warmth) || e.health > 0.0 && hurt || e.cheer_seconds > h.life.cheer,
+        };
+        (!helps).then_some(match what { Stuff::Patch | Stuff::Surge => "YOU ARE NOT HURT", Stuff::Battery => "YOU ARE FULLY CHARGED", _ => "YOU NEED NOTHING OF THAT NOW" })
+    }
+
     /// Eats or takes one of something.
     pub fn swallow(&mut self, what: Stuff) -> bool {
         let h = &mut self.hero;
         let f = what.facts();
         let e = f.eaten;
         let does = f.sort == Sort::Aid || e.charge > 0.0 || what == Stuff::Battery;
+        if does && h.life.bag.has(what) > 0 && let Some(why) = self.no_use_for(what) { self.toast(why); self.cue(Cue::Deny); return false }
+        let h = &mut self.hero;
         if !does || !h.life.bag.pay(&[crate::data::stuff::heap(what, 1)]) { return false }
         let more = 1.0 + 0.05 * h.skill(Skill::Cooking);
         match what {

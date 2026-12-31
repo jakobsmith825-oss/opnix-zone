@@ -289,7 +289,8 @@ impl Game {
         if t.held.is_some() { self.ask(Ask::Table(Says::Unshake)); return }
         let bag = &mut self.hero.life.bag;
         let whole = t.mine.items.iter().all(|i| bag.items.iter().any(|x| x.tag() == i.tag())) && bag.afford(&t.mine.heaps);
-        if !whole || !t.across.here || t.mine.is_empty() && t.across.theirs.is_empty() { self.cue(Cue::Deny); return }
+        if !whole { self.toast("YOU NO LONGER HAVE ALL OF THAT"); self.cue(Cue::Deny); return }
+        if !t.across.here || t.mine.is_empty() && t.across.theirs.is_empty() { self.cue(Cue::Deny); return }
         let mut gives = Offer { heaps: t.mine.heaps.clone(), items: Vec::new() };
         for i in &t.mine.items { if let Some(n) = bag.items.iter().position(|x| x.tag() == i.tag()) { gives.items.push(bag.items.remove(n)) } }
         bag.pay(&gives.heaps);
@@ -331,7 +332,7 @@ impl Game {
     }
     fn take_back(&mut self, o: Offer) {
         self.hero.life.bag.items.extend(o.items);
-        for h in o.heaps { self.hero.life.bag.put(h); }
+        self.pockets(&o.heaps);
     }
 
     /// The hero's life as it is to be written down: with what lies held on a table back in the bag.
@@ -339,7 +340,7 @@ impl Game {
         let mut l = self.hero.life.clone();
         if let Some(o) = self.table.as_ref().and_then(|t| t.table.held.clone()) {
             l.bag.items.extend(o.items);
-            for h in o.heaps { l.bag.put(h); }
+            for h in o.heaps { l.bag.put_back(h) }
         }
         l
     }

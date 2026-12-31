@@ -4,7 +4,7 @@
 
 use super::{Play, pages::{Front, Open}};
 use crate::{
-    data::{bodies, foes::Kind, skills::Skill, stuff::{Heap, Rare, Stuff}},
+    data::{bodies, foes::Kind, happenings::HAPPENINGS, skills::Skill, stuff::{Heap, Rare, Stuff}},
     sim::{Game, bag::Item, body::{Life, toward}, chunk::CarKind, foe::Mood, game::{Mate, Page, Pose, WorldSave}, loot},
 };
 use bevy::prelude::*;
@@ -38,8 +38,17 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     s.frames += 1;
     if s.frames < 3 { return }
     let _ = &time;
-    if s.done { hold(&name, &mut play); if s.typed > 0 || warmup.is_done() { s.typed += 1; tours(&mut play, s.typed); if types(&mut d, s.typed) { if !std::mem::replace(&mut s.asked, true) { s.bot = super::bot::Bot::called() }
-        if let Some(b) = &mut s.bot { b.plays(&mut d, &play) } } } return }
+    if s.done {
+        hold(&name, &mut play);
+        if s.typed == 0 && !warmup.is_done() { return }
+        s.typed += 1;
+        tours(&mut play, s.typed);
+        if name == "event" { happens(&mut play, &mut d, s.typed, &more) }
+        if !types(&mut d, s.typed) { return }
+        if !std::mem::replace(&mut s.asked, true) { s.bot = super::bot::Bot::called() }
+        if let Some(b) = &mut s.bot { b.plays(&mut d, &play) }
+        return;
+    }
     s.done = true;
     let life = veteran();
     match &*name {
@@ -56,6 +65,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     let place = |g: &mut Game, x: f32, z: f32, yaw: f32| { g.need_land(Vec3::new(x, 0.0, z)); let y = g.places.support(Vec3::new(x, g.places.ground(x, z) + 1.0, z), 0.3, 2.0); g.move_to(Vec3::new(x, y + 0.05, z)); g.hero.yaw = yaw };
     match &*name {
         "at" | "road" | "meet" | "aimed" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
+        "event" => { g.first_fell = true; if at(7, -1.0) >= 0.0 { g.clock = f64::from(at(7, 0.0)) } place(&mut g, at(3, 220.0), at(4, -70.0), at(6, 0.0)) }
         _ => {}
     }
     if let Some(n) = name.strip_prefix("omen").map(|_| at(4, 1.0) as u32) {
@@ -320,6 +330,53 @@ fn types(d: &mut Devices, frame: u32) -> bool {
     true
 }
 
+/// Frames after which one of [`happens`] is answered.
+const ANSWERED: u32 = 16;
+
+/// `event:n,every,turn,x,z,far,yaw,clock`: the happenings from the so-many-th on, and after them the meetings, each
+/// of them for so many frames, there and so far ahead. With a turn from 0 on they are answered, and that is what comes
+/// of it: the so-many-th of its own.
+/// The first frame of the first picture is the first of the first one, if it is asked for early enough.
+fn happens(play: &mut Play, d: &mut Devices, frame: u32, more: &[f32]) {
+    let at = |n: usize, usual: f32| more.get(n).copied().unwrap_or(usual);
+    let every = at(1, 20.0).max(4.0) as u32;
+    let (n, t) = ((frame - 1) / every, (frame - 1) % every);
+    let Some(g) = &mut play.game else { return };
+    g.hero.life.health = g.hero.most();
+    let use_it = oz_input::hands::Bind::parse("E");
+    if t == 0 {
+        use crate::data::encounters::Meeting;
+        let what = (at(0, 0.0) as usize + n as usize) % (HAPPENINGS.len() + Meeting::MANY);
+        let turn = (at(2, -1.0) >= 0.0).then(|| at(2, 0.0) as usize);
+        g.events.clear();
+        g.encounters.clear();
+        g.drops.clear();
+        g.foes.retain(|f| !f.wild());
+        g.hero.life.bag.put(Heap { what: Stuff::Token, many: 50 });
+        let ahead = face_of(g);
+        let p = g.hero.at + Vec3::new(ahead.x, 0.0, ahead.y) * at(5, 3.4);
+        let p = Vec3::new(p.x, g.places.ground(p.x, p.z), p.z);
+        let mut looks = p + Vec3::Y;
+        if let Some(h) = HAPPENINGS.get(what) {
+            let turn = turn.map(|t| h.turns[t % h.turns.len()]);
+            g.begin_event(what, p, turn);
+            info!("Shown: {} {:?}", h.name, turn);
+        } else {
+            let m = Meeting::ALL[what - HAPPENINGS.len()];
+            // What goes by goes across; the rest stands there and looks at one.
+            let goes = matches!(m.facts().place, crate::data::encounters::Where::Past | crate::data::encounters::Where::Over);
+            let goal = if !goes { Vec2::NAN } else { Vec2::new(p.x - ahead.y * 40.0 + ahead.x * 8.0, p.z + ahead.x * 40.0 + ahead.y * 8.0) };
+            let id = g.begin_encounter(m, p, Some((goal, Some(turn.unwrap_or(0) as u8))));
+            info!("Shown: {} {:?}", m.facts().name, turn);
+            if let Some(e) = g.encounters.iter().find(|e| e.id == id) { looks = g.handles(e).first().map_or(e.at + Vec3::Y, |h| h.at) }
+        }
+        // What is pressed is what is looked at.
+        let to = looks - g.hero.eye();
+        play.look = Vec2::new(g.hero.yaw, to.y.atan2(to.x.hypot(to.z)));
+    }
+    if at(2, -1.0) >= 0.0 && let Some(b) = use_it { if t == ANSWERED { d.press(b) } else if t == ANSWERED + 2 { d.release(b) } }
+}
+
 /// How many frames there are for each place of a tour.
 const TOUR_FRAMES: u32 = 40;
 
@@ -341,7 +398,8 @@ fn tours(play: &mut Play, frame: u32) {
 
 /// What has to stay as it is until the picture is taken.
 fn hold(name: &str, play: &mut Play) {
-    play.black = 0.0;
+    // Whoever comes in by the title sees it come up out of the black, as everybody does.
+    if name != "title" { play.black = 0.0 }
     // `COLDSTART_BARE=1` leaves the words off.
     if let Ok(bare) = std::env::var("COLDSTART_BARE") {
         play.film.bare = bare != "0";

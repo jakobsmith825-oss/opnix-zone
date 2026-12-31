@@ -63,7 +63,7 @@ impl Game {
             over = loaded.saturating_sub(gun.stats.mag);
             *loaded -= over;
         }
-        if over > 0 { self.hero.life.bag.put(heap(gun.ammo, over)); }
+        if over > 0 { self.pockets(&[heap(gun.ammo, over)]) }
         self.hero.dress();
         if matches!((s, self.hero.life.hand), (Slot::Gun(n), Hand::Gun(h)) if n == h) { (self.hero.arms.reload, self.hero.arms.burst) = (None, 0) }
     }

@@ -28,6 +28,10 @@ const LEFT_IT: f32 = 24.0;
 const BREATHER: f32 = 7.0;
 /// Every so many rounds somebody with a name comes.
 const CHAMPION_EVERY: u16 = 5;
+/// Seconds until the gates are tried again when there was no room for anybody.
+const AGAIN: f32 = 3.0;
+/// Metres from the middle at which one of them has run off, and is not waited for.
+const STRAYED: f32 = 70.0;
 /// Tokens for the first round.
 const PAYS: f32 = 10.0;
 /// Seconds after which whoever is left of a round knows where everybody is.
@@ -75,8 +79,9 @@ impl Game {
         if stands == 0 { self.ends(b); return }
         if b.wait > 0.0 {
             b.wait -= dt;
-            if b.wait <= 0.0 { b.round += 1; b.wait = 0.0; b.left = self.gates_open(b.round, stands); self.pit_hurries = HURRIES }
+            if b.wait <= 0.0 { b.round += 1; b.wait = 0.0; b.left = self.gates_open(b.round, stands); self.pit_hurries = HURRIES; if b.left == 0 { (b.round, b.wait) = (b.round - 1, AGAIN) } }
         } else {
+            self.foes.retain(|f| !f.mind.pit || !f.alive() || xz(f.at - MIDDLE).length() < STRAYED);
             b.left = self.foes.iter().filter(|f| f.alive() && f.mind.pit).count() as u16;
             self.pit_hurries -= dt;
             if self.pit_hurries <= 0.0 {
@@ -107,7 +112,7 @@ impl Game {
         }
         let mut came = 0;
         for (i, k) in all.into_iter().enumerate() {
-            if self.foes.len() >= super::director::MOST_FOES { break }
+            if self.foes.len() >= super::director::MOST_FOES && !self.makes_room() { break }
             // Out of one of the four gates.
             let a = (i % 4) as f32 * TAU / 4.0 + TAU / 8.0 + (i / 4) as f32 * 0.16;
             let at = MIDDLE + Vec3::new(a.cos(), 0.0, a.sin()) * (RING - 2.0) + Vec3::Y * 0.1;
@@ -156,7 +161,7 @@ impl Game {
     pub(super) fn pull(&mut self) {
         let cost = [heap(Stuff::Token, PULL)];
         if self.reels.is_some_and(|r| r.1 < 1.2) { return }
-        if !self.pay(&cost) { self.lack(&cost); return }
+        if !self.pay(&cost) { self.lack_beside(&cost); return }
         let chance = self.rng.below(10_000) as u16;
         let mut under = 0;
         let hit = PAYS_OUT.iter().position(|(often, _)| { under += often; chance < under });
@@ -169,7 +174,7 @@ impl Game {
             [a, b, c]
         };
         let won = hit.map_or(0, |n| PAYS_OUT[n].1);
-        self.hero.life.bag.put(heap(Stuff::Token, won));
+        self.pockets(&[heap(Stuff::Token, won)]);
         self.reels = Some((show, 0.0, won));
         self.cue(Cue::Coin);
     }

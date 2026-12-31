@@ -220,6 +220,8 @@ pub fn length(from: IVec2, rings: &[Vec3]) -> f32 {
 pub fn crossing(post: Vec3) -> IVec2 {
     chunk_of(post)
 }
+/// Metres from the next ring at which somebody has given up: nobody waits for them.
+const LEFT_RACE: f32 = 160.0;
 /// 3 is gold, 0 is nothing.
 fn medal_for(pace: f32, wheels: bool) -> u8 {
     PACES[usize::from(wheels)].iter().filter(|p| pace >= **p).count() as u8
@@ -403,7 +405,7 @@ impl Game {
                         if e.score as usize >= self.rings.len() { e.time = Some(p.t) }
                     }
                 }
-                let over = p.t > RACE_ENDS || p.entrants.iter().all(|e| e.time.is_some()) || p.entrants.iter().all(|e| e.time.is_none() && self.rings.get(e.score as usize).is_none_or(|r| xz(*r).distance(xz(self.of(e.who))) > 160.0));
+                let over = p.t > RACE_ENDS || p.entrants.iter().all(|e| e.time.is_some() || self.rings.get(e.score as usize).is_none_or(|r| xz(*r).distance(xz(self.of(e.who))) > LEFT_RACE));
                 self.pastime = Some(p.clone());
                 if over { self.race_over(&p) } else if news { self.show_pastime() }
             }
@@ -665,7 +667,7 @@ impl Game {
             }
             Tell::Pot(p) => self.pot = p,
             Tell::Rolled(r) => {
-                if r.winner == Some(self.me) { self.hero.life.bag.put(heap(Stuff::Token, r.pot)); }
+                if r.winner == Some(self.me) { self.pockets(&[heap(Stuff::Token, r.pot)]) }
                 self.news.push(News::CueAt(Cue::Rolls, r.at));
                 self.news.push(News::Rolled { won: r.throws.iter().any(|t| t.0 == Some(self.me)).then_some(r.winner == Some(self.me)), pot: r.pot, at: r.at });
                 self.rolled = Some((r, 0.0));

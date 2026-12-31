@@ -16,6 +16,10 @@ use std::{collections::HashMap, f32::consts::{PI, TAU}};
 /// Metres to which each sort of thing is drawn: doors and boards, small things, and what somebody built.
 const DOORS: f32 = 62.0;
 const SMALL: f32 = 38.0;
+/// Metres behind the eye to which creatures are kept, for the light of some reaches that far ahead of
+/// it, and to which everything else is.
+const LIT_BEHIND: f32 = 24.0;
+const SEEN_BEHIND: f32 = 7.0;
 const BUILT: f32 = 120.0;
 /// Seconds one that has fallen takes to sink away at the end.
 const SINKS: f32 = 1.6;
@@ -125,9 +129,26 @@ pub(super) fn stride(phase: f32, pace: f32, mut s: Stance, arms: f32) -> Stance 
     s
 }
 
-/// What stands by the road is still there.
-fn stays(e: &Event) -> bool {
-    !matches!(e.stage, Stage::Over(_)) || matches!(e.facts().prop, Prop::Grave | Prop::Well | Prop::Statue | Prop::Carousel | Prop::Piano | Prop::Phone | Prop::Vending)
+/// How far one goes from what is done with by the road before it is taken away, in metres.
+const LEFT_BEHIND: f32 = 45.0;
+/// How near another may come before what is left there makes room for it, in metres.
+const ROOM: f32 = 5.0;
+/// How far to the side of where one looks somebody by the road still is seen, as a cosine.
+const LOOKED_AT: f32 = 0.55;
+
+/// What stands by the road stays when it is over, unless it was used up, turned into something or came along:
+/// things until one has gone on, people until one looks away.
+fn stays(e: &Event, eye: Vec3, looks: Vec3) -> bool {
+    use crate::data::happenings::Turn;
+    if !matches!(e.stage, Stage::Over(_)) { return true }
+    if matches!(e.turn, Turn::Mimic | Turn::Bang | Turn::Follows) { return false }
+    match e.facts().prop {
+        Prop::Bike | Prop::Spilt | Prop::Balloon | Prop::Rockets | Prop::Pinned => false,
+        Prop::Drum if e.turn == Turn::Parade => false,
+        Prop::Stranger | Prop::Camper | Prop::Small if matches!(e.turn, Turn::Duel | Turn::Ambush | Turn::Thief) => false,
+        Prop::Stranger | Prop::Camper | Prop::Small => { let to = e.at + Vec3::Y - eye; to.length() < LEFT_BEHIND && to.normalize_or_zero().dot(looks) > LOOKED_AT }
+        _ => e.at.distance(eye) < LEFT_BEHIND,
+    }
 }
 
 /// Out of the ground: the arms come first and feel for something to hold on to, then it pulls.
@@ -390,7 +411,7 @@ impl Cast {
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: ResMut<Cast>, mut easel: ResMut<Easel>, mut fx: ResMut<Fx>, mut meshes: ResMut<Assets<Mesh>>) {
-    let Play { game: Some(game), shines, film, rolling, limbs: drawn, .. } = &mut *play else { cast.gaits.clear(); return };
+    let Play { game: Some(game), shines, film, rolling, limbs: drawn, between, .. } = &mut *play else { cast.gaits.clear(); return };
     let game: &Game = game;
     let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
     let seed = Some(game.places.world.seed);
@@ -404,7 +425,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
 
     // ---- Whoever is out there ----
     for f in &game.foes {
-        if !near(f.at, eye.far + 12.0) || !ahead(f.at, 9.0) { continue }
+        if !near(f.at, eye.far + 12.0) || !ahead(f.at, LIT_BEHIND) { continue }
         let facts = f.kind.facts();
         let person = f.side == Side::Friend && matches!(f.kind, Kind::Usher | Kind::Rustler);
         let look = f.id % bodies::LOOKS;
@@ -466,7 +487,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         match f.kind {
             Kind::Lamphead => shines.push(Shine { at: head + Vec3::new(f.facing().x, -0.4, f.facing().y) * 1.5, rgb: if f.awake() { [1.0, 0.25, 0.12] } else { [1.0, 0.75, 0.42] }, power: 0.42, reach: 13.0 }),
             Kind::Strider | Kind::Collector | Kind::Choir => shines.push(Shine { at: head + Vec3::new(f.facing().x, -0.8, f.facing().y) * 1.3, rgb: if f.kind == Kind::Strider { [1.0, 0.18, 0.1] } else { [0.3, 0.9, 1.0] }, power: 0.8, reach: 17.0 }),
-            Kind::Magpie if f.alive() => { if f.mind_holds() { fx.sparks(f.middle() - Vec3::Y * 0.2, Vec3::NEG_Y, usize::from(hash3((now * 24.0) as i32, f.id as i32, 5) > 0.7), [1.0, 0.8, 0.3], 1.4) } shines.push(Shine { at: f.middle(), rgb: [1.0, 0.75, 0.3], power: 0.22, reach: 5.0 }) }
+            Kind::Magpie if f.alive() => { if f.mind_holds() { let n = fx.due(dt * 18.0); fx.sparks(f.middle() - Vec3::Y * 0.2, Vec3::NEG_Y, n, [1.0, 0.8, 0.3], 1.4) } shines.push(Shine { at: f.middle(), rgb: [1.0, 0.75, 0.3], power: 0.22, reach: 5.0 }) }
             Kind::Nurse => { let k = if f.mood == Mood::Wind { 0.8 + 0.7 * f.t } else { 0.2 }; if f.mood == Mood::Wind { fx.mote(f.at + Vec3::Y * 0.2, [0.3, 1.0, 0.45], dt * 30.0) } shines.push(Shine { at: f.middle() - Vec3::new(f.facing().x, 0.0, f.facing().y) * 0.6, rgb: [0.3, 1.0, 0.45], power: k, reach: 7.0 + 4.0 * k }) }
             Kind::Vendor => shines.push(Shine { at: f.middle() + Vec3::new(f.facing().x, 0.1, f.facing().y) * 0.9, rgb: if f.awake() { [1.0, 0.3, 0.2] } else { [1.0, 0.8, 0.55] }, power: 0.6, reach: 8.0 }),
             Kind::Photographer if f.mood == Mood::Wind && matches!(f.attack().map(|a| a.how), Some(How::Flash(_))) => shines.push(Shine { at: head + Vec3::new(f.facing().x, 0.3, f.facing().y) * 0.4, rgb: [0.9, 0.95, 1.0], power: 0.4 + 2.2 * f.t * f.t, reach: 12.0 }),
@@ -495,7 +516,8 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
                         easel.put(meshes, key((who, "chain", i)), key("chain link"), Transform { translation: (from + to) * 0.5, rotation: Quat::from_rotation_arc(Vec3::Y, (to - from).normalize_or(Vec3::Y)) * Quat::from_rotation_y(i as f32 * PI / 2.0), scale: Vec3::ONE }, || BlockModel::new().cube(Paint::Copper, [0.0; 3], [0.07, 0.25, 0.025]));
                         from = to;
                     }
-                    fx.sparks(from, Vec3::Y, usize::from(hash3((now * 12.0) as i32, f.id as i32, 3) > 0.82) * 4, [1.0, 0.8, 0.4], 2.6);
+                    let n = fx.due(dt * 2.0) * 6;
+                    fx.sparks(from, Vec3::Y, n, [1.0, 0.8, 0.4], 2.6);
                 }
                 shines.push(if f.kind == Kind::Angel { Shine { at: f.middle() + Vec3::Y * 0.5, rgb: [0.6, 0.9, 1.0], power: 0.6, reach: 9.0 } } else { Shine { at: f.middle(), rgb: [1.0, 0.74, 0.36], power: 1.5 + 0.2 * (now * 6.0).sin(), reach: 18.0 } });
             }
@@ -506,7 +528,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
             _ => {}
         }
         // Gone up in a moment: it says so.
-        if f.mind.spurred > 0.0 && f.wild() { fx.sparks(f.at + Vec3::Y * 0.1, Vec3::Y, usize::from(hash3((now * 24.0) as i32, f.id as i32, 11) > 0.6), [1.0, 0.4, 0.2], 1.6) }
+        if f.mind.spurred > 0.0 && f.wild() { let n = fx.due(dt * 24.0); fx.sparks(f.at + Vec3::Y * 0.1, Vec3::Y, n, [1.0, 0.4, 0.2], 1.6) }
         if let Some(a) = f.attack() && (f.mood == Mood::Act || f.mood == Mood::Wind) && a.how == How::Beam {
             let hot = f.mood == Mood::Act;
             let d = f.aim - head;
@@ -551,7 +573,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
             }
         }
         if m.pose.ember { shines.push(Shine { at: at + Vec3::Y * 1.2, rgb: [1.0, 0.55, 0.18], power: 1.5, reach: 16.0 }); fx.mote(at + Vec3::Y, [1.0, 0.6, 0.2], dt * 12.0) }
-        if m.pose.hot { fx.sparks(at + Vec3::Y * 0.9, Vec3::Y, usize::from(hash3((now * 20.0) as i32, i32::from(m.id), 9) > 0.5), [1.0, 0.5, 0.15], 1.6) }
+        if m.pose.hot { let n = fx.due(dt * 30.0); fx.sparks(at + Vec3::Y * 0.9, Vec3::Y, n, [1.0, 0.5, 0.15], 1.6) }
         if m.pose.lamp { let d = crate::sim::body::look(m.pose.yaw, m.pose.pitch - 0.12); shines.push(Shine { at: at + Vec3::Y * 1.7 + d * 2.4, rgb: [1.0, 0.86, 0.66], power: 0.45, reach: 11.0 }) }
     }
 
@@ -585,7 +607,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
     }
 
     // ---- What lies about ----
-    for d in game.drops.iter().filter(|d| near(d.at, 55.0) && ahead(d.at, 2.0)) {
+    for d in game.drops.iter().filter(|d| near(d.at, 55.0) && ahead(d.at, SEEN_BEHIND)) {
         let who = key(("drop", d.id));
         let bob = if d.rests { 0.05 + 0.03 * (now * 2.2 + d.id as f32).sin() } else { 0.0 };
         match d.what {
@@ -599,27 +621,33 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
                 easel.light(meshes, who, key(("item", i.look())), Transform::from_translation(d.at + Vec3::Y * (0.28 + bob)).with_rotation(Quat::from_rotation_y(now * 0.8 + d.id as f32) * Quat::from_rotation_z(0.25)), || props::item(&i));
                 // How good it is can be seen from across the street.
                 let tall = [0.35, 0.9, 1.5, 2.6, 5.0][r as usize];
-                easel.light(meshes, key((who, "beam")), key(("cube", p)), Transform::from_translation(d.at + Vec3::Y * tall * 0.5).with_scale(Vec3::new(0.012 + 0.004 * r as u8 as f32, tall, 0.012 + 0.004 * r as u8 as f32)), cube(p));
-                if r >= Rare::Fine && !shines.iter().any(|s| s.at.distance(d.at) < 2.5) { let k = r.ink().map(|v| (f32::from(v) / 255.0).powf(2.2)); shines.push(Shine { at: d.at + Vec3::Y * 0.5, rgb: k, power: 0.25, reach: 5.0 }) }
+                // Never thinner than a pixel, or it is a broken line that crawls.
+                let wide = (0.012 + 0.004 * r as u8 as f32).max(d.at.distance(eye.at) * 0.0016);
+                easel.light(meshes, key((who, "beam")), key(("cube", p)), Transform::from_translation(d.at + Vec3::Y * tall * 0.5).with_scale(Vec3::new(wide, tall, wide)), cube(p));
+                if r >= Rare::Fine { let k = r.ink().map(|v| (f32::from(v) / 255.0).powf(2.2)); shines.push(Shine { at: d.at + Vec3::Y * 0.5, rgb: k, power: 0.25, reach: 5.0 }) }
             }
         }
     }
     for s in &game.shots {
         let way = s.vel.normalize_or(Vec3::NEG_Z);
-        let t = Transform::from_translation(s.at).with_rotation(Quat::from_rotation_arc(Vec3::NEG_Z, way));
+        // Where it is now, not where the last step left it.
+        let at = s.at + s.vel * crate::sim::game::STEP * *between;
+        let t = Transform::from_translation(at).with_rotation(Quat::from_rotation_arc(Vec3::NEG_Z, way));
         match s.kind {
             ShotKind::Thrown(w) => easel.light(meshes, key(("shot", s.id)), key(("stuff", w)), t.with_rotation(Quat::from_rotation_x(now * 11.0)).with_scale(Vec3::splat(0.8)), || props::stuff(w)),
-            ShotKind::Rocket => { easel.light(meshes, key(("shot", s.id)), key("a rocket"), t, || BlockModel::new().cylinder(Paint::Olive, [0.0; 3], [0.09, 0.4, 0.09]).rotated([90.0, 0.0, 0.0]).shard(Paint::Spark, [0.0, 0.0, 0.24], [0.12, 0.12, 0.3])); fx.smoke(s.at, 0.14, 0.7, 1.0); shines.push(Shine { at: s.at, rgb: [1.0, 0.6, 0.25], power: 0.8, reach: 10.0 }) }
+            ShotKind::Rocket => { easel.light(meshes, key(("shot", s.id)), key("a rocket"), t, || BlockModel::new().cylinder(Paint::Olive, [0.0; 3], [0.09, 0.4, 0.09]).rotated([90.0, 0.0, 0.0]).shard(Paint::Spark, [0.0, 0.0, 0.24], [0.12, 0.12, 0.3])); fx.smoke(at, 0.14, 0.7, dt * 60.0); shines.push(Shine { at, rgb: [1.0, 0.6, 0.25], power: 0.8, reach: 10.0 }) }
             ShotKind::Parcel | ShotKind::Star => {
                 let star = s.kind == ShotKind::Star;
                 let rgb = if star { [0.55, 0.75, 1.0] } else { [1.0, 0.45, 0.16] };
                 if star {
                     easel.light(meshes, key(("shot", s.id)), key("a star"), t.with_scale(Vec3::new(1.0, 1.0, 3.6)), || BlockModel::new().shard(Paint::White, [0.0; 3], [0.7, 0.7, 0.9]).shard(Paint::Aether, [0.0, 0.0, 0.5], [0.5, 0.5, 1.3]));
-                    fx.sparks(s.at, -way * 3.0, 3, rgb, 2.0);
-                    fx.flash(s.at, rgb, 1.2, 0.05);
+                    let n = fx.due(dt * 180.0);
+                    fx.sparks(at, -way * 3.0, n, rgb, 2.0);
+                    shines.push(Shine { at, rgb, power: 1.2, reach: 16.0 });
                 } else {
                     easel.put(meshes, key(("shot", s.id)), key("a parcel"), t.with_rotation(Quat::from_euler(EulerRot::YXZ, now * 5.0, now * 7.0, 0.0)), || BlockModel::new().cube(Paint::Oak, [0.0; 3], [0.36, 0.3, 0.36]).cube(Paint::Cream, [0.0; 3], [0.08, 0.31, 0.37]).cube(Paint::Cream, [0.0; 3], [0.37, 0.31, 0.08]).cube(Paint::Red, [0.1, 0.16, 0.1], [0.08, 0.02, 0.08]));
-                    fx.sparks(s.at, -way, 1, rgb, 1.0);
+                    let n = fx.due(dt * 60.0);
+                    fx.sparks(at, -way, n, rgb, 1.0);
                 }
                 // Where it comes down: a ring as wide as it reaches, that closes as it falls.
                 let (to, left) = game.will_land(s);
@@ -643,20 +671,27 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
 
     // ---- What happens by the road ----
     // Whatever stands there comes and goes by way of the ground; it is never just gone.
+    let looks = eye.turn * Vec3::NEG_Z;
     for (e, k) in cast.by_road.values_mut() {
-        let still = game.events.iter().any(|o| o.id == e.id && stays(o));
+        let now = game.events.iter().find(|o| o.id == e.id);
+        if let Some(o) = now { *e = *o }
+        // One that nobody answered goes with its hour; one that is over stays a while.
+        let still = (now.is_some() || matches!(e.stage, Stage::Over(_))) && stays(e, eye.at, looks);
+        // The next one needs the room.
+        let still = still && !(now.is_none() && game.events.iter().any(|o| o.at.distance(e.at) < ROOM));
         *k = (*k + if still { dt } else { -dt } / PROP_EASES).clamp(0.0, 1.0);
         if !still && *k > 0.0 { fx.dust(e.at + Vec3::Y * 0.2, 0.3, dt * 40.0) }
     }
     cast.by_road.retain(|_, (_, k)| *k > 0.0);
-    for e in game.events.iter().filter(|e| stays(e)) { cast.by_road.entry(e.id).and_modify(|o| o.0 = *e).or_insert((*e, 0.01)); }
+    for e in game.events.iter().filter(|e| stays(e, eye.at, looks)) { cast.by_road.entry(e.id).or_insert((*e, 0.01)); }
     for (e, k) in cast.by_road.values().filter(|(e, _)| near(e.at, 110.0)) {
         let there = smooth(*k);
         let p = e.facts().prop;
         let wave = if matches!(p, Prop::Stranger | Prop::Small) { 0.04 * (now * 3.0).sin() } else { 0.0 };
         easel.put(meshes, key(("event", e.id)), key(("prop", p as u8)), Transform::from_translation(e.at - Vec3::Y * 0.5 * (1.0 - there)).with_rotation(Quat::from_rotation_y(e.yaw) * Quat::from_rotation_z(wave)).with_scale(Vec3::new(1.0, there.max(0.02), 1.0)), || props::event(p));
-        let (rgb, power) = match p { Prop::Camper => ([1.0, 0.5, 0.18], 0.9 + 0.15 * (now * 9.0).sin()), Prop::Television => ([0.7, 0.8, 1.0], 0.5 + 0.2 * hash3((now * 9.0) as i32, 1, 1)), Prop::Phone | Prop::Vending | Prop::Carousel => ([1.0, 0.76, 0.45], 0.7), _ => ([1.0, 0.72, 0.42], 0.3) };
+        let (rgb, power) = match p { Prop::Camper => ([1.0, 0.5, 0.18], 0.9 + 0.15 * (now * 9.0).sin()), Prop::Television => ([0.7, 0.8, 1.0], 0.5 + 0.2 * hash3((now * 9.0) as i32, 1, 1)), Prop::Phone | Prop::Vending | Prop::Carousel | Prop::Lift | Prop::Door => ([1.0, 0.76, 0.45], 0.7), Prop::IceCream | Prop::Radio => ([1.0, 0.76, 0.45], 0.2), Prop::Burning => ([1.0, 0.45, 0.14], 1.1 + 0.2 * (now * 11.0).sin()), _ => ([1.0, 0.72, 0.42], 0.3) };
         if p.is_lit() { shines.push(Shine { at: e.at + Vec3::new(0.0, if p == Prop::Phone { 2.2 } else { 0.9 }, 0.0) - Vec3::new(flat(e.yaw + PI).x, 0.0, flat(e.yaw + PI).y) * if p == Prop::Camper { 1.3 } else { 0.7 }, rgb, power, reach: 9.0 }); }
+        if p == Prop::Burning && there > 0.9 && !matches!(e.stage, Stage::Over(_)) { fx.flame(e.at + Vec3::new((now * 3.0).sin() * 0.4, 0.85, (now * 2.3).cos() * 0.2), 0.45, dt) }
         if p == Prop::Camper { let f = flat(e.yaw); fx.flame(e.at + Vec3::new(f.x, 0.05, f.y) * 1.3, 0.3, dt) }
         if e.turn == crate::data::happenings::Turn::Rain && matches!(e.stage, Stage::Runs(_)) { shines.push(Shine { at: e.at + Vec3::Y * 5.0, rgb: [1.0, 0.8, 0.4], power: 1.6, reach: 18.0 }); fx.mote(e.at + Vec3::Y * 5.0, [1.0, 0.8, 0.4], dt * 20.0) }
         if let Stage::Race(_) = e.stage { easel.light(meshes, key(("goal", e.id)), key(("cube", Paint::Glow)), Transform::from_translation(e.goal + Vec3::Y * 20.0).with_scale(Vec3::new(0.3, 40.0, 0.3)), cube(Paint::Glow)) }
@@ -710,7 +745,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
             let p = Vec2::new(eye.at.x, eye.at.z);
             let off = p.distance(p.clamp(lo, lo + CHUNK));
             if off < DOORS {
-                for (n, g) in k.gates.iter().enumerate().filter(|(_, g)| near(g.mid, if g.door { DOORS } else { DOORS * 0.7 }) && ahead(g.mid, 2.0)) {
+                for (n, g) in k.gates.iter().enumerate().filter(|(_, g)| near(g.mid, if g.door { DOORS } else { DOORS * 0.7 }) && ahead(g.mid, SEEN_BEHIND)) {
                     let s = game.places.shut(c, n as u16);
                     let who = key(("gate", c, n));
                     let size = g.half.to_array().map(|v| (v * 50.0) as i32);
@@ -737,7 +772,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
                     fx.mote(*at + Vec3::Y * 0.3, [1.0, 0.86, 0.6], dt * 1.5);
                 }
             }
-            for (n, p) in k.people.iter().enumerate().filter(|(_, p)| near(p.at, 75.0) && ahead(p.at, 2.0)) {
+            for (n, p) in k.people.iter().enumerate().filter(|(_, p)| near(p.at, 75.0) && ahead(p.at, SEEN_BEHIND)) {
                 let who = key(("person", c, n));
                 let looks = key(("person", p.seed % 8, p.seed % 7));
                 let b = cast.bodies.entry(looks).or_insert_with(|| bodies::person((p.seed % 8) as u8, p.seed));
@@ -782,7 +817,7 @@ fn car(game: &Game, cast: &mut Cast, easel: &mut Easel, meshes: &mut Assets<Mesh
     let turned = lies.turned();
     let runs = c.runs() && c.seats[0].is_some();
     // It hums, but not round the ears of whoever looks out of it.
-    let hum = if runs && !mine { Vec3::Y * 0.004 * (now * 95.0).sin() } else { Vec3::ZERO };
+    let hum = if runs && !mine { Vec3::Y * 0.0015 * (now * 31.0).sin() } else { Vec3::ZERO };
     let root = Transform::from_translation(lies.at + hum).with_rotation(turned);
     let worn = c.parts[3] < 0.5;
     let paint = c.paint.paint();

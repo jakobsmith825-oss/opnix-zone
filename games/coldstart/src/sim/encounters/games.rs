@@ -106,7 +106,8 @@ impl Game {
         let name = if kind == Kind::Hound { e.name.split(' ').next().unwrap_or("PATCH").to_string() } else { e.name.clone() };
         let level = level_at(xz(at)).max(self.party_level());
         self.befriend(name, kind, level, at);
-        e.foes.extend(self.foes.last().map(|f| f.id));
+        let who = self.led_by(e);
+        if let Some(f) = self.foes.last_mut() { f.mind.leader = who; e.foes.push(f.id) }
     }
 
     /// `n`: which of the places it is, wrong looks, places looked at.
@@ -160,6 +161,8 @@ impl Game {
         /// Seconds of grace after it turns.
         const GRACE: f32 = 0.55;
         const RED: f32 = 2.6;
+        /// It is told to nobody for ever: after so many turns of the light she has had enough.
+        const TURNS_MOST: i16 = 26;
         let green = 2.2 + e.odd(e.n[1] as u32 + 11, 20) as f32 * 0.1;
         match (d, e.act) {
             (Deal::Step(_), Act::Waits) => if self.nearest(e.at).1 < FROM { self.says(e, "GREEN!"); self.goes_to(e, Act::Begun) },
@@ -177,7 +180,7 @@ impl Game {
                     let moved: Vec<One> = self.ones().into_iter().filter(|o| !o.down && xz(o.at - e.at).length() < FROM && o.pace() > MOVES).collect();
                     for o in moved { self.zaps(o.at, 15.0); e.n[2] += 1 }
                 }
-                if self.nearest(e.at).1 > FROM * 1.8 { self.closes(e, "RED. GREEN. RED. NOBODY. IT STARTS AGAIN.") }
+                if self.nearest(e.at).1 > FROM * 1.8 || e.n[1] > TURNS_MOST { self.closes(e, "RED. GREEN. RED. NOBODY. IT STARTS AGAIN.") }
             }
             (Deal::Used(who, _), Act::Waits | Act::Begun) => match e.fate {
                 0 => { self.pays(e.at, 2, if e.n[2] == 0 { Rare::Fine } else { Rare::Good }, 100.0); self.closes(e, "OH. YOU WON. NOBODY SAID WHAT HAPPENS THEN.") }
@@ -273,6 +276,14 @@ impl Game {
         const PATIENCE: f32 = 20.0;
         const HITS: f32 = 0.75;
         const PRIZE: f32 = 120.0;
+        /// Metres from which he does not shoot after anybody any more.
+        const LEFT: f32 = 42.0;
+        // Whoever is down, gone or far away is no match for anybody.
+        if let (Deal::Step(_), Act::Begun | Act::Turns) = (d, e.act) {
+            let there = self.ones().into_iter().find(|o| Some(o.who) == e.who);
+            if there.is_none_or(|o| o.down) { self.closes(e, "HE PUTS IT AWAY. \"NOT LIKE THIS,\" HE SAYS."); return }
+            if there.is_some_and(|o| xz(o.at - e.at).length() > LEFT) { self.closes(e, "THAT IS MORE THAN TEN. HE COUNTS IT AS A NO."); return }
+        }
         let quick = 1.5 - 0.06 * f32::from(level_at(xz(e.at)).min(10));
         match (d, e.act) {
             (Deal::Used(who, _), Act::Waits) => { e.who = Some(who); self.says(e, "GOOD. TURN ROUND. TEN PACES. WAIT FOR THE BELL."); self.goes_to(e, Act::Begun) }
@@ -362,13 +373,14 @@ impl Game {
                 if e.t > SHOWN + many * SWAP { self.says(e, "WELL? WHERE IS IT?"); self.goes_to(e, Act::Turns) }
             }
             (Deal::Used(who, n), Act::Turns) => {
+                // Where it is now: after this the round is another, and so are its cups.
+                let right = usize::from(n.max(1)) - 1 == ball(e);
                 e.n[2] += 1;
                 let again = |g: &mut Self, e: &mut Encounter, words: &str| if e.n[2] >= CUP_ROUNDS { g.closes(e, words) } else { g.says(e, words); g.goes_to(e, Act::Ends) };
                 if n == 4 {
                     if e.fate == 1 { self.spills(e.at, Stuff::Token, 110); self.thank(e.at, 80.0); self.closes(e, "A BALL. AND ANOTHER BALL. AND AN ACE. ALL RIGHT! ALL RIGHT! TAKE IT!") } else { let at = e.spot(3); let f = self.lets_out(e, Kind::Magician, 0, at, who); f.health = f.most; self.closes(e, "THERE IS NOTHING UP MY SLEEVE. THERE WAS NEVER ANYTHING UP MY SLEEVE. OUTSIDE. NOW.") }
                     return;
                 }
-                let right = usize::from(n.max(1)) - 1 == ball(e);
                 match (e.fate, right) {
                     (1, _) => again(self, e, "NOT THERE EITHER? HOW STRANGE. THE HAND IS QUICKER THAN THE LENS."),
                     (0, true) => { self.spills(e.at, Stuff::Token, CUP_STAKE * 2 + 15); self.sounds(Cue::Good, e.at); again(self, e, "THERE IT IS! EVERY TIME, THERE IT IS!") }
@@ -414,7 +426,7 @@ impl Game {
                 let least = if near > 1 && e.n[3].count_ones() > 1 { Rare::Great } else { Rare::Fine };
                 match e.fate {
                     0 => { self.pays(e.at, 2, least, 120.0); self.closes(e, "THE LAST CHAIR IS YOURS! AND THE PRIZE! AND THE CHAIR!") }
-                    1 => { self.pays(e.at, 1, least, 90.0); for i in 0..3 { let at = round(e.at, i as f32 * 2.1, 3.4); let after = e.who.unwrap_or(0); self.lets_out(e, Kind::Usher, 0, at, after); } self.closes(e, "THE OTHERS STAND UP. THEY DID NOT LIKE LOSING.") }
+                    1 => { self.pays(e.at, 1, least, 90.0); for i in 0..3 { let at = round(e.at, i as f32 * 2.1, 3.4); let after = self.led_by(e); self.lets_out(e, Kind::Usher, 0, at, after); } self.closes(e, "THE OTHERS STAND UP. THEY DID NOT LIKE LOSING.") }
                     _ => { let at = e.at; self.tell(Tell::Feast { at }); self.pays(at, 1, least, 90.0); self.closes(e, "THEY CLAP. THEY CARRY YOU ROUND ONCE. SOMEBODY CUTS A CAKE.") }
                 }
             }
