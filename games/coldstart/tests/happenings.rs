@@ -98,7 +98,7 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
     match turn {
         Turn::Honest => {}
         Turn::Empty => {}
-        Turn::Memory => { p.waits(0.5); pays = false; if p.log.pages.is_empty() { trouble.push("nothing to read".into()) } if p.log.paid.len() == paid { trouble.push("nothing learned".into()) } }
+        Turn::Memory => { p.waits(0.5); pays = false; if p.log.pages.is_empty() { trouble.push("nothing to read".into()) }; if p.log.paid.len() == paid { trouble.push("nothing learned".into()) } }
         Turn::Tip => { p.waits(0.5); pays = p.g.quests.len() == quests; if pays && wealth(&p) == got && p.g.drops.is_empty() { trouble.push("no tip and nothing instead".into()) } }
         Turn::Ambush | Turn::Mimic | Turn::Duel => {
             pays = false;
@@ -190,7 +190,7 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
             if passed > 14.0 && won { trouble.push(format!("they pass {passed:.0} m off")) }
             let moved = p.g.foes.iter().filter_map(|o| begun.get(&o.id).map(|b| xz(o.at - *b).length())).fold(0.0, f32::max);
             if won && moved < 25.0 && p.g.foes.iter().any(|o| new.contains(&o.id)) { trouble.push(format!("they get no further than {moved:.0} m")) }
-            if won && p.log.hurt > 0.0 && p.g.foes.iter().all(|o| before.contains(&o.id) == false) { trouble.push("hurt by a parade".into()) }
+            if won && p.log.hurt > 0.0 && p.g.foes.iter().all(|o| !before.contains(&o.id)) { trouble.push("hurt by a parade".into()) }
         }
         Turn::Feast => { pays = false; let l = &p.g.hero.life; if l.charge < 99.0 || l.warmth < 99.0 || l.health < p.g.hero.most() - 1.0 { trouble.push(format!("not as good as new: {} {} {}", l.health, l.charge, l.warmth)) } }
         Turn::Float => {

@@ -123,9 +123,24 @@ pub(super) fn stride(phase: f32, pace: f32, mut s: Stance, arms: f32) -> Stance 
     s
 }
 
-/// What stands by the road is still there.
-fn stays(e: &Event) -> bool {
-    !matches!(e.stage, Stage::Over(_)) || matches!(e.facts().prop, Prop::Grave | Prop::Well | Prop::Statue | Prop::Carousel | Prop::Piano | Prop::Phone | Prop::Vending | Prop::Door | Prop::Lift | Prop::Mirror | Prop::Poster | Prop::BusStop)
+/// How far one goes from what is done with by the road before it is taken away, in metres.
+const LEFT_BEHIND: f32 = 45.0;
+/// How far to the side of where one looks somebody by the road still is seen, as a cosine.
+const LOOKED_AT: f32 = 0.55;
+
+/// What stands by the road stays when it is over, unless it was used up, turned into something or came along:
+/// things until one has gone on, people until one looks away.
+fn stays(e: &Event, eye: Vec3, looks: Vec3) -> bool {
+    use crate::data::happenings::Turn;
+    if !matches!(e.stage, Stage::Over(_)) { return true }
+    if matches!(e.turn, Turn::Mimic | Turn::Bang | Turn::Follows) { return false }
+    match e.facts().prop {
+        Prop::Bike | Prop::Spilt | Prop::Balloon | Prop::Rockets | Prop::Pinned => false,
+        Prop::Drum if e.turn == Turn::Parade => false,
+        Prop::Stranger | Prop::Camper | Prop::Small if matches!(e.turn, Turn::Duel | Turn::Ambush | Turn::Thief) => false,
+        Prop::Stranger | Prop::Camper | Prop::Small => { let to = e.at + Vec3::Y - eye; to.length() < LEFT_BEHIND && to.normalize_or_zero().dot(looks) > LOOKED_AT }
+        _ => e.at.distance(eye) < LEFT_BEHIND,
+    }
 }
 
 /// Out of the ground: the arms come first and feel for something to hold on to, then it pulls.
@@ -640,13 +655,17 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
 
     // ---- What happens by the road ----
     // Whatever stands there comes and goes by way of the ground; it is never just gone.
+    let looks = eye.turn * Vec3::NEG_Z;
     for (e, k) in cast.by_road.values_mut() {
-        let still = game.events.iter().any(|o| o.id == e.id && stays(o));
+        let now = game.events.iter().find(|o| o.id == e.id);
+        if let Some(o) = now { *e = *o }
+        // One that nobody answered goes with its hour; one that is over stays a while.
+        let still = (now.is_some() || matches!(e.stage, Stage::Over(_))) && stays(e, eye.at, looks);
         *k = (*k + if still { dt } else { -dt } / PROP_EASES).clamp(0.0, 1.0);
         if !still && *k > 0.0 { fx.dust(e.at + Vec3::Y * 0.2, 0.3, dt * 40.0) }
     }
     cast.by_road.retain(|_, (_, k)| *k > 0.0);
-    for e in game.events.iter().filter(|e| stays(e)) { cast.by_road.entry(e.id).and_modify(|o| o.0 = *e).or_insert((*e, 0.01)); }
+    for e in game.events.iter().filter(|e| stays(e, eye.at, looks)) { cast.by_road.entry(e.id).or_insert((*e, 0.01)); }
     for (e, k) in cast.by_road.values().filter(|(e, _)| near(e.at, 110.0)) {
         let there = smooth(*k);
         let p = e.facts().prop;
