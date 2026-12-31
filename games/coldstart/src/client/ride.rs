@@ -56,6 +56,8 @@ pub struct Rides {
     pub eyes: Vec3,
     /// Where what they hold is, and where on it the other hand is.
     pub gun: Option<(Vec3, Quat)>,
+    /// (Only the tests ask for it.)
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fore: Vec3,
 }
 

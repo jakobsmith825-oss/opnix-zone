@@ -186,6 +186,7 @@ scripts and co-op, without a screen. The design is in `docs/GOS_ENGINE.md`.
 * [`oz_core::forge::props`](oz_core.md#oz_coreforgeprops): The prop catalogue: everything that can be placed in Forge, made from primitives.
 * [`oz_core::forge::starters`](oz_core.md#oz_coreforgestarters): Maps to start from: played as they are, or opened in Forge and taken apart to see how a map with every kind of place in it is made.
 * [`oz_core::history`](oz_core.md#oz_corehistory): Undo that never forgets: going back and doing something else starts a new branch, and the old one stays there to return to.
+* [`oz_core::inside`](oz_core.md#oz_coreinside): How far one solid thing is in another: for tests that want nobody's knee in a door. Both are the parts models are made of, as they are drawn, so that what is tested is what is seen.
 * [`oz_core::kit`](oz_core.md#oz_corekit): A ready-made arsenal any game can start from.
 * [`oz_core::kit::gun`](oz_core.md#oz_corekitgun): Index of each kit gun in [`standard_guns`].
 * [`oz_core::letters`](oz_core.md#oz_coreletters): Letters to read: capitals, small letters and the accents of most of Europe, each drawn as a few lines and arcs and made into a real font here. [`Face`] says how: as wide as they are for words, or all as wide as each other for code. ([`crate::strokes`] is lettering for show.)

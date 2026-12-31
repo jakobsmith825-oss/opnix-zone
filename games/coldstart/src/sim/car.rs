@@ -733,7 +733,7 @@ impl Game {
         // A door falls shut behind whoever sits, and behind whoever stands beside it.
         let shuts = door && if b.out { was > DOOR_FALLS_OUT && b.k <= DOOR_FALLS_OUT } else { was < DOOR_FALLS_IN && b.k >= DOOR_FALLS_IN };
         let (runs, wrong) = (c.runs(), c.wrong());
-        self.hero.board = Some(b).filter(|_| !all);
+        self.hero.board = (!all).then_some(b);
         if shuts { self.cue(Cue::CarDoor) }
         if all && b.out { self.stands_beside(id, b.spot); return }
         // Only over here to get out by this door.
