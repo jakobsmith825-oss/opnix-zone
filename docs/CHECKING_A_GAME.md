@@ -18,6 +18,20 @@ down because it once found something real. Use it on what you made, and on what 
 - **A picture of each** thing that was added, looked at by you: is it lit, readable, inside its box, not
   hidden by its own title, not glowing without a reason?
 
+### What goes wrong with light and looks
+
+- **Near things burn out.** Stand a step from a wall, a foe and a lamp. A light needs a size
+  (`SpotLight::radius`, `PointLight::radius`), or what is right beside it is white and all else black.
+- **The far edge.** Look along the land: a hill has to end in the colour of the sky behind it. If the fog's
+  colour changes, the sky over the horizon has to change with it (`Veil` in COLD START's `sky.rs`).
+- **Repeats.** Look along a long wall. What has no courses or boards is `Surface::loose` in
+  `oz_core::texture`: the shader then lays it down in shifted patches.
+- **Relief on what is flat.** A line in a texture that also changes the height is a rope once a low light falls
+  on it.
+- **Words** need to be lighter or darker than what they are on, not only of another colour.
+- **Shaders** are only made when they are first drawn: one that is wrong shows as things that are missing,
+  and as `ERROR` in the log. `cargo test -p oz_engine every_shader` reads them all.
+
 ## 2. Film it and look for flicker
 
 ```bash

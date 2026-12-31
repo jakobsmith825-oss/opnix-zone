@@ -64,6 +64,9 @@ pub struct Morning;
 /// The face of the ember itself.
 #[derive(Component)]
 pub struct Disc;
+/// Haze in front of the sky: along the edge of the world always, over all of it when there is fog.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum Veil { Edge, Whole }
 
 /// Where the ember hangs: low, and it does not move.
 pub const EMBER: Vec3 = Vec3::new(-0.62, 0.20, -0.76);
@@ -78,10 +81,17 @@ const HURRIED: f32 = 5.0;
 const BEFORE_IT: f32 = 0.5;
 /// Sorted by this and not by where their middle happens to be: the sky first, smoke, then sparks.
 const SKY_FIRST: f32 = -1000.0;
-/// Metres ahead of the eye that the lamp is, where there is room.
-pub const LAMP_AHEAD: f32 = 0.62;
+/// Before the lights in the sky, and over the stars.
+const VEIL_FIRST: f32 = SKY_FIRST - 10.0;
 /// Metres to the dome.
 const DOME: f32 = 300.0;
+/// The haze over the edge of the world has the sky altogether up to the first, and none of it from the
+/// second on (sines of the height): a hill far off ends in it and not in front of the stars.
+const VEIL: (f32, f32) = (0.10, 0.55);
+/// How much of the ember comes through where it is as thick as fog.
+const THROUGH_FOG: f32 = 0.10;
+/// How much of the straight up fog has.
+const FOG_ABOVE: f32 = 0.98;
 
 pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     commands.insert_resource(GlobalAmbientLight { color: Color::srgb(0.5, 0.6, 0.9), brightness: 40.0, ..default() });
@@ -94,11 +104,15 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
         Bloom { intensity: 0.24, low_frequency_boost: 0.5, high_pass_frequency: 0.8, prefilter: BloomPrefilter { threshold: 1.1, threshold_softness: 0.4 }, composite_mode: BloomCompositeMode::Additive, ..Bloom::NATURAL },
         Retro { levels: 255.0, strength: 0.0, grain: 0.018, ..default() }, DistanceFog { color: Color::BLACK, falloff: FogFalloff::Linear { start: 4.0, end: 120.0 }, ..default() }, Transform::default(),
     )).with_children(|eye| {
-        // Ahead of the hands, or they would burn out. Its size does the same for a wall one stands before.
-        eye.spawn((HeadLamp, SpotLight { intensity: 0.0, range: 46.0, radius: 0.3, inner_angle: 0.05, outer_angle: 0.62, color: Color::srgb(1.0, 0.9, 0.72), shadow_maps_enabled: false, shadow_depth_bias: 0.05, ..default() }, Transform::from_xyz(0.10, 0.12, -LAMP_AHEAD)));
+        // Not ahead of the eye, or it is inside whatever one leans on. Its size keeps what is near from burning out.
+        eye.spawn((HeadLamp, SpotLight { intensity: 0.0, range: 46.0, radius: LAMP_SIZE, inner_angle: 0.05, outer_angle: 0.62, color: Color::srgb(1.0, 0.9, 0.72), shadow_maps_enabled: false, shadow_depth_bias: 0.05, ..default() }, LAMP_SITS.looking_at(LAMP_SITS.translation + Vec3::new(0.0, -LAMP_NODS, -1.0), Vec3::Y)));
     });
     let sky = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, fog_enabled: false, cull_mode: None, ..default() });
     commands.spawn((Dome, Mesh3d(meshes.add(dome())), MeshMaterial3d(sky), AsItIs, NotShadowCaster, Transform::default()));
+    for it in [Veil::Edge, Veil::Whole] {
+        let haze = materials.add(StandardMaterial { base_color: Color::NONE, unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Blend, depth_bias: VEIL_FIRST, ..default() });
+        commands.spawn((Dome, Sun, it, Mesh3d(meshes.add(veil(it))), MeshMaterial3d(haze), AsItIs, NotShadowCaster, Transform::default()));
+    }
     let curtain = materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Add, depth_bias: SKY_FIRST, ..default() });
     commands.spawn((Dome, Sun, Curtains, Mesh3d(meshes.add(curtains())), MeshMaterial3d(curtain), AsItIs, NotShadowCaster, Transform::default()));
     let morning_light = materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Add, depth_bias: SKY_FIRST, ..default() });
@@ -110,7 +124,7 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
 /// The colour of the far away, and of the sky over it, for how much of the grey there is (0 at
 /// night, 1 in the grey hours).
 pub fn haze(grey: f32) -> LinearRgba {
-    let (night, day) = (Vec3::new(0.0075, 0.011, 0.020), Vec3::new(0.075, 0.066, 0.088));
+    let (night, day) = (Vec3::new(0.0075, 0.011, 0.020), Vec3::new(0.058, 0.053, 0.073));
     let c = night.lerp(day, grey);
     LinearRgba::rgb(c.x, c.y, c.z)
 }
@@ -154,6 +168,35 @@ fn dome() -> Mesh {
         face(q - u, q + u, q - v, &tint);
     }
     m.build()
+}
+
+/// The haze in front of the sky, in white: how much of it there is, is in its alpha.
+fn veil(it: Veil) -> Mesh {
+    use bevy::mesh::PrimitiveTopology;
+    const ACROSS: usize = 40;
+    const UP: usize = 16;
+    let ember = EMBER.normalize();
+    let (mut at, mut colors) = (Vec::new(), Vec::new());
+    let ring = |i: usize, k: usize| {
+        let (a, e) = (i as f32 / ACROSS as f32 * TAU, (k as f32 / UP as f32).powf(1.3) * 1.63 - 0.12);
+        let p = Vec3::new(a.cos() * e.cos(), e.sin(), a.sin() * e.cos());
+        let thick = match it { Veil::Edge => 1.0 - oz_core::noise::smooth(((p.y - VEIL.0) / (VEIL.1 - VEIL.0)).clamp(0.0, 1.0)), Veil::Whole => 1.0 + (FOG_ABOVE - 1.0) * p.y.max(0.0) };
+        // Round the ember the haze glows, and what glows is in the dome.
+        let glow = if it == Veil::Edge { p.normalize().dot(ember).max(0.0).powi(16) } else { 0.0 };
+        (p * DOME * 0.975, thick * (1.0 - glow))
+    };
+    for k in 0..UP {
+        for i in 0..ACROSS {
+            let (a, b, c, d) = (ring(i, k), ring(i + 1, k), ring(i + 1, k + 1), ring(i, k + 1));
+            for (p, thick) in [a, b, c, a, c, d] { at.push(p.to_array()); colors.push([1.0, 1.0, 1.0, thick]) }
+        }
+    }
+    let many = at.len();
+    Mesh::new(PrimitiveTopology::TriangleList, oz_engine::art::KEEP_FOR_BOUNDS)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; many])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; many])
 }
 
 /// The ember, and the red round it: laid over the sky as light.
@@ -237,18 +280,35 @@ fn curtains() -> Mesh {
     m.build()
 }
 
+/// Where the lamp is from the eye: up on the helmet, so that the gun in one's hands is out of its light and
+/// what it lights has a shadow one can see.
+const LAMP_SITS: Transform = Transform::from_xyz(0.05, 0.32, 0.02);
+/// And how much it looks down, in metres on one metre.
+const LAMP_NODS: f32 = 0.05;
+
+/// How large the lamp on one's head is, in metres: that near to it nothing gets brighter any more.
+pub const LAMP_SIZE: f32 = 0.9;
+
+/// How bright the lamp may burn for something this near to have the light it would have from `whole` metres,
+/// and up to `more` times as much of it the nearer it is.
+pub fn lamp_for(far: f32, whole: f32, more: f32) -> f32 {
+    let (far, near) = (far.clamp(0.0, whole), LAMP_SIZE * LAMP_SIZE);
+    ((far * far + near) / (whole * whole + near) * (1.0 + (more - 1.0) * (1.0 - far / whole))).min(1.0)
+}
+
 /// Puts the camera where the eye is, and the weather round it.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn see(
     play: Res<Play>, worth: Res<Worth>, mut eye: ResMut<Eye>, mut ambient: ResMut<GlobalAmbientLight>,
     mut cameras: Query<(&mut Transform, &mut Projection, &mut DistanceFog, &mut Camera), With<WorldEye>>,
-    mut ember: Query<&mut DirectionalLight, With<Ember>>, mut lamp: Query<(&mut SpotLight, &mut Transform), (With<HeadLamp>, Without<WorldEye>, Without<Dome>)>, mut dome: Query<&mut Transform, (With<Dome>, Without<WorldEye>)>,
-    (mut dawn, mut seen, mut held): (Local<f32>, Local<bool>, Local<(bool, bool)>), morning: Query<&MeshMaterial3d<StandardMaterial>, With<Morning>>, disc: Query<&MeshMaterial3d<StandardMaterial>, With<Disc>>, curtains: Query<&MeshMaterial3d<StandardMaterial>, With<Curtains>>, time: Res<Time>, skies: Query<&MeshMaterial3d<StandardMaterial>, (With<Dome>, Without<Sun>)>, mut materials: ResMut<Assets<StandardMaterial>>,
+    mut ember: Query<&mut DirectionalLight, With<Ember>>, mut lamp: Query<&mut SpotLight, With<HeadLamp>>, mut dome: Query<&mut Transform, (With<Dome>, Without<WorldEye>)>,
+    (mut dawn, mut seen, mut held): (Local<f32>, Local<bool>, Local<(bool, bool)>), morning: Query<&MeshMaterial3d<StandardMaterial>, With<Morning>>, disc: Query<&MeshMaterial3d<StandardMaterial>, With<Disc>>, curtains: Query<&MeshMaterial3d<StandardMaterial>, With<Curtains>>, time: Res<Time>, skies: Query<&MeshMaterial3d<StandardMaterial>, (With<Dome>, Without<Sun>)>, veils: Query<(&Veil, &MeshMaterial3d<StandardMaterial>)>, mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     eye.turn = Quat::from_euler(EulerRot::YXZ, eye.yaw, eye.pitch, eye.roll);
     let grey = play.grey;
     let omen = play.omen.0.facts();
     let how = play.omen.1 * omen.tint;
+    let foggy = if play.omen.0 == crate::data::nights::Night::Fog { play.omen.1 } else { 0.0 };
     let base = { let (a, b) = (haze(grey), omen.haze); LinearRgba::rgb(a.red + (b[0] - a.red) * how, a.green + (b[1] - a.green) * how, a.blue + (b[2] - a.blue) * how) };
     // How far the morning is. It is let in slowly: whoever just fed the fire can watch it come.
     let goal = play.game.as_ref().map_or(0.0, |g| match g.fire_step() { crate::sim::ember::SUNRISE => 1.0, step => (f32::from(step) / f32::from(crate::sim::ember::SUNRISE)).powf(1.2) * BEFORE_IT }) * grey.min(1.0) * (1.0 - how * 0.7);
@@ -265,7 +325,11 @@ pub fn see(
     let dawn = *dawn;
     let base = LinearRgba::rgb(base.red + (MORNING[0] - base.red) * dawn, base.green + (MORNING[1] - base.green) * dawn, base.blue + (MORNING[2] - base.blue) * dawn);
     if let Some(mut m) = morning.single().ok().and_then(|m| materials.get_mut(&m.0)) { m.base_color = Color::linear_rgb(dawn, dawn, dawn) }
-    if let Some(mut m) = disc.single().ok().and_then(|m| materials.get_mut(&m.0)) { m.base_color = Color::linear_rgb(1.9 + 2.0 * dawn, 3.9 + 11.0 * dawn, 0.8 + 5.0 * dawn) }
+    if let Some(mut m) = disc.single().ok().and_then(|m| materials.get_mut(&m.0)) { let k = 1.0 - foggy * (1.0 - THROUGH_FOG); m.base_color = Color::linear_rgb((1.9 + 2.0 * dawn) * k, (3.9 + 11.0 * dawn) * k, (0.8 + 5.0 * dawn) * k) }
+    for (it, m) in &veils {
+        let Some(mut m) = materials.get_mut(&m.0) else { continue };
+        m.base_color = Color::LinearRgba(base.with_alpha(match it { Veil::Edge => 1.0 - dawn, Veil::Whole => foggy }));
+    }
     let far = eye.far * (1.0 + 0.25 * dawn);
     if let Ok((mut at, mut lens, mut fog, mut camera)) = cameras.single_mut() {
         *at = Transform::from_translation(eye.at).with_rotation(eye.turn);
@@ -288,8 +352,7 @@ pub fn see(
         light.color = Color::srgb(1.0, 0.50 + 0.30 * dawn, 0.26 + 0.34 * dawn);
         light.shadow_maps_enabled = worth.moon_shadows() && grey > 0.05;
     }
-    if let Ok((mut l, mut at)) = lamp.single_mut() {
-        at.translation.z = -play.lamp_ahead;
+    if let Ok(mut l) = lamp.single_mut() {
         l.intensity = 1_500_000.0 * play.head_lamp;
         l.shadow_maps_enabled = worth.lamp_shadows() && play.head_lamp > 0.002;
     }
@@ -306,5 +369,22 @@ pub fn see(
         let (glow, most) = (1.0 + (omen.glow - 1.0) * play.omen.1, omen.haze.iter().copied().fold(0.001, f32::max));
         let t = |i: usize, c: f32| k * glow * (c + (omen.haze[i] / most * 1.9 - c) * how * 0.75);
         m.base_color = Color::linear_rgb(t(0, 1.5), t(1, 1.35), t(2, 1.6));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_burns_out_in_the_light_of_the_lamp() {
+        let (whole, more) = (9.0, 3.0);
+        let light = |far: f32| lamp_for(far, whole, more) / (far * far + LAMP_SIZE * LAMP_SIZE);
+        for n in 0..=90 {
+            let far = n as f32 * 0.1;
+            let k = light(far) / light(whole);
+            assert!((0.99..=more + 0.01).contains(&k), "{far} m: {k} times the light of {whole} m");
+        }
+        assert_eq!(lamp_for(50.0, whole, more), 1.0);
     }
 }

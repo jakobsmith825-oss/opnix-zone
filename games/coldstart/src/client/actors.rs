@@ -500,7 +500,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
             Kind::Photographer if f.mood == Mood::Wind && matches!(f.attack().map(|a| a.how), Some(How::Flash(_))) => shines.push(Shine { at: head + Vec3::new(f.facing().x, 0.3, f.facing().y) * 0.4, rgb: [0.9, 0.95, 1.0], power: 0.4 + 2.2 * f.t * f.t, reach: 12.0 }),
             Kind::Plough => { fx.smoke(f.at + Vec3::new(0.0, 1.8, 0.0) - Vec3::new(f.facing().x, 0.0, f.facing().y) * 0.6, 0.12, 0.6, dt * 5.0); let on = (now * 5.0 + f.id as f32).sin().max(0.0); shines.push(Shine { at: f.at + Vec3::Y * 2.1, rgb: [1.0, 0.55, 0.12], power: 1.1 * on, reach: 14.0 }) }
             Kind::Matron => shines.push(Shine { at: f.middle() + Vec3::Y * 0.4, rgb: [1.0, 0.3, 0.55], power: 0.8 + 0.3 * (now * 2.2).sin() + if f.mood == Mood::Wind { f.t } else { 0.0 }, reach: 13.0 }),
-            Kind::Champion => shines.push(Shine { at: f.middle() + Vec3::new(f.facing().x, 0.6, f.facing().y), rgb: [1.0, 0.72, 0.3], power: 0.6, reach: 9.0 }),
+            Kind::Champion => shines.push(Shine { at: f.middle() + Vec3::new(f.facing().x * 1.6, 0.6, f.facing().y * 1.6), rgb: [1.0, 0.72, 0.3], power: 0.6, reach: 9.0 }),
             Kind::Boiler => { fx.smoke(head + Vec3::Y * 0.2, 0.16, 0.5, dt * 6.0); shines.push(Shine { at: f.middle(), rgb: [1.0, 0.42, 0.12], power: 0.4 + if f.mood == Mood::Wind { f.t } else { 0.0 }, reach: 8.0 }) }
             Kind::Tuner => shines.push(Shine { at: head, rgb: [0.3, 0.9, 1.0], power: 0.3, reach: 5.0 }),
             Kind::Moth | Kind::Owl | Kind::Commuter => shines.push(Shine { at: head + Vec3::new(f.facing().x, 0.0, f.facing().y) * 0.7, rgb: [1.0, 0.86, 0.6], power: 0.35, reach: 7.0 }),

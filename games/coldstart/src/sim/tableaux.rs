@@ -653,6 +653,16 @@ fn rooms(c: &mut Chunk, rng: &mut Rng) {
     }
 }
 
+/// What people had to write with, and how much lighter or darker than the wall it has to be (0 to 1).
+const INKS: [P; 5] = [P::Cream, P::Coral, P::Mustard, P::Teal, P::Rubber];
+const STANDS_OUT: f32 = 0.28;
+
+/// How much lighter or darker one paint is than another: in bad light that is all one sees of a colour.
+fn stands_out(a: P, b: P) -> f32 {
+    let light = |p: P| { let [r, g, b] = p.rgb(); 0.30 * r + 0.59 * g + 0.11 * b };
+    (light(a) - light(b)).abs()
+}
+
 /// Something on the outside of a house.
 fn walls(c: &mut Chunk, rng: &mut Rng) {
     let w = c.corner();
@@ -670,18 +680,30 @@ fn walls(c: &mut Chunk, rng: &mut Rng) {
         if wide < long + 1.0 || sells && front.is_some_and(|f| Vec2::new(f.x, f.z).dot(out) > 0.5) { continue }
         let at = mid + out * 0.03;
         let y = lo.y + 0.3 + 2.72;
-        let paint = *rng.pick(&[P::Cream, P::Coral, P::Mustard, P::Teal]).unwrap_or(&P::Cream);
+        let mut paint = *rng.pick(&INKS).unwrap_or(&P::Cream);
+        // Nobody writes on a red wall with red.
+        let spot = Vec3::new(at.x, y, at.y);
+        if let Some(wall) = c.layers.iter().flat_map(|l| &l.model.parts).filter(|p| p.size.y > 1.0 && ((p.pos - spot).abs() - p.size / 2.0).max_element() < 0.3).max_by(|a, b| (a.size.x * a.size.y * a.size.z).total_cmp(&(b.size.x * b.size.y * b.size.z))).map(|p| p.paint)
+            && stands_out(paint, wall) < STANDS_OUT { paint = INKS.into_iter().max_by(|a, b| stands_out(*a, wall).total_cmp(&stands_out(*b, wall))).unwrap_or(paint) }
         let m = letters(words, paint, 0.32, 0.05);
         c.put(0, &m, Vec3::new(at.x, y, at.y), out.x.atan2(out.y));
     }
 }
 
-/// Where the next people are, and how far.
+/// Metres a signpost is high, up to its boards.
+const POST: f32 = 1.81;
+
+/// Where the next people are.
+fn people_near(world: &World, at: IVec2) -> Option<IVec2> {
+    let here = middle_of(at);
+    let region = at.div_euclid(IVec2::splat(REGION));
+    (-1..=1).flat_map(|x| (-1..=1).map(move |z| region + IVec2::new(x, z))).map(|r| world.settlement(r)).chain([IVec2::ZERO]).filter(|s| *s != at && matches!(world.land(*s), Land::Settlement | Land::Kindling)).min_by(|a, b| middle_of(*a).distance(here).total_cmp(&middle_of(*b).distance(here)))
+}
+
+/// A post on the road that says so.
 fn signpost(world: &World, c: &mut Chunk, rng: &mut Rng) {
     let here = middle_of(c.at);
-    let region = c.at.div_euclid(IVec2::splat(REGION));
-    let near = (-1..=1).flat_map(|x| (-1..=1).map(move |z| region + IVec2::new(x, z))).map(|r| world.settlement(r)).chain([IVec2::ZERO]).filter(|s| *s != c.at && matches!(world.land(*s), Land::Settlement | Land::Kindling)).min_by(|a, b| middle_of(*a).distance(here).total_cmp(&middle_of(*b).distance(here)));
-    let Some(to) = near else { return };
+    let Some(to) = people_near(world, c.at) else { return };
     let far = middle_of(to).distance(here);
     if far > 460.0 || !rng.chance(0.4) { return }
     let w = c.corner();
@@ -695,8 +717,10 @@ fn signpost(world: &World, c: &mut Chunk, rng: &mut Rng) {
         // The board lies along the way there, so that its arrow points at it.
         let m = d.normalize_or(Vec2::X);
         let yaw = (-m.y).atan2(m.x);
-        let text = format!("{} M", (d.length() / 10.0).round() as i32 * 10);
-        let mut post = b().cube(P::Iron, [0.0, 1.35, 0.0], [0.09, 2.7, 0.09]).cube(P::Olive, [0.3, 2.35, 0.0], [wide, 0.42, 0.06]).cone(P::Olive, [0.3 + wide / 2.0 + 0.14, 2.35, 0.0], [0.42, 0.3, 0.06]).rotated([0.0, 0.0, -90.0]).cube(P::Cream, [0.3, 1.95, 0.0], [1.0, 0.28, 0.05]);
+        let wide = words.len() as f32 * 0.17 + 0.9;
+        let text = format!("{} M", (far / 10.0).round() as i32 * 10);
+        // The post ends under the boards, and only a thin rod goes on inside of them: the words are on both sides.
+        let mut post = b().cube(P::Iron, [0.0, POST / 2.0, 0.0], [0.09, POST, 0.09]).cube(P::Iron, [0.0, 2.2, 0.0], [0.03, 0.8, 0.03]).cube(P::Olive, [0.3, 2.35, 0.0], [wide, 0.42, 0.06]).cone(P::Olive, [0.3 + wide / 2.0 + 0.14, 2.35, 0.0], [0.42, 0.3, 0.06]).rotated([0.0, 0.0, -90.0]).cube(P::Cream, [0.3, 1.95, 0.0], [1.0, 0.28, 0.05]);
         for (z, turn) in [(0.045, 0.0_f32), (-0.045, 180.0)] {
             let q = Quat::from_rotation_y(turn.to_radians());
             for (m, y) in [(letters(&words, P::Cream, 0.2, 0.034), 2.35), (letters(&text, P::Dark, 0.15, 0.026), 1.95)] { post.parts.extend(m.parts.into_iter().map(|p| Part { pos: q * p.pos + Vec3::new(0.3, y, z), rot: q * p.rot, ..p })) }
@@ -760,6 +784,35 @@ mod tests {
         let turn = Quat::from_rotation_y(0.5);
         assert!(places.blocked(foot + turn * Vec3::new(1.5, 0.0, -1.0), 0.3, 1.75).is_some());
         assert!(places.blocked(foot + turn * Vec3::new(1.2, 0.0, -1.9), 0.3, 1.75).is_none());
+    }
+
+    #[test]
+    fn a_signpost_points_where_it_says_and_nothing_stands_before_its_words() {
+        let mut found = 0;
+        for seed in 0..12 {
+            let w = World::new(seed);
+            for at in (-6..6).flat_map(|x| (-6..6).map(move |z| IVec2::new(x, z))) {
+                let mut c = Chunk::new(at, w.land(at), 1);
+                signpost(&w, &mut c, &mut Rng::new(seed * 977 + 5));
+                let parts = &c.layers[0].model.parts;
+                let (Some(tip), Some(post)) = (parts.iter().find(|p| p.shape == Shape::Cone), parts.first()) else { continue };
+                found += 1;
+                let points = Vec2::new(tip.pos.x - post.pos.x, tip.pos.z - post.pos.z).normalize();
+                let way = (middle_of(people_near(&w, at).expect("somebody")) - Vec2::new(post.pos.x + c.corner().x, post.pos.z + c.corner().z)).normalize();
+                assert!(points.dot(way) > 0.99, "seed {seed} {at}: points {points}, should {way}");
+                let board = parts[2].pos.y - 0.45;
+                assert!(post.pos.y + post.size.y / 2.0 < board, "the post stands before the words");
+            }
+        }
+        assert!(found > 20, "{found}");
+    }
+
+    #[test]
+    fn what_is_written_on_a_wall_can_be_read() {
+        for wall in [P::Cream, P::Sage, P::Haze, P::Blush, P::Ivory, P::Brick, P::Teal, P::Petrol, P::Coral, P::Mustard, P::Concrete, P::Slate, P::Navy, P::Rust, P::Steel, P::Rose, P::Olive, P::Wood] {
+            let best = INKS.into_iter().map(|i| stands_out(i, wall)).fold(0.0, f32::max);
+            assert!(best >= STANDS_OUT, "{wall:?}: {best}");
+        }
     }
 
     #[test]

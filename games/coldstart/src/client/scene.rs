@@ -15,6 +15,10 @@ pub const DRAWS: [f32; 3] = [105.0, 140.0, 175.0];
 const SMALL: f32 = 46.0;
 /// How many chunks are worked on at once.
 const HANDS: usize = 4;
+/// And while nobody sees anything yet.
+const HANDS_IN_THE_DARK: usize = 8;
+/// Metres round one's eyes the land has to be there before one sees any of it: further off the haze has it.
+const FIRST_SIGHT: f32 = 80.0;
 
 /// A piece of a chunk, ready to be shown.
 struct Piece {
@@ -81,6 +85,7 @@ pub fn set_up(mut commands: Commands, mut stage: ResMut<Stage>, mut materials: R
 
 /// Brings land in and lets it go.
 pub fn build(mut commands: Commands, mut play: ResMut<Play>, eye: Res<Eye>, worth: Res<Worth>, mut stage: ResMut<Stage>, surfaces: Res<Surfaces>, mut meshes: ResMut<Assets<Mesh>>) {
+    let play = &mut *play;
     let Some(game) = &mut play.game else {
         if !stage.shown.is_empty() {
             stage.clear(&mut commands);
@@ -130,7 +135,11 @@ pub fn build(mut commands: Commands, mut play: ResMut<Play>, eye: Res<Eye>, wort
     let r = (far / CHUNK).ceil() as i32 + 1;
     let mut want: Vec<(f32, IVec2)> = (-r..=r).flat_map(|x| (-r..=r).map(move |z| here + IVec2::new(x, z))).map(|c| (off(&c), c)).filter(|(d, c)| *d < far && !stage.shown.contains_key(c) && !stage.making.contains_key(c)).collect();
     want.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, c) in want.into_iter().take(HANDS.saturating_sub(stage.making.len())) {
+    // In the order they are seen: with nothing left to do near by, the place is there.
+    let first = want.first().is_none_or(|w| w.0 > FIRST_SIGHT) && stage.making.keys().all(|c| off(c) > FIRST_SIGHT);
+    play.land = first;
+    let hands = if play.black > 0.9 { HANDS_IN_THE_DARK } else { HANDS };
+    for (_, c) in want.into_iter().take(hands.saturating_sub(stage.making.len())) {
         let world = game.places.world;
         let have = game.places.made.get(&c).cloned();
         stage.making.insert(c, AsyncComputeTaskPool::get().spawn(async move { paint(have.unwrap_or_else(|| Arc::new(make(&world, c)))) }));
@@ -139,6 +148,9 @@ pub fn build(mut commands: Commands, mut play: ResMut<Play>, eye: Res<Eye>, wort
     let ready = (-1..=1).all(|x| (-1..=1).all(|z| stage.shown.contains_key(&(here + IVec2::new(x, z)))));
     if !ready && play.black > 0.0 { play.black = 1.0 }
 }
+
+/// How large a lamp is to what stands right beside it, in metres.
+const LAMP_WIDE: f32 = 1.6;
 
 /// How much one lamp of power 1 gives, in lumens.
 const LUMENS: f32 = 1_500_000.0;
@@ -247,6 +259,8 @@ pub fn shine(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>,
                 light.color = Color::linear_rgb(s.rgb[0], s.rgb[1], s.rgb[2]);
                 light.intensity = LUMENS * s.power * k;
                 light.range = s.reach;
+                // One that is held is close to what it lights; any other must not burn it out.
+                light.radius = if s.reach <= CLOSE { 0.1 } else { LAMP_WIDE };
             }
             None => light.intensity = 0.0,
         }
