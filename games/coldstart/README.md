@@ -142,6 +142,19 @@ time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n
 `COLDSTART_KEYS=DOWN,PAD_SOUTH,RIGHT` goes through a page as a hand would (try it with `smith`, `trade` or
 `gear`), `aimed:x,z,yaw,pitch,sight,charm,paint,0 or 1` puts a rifle in hand, `COLDSTART_DETAIL=0` to `2` sets the detail, `COLDSTART_EDGES=1` smooths edges, and `OPNIX_BENCH=60` times it instead.
 
+`COLDSTART_GAUGE=drive,60` opens no window: it drives for a minute by itself and says what each picture took of the
+processor, on the thread that makes them, and what of it took how much (`stand`, `run`, `fight`, `drive`, `woods`; `,host`,
+`,guest` or `,host4` with friends over a real line, and then what the line carries; several with `;` between them).
+`tests/budget.rs` fails when a step of the rules, a piece of land or a picture takes much more **work** than it did.
+What was learned from it is in `docs/PERFORMANCE.md`.
+
+How everybody on two legs moves is in `src/client/poses.rs` (what is held is placed first, then the palms reach for it), and where
+their feet are in `src/client/treads.rs` (a foot that is down stays where it is in the world). `src/client/sheet.rs` has a list of every
+motion there is, and its tests go through all of them picture by picture: hands on what they hold, no arm in a chest, elbows and knees the
+right way, no foot sliding, nobody dead in the air. A new motion belongs in that list. To see them, `COLDSTART_SHOW=poses:n` stands the
+n-th there from the front, the side and aslant (`poses:n,1` three of them from the side), and
+`COLDSTART_SHEETS=<folder> COLDSTART_ONLY=rifle cargo test -p coldstart --lib draws_the_sheets -- --ignored` draws them without a window.
+
 To play it from the start as anybody does, use `COLDSTART_SHOW=title` with keys, for instance
 `COLDSTART_KEYS='WAIT*8,ENTER,WAIT*8,ENTER,WAIT*8,UP,WAIT*4,ENTER,WAIT*50,LOOK*25,W*70,E'`. `*` holds a key for
 that many frames, `LOOK` and `BACK` turn right and left, and `COLDSTART_SEED=44` picks the new world.

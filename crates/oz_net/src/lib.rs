@@ -31,6 +31,7 @@ pub mod lan;
 pub mod meet;
 mod mqtt;
 pub mod rendezvous;
+pub mod small;
 mod stun;
 mod wire;
 
@@ -292,6 +293,8 @@ struct Session {
     // Timing.
     heard: Instant,
     last_sent: Instant,
+    /// Bytes sent so far, with what every packet has round it on its way (28 of UDP and IP).
+    carried: u64,
     srtt: Option<f32>,
     closed: bool,
     /// Test hook: fraction of outgoing datagrams to drop.
@@ -314,6 +317,7 @@ impl Session {
             latest_in: Vec::new(),
             heard: now,
             last_sent: now,
+            carried: 0,
             srtt: None,
             closed: false,
             loss: 0.0,
@@ -411,6 +415,7 @@ impl Session {
 
     fn send_raw(&mut self, socket: &Wire, packet: &[u8]) {
         self.last_sent = Instant::now();
+        self.carried += packet.len() as u64 + 28;
         if self.loss > 0.0 {
             // xorshift: deterministic pseudo-random loss for tests.
             self.loss_state ^= self.loss_state << 13;
@@ -700,6 +705,11 @@ impl<In: DeserializeOwned, Out: Serialize> Host<In, Out> {
         self.peers.iter().filter(|(_, s)| s.heard.elapsed() > limit).map(|(id, _)| *id).collect()
     }
 
+    /// Bytes sent so far to all who are here, as the line counts them.
+    pub fn carried(&self) -> u64 {
+        self.peers.iter().map(|(_, s)| s.carried).sum()
+    }
+
     /// Smoothed round trip to a peer.
     pub fn round_trip(&self, peer: PeerId) -> Option<Duration> {
         self.peers.iter().find(|(id, _)| *id == peer).and_then(|(_, s)| s.srtt).map(Duration::from_secs_f32)
@@ -912,6 +922,11 @@ impl<In: DeserializeOwned, Out: Serialize> Client<In, Out> {
         if self.established {
             self.session.flush(&self.socket);
         }
+    }
+
+    /// Bytes sent so far, as the line counts them.
+    pub fn carried(&self) -> u64 {
+        self.session.carried
     }
 
     /// How long since the host last sent anything.

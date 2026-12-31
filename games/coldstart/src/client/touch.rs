@@ -7,7 +7,7 @@ use crate::{
         cues::Cue,
         shows::Show,
         touch::{Does, Drawn, Moves, Touchy, WORDS},
-        touch_shapes::{over, pivot, shape, wreckage},
+        touch_shapes::{is_over, over, pivot, shape, wreckage},
     },
     sim::{
         Game,
@@ -151,10 +151,10 @@ pub fn draw(g: &Game, easel: &mut Easel, meshes: &mut Assets<Mesh>, shines: &mut
                 }
             }
             if s.broken { continue }
-            if let Some(m) = over(t.what, t.look, s.on) {
+            if is_over(t.what, s.on) {
                 let mut at = foot;
                 if t.what == Touchy::MusicBox { at.rotation *= Quat::from_rotation_y(now * 2.4) }
-                easel.light(meshes, id("over"), key(("over", t.what, t.look)), at, || m);
+                easel.light(meshes, id("over"), key(("over", t.what, t.look)), at, || over(t.what, t.look, true).unwrap_or_default());
             }
             let aim = t.aim();
             match t.what {
