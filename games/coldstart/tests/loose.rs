@@ -121,7 +121,8 @@ fn wanders(seed: u64, seconds: u32) -> Result<f32, String> {
         };
         g.step(&input);
         let inside = g.places.blocked(g.hero.at + Vec3::Y * 0.5, WIDE - 0.02, g.hero.tall() - 0.52);
-        if inside.is_some() && g.hero.seat.is_none() { stood += 1 } else { stood = 0 }
+        // Whoever goes down a slide or sits on something is in it, and that is where they belong.
+        if inside.is_some() && g.hero.seat.is_none() && g.hero.perch.is_none() { stood += 1 } else { stood = 0 }
         if stood > 20 { return Err(format!("world {seed}, {} s: inside {inside:?} at {}", n / 60, g.hero.at)) }
         far = far.max(g.hero.at.distance(start));
         // Every ten seconds: is there still a way to go?
