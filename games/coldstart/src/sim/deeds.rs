@@ -26,6 +26,8 @@ use oz_core::rng::Rng;
 
 /// How near something has to be to do anything with it.
 const REACH: f32 = 2.6;
+/// How much what is only there to be touched counts against what is of use.
+const TOUCHES: f32 = -0.35;
 /// Seconds the button is held to begin what is held for, and for each thing after that.
 const HOLD: f32 = 0.38;
 
@@ -52,6 +54,8 @@ pub enum Thing {
     Hoard(Vec3),
     /// A hand that is held up.
     Five(Who),
+    /// One of the many things a hand can be laid on.
+    Touch(IVec2, u16),
 }
 
 /// What can be done with it: at once, and by holding on.
@@ -99,6 +103,9 @@ pub enum Doing {
     /// What hangs on the magnet, and what is under the cross.
     Fish(Vec3),
     Dig(Vec3),
+    /// Three darts, and one stroke.
+    Darts((IVec2, u16)),
+    Pool((IVec2, u16)),
 }
 
 impl Doing {
@@ -111,6 +118,8 @@ impl Doing {
             Doing::Tune => "PLAYING".into(),
             Doing::Fish(_) => "SOMETHING PULLS".into(),
             Doing::Dig(_) => "DIGGING".into(),
+            Doing::Darts(_) => "THREE DARTS".into(),
+            Doing::Pool(_) => "ONE STROKE".into(),
         }
     }
 }
@@ -149,6 +158,10 @@ impl Game {
         if h.down.is_some() || h.resting || self.task.is_some() { return None }
         if let Some((id, seat)) = h.seat {
             return Some(Prompt { what: Thing::Car(id, seat), at: h.at, tap: "GET OUT".into(), hold: Some("CHANGE SEATS".into()) });
+        }
+        if let Some(p) = h.perch {
+            let r = p.what.row();
+            return Some(Prompt { what: Thing::Touch(p.spot.0, p.spot.1), at: h.at, tap: "GET UP".into(), hold: (!r.hold.is_empty()).then(|| r.hold.into()) });
         }
         if h.rides.is_some() { return Some(Prompt { what: Thing::Station(Station::Ride, h.at), at: h.at, tap: "GET OUT".into(), hold: None }) }
         let (eye, dir) = (h.eye(), h.dir());
@@ -189,6 +202,7 @@ impl Game {
             offer(c.out(Vec3::new(0.0, f.half.y, -f.half.z)), 2.3, 0.25, &|| Some((Thing::Hood(c.id), "LOOK UNDER THE BONNET".into(), None)));
             offer(c.out(Vec3::new(0.0, f.half.y, f.half.z)), 2.3, 0.25, &|| Some((Thing::Boot(c.id), "OPEN THE BACK".into(), None)));
         }
+        let leisure = self.at_leisure();
         for at in &self.hoards { offer(*at + Vec3::Y * 0.3, REACH + 0.6, 1.0, &|| Some((Thing::Hoard(*at), "DIG".into(), None))) }
         let here = chunk_of(eye);
         for x in -1..=1 {
@@ -227,6 +241,11 @@ impl Game {
                 for (n, l) in chunk.lamps.iter().enumerate() {
                     if chunk.home(l.at).is_some() || c == IVec2::ZERO { offer(l.at, 2.9, -0.4, &|| Some((Thing::Lamp(c, n as u16), if k.is_some_and(|k| k.dark.contains(&(n as u16))) { "LIGHT IT".into() } else { "PUT IT OUT".into() }, None))) }
                 }
+                // Last of all, and never when something is after one: it is in nobody's way.
+                if leisure { for (n, t) in chunk.touches.iter().enumerate() {
+                    let s = (c, n as u16);
+                    offer(self.touch_at(s, t), REACH, TOUCHES, &|| self.touch_words(s, t).map(|(tap, hold)| (Thing::Touch(c, s.1), tap, hold)));
+                } }
                 for p in k.iter().flat_map(|k| &k.placed) {
                     offer(p.at + Vec3::Y * p.what.facts().half[1], REACH, 0.2, &|| Some((Thing::Placed(c, p.id), self.placed_words(p)?, Some("TAKE IT DOWN".into()))));
                 }
@@ -314,6 +333,7 @@ impl Game {
             }
             Thing::Placed(chunk, id) => { self.ask(Ask::TakeDown { chunk, id }); self.cue(Cue::WoodBreak); 0.0 }
             Thing::Drop(id) => { self.swap_for(id); 0.0 }
+            Thing::Touch(c, n) => { self.touch_hold((c, n)); 0.0 }
             _ => 0.0,
         }
     }
@@ -328,6 +348,7 @@ impl Game {
     fn act(&mut self, p: &Prompt) {
         match p.what {
             Thing::Raise(_) => {}
+            Thing::Touch(c, n) => if self.hero.perch.is_some() { self.stands_up() } else { self.touch_tap((c, n)) },
             Thing::Mate(who) => { self.trade_with(who); self.opens(Page::Trade) }
             Thing::Car(car, seat) => if self.hero.seat.is_some() { self.leave_car() } else { self.ask(Ask::Sit { car, seat }) },
             Thing::Hood(car) => self.opens(Page::Car(car)),
@@ -448,6 +469,8 @@ impl Game {
             Doing::Tune => (6.0, 8, 9, 0.2),
             Doing::Fish(_) => (h.skill(Skill::Scavenging), 3, 3, 0.19),
             Doing::Dig(_) => (h.skill(Skill::Scavenging), 4, 9, 0.24),
+            Doing::Darts(_) => (3.0, 3, 9, 0.16),
+            Doing::Pool(_) => (3.0, 1, 3, 0.14),
         };
         let room = (room * (1.0 + 0.03 * skill)).min(0.42);
         let mut t = Task { job, needle: 0.0, way: 1.0, pace: 0.85, spot: 0.5, room, hits: 0, need, misses: 0, allowed, since: 9.0, good: false };
@@ -475,7 +498,7 @@ impl Game {
             if t.good {
                 t.hits += 1;
                 t.pace *= 1.07;
-                self.cue(match t.job { Doing::Tune => Cue::Pluck, Doing::Lock(..) => Cue::Click, Doing::Fix(..) => Cue::Rack, Doing::Fish(_) => Cue::Reel, Doing::Dig(_) => Cue::Dig, _ => Cue::Hammer });
+                self.cue(match t.job { Doing::Tune => Cue::Pluck, Doing::Lock(..) => Cue::Click, Doing::Fix(..) => Cue::Rack, Doing::Fish(_) => Cue::Reel, Doing::Dig(_) => Cue::Dig, Doing::Darts(_) => Cue::Thunk, Doing::Pool(_) => Cue::Ding, _ => Cue::Hammer });
                 if t.job == Doing::Tune { self.make_noise(20.0) }
             } else {
                 t.misses += 1;
@@ -524,6 +547,7 @@ impl Game {
                 self.grow(8.0 * good);
             }
             Doing::Fish(_) | Doing::Dig(_) => self.pastime_done(t.job, well),
+            Doing::Darts(s) | Doing::Pool(s) => self.scored(s, well),
         }
     }
 

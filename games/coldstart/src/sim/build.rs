@@ -88,9 +88,9 @@ impl Frame {
 }
 
 /// What a room is.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[rustfmt::skip]
-enum Room { Kitchen, Bedroom, Living, Bath, Office, Shop, Diner, Store, Workshop, Ward, Lobby, Hay }
+pub enum Room { Kitchen, Bedroom, Living, Bath, Office, Shop, Diner, Store, Workshop, Ward, Lobby, Hay }
 
 /// What stands in rooms.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -105,6 +105,16 @@ struct Facts {
 }
 
 impl Thing {
+    /// What of it can be used besides being looked into: a new thing has to say so here.
+    fn touched(self) -> Option<super::super::data::touch::Touchy> {
+        use super::super::data::touch::Touchy as T;
+        match self {
+            Thing::Fridge => Some(T::Fridge), Thing::Wardrobe | Thing::Locker | Thing::Rack => Some(T::Wardrobe), Thing::Drawers | Thing::Desk => Some(T::Drawers), Thing::Cabinet => Some(T::Cabinet), Thing::Counter => Some(T::Counter), Thing::Table => Some(T::Table), Thing::Sofa => Some(T::Sofa), Thing::Television => Some(T::Television),
+            Thing::Shelf => Some(T::Shelf), Thing::Tub => Some(T::Tub), Thing::Crate | Thing::Toolbox => Some(T::Box), Thing::Till => Some(T::Till), Thing::Plant => Some(T::Plant), Thing::Hay => Some(T::Hay), Thing::Bin => Some(T::Basket),
+            // Cooked on, slept in, worked at, played or cracked: they have a button of their own.
+            Thing::Stove | Thing::Bed | Thing::Bench | Thing::Safe | Thing::Piano | Thing::Guitar | Thing::Radio => None,
+        }
+    }
     fn facts(self) -> Facts {
         let f = |w: f32, h: f32, d: f32| Facts { size: Vec3::new(w, h, d), holds: None, station: None };
         let holds = |k: Holds, f: Facts| Facts { holds: Some(k), ..f };
@@ -468,6 +478,8 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
             }
             let mid = (*a + *b) / 2.0;
             let world = |p: Vec2, up: f32| { let q = f.at(p); Vec3::new(q.x + corner.x, y + up, q.y + corner.z) };
+            let (p, q) = (world(*a, 0.0), world(*b, 0.0));
+            c.spaces.push(super::furnish::Space { min: p.min(q), max: p.max(q), tall, room, layer: inside, home: usize::from(home), lived_in });
             if !lived_in {
                 if rng.chance(0.4) {
                     let p = Vec2::new(rng.range(a.x + 0.9, b.x - 0.9), rng.range(a.y + 0.9, b.y - 0.9));
@@ -584,6 +596,7 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
         if on {
             let q = f.at(Vec2::new(u, -1.1));
             c.lamps.push(Lamp { at: Vec3::new(q.x, y + 0.3, q.y) + corner, rgb: paint.rgb(), power: 0.55, reach: 12.0, flickers: rng.chance(0.5) });
+            c.offers(super::super::data::touch::Touchy::Neon, Vec3::new(q.x, y + 0.37, q.y) + corner, out.x.atan2(out.y));
         }
     }
     let (lo, hi) = f.rect(Vec2::ZERO, size);
@@ -624,6 +637,7 @@ fn stand(c: &mut Chunk, rng: &mut Rng, f: &Frame, layer: usize, thing: Thing, (a
         if facts.size.y > 0.1 {
             c.solid(Vec3::new(q.x - turned.x, y, q.y - turned.y) + corner, Vec3::new(q.x + turned.x, y + facts.size.y, q.y + turned.y) + corner, 0);
         }
+        if let Some(what) = thing.touched() { c.offers(what, Vec3::new(q.x, y, q.y) + corner, yaw); }
         let front = Vec3::new(q.x, y + facts.size.y.min(1.1), q.y) + corner + Vec3::new(toward.x, 0.0, toward.y) * (d * 0.4);
         if let Some(kind) = facts.holds
             && sort != Sort::Home {

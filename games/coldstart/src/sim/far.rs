@@ -121,6 +121,8 @@ impl Hosting {
         out.push(Tell::Hearth(game.embers));
         out.push(Tell::Bout { now: game.bout, best: game.best_round });
         out.append(&mut game.pastimes_now());
+        out.push(Tell::Shared(game.kept.shared.clone()));
+        out.extend(game.touches.iter().map(|(k, s)| Tell::Touched { chunk: k.0, n: k.1, how: super::touch::How::Rests, state: *s, words: String::new() }));
         out.push(Tell::Marks(game.marks.clone()));
         out.push(Tell::Notes(game.notes.clone()));
         out.push(Tell::Keep(Keep::Stash, game.stash.0.clone(), game.stash.1.clone()));

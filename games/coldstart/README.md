@@ -57,6 +57,11 @@ cargo run --release -p coldstart
 * **Cars and dirt bikes** want an engine, tyres, a battery and fuel, and are driven from the seat
   or from behind. Engines and horns of others are heard from where they are, and the train blows
   its horn for whoever is ahead of it.
+* **A hand can be laid on nearly everything**: sit on it, turn it on, open it, ring it, read it, roll it,
+  play it, write on it for your friends, or shoot it and see. Two machines still play games. The short
+  words only show when nothing is after you, and never before what there is to take.
+* **There are secrets.** Nothing points at them, but something near each of them tells how. The pages
+  keep the stories of those that were found, and say nothing of the others.
 * **Skills grow by doing**, with perks to choose, and things to read that say what happened here.
 
 ## Getting about
@@ -85,7 +90,7 @@ taking down what you put up, leaving and coming back, and enemies without an end
 | Folder | What is in it |
 |--------|---------------|
 | `src/data` | Everything the game knows: guns, blades, creatures, skills, encounters, nights, words. `foes.rs` has every creature with its habits and attacks, `bodies.rs` and `costumes.rs` what they look like. |
-| `src/sim` | The rules. No Bevy, no pictures. `world.rs` and `make.rs` make the land, `places.rs` keeps what is near, `ember.rs` is the great fire and running hot, `pit.rs` the Pit and the machine, `far.rs` is what friends are told, `fair.rs` what they may ask for, `arrive.rs` how somebody gets here without popping up in front of anybody, `story.rs` the way after Marrow (its words are in `data/lore.rs`), `trade.rs` the table between two, `pastime.rs` and `ball.rs` what is played, `fairground.rs` where. |
+| `src/sim` | The rules. No Bevy, no pictures. `world.rs` and `make.rs` make the land, `places.rs` keeps what is near, `ember.rs` is the great fire and running hot, `pit.rs` the Pit and the machine, `far.rs` is what friends are told, `fair.rs` what they may ask for, `arrive.rs` how somebody gets here without popping up in front of anybody, `story.rs` the way after Marrow (its words are in `data/lore.rs`), `trade.rs` the table between two, `pastime.rs` and `ball.rs` what is played, `fairground.rs` where, `touch.rs` what happens to whatever a hand is laid on, `furnish.rs` where it stands, `secrets.rs` what is hidden, `arcade.rs` the two machines. |
 | `src/sound` | What each sound is made of, and the music. |
 | `src/client` | Pictures, hands and pages. It asks the rules and never decides. `signs.rs` is the one list that the map, the little map, the compass and the marks in the world are all drawn from; `pastimes.rs` draws what is played and how people wave; `chart.rs` draws the land itself, on a thread of its own. |
 | `src/net.rs` | Friends: a door with a code, and what is said through it. |
@@ -118,6 +123,18 @@ What friends do to each other is in `tests/friends.rs`, with up to four in one w
 them, and in `tests/party.rs`, over a real line that loses some of it. What somebody lets go of (`Ask::Store`,
 `Hand`, `Leave`, `Toss`) comes back to them as `Tell::Back` when it finds no place; `Tell::Give` is only for
 what was found, because perks make that more.
+
+**Something new to stand in the world** needs a line in `src/data/touch.rs`: what the button says, what is
+heard, what happens, for how long, and what a shot does. That is all, if one of the ways in `Does` will do.
+What it looks like is in `src/data/touch_shapes.rs` (the same file has what moves of it, what is seen more while it is
+on, and its pieces), and where it stands in `src/sim/furnish.rs`: a word in `wants` for a kind of room, or in
+`street` and `country`. Whatever the land, a house or a scene draws already is mapped to a line in `Thing::touched`,
+`of_scenery`, `of_out` and `of_in`, which do not compile until a new one has its answer. The rules are in
+`src/sim/touch.rs`: whoever keeps the world decides and tells everybody how it is now (`Tell::Touched`), nothing
+stays for ever, and what gives anything gives it once. Secrets are in `src/data/secrets.rs` (the words) and
+`src/sim/secrets.rs` (how each is found); each has a hint near it, and `tests/secrets.rs` finds every one of them with
+nothing but what its hint says. `COLDSTART_SHOW=touch:n,which,metres,how` stands before one: `n` is its line in the table, or 100
+and more for a secret, and `how` 1, 2 or 3 taps, holds or strikes it.
 
 The trailer is made here too: `games/coldstart/trailer.sh <folder>` has the game play every shot of it
 (`src/client/film.rs`: cameras, lamps and who does what), writes down each picture and what is heard

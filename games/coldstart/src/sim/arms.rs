@@ -387,6 +387,7 @@ impl Game {
         let lines: Vec<(Vec3, Vec3)> = ends.iter().map(|e| (eye, *e)).collect();
         self.shoots_targets(&lines);
         self.shot_kicks(&lines);
+        self.shoots_touches(&lines);
         let to = ends[0];
         for (i, end) in ends.iter().enumerate() {
             self.news.push(News::Fired { who: self.me, from, to: *end, gun: gun.seed, silent: i > 0 });
@@ -564,6 +565,7 @@ impl Game {
 
     fn blow_lands(&mut self, blow: &'static Blow, heavy: bool) {
         self.blow_kicks(heavy);
+        self.blow_touches();
         let mut rng = self.rng.fork();
         let might = self.might();
         let h = &self.hero;

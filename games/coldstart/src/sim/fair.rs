@@ -145,6 +145,7 @@ impl Game {
             Ask::Wheel { at } if near(at, REACH) => Ask::Wheel { at },
             Ask::Dice { at } if near(at, REACH) => Ask::Dice { at },
             Ask::Firework { at } if near(at, REACH) => Ask::Firework { at },
+            Ask::Touch { chunk, n, how, way } if way.is_finite() && self.may_touch(from, (chunk, n), how) => Ask::Touch { chunk, n, how, way: way.clamp_length_max(1.0) },
             // These name nothing that could be too much: what they ask is looked at where it is done.
             Ask::Rise | Ask::Answer { .. } | Ask::HandIn { .. } | Ask::Drop { .. } | Ask::Table(_) | Ask::Hello { .. } | Ask::Bye => ask,
             _ => return None,

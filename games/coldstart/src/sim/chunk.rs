@@ -163,6 +163,9 @@ pub struct Chunk {
     pub homes: Vec<Home>,
     /// Heaps of rubbish that can be cleared away.
     pub mess: Vec<Vec3>,
+    /// What else a hand can be laid on, and the rooms they stand in.
+    pub touches: Vec<super::touch::Touch>,
+    pub spaces: Vec<super::furnish::Space>,
     /// Pages to be read, and which.
     pub pages: Vec<(Vec3, u16)>,
     /// Where things that hunt may be found standing: indoors, and out.
@@ -187,7 +190,7 @@ impl Chunk {
     pub fn new(at: IVec2, land: Land, level: u8) -> Self {
         Self {
             at, land, level, heights: vec![0.0; SIDE * SIDE], ground: vec![Paint::Mud; (SIDE - 1) * (SIDE - 1)], layers: vec![Layer::default()], ribbons: Vec::new(), scenery: Vec::new(), solids: Vec::new(), grid: vec![Vec::new(); SQUARES * SQUARES],
-            gates: Vec::new(), holds: Vec::new(), stations: Vec::new(), people: Vec::new(), lamps: Vec::new(), cars: Vec::new(), homes: Vec::new(), mess: Vec::new(), pages: Vec::new(), lairs: Vec::new(), open: Vec::new(), throne: None, name: None,
+            gates: Vec::new(), holds: Vec::new(), stations: Vec::new(), people: Vec::new(), lamps: Vec::new(), cars: Vec::new(), homes: Vec::new(), mess: Vec::new(), touches: Vec::new(), spaces: Vec::new(), pages: Vec::new(), lairs: Vec::new(), open: Vec::new(), throne: None, name: None,
         }
     }
 

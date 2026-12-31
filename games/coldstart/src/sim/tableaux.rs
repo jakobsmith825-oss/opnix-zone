@@ -70,6 +70,8 @@ impl Set<'_> {
         self.put(&m, p, yaw);
         // Whoever does not lie there is walked round.
         if let Some((_, hi)) = m.bounds() && hi.y > UPRIGHT { self.hard(p, [BODY, BODY], hi.y) }
+        let (foot, turn) = (self.lay(Vec3::from(p)) + self.c.corner(), self.yaw + yaw);
+        self.c.offers(crate::data::touch::Touchy::Frozen, foot, turn).twin = true;
     }
     /// Somebody who had clothes and a name.
     fn one(&mut self, s: &Stance, p: [f32; 3], yaw: f32) {
@@ -407,7 +409,7 @@ fn outside(s: &mut Set, what: Out) {
 /// What can be come across in a room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[rustfmt::skip]
-enum In { Camp, TwoPlates, Crib, Boxes, HoldingOn, TrainSet, Machine, Watching, String_, Candles, Mirror, Blocks }
+pub enum In { Camp, TwoPlates, Crib, Boxes, HoldingOn, TrainSet, Machine, Watching, String_, Candles, Mirror, Blocks }
 
 fn indoors(s: &mut Set, what: In) {
     use bodies::{kneels, lies, looks_up, sits, slumps, stands};
@@ -557,6 +559,7 @@ fn somewhere(world: &World, c: &mut Chunk, rng: &mut Rng) {
         let yaw = if what == Out::Sunset { 0.68 } else { (rng.below(4) as f32) * FRAC_PI_2 + if matches!(what, Out::Queue | Out::Shrine | Out::Booth | Out::BusStop | Out::Crash | Out::Piano) { 0.0 } else { rng.range(-0.5, 0.5) } };
         let ground = c.height(w.x + p.x, w.z + p.y);
         outside(&mut Set { c, rng, layer, at: Vec3::new(p.x, ground, p.y), yaw }, what);
+        super::furnish::scene(c, Vec3::new(p.x, ground, p.y), yaw, super::furnish::of_out(what));
         // It is worth coming closer.
         c.open.retain(|o| Vec2::new(o.x - w.x, o.z - w.z).distance(p) > r + 1.0);
         return;
@@ -578,6 +581,7 @@ fn rooms(c: &mut Chunk, rng: &mut Rng) {
             let layer = c.layers.len() - 1;
             let yaw = rng.below(4) as f32 * FRAC_PI_2;
             indoors(&mut Set { c, rng, layer, at: at - w, yaw }, what);
+            super::furnish::scene(c, at - w, yaw, super::furnish::of_in(what));
             c.lairs.retain(|l| l.distance(at) > 1.6);
         }
     }

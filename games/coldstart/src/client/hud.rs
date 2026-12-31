@@ -421,7 +421,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
 
     // ---- The middle ----
     let seated = hero.seat.is_some_and(|s| s.1 == 0);
-    if hero.down.is_none() && !hero.resting && !seated && g.task.is_none() && play.build.is_none() {
+    if hero.down.is_none() && !hero.resting && !seated && g.task.is_none() && g.fiddle.is_none() && play.build.is_none() {
         let gun = matches!(l.hand, Hand::Gun(_)) && hero.gun().is_some();
         if gun && play.aims > THROUGH_TUBE && hero.gun().is_some_and(|(g, _)| g.has_tube()) { tube(c, (play.aims - THROUGH_TUBE) / (1.0 - THROUGH_TUBE)) } else if gun {
             let aim = play.aims;
@@ -617,6 +617,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.centred(mx, 58, 1, DIM, &if b.wait > 0.0 { format!("BEST: {}", g.best_round) } else { format!("{} LEFT", b.left) });
     }
     super::pastimes::hud(c, g, (mx, my), now);
+    super::touch::hud(c, g, (mx, my), &|text| name_buttons(text, o, d), now);
     if let Some((show, t, won)) = g.reels {
         // Three windows, each still when its reel is.
         for (n, stop) in crate::sim::pit::REEL_STOPS.into_iter().enumerate() {
@@ -772,7 +773,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         if let crate::sim::deeds::Thing::Drop(id) = p.what && let Some(Loot::Item(i)) = g.drops.iter().find(|x| x.id == id).map(|x| x.what) { card(c, &mut play.desk.icons, g, &i, mx + 60, my - 50) }
     }
     // ---- A line of help ----
-    if o.on(Set::Teach) && g.task.is_none() && hero.down.is_none() && play.build.is_none() && play.shout.is_none() && play.quick.is_none() {
+    if o.on(Set::Teach) && g.task.is_none() && g.fiddle.is_none() && hero.down.is_none() && play.build.is_none() && play.shout.is_none() && play.quick.is_none() {
         if let Some(k) = hud.met.first().copied() {
             // Who that is, and what there is to know: short enough to read while running.
             hud.met_for += dt;

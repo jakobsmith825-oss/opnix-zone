@@ -3,6 +3,7 @@
 //! comes of it is told to everybody ([`Tell`]).
 
 use super::{
+    touch::{How, Shared, State},
     bag::Item,
     body::{Hero, Input, Life, TALL, WIDE, xz},
     car::Car,
@@ -230,6 +231,8 @@ pub enum Ask {
     Tell { words: String },
     Hello { life: Box<Life> },
     Bye,
+    /// Somebody lays a hand on something, or a shot meets it: which, how, and from which way.
+    Touch { chunk: IVec2, n: u16, how: How, way: Vec2 },
 }
 
 /// What everybody, or one of them, is told.
@@ -302,6 +305,16 @@ pub enum Tell {
     Shown { by: Who, what: Item },
     Seen { chunks: Vec<IVec2>, found: Vec<Known> },
     Keep(Keep, Vec<u16>, Vec<Item>),
+    /// What came of a hand laid on something, how it is now, and what is said of it.
+    Touched { chunk: IVec2, n: u16, how: How, state: State, words: String },
+    /// What is known of secrets, walls and records.
+    Shared(Shared),
+    /// Somebody found one.
+    Secret { n: u8, who: Who, at: Vec3 },
+    /// A lift lets one out there.
+    Lifted { at: Vec3 },
+    /// Water comes down over everything near.
+    Wet { at: Vec3 },
 }
 
 /// Who is who.
@@ -435,6 +448,12 @@ pub enum News {
     Arrived,
     /// A shop, a bench or a chest: a page that opens by itself.
     Opens(Page),
+    /// A sound that is played faster or slower than it was made: notes.
+    Played { cue: Cue, at: Vec3, rate: f32 },
+    /// Something was touched, for the eyes.
+    Touched { what: crate::data::touch::Touchy, at: Vec3, how: How, on: bool, broken: bool },
+    /// Somebody found a secret; near enough to have part in it, or not.
+    Secret { what: crate::data::secrets::Secret, at: Vec3, near: bool },
 }
 
 /// A page about something in the world.
@@ -484,6 +503,8 @@ pub struct WorldSave {
     /// What lies about, that somebody meant to come back for.
     pub lying: Vec<Drop>,
     pub boarded: Boarded,
+    /// Secrets, writing on walls, records, and what has given what it had.
+    pub kept: super::touch::Kept,
 }
 
 /// What the boards under the outermost one of a door or window hold, the lowest first: by chunk and gate.
@@ -575,6 +596,12 @@ pub struct Game {
     pub today: super::pastime::Today,
     pub did: Vec<((i32, i32, u8), u8)>,
     pub(super) boarded: Boarded,
+    /// Everything that is not as it was made, for a while; what is kept of it; and what one's hands are at.
+    pub touches: super::touch::Touches,
+    pub kept: super::touch::Kept,
+    pub(super) clues: super::secrets::Clues,
+    pub fiddle: Option<super::touch::Fiddle>,
+    pub fiddled: f32,
     pub ball: super::ball::Ball,
     pub(super) touched: f32,
     pub pings: Vec<Pinged>,
@@ -605,7 +632,7 @@ impl Game {
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
             me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
-            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
+            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, touches: HashMap::new(), kept: save.kept, clues: super::secrets::Clues::default(), fiddle: None, fiddled: 0.0, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         // Before anything is held against the most there can be.
         g.hero.hearth = g.hearth_health();
@@ -667,7 +694,7 @@ impl Game {
 
     pub fn save(&self) -> WorldSave {
         WorldSave {
-            hoards: self.hoards.clone(), today: self.today, did: self.did.clone(), lying: self.drops.iter().filter(|d| d.is_there()).copied().collect(), boarded: self.boarded.clone(),
+            hoards: self.hoards.clone(), today: self.today, did: self.did.clone(), lying: self.drops.iter().filter(|d| d.is_there()).copied().collect(), boarded: self.boarded.clone(), kept: self.kept.clone(),
             embers: self.embers, // One still on its way down has to come again.
             first_fell: self.first_fell && !self.owes_ember, best_round: self.best_round, pit_ember: self.pit_ember, trades: self.dealt(), met: self.met,
             seed: self.places.world.seed, clock: self.clock, changed: self.places.changed.iter().filter(|(_, c)| **c != Changed::default()).map(|(c, k)| (*c, k.clone())).collect(), cars: self.cars.iter().filter(|c| c.used).cloned().map(|mut c| { c.seats = [None; 4]; c }).collect(),
@@ -833,6 +860,8 @@ impl Game {
         if self.steps.is_multiple_of(6) {
             self.look_round();
         }
+        // Whoever turns a dial does not walk about meanwhile.
+        let input = &self.fiddle_step(input, STEP);
         self.listen(input);
         self.emotes_step(input, STEP);
         self.body_step(input, STEP);
@@ -852,6 +881,8 @@ impl Game {
         self.reels_step(STEP);
         self.pastimes_step(STEP);
         self.ball_step(STEP);
+        self.touch_step(STEP);
+        self.secrets_step();
         if self.keeps {
             self.foes_step(STEP);
             self.works_step(STEP);
@@ -925,7 +956,7 @@ impl Game {
             let Some(chunk) = self.places.made.get(&c) else { continue };
             let changed = self.places.changed.get(&c);
             for (n, l) in chunk.lamps.iter().enumerate() {
-                if l.at.distance(at) < l.reach && !changed.is_some_and(|k| k.dark.contains(&(n as u16))) {
+                if l.at.distance(at) < l.reach && !changed.is_some_and(|k| k.dark.contains(&(n as u16))) && !self.lamp_broken(c, l.at) {
                     lit = lit.max(l.power * (1.0 - l.at.distance(at) / l.reach));
                 }
             }
@@ -948,6 +979,7 @@ impl Game {
         for p in self.patches.iter().filter(|p| matches!(p.what, Stuff::Flare | Stuff::Firebomb)) {
             lit = lit.max(1.0 - p.at.distance(at) / 12.0);
         }
+        lit = lit.max(self.touch_light(at));
         let night = self.phase().curfew();
         let ember = self.carries() > 0;
         let h = &mut self.hero;
@@ -1119,7 +1151,7 @@ impl Game {
             }
             Ask::Batter { chunk, gate, harm } => self.batter(chunk, gate, harm, true),
             Ask::Damage { chunk, id, harm } => self.damage(chunk, id, harm),
-            Ask::Blasted { at, reach, element } => self.tell_others(who, Tell::Blast { at, reach, element }),
+            Ask::Blasted { at, reach, element } => { self.tell_others(who, Tell::Blast { at, reach, element }); self.blast_touches(who, at, reach) }
             Ask::Blow(b) => self.struck(who, &b),
             Ask::Parried { foe } => self.parried(foe),
             Ask::Launch(s) => self.tell_others(who, Tell::Shot(s)),
@@ -1206,6 +1238,7 @@ impl Game {
             Ask::Tell { words } => self.tell_others(who, Tell::Toast(words)),
             Ask::Say { words } => self.tell(Tell::Say { who, words }),
             Ask::Tune { good, longer } => { let at = self.of(who); self.tell(Tell::Tune { good, at, longer }) }
+            Ask::Touch { chunk, n, how, way } => self.hand_laid(who, (chunk, n), how, way),
             Ask::Hello { .. } | Ask::Bye => {}
         }
     }
@@ -1244,6 +1277,11 @@ impl Game {
             Tell::Drop(d) => self.drops.push(d),
             Tell::Gone(id) => self.drops.retain(|d| d.id != id),
             Tell::Give(l) => self.got(l, Came::Found),
+            Tell::Touched { chunk, n, how, state, words } => self.hears_touch((chunk, n), how, state, words),
+            Tell::Shared(s) => self.kept.shared = s,
+            Tell::Secret { n, who, at } => self.hears_secret(n, who, at),
+            Tell::Lifted { at } => { self.move_to(at); self.cue(Cue::Ding) }
+            Tell::Wet { at } => self.hears_wet(at),
             Tell::Back(l) => self.got(l, Came::Back),
             Tell::Refund(heaps) => for h in heaps { self.hero.life.bag.put(h); },
             Tell::Quests(q, chapter) => (self.quests, self.chapter) = (q, chapter),
@@ -1360,7 +1398,7 @@ impl Game {
     pub fn pose(&self) -> Pose {
         let h = &self.hero;
         use super::body::Do;
-        let emote = h.emote.or_else(|| self.ride_emote());
+        let emote = h.emote.or_else(|| self.ride_emote()).or_else(|| self.perch_emote());
         let (doing, t, blow) = match h.now {
             _ if emote.is_some() => emote.map_or((0, 0.0, 0), |e| (EMOTES_FROM + e.what, e.t, 0)),
             Do::Strike { n, heavy, .. } => (1, h.t, n + if heavy { 100 } else { 0 }),
@@ -1420,7 +1458,7 @@ impl Game {
     /// Begins one of the [`EMOTES`].
     pub fn emote(&mut self, what: u8) {
         let h = &mut self.hero;
-        if h.down.is_some() || h.seat.is_some() || h.rides.is_some() || h.resting || usize::from(what) >= EMOTES.len() { return }
+        if h.down.is_some() || h.seat.is_some() || h.rides.is_some() || h.perch.is_some() || h.resting || usize::from(what) >= EMOTES.len() { return }
         h.emote = Some(Emote { what, t: 0.0, yaw: h.yaw, met: false });
         if matches!(what, 4 | 7) { self.cue(if what == 4 { Cue::Clap } else { Cue::Good }) }
     }

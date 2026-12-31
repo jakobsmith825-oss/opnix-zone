@@ -245,6 +245,8 @@ pub struct Hero {
     pub borne: Vec2,
     /// A cabin of the big wheel, and for how long.
     pub rides: Option<(u8, f32)>,
+    /// What they sit on.
+    pub perch: Option<super::touch::Perch>,
     /// What they do for the others to see.
     pub emote: Option<super::game::Emote>,
     pub resting: bool,
@@ -288,7 +290,7 @@ impl Hero {
         let blade = BladeSeed { seed: 7, kind: BladeKind::Pipe, rare: Rare::Plain, level: 1 }.build();
         let mut h = Self {
             life, at, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: true, crouch: false, run: false, now: Do::Stand, t: 0.0, asked: [9.0; 5], next: 0, idle: 9.0, answer: 0.0, block: None, light_for: 0.0, arms: Arms::default(), built: [None, None], blade, plate: None, core: None,
-            guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, borne: Vec2::ZERO, rides: None, emote: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
+            guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, perch: None, borne: Vec2::ZERO, rides: None, emote: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
             mending: 0.0, ills: [0.0; 5], hold: 0.0, since_hurt: 9.0, thrown_wait: 0.0, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false, quick: 1.0,
         };
         h.dress();
@@ -336,7 +338,7 @@ impl Hero {
         self.life.bag.kilograms() + self.life.guns.iter().flatten().chain([&self.life.blade]).chain(&self.life.plate).map(Item::kilograms).sum::<f32>() > self.carries()
     }
     pub fn eye(&self) -> Vec3 {
-        let up = if self.down.is_some() { 0.5 } else if self.crouch { EYE_LOW } else { EYE };
+        let up = if self.down.is_some() { 0.5 } else if self.crouch { EYE_LOW } else { EYE } - if self.perch.is_some() { super::touch::SITS_LOW } else { 0.0 };
         self.at + Vec3::Y * up
     }
     pub fn tall(&self) -> f32 {
@@ -466,6 +468,7 @@ impl Game {
         if self.hero.down.is_some() {
             // Nobody stays up there who cannot hold on.
             self.rides_wheel(true, dt);
+            self.stands_up();
             self.lying(dt);
             return;
         }
@@ -476,7 +479,7 @@ impl Game {
             self.ride();
             return;
         }
-        if self.rides_wheel(input.jump || input.dodge || input.tap, dt) { return }
+        if self.rides_wheel(input.jump || input.dodge || input.tap, dt) || self.perches(input, dt) { return }
         if input.go.length() > 0.4 || input.jump || input.dodge {
             self.hero.resting = false;
         }
@@ -663,7 +666,7 @@ impl Game {
         let curfew = self.phase().curfew();
         let snow = self.places.at(self.hero.at).is_some_and(|c| c.land == super::world::Land::Snow);
         let wall_warm = self.home_warmth();
-        let resting = self.hero.resting;
+        let resting = self.hero.resting || self.hero.perch.is_some();
         let insulated = 1.0 / (1.0 + self.hero.perk(Perk::Insulated));
         let h = &mut self.hero;
         let l = &mut h.life;

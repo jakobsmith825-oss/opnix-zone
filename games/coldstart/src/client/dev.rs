@@ -106,6 +106,9 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         g.scene = Some((Vec3::new(p.x, g.places.support(p + Vec3::Y, 0.3, 2.0), p.z), c.scene));
         g.news.push(if at(6, 0.0) > 0.0 { crate::sim::game::News::Tale { title: "MARROW, ON THE RADIO", words: c.calls[0], radio: true } } else { crate::sim::game::News::Tale { title: c.title, words: c.found, radio: false } });
     }
+    // `touch:n,which,metres,how,aside,clock`: the so-many-th thing to touch of that line of the table (from 100
+    // on: what belongs to that secret), seen from so far before it; tapped, held or struck if `how` is 1, 2 or 3.
+    if &*name == "touch" { stands_at_touch(&mut g, at(0, 0.0) as usize, at(1, 0.0) as usize, at(2, 2.0), at(3, 0.0) as u8, at(4, 0.4), at(5, 240.0)) }
     // `fire:x,z,yaw,pitch,n`: with so many embers in the great fire.
     if &*name == "fire" { g.embers = at(4, 10.0) as u16; g.first_fell = true }
     // `play:x,z,yaw,pitch,n`: what is done together, one after another.
@@ -301,4 +304,27 @@ fn hold(name: &str, play: &mut Play) {
 
 fn face_of(g: &Game) -> Vec2 {
     crate::sim::body::flat(g.hero.yaw)
+}
+
+/// Stands before the so-many-th thing of that kind near home, and looks at it.
+fn stands_at_touch(g: &mut Game, n: usize, which: usize, metres: f32, how: u8, aside: f32, clock: f32) {
+    use crate::sim::{game::Ask, touch::How};
+    /// Chunks round home that are looked through.
+    const REACH: i32 = 16;
+    let mut chunks: Vec<IVec2> = (-REACH..=REACH).flat_map(|x| (-REACH..=REACH).map(move |z| IVec2::new(x, z))).collect();
+    chunks.sort_by_key(|c| c.length_squared());
+    let is = |t: &crate::sim::touch::Touch| if n < 100 { t.what as usize == n && t.part.is_none() } else { t.part.is_some_and(|p| p.0 as usize == n - 100 && p.1 == 0) };
+    let found = chunks.into_iter().flat_map(|c| g.places.chunk(c).touches.iter().enumerate().filter(|(_, t)| is(t)).map(|(i, t)| ((c, i as u16), *t)).collect::<Vec<_>>()).nth(which);
+    let Some((spot, t)) = found else { return };
+    let from = t.out(Vec3::new(aside, 0.0, metres.max(0.5) + t.what.row().ahead));
+    g.need_land(from);
+    let y = g.places.support(from + Vec3::Y * 0.6, 0.3, 1.6);
+    g.move_to(Vec3::new(from.x, y + 0.02, from.z));
+    g.first_fell = true;
+    g.clock = f64::from(clock);
+    let to = t.aim() - g.hero.eye();
+    (g.hero.yaw, g.hero.pitch) = (toward(Vec2::new(to.x, to.z)), to.y.atan2(to.x.hypot(to.z)));
+    info!("{:?} at {} {}", t.what, spot.0, t.foot);
+    let how = match how { 1 => How::Tap, 2 => How::Hold, 3 => How::Struck, _ => return };
+    g.settle(0, Ask::Touch { chunk: spot.0, n: spot.1, how, way: crate::sim::body::flat(g.hero.yaw) });
 }

@@ -1,5 +1,6 @@
 //! The rules.
 
+pub mod arcade;
 pub mod arms;
 pub mod arrive;
 pub mod bag;
@@ -15,6 +16,7 @@ pub mod fair;
 pub mod fairground;
 pub mod far;
 pub mod foe;
+pub mod furnish;
 pub mod game;
 pub mod loot;
 pub mod make;
@@ -22,12 +24,14 @@ pub mod pastime;
 pub mod path;
 pub mod pit;
 pub mod places;
+pub mod secrets;
 pub mod shown;
 pub mod smith;
 pub mod story;
 mod swaps;
 pub mod tableaux;
 pub mod together;
+pub mod touch;
 pub mod trade;
 pub mod world;
 
