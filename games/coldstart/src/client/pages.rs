@@ -808,6 +808,7 @@ fn heaps(ui: &mut Ui, desk: &mut Desk, g: &mut Game) -> String {
 enum Ride { To(u8), Train(IVec2) }
 fn ride(g: &Game, s: &Sign) -> Option<(Ride, String)> {
     match s.look {
+        Look::Mate { .. } if s.who == g.me => None,
         Look::Mate { .. } => Some((Ride::To(s.who), format!("GO TO {}", s.name))),
         Look::Place(_) => { let k = g.known.iter().find(|k| k.spot == s.at)?; g.fare(k).map(|f| (Ride::Train(k.at), format!("TAKE THE TRAIN, {f} TOKENS"))) }
         _ => None,
@@ -834,13 +835,23 @@ fn map(ui: &mut Ui, desk: &mut Desk, g: &mut Game, now: f32) -> String {
     let all = signs::all(g);
     signs::on_map(&mut ui.c, g, &desk.atlas, &v, &all, false, g.hero.yaw, now);
 
+    // What is worth knowing, for the list beside it.
+    let me = Sign { at: g.hero.at, look: Look::Mate { down: false }, ink: PALE, name: "YOU".into(), yaw: g.hero.yaw, who: g.me };
+    let mut list: Vec<&Sign> = vec![&me];
+    let rank = |s: &Sign| match s.look { Look::Mate { .. } => 0, Look::Way { .. } => 1, Look::Errand { story } => 3 - i32::from(story), Look::Ping { .. } => 4, Look::Camp => 5, Look::Car => 6, Look::Note(_) => 7, _ => 8 };
+    let mut rest: Vec<&Sign> = all.iter().filter(|s| !matches!(s.look, Look::Foe(_))).collect();
+    rest.sort_by_key(|s| (rank(s), s.at.distance(g.hero.at) as i32));
+    list.extend(rest);
+
     // ---- What is meant ----
     let over = ui.said.at.filter(|p| v.holds(*p));
     let push = Vec2::new(ui.said.turn.0, ui.said.turn.1);
     let drags = over.is_some() && ui.said.drags;
     if ui.said.moved || ui.said.click { desk.pointed = over.is_some() } else if ui.said.step.is_some() || push != Vec2::ZERO && !drags { desk.pointed = false }
     let focus = over.filter(|_| desk.pointed).map_or(desk.fly.unwrap_or(mid), |p| v.from(p));
-    let near = all.iter().rev().filter(|s| flat(s.at).distance(focus) * scale < 11.0).min_by(|a, b| flat(a.at).distance(focus).total_cmp(&flat(b.at).distance(focus)));
+    // Several may be in one spot: then it is the one chosen in the list.
+    let row = ui.at.checked_sub(100).filter(|_| !desk.pointed).and_then(|n| list.get(n as usize).copied()).filter(|s| flat(s.at).distance(focus) * scale < 11.0);
+    let near = row.or_else(|| all.iter().rev().filter(|s| flat(s.at).distance(focus) * scale < 11.0).min_by(|a, b| flat(a.at).distance(focus).total_cmp(&flat(b.at).distance(focus))));
     let meant = near.map_or(focus, |s| flat(s.at));
     let (cx, cy) = v.to(if desk.fly.is_some() { mid } else { meant });
     if v.holds((cx, cy)) {
@@ -869,12 +880,6 @@ fn map(ui: &mut Ui, desk: &mut Desk, g: &mut Game, now: f32) -> String {
 
     // ---- What is worth knowing, beside it ----
     let x = w - 170;
-    let me = Sign { at: g.hero.at, look: Look::Mate { down: false }, ink: PALE, name: "YOU".into(), yaw: g.hero.yaw, who: g.me };
-    let mut list: Vec<&Sign> = vec![&me];
-    let rank = |s: &Sign| match s.look { Look::Mate { .. } => 0, Look::Way { .. } => 1, Look::Errand { story } => 3 - i32::from(story), Look::Ping { .. } => 4, Look::Camp => 5, Look::Car => 6, Look::Note(_) => 7, _ => 8 };
-    let mut rest: Vec<&Sign> = all.iter().filter(|s| !matches!(s.look, Look::Foe(_))).collect();
-    rest.sort_by_key(|s| (rank(s), s.at.distance(g.hero.at) as i32));
-    list.extend(rest);
     let mut row_of: Option<usize> = None;
     let mut fly = None;
     let (hero, stepped, clicked) = (g.hero.at, ui.said.step.is_some(), ui.said.click);
@@ -882,7 +887,7 @@ fn map(ui: &mut Ui, desk: &mut Desk, g: &mut Game, now: f32) -> String {
     ui.list(100, [x, 34, 160, h - 54 - 74], 17, list.len(), |ui, n, at, did| {
         let s = list[n];
         ui.plate(at, did.on);
-        signs::draw(&mut ui.c, s, at[0] + 12, at[1] + 8, Some(s.yaw), 1.0, 0.0);
+        signs::in_row(&mut ui.c, s, at[0] + 12, at[1] + 8);
         ui.c.text(at[0] + 23, at[1] + 5, 1, if did.on { PALE } else { s.ink }, &cut(&s.name, 15));
         if n > 0 { ui.c.right(at[0] + at[2] - 4, at[1] + 5, 1, DIM, &distance(s.at.distance(hero))) }
         if did.on { row_of = Some(n); chosen = did.accept; if stepped || did.accept && clicked { fly = Some(flat(s.at)) } }

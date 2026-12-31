@@ -162,6 +162,16 @@ pub fn draw(c: &mut Canvas, s: &Sign, x: i32, y: i32, up: Option<f32>, share: f3
     stamp(c, x - dx, y - dy + hop, r, s.ink, share);
 }
 
+/// One in a row of a list, `y` its middle: as large as a row, whatever it is in the world.
+pub fn in_row(c: &mut Canvas, s: &Sign, x: i32, y: i32) {
+    match s.look {
+        Look::Mate { down: true } => { c.disc(x, y, 6, BAD); stamp(c, x - 3, y - 3, DOWN, PALE, 1.0) }
+        // A flag stands on its place: here that is the foot of the row.
+        Look::Way { .. } => draw(c, s, x, y + 4, None, 1.0, 0.0),
+        _ => draw(c, s, x, y, Some(s.yaw), 1.0, 0.0),
+    }
+}
+
 /// All of them on a map, and oneself. `small` leaves out what is only of use on the page.
 pub fn on_map(c: &mut Canvas, g: &Game, atlas: &Atlas, v: &View, all: &[Sign], small: bool, look: f32, now: f32) {
     atlas.way_on(c, g, v, now);
