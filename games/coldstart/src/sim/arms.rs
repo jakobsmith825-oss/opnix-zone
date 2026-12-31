@@ -57,6 +57,8 @@ const BLOW_WEARS: f32 = 1.0 / 420.0;
 const HEAD: f32 = 1.8;
 /// How much of its kick and spread is left to a gun with legs or a brace, crouching.
 const BRACED: f32 = 0.45;
+/// Harm to whoever stands right in what their own rounds do.
+const OWN_BURST: f32 = 12.0;
 /// The share of the harm that goes on into the next of them, and how many metres behind the first they may be.
 const THROUGH: f32 = 0.6;
 const PIERCES: f32 = 12.0;
@@ -135,7 +137,13 @@ impl Game {
         if to == now || !has(to) || matches!(h.now, Do::Strike { landed: false, .. }) {
             return;
         }
-        h.life.hand = if to == 2 { Hand::Blade } else { Hand::Gun(to) };
+        self.draw(if to == 2 { Hand::Blade } else { Hand::Gun(to) });
+    }
+
+    /// Takes that in hand, and whatever the other was doing is over.
+    pub(super) fn draw(&mut self, to: Hand) {
+        let h = &mut self.hero;
+        h.life.hand = to;
         h.arms = super::body::Arms { drawn: 0.0, cool: SWAP, since: 9.0, aim: 0.0, aims: false, ..h.arms };
         (h.arms.reload, h.arms.burst, h.arms.jammed) = (None, 0, false);
         self.cue(Cue::Swap);
@@ -356,7 +364,7 @@ impl Game {
             let (x, y) = if s.pellets > 1 { pellet_offset(i, s.pellets, spin, (rng.range(-1.0, 1.0), rng.range(-1.0, 1.0))) } else { let a = rng.range(0.0, std::f32::consts::TAU); let r = rng.unit().sqrt(); (a.cos() * r, a.sin() * r) };
             let mut dir = turn * Vec3::new(x * spread, y * spread, -1.0).normalize();
             if let Quirk::Bends(by) = gun.quirk { dir = self.bend(eye, dir, by) }
-            let wall = self.places.ray(eye, dir, FAR);
+            let wall = self.line(eye, dir, FAR);
             let far = wall.map_or(FAR, |w| w.far);
             let mark = self.mark(eye, dir, far);
             let end = eye + dir * mark.map_or(far, |m| m.far);
@@ -376,6 +384,9 @@ impl Game {
             if s.splash > 0.0 && (mark.is_some() || wall.is_some()) { self.burst(end, s.splash, harm * GOES_OFF, gun.element, 0.6) }
             if let Quirk::Bursts(reach) = gun.quirk && (i == 0 || s.pellets == 1) && (mark.is_some() || wall.is_some()) {
                 self.burst(end, reach, harm * if s.pellets > 1 { 2.0 } else { 0.5 }, gun.element, 1.0);
+                // It does not ask who pulled the trigger. Friends it leaves alone.
+                let off = end.distance(self.hero.at + Vec3::Y);
+                if off < reach && self.sees(end - dir * 0.1, self.hero.eye()) { self.hurt(OWN_BURST * (1.0 - off / reach), end) }
             }
         }
         let lines: Vec<(Vec3, Vec3)> = ends.iter().map(|e| (eye, *e)).collect();
@@ -411,17 +422,18 @@ impl Game {
         for f in self.foes.iter().filter(|f| f.alive() && f.wild()) {
             let to = (f.middle() - eye).normalize_or_zero();
             let off = dir.angle_between(to);
-            if off < best.0 && self.places.sees(eye, f.middle()) { best = (off, to) }
+            if off < best.0 && self.sees(eye, f.middle()) { best = (off, to) }
         }
         best.1
     }
 
     fn hit_wall(&mut self, w: &Struck, at: Vec3, harm: f32) {
-        let paint = match w.what { What::Ground => self.surface(at), What::Gate(c, n) => if self.places.made.get(&c).is_some_and(|k| k.gates[usize::from(n)].door) || self.places.shut(c, n).boards > 0 { oz_core::model::Paint::Wood } else { oz_core::model::Paint::Glass }, _ => oz_core::model::Paint::Concrete };
+        let paint = self.made_of(w, at);
         self.news.push(News::Struck { at, normal: w.normal, paint });
         if let What::Gate(c, n) = w.what && self.places.shut(c, n).boards == 0 {
             self.ask(Ask::Batter { chunk: c, gate: n, harm });
         }
+        if let What::Car(id) = w.what { self.shot_dents(id, at) }
     }
 
     /// Where a line meets one of them, as it was last seen; or as the rules have it, if nobody looked.
@@ -460,7 +472,7 @@ impl Game {
         self.ask(Ask::Blasted { at, reach, element });
         let near: Vec<(u32, f32, Vec2, Vec3)> = self.foes.iter().filter(|f| f.alive() && f.wild()).filter_map(|f| {
             let off = (f.middle() - at).length() - f.kind.facts().wide;
-            (off < reach && self.places.sees(at + Vec3::Y * 0.3, f.middle())).then(|| (f.id, 1.0 - 0.6 * (off / reach).clamp(0.0, 1.0), xz(f.at - at).normalize_or_zero(), f.middle()))
+            (off < reach && self.sees(at + Vec3::Y * 0.3, f.middle())).then(|| (f.id, 1.0 - 0.6 * (off / reach).clamp(0.0, 1.0), xz(f.at - at).normalize_or_zero(), f.middle()))
         }).collect();
         for (foe, share, way, mid) in near {
             self.land(Hit { foe, harm: harm * share, shake: harm * share / 20.0 * shake, element, takes: true, push: way * 4.0 * share, head: false, at: mid, blade: false });
@@ -578,7 +590,7 @@ impl Game {
             if off > reach || !(-2.4..if foe.kind.aloft() > 0.0 { UP_IN_THE_AIR } else { 2.2 }).contains(&up) { continue }
             let angle = ahead.dot(d.normalize_or_zero()).clamp(-1.0, 1.0).acos().to_degrees();
             if !round && off > 0.25 && angle > f.arc { continue }
-            if !self.places.sees(eye, foe.at + Vec3::Y * (foe.kind.facts().tall * 0.6).min(1.5)) { continue }
+            if !self.sees(eye, foe.at + Vec3::Y * (foe.kind.facts().tall * 0.6).min(1.5)) { continue }
             let (head_at, wide) = foe.head();
             let to = head_at - eye;
             let head = wide > 0.0 && (to - dir * to.dot(dir)).length() < wide + 0.12 && to.length() < reach + 0.8;
@@ -626,7 +638,7 @@ impl Game {
             return;
         }
         // Whatever is in the way: a door, a wall.
-        if let Some(w) = self.places.ray(eye, dir, reach) {
+        if let Some(w) = self.line(eye, dir, reach) {
             let end = eye + dir * w.far;
             self.make_noise(12.0);
             match w.what {
@@ -655,12 +667,14 @@ impl Game {
         let element = if a.element == Element::None { f.twist.map_or(Element::None, |t| t.element()) } else { a.element };
         let harm = a.harm * Foe::strength(level);
         let h = &self.hero;
-        if h.down.is_some() || h.seat.is_some_and(|_| !kind.facts().great) { return }
+        if h.down.is_some() { return }
         let d = xz(h.at - at);
         let off = d.length() - super::body::WIDE - kind.facts().wide;
         let level_with = (h.at.y - at.y).abs() < 2.4;
-        // No blow goes through a wall or a shut door. A car is no shelter from the great ones.
-        let clear = h.seat.is_some() || [kind.facts().tall * 0.6, kind.head().0].iter().any(|up| self.places.sees(at + Vec3::Y * up.max(0.3), h.eye()));
+        // No blow goes through a wall or a shut door, nor through glass: that breaks first. A car is no
+        // shelter from the great ones.
+        let from = [kind.facts().tall * 0.6, kind.head().0].map(|up| at + Vec3::Y * up.max(0.3));
+        let clear = h.seat.is_some() || from.iter().any(|p| self.between(*p, h.eye()).is_none());
         use crate::data::foes::How;
         let (hit, blockable) = match a.how {
             How::Swipe | How::Lunge(_) => {
@@ -668,23 +682,30 @@ impl Game {
                 (clear && level_with && off < reach && (off < 0.2 || way.dot(d.normalize_or_zero()) > 0.45), true)
             }
             How::Slam(r) => (clear && h.on_ground && level_with && off < r, false),
-            How::Blast(r) => (off < r && self.places.sees(at + Vec3::Y, h.eye()), false),
+            How::Blast(r) => (off < r && self.sees(at + Vec3::Y, h.eye()), false),
             How::Snatch(_) => (clear && (h.at.y - at.y).abs() < 3.4 && off < 1.5, true),
             How::Flash(reach) => {
                 // Only those who look see nothing.
                 let eye = at + Vec3::Y * kind.head().0;
                 let to = eye - h.eye();
-                let blinds = to.length() < reach && h.dir().dot(to.normalize_or_zero()) > 0.45 && self.places.sees(h.eye(), eye);
+                let blinds = to.length() < reach && h.dir().dot(to.normalize_or_zero()) > 0.45 && self.sees(h.eye(), eye);
                 if blinds { self.hero.blind = BLIND_SECONDS }
                 self.news.push(News::Flash { at: eye, blinds });
                 self.news.push(News::CueAt(Cue::Flash, eye));
                 return;
             }
-            How::LastBreath(r) => (off < r && self.places.sees(at + Vec3::Y, h.eye()), false),
-            How::Pull(line) => (off < line && (h.at.y - at.y).abs() < 3.0 && way.dot(d.normalize_or_zero()) > 0.93 && self.places.sees(at + Vec3::Y * 1.3, h.eye()), true),
+            How::LastBreath(r) => (off < r && self.sees(at + Vec3::Y, h.eye()), false),
+            How::Pull(line) => (off < line && (h.at.y - at.y).abs() < 3.0 && way.dot(d.normalize_or_zero()) > 0.93 && clear, true),
             How::Shot(_) | How::Beam | How::Scream | How::Mend(_) | How::Brood(_) | How::Lob(_) | How::Volley(..) | How::Blink(_) | How::Rally(_) => (false, false),
         };
-        if !hit { return }
+        if !hit {
+            // It was the pane that got it.
+            if !clear && level_with && off < a.from.max(1.5) && let Some(What::Gate(c, n)) = from.iter().filter_map(|p| self.between(*p, h.eye())).map(|w| w.what).next() && self.places.shut(c, n).boards == 0 {
+                self.ask(Ask::Batter { chunk: c, gate: n, harm: harm.max(10.0) });
+            }
+            return;
+        }
+        if !kind.facts().great && self.car_takes(a.harm) { return }
         self.hero.since_hurt = self.hero.since_hurt.max(0.01);
         self.taken(Some(foe), harm, element, blockable, at);
         if let (How::Pull(_), true) = (a.how, self.hero.since_hurt == 0.0) {
@@ -831,7 +852,7 @@ impl Game {
             let far = d.length();
             let off = dir.angle_between(d);
             let wide = (f.kind.facts().wide * HELPS_WIDE / far.max(1.0)).clamp(HELPS_LEAST, HELPS_MOST);
-            (far < 42.0 && off < wide && self.places.sees(eye, f.middle())).then(|| (off, f.id, toward(xz(d)), (d.y / far).asin()))
+            (far < 42.0 && off < wide && self.sees(eye, f.middle())).then(|| (off, f.id, toward(xz(d)), (d.y / far).asin()))
         }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|b| (b.1, b.2, b.3))
     }
 }

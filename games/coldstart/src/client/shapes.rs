@@ -129,6 +129,11 @@ const LAKE: f32 = -2.55;
 /// How much whiter the snow along a lake is.
 const RIM_TINT: f32 = 1.25;
 
+/// What the ground is made of where it has this colour: snow that lies is not what is on a roof.
+fn lies(land: Paint) -> Surface {
+    if land == Paint::Snow { Surface::Snowpack } else { land.surface() }
+}
+
 /// A corner of the ground: where, how it lies, and how light it is.
 type Corner = (Vec3, Vec3, f32);
 
@@ -155,8 +160,8 @@ fn shore(m: &mut MeshBuilder, t: [Corner; 3], land: Paint) {
     let snow = cut(&t, ICE_ENDS, true);
     for (piece, paint, tint, surface) in [
         (cut(&t, ICE_ENDS, false), ICE.0, ICE.1, Surface::Ice),
-        (cut(&snow, RIM_ENDS, false), Paint::Snow, RIM_TINT, Surface::Snow),
-        (cut(&snow, RIM_ENDS, true), land, 1.0, land.surface()),
+        (cut(&snow, RIM_ENDS, false), Paint::Snow, RIM_TINT, Surface::Snowpack),
+        (cut(&snow, RIM_ENDS, true), land, 1.0, lies(land)),
     ] {
         for i in 1..piece.len().max(2) - 1 {
             for c in [piece[0], piece[i], piece[i + 1]] { m.corner_on(c.0, c.1, paint, c.2 * tint, surface) }
@@ -185,7 +190,7 @@ pub fn ground(c: &Chunk) -> Built {
             for t in [[(i, k), (i, k + 1), (i + 1, k)], [(i + 1, k + 1), (i + 1, k), (i, k + 1)]] {
                 let corners = t.map(|(i, k)| (at(i, k), normal(i, k), shade(i, k)));
                 if wet { shore(&mut b.lit, corners, paint); continue }
-                let (paint, tint, surface) = if ice { (ICE.0, ICE.1, Surface::Ice) } else { (paint, 1.0, paint.surface()) };
+                let (paint, tint, surface) = if ice { (ICE.0, ICE.1, Surface::Ice) } else { (paint, 1.0, lies(paint)) };
                 for (at, n, light) in corners {
                     b.lit.corner_on(at, n, paint, light * tint, surface);
                 }

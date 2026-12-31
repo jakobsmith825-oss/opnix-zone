@@ -56,7 +56,7 @@ impl Bot {
         if play.pages_open() {
             self.page += 1;
             if self.page == READS / 2 { d.nav.step = Some(oz_input::hands::Direction::Down) }
-            if self.page % READS == 0 { self.holds("ESC", 1) }
+            if self.page.is_multiple_of(READS) { self.holds("ESC", 1) }
             return;
         }
         self.page = 0;
@@ -73,7 +73,7 @@ impl Bot {
         d.mouse += Vec2::new(-off.x, -off.y) * TURNS / super::MOUSE;
         if foe.is_some() && off.length() < NEAR_ENOUGH + 0.05 {
             match h.life.hand {
-                Hand::Gun(_) if self.n % 7 == 0 => self.holds("MOUSE1", 2),
+                Hand::Gun(_) if self.n.is_multiple_of(7) => self.holds("MOUSE1", 2),
                 Hand::Blade if self.n % 14 == 0 => self.holds("MOUSE1", 3),
                 _ => {}
             }

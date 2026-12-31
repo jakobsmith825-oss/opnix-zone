@@ -42,104 +42,104 @@ pub fn letters(words: &str, paint: P, high: f32, thick: f32) -> BlockModel {
 fn b() -> BlockModel { BlockModel::new() }
 
 /// A place in a chunk to put one in: everything is given from its middle, -z being ahead.
-struct Set<'a> {
-    c: &'a mut Chunk,
-    rng: &'a mut Rng,
-    layer: usize,
-    at: Vec3,
-    yaw: f32,
+pub(super) struct Set<'a> {
+    pub(super) c: &'a mut Chunk,
+    pub(super) rng: &'a mut Rng,
+    pub(super) layer: usize,
+    pub(super) at: Vec3,
+    pub(super) yaw: f32,
 }
 
 impl Set<'_> {
-    fn to(&self, p: Vec3) -> Vec3 {
+    pub(super) fn to(&self, p: Vec3) -> Vec3 {
         self.at + Quat::from_rotation_y(self.yaw) * p
     }
     /// Where the ground is, below a place of the set.
-    fn lay(&self, p: Vec3) -> Vec3 {
+    pub(super) fn lay(&self, p: Vec3) -> Vec3 {
         let q = self.to(p);
         if self.layer == usize::MAX { return q }
         let w = self.c.corner();
         if self.c.layers[self.layer].reach < 30.0 { q } else { Vec3::new(q.x, self.c.height(q.x + w.x, q.z + w.z).max(q.y - p.y - 0.7) + p.y, q.z) }
     }
-    fn put(&mut self, m: &BlockModel, p: [f32; 3], yaw: f32) {
+    pub(super) fn put(&mut self, m: &BlockModel, p: [f32; 3], yaw: f32) {
         let at = self.lay(Vec3::from(p));
         self.c.put(self.layer, m, at, self.yaw + yaw);
     }
-    fn body(&mut self, body: &bodies::Body, s: &Stance, p: [f32; 3], yaw: f32) {
+    pub(super) fn body(&mut self, body: &bodies::Body, s: &Stance, p: [f32; 3], yaw: f32) {
         let m = body.still(s);
         self.put(&m, p, yaw);
         // Whoever does not lie there is walked round.
         if let Some((_, hi)) = m.bounds() && hi.y > UPRIGHT { self.hard(p, [BODY, BODY], hi.y) }
     }
     /// Somebody who had clothes and a name.
-    fn one(&mut self, s: &Stance, p: [f32; 3], yaw: f32) {
+    pub(super) fn one(&mut self, s: &Stance, p: [f32; 3], yaw: f32) {
         let (paint, look) = (self.rng.below(8) as u8, self.rng.below(7) as u32);
         let mut n = bodies::person(paint, look);
         // The light has gone out of them.
         for l in &mut n.limbs { for p in &mut l.model.parts { if p.paint == P::Glow { p.paint = P::Dark } } }
         self.body(&n, s, p, yaw);
     }
-    fn child(&mut self, s: &Stance, p: [f32; 3], yaw: f32) {
+    pub(super) fn child(&mut self, s: &Stance, p: [f32; 3], yaw: f32) {
         let mut n = bodies::person(self.rng.below(8) as u8, 2);
         n.size = 0.62;
         self.body(&n, s, p, yaw);
     }
-    fn husk(&mut self, s: &Stance, p: [f32; 3], yaw: f32) {
+    pub(super) fn husk(&mut self, s: &Stance, p: [f32; 3], yaw: f32) {
         let n = bodies::of(Kind::Husk, self.rng.below(4) as u32);
         self.body(&n, s, p, yaw);
     }
-    fn lamp(&mut self, p: [f32; 3], rgb: [f32; 3], power: f32, reach: f32, flickers: bool) {
+    pub(super) fn lamp(&mut self, p: [f32; 3], rgb: [f32; 3], power: f32, reach: f32, flickers: bool) {
         let at = self.lay(Vec3::from(p)) + self.c.corner();
         self.c.lamps.push(Lamp { at, rgb, power, reach, flickers });
     }
-    fn hard(&mut self, p: [f32; 3], half: [f32; 2], tall: f32) {
+    pub(super) fn hard(&mut self, p: [f32; 3], half: [f32; 2], tall: f32) {
         let at = self.lay(Vec3::from(p)) + self.c.corner();
         self.c.turned(at - Vec3::Y * 0.1, Vec2::from(half), tall + 0.1, self.yaw);
     }
-    fn hold(&mut self, p: [f32; 3], kind: Holds, least: Rare) {
+    pub(super) fn hold(&mut self, p: [f32; 3], kind: Holds, least: Rare) {
         let at = self.lay(Vec3::from(p)) + self.c.corner();
         self.c.holds.push(Hold { at, kind, locked: false, least });
     }
-    fn page(&mut self, p: [f32; 3]) {
+    pub(super) fn page(&mut self, p: [f32; 3]) {
         let at = self.lay(Vec3::from(p)) + self.c.corner();
         let n = self.rng.below(1 << 15) as u16;
         self.c.pages.push((at, n));
     }
-    fn does(&mut self, s: Station, p: [f32; 3]) {
+    pub(super) fn does(&mut self, s: Station, p: [f32; 3]) {
         let at = self.lay(Vec3::from(p)) + self.c.corner();
         self.c.stations.push((s, at));
     }
-    fn paint(&mut self) -> P {
+    pub(super) fn paint(&mut self) -> P {
         *self.rng.pick(&[P::Rose, P::Petrol, P::Mustard, P::Coral, P::Teal, P::Olive]).unwrap_or(&P::Rose)
     }
-    fn suitcase(&mut self, p: [f32; 3], yaw: f32) {
+    pub(super) fn suitcase(&mut self, p: [f32; 3], yaw: f32) {
         let paint = self.paint();
         self.put(&b().cube(paint, [0.0, 0.27, 0.0], [0.62, 0.46, 0.22]).cube(P::Walnut, [0.0, 0.53, 0.0], [0.2, 0.05, 0.05]).cube(P::Walnut, [-0.18, 0.27, 0.0], [0.05, 0.47, 0.235]).cube(P::Walnut, [0.18, 0.27, 0.0], [0.05, 0.47, 0.235]), p, yaw);
     }
-    fn candle(&mut self, p: [f32; 3]) {
+    pub(super) fn candle(&mut self, p: [f32; 3]) {
         self.put(&b().cylinder(P::Cream, [0.0, 0.07, 0.0], [0.05, 0.14, 0.05]).cone(P::Glow, [0.0, 0.18, 0.0], [0.03, 0.07, 0.03]), p, 0.0);
     }
-    fn sign(&mut self, words: &str, p: [f32; 3], yaw: f32, board: P, ink: P) {
+    pub(super) fn sign(&mut self, words: &str, p: [f32; 3], yaw: f32, board: P, ink: P) {
         let wide = words.len() as f32 * 0.135 + 0.2;
         let m = b().cube(P::Wood, [0.0, 0.6, -0.03], [0.07, 1.2, 0.05]).cube(board, [0.0, 1.32, 0.0], [wide, 0.36, 0.04]).merged(&letters(words, ink, 0.17, 0.026), [0.0, 1.32, 0.026]);
         self.put(&m, p, yaw);
     }
 }
 
-fn chair(paint: P) -> BlockModel {
+pub(super) fn chair(paint: P) -> BlockModel {
     b().cube(paint, [0.0, 0.46, 0.0], [0.42, 0.05, 0.42]).cube(paint, [0.0, 0.78, 0.19], [0.42, 0.5, 0.05]).cube(P::Iron, [-0.18, 0.22, -0.18], [0.04, 0.44, 0.04]).cube(P::Iron, [0.18, 0.22, -0.18], [0.04, 0.44, 0.04]).cube(P::Iron, [-0.18, 0.22, 0.18], [0.04, 0.44, 0.04]).cube(P::Iron, [0.18, 0.22, 0.18], [0.04, 0.44, 0.04])
 }
-fn deck_chair(cloth: P) -> BlockModel {
+pub(super) fn deck_chair(cloth: P) -> BlockModel {
     b().segment(P::Wood, [-0.3, 0.0, 0.5], [-0.3, 1.0, 0.5], 0.05).segment(P::Wood, [0.3, 0.0, 0.5], [0.3, 1.0, 0.5], 0.05).segment(cloth, [0.0, 0.35, -0.45], [0.0, 0.95, 0.48], 0.06).cube(cloth, [0.0, 0.62, 0.0], [0.56, 0.04, 1.1]).rotated([-33.0, 0.0, 0.0]).segment(P::Wood, [-0.3, 0.0, -0.5], [-0.3, 0.5, 0.3], 0.05).segment(P::Wood, [0.3, 0.0, -0.5], [0.3, 0.5, 0.3], 0.05)
 }
-fn table(paint: P, w: f32, d: f32) -> BlockModel {
+pub(super) fn table(paint: P, w: f32, d: f32) -> BlockModel {
     let (x, z) = (w / 2.0 - 0.08, d / 2.0 - 0.08);
     b().cube(paint, [0.0, 0.74, 0.0], [w, 0.05, d]).cube(paint, [-x, 0.36, -z], [0.06, 0.72, 0.06]).cube(paint, [x, 0.36, -z], [0.06, 0.72, 0.06]).cube(paint, [-x, 0.36, z], [0.06, 0.72, 0.06]).cube(paint, [x, 0.36, z], [0.06, 0.72, 0.06])
 }
-fn pram(paint: P) -> BlockModel {
+pub(super) fn pram(paint: P) -> BlockModel {
     b().cube(paint, [0.0, 0.62, 0.0], [0.42, 0.3, 0.72]).cube(paint, [0.0, 0.88, 0.2], [0.44, 0.3, 0.34]).segment(P::Iron, [-0.18, 0.7, -0.36], [-0.18, 1.0, -0.62], 0.03).segment(P::Iron, [0.18, 0.7, -0.36], [0.18, 1.0, -0.62], 0.03).cube(P::Iron, [0.0, 1.0, -0.62], [0.4, 0.04, 0.04]).cylinder(P::Iron, [0.24, 0.2, 0.25], [0.4, 0.03, 0.4]).rotated([0.0, 0.0, 90.0]).cylinder(P::Iron, [-0.24, 0.2, 0.25], [0.4, 0.03, 0.4]).rotated([0.0, 0.0, 90.0]).cylinder(P::Iron, [0.24, 0.2, -0.25], [0.4, 0.03, 0.4]).rotated([0.0, 0.0, 90.0]).cylinder(P::Iron, [-0.24, 0.2, -0.25], [0.4, 0.03, 0.4]).rotated([0.0, 0.0, 90.0])
 }
-fn bear() -> BlockModel {
+pub(super) fn bear() -> BlockModel {
     b().shard(P::Oak, [0.0, 0.12, 0.0], [0.2, 0.24, 0.18]).shard(P::Oak, [0.0, 0.29, 0.0], [0.17, 0.16, 0.16]).shard(P::Oak, [-0.07, 0.37, 0.0], [0.06, 0.06, 0.05]).shard(P::Oak, [0.07, 0.37, 0.0], [0.06, 0.06, 0.05]).shard(P::Oak, [-0.09, 0.05, -0.1], [0.09, 0.09, 0.16]).shard(P::Oak, [0.09, 0.05, -0.1], [0.09, 0.09, 0.16]).cube(P::Dark, [0.0, 0.29, -0.08], [0.09, 0.02, 0.02])
 }
 
@@ -514,7 +514,7 @@ const WALLS: [&str; 26] = [
 pub(super) fn free(c: &Chunk, at: Vec2, room: f32) -> bool {
     let w = c.corner();
     let p = at + Vec2::new(w.x, w.z);
-    c.solids.iter().all(|s| s.min.x > p.x + room || s.max.x < p.x - room || s.min.z > p.y + room || s.max.z < p.y - room) && c.holds.iter().all(|h| Vec2::new(h.at.x, h.at.z).distance(p) > room + 0.6)
+    c.solids.iter().all(|s| s.min.x > p.x + room || s.max.x < p.x - room || s.min.z > p.y + room || s.max.z < p.y - room) && c.holds.iter().all(|h| Vec2::new(h.at.x, h.at.z).distance(p) > room + 0.6) && !super::finds::taken(c, p, room)
 }
 
 /// Puts what there is to be come across into a chunk that is finished otherwise.

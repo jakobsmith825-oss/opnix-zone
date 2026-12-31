@@ -113,7 +113,8 @@ pub fn smithy(ui: &mut Ui, desk: &mut Desk, g: &mut Game, s: Slot) -> (String, S
     for n in 0..ROWS {
         let at = [LEFT, TOP + 13 + n as i32 * 26, LEFT_W, 24];
         let did = ui.spot(PLACE + n as u32, at, false, true);
-        if did.on { desk.place = n }
+        // A pointer goes over other places on its way to the parts: with it, one is opened by a click.
+        if did.on && (did.accept || ui.said.step.is_some() || ui.said.scroll != 0 || ui.said.at.is_none()) { desk.place = n }
         let open = desk.place == n;
         ui.plate(at, did.on);
         if open && !did.on { ui.c.rect(at[0], at[1], 2, at[3], AMBER) }
