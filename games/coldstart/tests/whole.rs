@@ -63,7 +63,8 @@ fn drawn(g: &Game) {
     use glam::Vec3;
     let at = g.hero.at;
     println!("at {at:.2} blocked {:?} vel {:?} ground {} crouch {} laden {}", g.places.blocked(at + Vec3::Y * 0.02, 0.3, 1.78), g.hero.vel, g.hero.on_ground, g.hero.crouch, g.hero.laden());
-    // Where feet get to from here, in steps of half a metre, with a jump where it takes one.
+    // Where feet get to from here, in steps of half a metre (`HOP=0.46` without a jump), with a jump where it takes one.
+    let far = |n: &str, usual: i32| std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(usual);
     let half = |v: f32| (v * 2.0).round() as i32;
     let mut been = std::collections::HashMap::from([((half(at.x), half(at.y), half(at.z)), at)]);
     let mut open = vec![at];
@@ -71,17 +72,16 @@ fn drawn(g: &Game) {
         if been.len() > 60_000 { break }
         for d in [glam::Vec2::X, glam::Vec2::NEG_X, glam::Vec2::Y, glam::Vec2::NEG_Y] {
             let want = glam::Vec2::new((half(p.x) as f32) * 0.5 + d.x * 0.5, half(p.z) as f32 * 0.5 + d.y * 0.5);
-            for step in [0.46, 1.2] {
+            for step in [0.46, number("HOP", 1.2) as f32] {
                 let (mut q, _) = g.places.walk(p, want - glam::Vec2::new(p.x, p.z), 0.3, if step > 1.0 { 1.2 } else { 1.78 }, step);
                 q.y = g.places.support(q + Vec3::Y * 0.1, 0.24, 0.46);
                 let k = (half(q.x), half(q.y), half(q.z));
-                if p.y - q.y < 6.0 && q.y > at.y - 0.4 && been.insert(k, q).is_none() { open.push(q) }
+                if p.y - q.y < 6.0 && q.y > at.y - far("LOW", 1000) as f32 - 0.4 && been.insert(k, q).is_none() { open.push(q) }
             }
         }
     }
     let (lo, hi) = been.values().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.y), a.1.max(p.y)));
     println!("gets to {} places, from {lo:.1} to {hi:.1} up", been.len());
-    let far = |n: &str, usual: i32| std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(usual);
     for z in -far("WIDE", 24)..=far("WIDE", 24) {
         let mut line = String::new();
         for x in -far("WIDE", 24)..=far("WIDE", 24) {
@@ -110,6 +110,28 @@ fn looks_like() {
     let k = g.places.at(at).unwrap().clone();
     println!("throne {:?} gates {:?}", k.throne, k.gates.iter().enumerate().filter(|k| k.1.mid.distance(at) < 8.0).map(|(n, k)| (n, k.door, k.mid, k.half, g.places.shut(coldstart::sim::world::chunk_of(at), n as u16))).collect::<Vec<_>>());
     drawn(&g);
+    // `CUT=1`: along two lines through it, how high the floor is, and what is in the way of whom.
+    if std::env::var("CUT").is_ok() {
+        for along in [glam::Vec3::X, glam::Vec3::Z] {
+            for n in -16..=16 {
+                let p = g.hero.at + along * n as f32 * 0.25;
+                let floor = g.places.support(p + glam::Vec3::Y * 0.3, 0.1, 0.46);
+                let q = glam::Vec3::new(p.x, floor + 0.02, p.z);
+                let tall = (4..13).map(|n| n as f32 * 0.25).take_while(|t| g.places.blocked(q, 0.02, *t).is_none()).last();
+                println!("{:.2} {:.2}: floor {floor:.2} head {tall:?} thin {:?} wide {:?} on STEP {:?}", p.x, p.z, g.places.blocked(q, 0.02, 1.78), g.places.blocked(q, 0.3, 1.78), g.places.blocked(q + glam::Vec3::Y * 0.46, 0.3, 1.3));
+            }
+        }
+    }
+    // `BY="x,y,z x,y,z"`: how far a stride gets from each of these, to every side.
+    for t in std::env::var("BY").unwrap_or_default().split(' ') {
+        let t: Vec<f32> = t.split(',').filter_map(|p| p.parse().ok()).collect();
+        if let [x, y, z] = t[..] {
+            for d in [glam::Vec2::X, glam::Vec2::NEG_X, glam::Vec2::Y, glam::Vec2::NEG_Y] {
+                let w = glam::Vec2::new((x + d.x).round(), (z + d.y).round());
+                println!("from {x},{y},{z} to {w}: {:.3?} floor {:.2}", g.places.walk(glam::Vec3::new(x, y, z), w - glam::Vec2::new(x, z), 0.3, 1.78, 0.46), g.places.support(g.places.walk(glam::Vec3::new(x, y, z), w - glam::Vec2::new(x, z), 0.3, 1.78, 0.46).0 + glam::Vec3::Y * 0.1, 0.24, 0.46));
+            }
+        }
+    }
     for t in std::env::var("TO").unwrap_or_default().split(' ') {
         let t: Vec<f32> = t.split(',').filter_map(|p| p.parse().ok()).collect();
         if let [x, y, z] = t[..] {

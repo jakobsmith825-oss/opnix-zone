@@ -125,6 +125,28 @@ fn the_train_warns_whoever_is_ahead_of_it() {
     assert_eq!(hears(&mut g, 60 * 10, Cue::TrainHorn, &Input::default()), 0);
 }
 
+/// Whoever got onto the rails was struck by each wagon in turn, a few times a second, and was dead before they
+/// could turn the wheel.
+#[test]
+fn a_train_strikes_a_car_once_and_not_with_every_wagon() {
+    let mut g = field();
+    let (front, _) = train::near(g.hero.at, g.clock).next().expect("a train");
+    let to = Vec3::new(front.x, 0.4, front.z + 30.0);
+    g.move_to(to);
+    let mut c = Car::new(9002, CarKind::Hatch, to, 0.0, 1.0);
+    c.seats[0] = Some(0);
+    g.cars.push(c);
+    g.hero.seat = Some((9002, 0));
+    let mut struck = 0;
+    for _ in 0..60 * 4 {
+        // Straight back onto the rails, whatever happens.
+        if let Some(c) = g.cars.iter_mut().find(|c| c.id == 9002) { c.at.x += (front.x - c.at.x).clamp(-0.1, 0.1) }
+        g.step(&Input::default());
+        struck += g.news.drain(..).filter(|n| matches!(n, News::Hurt { .. })).count();
+    }
+    assert!((1..=2).contains(&struck), "struck {struck} times");
+}
+
 #[test]
 fn the_one_at_the_top_is_there_once_and_comes_back() {
     let great = |g: &Game| g.foes.iter().filter(|f| f.alive() && matches!(f.kind, Kind::Foreman | Kind::Concierge)).map(|f| f.at).collect::<Vec<_>>();

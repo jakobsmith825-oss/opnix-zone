@@ -26,6 +26,9 @@ pub fn find(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks:
     find_within(places, from, to, wide, tall, breaks, MOST)
 }
 
+/// Metres to the side at which a narrow place is tried as well.
+const SQUEEZES: f32 = 0.33;
+
 /// The same with more patience: `most` places are looked at. Up a whole tower it takes thousands.
 pub fn find_within(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks: bool, most: usize) -> Way {
     let wide = wide.min(0.42);
@@ -72,6 +75,10 @@ pub fn find_within(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, 
             let place = |k: f32| { let q = Vec2::new(g.mid.x, g.mid.z) + across * k; Vec3::new(q.x, at.y, q.y) };
             let (before, mut past) = (place(side * 0.8), place(-side * 0.8));
             if places.blocked(before + Vec3::Y * STEP, wide * 0.6, tall - STEP).is_some() { continue }
+            // One may be near it with a wall in between, as on a stair that goes up beside the door.
+            let to_it = Vec2::new(before.x - at.x, before.z - at.z);
+            let (got, _) = places.walk(at, to_it, wide * 0.6, tall, STEP);
+            if Vec2::new(got.x - before.x, got.z - before.z).length() > 0.3 { continue }
             past.y = places.support(past + Vec3::Y * 0.5, wide * 0.6, STEP);
             if places.blocked(past + Vec3::Y * 0.05, wide * 0.6, tall - 0.3).is_some() { continue }
             let what = What::Gate(here, n);
@@ -94,7 +101,21 @@ pub fn find_within(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, 
             let (mut p, hit) = places.walk(at, by, wide, tall, STEP);
             let mut more = 1.0;
             let mut through = None;
-            let short = Vec2::new(p.x, p.z).distance(want) > 0.3;
+            let mut short = Vec2::new(p.x, p.z).distance(want) > 0.3;
+            // Stairs and gaps are often no wider than somebody and a hand, and seldom lie on whole metres:
+            // straight on from here, or a little to either side.
+            if short && !matches!(hit, Some(What::Gate(..) | What::Placed(..))) {
+                let side = Vec2::new(d.y.abs(), d.x.abs());
+                let now = (Vec2::new(at.x, at.z) - want).dot(side);
+                for aside in [now, SQUEEZES, -SQUEEZES] {
+                    let to = want + side * aside;
+                    let line = |p: Vec2| Vec3::new(p.x, at.y, p.y);
+                    if !places.looks_free(line(to - d), line(to), wide) { continue }
+                    let (lined, _) = places.walk(at, side * (aside - now), wide, tall, STEP);
+                    let (q, _) = places.walk(lined, to - Vec2::new(lined.x, lined.z), wide, tall, STEP);
+                    if Vec2::new(q.x, q.z).distance(to) < 0.05 { (p, short) = (q, false); more += (aside - now).abs(); break }
+                }
+            }
             if short {
                 match hit {
                     Some(What::Gate(c, n)) if breaks => {
@@ -184,5 +205,62 @@ mod tests {
             }
         }
         assert!(tried > 3 && found * 4 >= tried * 3, "{found} of {tried}");
+    }
+
+    /// Looks it takes at most up two floors, or up all of a tower.
+    const UP_A_TOWER: usize = 14_000;
+
+    #[test]
+    fn stairs_that_lie_between_whole_metres_are_found() {
+        // On the seventh floor of a tower in the first world feet got to the roof, and no way did.
+        let mut places = Places::new(1);
+        let from = Vec3::new(425.94, 22.54, -108.85);
+        let c = super::super::world::chunk_of(from);
+        let up = places.chunk(c).throne.expect("somebody sits up there");
+        let way = find_within(&places, from, up, 0.3, 1.78, true, UP_A_TOWER);
+        let ends = way.points.last().copied().unwrap_or(from);
+        assert!(way.through.is_some() || ends.distance(up) < 2.6, "it ends at {ends}, and not at {up}");
+    }
+
+    #[test]
+    fn a_door_behind_a_wall_is_not_gone_to() {
+        // On this stair the way led to a door on the other side of its wall, and whoever was upstairs stayed there.
+        let mut places = Places::new(1);
+        let from = Vec3::new(369.0, 3.34, -1710.0);
+        places.chunk(super::super::world::chunk_of(from));
+        let way = find_within(&places, from, Vec3::new(390.0, 0.0, -1710.0), 0.3, 1.78, true, UP_A_TOWER);
+        let ends = way.points.last().copied().unwrap_or(from);
+        if let Some(What::Gate(c, n)) = way.through {
+            let g = gate_at(&places, c, n).expect("it is there");
+            let eye = ends + Vec3::Y * 1.6;
+            assert!(places.sees(eye, eye + (g - eye) * 0.85), "it ends at {ends}, before {g}");
+        }
+    }
+
+    /// How many towers have a way from the street to the roof, and how long it takes to find.
+    #[test]
+    #[ignore = "a survey"]
+    fn there_is_a_way_up_every_tower() {
+        let (mut all, mut found, mut looks) = (0, 0, std::time::Duration::ZERO);
+        for seed in 1..4_u64 {
+            let mut places = Places::new(seed);
+            let d = places.world.downtown;
+            for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+                let c = d + IVec2::new(x, z);
+                let chunk = places.chunk(c);
+                let Some(up) = chunk.throne else { continue };
+                let Some(g) = chunk.gates.iter().filter(|g| g.door && g.out != Vec3::ZERO).min_by(|a, b| a.mid.distance(up).total_cmp(&b.mid.distance(up))) else { continue };
+                for n in 0..chunk.gates.len() { places.changed.entry(c).or_default().gates.insert(n as u16, super::super::places::Shut { open: true, broken: true, boards: 0, health: 0.0 }); }
+                let from = g.mid + g.out - Vec3::Y * g.half.y;
+                let t = std::time::Instant::now();
+                let way = find_within(&places, from, up, 0.3, 1.78, true, 60_000);
+                looks += t.elapsed();
+                all += 1;
+                let ends = way.points.last().copied().unwrap_or(from);
+                if ends.distance(up) < 2.6 { found += 1 } else { println!("seed {seed} {c}: from {from} to {up} it ends at {ends}") }
+            }
+        }
+        println!("{found} of {all} towers, {looks:?}");
+        assert_eq!(found, all);
     }
 }

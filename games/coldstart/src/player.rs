@@ -69,6 +69,13 @@ const TOPS_AGAIN: u32 = 3;
 const DRIVES_FROM: f32 = 520.0;
 const CAR_NEAR: f32 = 45.0;
 const GETS_OUT: f32 = 48.0;
+/// Metres from the middle of the longest one to its door, and one more.
+const CAR_LONG: f32 = 6.0;
+
+/// Metres from home, for each ember, from which it is worth the way back at once.
+const GOES_HOME: f32 = 900.0;
+/// Metres to the side in which a train is waited for.
+const WAITS_FOR_TRAIN: (f32, f32) = (4.0, 20.0);
 
 /// What it plays for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,6 +191,10 @@ pub struct Player {
     thinks: u32,
     /// Who is fought right now, of what level, with how much health, and how far off.
     foe_was: Option<(crate::data::foes::Kind, u8, f32, f32)>,
+    /// Who is after it just now, for telling whom it fell to.
+    around: String,
+    /// The last few blows it had: when, and how much of its health they took.
+    blows: Vec<(f64, f32)>,
     clock: f64,
     /// The errands there were, and what became of them.
     pub ledger: Vec<Entry>,
@@ -195,6 +206,8 @@ pub struct Player {
     slow: f32,
     crashes: u32,
     pub drove: f32,
+    /// Seconds it was where it wanted to be, and nothing came of it.
+    idles: f32,
     rung: Option<u32>,
     tops: HashMap<[i32; 2], u32>,
     /// What was pressed last.
@@ -217,7 +230,7 @@ fn eyes_on(from: Vec3, to: Vec3) -> Vec2 {
 
 impl Player {
     pub fn new(plan: Plan, seed: u64) -> Self {
-        Self { plan, story: Vec::new(), paid: Vec::new(), deaths: 0, rng: Rng::new(seed ^ 0x9_1a7e), look: Vec2::ZERO, want: Vec2::ZERO, walk: Walk::default(), doing: None, since: 0.0, let_be: HashMap::new(), seen: HashMap::new(), page: None, boards: HashMap::new(), shopped: HashMap::new(), tapped: 9.0, ate: 9.0, threw: 9.0, at_whom: None, steps_to: Vec2::ZERO, side: 1.0, fired: false, rests: 0.0, thinks: 0, foe_was: None, clock: 0.0, last: Input::default(), ledger: Vec::new(), road: Vec::new(), along: 0, trip: None, backs: 0.0, slow: 0.0, crashes: 0, drove: 0.0, rung: None, tops: HashMap::new() }
+        Self { plan, story: Vec::new(), paid: Vec::new(), deaths: 0, rng: Rng::new(seed ^ 0x9_1a7e), look: Vec2::ZERO, want: Vec2::ZERO, walk: Walk::default(), doing: None, since: 0.0, let_be: HashMap::new(), seen: HashMap::new(), page: None, boards: HashMap::new(), shopped: HashMap::new(), tapped: 9.0, ate: 9.0, threw: 9.0, at_whom: None, steps_to: Vec2::ZERO, side: 1.0, fired: false, rests: 0.0, thinks: 0, foe_was: None, around: String::new(), blows: Vec::new(), clock: 0.0, last: Input::default(), ledger: Vec::new(), road: Vec::new(), along: 0, trip: None, backs: 0.0, slow: 0.0, crashes: 0, drove: 0.0, idles: 0.0, rung: None, tops: HashMap::new() }
     }
 
     /// Asked for with `COLDSTART_BOT=story`.
@@ -233,6 +246,8 @@ impl Player {
             match n {
                 News::Opens(p) => self.page = Some(*p),
                 News::Moved => { self.walk = Walk::default(); self.doing = None }
+                News::Hurt { through, .. } => { self.blows.push((self.clock, *through)); if self.blows.len() > 7 { self.blows.remove(0); } }
+                News::Down => { let (now, driving) = (self.clock, self.trip.is_some() && !self.road.is_empty()); let blows: Vec<String> = self.blows.iter().map(|b| format!("{:.0} {:.1}s", b.1, now - b.0)).collect(); self.says(format!("FELL TO {} BLOWS {} DRIVING {driving}", self.around, blows.join(", "))) }
                 News::Died => { self.deaths += 1; self.says("DIED") }
                 News::Paid { tokens, words } => {
                     if let Some(e) = self.ledger.iter_mut().find(|e| e.paid.is_none() && e.name == *words) { e.paid = Some(self.clock) } self.paid.push(words.clone()); self.says(format!("PAID {tokens} FOR {words}")) }
@@ -287,6 +302,11 @@ impl Player {
             return;
         }
         if g.hero.seat.is_some() { self.drives(g, i); return }
+        if self.thinks.is_multiple_of(15) {
+            let mut all: Vec<(crate::data::foes::Kind, u8, i32)> = g.foes.iter().filter(|f| f.alive() && f.hunts() && f.at.distance(g.hero.at) < 30.0).map(|f| (f.kind, f.level, f.at.distance(g.hero.at) as i32)).collect();
+            all.sort_by_key(|k| k.2);
+            self.around = format!("{all:?}, {} PATCHES, {:?}", g.hero.life.bag.has(Stuff::Patch), g.phase());
+        }
         self.body(g);
         if let Some(p) = self.page.take() { self.reads(g, p) }
         if self.fights(g, i) { return }
@@ -490,9 +510,17 @@ impl Player {
             return;
         }
         match d {
-            Doing::Errand(_, at, near) | Doing::Go(at, near, _) => if self.walks(g, at, near, i) && matches!(d, Doing::Go(_, _, ROOF)) {
-                self.tops.insert(chunk_of(at).to_array(), g.day());
-            },
+            Doing::Errand(_, at, near) | Doing::Go(at, near, _) => if self.walks(g, at, near, i) {
+                if matches!(d, Doing::Go(_, _, ROOF)) { self.tops.insert(chunk_of(at).to_array(), g.day()); }
+                // There, and nothing comes of it.
+                self.idles += 1.0 / STEPS as f32;
+                if self.idles > PATIENCE {
+                    let near: Vec<String> = g.foes.iter().filter(|f| f.alive() && f.at.distance(g.hero.at) < 6.0).map(|f| format!("{:?} {:?} AT {:.2} IN {:?} QUEST {:?}", f.kind, f.mood, f.at, g.places.blocked(f.at + Vec3::Y * 0.05, f.kind.facts().wide * 0.8, f.kind.facts().tall * 0.8), f.quest)).collect();
+                    self.says(format!("NOTHING HAPPENS AT {:.2} {d:?}: {near:?}", g.hero.at));
+                    self.let_be.insert(d.key(), self.clock + f64::from(LET_BE));
+                    (self.idles, self.doing) = (0.0, None);
+                }
+            } else { self.idles = (self.idles - 0.25 / STEPS as f32).max(0.0) },
             Doing::Take(id, at) => self.uses(g, at, |t| matches!(t, Thing::Drop(n) if *n == id), i),
             Doing::Open(c, n, at) => self.uses(g, at, |t| matches!(t, Thing::Hold(a, b) if (*a, *b) == (c, n)), i),
             Doing::Talk(c, n, at) => self.uses(g, at + Vec3::Y * 1.3, |t| matches!(t, Thing::Person(a, b) if (*a, *b) == (c, n)), i),
@@ -535,7 +563,7 @@ impl Player {
     fn goes_on(&self, g: &Game, d: &Doing) -> bool {
         let at = g.hero.at;
         !self.is_let_be(d) && match d {
-            Doing::Car(id, to) => g.cars.iter().any(|c| c.id == *id && c.runs() && c.at.distance(*to) < 3.0),
+            Doing::Car(id, to) => g.cars.iter().any(|c| c.id == *id && c.runs() && c.at.distance(*to) < CAR_LONG),
             Doing::Answer(id, _) => g.events.iter().any(|e| e.id == *id && e.waits()),
             Doing::Take(id, _) => g.drops.iter().any(|k| k.id == *id && k.age < 1.0e6),
             Doing::Go(to, _, LIES) => g.drops.iter().any(|k| k.at.distance(*to) < 0.3 && k.age < 1.0e6) && to.distance(at) < 24.0,
@@ -588,6 +616,10 @@ impl Player {
         if self.slow > 1.4 { (self.slow, self.backs) = (0.0, 1.5); self.crashes += 1 }
         i.go.x = (-off * 2.2).clamp(-1.0, 1.0);
         let likes = if off.abs() > 0.7 { 5.0 } else if off.abs() > 0.3 { 10.0 } else { 19.0 };
+        // The train goes first.
+        let ahead = flat(c.yaw);
+        let train = crate::sim::world::train::near(c.at, g.clock).any(|(m, _)| { let d = xz(m - c.at); d.x * ahead.x > 0.0 && (WAITS_FOR_TRAIN.0..WAITS_FOR_TRAIN.1).contains(&d.x.abs()) && (-45.0..22.0).contains(&d.y) });
+        if train && ahead.x.abs() > 0.4 { i.brake = if pace > 0.6 { 1.0 } else { 0.0 }; self.slow = 0.0; return }
         if pace < likes { i.gas = 1.0 } else if pace > likes + 3.0 { i.brake = 0.7 }
     }
 
@@ -615,7 +647,7 @@ impl Player {
         // The fire, with what belongs in it.
         let embers = bag.has(Stuff::Ember);
         let home = crate::sim::ember::HEARTH;
-        if embers > 0 && (at.distance(home) < 700.0 || g.chapter >= WALKED) && let Some(d) = free(Doing::Go(home, 3.6, "THE FIRE"), self) { return Some(d) }
+        if embers > 0 && (at.distance(home) < GOES_HOME * f32::from(embers) || g.chapter >= WALKED) && let Some(d) = free(Doing::Go(home, 3.6, "THE FIRE"), self) { return Some(d) }
         // In the ring until it is over, and once a day into it, when there is nothing else left to win a piece of the sun with.
         let day = g.day();
         if g.bout.is_some() { return Some(Doing::Go(crate::sim::pit::MIDDLE, 6.0, "THE RING")) }
