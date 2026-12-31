@@ -213,6 +213,8 @@ pub enum Ask {
     Dig { at: Vec3 },
     /// One of the two wheels of a vault.
     Wheel { at: Vec3 },
+    /// A hand on one of the things to come across.
+    Touch { at: Vec3 },
     /// The stake is paid.
     Dice { at: Vec3 },
     Firework { at: Vec3 },
@@ -495,6 +497,19 @@ pub struct WorldSave {
     pub boarded: Boarded,
     /// Who will call again, and why.
     pub owed: Vec<super::encounters::Owed>,
+}
+
+impl WorldSave {
+    /// For one from before the land was made differently: the same numbers in a chunk are other cupboards,
+    /// lamps, heaps and pages now, so what is known of those is forgotten. What people built, boarded up and
+    /// stashed stays, and so do vaults and masts, which have numbers of their own.
+    pub fn after_the_land_changed(&mut self) {
+        for (_, c) in &mut self.changed {
+            c.opened.retain(|n, _| *n >= super::pastime::VAULT);
+            for list in [&mut c.dark, &mut c.cleared, &mut c.taken] { list.clear() }
+        }
+        self.changed.retain(|(_, c)| *c != Changed::default());
+    }
 }
 
 /// What the boards under the outermost one of a door or window hold, the lowest first: by chunk and gate.
@@ -1255,6 +1270,7 @@ impl Game {
             Ask::Fish { at, well } => self.casts(who, at, well),
             Ask::Dig { at } => self.digs_up(who, at),
             Ask::Wheel { at } => self.turns_wheel(who, at),
+            Ask::Touch { at } => self.is_touched(who, at),
             Ask::Dice { at } => self.stakes(who, at),
             Ask::Firework { at } => self.lights_firework(at),
             Ask::Table(says) => self.at_table(who, says),

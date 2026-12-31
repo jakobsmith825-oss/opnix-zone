@@ -49,6 +49,10 @@ cargo run --release -p coldstart
 * **Three things to do each day**, shared by all, and a reward that grows with days in a row.
 * **Wave, dance, sit down, hold up a hand** for a friend to clap: hold the button that points things out,
   and turn the wheel over with the one that fires.
+* **Fifty-six places to find on the way**, a different lot of them in each land: a lighthouse far from the
+  sea, a ship in the snow, a giant that lay down, a drive-in where they still wait for the film. The large
+  ones are seen by their lights through the fog. Nearly all have something to light, ring, open, read or ride,
+  and one can go up most of the tall ones; from the fire lookout a rope takes you down again.
 * **Seventy-four things that can happen** on the way: some are what they look like.
 * **And thirty-eight that have rules of their own**: a house that walks by and sits down when you stand
   still, a bus that has not stopped for nine years, somebody small who counts to ten, a tune on four bells
@@ -133,6 +137,14 @@ Whatever flies, looks or strikes asks `Game::line`, `Game::sees` or `Game::betwe
 in its way: they know cars and the train too, where `Places::ray` and `Places::sees` know only what stands
 still. What goes off calls `Game::breaks`, so that glass, doors, walls and cars near it feel it.
 `tests/sense.rs` holds what stops what, and that hiding, fires, fuel and turrets do what is said of them.
+
+`COLDSTART_TOUR` goes from place to place in one run, for many pictures (see `tours` in `src/client/dev.rs`).
+
+The places to find are each a line in `src/data/finds.rs` (where, how much room, what a hand on it does and
+gives), a scene in `src/sim/sights.rs`, and, if something of it moves, a few lines in `src/client/finds.rs`.
+`tests/places.rs` goes to all of them, touches them, and comes away again; with
+`cargo test -p coldstart --test places where_they -- --ignored --nocapture` it lists where one of each is.
+`tests/strolls.rs` walks 288 km and measures how far one goes before something new shows.
 
 `tests/loose.rs` plays too: it runs into everything in many worlds, and nobody may get stuck or end up
 inside a wall, and what is seen must be hard.

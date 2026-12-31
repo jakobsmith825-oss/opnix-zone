@@ -5,6 +5,7 @@ pub mod bodies;
 pub mod costumes;
 pub mod cues;
 pub mod encounters;
+pub mod finds;
 pub mod fits;
 pub mod foes;
 pub mod guns;

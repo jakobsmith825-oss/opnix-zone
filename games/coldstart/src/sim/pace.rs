@@ -116,6 +116,7 @@ impl Game {
         self.pace.walked.retain(|w| ones.iter().any(|o| o.who == w.who));
         if self.known.len() > self.pace.known { let at = self.known.last().map(|k| k.at); if let Some(c) = at { let mid = (c.as_vec2() + 0.5) * CHUNK; self.worth_telling(Vec3::new(mid.x, 0.0, mid.y)) } }
         self.pace.known = self.known.len();
+        self.finds_are_enough(&ones);
         let mut due = None;
         for o in &ones {
             let calm = !self.fights(o.who, o.at);
