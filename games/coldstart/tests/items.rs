@@ -149,7 +149,7 @@ fn everything_has_a_name_that_fits() {
         if let Item::Fit { fit, .. } = i { read(&fit.about(), WIDEST); assert!(fit.is_real()) }
         if let Item::Gun { seed, loaded, .. } = i { let g = seed.build(); assert!(g.stats.mag > 0 && loaded == g.stats.mag && g.stats.damage.is_finite() && g.stats.damage > 0.0 && g.stats.interval > 0.0 && g.stats.reload > 0.0, "{}", g.name) }
     }
-    for m in Maker::ALL { read(m.facts().name, 96); read(m.facts().says, WIDEST) }
+    for m in Maker::ALL { read(m.facts().name, 120); read(m.facts().says, WIDEST) }
     for e in Element::REAL { read(e.name(), 96) }
     for c in &COATS { read(c.name, 120) }
     for c in &CHARMS { read(c.0, 140) }
