@@ -20,10 +20,11 @@ const STEEPEST: f32 = 1.15;
 /// Metres off from which there is anything of it to see.
 const FIRST_SEEN: f32 = 9000.0;
 /// Columns across and rows up.
-const ACROSS: usize = 96;
-const UP: usize = 14;
-/// Drawn after all else in the sky (see `sky::SKY_FIRST`).
-const AFTER_SKY: f32 = -990.0;
+const ACROSS: usize = 180;
+const UP: usize = 40;
+/// Drawn after all else in the sky (see `sky::SKY_FIRST`) and before what is in the world. What is drawn when goes
+/// by the middle of a mesh, and that of this one is far before the eye or behind it: hence so much room.
+const AFTER_SKY: f32 = -600.0;
 /// Seconds from one flash in it to the next, about.
 const FLASHES: f32 = 5.5;
 
@@ -42,14 +43,16 @@ fn shape(part: Part) -> Mesh {
     let corner = |i: usize, k: usize| {
         let (s, v) = (i as f32 / ACROSS as f32, k as f32 / UP as f32);
         let a = (s - 0.5) * std::f32::consts::PI * 0.985;
-        // Its top is torn, like smoke.
-        let top = 0.72 + 0.5 * fbm(61, s * 19.0, 0.0, 4);
-        let y = (v * 1.06 - 0.06) * top * a.cos();
+        let y = (v * 1.06 - 0.06) * a.cos();
+        // Its top billows, large and small, and smoke hangs before it.
+        let top = 0.52 + 0.55 * fbm(61, s * 7.0, 0.0, 3) + 0.22 * (fbm(63, s * 30.0, v * 7.0, 4) - 0.5);
+        let thick = 1.0 - smooth(((v - top + 0.10) / 0.16).clamp(0.0, 1.0));
+        let rolls = fbm(67, s * 22.0 + 0.8 * fbm(68, s * 9.0, v * 4.0, 2), v * 9.0, 4);
         let ink = match part {
-            Part::Dark => [0.0014, 0.0012, 0.0018, 1.0 - smooth(((v - 0.72) / 0.28).clamp(0.0, 1.0))],
+            Part::Dark => { let k = 0.0012 + 0.020 * (rolls - 0.35).max(0.0) * (0.4 + 0.6 * v); [k * 1.25, k, k * 1.2, thick] }
             Part::Glow => {
-                let t = (fbm(71, s * 26.0, v * 3.0, 4) - 0.5).max(0.0) * 2.0 * (1.0 - v).powf(0.7) * (v * 6.0).min(1.0);
-                [t, t * 0.16, t * 0.06, 1.0]
+                let t = ((rolls - 0.42).max(0.0) * 3.2).powi(2) * (1.0 - v / 0.75).max(0.0).powf(1.3) * thick;
+                [t, t * 0.13, t * 0.05, 1.0]
             }
         };
         let far = if part == Part::Glow { 0.99 } else { 1.0 };
@@ -72,7 +75,17 @@ fn glows(now: f32) -> f32 {
     let n = (now / FLASHES).floor();
     let into = now - n * FLASHES - oz_core::noise::hash3(n as i32, 3, 9) * (FLASHES - 1.0);
     let flash = if into > 0.0 { (-into * 6.0).exp() * (0.6 + 0.4 * (into * 60.0).sin()) } else { 0.0 };
-    0.16 + 0.05 * (now * 0.7).sin() + flash * 1.6
+    0.5 + 0.15 * (now * 0.7).sin() + flash * 3.0
+}
+
+/// How much of the light in the air is left where somebody stands before it: what is near it is dim long
+/// before it is dark.
+pub fn dims(g: &crate::sim::Game) -> f32 {
+    /// Metres from which it begins to, and how much it takes in the end.
+    const DIMS_FROM: f32 = 1500.0;
+    const DIMS: f32 = 0.82;
+    let (comes, went) = black::off(g.clock, g.hero.at);
+    1.0 - DIMS * smooth((1.0 - comes.min(went) as f32 / DIMS_FROM).clamp(0.0, 1.0))
 }
 
 pub fn stands(time: Res<Time>, play: Res<Play>, mut parts: Query<(&Part, &mut Transform, &mut Visibility, &MeshMaterial3d<StandardMaterial>)>, mut materials: ResMut<Assets<StandardMaterial>>) {
