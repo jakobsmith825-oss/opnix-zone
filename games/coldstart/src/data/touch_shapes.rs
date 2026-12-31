@@ -206,7 +206,7 @@ pub fn over(what: T, look: u32, open: bool) -> Option<BlockModel> {
 /// Whether anything does: asked of everything near in every picture, so it must not cost a model.
 #[must_use]
 pub fn is_over(what: T, open: bool) -> bool {
-    open && matches!(what, T::Fridge | T::Cabinet | T::Drawers | T::Letterbox | T::Candle | T::GraveLight | T::OldLamp | T::Jukebox | T::MusicBox | T::NumberRadio)
+    open && matches!(what, T::Fridge | T::Cabinet | T::Drawers | T::Letterbox | T::Candle | T::GraveLight | T::OldLamp | T::Jukebox | T::MusicBox | T::NumberRadio | T::Radio)
 }
 
 fn laid_over(what: T, look: u32, open: bool) -> Option<BlockModel> {

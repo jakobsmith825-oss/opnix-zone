@@ -25,6 +25,8 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 const SMALL_SEEN: f32 = 30.0;
 const SEEN: f32 = 75.0;
 const SMALL: f32 = 0.3;
+/// How much of what it says in the table a television throws into the room: it is one lamp of the room, not the sun.
+const LIGHTS_ROOM: f32 = 0.5;
 /// Metres from which the screen of a machine moves.
 const SCREEN_SEEN: f32 = 16.0;
 /// How near to a mirror one sees oneself in it.
@@ -178,7 +180,7 @@ pub fn draw(g: &Game, easel: &mut Easel, meshes: &mut Assets<Mesh>, shines: &mut
             let Some((rgb, power, reach)) = row.glow.filter(|_| s.on || always_lit(t.what)).or((t.what == Touchy::PhoneBox).then_some(([1.0, 0.9, 0.7], 0.35, 5.0))) else { continue };
             if t.what == Touchy::Signals { continue }
             // What is on the screen is what lights the room.
-            if t.what == Touchy::Television { let (rgb, k) = super::tv::light(Show::on(s.turn), g.clock); shines.push(Shine { at: t.out(Vec3::new(-0.06, 0.8, 0.75)), rgb, power: power * k, reach }); continue }
+            if t.what == Touchy::Television { let (rgb, k) = super::tv::light(Show::on(s.turn), g.clock); shines.push(Shine { at: t.out(Vec3::new(-0.06, 0.8, 0.75)), rgb, power: power * k * LIGHTS_ROOM, reach }); continue }
             // Flames breathe, tubes stutter, screens flicker.
             let k = match row.moves { Moves::Burns => 0.86 + 0.14 * (now * 11.0 + n as f32).sin() * (now * 7.3).sin(), Moves::Lights => 0.8 + 0.2 * (now * 5.0).sin(), Moves::Screen => 0.75 + 0.25 * (now * 13.0 + n as f32).sin() * (now * 3.1).sin(), _ => 1.0 };
             shines.push(Shine { at: aim + Quat::from_rotation_y(t.yaw) * Vec3::Z * if matches!(row.moves, Moves::Burns) { 0.0 } else { 0.35 }, rgb, power: power * k, reach });

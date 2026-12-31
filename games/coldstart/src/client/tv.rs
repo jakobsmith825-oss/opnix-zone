@@ -206,6 +206,6 @@ pub fn light(show: Show, clock: f64) -> ([f32; 3], f32) {
     let cut = 0.82 + 0.18 * chance((clock * 1.7) as i32, 5, 5);
     match show {
         Show::Weather => ([0.5, 0.75, 1.0], cut), Show::Quiz => ([0.95, 0.5, 1.0], if (t * 2.0) as i32 % 2 == 0 { 1.0 } else { 0.78 }), Show::Shop => ([1.0, 0.8, 0.45], 0.95 + 0.05 * (t * 2.0).sin()),
-        Show::Moth => ([0.5, 0.6, 1.0], if (clock % LINE) / LINE > 0.72 && (clock % LINE) / LINE < 0.8 { 1.5 } else { 0.8 }), Show::Live => ([0.55, 1.0, 0.8], 0.6 * cut), Show::Snow => ([0.8, 0.86, 1.0], 0.65 + 0.35 * chance((clock * 14.0) as i32, 3, 3)),
+        Show::Moth => ([0.5, 0.6, 1.0], if (clock % LINE) / LINE > 0.72 && (clock % LINE) / LINE < 0.8 { 1.5 } else { 0.8 }), Show::Live => ([0.55, 1.0, 0.8], 0.6 * cut), Show::Snow => ([0.8, 0.86, 1.0], 0.8 + 0.2 * chance((clock * 9.0) as i32, 3, 3)),
     }
 }
