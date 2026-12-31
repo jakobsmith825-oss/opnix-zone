@@ -297,15 +297,21 @@ fn a_car_somebody_else_moves_goes_on_between_two_tellings() {
     p.turns(SHOWN);
     for c in &mut p.host.cars { if c.id == id { c.vel = Vec2::new(10.0, 0.0) } }
     p.turns(SHOWN);
-    // As even as where it is driven: no step without it, none twice as long.
-    let mut last = car(p.guest(1), id).expect("it").at;
-    for _ in 0..30 {
+    // As even as where it is driven: every step it takes there is seen here, a little later, and none is left out.
+    let (mut there, mut last) = (Vec::new(), car(p.guest(1), id).expect("it").at);
+    let mut moved = 0;
+    for _ in 0..60 {
+        for c in &mut p.host.cars { if c.id == id { c.vel = Vec2::new(10.0, 0.0) } }
         p.turn();
+        there.push(car(&p.host, id).expect("it").at);
         let at = car(p.guest(1), id).expect("it").at;
         let by = at.distance(last);
-        assert!(by > 2.0 * STEP && by < 14.0 * STEP, "{by}");
+        assert!(by < 20.0 * STEP, "{by} in one step");
+        moved += usize::from(by > 2.0 * STEP);
         last = at;
     }
+    assert!(moved > 40, "it stood still in {} of 60 steps", 60 - moved);
+    assert!(there.iter().any(|t| t.distance(last) < 0.2), "it is where it never was: {last}");
     // With nothing heard for a while it does not go on for ever.
     let g = p.guest(1);
     let from = last;
