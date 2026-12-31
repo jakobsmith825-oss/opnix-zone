@@ -3,7 +3,7 @@
 
 use coldstart::{
     data::{encounters::{Meeting, Where}, stuff::{Stuff, heap}},
-    sim::{Game, Input, body::Life, encounters::Act, game::{Ask, DAY_SECONDS, WorldSave}, pace::{Came, flavour}, world::chunk_of},
+    sim::{Game, Input, bag::Item, body::Life, encounters::Act, game::{Ask, DAY_SECONDS, WorldSave}, pace::{Came, flavour}, world::chunk_of},
 };
 use glam::{IVec2, Vec2, Vec3};
 use std::collections::HashSet;
@@ -60,14 +60,14 @@ fn plays(what: Meeting, fate: u8, begins: usize) -> bool {
         assert!(e.at.is_finite() && e.spots.iter().all(|s| s.is_finite()), "{what:?}");
         let all = g.handles(&e);
         // Beside it, and where it is used if it can be.
-        let to = if all.is_empty() { e.at } else { all[turn % all.len()].at };
+        let to = if what == Meeting::TwoPlates { e.spots[(n / 100) as usize % 2] } else if all.is_empty() { e.at } else { all[turn % all.len()].at };
         let beside = Vec3::new(to.x + 1.0, g.places.support(to + Vec3::Y * 0.4, 0.3, 2.0), to.z);
         if what != Meeting::BehindYou && e.act != Act::Ends { g.hero.at = beside; g.hero.vel = Vec3::ZERO }
         if n % 45 == 44 {
             if let Some(h) = all.get(turn % all.len().max(1)) { g.ask(Ask::Meet { id, n: h.n, paid: h.asks }); turn += 1 }
             let eye = g.hero.eye();
             let up = match what { Meeting::BalloonMan => 2.9, Meeting::AirMail => -0.9, _ => 1.0 };
-            if matches!(what, Meeting::BalloonMan | Meeting::AirMail) || what == Meeting::TenPaces && e.act == Act::Turns { let gun = g.hero.life.guns.iter().flatten().next().expect("somebody has one").seed; g.ask(Ask::Fired { from: eye, to: e.at + Vec3::Y * up, gun }) }
+            if matches!(what, Meeting::BalloonMan | Meeting::AirMail) || what == Meeting::TenPaces && e.act == Act::Turns { let gun = g.hero.life.guns.iter().flatten().find_map(|i| if let Item::Gun { seed, .. } = i { Some(*seed) } else { None }).expect("somebody has one"); g.ask(Ask::Fired { from: eye, to: e.at + Vec3::Y * up, gun }) }
         }
         g.step(&Input::default());
         alone(&mut g);
@@ -169,4 +169,39 @@ fn nobody_walks_long_without_anything() {
         for two in came.windows(2) { assert!(two[0] != two[1] && of(&two[0]) != of(&two[1]) || matches!(two[1], Came::Meeting(Meeting::CallsAgain | Meeting::Rival)), "world {seed}: {two:?}") }
         assert!(came.iter().map(|c| format!("{c:?}")).collect::<HashSet<_>>().len() * 5 >= came.len() * 4, "world {seed}: the same again and again");
     }
+}
+
+#[test]
+fn whoever_drives_is_not_left_alone_either() {
+    use coldstart::sim::{car::Car, chunk::CarKind};
+    // By distance: at this pace more comes along than on foot.
+    const METRES_MOST: f32 = 500.0;
+    let mut g = out_there(8, 100.0, OPEN);
+    let mut car = Car::new(77, CarKind::Pickup, g.hero.at, 0.0, 1.0);
+    car.used = true;
+    g.cars.push(car);
+    g.ask(Ask::Sit { car: 77, seat: 0 });
+    let (mut since, mut longest, mut all, mut last, mut known) = (0.0_f32, 0.0_f32, 0.0_f32, g.pace.came.len(), 0);
+    let mut at = g.hero.at;
+    for n in 0..60 * 150_u32 {
+        // Straight on through everything, as fast as a car goes.
+        at += Vec3::new((n as f32 / 1500.0).sin(), 0.0, (n as f32 / 1500.0).cos()) * 17.0 * STEP;
+        if n % 20 == 0 { let c = chunk_of(at); for x in -2..=2 { for z in -2..=2 { g.places.chunk(c + IVec2::new(x, z)); } } }
+        at.y = g.places.ground(at.x, at.z) + 0.5;
+        g.step(&Input::default());
+        if let Some(c) = g.cars.iter_mut().find(|c| c.id == 77) { c.at = at; c.vel = Vec2::new((n as f32 / 1500.0).sin(), (n as f32 / 1500.0).cos()) * 17.0 }
+        g.hero.at = at;
+        // What is driven through here hurts nobody.
+        g.hero.life.health = g.hero.most();
+        (g.hero.life.charge, g.hero.life.warmth, g.hero.down, g.hero.since_hurt) = (100.0, 100.0, None, 60.0);
+        g.news.clear();
+        // Being hunted is not nothing, and neither is a place nobody has been to.
+        if g.foes.iter().any(|f| f.wild() && f.hunts()) || g.known.len() != known || Game::in_sanctuary(at) { known = g.known.len(); since = 0.0 }
+        g.foes.retain(|f| !f.wild());
+        since += 17.0 * STEP;
+        all += 17.0 * STEP;
+        if g.encounters.iter().any(|e| e.age < STEP * 2.0) || g.pace.came.len() != last { last = g.pace.came.len(); longest = longest.max(since); since = 0.0 }
+    }
+    println!("{all:.0} m, at most {longest:.0} m of nothing: {:?}", g.pace.came);
+    assert!(g.hero.seat.is_some() && longest.max(since) <= METRES_MOST, "{longest} m");
 }

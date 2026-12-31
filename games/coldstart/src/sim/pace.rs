@@ -28,6 +28,8 @@ const INDOORS: f32 = 0.5;
 const MOVES: f32 = 1.0;
 /// A step longer than this is no step: somebody woke up somewhere else.
 const JUMPS: f32 = 60.0;
+/// Each second, and each metre, in a fight takes away so many of those that went by without anything.
+const FIGHT_COUNTS: f32 = 4.0;
 /// Metres within which a hunter makes it a fight, and seconds a wound does.
 const FIGHT_NEAR: f32 = 32.0;
 const FIGHT_FOR: f32 = 5.0;
@@ -123,7 +125,9 @@ impl Game {
             let w = &mut self.pace.walked[k];
             let gone = xz(o.at - w.at).length();
             w.at = o.at;
-            if !calm || o.down || Self::in_sanctuary(o.at) { (w.seconds, w.metres) = (0.0, 0.0); continue }
+            if o.down || Self::in_sanctuary(o.at) { (w.seconds, w.metres) = (0.0, 0.0); continue }
+            // A long fight is as good as anything else that comes; one that was only driven past is not.
+            if !calm { (w.seconds, w.metres) = ((w.seconds - dt * FIGHT_COUNTS).max(0.0), (w.metres - gone.min(JUMPS) * FIGHT_COUNTS).max(0.0)); continue }
             if gone < JUMPS { w.metres += gone }
             w.seconds += dt * if gone < MOVES * dt { STANDING } else if under && !o.rides { INDOORS } else { 1.0 };
             if w.seconds >= secs || o.rides && w.metres >= metres { due = Some(*o) }
