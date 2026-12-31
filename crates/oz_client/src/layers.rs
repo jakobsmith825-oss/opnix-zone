@@ -13,6 +13,8 @@ pub const SCOPE: i32 = -45;
 pub const PLACES: i32 = -43;
 /// Names over heads.
 pub const NAMES: i32 = -42;
+/// Friends' names, over everybody else's.
+pub const FRIENDS: i32 = -41;
 /// Where a vehicle's gun really points.
 pub const GUN_MARK: i32 = -41;
 /// The crosshair, health, ammunition.

@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use oz_sim::{
     objective::letter,
     prelude::*,
-    war::{KITS, WORKS, WarOrder, WorkKind, deploy, deploy_choices, vehicle},
+    war::{KITS, WORKS, WarOrder, WorkKind, deploy, deploy_choices, friends, vehicle},
 };
 
 pub const BUILD: usize = 0;
@@ -26,11 +26,21 @@ const PAGES: [&str; 3] = ["BUILD", "BUY", "MAP AND DEPLOYMENT"];
 const SIDE: f32 = 540.0;
 /// Most places to come back at that the list beside the map has room for.
 const LISTED: usize = 14;
+/// With more than this many in it, the lines that explain them give way.
+const EXPLAINED: usize = 9;
+/// And most friends in it: the others are on the map.
+const FRIENDS_LISTED: usize = 7;
 const DOTS: usize = 128;
+/// How much of a friend's name is on the map.
+const NAME_LETTERS: usize = 10;
 
 /// The line that counts down to coming back.
 #[derive(Component)]
 struct Countdown;
+
+/// A friend on the map, by name: also moved every frame.
+#[derive(Component)]
+struct Friend(u8);
 
 /// Someone (or something) on the map, moved every frame.
 #[derive(Component)]
@@ -61,6 +71,11 @@ fn place(state: &MatchState, map: &Map, team: u8, choice: u16) -> Option<(String
     Some(match choice {
         deploy::AUTO => ("AS NEAR THE FIGHTING AS IS SAFE".into(), "Picked for you each time".into(), base(team)?),
         deploy::HQ => ("HEADQUARTERS".into(), "Always open. The motor pool is here".into(), base(team)?),
+        c if c >= deploy::FRIEND => {
+            let friend = state.roster.iter().find(|r| Some(r.id) == deploy::friend(c))?;
+            let how = if !friend.alive || state.is_downed(friend.id) { "Down right now: as near as is safe" } else if state.war.seat(friend.id).is_some() { "Aboard with them, if a seat is free" } else { "Beside them, unless enemies are on them" };
+            (format!("WITH {}", friend.name), how.into(), base(team)?)
+        }
         c if c >= deploy::CARRIER => {
             let v = state.war.vehicle(c - deploy::CARRIER)?;
             ("TROOP CARRIER".into(), "Beside your side's carrier, wherever it is".into(), v.pos.xz())
@@ -92,7 +107,7 @@ fn actions(
     mut orders: MessageWriter<CommandEvent>,
     // Whether the map has come up for this death, how long ago it was, and what the page showed.
     mut dead: Local<(bool, f32)>,
-    mut last: Local<Option<(u16, u16, bool, Vec<u16>, Vec<(u8, bool)>)>>,
+    mut last: Local<Option<(u16, u16, bool, Vec<u16>, Vec<(u8, bool)>, Vec<(u8, bool, bool)>)>>,
     time: Res<Time>,
 ) {
     let Ok((me, health)) = me.single() else { return };
@@ -125,7 +140,7 @@ fn actions(
         *screen = Screen::None;
         return;
     }
-    let now = (state.war.funds(me.id), state.war.deploy_choice(me.id), alive, deploy_choices(&state, me.team.min(1)), state.obj.points.iter().map(|p| (p.owner, p.contested)).collect::<Vec<_>>());
+    let now = (state.war.funds(me.id), state.war.deploy_choice(me.id), alive, deploy_choices(&state, me.team.min(1)), state.obj.points.iter().map(|p| (p.owner, p.contested)).collect::<Vec<_>>(), friends(&state, me.team, me.id).map(|r| (r.id, r.alive && !state.is_downed(r.id), state.war.seat(r.id).is_some())).collect::<Vec<_>>());
     if last.as_ref() != Some(&now) {
         if last.is_some() {
             dirty.0 = true;
@@ -214,16 +229,22 @@ pub(crate) fn build(
                 body.spawn((Countdown, Text::new(""), TextFont { font_size: FontSize::Px(17.0), ..default() }, TextColor(ui::TEXT)));
                 body.spawn(Node { column_gap: Val::Px(14.0), ..default() }).with_children(|split| {
                     let chosen = state.war.deploy_choice(me.id);
-                    let choices: Vec<u16> = [deploy::AUTO].into_iter().chain(deploy_choices(&state, team)).collect();
+                    let with: Vec<u16> = friends(&state, team, me.id).map(|r| deploy::FRIEND + u16::from(r.id)).collect();
+                    let choices: Vec<u16> = [deploy::AUTO].into_iter().chain(with.iter().copied()).chain(deploy_choices(&state, team)).collect();
+                    // With a long list the headquarters still have their place in it.
+                    let places = LISTED - 2 - with.len().min(FRIENDS_LISTED);
+                    let others = deploy_choices(&state, team).into_iter().filter(|c| *c != deploy::HQ).take(places);
+                    let listed = [deploy::AUTO].into_iter().chain(with.iter().copied().take(FRIENDS_LISTED)).chain(others).chain([deploy::HQ]);
                     // Somewhere that is gone (or lost) is as good as no choice.
                     let chosen = if choices.contains(&chosen) { chosen } else { deploy::AUTO };
                     let act = |c: u16| Act::Order(PlayerCommand::War(WarOrder::Deploy(c)));
                     split.spawn(Node { width: Val::Px(410.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), ..default() }).with_children(|list| {
                         shop_ui::section(list, "WHERE YOU COME BACK");
-                        for c in choices.iter().take(LISTED) {
-                            let Some((name, detail, _)) = place(&state, &map, team, *c) else { continue };
-                            let mark = if *c == chosen { Price::Tag("CHOSEN".into(), ui::GOOD) } else { Price::Tag(String::new(), ui::DIM) };
-                            shop_ui::slim_row(list, order, Item::new(name, mark, act(*c)).detail(detail));
+                        let long = listed.clone().count() > EXPLAINED;
+                        for c in listed {
+                            let Some((name, detail, _)) = place(&state, &map, team, c) else { continue };
+                            let mark = if c == chosen { Price::Tag("CHOSEN".into(), ui::GOOD) } else { Price::Tag(String::new(), ui::DIM) };
+                            shop_ui::slim_row(list, order, Item::new(name, mark, act(c)).detail(if long { String::new() } else { detail }));
                         }
                     });
                     let Some((image, picture)) = images.iter().next() else { return };
@@ -261,6 +282,12 @@ pub(crate) fn build(
                                     flag(v.pos.xz(), "C", TEAM_COLORS[team as usize], Some(c));
                                 }
                             }
+                            for r in friends(&state, team, me.id) {
+                                let c = deploy::FRIEND + u16::from(r.id);
+                                let name: String = r.name.chars().take(NAME_LETTERS).collect();
+                                let button = ui::map_button(sheet, Val::Px(0.0), Val::Px(0.0), &name, crate::compass::friend_color(&settings), c == chosen, Some(act(c)));
+                                sheet.commands().entity(button).insert((Friend(r.id), Visibility::Hidden));
+                            }
                         });
                 });
             }
@@ -275,6 +302,7 @@ fn live(
     players: Query<(&Player, &Transform, &Health, Has<LocalPlayer>)>,
     images: Query<&MinimapImage>,
     mut dots: Query<(&Dot, &mut Node, &mut BackgroundColor, &mut Visibility)>,
+    mut named: Query<(&Friend, &mut Node, &mut Visibility), Without<Dot>>,
     mut lines: Query<&mut Text, With<Countdown>>,
 ) {
     if !matches!(*screen, Screen::Field { page: MAP }) {
@@ -293,14 +321,23 @@ fn live(
         spots.push((t.translation.xz(), Color::srgb(1.0, 0.96, 0.72), 9.0));
     }
     let extent = image.extent;
+    let across = |v: f32| Val::Percent((v + extent) / (2.0 * extent) * 100.0);
+    for (friend, mut node, mut shown) in &mut named {
+        let at = players.iter().find(|(p, _, h, _)| p.id == friend.0 && h.alive()).map(|(_, t, ..)| t.translation.xz());
+        shown.set_if_neq(if at.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+        if let Some(at) = at {
+            crate::hud::set(&mut node.left, across(at.x));
+            crate::hud::set(&mut node.top, across(at.y));
+        }
+    }
     for (dot, mut node, mut color, mut shown) in &mut dots {
         let Some((p, tint, size)) = spots.get(dot.0) else {
             shown.set_if_neq(Visibility::Hidden);
             continue;
         };
         shown.set_if_neq(Visibility::Inherited);
-        crate::hud::set(&mut node.left, Val::Percent((p.x + extent) / (2.0 * extent) * 100.0));
-        crate::hud::set(&mut node.top, Val::Percent((p.y + extent) / (2.0 * extent) * 100.0));
+        crate::hud::set(&mut node.left, across(p.x));
+        crate::hud::set(&mut node.top, across(p.y));
         crate::hud::set(&mut node.width, Val::Px(*size));
         crate::hud::set(&mut node.height, Val::Px(*size));
         crate::hud::set(&mut color.0, *tint);

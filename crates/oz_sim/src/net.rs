@@ -48,7 +48,7 @@ use std::{
     time::Duration,
 };
 
-pub const PROTOCOL: u32 = 46;
+pub const PROTOCOL: u32 = 47;
 /// How long the host remembers someone who dropped, so they can reconnect into the same seat.
 pub const REJOIN_WINDOW: f32 = 600.0;
 /// How far behind the host's clock clients play back remote entities.
@@ -1138,6 +1138,8 @@ pub fn host_receive(
                     Some(seat) if selected.pvp && !selected.hunt => seat.team,
                     // Terrorist hunt: every human is on the squad.
                     _ if selected.hunt || !selected.pvp => 0,
+                    // In a battle friends fight side by side (bots are the rest of both sides).
+                    _ if selected.battle => crate::versus::team_with_friends(everyone.iter().filter(|(_, bot)| !bot).map(|(p, _)| p.team).chain(players.iter().map(|(_, p, ..)| p.team))),
                     _ => crate::versus::team_for_newcomer(everyone.iter().map(|(p, bot)| (p.team, bot)).chain(players.iter().map(|(_, p, ..)| (p.team, false)))),
                 };
                 let seat = Seat { id, name: name.clone(), team };

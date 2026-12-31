@@ -643,7 +643,19 @@ degrees (`oz_core::worldgen::cover`).
   * **Vehicles wait** in the motor pools of both headquarters and at motor posts
     out on the map: one beside a point is for whoever holds that point.
   * **Deploy** from headquarters, any point your team holds, a garrison
-    somebody built or a troop carrier.
+    somebody built, a troop carrier - or **with a friend**: beside them, or in
+    a free seat of what they are in. With enemies on top of them (or if they
+    are down) you come back with another friend, or as near as is safe.
+  * **Friends stay together**: up to eight people who join the same game are on
+    one side (SWITCH TEAM in the lobby still changes that). A friend is a person,
+    not a bot. Friends have a green of their own (white with BLUE / GOLD
+    markers): their name and distance show over them however far away and through
+    walls, they stay on the rim of the minimap when they are beyond it, and
+    their names are on the field map, where a click picks them to deploy with.
+  * **Compass** along the top: headings to call out, the points, friends by name
+    and distance (with an arrow at the end when they are behind you), and what
+    teammates have pinged, with who pinged it. Pings reach 600 m here.
+    It can be switched off under HUD AND MINIMAP.
   * **Supplies** come in with time, faster the more points you hold, and for
     kills, captures and wrecked vehicles. The field menu (B) spends them.
   * **Field works**: sandbags (20), barbed wire (25), tank traps (30), a wall

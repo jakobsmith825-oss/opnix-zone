@@ -29,6 +29,8 @@ const AMMO_PIPS: u8 = 30;
 const SLOTS: u8 = 8;
 const GEAR_PIPS: u8 = 4;
 const BLIPS: u8 = 40;
+/// How far out friends beyond the minimap are kept on it.
+const RIM: f32 = 0.93;
 pub(crate) const RADAR: f32 = 250.0;
 pub(crate) const RADAR_RANGE: f32 = 75.0;
 
@@ -432,7 +434,7 @@ fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<S
         });
 
         // Top centre: the day track (a sun that slides to dusk, then the hostile bar), the beacon, or the scores.
-        hud.spawn(at(Node { width: Val::Percent(100.0), top: Val::Px(16.0), justify_content: JustifyContent::Center, ..default() })).with_children(|top| {
+        hud.spawn((crate::compass::Below::hud(16.0), at(Node { width: Val::Percent(100.0), top: Val::Px(16.0), justify_content: JustifyContent::Center, ..default() }))).with_children(|top| {
             top.spawn(column(6.0, AlignItems::Center)).with_children(|stack| {
                 stack.spawn((Zone::Coop, row(8.0))).with_children(|phase| {
                     number(phase, Num::Day, 18.0, ui::TEXT);
@@ -947,8 +949,17 @@ fn update_shapes(
         let color = ping.by.and_then(|id| state.roster.iter().find(|r| r.id == id)).map_or(AMBER, |r| palette[usize::from(r.team.min(1))]);
         contact(ping.at, color, radar.range, if ping.by.is_some() { 7.0 } else { 9.0 }, true, None);
     }
+    // Friends in a battle, wherever they are: out of range they wait at the rim.
+    let named = |player: &Player| rules.battle && crate::compass::is_friend(player, me);
+    for (other, player, _) in others.iter().filter(|(_, player, health)| health.alive() && named(player)) {
+        let away = other.translation.xz() - here;
+        let near = away.length() < radar.range * RIM;
+        let at = here + away.clamp_length_max(radar.range * RIM);
+        let color = if state.is_downed(player.id) { AMBER } else { crate::compass::friend_color(&settings) };
+        contact(Vec3::new(at.x, 0.0, at.y), color, radar.range, 9.0, true, near.then(|| other.rotation.to_euler(EulerRot::YXZ).0));
+    }
     for (other, player, other_health) in &others {
-        if other_health.alive() && player.id != me.id {
+        if other_health.alive() && player.id != me.id && !named(player) {
             let friend = player.team == me.team;
             let effect = perks[usize::from(player.id)];
             let (ghost, silent) = (matches!(effect, Some(PerkEffect::Ghost)), matches!(effect, Some(PerkEffect::Quiet)));
