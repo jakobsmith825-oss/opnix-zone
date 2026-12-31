@@ -8,7 +8,7 @@ mod player;
 
 use coldstart::{
     data::{cues::Cue, encounters::{Later, Meeting, When, Where}, stuff::{Stuff, heap}},
-    sim::{Game, Input, body::xz, deeds::Thing, encounters::{Act, Encounter, Owed, liar_says, bell_of, swaps, why}, foe::Side, game::STEP, world::Land},
+    sim::{Input, body::xz, deeds::Thing, encounters::{Act, Encounter, Owed, liar_says, bell_of, swaps, why}, foe::Side, game::STEP, world::Land},
 };
 use glam::{IVec2, Vec2, Vec3};
 use player::{Player, in_land};
@@ -226,7 +226,8 @@ fn acts(m: &mut Meets, j: &Job) -> (bool, bool) {
             let q = Vec3::new(q.x, m.p.g.places.ground(q.x, q.y), q.y);
             let hurt = m.p.log.hurt;
             m.until(25.0, "come by", |m| m.n(0) == 1 || m.act() == Act::Over, |p, _| { p.goes(q, 0.6); });
-            if wrong { m.p.waits(1.0); if fate != 1 && fate != 2 && m.p.log.hurt == hurt { m.bad("run over by a bus, and nothing") } if fate == 2 { m.fights(); } return (false, false) }
+            if wrong { m.p.waits(1.0); if fate != 1 && fate != 2 && m.p.log.hurt == hurt { m.bad("run over by a bus, and nothing") }
+            if fate == 2 { m.fights(); } return (false, false) }
             if m.p.log.hurt > hurt && fate != 2 { m.bad("hit by it beside the road") }
             match fate {
                 1 => { if !m.uses(0, 14.0) { return (false, false) } m.looks = Some(m.p.hero()); m.p.waits(4.0); (true, true) }
@@ -306,7 +307,8 @@ fn acts(m: &mut Meets, j: &Job) -> (bool, bool) {
         Auction => {
             m.until(50.0, "begun", |m| m.act() == Act::Begun, |p, e| { p.goes(e.at, 2.0); });
             if wrong { m.until(40.0, "sold", |m| m.act() == Act::Over, |p, e| { p.goes(e.at, 2.0); }); return (false, false) }
-            for _ in 0..12 { if m.act() == Act::Over { break } if !m.uses(0, 12.0) { return (false, false) } m.until(12.0, "answered", |m| m.act() == Act::Over || m.e().is_some_and(|e| e.who.is_none()), |p, _| p.step(Input::default(), None)); }
+            for _ in 0..12 { if m.act() == Act::Over { break }
+                if !m.uses(0, 12.0) { return (false, false) } m.until(12.0, "answered", |m| m.act() == Act::Over || m.e().is_some_and(|e| e.who.is_none()), |p, _| p.step(Input::default(), None)); }
             if !m.p.log.said.iter().any(|s| s.starts_with("SOLD!") && !s.contains("NOT TO YOU")) { m.bad("never sold to one") }
             match fate { 1 => (m.fights(), true), 3 => { m.joined(); (true, false) } _ => (true, true) }
         }

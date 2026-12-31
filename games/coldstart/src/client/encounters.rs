@@ -523,7 +523,7 @@ fn one(st: &mut Stage, s: &Shown) {
                 st.glows(9, key("a tag"), Transform::from_translation(at + bob - Vec3::Y * 0.9), || b().cube(P::Glow, [0.0; 3], [0.12, 0.2, 0.12]));
                 st.thing(6, key("package"), at + bob - Vec3::Y * 1.9, Quat::from_rotation_y(yaw), package);
                 st.lit(at - Vec3::Y * 0.8, WARM, 0.9, 13.0);
-            } else { let falls = e.act == Begun; let turn = if falls { Quat::from_euler(EulerRot::YXZ, e.t * 3.0, e.t * 5.0, 0.0) } else { Quat::from_rotation_y(yaw) }; if falls || !turned { st.thing(6, key("package"), at + Vec3::Y * if falls { -1.0 * (1.0 - (e.t * 2.0).min(1.0)) } else { 0.23 }, turn, package) } st.lit(at + Vec3::Y, WARM, 0.5, 7.0) }
+            } else { let falls = e.act == Begun; let turn = if falls { Quat::from_euler(EulerRot::YXZ, e.t * 3.0, e.t * 5.0, 0.0) } else { Quat::from_rotation_y(yaw) }; if falls || !turned { st.thing(6, key("package"), at + Vec3::Y * if falls { (e.t * 2.0).min(1.0) - 1.0 } else { 0.23 }, turn, package) } st.lit(at + Vec3::Y, WARM, 0.5, 7.0) }
         }
         Meeting::Searchlight => {
             st.stands(0, key("a light tower"), at, 0.0, tower);
