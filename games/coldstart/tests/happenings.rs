@@ -131,9 +131,10 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
                 if p.far(e.at) > 9.0 { for _ in 0..30 { p.goes(e.at, 5.0); } } else { p.waits(0.5) }
             }
             if came < 2 { trouble.push(format!("only {came} come")) }
-            won = p.log.died == 0;
             p.waits(0.5);
-            if won && !p.log.toasts.iter().any(|t| t.starts_with("IT IS DONE")) { trouble.push("held, and nobody says so".into()) }
+            won = p.log.died == 0 && p.log.toasts.iter().any(|t| t.starts_with("IT IS DONE"));
+            // Whoever is driven too far away has lost it, and is told so.
+            if !won && p.log.died == 0 && !p.log.toasts.iter().any(|t| t.starts_with("NOBODY HELD IT")) { trouble.push("held, and nobody says so".into()) }
         }
         Turn::Race => {
             let Some(Stage::Race(_)) = p.g.events.iter().find(|o| o.id == e.id).map(|o| o.stage) else { trouble.push("no race".into()); return done(p, End::Broken, false, trouble, from) };
