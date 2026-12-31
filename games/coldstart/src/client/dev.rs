@@ -38,7 +38,8 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     s.frames += 1;
     if s.frames < 3 { return }
     let _ = &time;
-    if s.done { hold(&name, &mut play); if s.typed > 0 || warmup.is_done() { s.typed += 1; if types(&mut d, s.typed) { if !std::mem::replace(&mut s.asked, true) { s.bot = super::bot::Bot::called() } if let Some(b) = &mut s.bot { b.plays(&mut d, &play) } } } return }
+    if s.done { hold(&name, &mut play); if s.typed > 0 || warmup.is_done() { s.typed += 1; if types(&mut d, s.typed) { if !std::mem::replace(&mut s.asked, true) { s.bot = super::bot::Bot::called() }
+        if let Some(b) = &mut s.bot { b.plays(&mut d, &play) } } } return }
     s.done = true;
     let life = veteran();
     match &*name {
