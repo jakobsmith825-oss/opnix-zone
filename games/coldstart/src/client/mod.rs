@@ -70,6 +70,9 @@ const TITLE_SEED: u64 = 1;
 /// Pixels a page has to have, across and down, to hold what is on it.
 const PAGE: (u32, u32) = (600, 330);
 
+/// Pixels across that have to be left when what is written is made larger, so that nothing meets.
+const LEAST_WIDE: u32 = 400;
+
 /// What is being played, or what is behind the title.
 #[derive(Resource)]
 pub struct Play {
@@ -420,6 +423,14 @@ impl Even {
     }
 }
 
+/// Whether the button that uses things reloads just now, whatever is near. A pad has no button left for
+/// reloading: with the sights up, and something to put into the gun, it is this one.
+fn use_loads(d: &Devices, o: &Options, game: &Game) -> bool {
+    let h = &game.hero;
+    d.is_pad() && o.binds.get(Do::Reload, oz_input::hands::map::Slot::Pad).is_none() && h.down.is_none() && (o.binds.down(d, Do::Aim) || h.arms.aims)
+        && h.gun().is_some_and(|(g, _)| h.loaded() < g.stats.mag && h.life.bag.has(g.ammo) > 0)
+}
+
 /// What the buttons say to the body.
 fn to_body(d: &Devices, o: &Options, game: &Game) -> Input {
     let b = &o.binds;
@@ -440,11 +451,12 @@ fn to_body(d: &Devices, o: &Options, game: &Game) -> Input {
         let brake = d.triggers[0].max(-keys.y).clamp(0.0, 1.0);
         return Input { go: Vec2::new(go.x, 0.0), gas, brake, horn: held(Do::Melee), jump: held(Do::Jump), tap: hit(Do::Use), hold: held(Do::Use), lamp: hit(Do::Lamp), ..Input::default() };
     }
-    let free = d.is_pad() && hit(Do::Use) && game.prompt().is_none();
+    let loads = use_loads(d, o, game);
+    let free = d.is_pad() && hit(Do::Use) && (loads || game.prompt().is_none());
     Input {
         go, run: held(Do::Run), crouch: held(Do::Crouch), jump: hit(Do::Jump), dodge: hit(Do::Dodge), fire: hit(Do::Fire), fire_held: held(Do::Fire), aim: held(Do::Aim), melee: hit(Do::Melee), melee_held: held(Do::Melee), reload: hit(Do::Reload) || free,
         swap: i8::from(hit(Do::Swap)) - (d.scroll.clamp(-1.0, 1.0) as i8), slot: if hit(Do::First) { Some(0) } else if hit(Do::Second) { Some(1) } else if hit(Do::Blade) { Some(2) } else { None },
-        throw: hit(Do::Throw), item: i8::from(hit(Do::ItemNext)), tap: hit(Do::Use), hold: held(Do::Use), lamp: hit(Do::Lamp), ..Input::default()
+        throw: hit(Do::Throw), item: i8::from(hit(Do::ItemNext)), tap: hit(Do::Use) && !loads, hold: held(Do::Use) && !loads, lamp: hit(Do::Lamp), ..Input::default()
     }
 }
 
@@ -814,8 +826,11 @@ fn weigh(o: Res<Options>, w: Res<Worth>, mut eyes: Query<&mut WorldEye>, mut poi
 #[derive(Resource, Default)]
 struct Paper { ui: Ui, letters: Repeat, drag: f32, each: u32 }
 
+/// Keys that do something on a page, whatever they do outside.
+const PAGE_KEYS: [KeyCode; 11] = [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::KeyX, KeyCode::KeyZ, KeyCode::Space, KeyCode::Enter, KeyCode::Delete];
+
 /// What the hands say to a page.
-fn to_page(d: &Devices, paper: &mut Paper, play: &Play, cursor: Option<Vec2>, dt: f32) -> Said {
+fn to_page(d: &Devices, o: &Options, paper: &mut Paper, play: &Play, cursor: Option<Vec2>, dt: f32) -> Said {
     let key = |k| d.hit(Bind::Key(k));
     let pad = |b| d.hit(Bind::Pad(b));
     let mouse = |b| Bind::Mouse(b);
@@ -843,7 +858,9 @@ fn to_page(d: &Devices, paper: &mut Paper, play: &Play, cursor: Option<Vec2>, dt
     // The map is moved by the pixel, a thing is turned by the radian.
     turn = if map { (turn + (shape(d.left, 0.15) + if map { held } else { Vec2::ZERO }) * dt) * 300.0 - if d.down(left) { d.mouse / paper.each.max(1) as f32 } else { Vec2::ZERO } } else { turn * 3.0 + if d.down(left) && at.is_some_and(|p| if matches!(play.open, Some(Open::Smith(_))) { let [x, y, w, h] = smithy::window(paper.ui.c.w); p.0 > x && p.0 < x + w && p.1 > y && p.1 < y + h } else { p.0 > paper.ui.c.w - 212 }) { d.mouse * 0.012 } else { Vec2::ZERO } };
     let zoom = if map { d.scroll.clamp(-1.0, 1.0) + (d.triggers[1] - d.triggers[0]) * dt * 5.0 + (f32::from(u8::from(d.down(Bind::Key(KeyCode::Equal)))) - f32::from(u8::from(d.down(Bind::Key(KeyCode::Minus))))) * dt * 5.0 } else { 0.0 };
-    let again = matches!(play.open, Some(Open::Pack(t)) if t != pages::MAP) && key(KeyCode::Tab) || map && key(KeyCode::KeyM) || play.open.is_some() && (pad(GamepadButton::Start) || pad(GamepadButton::Select));
+    // The key that opened it shuts it, unless that key means something on a page.
+    let shuts = |a| o.binds.get(a, oz_input::hands::map::Slot::Keys).is_some_and(|b| d.hit(b) && matches!(b, Bind::Key(k) if !PAGE_KEYS.contains(&k)));
+    let again = matches!(play.open, Some(Open::Pack(_))) && !play.desk.settings && (shuts(Do::Pack) || map && shuts(Do::Map)) || play.open.is_some() && (pad(GamepadButton::Start) || pad(GamepadButton::Select));
     Said {
         step, scroll: if map { 0 } else { d.scroll.clamp(-1.0, 1.0) as i32 }, accept: enter || key(KeyCode::Space) && !typing || key(KeyCode::KeyE) && !tabs && !typing || pad(GamepadButton::South),
         back: key(KeyCode::Escape) || key(KeyCode::Backspace) && !typing || pad(GamepadButton::East) || d.hit(mouse(MouseButton::Right)) || again,
@@ -878,12 +895,12 @@ fn paper(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Quer
     // As large as a page still fits; what is written while one plays may be larger, or smaller.
     let fits = (wide / PAGE.0).min(high / PAGE.1).max(1);
     let words = o.n(Set::Words);
-    let each = if words == 0 { fits.saturating_sub(1).max(1) } else if words == 2 && !paged { fits + 1 } else { fits };
+    let each = if words == 0 { fits.saturating_sub(1).max(1) } else if words == 2 && !paged && wide / (fits + 1) >= LEAST_WIDE { fits + 1 } else { fits };
     paper.each = each;
     let cursor = w.physical_cursor_position().filter(|_| !d.is_pad());
     let text: Vec<Key> = typed.read().filter(|k| k.state.is_pressed()).map(|k| k.logical_key.clone()).collect();
     let ctrl = d.down(Bind::Key(KeyCode::ControlLeft)) || d.down(Bind::Key(KeyCode::ControlRight)) || d.down(Bind::Key(KeyCode::SuperLeft));
-    let said = if paged { to_page(&d, paper, play, cursor, dt) } else { Said::default() };
+    let said = if paged { to_page(&d, &o, paper, play, cursor, dt) } else { Said::default() };
     let ui = &mut paper.ui;
     ui.tick(dt);
     ui.begin(wide.div_ceil(each) as i32, high.div_ceil(each) as i32, said, page_of(play));

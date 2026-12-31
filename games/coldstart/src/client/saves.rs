@@ -45,6 +45,11 @@ pub fn write(dir: &Path, n: usize, k: &Kept) -> std::io::Result<()> {
     std::fs::rename(new, to)
 }
 
+/// Which life was written down last: the one to go on with.
+pub fn latest(dir: &Path) -> Option<usize> {
+    (0..LIVES).filter_map(|n| Some((std::fs::metadata(path(dir, n)).ok()?.modified().ok()?, n))).max().map(|(_, n)| n)
+}
+
 /// Puts a life aside: it can be had back by hand.
 pub fn forget(dir: &Path, n: usize) -> std::io::Result<()> {
     let _ = std::fs::remove_file(path(dir, n).with_extension("before"));
@@ -54,6 +59,21 @@ pub fn forget(dir: &Path, n: usize) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_goes_on_with_whoever_was_played_last() {
+        use std::time::{Duration, SystemTime};
+        let dir = std::env::temp_dir().join(format!("coldstart-latest-{}", std::process::id()));
+        assert_eq!(latest(&dir), None);
+        let k = Kept { life: Life::new("ROWAN"), world: WorldSave::default() };
+        for n in [0, 2, 4] { write(&dir, n, &k).unwrap() }
+        for (n, ago) in [(0, 50), (2, 10), (4, 90)] {
+            let file = std::fs::File::options().write(true).open(path(&dir, n)).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(ago)).unwrap();
+        }
+        assert_eq!(latest(&dir), Some(2));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_life_comes_back_and_a_broken_file_does_no_harm() {

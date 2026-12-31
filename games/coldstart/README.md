@@ -60,11 +60,13 @@ cargo run --release -p coldstart
 
 ## Getting about
 
-The pack has six pages: gear, stuff, map, self, friends, pages. It opens where you left it; the
-bumpers, Q and E or the number keys change pages, and holding the pack button goes straight to
-the map. On the map one press puts a mark, which everybody sees on the map, the compass, the
+The pack has six pages: gear, stuff, map, self, friends, pages. It opens where you left it, and
+the key that opened it shuts it; the bumpers, Q and E or the number keys change pages, and holding
+the pack button goes straight to the map. On the map one press puts a mark, which everybody sees on the map, the compass, the
 little map and in the world, with a way there by road. Another button leaves a note: loot,
 danger, shelter or a car.
+
+On a pad the button that uses things also reloads, when there is nothing near to use or while you aim.
 
 Every key and button can be changed under **Settings**, and so can shaking, flashes, sway, slow
 moments, rumble and the three volumes. Settings and lives are kept in the user's config folder

@@ -165,6 +165,11 @@ impl Ui {
         if d.accept { self.heard.push(Heard::Accept) }
         d
     }
+    /// The next frame begins at an entry that is not on the page yet.
+    pub fn go_to(&mut self, id: u32) {
+        self.at = id;
+        self.spots.push(Spot { id, at: [0; 4], side: false, seen: false });
+    }
     pub fn deny(&mut self) {
         self.heard.retain(|h| *h != Heard::Accept);
         self.heard.push(Heard::Deny);

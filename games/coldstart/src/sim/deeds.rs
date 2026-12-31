@@ -756,7 +756,10 @@ impl Game {
         self.cue(Cue::Good);
     }
     pub fn refuel(&mut self, car: u32) {
-        let have = self.hero.life.bag.has(Stuff::Fuel).min(10);
+        // No more than there is room for.
+        let room = self.cars.iter().find(|c| c.id == car).map_or(0, |c| (c.kind.facts().tank - c.fuel).ceil().max(0.0) as u16);
+        if room == 0 { self.toast("IT IS FULL"); self.cue(Cue::Deny); return }
+        let have = self.hero.life.bag.has(Stuff::Fuel).min(10).min(room);
         if have == 0 { self.lack(&[heap(Stuff::Fuel, 1)]); return }
         self.hero.life.bag.pay(&[heap(Stuff::Fuel, have)]);
         self.ask(Ask::Refuel { car, litres: f32::from(have) });
