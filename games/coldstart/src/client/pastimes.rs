@@ -158,7 +158,8 @@ pub fn draw(game: &Game, easel: &mut Easel, meshes: &mut Assets<Mesh>, shines: &
                 let hot = if game.mast_held { [0.35, 1.0, 0.85] } else { [1.0, 0.25, 0.15] };
                 shines.push(Shine { at: up, rgb: hot, power: 1.7 + 0.5 * (now * 9.0).sin(), reach: 20.0 });
                 shines.push(Shine { at: foot + Vec3::Y * 2.5, rgb: [1.0, 0.3, 0.18], power: 0.9 + 0.7 * (now * 4.0).sin(), reach: 24.0 });
-                fx.sparks(up, Vec3::Y * 0.6, usize::from(hash3((now * 30.0) as i32, 4, 7) > 0.5) * 2, hot, 3.0);
+                let n = fx.due(dt * 60.0);
+                fx.sparks(up, Vec3::Y * 0.6, n, hot, 3.0);
                 let paint = if game.mast_held { Paint::Aether } else { Paint::Red };
                 for s in 0..4_u8 { let a = f32::from(s) * FRAC_PI_2; let side = Vec3::new(a.cos() - a.sin(), 0.0, a.sin() + a.cos()) * 1.78; easel.light(meshes, key(("mast wakes", s)), key(("cube of", paint)), Transform::from_translation(foot + side + Vec3::Y * 11.0 * k).with_scale(Vec3::new(0.09, (22.0 * k).max(0.1), 0.09)), move || b().cube(paint, [0.0; 3], [1.0; 3])) }
             }

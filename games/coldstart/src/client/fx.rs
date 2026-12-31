@@ -13,6 +13,10 @@ const MOST: [usize; 3] = [500, 1100, 2000];
 const ASH: [usize; 3] = [90, 220, 420];
 /// The box round the eye they fall in, in metres.
 const ASH_BOX: Vec3 = Vec3::new(22.0, 10.0, 22.0);
+/// Metres round somebody under a roof with no ash in it.
+const ROOFED: f32 = 7.0;
+/// How wide a pixel is, about, for each metre off.
+const PIXEL: f32 = 0.0011;
 
 #[derive(Clone, Copy)]
 struct Bit {
@@ -94,19 +98,21 @@ pub struct Fx {
     holes: Vec<(Vec3, Vec3, f32, f32)>,
     rng: Rng,
     owed: f32,
+    /// How far under a roof one is, 0 to 1: the ash near by goes and comes with it.
+    under: f32,
     /// Flashes of light: where, what colour, how bright, and seconds left of how many.
     pub flashes: Vec<(Vec3, [f32; 3], f32, f32, f32)>,
 }
 
 impl Default for Fx {
     fn default() -> Self {
-        Self { bits: Vec::new(), lines: Vec::new(), edges: Vec::new(), ash: Vec::new(), hoops: Vec::new(), pieces: Vec::new(), holes: Vec::new(), rng: Rng::new(77), owed: 0.0, flashes: Vec::new() }
+        Self { bits: Vec::new(), lines: Vec::new(), edges: Vec::new(), ash: Vec::new(), hoops: Vec::new(), pieces: Vec::new(), holes: Vec::new(), rng: Rng::new(77), owed: 0.0, under: 0.0, flashes: Vec::new() }
     }
 }
 
 impl Fx {
     /// Whether to make one this frame, for something that makes `many` a frame on average.
-    fn due(&mut self, many: f32) -> usize {
+    pub fn due(&mut self, many: f32) -> usize {
         let whole = many.floor();
         whole as usize + usize::from(self.rng.chance(many - whole))
     }
@@ -278,7 +284,7 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     for glows in [true, false] {
         let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, oz_engine::art::KEEP_FOR_BOUNDS);
         redraw(&mut mesh, Vec::new(), Vec::new());
-        let m = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, fog_enabled: !glows, cull_mode: None, alpha_mode: if glows { AlphaMode::Add } else { AlphaMode::Blend }, ..default() });
+        let m = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, fog_enabled: !glows, cull_mode: None, alpha_mode: if glows { AlphaMode::Add } else { AlphaMode::Blend }, depth_bias: if glows { 2000.0 } else { 1000.0 }, ..default() });
         commands.spawn((Cloud { glows }, Mesh3d(meshes.add(mesh)), MeshMaterial3d(m), AsItIs, NotShadowCaster, bevy::camera::visibility::NoFrustumCulling, Transform::default()));
     }
 }
@@ -320,6 +326,7 @@ pub fn draw(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, 
     }
     let (right, up) = (eye.turn * Vec3::X, eye.turn * Vec3::Y);
     let roofed = play.game.as_ref().is_some_and(|g| g.hero.roofed);
+    fx.under += (f32::from(u8::from(roofed)) - fx.under) * (1.0 - (-4.0 * dt).exp());
     for (cloud, mesh) in &clouds {
         let Some(mut mesh) = meshes.get_mut(&mesh.0) else { continue };
         let (mut at, mut ink) = (Vec::new(), Vec::new());
@@ -376,15 +383,18 @@ pub fn draw(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, 
                 let (r, u) = (r * *size, u * *size);
                 quad([*at - r, *at - u, *at + r, *at + u], [0.008, 0.007, 0.008, 0.9 * (HOLE_STAYS - age).min(1.0)]);
             }
-            if !roofed || level > 0 {
+            let (under, least) = (fx.under, if level > 0 { 0.0 } else { fx.under });
             for (i, p) in fx.ash.iter().enumerate() {
-                if roofed && p.distance(eye.at) < 7.0 { continue }
+                let d = p.distance(eye.at);
                 let s = 0.009 + 0.006 * ((i * 7) % 5) as f32 / 5.0;
+                // Never thinner than a pixel, or it twinkles: paler instead.
+                let wide = s.max(d * PIXEL);
+                let ink = 0.8 * (s / wide).powi(2) * ((ASH_BOX.x - 1.0 - d) / 5.0).clamp(0.0, 1.0) * ((ASH_BOX.y - (p.y - eye.at.y).abs()) / 2.0).clamp(0.0, 1.0) * ((d - ROOFED * under) / 1.5).clamp(0.0, 1.0) * (1.0 - least);
+                if ink < 0.01 { continue }
                 let a = now * (1.0 + (i % 3) as f32) + i as f32;
-                let (r, u) = ((right * a.cos() + up * a.sin()) * s, (up * a.cos() - right * a.sin()) * s);
+                let (r, u) = ((right * a.cos() + up * a.sin()) * wide, (up * a.cos() - right * a.sin()) * wide);
                 let g = 0.05 + 0.10 * play.grey;
-                quad([*p - r, *p - u, *p + r, *p + u], [g, g * 0.95, g, 0.8]);
-            }
+                quad([*p - r, *p - u, *p + r, *p + u], [g, g * 0.95, g, ink]);
             }
         }
         redraw(&mut mesh, at, ink);

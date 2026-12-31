@@ -96,7 +96,7 @@ time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n
 `play:x,z,yaw,pitch,n` what is played: 1 a race, 2 the range, 3 a mast, 4 a vault, 5 a gesture, 6 dice, 7 something buried, 8 the wheel;
 `tale:x,z,yaw,pitch,n` a scene of the long story). `OPNIX_FRAMES=60,90,120` takes several,
 `COLDSTART_KEYS=DOWN,PAD_SOUTH,RIGHT` goes through a page as a hand would (try it with `smith`, `trade` or
-`gear`), `aimed:x,z,yaw,pitch,sight,charm,paint,0 or 1` puts a rifle in hand, `COLDSTART_DETAIL=0` to `2` sets the detail, and `OPNIX_BENCH=60` times it instead.
+`gear`), `aimed:x,z,yaw,pitch,sight,charm,paint,0 or 1` puts a rifle in hand, `COLDSTART_DETAIL=0` to `2` sets the detail, `COLDSTART_EDGES=1` smooths edges, and `OPNIX_BENCH=60` times it instead.
 
 To play it from the start as anybody does, use `COLDSTART_SHOW=title` with keys, for instance
 `COLDSTART_KEYS='WAIT*8,ENTER,WAIT*8,ENTER,WAIT*8,UP,WAIT*4,ENTER,WAIT*50,LOOK*25,W*70,E'`. `*` holds a key for
