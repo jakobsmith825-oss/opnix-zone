@@ -15,6 +15,7 @@ use super::{
 use crate::data::{
     cues::Cue,
     fits::Fit,
+    foes::Kind,
     guns::GunSeed,
     lore::{CHATTER, RADIO},
     recipes::{Made, Place, RECIPES, Works, board_price},

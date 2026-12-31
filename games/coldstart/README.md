@@ -120,6 +120,11 @@ that it is left alone for a while. A new meeting is an entry in `Meeting` and it
 plays each of them to every end, leaves each of them alone, and walks through several worlds with a watch in
 its hand. `COLDSTART_SHOW=meet:x,z,yaw,pitch,n,fate,seconds,used,metres` shows the n-th of them.
 
+Whatever flies, looks or strikes asks `Game::line`, `Game::sees` or `Game::between` (`src/sim/cover.rs`) what is
+in its way: they know cars and the train too, where `Places::ray` and `Places::sees` know only what stands
+still. What goes off calls `Game::breaks`, so that glass, doors, walls and cars near it feel it.
+`tests/sense.rs` holds what stops what, and that hiding, fires, fuel and turrets do what is said of them.
+
 `tests/loose.rs` plays too: it runs into everything in many worlds, and nobody may get stuck or end up
 inside a wall, and what is seen must be hard.
 

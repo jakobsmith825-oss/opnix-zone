@@ -8,7 +8,7 @@ use super::{
     car::Car,
     director::{Director, Event, Stage},
     foe::{Foe, Side},
-    places::{Changed, Places},
+    places::{Changed, Places, What},
     story::Quest,
     together::{Known, Pinged, Pointed, Note, Noted},
     deeds::Task,
@@ -1305,7 +1305,7 @@ impl Game {
             Tell::Tale(n, beat) => self.tale(n, beat),
             Tell::Events(e) => self.events = e,
             Tell::Encounters(e) => self.encounters = e,
-            Tell::Shoved { at, reach, harm, push } => self.shoved(at, reach, harm, push),
+            Tell::Shoved { at, reach, harm, push } => self.feels_shove(at, reach, harm, push),
             Tell::Shot(s) => self.shots.push(s),
             Tell::Patch(p) => { self.patches.push(p); if p.what == Stuff::Firebomb { self.news.push(News::CueAt(Cue::Burn, p.at)) } }
             Tell::Blast { at, reach, element } => self.news.push(News::Blast { at, reach, element }),

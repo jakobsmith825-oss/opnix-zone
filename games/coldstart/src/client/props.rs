@@ -344,7 +344,7 @@ pub fn event(p: Prop) -> BlockModel {
             let mut m = car(CarKind::Bike, P::Coral, true);
             let (at, r, w) = wheels(CarKind::Bike);
             for p in at { m = super::cover::turned(m, &wheel(r, w), p, Quat::IDENTITY, 1.0) }
-            super::cover::turned(b(), &m, Vec3::new(-0.3, 0.2, 0.0), Quat::from_rotation_z(-1.25), 1.0).shard(P::Grass, [0.3, 0.1, 0.9], [0.3, 0.3, 0.3])
+            super::cover::turned(b(), &m, Vec3::new(-0.3, 0.2, 0.0), Quat::from_rotation_z(-1.25), 1.0).shard(P::Olive, [0.3, 0.1, 0.9], [0.3, 0.3, 0.3])
         }
         Prop::Radio => b().cube(P::Planks, [0.0, 0.2, 0.0], [0.7, 0.4, 0.5]).cube(P::Walnut, [0.0, 0.58, 0.0], [0.56, 0.36, 0.24]).cube(P::Glow, [0.1, 0.66, -0.125], [0.26, 0.07, 0.02]).cube(P::Canvas, [-0.14, 0.55, -0.125], [0.2, 0.22, 0.02]).cube(P::Gold, [0.06, 0.5, -0.14], [0.05, 0.05, 0.04]).cube(P::Gold, [0.18, 0.5, -0.14], [0.05, 0.05, 0.04]).segment(P::Steel, [0.24, 0.74, 0.08], [0.42, 1.5, 0.16], 0.015),
         Prop::Door => b().cube(P::Oak, [-0.52, 1.1, 0.0], [0.1, 2.2, 0.18]).cube(P::Oak, [0.52, 1.1, 0.0], [0.1, 2.2, 0.18]).cube(P::Oak, [0.0, 2.2, 0.0], [1.14, 0.12, 0.18]).cube(P::Teal, [0.0, 1.12, 0.0], [0.92, 2.04, 0.07]).cube(P::Navy, [0.0, 1.6, -0.04], [0.6, 0.7, 0.02]).cube(P::Navy, [0.0, 0.62, -0.04], [0.6, 0.7, 0.02]).cube(P::Gold, [0.36, 1.08, -0.07], [0.06, 0.06, 0.1]).cube(P::Glow, [0.0, 0.06, 0.0], [0.92, 0.05, 0.05]).cube(P::Concrete, [0.0, 0.02, -0.35], [1.1, 0.05, 0.5]),

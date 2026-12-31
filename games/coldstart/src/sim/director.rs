@@ -376,7 +376,8 @@ impl Game {
             let spot = Vec3::new(p.x, y, p.y);
             if self.places.at(spot).is_none() || self.places.at(spot).is_some_and(|k| k.home(spot + Vec3::Y * 0.5).is_some() || k.people.len() > 3) || self.places.blocked(spot + Vec3::Y * 0.4, 0.8, 1.6).is_some() || Self::in_sanctuary(spot) { continue }
             if self.witnessed(spot) { continue }
-            let what = (0..DRAWS).map(|_| pick(road, self.rng.unit())).find(|w| fits(*w) && (!HAPPENINGS[*w].night || self.phase().curfew()))?;
+            let curfew = self.phase().curfew();
+            let what = (0..DRAWS).map(|_| pick(road, self.rng.unit())).find(|w| fits(*w) && (!HAPPENINGS[*w].night || curfew))?;
             self.begin_event(what, spot, None);
             return Some(what);
         }

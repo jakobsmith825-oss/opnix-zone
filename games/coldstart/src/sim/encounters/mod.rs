@@ -556,7 +556,7 @@ impl Game {
         for id in near { self.struck_by(super::game::Whose::Foe(0), &super::game::Blow { foe: id, harm: harm * 5.0, shake: 9.0, element: crate::data::stuff::Element::None, takes: false, push: xz(push), head: false, at, blade: false }) }
     }
     /// What this machine's hero feels of it.
-    pub(super) fn shoved(&mut self, at: Vec3, reach: f32, harm: f32, push: Vec3) {
+    pub(super) fn feels_shove(&mut self, at: Vec3, reach: f32, harm: f32, push: Vec3) {
         const HIGH: f32 = 2.4;
         let h = &mut self.hero;
         if h.down.is_some() || h.seat.is_some() || xz(h.at - at).length() > reach || (h.at.y - at.y).abs() > HIGH { return }

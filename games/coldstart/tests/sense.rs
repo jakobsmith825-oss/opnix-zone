@@ -215,7 +215,8 @@ fn a_flat_battery_has_no_horn_and_lamps_do_not_burn_for_ever() {
     g.step(&horn);
     assert!(g.cars[0].honks || honks(&g));
     g.cars[0].parts[BATTERY] = 0.0;
-    g.step(&horn);
+    // What was heard of it before dies away first.
+    for _ in 0..180 { g.step(&horn) }
     assert!(!g.cars[0].honks);
     assert!(g.hero.noise < 40.0, "{}", g.hero.noise);
     // Left standing with the lamps on.
