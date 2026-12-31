@@ -32,7 +32,7 @@ pub const ASKS: usize = 200;
 /// How many come along with somebody.
 pub(super) const FRIENDS: usize = 2;
 /// Litres that are poured into a tank at once.
-const POURED: f32 = 10.0;
+const POURED: f32 = 150.0;
 /// Metres a second at which a car can be sent off by another.
 const SHOVES: f32 = 20.0;
 /// The most a board asks anybody to do for tokens.
@@ -129,6 +129,7 @@ impl Game {
             // Shot at from far off as well.
             Ask::Dent { car: id, part, by } if usize::from(part) < 4 && self.cars.iter().any(|c| c.id == id && near(c.at, SHOT)) => Ask::Dent { car: id, part, by: within(by, 0.0, 0.5)? },
             Ask::Refuel { car: id, litres } if car(id) => Ask::Refuel { car: id, litres: within(litres, 0.0, POURED)? },
+            Ask::Pump { car: id } if car(id) => Ask::Pump { car: id },
             Ask::Service { car: id } if self.service_price(id).is_some() => Ask::Service { car: id },
             Ask::Hire { at, name } if near(at, REACH) && self.foes.iter().filter(|f| f.side == super::foe::Side::Friend).count() < FRIENDS => Ask::Hire { at, name: short(name) },
             Ask::Accept { mut quest } if ok(quest.at) => {
@@ -139,7 +140,7 @@ impl Game {
                 Ask::Accept { quest }
             }
             Ask::Raise { who: down, on, more } if !on || near(self.of(down), REACH) => Ask::Raise { who: down, on, more },
-            Ask::Shows(mut all) => { all.truncate(super::shows::SHOWS_MOST); all.retain(|s| s.is_sound(from, SHOT) || s.is_sound(now, SHOT)); Ask::Shows(all) }
+            Ask::Shows(mut all) => { all.truncate(super::others::SHOWS_MOST); all.retain(|s| s.is_sound(from, SHOT) || s.is_sound(now, SHOT)); Ask::Shows(all) }
             Ask::Friend { id } if self.foes.iter().any(|f| f.id == id && f.side == super::foe::Side::Friend && near(f.at, REACH)) => Ask::Friend { id },
             Ask::Ping { at, what } if ok(at) => Ask::Ping { at, what },
             Ask::Mark { at } if at.is_none_or(ok) => Ask::Mark { at },

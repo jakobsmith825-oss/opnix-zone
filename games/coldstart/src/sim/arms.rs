@@ -637,7 +637,7 @@ impl Game {
         if blow.special == Special::Ground {
             let (at, reach) = (at + xz3(ahead) * 1.4, 2.2);
             self.news.push(News::Blast { at, reach, element: Element::None });
-            self.ask(Ask::Shows(vec![super::shows::Shows::Slam { at, reach }]));
+            self.ask(Ask::Shows(vec![super::others::Shows::Slam { at, reach }]));
         }
         if hit_any {
             self.hero.answer = 0.0;

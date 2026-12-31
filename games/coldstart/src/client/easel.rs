@@ -23,6 +23,7 @@ struct Shown {
     shape: u64,
     entity: Entity,
     now: bool,
+    rim: Option<Entity>,
 }
 
 struct Ask {
@@ -39,6 +40,10 @@ pub struct Easel {
     shown: HashMap<u64, Shown>,
     asks: Vec<Ask>,
     frame: u64,
+    /// Which of them have a line of light round them just now, what that is made of, and the shapes of such lines.
+    pub outlined: std::collections::HashSet<u64>,
+    pub rim: Handle<StandardMaterial>,
+    rims: HashMap<u64, Handle<Mesh>>,
 }
 
 impl Easel {
@@ -61,11 +66,17 @@ impl Easel {
     fn lay(&mut self, meshes: &mut Assets<Mesh>, id: u64, shape: u64, at: Transform, (shadow, whole): (bool, bool), model: impl FnOnce() -> BlockModel) {
         if !at.translation.is_finite() { return }
         let frame = self.frame;
-        self.shapes.entry(shape).or_insert_with(|| {
-            let mut b = Built::default();
-            b.model(&model());
-            (b.meshes().map(|m| m.map(|m| meshes.add(m))), frame)
-        }).1 = frame;
+        let rimmed = self.outlined.contains(&id) && !self.rims.contains_key(&shape);
+        if rimmed || !self.shapes.contains_key(&shape) {
+            let model = model();
+            if rimmed && let Some(m) = super::outline::shell(&model) { self.rims.insert(shape, meshes.add(m)); }
+            self.shapes.entry(shape).or_insert_with(|| {
+                let mut b = Built::default();
+                b.model(&model);
+                (b.meshes().map(|m| m.map(|m| meshes.add(m))), frame)
+            });
+        }
+        if let Some(s) = self.shapes.get_mut(&shape) { s.1 = frame }
         self.asks.push(Ask { id, shape, at, shadow, whole });
     }
 }
@@ -77,6 +88,8 @@ pub fn hang(mut commands: Commands, mut easel: ResMut<Easel>, stage: Res<Stage>,
         if let Some(s) = e.shown.get_mut(&a.id) && s.shape == a.shape {
             s.now = true;
             if let Ok(mut t) = places.get_mut(s.entity) && *t != a.at { *t = a.at }
+            let lit = e.outlined.contains(&a.id);
+            if lit && s.rim.is_none() { s.rim = ring(&mut commands, &e.rims, &e.rim, &a, s.entity) } else if !lit && let Some(r) = s.rim.take() { commands.entity(r).despawn() }
             continue;
         }
         let Some((skins, _)) = e.shapes.get(&a.shape) else { continue };
@@ -88,7 +101,8 @@ pub fn hang(mut commands: Commands, mut easel: ResMut<Easel>, stage: Res<Stage>,
             if a.whole { c.insert(AsItIs); }
             if i == 1 || !a.shadow { c.insert(NotShadowCaster); }
         }
-        if let Some(old) = e.shown.insert(a.id, Shown { shape: a.shape, entity: root, now: true }) { commands.entity(old.entity).despawn() }
+        let rim = if e.outlined.contains(&a.id) { ring(&mut commands, &e.rims, &e.rim, &a, root) } else { None };
+        if let Some(old) = e.shown.insert(a.id, Shown { shape: a.shape, entity: root, now: true, rim }) { commands.entity(old.entity).despawn() }
     }
     e.shown.retain(|_, s| {
         let keep = std::mem::take(&mut s.now);
@@ -100,5 +114,13 @@ pub fn hang(mut commands: Commands, mut easel: ResMut<Easel>, stage: Res<Stage>,
         let old = e.frame - 600;
         let shown: std::collections::HashSet<u64> = e.shown.values().map(|s| s.shape).collect();
         e.shapes.retain(|k, s| s.1 > old || shown.contains(k));
+        let shapes = &e.shapes;
+        e.rims.retain(|k, _| shapes.contains_key(k));
     }
+}
+
+/// The line of light round one of them.
+fn ring(commands: &mut Commands, rims: &HashMap<u64, Handle<Mesh>>, of: &Handle<StandardMaterial>, a: &Ask, root: Entity) -> Option<Entity> {
+    let m = rims.get(&a.shape)?;
+    Some(commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(of.clone()), ChildOf(root), NotShadowCaster, AsItIs)).id())
 }

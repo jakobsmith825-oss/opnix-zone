@@ -335,7 +335,7 @@ fn acts(m: &mut Meets, j: &Job) -> (bool, bool) {
             let hurt = m.p.log.hurt;
             let id = m.id;
             if other { m.until(40.0, "blown out", |m| m.act() == Act::Over, |p, e| dodges(p, e, None)) } else {
-                m.until(40.0, "switched off", |m| m.act() == Act::Over, |p, e| if p.g.prompt().is_some_and(|q| q.what == Thing::Meet(id, 0)) { let at = e.at + Vec3::Y; p.step(Input { tap: true, hold: true, ..Input::default() }, Some(at)); p.step(Input::default(), Some(at)) } else { let near = p.far(e.at) < 2.0; let ring = e.spots.iter().any(|r| p.far(*r) < 3.0); if near && !ring { p.step(Input::default(), Some(e.at + Vec3::Y)) } else { dodges(p, e, Some(e.at)) } })
+                m.until(40.0, "switched off", |m| m.act() == Act::Over, |p, e| if p.g.prompt().is_some_and(|q| q.what == Thing::Meet(id, 0)) { let at = e.at + Vec3::Y; p.step(Input { tap: true, ..Input::default() }, Some(at)); p.step(Input::default(), Some(at)) } else { let near = p.far(e.at) < 2.0; let ring = e.spots.iter().any(|r| p.far(*r) < 3.0); if near && !ring { p.step(Input::default(), Some(e.at + Vec3::Y)) } else { dodges(p, e, Some(e.at)) } })
             };
             if m.p.log.hurt - hurt > 90.0 { m.bad(format!("nobody gets out of the rings: {:.0}", m.p.log.hurt - hurt)) }
             if fate == 2 && !other { m.p.waits(6.0) }
@@ -449,7 +449,7 @@ fn acts(m: &mut Meets, j: &Job) -> (bool, bool) {
             let id = m.id;
             let took = m.until(60.0, "taken", |m| m.act() == Act::Over, |p, e| {
                 let at = e.at + Vec3::Y * if p.far(e.at) < 2.0 { 0.8 } else { 1.2 };
-                if p.g.prompt().is_some_and(|q| q.what == Thing::Meet(id, 0)) { p.step(Input { crouch: true, tap: true, hold: true, ..Input::default() }, Some(at)); p.step(Input { crouch: true, ..Input::default() }, Some(at)); return }
+                if p.g.prompt().is_some_and(|q| q.what == Thing::Meet(id, 0)) { p.step(Input { crouch: true, tap: true, ..Input::default() }, Some(at)); p.step(Input { crouch: true, ..Input::default() }, Some(at)); return }
                 p.step(Input { crouch: true, go: Vec2::Y * if p.far(e.at) > 1.2 { 1.0 } else { 0.0 }, ..Input::default() }, Some(at));
             });
             m.p.peaceful = false;
@@ -692,7 +692,7 @@ fn plays(j: &Job) -> Played {
     if j.manner == Manner::Leaves {
         let id = m.id;
         // Something of it is begun first, if there is anything.
-        for _ in 0..60 * 20 { let Some(e) = m.e().cloned() else { break }; if e.act != Act::Waits || m.p.log.died > 0 { break } let h = m.p.g.handles(&e).into_iter().next(); match h { Some(h) if m.p.g.prompt().is_some_and(|q| q.what == Thing::Meet(id, h.n)) => { m.p.step(Input { tap: true, hold: true, ..Input::default() }, Some(h.at)); m.p.step(Input::default(), None) } _ => { m.p.goes(e.at, 1.4); } } }
+        for _ in 0..60 * 20 { let Some(e) = m.e().cloned() else { break }; if e.act != Act::Waits || m.p.log.died > 0 { break } let h = m.p.g.handles(&e).into_iter().next(); match h { Some(h) if m.p.g.prompt().is_some_and(|q| q.what == Thing::Meet(id, h.n)) => { m.p.step(Input { tap: true, ..Input::default() }, Some(h.at)); m.p.step(Input::default(), None) } _ => { m.p.goes(e.at, 1.4); } } }
         let at = m.at();
         for _ in 0..6 { m.runs(at, 5.0); }
         for _ in 0..450 { if m.e().is_none() || m.p.log.died > 0 { break } m.p.waits(1.0) }

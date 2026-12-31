@@ -19,6 +19,8 @@ const LETS_GO: (f32, f32) = (3.9, 2.4);
 const HURTS: f32 = 0.01;
 /// Seconds somebody has to want to walk away before they do: whoever comes running still has the stick forward.
 const WALKS_OFF: f32 = 0.45;
+/// Seconds within which a second press is only the first once more, and does not stop it.
+const BEGUN: f32 = 0.7;
 /// Seconds after which it is taken for refused.
 const REFUSED: f32 = 1.5;
 
@@ -40,6 +42,13 @@ impl Help {
     /// It begins.
     pub fn new(by: Who, who: Who) -> Self {
         Self { by, who, k: 0.0, more: false, health: 1.0 }
+    }
+    /// Seconds it still takes.
+    pub fn left(&self) -> f32 {
+        (1.0 - self.k) * HELP_SECONDS / self.speed()
+    }
+    fn speed(&self) -> f32 {
+        if self.more { 2.0 } else { 1.0 }
     }
 }
 
@@ -86,14 +95,14 @@ impl Game {
         let on = self.helper(self.me).is_some();
         h.seen |= on;
         h.away = if input.go.length() > 0.4 { h.away + dt } else { 0.0 };
-        let wants = input.jump || input.dodge || input.fire || input.melee || input.throw || h.away > WALKS_OFF || self.hero.down.is_some();
+        let wants = input.jump || input.dodge || input.fire || input.melee || input.throw || (input.tap || input.other) && h.t > BEGUN || h.away > WALKS_OFF || self.hero.down.is_some();
         if wants || h.seen && !on || h.t > REFUSED && !h.seen {
             self.helping = None;
             if wants { self.ask(Ask::Raise { who: self.me, on: false, more: false }) }
             return input;
         }
         self.helping = Some(h);
-        (input.go, input.run, input.aim, input.tap, input.hold) = (glam::Vec2::ZERO, false, false, false, false);
+        (input.go, input.run, input.aim, input.tap, input.other) = (glam::Vec2::ZERO, false, false, false, false);
         input
     }
 
@@ -127,7 +136,7 @@ impl Game {
             let hurt = health < h.health - HURTS;
             h.health = health;
             if hurt || sits || !there(self, h.by) || !there(self, h.who) || !self.is_down(h.who) || self.is_down(h.by) || xz(d).length() > LETS_GO.0 || d.y.abs() > LETS_GO.1 { return false }
-            h.k += dt / HELP_SECONDS * if h.more { 2.0 } else { 1.0 };
+            h.k += dt / HELP_SECONDS * h.speed();
             if h.k >= 1.0 { up.push(*h) }
             h.k < 1.0
         });

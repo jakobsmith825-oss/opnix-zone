@@ -356,7 +356,7 @@ impl Player {
         if next.is_none() && let Some(What::Gate(c, n)) = self.through {
             // A door: it is opened, as anybody would.
             if let Some(mid) = path::gate_at(&self.g.places, c, n) {
-                if self.g.prompt().is_some_and(|p| p.what == Thing::Gate(c, n)) { if self.n.is_multiple_of(20) { (i.tap, i.hold) = (true, true); self.way_age = LOOKS - 0.1 } } else { i.go.y = 0.4 }
+                if self.g.prompt().is_some_and(|p| p.what == Thing::Gate(c, n)) { if self.n.is_multiple_of(20) { i.tap = true; self.way_age = LOOKS - 0.1 } } else { i.go.y = 0.4 }
                 return mid;
             }
         }
@@ -410,9 +410,8 @@ impl Player {
             let p = self.g.prompt().filter(|p| p.what == thing);
             if let Some(p) = p && n > 3 {
                 self.log.prompts.insert(p.tap.clone());
-                (i.tap, i.hold) = (true, true);
+                i.tap = true;
                 self.step(i, Some(at));
-                // Let go of it: what can be held as well is only done then.
                 self.step(Input::default(), Some(at));
                 return Some(p);
             }
@@ -438,7 +437,7 @@ impl Player {
             if read > SURE {
                 let p = self.g.prompt();
                 self.log.prompts.extend(p.iter().map(|p| p.tap.clone()));
-                self.step(Input { tap: true, hold: true, ..Input::default() }, Some(at));
+                self.step(Input { tap: true, ..Input::default() }, Some(at));
                 self.step(Input::default(), Some(at));
                 return p;
             }
@@ -447,13 +446,13 @@ impl Player {
         None
     }
 
-    /// The same, held down: what takes longer.
+    /// The same with the second button, and waits until what it began is done.
     pub fn holds(&mut self, thing: Thing, at: Vec3, seconds: f32) -> Option<Prompt> {
         for _ in 0..(seconds / STEP) as u32 {
             if self.log.died > 0 { return None }
             if self.far(at) > 1.7 { self.goes(at, 1.6); continue }
             let p = self.g.prompt().filter(|p| p.what == thing);
-            if p.is_some() { for _ in 0..60 { self.step(Input { hold: true, ..Input::default() }, Some(at)) } self.step(Input::default(), Some(at)); return p }
+            if p.is_some() { self.step(Input { other: true, ..Input::default() }, Some(at)); for _ in 0..600 { self.step(Input::default(), Some(at)); if self.g.work.is_none() { break } } return p }
             self.step(Input::default(), Some(at));
         }
         None

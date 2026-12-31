@@ -40,7 +40,7 @@ pub fn all_near(g: &mut Game, mid: IVec2, reach: i32) -> Vec<(Spot, Touch)> {
 pub fn stands_before(g: &mut Game, spot: Spot) -> bool {
     let Some(t) = g.touch(spot) else { return false };
     if g.hero.perch.is_some() { g.stands_up() }
-    let aim = g.touch_at(spot, &t);
+    let aim = g.touch_box(spot, &t).at;
     for far in [1.3_f32, 0.9, 1.8, 0.6, 2.2] {
         for turn in 0..12 {
             // From the front first.
@@ -63,11 +63,11 @@ pub fn stands_before(g: &mut Game, spot: Spot) -> bool {
     }
     false
 }
-/// Presses the button, short or long. What was heard.
-pub fn presses(g: &mut Game, long: bool) -> Vec<News> {
+/// Presses the button, or the second one. What was heard.
+pub fn presses(g: &mut Game, second: bool) -> Vec<News> {
     let at = Input { yaw: g.hero.yaw, pitch: g.hero.pitch, ..Input::default() };
     let mut all = Vec::new();
-    for n in 0..if long { 28 } else { 2 } { g.step(&Input { tap: n == 0, hold: true, ..at }); all.append(&mut g.news); }
+    for n in 0..2 { g.step(&Input { tap: n == 0 && !second, other: n == 0 && second, ..at }); all.append(&mut g.news); }
     for _ in 0..12 { g.step(&at); all.append(&mut g.news); }
     all
 }

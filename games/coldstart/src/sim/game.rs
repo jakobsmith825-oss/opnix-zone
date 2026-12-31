@@ -3,7 +3,7 @@
 //! comes of it is told to everybody ([`Tell`]).
 
 use super::{
-    shows::Shows,
+    others::Shows,
     touch::{How, Shared, State},
     bag::Item,
     body::{Hero, Input, Life, TALL, WIDE, xz},
@@ -181,6 +181,8 @@ pub enum Ask {
     Rise,
     Fix { car: u32, part: u8, by: f32 },
     Refuel { car: u32, litres: f32 },
+    /// To the brim, at a pump.
+    Pump { car: u32 },
     /// The whole of it, for tokens.
     Service { car: u32 },
     Answer { event: u32 },
@@ -599,6 +601,10 @@ pub struct Game {
     pub news: Vec<News>,
     pub rng: Rng,
     pub task: Option<Task>,
+    /// What takes a while and goes on by itself.
+    pub work: Option<super::deeds::Work>,
+    /// What the middle of the view was on a moment ago: it is not let go of for something as good.
+    pub(super) looked: Option<super::deeds::Thing>,
     /// What this machine wants from the one that keeps the world, when it is not itself.
     pub asked: Vec<Ask>,
     /// What is to be told, and to whom: nobody in particular means everybody.
@@ -705,7 +711,7 @@ impl Game {
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
             me: 0, keeps: true, places, hero: Hero::new({ let mut life = life; life.put_right(); life }, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), helps: Vec::new(), helping: None, lines: super::far::Lines::default(), shared_to: 0, foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), encounters: Vec::new(), meets_changed: false, pace: super::pace::Pace::default(), owed: save.owed, quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
-            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), seeking: None, ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, drank: 0, stove: None, trades: Vec::new(), touches: HashMap::new(), kept: save.kept, clues: super::secrets::Clues::default(), fiddle: None, fiddled: 0.0, train_struck: 0, lived: super::black::which(save.clock, Vec3::new(32.0, 0.0, 32.0)).max(0) as u32, strolls: std::collections::HashMap::new(), no_room: Vec::new(), brought: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, next_hand: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
+            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, work: None, looked: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), seeking: None, ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, drank: 0, stove: None, trades: Vec::new(), touches: HashMap::new(), kept: save.kept, clues: super::secrets::Clues::default(), fiddle: None, fiddled: 0.0, train_struck: 0, lived: super::black::which(save.clock, Vec3::new(32.0, 0.0, 32.0)).max(0) as u32, strolls: std::collections::HashMap::new(), no_room: Vec::new(), brought: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, next_hand: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         // Before anything is held against the most there can be.
         g.hero.hearth = g.hearth_health();
@@ -970,6 +976,7 @@ impl Game {
         self.pastimes_step(STEP);
         self.ball_step(STEP);
         self.touch_step(STEP);
+        self.shows_step();
         self.secrets_step();
         if self.keeps {
             self.helps_step(STEP);
@@ -1308,6 +1315,7 @@ impl Game {
             Ask::Rise => self.rise(who),
             Ask::Fix { car, part, by } => self.fixed(who, car, part, by),
             Ask::Refuel { car, litres } => self.filled(who, car, litres),
+            Ask::Pump { car } => self.pumped(car),
             Ask::Dent { car, part, by } => self.dent(car, part, by),
             Ask::Service { car } => { if let Some(c) = self.cars.iter_mut().find(|c| c.id == car) { c.used = true; c.parts = [1.0; 4]; c.fuel = c.kind.facts().tank } self.show_car(car) }
             Ask::Answer { event } => self.answer(who, event),

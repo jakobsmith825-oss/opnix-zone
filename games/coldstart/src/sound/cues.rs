@@ -295,6 +295,32 @@ fn cue(c: Cue, take: u32, seed: u32, d: &mut Dice) -> Vec<i16> {
         // A ton of it, rolling aside.
         Cue::Vault => { let mut t = tape(3.4); clang(&mut t, 0.0, 190.0, 0.5, 1.0); t.thump(0.0, (90.0, 38.0), 0.03, 0.14, 1.2); t.put(0.35, 2.4, |s, dice| { let hz = 46.0 + 10.0 * (s * 3.0).sin(); (saw((s * hz).fract(), hz / RATE as f32) * 0.5 + dice.both() * 0.28) * swell(s, 2.4, 0.3, 0.5) }); t.low(1500.0); clang(&mut t, 2.75, 150.0, 0.4, 0.9); t.thump(2.75, (80.0, 34.0), 0.03, 0.16, 1.2).drive(1.4).room(1.8, 0.3); t.done(0.85) }
         // ---- What a hand is laid on ----
+        // A voice out of a small loudspeaker: how it goes up and down is heard, and not what it says.
+        Cue::Telly => {
+            let mut t = tape(1.6);
+            let f = d.range(112.0, 138.0);
+            let mut at = 0.0;
+            while at < 1.25 {
+                let long = d.range(0.1, 0.24);
+                let mouths = [AH, EH, OO, EE, UR];
+                let (from, to) = (mouths[d.range(0.0, 4.99) as usize], mouths[d.range(0.0, 4.99) as usize]);
+                let up = f * d.range(0.85, 1.3);
+                throat(&mut t, at, long, &[(0.0, up), (long, up * 0.88)], &[(0.0, from), (long, to)], 1.0, 0.15, 0.8);
+                at += long + d.range(0.01, 0.07);
+            }
+            t.high(320.0).lift(1400.0, 1.4, 1.2).low(3400.0).drive(1.3);
+            t.done(0.42)
+        }
+        // An audience that was recorded once, and has laughed ever since.
+        Cue::Laugh => {
+            let mut t = tape(2.4);
+            for _ in 0..11 {
+                let (f, at) = (d.range(120.0, 290.0), d.range(0.0, 0.5));
+                for i in 0..d.range(4.0, 8.0) as usize { let k = i as f32; throat(&mut t, at + k * 0.17, 0.11, &[(0.0, f * (1.1 - k * 0.04)), (0.11, f * (0.95 - k * 0.04))], &[(0.0, AH), (0.11, EH)], 1.0, 0.2, 0.3 * (1.0 - k * 0.1)) }
+            }
+            t.high(300.0).low(3600.0).room(0.6, 0.25);
+            t.done(0.4)
+        }
         Cue::Flush => { let mut t = tape(3.2); click(&mut t, 0.0, 700.0, 0.6); t.put(0.05, 2.6, |s, dice| dice.both() * swell(s, 2.6, 0.25, 0.7) * (0.7 + 0.3 * (s * 23.0).sin())); t.low(1900.0).high(180.0).grains(0.4, 2.2, 90, (300.0, 1300.0), (0.004, 0.018), 0.5).room(0.5, 0.2); t.done(0.6) }
         Cue::Hollow => { let mut t = tape(0.9); for at in [0.0, 0.2] { t.thump(at, (190.0, 120.0), 0.01, 0.06, 1.0).ring(at, 164.0, &[(1.0, 1.0, 0.11), (1.9, 0.5, 0.06), (3.2, 0.2, 0.03)], 0.9).air(at, 0.03, (1500.0, 800.0), 0.8, 0.0006, 0.008, 0.4); } t.room(0.9, 0.35); t.done(0.65) }
         Cue::Buzz => { let mut t = tape(1.1); t.put(0.0, 0.9, |s, dice| { let on = if (s * 13.0).fract() < 0.6 || s > 0.5 { 1.0 } else { 0.15 }; saw((s * 100.0).fract(), 100.0 / RATE as f32) * on * swell(s, 0.9, 0.01, 0.2) * 0.5 + dice.both() * 0.05 * on }); t.high(240.0).low(4200.0); click(&mut t, 0.0, 2600.0, 0.5); t.done(0.4) }

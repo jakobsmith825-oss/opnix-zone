@@ -106,8 +106,8 @@ fn steps(g: &mut Game, seconds: f32) {
 /// Does what is asked for with a steady hand.
 fn steady(g: &mut Game) {
     for _ in 0..(60.0 / STEP) as usize {
-        let Some(t) = &g.task else { return };
-        let tap = (t.needle - t.spot).abs() < t.room * 0.3 && t.since > 0.1;
+        if g.task.is_none() && g.work.is_none() { return }
+        let tap = g.task.as_ref().is_some_and(|t| (t.needle - t.spot).abs() < t.room * 0.3 && t.since > 0.1);
         // Whoever is bitten lets go of the work: that is asked for elsewhere.
         g.foes.clear();
         g.step(&Input { tap, ..Input::default() });
@@ -500,7 +500,7 @@ fn whatever_is_worn_can_be_mended_once_and_only_while_it_is_there() {
         g.hero.life.bag.items = vec![i];
         // With nothing to do it with it is not even begun.
         g.begin(Doing::Mend(Slot::Bag(0)));
-        assert!(g.task.is_none());
+        assert!(g.task.is_none() && g.work.is_none());
         says(&mut g, "2 SCRAP MORE");
         g.hero.life.bag.put(heap(Stuff::Scrap, 2));
         g.begin(Doing::Mend(Slot::Bag(0)));
@@ -511,7 +511,7 @@ fn whatever_is_worn_can_be_mended_once_and_only_while_it_is_there() {
         g.hero.life.bag.put(heap(Stuff::Scrap, 2));
         g.begin(Doing::Mend(Slot::Bag(0)));
         says(&mut g, "AS GOOD AS NEW");
-        assert_eq!((g.task.is_none(), g.hero.life.bag.has(Stuff::Scrap)), (true, 2));
+        assert_eq!((g.work.is_none(), g.hero.life.bag.has(Stuff::Scrap)), (true, 2));
     }
     // Something else lies in its place by the time it is done; then it is gone altogether.
     let (a, b) = (Item::Plate { seed: PlateSeed { seed: 1, rare: Rare::Plain, level: 1 }, wear: 0.9 }, Item::Plate { seed: PlateSeed { seed: 2, rare: Rare::Plain, level: 1 }, wear: 0.9 });
@@ -649,7 +649,7 @@ fn what_is_made_costs_what_it_says_once_and_only_when_it_is_done() {
         // Begun and left: it has cost nothing.
         g.begin(Doing::Make(n));
         g.step(&Input { dodge: true, ..Input::default() });
-        assert!(g.task.is_none());
+        assert!(g.task.is_none() && g.work.is_none());
         assert_eq!(spent(&g, r), costs, "{}", r.name);
         // Exactly enough is enough.
         steps(&mut g, 1.5);
@@ -800,6 +800,7 @@ fn a_car_takes_no_more_than_it_needs() {
     g.hero.life.bag.put(heap(Stuff::Fuel, 30));
     g.cars[0].fuel = tank - 3.0;
     g.refuel(id);
+    for _ in 0..600 { if g.work.is_none() { break } g.step(&Input::default()); }
     assert_eq!((g.cars[0].fuel, g.hero.life.bag.has(Stuff::Fuel)), (tank, 27));
     g.refuel(id);
     says(&mut g, "TANK IS FULL");
@@ -816,7 +817,7 @@ fn a_car_takes_no_more_than_it_needs() {
         g.cars[0].parts[usize::from(part)] = 0.2;
         g.begin(Doing::Fix(id, part));
         says(&mut g, "MORE");
-        assert!(g.task.is_none());
+        assert!(g.task.is_none() && g.work.is_none());
         g.hero.life.bag.put(price);
         g.begin(Doing::Fix(id, part));
         steady(&mut g);

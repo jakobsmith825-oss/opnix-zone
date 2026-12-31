@@ -205,7 +205,7 @@ impl Game {
         let full = |id: u32| self.cars.iter().any(|c| c.id == id && c.seats[..c.kind.facts().seats.len()].iter().all(Option::is_some));
         if let Some((id, _)) = car && !full(id) {
             self.move_to(at);
-            self.ask(Ask::Sit { car: id, seat: 1 });
+            self.ask(Ask::Sit { car: id, seat: super::car::ANY_SEAT });
             return;
         }
         self.comes_beside(at);

@@ -447,7 +447,7 @@ fn happened(e: &mut Ears, n: &News, g: &Game, eye: &Eye) {
         News::Today => e.play(Sound::Cue(Cue::Skill), NEAR, 0.4, 1.3, 0.0, Bus::Menu),
         News::Robbed(_) => e.play(Sound::Cue(Cue::Down), NEAR, 0.5, 1.6, 0.0, Bus::Player),
         News::Others { what, .. } => {
-            use crate::sim::shows::Shows;
+            use crate::sim::others::Shows;
             let (cue, at, gain, rate) = match what {
                 Shows::Hits { at, head, .. } => { e.play(Sound::Hit(*head), from_here(eye, g, *at), 0.6, 1.0, 0.0, Bus::World); return }
                 Shows::Parry { at } => (Cue::Parry, at, 0.9, 1.0),

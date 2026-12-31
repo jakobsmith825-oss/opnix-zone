@@ -36,15 +36,15 @@ fn before(new: Item, bag: usize) -> Game {
 }
 
 #[test]
-fn held_it_is_swapped_and_the_old_one_lies_there() {
+fn with_the_second_button_it_is_swapped_and_the_old_one_lies_there() {
     let new = thing(&mut Rng::new(77), 6, 1.0, Rare::Great, Some(0));
     for bag in [0, 3, 300] {
         let mut g = before(new, bag);
         let old = g.hero.life.guns[1].unwrap();
         let other = g.hero.life.guns[0];
         let p = g.prompt().expect("nothing is offered");
-        assert!(p.hold.is_some_and(|h| h.starts_with("SWAP IT FOR")), "{}", p.tap);
-        for _ in 0..60 { g.step(&Input { hold: true, yaw: g.hero.yaw, pitch: -0.9, ..Input::default() }) }
+        assert!(p.other.is_some_and(|h| h.starts_with("SWAP IT FOR")), "{}", p.tap);
+        for n in 0..60 { g.step(&Input { other: n == 0, yaw: g.hero.yaw, pitch: -0.9, ..Input::default() }) }
         assert_eq!((g.hero.life.guns, g.hero.life.hand), ([other, Some(new)], Hand::Gun(1)), "with {bag} in the bag");
         assert_eq!(g.hero.life.bag.items.len(), bag);
         assert_eq!(g.drops.iter().filter(|d| matches!(d.what, coldstart::sim::loot::Loot::Item(i) if i == old)).count(), 1);
@@ -98,7 +98,7 @@ fn amid(m: Midst) -> Game {
             g.settle(0, Ask::Place { what: Works::Bench, at, turn: 0 });
             if let Some(w) = g.hero.life.bag.items[1].wear_mut() { *w = 0.9 }
             g.begin(Doing::Mend(Slot::Bag(1)));
-            assert!(g.task.is_some());
+            assert!(g.work.is_some());
         }
         _ => {}
     }
@@ -264,7 +264,7 @@ impl Two {
 }
 fn down_at(g: &Game, at: Vec3) -> Input {
     let d = at - g.hero.eye();
-    Input { hold: true, yaw: (-d.x).atan2(-d.z), pitch: (d.y / d.length()).asin(), ..Input::default() }
+    Input { other: true, yaw: (-d.x).atan2(-d.z), pitch: (d.y / d.length()).asin(), ..Input::default() }
 }
 
 #[test]
@@ -281,8 +281,14 @@ fn two_who_swap_for_the_same_thing_over_a_bad_line_make_one_of_them_happy() {
         (t.host.news, t.guest.news) = (Vec::new(), Vec::new());
         // The guest is sometimes a little earlier, for all the good it does them.
         let (a, b) = (down_at(&t.host, at), down_at(&t.guest, at));
-        t.turns(seed as usize * 2, &Input::default(), &b);
-        t.turns(60, &a, &b);
+        // One press each: a second one would swap it back.
+        let still = |i: &Input| Input { other: false, ..*i };
+        if seed == 0 { t.turns(1, &a, &b) } else {
+            t.turns(1, &still(&a), &b);
+            t.turns(seed as usize * 2 - 1, &still(&a), &still(&b));
+            t.turns(1, &a, &still(&b));
+        }
+        t.turns(60, &still(&a), &still(&b));
         t.turns(300, &Input::default(), &Input::default());
         assert_eq!(t.all(), all, "with {seed}");
         let has = |g: &Game| g.hero.life.guns.contains(&Some(new));

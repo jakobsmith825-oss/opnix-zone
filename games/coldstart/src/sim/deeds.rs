@@ -4,8 +4,9 @@
 use super::{
     bag::Item,
     body::{Do, Hand, Input, xz},
-    car::{PARTS, fix_price},
-    chunk::{Job, Station},
+    car::{Car, PARTS, fix_price},
+    chunk::{CarKind, Holds, Job, Station},
+    contact::{CarPart, LOW_MISS, Looks, Lying, Meant, NEAR_MISS, Section, about, car_parts},
     foe::Side,
     game::{Ask, Game, Keep, News, Page, SIREN_SECONDS, Tell, Who},
     loot::{Came, Loot, thing},
@@ -26,12 +27,13 @@ use oz_core::rng::Rng;
 
 /// How near something has to be to do anything with it.
 const REACH: f32 = 2.6;
-/// How much what is only there to be touched counts against what is of use.
-const TOUCHES: f32 = -0.35;
-/// And what there is one thing to do with.
-const STATIONS: f32 = 0.3;
-/// Seconds the button is held to begin what is held for, and for each thing after that.
-const HOLD: f32 = 0.38;
+/// How much what is only there to be touched counts against what is of use, and things that lie about for it.
+const TOUCHES: f32 = -0.12;
+const LIES: f32 = 0.12;
+/// Where something is buried: what lies on top of it can be picked up afterwards.
+const DUG: f32 = 0.4;
+/// Whoever is down comes before all else, and so does a hand held up.
+const FIRST: f32 = 1.5;
 
 /// What is in front of the hero.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,6 +43,8 @@ pub enum Thing {
     Car(u32, u8),
     Hood(u32),
     Boot(u32),
+    /// Where fuel goes in.
+    Cap(u32),
     Hold(IVec2, u16),
     Gate(IVec2, u16),
     Station(Station, Vec3),
@@ -62,21 +66,23 @@ pub enum Thing {
     Touch(IVec2, u16),
 }
 
-/// What can be done with it: at once, and by holding on.
+/// What can be done with it: the obvious thing, and with a second button another one, where there is one.
+/// Either is done as soon as its button is pressed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prompt {
     pub what: Thing,
     pub at: Vec3,
     pub tap: String,
-    pub hold: Option<String>,
+    pub other: Option<String>,
+    /// The box of what is looked at, to be outlined.
+    pub section: Section,
 }
 
-/// What takes a steady hand: a needle goes to and fro, and is to be stopped where the light is.
+/// What takes a steady hand: a needle goes to and fro, and is to be stopped where the light is. Nothing is
+/// ever lost by it: a miss costs a moment.
 #[derive(Clone, Debug)]
 pub struct Task {
     pub job: Doing,
-    /// Which thing it is about, when it is one: it may be put elsewhere meanwhile, or given away.
-    thing: Option<u64>,
     /// Where the needle is, from 0 to 1, and which way it goes.
     pub needle: f32,
     way: f32,
@@ -87,11 +93,51 @@ pub struct Task {
     pub hits: u8,
     pub need: u8,
     pub misses: u8,
-    pub allowed: u8,
     /// How long ago the last one was, and whether it was good.
     pub since: f32,
     pub good: bool,
+    /// Where the needle was in the steps before this one, the last first. Whoever presses saw it there.
+    trail: [f32; SEEN_STEPS],
+    /// Whose arm it is: with a needle that is not theirs nobody hits by looking.
+    pub rests: f32,
 }
+
+/// So many steps a picture may be old when somebody answers it: the time a slow machine needs to
+/// draw it, a screen to show it, and a button to be heard. What was on the mark then is a hit.
+const SEEN_STEPS: usize = 13;
+/// Seconds the needle stands still after a hit, and after a miss.
+const RESTS_HIT: f32 = 0.30;
+const RESTS_MISS: f32 = 0.45;
+/// How much of the way across the needle goes in a second, and how far from it the next mark is at least.
+const NEEDLE_PACE: f32 = 0.62;
+const NEXT_FAR: f32 = 0.28;
+
+/// Something that takes a while and goes on by itself, once begun: getting somebody up, boarding up, filling a tank.
+#[derive(Clone, Copy, Debug)]
+pub struct Work {
+    pub job: Doing,
+    /// Which thing it is about, when it is one: it may be put elsewhere meanwhile, or given away.
+    thing: Option<u64>,
+    /// Seconds it has gone on, and how many it takes.
+    pub t: f32,
+    pub long: f32,
+    /// Where it was begun: whoever walks off stops it.
+    from: Vec3,
+    beat: f32,
+}
+impl Work {
+    /// How much of it is done, from 0 to 1.
+    pub fn part(&self) -> f32 { (self.t / self.long).clamp(0.0, 1.0) }
+}
+
+/// Metres one can go from where work was begun until it stops.
+const WALKS_OFF: f32 = 1.0;
+/// Seconds after the beginning in which a second press does not stop it: it was meant to begin it.
+const BEGUN: f32 = 0.7;
+/// Seconds between two sounds of work.
+const BEATS: f32 = 0.42;
+/// How far from a pump a car may stand to be filled up there (m).
+pub const HOSE: f32 = 8.0;
 
 /// How many different things a trader has: guns, a blade, a plate and parts for guns.
 const THINGS: u16 = 10;
@@ -106,6 +152,12 @@ pub enum Doing {
     Make(usize),
     Mend(Slot),
     Tune,
+    /// Boarding up a door or a window, and filling a tank: out of cans, or at the pump that is that hold.
+    Board(IVec2, u16),
+    Pour(u32),
+    Pump(u32, (IVec2, u16)),
+    /// Something that was put up is taken down again: never by an accident, so it takes a moment.
+    TakeDown(IVec2, u32),
     /// What hangs on the magnet, and what is under the cross.
     Fish(Vec3),
     Dig(Vec3),
@@ -122,13 +174,43 @@ impl Doing {
             Doing::Make(n) => format!("MAKING: {}", RECIPES[n].name),
             Doing::Mend(_) => "CLEANING AND MENDING".into(),
             Doing::Tune => "PLAYING".into(),
+            Doing::Board(..) => "BOARDING IT UP".into(),
+            Doing::Pour(_) | Doing::Pump(..) => "FILLING THE TANK".into(),
+            Doing::TakeDown(..) => "TAKING IT DOWN".into(),
             Doing::Fish(_) => "SOMETHING PULLS".into(),
             Doing::Dig(_) => "DIGGING".into(),
             Doing::Darts(_) => "THREE DARTS".into(),
             Doing::Pool(_) => "ONE STROKE".into(),
         }
     }
+    /// How often the needle has to be stopped for it, and how wide the mark is; none for what is only work.
+    fn needle(self, level: u8) -> Option<(u8, f32)> {
+        match self {
+            Doing::Lock(..) => Some((if level >= HARD_LOCKS { 3 } else { 2 }, 0.26)),
+            Doing::Fish(_) => Some((2, 0.30)),
+            Doing::Darts(_) => Some((3, 0.24)),
+            Doing::Pool(_) => Some((1, 0.24)),
+            _ => None,
+        }
+    }
+    /// Seconds it takes when it goes on by itself.
+    fn seconds(self) -> f32 {
+        match self {
+            Doing::Lock(..) | Doing::Fish(_) => 2.6, Doing::Fix(..) => 2.2, Doing::Make(_) => 1.1, Doing::Mend(_) => 1.6, Doing::Tune => 7.0, Doing::Dig(_) => 2.4,
+            Doing::Board(..) => 0.65, Doing::TakeDown(..) => 1.2, Doing::Pour(_) => 1.4, Doing::Pump(..) => 1.8, Doing::Darts(_) => 1.8, Doing::Pool(_) => 0.9,
+        }
+    }
+    /// What is heard of it while it goes on.
+    fn sound(self) -> Cue {
+        match self {
+            Doing::Tune => Cue::Pluck, Doing::Lock(..) => Cue::Click, Doing::Fix(..) => Cue::Rack, Doing::Fish(_) => Cue::Reel, Doing::Dig(_) => Cue::Dig, Doing::Darts(_) => Cue::Thunk, Doing::Pool(_) => Cue::Ding,
+            Doing::Pour(_) | Doing::Pump(..) => Cue::Splash, _ => Cue::Hammer,
+        }
+    }
 }
+
+/// From this level on, locks have one pin more.
+const HARD_LOCKS: u8 = 12;
 
 /// Where something is worn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +224,16 @@ pub enum Slot {
 
 /// Metres from the eye to what somebody one meets has to offer.
 const MEETS_FROM: f32 = 3.2;
+/// Half of somebody who stands there (m).
+const BODY: Vec3 = Vec3::new(0.32, 0.9, 0.32);
+/// Metres from the eye to a part of a car.
+const CAR_REACH: f32 = 2.7;
+/// What has not been moved and is further off than this is not even looked at (m).
+const NOT_NEAR: f32 = 7.0;
+/// Radians a door swings open.
+pub const DOOR_SWINGS: f32 = 1.75;
+/// Every so many steps what is looked at is looked up, for it to stick.
+const LOOKS_EVERY: u64 = 3;
 
 /// What is said to whoever can carry no more things.
 pub const BAG_FULL: &str = "YOUR BAG IS FULL. SELL OR STORE SOMETHING.";
@@ -150,8 +242,7 @@ pub const BAG_FULL: &str = "YOUR BAG IS FULL. SELL OR STORE SOMETHING.";
 pub const ASKS_MOST: u32 = 9999;
 /// What somebody wants for coming along.
 pub const HIRE: u16 = 60;
-/// Cans that go into a tank at a time, and litres left in it below which it counts as full.
-const POURS: u16 = 10;
+/// Litres missing below which a tank counts as full.
 const TANK_FULL: f32 = 0.5;
 /// How good a part, or a tool, has to be for nothing to be left to mend.
 const AS_NEW: f32 = 0.995;
@@ -171,137 +262,211 @@ pub fn item_fetches(i: &Item) -> u16 {
 impl Game {
     // ---- What is in front ----
 
-    /// The one thing the button would do something with.
+    /// The one thing the button would do something with: what the middle of the view is on.
     pub fn prompt(&self) -> Option<Prompt> {
         let h = &self.hero;
-        if h.down.is_some() || h.resting || self.task.is_some() { return None }
+        if h.down.is_some() || h.resting || self.task.is_some() || self.work.is_some() || self.helper(self.me).is_some() { return None }
+        let here = |what: Thing, tap: &str, other: Option<String>| Some(Prompt { what, at: h.at, tap: tap.into(), other, section: about(h.at) });
         if let Some((id, seat)) = h.seat {
-            return Some(Prompt { what: Thing::Car(id, seat), at: h.at, tap: "GET OUT".into(), hold: Some("CHANGE SEATS".into()) });
+            let other = self.next_seat().map(|_| "CHANGE SEATS".into());
+            return here(Thing::Car(id, seat), "GET OUT", other);
         }
         if let Some(p) = h.perch {
             let r = p.what.row();
-            return Some(Prompt { what: Thing::Touch(p.spot.0, p.spot.1), at: h.at, tap: "GET UP".into(), hold: (!r.hold.is_empty()).then(|| r.hold.into()) });
+            return here(Thing::Touch(p.spot.0, p.spot.1), "GET UP", (!r.other.is_empty()).then(|| r.other.into()));
         }
-        if h.rides.is_some() { return Some(Prompt { what: Thing::Station(Station::Ride, h.at), at: h.at, tap: if h.rides.is_some_and(|r| r.0 == super::finds::ROPE) { "LET GO" } else { "GET OUT" }.into(), hold: None }) }
-        let (eye, dir) = (h.eye(), h.dir());
-        let mut best: Option<(f32, Prompt)> = None;
-        let mut offer = |at: Vec3, reach: f32, weight: f32, make: &dyn Fn() -> Option<(Thing, String, Option<String>)>| {
-            let d = at - eye;
-            let far = d.length();
-            if far > reach { return }
-            // Straight ahead is what is meant; what is at one's feet may lie anywhere.
-            let off = 1.0 - dir.dot(d.normalize_or(dir));
-            if off > 0.55 && far > 1.1 { return }
-            let worth = off * 2.2 + far * 0.25 - weight;
-            if best.as_ref().is_some_and(|b| b.0 <= worth) { return }
-            if let Some((what, tap, hold)) = make() { best = Some((worth, Prompt { what, at, tap, hold })) }
-        };
-        for m in self.mates.iter().filter(|m| m.down) {
-            offer(m.at + Vec3::Y * 0.4, 3.0, 2.0, &|| Some((Thing::Raise(m.id), format!("GET {} UP", m.name), None)));
+        if let Some(r) = h.rides { return here(Thing::Station(Station::Ride, h.at), if r.0 == super::finds::ROPE { "LET GO" } else { "GET OUT" }, None) }
+        let mut all = self.meant();
+        all.sort_by(|a, b| a.worth.total_cmp(&b.worth));
+        let eye = h.eye();
+        all.iter().find_map(|m| {
+            // What it says is asked last: most of what there is has nothing to say.
+            let (tap, other) = self.words_for(m.thing).filter(|_| self.is_open_to(eye, m))?;
+            Some(Prompt { what: m.thing, at: m.section.at, tap, other, section: m.section })
+        })
+    }
+
+    /// Everything that might be meant by where one looks.
+    fn meant(&self) -> Vec<Meant> {
+        let h = &self.hero;
+        let eye = h.eye();
+        let mut l = Looks::new(eye, h.dir(), self.looked);
+        for m in self.mates.iter().filter(|m| m.pose.seat.is_none()) {
+            if m.down { l.offer(Thing::Raise(m.id), Section::square(m.at + Vec3::Y * 0.3, Vec3::new(0.8, 0.35, 0.8)), 3.0, LOW_MISS, FIRST); continue }
+            let body = Section::square(m.at + Vec3::Y * 0.9, BODY);
+            if self.offers_five(m.id) { l.offer(Thing::Five(m.id), body, 3.0, LOW_MISS, FIRST) }
+            l.offer(Thing::Mate(m.id), body, 2.4, 0.0, -0.1);
         }
-        for m in self.mates.iter().filter(|m| !m.down && m.pose.seat.is_none()) {
-            if self.offers_five(m.id) { offer(m.at + Vec3::Y * 1.5, 3.0, 2.0, &|| Some((Thing::Five(m.id), format!("HIGH FIVE, {}!", m.name), None))) }
-            offer(m.at + Vec3::Y * 1.3, 2.4, -0.6, &|| Some((Thing::Mate(m.id), if self.wants_to_trade() == Some(m.id) { format!("YES, TRADE WITH {}", m.name) } else { format!("TRADE WITH {}", m.name) }, Some("SHARE ROUNDS".into()))));
-        }
-        for e in self.events.iter().filter(|e| e.waits()) {
-            offer(e.at + Vec3::Y * 1.0, 3.2, 0.9, &|| { let f = e.facts(); let more = f.asks.map_or(String::new(), |h| format!(" ({} {})", h.many, h.what.name())); Some((Thing::Event(e.id), format!("{}{more}", f.verb), None)) });
-        }
-        // Of several that lie side by side it is the one that is looked at, and not the one that is nearer.
-        let mut looked_at: Vec<(u32, super::encounters::Handle)> = Vec::new();
-        let off = |at: Vec3| 1.0 - dir.dot((at - eye).normalize_or(dir));
-        for (id, h) in self.meet_prompts() {
-            if h.at.distance(eye) > MEETS_FROM { continue }
-            match looked_at.iter_mut().find(|o| o.0 == id) { Some(o) => if off(h.at) < off(o.1.at) { o.1 = h }, None => looked_at.push((id, h)) }
-        }
-        for (id, h) in looked_at {
-            offer(h.at, MEETS_FROM, 1.0, &|| Some((Thing::Meet(id, h.n), h.verb.clone(), None)));
-        }
+        for e in self.events.iter().filter(|e| e.waits()) { l.offer(Thing::Event(e.id), Section::square(e.at + Vec3::Y * 0.9, Vec3::new(0.7, 0.9, 0.7)), 3.0, NEAR_MISS, LIES) }
+        for (id, h) in self.meet_prompts() { l.offer(Thing::Meet(id, h.n), about(h.at), MEETS_FROM, 0.3, LIES) }
         for f in self.foes.iter().filter(|f| f.side == Side::Friend && f.alive()) {
-            offer(f.at + Vec3::Y * 0.9, 2.2, -0.5, &|| Some((Thing::Friend(f.id), f.asks_of(), None)));
+            let facts = f.kind.facts();
+            l.offer(Thing::Friend(f.id), Section::square(f.at + Vec3::Y * facts.tall / 2.0, Vec3::new(facts.wide, facts.tall / 2.0, facts.wide)), 2.2, 0.0, -0.1);
         }
-        for d in self.drops.iter().filter(|d| d.age > 0.3 && d.age < 1.0e6) {
-            if let Loot::Item(i) = d.what { offer(d.at, REACH + 0.4, 0.6, &|| Some((Thing::Drop(d.id), format!("TAKE {}", i.name()), self.place_of(&i).and_then(|s| self.worn(s)).map(|o| format!("SWAP IT FOR {}", o.name()))))) }
-        }
+        for d in self.drops.iter().filter(|d| d.age > 0.3 && d.age < 1.0e6 && matches!(d.what, Loot::Item(_))) { l.offer(Thing::Drop(d.id), Section::square(d.at + Vec3::Y * 0.28, Vec3::new(0.3, 0.2, 0.3)), REACH + 0.4, LOW_MISS, LIES) }
         for c in &self.cars {
             // Nobody is asked into one that goes down.
             if c.at.distance(eye) > 7.0 || self.is_sinking(c) { continue }
-            let f = c.kind.facts();
-            let bike = c.kind == super::chunk::CarKind::Bike;
-            for (n, s) in f.seats.iter().enumerate().filter(|(n, _)| c.seats[*n].is_none()) {
-                offer(c.out(Vec3::new((f.half.x + 0.1).copysign(if s.x == 0.0 { 1.0 } else { s.x }), s.y + 0.3, s.z)), 2.3, 0.2, &|| Some((Thing::Car(c.id, n as u8), if n == 0 { format!("DRIVE THE {}", f.name) } else { "GET IN".into() }, None)));
-            }
-            offer(c.out(Vec3::new(0.0, f.half.y, -f.half.z)), 2.3, 0.25, &|| Some((Thing::Hood(c.id), if bike { "LOOK AT THE ENGINE" } else { "LOOK UNDER THE BONNET" }.into(), None)));
-            offer(c.out(Vec3::new(0.0, f.half.y, f.half.z)), 2.3, 0.25, &|| Some((Thing::Boot(c.id), if bike { "OPEN THE BAGS" } else { "OPEN THE BACK" }.into(), None)));
+            self.car_meant(c, &mut l);
         }
         let leisure = self.at_leisure();
-        for at in &self.hoards { offer(*at + Vec3::Y * 0.3, REACH + 0.6, 1.0, &|| Some((Thing::Hoard(*at), "DIG".into(), None))) }
+        for at in &self.hoards { l.offer(Thing::Hoard(*at), Section::square(*at + Vec3::Y * 0.1, Vec3::new(0.6, 0.2, 0.6)), REACH + 0.6, LOW_MISS, DUG) }
         let here = chunk_of(eye);
         for x in -1..=1 {
             for z in -1..=1 {
                 let c = here + IVec2::new(x, z);
                 let lo = c.as_vec2() * 64.0;
                 let p = xz(eye);
-                if (p - p.clamp(lo, lo + 64.0)).length() > REACH { continue }
+                if (p - p.clamp(lo, lo + 64.0)).length() > REACH + 0.5 { continue }
                 let Some(chunk) = self.places.made.get(&c) else { continue };
                 let k = self.places.changed.get(&c);
-                for (n, s) in chunk.holds.iter().enumerate() {
-                    offer(s.at, REACH, 0.35, &|| self.can_open(c, n as u16).then(|| (Thing::Hold(c, n as u16), format!("{} THE {}", if s.locked { "PICK" } else { "SEARCH" }, s.kind.name()), None)));
-                }
-                for (n, g) in chunk.gates.iter().enumerate() {
-                    let near = eye.clamp(g.mid - g.half, g.mid + g.half);
-                    offer(near, 2.1, -0.1, &|| {
-                        let s = self.places.shut(c, n as u16);
-                        let cost = board_price(!g.door);
-                        let board = (s.boards < BOARDS).then(|| format!("BOARD IT UP ({} {}, {} OF {})", cost.many, cost.what.name(), s.boards, BOARDS));
-                        let tap = if s.boards > 0 { "TAKE A BOARD OFF".into() } else if s.broken { if g.door { "THE DOOR IS GONE".into() } else { "THE GLASS IS GONE".into() } } else if s.open { "SHUT IT".into() } else { "OPEN IT".into() };
-                        Some((Thing::Gate(c, n as u16), tap, board))
-                    });
-                }
-                for (s, at) in &chunk.stations {
-                    offer(*at, REACH, STATIONS, &|| self.station_words(*s, *at));
-                }
-                for (n, p) in chunk.people.iter().enumerate() {
-                    offer(p.at + Vec3::Y * 1.3, REACH + 0.4, 0.7, &|| Some((Thing::Person(c, n as u16), format!("TALK TO {}", p.name), None)));
-                }
-                for (n, (at, _)) in chunk.pages.iter().enumerate() {
-                    offer(*at, REACH, 0.8, &|| (!k.is_some_and(|k| k.taken.contains(&(n as u16)))).then(|| (Thing::Page(c, n as u16), "READ IT".into(), None)));
-                }
-                for (n, at) in chunk.mess.iter().enumerate() {
-                    offer(*at, 2.0, 0.0, &|| (!k.is_some_and(|k| k.cleared.contains(&(n as u16)))).then(|| (Thing::Mess(c, n as u16), "CLEAR IT AWAY".into(), None)));
-                }
-                for (n, l) in chunk.lamps.iter().enumerate() {
-                    if chunk.home(l.at).is_some() || c == IVec2::ZERO { offer(l.at, 2.9, -0.4, &|| Some((Thing::Lamp(c, n as u16), if k.is_some_and(|k| k.dark.contains(&(n as u16))) { "LIGHT IT".into() } else { "PUT IT OUT".into() }, None))) }
+                let boxed = |all: &[Lying], n: usize, at: Vec3| all.get(n).map_or_else(|| about(at), |l| l.section);
+                for (n, s) in chunk.holds.iter().enumerate() { l.offer(Thing::Hold(c, n as u16), boxed(&chunk.lies.holds, n, s.at), REACH, NEAR_MISS, 0.0) }
+                for n in 0..chunk.gates.len() { if let Some(s) = self.gate_box(c, n as u16) { l.offer(Thing::Gate(c, n as u16), s, 2.3, NEAR_MISS / 2.0, -0.05) } }
+                for (n, (s, at)) in chunk.stations.iter().enumerate() { l.offer(Thing::Station(*s, *at), boxed(&chunk.lies.stations, n, *at), REACH, NEAR_MISS, 0.03) }
+                for (n, p) in chunk.people.iter().enumerate() { l.offer(Thing::Person(c, n as u16), Section::square(p.at + Vec3::Y * 0.9, BODY), REACH + 0.4, NEAR_MISS, LIES) }
+                for (n, (at, _)) in chunk.pages.iter().enumerate() { l.offer(Thing::Page(c, n as u16), Section::square(*at + Vec3::Y * 0.14, Vec3::new(0.18, 0.14, 0.18)), REACH, LOW_MISS, LIES) }
+                for (n, at) in chunk.mess.iter().enumerate() { l.offer(Thing::Mess(c, n as u16), Section::square(*at + Vec3::Y * 0.12, Vec3::new(0.4, 0.14, 0.4)), 2.4, NEAR_MISS, 0.0) }
+                for (n, lamp) in chunk.lamps.iter().enumerate() {
+                    // A light with nothing to be seen of it there (over a string of bulbs, or far up) has no switch.
+                    if chunk.lies.lamps.get(n).is_none_or(|l| l.parts.is_empty()) { continue }
+                    if chunk.home(lamp.at).is_some() || c == IVec2::ZERO { l.offer(Thing::Lamp(c, n as u16), boxed(&chunk.lies.lamps, n, lamp.at), 2.9, NEAR_MISS / 2.0, -0.2) }
                 }
                 // Last of all, and never when something is after one: it is in nobody's way.
                 for (n, t) in chunk.touches.iter().enumerate().filter(|(_, t)| leisure || t.find.is_some()) {
-                    let s = (c, n as u16);
-                    offer(self.touch_at(s, t), REACH, if t.find.is_some() { STATIONS } else { TOUCHES }, &|| self.touch_words(s, t).map(|(tap, hold)| (Thing::Touch(c, s.1), tap, hold)));
+                    if t.foot.distance_squared(eye) > NOT_NEAR * NOT_NEAR && !self.touches.contains_key(&(c, n as u16)) { continue }
+                    l.offer(Thing::Touch(c, n as u16), self.touch_box((c, n as u16), t), REACH, NEAR_MISS, if t.find.is_some() { 0.05 } else { TOUCHES });
                 }
                 for p in k.iter().flat_map(|k| &k.placed) {
-                    offer(p.at + Vec3::Y * p.what.facts().half[1], REACH, 0.2, &|| Some((Thing::Placed(c, p.id), self.placed_words(p)?, Some(if burns(p) { "PUT IT OUT" } else { "TAKE IT DOWN" }.into()))));
+                    let half = Vec3::from(p.what.facts().half);
+                    l.offer(Thing::Placed(c, p.id), Section::new(p.at + Vec3::Y * half.y, glam::Quat::from_rotation_y(f32::from(p.turn) * std::f32::consts::FRAC_PI_2), half), REACH, NEAR_MISS, 0.02);
                 }
             }
         }
-        best.map(|b| b.1)
+        l.all
     }
 
-    fn station_words(&self, s: Station, at: Vec3) -> Option<(Thing, String, Option<String>)> {
+    /// What of a car is on the side one stands on: its doors with a seat that is free, the back, the cap,
+    /// and the bonnet for whoever stands before it.
+    fn car_meant(&self, c: &Car, l: &mut Looks) {
+        let own = c.lies().turned().inverse() * (l.eye - c.at);
+        let half = c.half();
+        for (part, s) in car_parts(c.kind) {
+            let beside = |at: f32, eye: f32| c.kind == CarKind::Bike || at * eye > 0.0 && eye.abs() > at.abs();
+            let there = match part {
+                CarPart::Door(n) => c.seats[usize::from(n)].is_none() && beside(s.at.x, own.x),
+                CarPart::Cap => beside(s.at.x, own.x),
+                CarPart::Back => own.z > half.z * 0.8,
+                CarPart::Bonnet => own.z < -half.z * 0.75 || c.kind == CarKind::Bike && c.wrong().is_some(),
+            };
+            if !there { continue }
+            let thing = match part { CarPart::Door(n) => Thing::Car(c.id, n), CarPart::Back => Thing::Boot(c.id), CarPart::Cap => Thing::Cap(c.id), CarPart::Bonnet => Thing::Hood(c.id) };
+            // What is small and lies in the middle of something large is meant when it is looked at.
+            let (miss, matters) = if part == CarPart::Cap { (NEAR_MISS / 2.0, 0.1) } else { (NEAR_MISS, 0.05) };
+            if let Some(s) = c.part(part) { l.offer(thing, s, CAR_REACH, miss, matters) }
+        }
+    }
+
+    /// Where a door or a window is looked at: the whole of it, or its leaf where that stands open.
+    pub fn gate_box(&self, c: IVec2, n: u16) -> Option<Section> {
+        let g = self.places.made.get(&c)?.gates.get(usize::from(n))?;
+        let s = self.places.shut(c, n);
+        if !s.open || s.broken || s.boards > 0 || !g.door { return Some(Section::square(g.mid, g.half)) }
+        let edge = if g.half.x > g.half.z { Vec3::X * g.half.x } else { Vec3::Z * g.half.z };
+        let swing = glam::Quat::from_rotation_y(DOOR_SWINGS);
+        Some(Section::new(g.mid - edge + swing * edge, swing, g.half))
+    }
+
+    /// What the buttons would do with it, in words: nothing, when there is nothing to be done.
+    fn words_for(&self, what: Thing) -> Option<(String, Option<String>)> {
+        let mate = |id: Who| self.mates.iter().find(|m| m.id == id);
+        let name = |id: Who| mate(id).map_or(String::new(), |m| m.name.clone());
+        let one = |words: &str| Some((words.to_string(), None));
+        match what {
+            Thing::Raise(id) => Some((format!("GET {} UP", name(id)), None)),
+            Thing::Five(id) => Some((format!("HIGH FIVE, {}!", name(id)), None)),
+            Thing::Mate(id) => Some((format!("{} {}", if self.wants_to_trade() == Some(id) { "YES, TRADE WITH" } else { "TRADE WITH" }, name(id)), Some("SHARE ROUNDS".into()))),
+            Thing::Event(id) => { let f = self.events.iter().find(|e| e.id == id)?.facts(); Some((format!("{}{}", f.verb, f.asks.map_or(String::new(), |h| format!(" ({} {})", h.many, h.what.name()))), None)) }
+            Thing::Meet(id, n) => self.meet_prompts().into_iter().find(|(i, h)| *i == id && h.n == n).map(|(_, h)| (h.verb, None)),
+            Thing::Friend(id) => { let f = self.foes.iter().find(|f| f.id == id)?; Some((f.asks_of(), None)) }
+            Thing::Drop(id) => {
+                let Loot::Item(i) = self.drops.iter().find(|d| d.id == id)?.what else { return None };
+                Some((format!("TAKE {}", i.name()), self.place_of(&i).and_then(|s| self.worn(s)).map(|o| format!("SWAP IT FOR {}", o.name()))))
+            }
+            Thing::Car(id, 0) => Some((format!("DRIVE THE {}", self.car_kind(id)?.facts().name), None)),
+            Thing::Car(..) => one("GET IN"),
+            Thing::Hood(id) => one(if self.car_kind(id)? == CarKind::Bike { "LOOK AT THE ENGINE" } else { "OPEN THE BONNET" }),
+            Thing::Boot(id) => one(if self.car_kind(id)? == CarKind::Bike { "OPEN THE BAGS" } else { "OPEN THE BACK" }),
+            Thing::Cap(id) => {
+                let c = self.cars.iter().find(|c| c.id == id)?;
+                if c.kind.facts().tank - c.fuel < TANK_FULL { return None }
+                if self.pump_by(c.at).is_some() { return one("FILL IT UP AT THE PUMP") }
+                let has = self.hero.life.bag.has(Stuff::Fuel);
+                if has == 0 { None } else { Some((format!("POUR IN {} OF YOUR FUEL", has.min((c.kind.facts().tank - c.fuel).ceil() as u16)), None)) }
+            }
+            Thing::Hoard(_) => one("DIG"),
+            Thing::Hold(c, n) => {
+                let s = self.places.made.get(&c)?.holds.get(usize::from(n))?;
+                if s.kind == Holds::Pump && let Some(car) = self.thirsty_by(s.at) { return Some((format!("FILL UP THE {}", car.kind.facts().name), None)) }
+                self.can_open(c, n).then(|| (format!("{} THE {}", if s.locked { "PICK" } else { "SEARCH" }, s.kind.name()), None))
+            }
+            Thing::Gate(c, n) => {
+                let g = self.places.made.get(&c)?.gates.get(usize::from(n))?;
+                let s = self.places.shut(c, n);
+                let cost = board_price(!g.door);
+                let board = (s.boards < BOARDS).then(|| format!("BOARD IT UP ({} {} EACH)", cost.many, cost.what.name()));
+                // Where nothing is left to open, boards are the one thing to do.
+                if s.broken && s.boards == 0 { return board.map(|b| (b, None)) }
+                Some((if s.boards > 0 { "TAKE A BOARD OFF" } else if s.open { "SHUT IT" } else { "OPEN IT" }.into(), board))
+            }
+            Thing::Station(s, at) => self.station_words(s, at).map(|w| (w, None)),
+            Thing::Person(c, n) => Some((format!("TALK TO {}", self.places.made.get(&c)?.people.get(usize::from(n))?.name), None)),
+            Thing::Page(c, n) => if self.places.changed.get(&c).is_some_and(|k| k.taken.contains(&n)) { None } else { one("READ IT") },
+            Thing::Mess(c, n) => if self.places.changed.get(&c).is_some_and(|k| k.cleared.contains(&n)) { None } else { one("CLEAR IT AWAY") },
+            Thing::Lamp(c, n) => one(if self.places.changed.get(&c).is_some_and(|k| k.dark.contains(&n)) { "LIGHT IT" } else { "PUT IT OUT" }),
+            Thing::Touch(c, n) => self.touch((c, n)).and_then(|t| self.touch_words((c, n), &t)),
+            Thing::Placed(c, id) => { let p = self.places.changed.get(&c)?.placed.iter().find(|p| p.id == id)?; Some((self.placed_words(p)?, Some(if burns(p) { "PUT IT OUT" } else { "TAKE IT DOWN" }.into()))) }
+        }
+    }
+    fn car_kind(&self, id: u32) -> Option<CarKind> { self.cars.iter().find(|c| c.id == id).map(|c| c.kind) }
+
+    // ---- Fuel ----
+
+    /// A pump near enough for its hose.
+    pub fn pump_by(&self, at: Vec3) -> Option<(IVec2, u16)> {
+        let (lo, hi) = (chunk_of(at - HOSE), chunk_of(at + HOSE));
+        let chunks = (lo.x..=hi.x).flat_map(move |x| (lo.y..=hi.y).map(move |z| IVec2::new(x, z)));
+        chunks.filter_map(|c| Some((c, self.places.made.get(&c)?))).flat_map(|(c, k)| k.holds.iter().enumerate().filter(|(_, h)| h.kind == Holds::Pump).map(move |(n, h)| ((c, n as u16), h.at.distance(at)))).filter(|p| p.1 < HOSE).min_by(|a, b| a.1.total_cmp(&b.1)).map(|p| p.0)
+    }
+    /// The car nearest to a pump that has room in its tank.
+    fn thirsty_by(&self, pump: Vec3) -> Option<&Car> {
+        self.cars.iter().filter(|c| c.at.distance(pump) < HOSE && c.kind.facts().tank - c.fuel >= TANK_FULL).min_by(|a, b| a.at.distance(pump).total_cmp(&b.at.distance(pump)))
+    }
+    /// At a pump, on the machine that keeps the world: to the brim, whoever it is.
+    pub(super) fn pumped(&mut self, car: u32) {
+        let Some(at) = self.cars.iter().find(|c| c.id == car).map(|c| c.at).filter(|at| self.pump_by(*at).is_some()) else { return };
+        if let Some(c) = self.cars.iter_mut().find(|c| c.id == car) { (c.fuel, c.used) = (c.kind.facts().tank, true) }
+        self.tell(Tell::Cue { cue: Cue::Ding, at });
+        self.show_car(car);
+    }
+
+    fn station_words(&self, s: Station, at: Vec3) -> Option<String> {
         let words = match s {
             Station::Bench => "USE THE BENCH", Station::Stove | Station::Fire => "COOK SOMETHING", Station::Bed => "LIE DOWN", Station::Stash => "OPEN THE STASH", Station::Radio => "LISTEN", Station::Quests => "READ THE BOARD", Station::Guitar => "PLAY THE GUITAR",
             Station::Piano => "PLAY THE PIANO", Station::Tap => "DRINK", Station::Window => "LOOK OUT", Station::Dummy => return None,
-            Station::Slots => return Some((Thing::Station(s, at), format!("PULL IT. {} TOKENS", super::pit::PULL), None)),
-            Station::Race | Station::Range | Station::Mast | Station::Magnet | Station::Wheel | Station::Dice | Station::Ride | Station::Firework => return Some((Thing::Station(s, at), self.pastime_words(s, at)?, None)),
+            Station::Slots => return Some(format!("PULL IT. {} TOKENS", super::pit::PULL)),
+            Station::Race | Station::Range | Station::Mast | Station::Magnet | Station::Wheel | Station::Dice | Station::Ride | Station::Firework => return self.pastime_words(s, at),
             Station::Bell => match self.bout { None => "RING THE BELL", Some(_) => return None },
         };
-        Some((Thing::Station(s, at), words.into(), None))
+        Some(words.into())
     }
 
     fn placed_words(&self, p: &Placed) -> Option<String> {
         Some(match p.what {
             Works::Doorway => if p.on { "SHUT IT" } else { "OPEN IT" }, Works::Fire => if p.on { "COOK SOMETHING" } else { "LIGHT IT" }, Works::Lamp => if p.on { "PUT IT OUT" } else { "LIGHT IT" }, Works::Generator => if p.on { "STOP IT" } else { "START IT" },
             Works::Bench => "USE THE BENCH", Works::Cot => "LIE DOWN", Works::Chest => "OPEN IT", Works::Guitar => "PLAY THE GUITAR", Works::Radio => "ASK WHO IS OUT THERE", Works::Planter => "PICK WHAT IS RIPE", Works::Turret => "IT EATS LIGHT ROUNDS FROM A CHEST NEAR IT",
-            _ if p.health < p.what.facts().health * 0.98 => "IT HAS TAKEN SOME BLOWS",
-            _ => "SOUND AS A BELL",
+            // A wall is only looked at: there is nothing to press for.
+            _ => "",
         }.into())
     }
 
@@ -309,29 +474,19 @@ impl Game {
 
     pub(super) fn use_step(&mut self, input: &Input, dt: f32) {
         if self.task.is_some() { self.task_step(input, dt); return }
+        if self.work.is_some() { self.work_step(input, dt); return }
+        // One press gets out of a cabin or lets go of a rope, and does nothing else where one lands.
+        if self.hero.rides.is_some() && input.tap { self.rides_wheel(true, 0.0); return }
         let h = &mut self.hero;
         if h.resting && (input.tap || input.jump) { h.resting = false; return }
         if h.seat.is_none() && input.lamp { h.lamp = !h.lamp; self.cue(Cue::Lamp) }
         if input.ping { self.ping() }
-        if !input.tap && !input.hold && self.hero.hold == 0.0 { return }
-        let Some(p) = self.prompt() else { self.hero.hold = 0.0; return };
-        let Some(_) = &p.hold else {
-            if input.tap { self.act(&p) }
-            self.hero.hold = 0.0;
-            return;
-        };
-        let was = self.hero.hold;
-        if input.hold {
-            self.hero.hold = was + dt;
-            if self.hero.hold > HOLD && was <= HOLD {
-                let again = self.held(&p);
-                // What takes a hammer goes on while it is held.
-                if again > 0.0 { self.hero.hold = HOLD - again } else if again == 0.0 { self.hero.hold = HOLD + 1.0 }
-            }
-        } else {
-            if was > 0.0 && was < HOLD { self.act(&p) }
-            self.hero.hold = 0.0;
-        }
+        let looks = self.steps.is_multiple_of(LOOKS_EVERY);
+        if !input.tap && !input.other && !looks { return }
+        let p = self.prompt();
+        self.looked = p.as_ref().map(|p| p.what);
+        let Some(p) = p else { return };
+        if input.tap { self.act(&p) } else if input.other && p.other.is_some() { self.does_other(&p) }
     }
 
     /// Points something out to everybody.
@@ -344,26 +499,17 @@ impl Game {
         self.ask(Ask::Ping { at, what });
     }
 
-    /// What holding on does. Seconds until it does it again, 0 for once.
-    fn held(&mut self, p: &Prompt) -> f32 {
+    /// What the second button does.
+    fn does_other(&mut self, p: &Prompt) {
         match p.what {
-            Thing::Car(..) => { self.change_seat(); 0.0 }
-            Thing::Mate(who) => { self.share_rounds(who); 0.0 }
-            Thing::Gate(chunk, gate) => {
-                let Some(g) = self.places.made.get(&chunk).map(|k| k.gates[usize::from(gate)]) else { return 0.0 };
-                if self.places.shut(chunk, gate).boards >= BOARDS { self.toast("NO MORE BOARDS GO ON IT"); self.cue(Cue::Deny); return 0.0 }
-                if !self.pay(&[board_price(!g.door)]) { self.lack_beside(&[board_price(!g.door)]); return 0.0 }
-                let health = BOARD_HEALTH * (1.0 + self.hero.perk(Perk::Carpenter)) * (1.0 + 0.05 * self.hero.skill(Skill::Homes));
-                self.ask(Ask::Board { chunk, gate, health });
-                self.learn(Skill::Homes, 4.0);
-                self.make_noise(14.0);
-                0.55
-            }
-            Thing::Placed(chunk, id) if self.places.changed.get(&chunk).and_then(|k| k.placed.iter().find(|p| p.id == id)).is_some_and(burns) => { self.ask(Ask::Toggle { chunk, id }); self.cue(Cue::Sizzle); 0.0 }
-            Thing::Placed(chunk, id) => { self.ask(Ask::TakeDown { chunk, id }); self.cue(Cue::WoodBreak); 0.0 }
-            Thing::Drop(id) => { self.swap_for(id); 0.0 }
-            Thing::Touch(c, n) => { self.touch_hold((c, n)); 0.0 }
-            _ => 0.0,
+            Thing::Car(..) => self.change_seat(),
+            Thing::Mate(who) => self.share_rounds(who),
+            Thing::Gate(chunk, gate) => self.begin(Doing::Board(chunk, gate)),
+            Thing::Placed(chunk, id) if self.places.changed.get(&chunk).and_then(|k| k.placed.iter().find(|p| p.id == id)).is_some_and(burns) => { self.ask(Ask::Toggle { chunk, id }); self.cue(Cue::Sizzle) }
+            Thing::Placed(chunk, id) => self.begin(Doing::TakeDown(chunk, id)),
+            Thing::Drop(id) => self.swap_for(id),
+            Thing::Touch(c, n) => self.touch_other((c, n)),
+            _ => {}
         }
     }
 
@@ -384,18 +530,20 @@ impl Game {
     fn act(&mut self, p: &Prompt) {
         match p.what {
             Thing::Raise(who) => self.helps_up(who),
+            Thing::Cap(car) => self.refuel(car),
             Thing::Touch(c, n) => if self.hero.perch.is_some() { self.stands_up() } else { self.touch_tap((c, n)) },
             Thing::Mate(who) => { self.trade_with(who); self.opens(Page::Trade) }
             Thing::Car(car, seat) => if self.hero.seat.is_some() { self.leave_car() } else { self.ask(Ask::Sit { car, seat }) },
             Thing::Hood(car) => self.opens(Page::Car(car)),
             Thing::Boot(car) => self.opens(Page::Chest(Keep::Boot(car))),
+            Thing::Hold(chunk, hold) if let Some(car) = self.places.made.get(&chunk).map(|k| k.holds[usize::from(hold)]).filter(|h| h.kind == Holds::Pump).and_then(|h| self.thirsty_by(h.at)).map(|c| c.id) => self.begin(Doing::Pump(car, (chunk, hold))),
             Thing::Hold(chunk, hold) => {
                 let locked = self.places.made.get(&chunk).is_some_and(|k| k.holds[usize::from(hold)].locked);
                 if locked { self.begin(Doing::Lock(chunk, hold)) } else { self.search(chunk, hold) }
             }
             Thing::Gate(chunk, gate) => {
                 let s = self.places.shut(chunk, gate);
-                if s.boards > 0 { self.ask(Ask::Unboard { chunk, gate }) } else if !s.broken { self.ask(Ask::Gate { chunk, gate }) }
+                if s.boards > 0 { self.ask(Ask::Unboard { chunk, gate }) } else if s.broken { self.begin(Doing::Board(chunk, gate)) } else { self.ask(Ask::Gate { chunk, gate }) }
             }
             Thing::Station(s, at) => self.at_station(s, at),
             Thing::Person(chunk, n) => self.talk(chunk, n),
@@ -511,28 +659,26 @@ impl Game {
 
     pub fn begin(&mut self, job: Doing) {
         // Nobody works for nothing: what stands in the way is said before, and not after.
-        let price = match job { Doing::Fix(_, part) => Some(fix_price(usize::from(part))), Doing::Mend(_) => Some(MENDS_WITH), _ => None };
+        let price = match job {
+            Doing::Fix(_, part) => Some(fix_price(usize::from(part))),
+            Doing::Mend(_) => Some(MENDS_WITH),
+            Doing::Board(c, n) => self.places.made.get(&c).and_then(|k| k.gates.get(usize::from(n))).map(|g| board_price(!g.door)),
+            _ => None,
+        };
         if let Some(why) = self.is_whole_already(job) { self.toast(why); self.cue(Cue::Deny); return }
         if let Some(p) = price && !self.affords(&[p]) { self.lack_beside(&[p]); return }
-        let h = &self.hero;
-        let (skill, need, allowed, room) = match job {
-            Doing::Lock(c, _) => (h.skill(Skill::Scavenging), 3 + self.places.made.get(&c).map_or(0, |k| k.level / 6).min(2), 3, 0.15 * (1.0 + h.perk(Perk::Locksmith))),
-            Doing::Fix(..) => (h.skill(Skill::Engines), 3, 9, 0.17),
-            Doing::Make(_) => (h.skill(Skill::Craft), 2, 9, 0.16),
-            Doing::Mend(_) => (h.skill(Skill::Craft), 3, 9, 0.18),
-            Doing::Tune => (6.0, 8, 9, 0.2),
-            Doing::Fish(_) => (h.skill(Skill::Scavenging), 3, 3, 0.19),
-            Doing::Dig(_) => (h.skill(Skill::Scavenging), 4, 9, 0.24),
-            Doing::Darts(_) => (3.0, 3, 9, 0.16),
-            Doing::Pool(_) => (3.0, 1, 3, 0.14),
-        };
-        let room = (room * (1.0 + 0.03 * skill)).min(0.42);
-        let thing = if let Doing::Mend(s) = job { self.worn(s).map(Item::tag) } else { None };
-        let mut t = Task { job, thing, needle: 0.0, way: 1.0, pace: 0.85, spot: 0.5, room, hits: 0, need, misses: 0, allowed, since: 9.0, good: false };
-        t.spot = self.rng.range(0.25, 0.8);
+        let level = if let Doing::Lock(c, _) = job { self.places.made.get(&c).map_or(0, |k| k.level) } else { 0 };
         self.hero.vel = Vec3::ZERO;
-        self.task = Some(t);
         self.cue(Cue::Click);
+        let Some((need, room)) = job.needle(level).filter(|_| self.hero.needles) else {
+            let thing = if let Doing::Mend(s) = job { self.worn(s).map(Item::tag) } else { None };
+            self.work = Some(Work { job, thing, t: 0.0, long: job.seconds(), from: self.hero.at, beat: BEATS });
+            return;
+        };
+        let h = &self.hero;
+        let skill = match job { Doing::Lock(..) => 1.0 + h.perk(Perk::Locksmith) + 0.03 * h.skill(Skill::Scavenging), Doing::Fish(_) => 1.0 + 0.03 * h.skill(Skill::Scavenging), _ => 1.0 };
+        let spot = self.rng.range(0.45, 0.8);
+        self.task = Some(Task { job, needle: 0.0, way: 1.0, pace: NEEDLE_PACE, spot, room: (room * skill).min(0.45), hits: 0, need, misses: 0, since: 9.0, good: false, trail: [0.0; SEEN_STEPS], rests: 0.0 });
     }
 
     /// Why there is nothing to mend there, if there is not.
@@ -552,48 +698,85 @@ impl Game {
     fn task_step(&mut self, input: &Input, dt: f32) {
         let Some(mut t) = self.task.take() else { return };
         // Stepping away ends it, and so does being hit.
-        if input.dodge || input.go.length() > 0.7 || self.hero.since_hurt < 0.1 || self.hero.down.is_some() {
-            if t.job == Doing::Tune && t.hits > 2 { self.done(t) }
-            return;
-        }
+        if input.dodge || input.go.length() > 0.7 || self.hero.since_hurt < 0.1 || self.hero.down.is_some() { return }
         t.since += dt;
-        t.needle += t.way * t.pace * dt;
-        if t.needle > 1.0 { t.needle = 2.0 - t.needle; t.way = -1.0 }
-        if t.needle < 0.0 { t.needle = -t.needle; t.way = 1.0 }
-        if input.tap || input.fire || input.jump {
-            self.hero.asked = [9.0; 5];
-            t.good = (t.needle - t.spot).abs() < t.room / 2.0;
+        // What is pressed answers what was seen, and that is what was drawn some steps ago. So it is asked before the
+        // needle goes on, and of all the places it was drawn at a moment ago.
+        let pressed = input.tap || input.fire || input.jump;
+        if pressed { self.hero.asked = [9.0; 5] }
+        if t.rests > 0.0 {
+            t.rests -= dt;
+            if t.rests <= 0.0 {
+                if t.hits >= t.need { self.done(t.job, None, f32::from(t.hits) / f32::from(t.hits + t.misses).max(1.0)); return }
+                if t.good {
+                    // The next mark, somewhere else than the needle is.
+                    let half = t.room / 2.0;
+                    let far = |s: f32| (s - t.needle).abs();
+                    t.spot = (0..8).map(|_| self.rng.range(half, 1.0 - half)).max_by(|a, b| far(*a).min(NEXT_FAR).total_cmp(&far(*b).min(NEXT_FAR))).unwrap_or(0.5);
+                }
+                t.trail = [t.needle; SEEN_STEPS];
+            }
+        } else if pressed {
+            t.good = t.trail.iter().chain([&t.needle]).any(|n| (n - t.spot).abs() <= t.room / 2.0);
             t.since = 0.0;
             if t.good {
-                t.hits += 1;
-                t.pace *= 1.07;
-                self.cue(match t.job { Doing::Tune => Cue::Pluck, Doing::Lock(..) => Cue::Click, Doing::Fix(..) => Cue::Rack, Doing::Fish(_) => Cue::Reel, Doing::Dig(_) => Cue::Dig, Doing::Darts(_) => Cue::Thunk, Doing::Pool(_) => Cue::Ding, _ => Cue::Hammer });
-                if t.job == Doing::Tune { self.make_noise(20.0) }
+                (t.hits, t.rests) = (t.hits + 1, RESTS_HIT);
+                self.cue(t.job.sound());
             } else {
-                t.misses += 1;
+                (t.misses, t.rests) = (t.misses.saturating_add(1), RESTS_MISS);
                 self.cue(Cue::Miss);
-                self.make_noise(10.0);
+                self.make_noise(8.0);
             }
-            t.spot = self.rng.range(0.15, 0.85);
-        }
-        if t.hits >= t.need { self.done(t); return }
-        if t.misses >= t.allowed {
-            self.toast(if matches!(t.job, Doing::Fish(_)) { "IT LET GO" } else if matches!(t.job, Doing::Lock(..)) { "THE PICK SNAPPED. EVERYTHING HEARD THAT." } else { "NOT TODAY" });
-            self.make_noise(30.0);
-            self.cue(Cue::Locked);
-            return;
+        } else {
+            t.trail.rotate_right(1);
+            t.trail[0] = t.needle;
+            t.needle += t.way * t.pace * dt;
+            if t.needle > 1.0 { t.needle = 2.0 - t.needle; t.way = -1.0 }
+            if t.needle < 0.0 { t.needle = -t.needle; t.way = 1.0 }
         }
         self.task = Some(t);
     }
 
-    fn done(&mut self, t: Task) {
-        // How well it went, from 0 to 1.
-        let well = f32::from(t.hits) / f32::from(t.hits + t.misses).max(1.0);
-        match t.job {
+    // ---- Work that goes on by itself ----
+
+    fn work_step(&mut self, input: &Input, dt: f32) {
+        let Some(mut w) = self.work.take() else { return };
+        let h = &self.hero;
+        let again = (input.tap || input.other) && w.t > BEGUN;
+        let busy = input.fire || input.melee || input.dodge || input.throw || input.jump;
+        let stops = again || busy || h.down.is_some() || h.seat.is_some() || h.at.distance(w.from) > WALKS_OFF;
+        // A song that is broken off was a song all the same.
+        if stops { if w.job == Doing::Tune && w.part() > 0.4 { let part = w.part(); self.done(w.job, None, part) } else { self.cue(Cue::Back) } return }
+        w.t += dt;
+        w.beat += dt;
+        if w.beat >= BEATS {
+            w.beat -= BEATS;
+            self.cue(w.job.sound());
+            if w.job == Doing::Tune { self.make_noise(20.0) }
+        }
+        if w.t < w.long { self.work = Some(w); return }
+        self.done(w.job, w.thing, 1.0);
+    }
+
+    /// One board more. Whether there is something to go on with.
+    fn boards_up(&mut self, chunk: IVec2, gate: u16) -> bool {
+        let Some(g) = self.places.made.get(&chunk).and_then(|k| k.gates.get(usize::from(gate))).copied() else { return false };
+        let price = [board_price(!g.door)];
+        if !self.pay(&price) { self.lack_beside(&price); return false }
+        let health = BOARD_HEALTH * (1.0 + self.hero.perk(Perk::Carpenter)) * (1.0 + 0.05 * self.hero.skill(Skill::Homes));
+        self.ask(Ask::Board { chunk, gate, health });
+        self.learn(Skill::Homes, 4.0);
+        self.make_noise(14.0);
+        // What was asked a moment ago may not be back yet: this many are up then, counting it.
+        self.affords(&price)
+    }
+
+    fn done(&mut self, job: Doing, thing: Option<u64>, well: f32) {
+        match job {
             Doing::Lock(c, n) => { self.learn(Skill::Scavenging, 16.0); self.search(c, n) }
             Doing::Fix(car, part) => {
                 let cost = fix_price(usize::from(part));
-                if let Some(why) = self.is_whole_already(t.job) { self.toast(why); self.cue(Cue::Deny); return }
+                if let Some(why) = self.is_whole_already(job) { self.toast(why); self.cue(Cue::Deny); return }
                 if !self.pay(&[cost]) { self.lack_beside(&[cost]); return }
                 self.learn(Skill::Engines, 18.0);
                 let by = (0.3 + 0.03 * self.hero.skill(Skill::Engines)) * (0.7 + 0.5 * well);
@@ -602,7 +785,7 @@ impl Game {
             }
             Doing::Make(n) => self.make_it(n, well),
             Doing::Mend(slot) => {
-                let Some(slot) = t.thing.and_then(|tag| self.slot_of(slot, tag)) else { self.toast("IT IS NOT HERE ANY MORE"); self.cue(Cue::Deny); return };
+                let Some(slot) = thing.and_then(|tag| self.slot_of(slot, tag)) else { self.toast("IT IS NOT HERE ANY MORE"); self.cue(Cue::Deny); return };
                 if !self.pay(&[MENDS_WITH]) { self.lack_beside(&[MENDS_WITH]); return }
                 let by = 0.35 + 0.35 * well + 0.02 * self.hero.skill(Skill::Craft);
                 if let Some(w) = self.worn_mut(slot).and_then(Item::wear_mut) { *w = (*w - by).max(0.0) }
@@ -611,12 +794,18 @@ impl Game {
                 self.hero.dress();
             }
             Doing::Tune => {
-                let good = f32::from(t.hits) / 8.0;
                 let longer = self.hero.perk(Perk::Anthem) > 0.0;
-                self.ask(Ask::Tune { good, longer });
-                self.grow(8.0 * good);
+                self.ask(Ask::Tune { good: well, longer });
+                self.grow(8.0 * well);
             }
-            Doing::Fish(_) | Doing::Dig(_) => self.pastime_done(t.job, well),
+            Doing::Board(chunk, gate) => {
+                let had = self.places.shut(chunk, gate).boards;
+                if self.boards_up(chunk, gate) && had + 1 < BOARDS { self.work = Some(Work { job, thing, t: 0.0, long: job.seconds(), from: self.hero.at, beat: 0.0 }) }
+            }
+            Doing::TakeDown(chunk, id) => { self.ask(Ask::TakeDown { chunk, id }); self.cue(Cue::WoodBreak) }
+            Doing::Pour(car) => self.pour(car),
+            Doing::Pump(car, _) => { self.ask(Ask::Pump { car }); self.toast("A FULL TANK. GO ANYWHERE YOU LIKE."); self.cue(Cue::Good) }
+            Doing::Fish(_) | Doing::Dig(_) => self.pastime_done(job, well),
             Doing::Darts(s) | Doing::Pool(s) => self.scored(s, well),
         }
     }
@@ -882,14 +1071,23 @@ impl Game {
         self.ask(Ask::Service { car });
         self.cue(Cue::Good);
     }
+    /// Begins to fill it up: at a pump that is near, or out of one's own cans.
     pub fn refuel(&mut self, car: u32) {
+        let Some(c) = self.cars.iter().find(|c| c.id == car) else { return };
+        if c.kind.facts().tank - c.fuel < TANK_FULL { self.toast("THE TANK IS FULL"); self.cue(Cue::Deny); return }
+        if let Some(pump) = self.pump_by(c.at) { self.begin(Doing::Pump(car, pump)) }
+        else if self.hero.life.bag.has(Stuff::Fuel) == 0 { self.lack(&[heap(Stuff::Fuel, 1)]) }
+        else { self.begin(Doing::Pour(car)) }
+    }
+    /// All of one's fuel that fits.
+    fn pour(&mut self, car: u32) {
         let Some(room) = self.cars.iter().find(|c| c.id == car).map(|c| c.kind.facts().tank - c.fuel) else { return };
-        if room < TANK_FULL { self.toast("THE TANK IS FULL"); self.cue(Cue::Deny); return }
-        let have = self.hero.life.bag.has(Stuff::Fuel).min(POURS).min((room - TANK_FULL).ceil() as u16);
-        if have == 0 { self.lack(&[heap(Stuff::Fuel, 1)]); return }
+        let have = self.hero.life.bag.has(Stuff::Fuel).min((room - TANK_FULL).ceil().max(0.0) as u16);
+        if have == 0 { return }
         self.hero.life.bag.pay(&[heap(Stuff::Fuel, have)]);
         self.ask(Ask::Refuel { car, litres: f32::from(have) });
-        self.cue(Cue::Splash);
+        self.toast(format!("{have} LITRES GO IN"));
+        self.cue(Cue::Good);
     }
 
     /// Mends a part. Whoever was too late has what it took back.
