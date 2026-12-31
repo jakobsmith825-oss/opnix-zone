@@ -14,6 +14,7 @@ pub mod lore;
 pub mod names;
 pub mod nights;
 pub mod recipes;
+pub mod rig;
 pub mod secrets;
 pub mod skills;
 pub mod stuff;
