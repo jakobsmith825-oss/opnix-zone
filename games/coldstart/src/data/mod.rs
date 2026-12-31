@@ -2,6 +2,7 @@
 
 pub mod blades;
 pub mod bodies;
+pub mod cabins;
 pub mod costumes;
 pub mod cues;
 pub mod encounters;

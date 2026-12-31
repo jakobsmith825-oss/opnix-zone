@@ -859,7 +859,7 @@ fn car(game: &Game, cast: &mut Cast, easel: &mut Easel, meshes: &mut Assets<Mesh
     if bike {
         easel.put(meshes, key((who, "bars")), key(("bars", paint)), Transform { translation: root.transform_point(props::FORK_AT), rotation: turned * Quat::from_rotation_y(-c.steer * BARS_TURN), scale: Vec3::ONE }, || props::bars(paint));
     } else {
-        easel.light(meshes, key((who, "steer")), key("steering"), Transform { translation: root.transform_point(Car::wheel_at(c.kind)), rotation: turned * Quat::from_rotation_x(-0.45) * Quat::from_rotation_z(-c.steer * 1.6), scale: Vec3::ONE }, props::steering);
+        easel.light(meshes, key((who, "steer")), key("steering"), Transform { translation: root.transform_point(c.kind.cabin().wheel.mid), rotation: turned * Quat::from_rotation_x(-0.45) * Quat::from_rotation_z(-c.steer * 1.6), scale: Vec3::ONE }, props::steering);
     }
     // Water puts them out.
     if c.lamps && c.parts[2] > 0.08 && !sinks {

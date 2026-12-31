@@ -12,6 +12,7 @@ use super::{
 use crate::data::{cues::Cue, skills::{Perk, Skill}, stuff::{Element, Heap}};
 use glam::{IVec2, Vec2, Vec3};
 use oz_core::model::Paint;
+pub use crate::data::cabins::{Door, Hinge, Panel, Part, Space};
 use serde::{Deserialize, Serialize};
 
 /// All there is to know of a kind.
@@ -29,22 +30,19 @@ pub struct Facts {
     pub tank: f32,
     /// How much harder it hits than a small car.
     pub weight: f32,
-    /// Where people sit: to the right, up, and back from the middle. The first one drives.
+    /// Where the hips of those who sit in it are: to the right, up, and back from the middle. The first one
+    /// drives. More of each seat is in [`crate::data::cabins`].
     pub seats: &'static [Vec3],
-    /// Metres over the road from which the driver looks: over the wheel, the bars and the bonnet.
-    pub eyes: f32,
-    /// How much higher those behind the front row look from: over the cab, where they sit in the open.
-    pub back: f32,
     /// Kilograms that go in the back.
     pub boot: f32,
 }
 
 static FACTS: [Facts; 5] = [
-    Facts { name: "HATCHBACK", eyes: 1.32, back: 0.0, half: Vec3::new(0.86, 0.72, 1.95), power: 8.5, top: 26.0, grip: 7.5, rough: 0.5, turn: 1.9, tank: 32.0, weight: 1.0, boot: 90.0, seats: &[Vec3::new(-0.38, 0.35, -0.1), Vec3::new(0.38, 0.35, -0.1), Vec3::new(-0.38, 0.35, 0.8), Vec3::new(0.38, 0.35, 0.8)] },
-    Facts { name: "PICKUP", eyes: 1.60, back: 0.42, half: Vec3::new(0.98, 0.9, 2.45), power: 9.0, top: 25.0, grip: 6.6, rough: 0.82, turn: 1.6, tank: 50.0, weight: 1.5, boot: 220.0, seats: &[Vec3::new(-0.42, 0.6, -0.4), Vec3::new(0.42, 0.6, -0.4), Vec3::new(-0.5, 0.75, 1.3), Vec3::new(0.5, 0.75, 1.3)] },
-    Facts { name: "VAN", eyes: 1.66, back: 0.0, half: Vec3::new(1.0, 1.12, 2.55), power: 6.8, top: 22.0, grip: 5.8, rough: 0.55, turn: 1.4, tank: 55.0, weight: 1.8, boot: 380.0, seats: &[Vec3::new(-0.45, 0.6, -1.0), Vec3::new(0.45, 0.6, -1.0), Vec3::new(-0.5, 0.55, 0.6), Vec3::new(0.5, 0.55, 0.6)] },
-    Facts { name: "TRUCK", eyes: 2.12, back: 0.72, half: Vec3::new(1.2, 1.5, 3.7), power: 5.6, top: 20.0, grip: 5.4, rough: 0.75, turn: 1.1, tank: 110.0, weight: 3.4, boot: 900.0, seats: &[Vec3::new(-0.55, 1.05, -2.5), Vec3::new(0.55, 1.05, -2.5), Vec3::new(-0.7, 1.3, 1.0), Vec3::new(0.7, 1.3, 1.0)] },
-    Facts { name: "DIRT BIKE", eyes: 1.50, back: 0.0, half: Vec3::new(0.36, 0.6, 1.0), power: 13.0, top: 29.0, grip: 7.0, rough: 1.0, turn: 2.5, tank: 11.0, weight: 0.4, boot: 15.0, seats: &[Vec3::new(0.0, 0.42, 0.28), Vec3::new(0.0, 0.5, 0.74)] },
+    Facts { name: "HATCHBACK", half: Vec3::new(0.86, 0.86, 1.95), power: 8.5, top: 26.0, grip: 7.5, rough: 0.5, turn: 1.9, tank: 32.0, weight: 1.0, boot: 90.0, seats: &[Vec3::new(-0.385, 0.575, -0.10), Vec3::new(0.385, 0.575, -0.10), Vec3::new(-0.385, 0.62, 0.84), Vec3::new(0.385, 0.62, 0.84)] },
+    Facts { name: "PICKUP", half: Vec3::new(0.98, 1.03, 2.45), power: 9.0, top: 25.0, grip: 6.6, rough: 0.82, turn: 1.6, tank: 50.0, weight: 1.5, boot: 220.0, seats: &[Vec3::new(-0.43, 0.895, -0.42), Vec3::new(0.43, 0.895, -0.42), Vec3::new(-0.665, 1.155, 0.72), Vec3::new(0.665, 1.155, 1.28)] },
+    Facts { name: "VAN", half: Vec3::new(1.0, 1.1, 2.55), power: 6.8, top: 22.0, grip: 5.8, rough: 0.55, turn: 1.4, tank: 55.0, weight: 1.8, boot: 380.0, seats: &[Vec3::new(-0.47, 0.955, -1.0), Vec3::new(0.47, 0.955, -1.0), Vec3::new(-0.50, 0.93, 0.36), Vec3::new(0.50, 0.93, 0.36)] },
+    Facts { name: "TRUCK", half: Vec3::new(1.2, 1.26, 3.7), power: 5.6, top: 20.0, grip: 5.4, rough: 0.75, turn: 1.1, tank: 110.0, weight: 3.4, boot: 900.0, seats: &[Vec3::new(-0.55, 1.345, -1.55), Vec3::new(0.55, 1.345, -1.55), Vec3::new(-0.86, 1.45, 0.30), Vec3::new(0.86, 1.45, 0.60)] },
+    Facts { name: "DIRT BIKE", half: Vec3::new(0.4, 0.6, 1.1), power: 13.0, top: 29.0, grip: 7.0, rough: 1.0, turn: 2.5, tank: 11.0, weight: 0.4, boot: 15.0, seats: &[Vec3::new(0.0, 0.93, 0.20), Vec3::new(0.0, 0.98, 0.66)] },
 ];
 
 impl CarKind {
@@ -111,10 +109,9 @@ const RAMS: f32 = 3.0;
 /// Poise from which somebody is not run over but run into, and the most that counts of anybody's.
 const STANDS_FAST: f32 = 12.0;
 const HEAVIEST: f32 = 4.0;
-/// Seats in the front row of everything that has two.
-const FRONT_ROW: u8 = 2;
-/// From the eyes of whoever drives to the middle of the steering wheel: over the dash, and below the road.
-const WHEEL_FROM_EYES: Vec3 = Vec3::new(0.0, -0.33, -0.48);
+/// From the hips of somebody who sits to their neck, along their back, and from there to their eyes.
+const NECK: f32 = 0.66;
+const EYES_FROM_NECK: Vec3 = Vec3::new(0.0, 0.155, -0.11);
 /// Radians a bike leans over in the tightest bend its tyres bear, and a car the other way.
 const LEANS_IN: f32 = 0.5;
 const LEANS_OUT: f32 = 0.05;
@@ -183,12 +180,6 @@ impl Paint2 {
 }
 
 impl Car {
-    /// Where the middle of the steering wheel is, as the car sees it: below the eyes, so that the road is
-    /// seen over it.
-    pub fn wheel_at(kind: CarKind) -> Vec3 {
-        let f = kind.facts();
-        f.seats[0].with_y(f.eyes) + WHEEL_FROM_EYES
-    }
     pub fn new(id: u32, kind: CarKind, at: Vec3, yaw: f32, state: f32) -> Self {
         let n = (at.x * 3.1 + at.z * 7.7) as i32;
         let r = |k: i32| oz_core::noise::hash3(n, k, id as i32);
@@ -242,9 +233,8 @@ impl Car {
 
     /// Where the eyes of whoever sits there are, as the car sees it.
     pub fn eyes(&self, seat: u8) -> Vec3 {
-        let f = self.kind.facts();
-        let at = f.seats.get(usize::from(seat)).copied().unwrap_or(f.seats[0]);
-        at + Vec3::Y * (f.eyes - f.seats[0].y + if seat >= FRONT_ROW { f.back } else { 0.0 })
+        let p = self.kind.place(seat);
+        p.hips + glam::Quat::from_rotation_y(p.faces) * (glam::Quat::from_rotation_x(p.leans) * Vec3::Y * NECK + EYES_FROM_NECK)
     }
 
     /// One step of driving. Returns how hard it hit something, and what.
@@ -433,9 +423,9 @@ impl Game {
     pub(super) fn ride(&mut self) {
         let Some((id, seat)) = self.hero.seat else { return };
         let Some(c) = self.cars.iter().find(|c| c.id == id) else { self.hero.seat = None; self.hero.at.y = self.hero.at.y.max(self.places.ground(self.hero.at.x, self.hero.at.z)); return };
-        let (at, vel, deep) = (c.seat_at(seat), c.vel, self.places.ground(c.at.x, c.at.z) - c.at.y);
+        let (at, vel, deep) = (c.out(c.eyes(seat)), c.vel, self.places.ground(c.at.x, c.at.z) - c.at.y);
         if deep > TOO_DEEP && self.places.ice(c.at) { self.bathes(); return }
-        self.hero.at = at - Vec3::Y * 0.35;
+        self.hero.at = at - Vec3::Y * super::body::EYE;
         self.hero.vel = Vec3::new(vel.x, 0.0, vel.y);
         self.hero.on_ground = true;
         self.hero.run = false;
@@ -755,6 +745,11 @@ mod tests {
         c.fuel = 30.0;
         c.seats[0] = Some(0);
         (p, c)
+    }
+
+    #[test]
+    fn the_seats_are_where_the_cabins_have_them() {
+        for kind in KINDS { for (a, b) in kind.facts().seats.iter().zip(kind.cabin().places) { assert_eq!(*a, b.hips, "{kind:?}") } }
     }
 
     #[test]

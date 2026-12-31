@@ -494,7 +494,7 @@ mod fit_tests {
                     assert!(near > far || far < 0.0, "{kind:?}: {:?} at {} is in the way, {down}", part.paint, part.pos);
                 }
             }
-            let wheel = crate::sim::car::Car::wheel_at(kind);
+            let wheel = kind.cabin().wheel.mid;
             if kind != CarKind::Bike { assert!((eye.y - wheel.y - 0.162) / (eye.z - wheel.z + 0.078) > eye.y / 10.0 + 0.05, "{kind:?}: the wheel is before the road") }
         }
     }

@@ -157,7 +157,7 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
         let Some(c) = game.my_car() else { return };
         let bike = c.kind == crate::sim::chunk::CarKind::Bike;
         let lies = play.rolling.lies(c);
-        let mid = lies.out(if bike { props::FORK_AT + Vec3::Y * props::BARS_HIGH } else { crate::sim::car::Car::wheel_at(c.kind) });
+        let mid = lies.out(if bike { props::FORK_AT + Vec3::Y * props::BARS_HIGH } else { c.kind.cabin().wheel.mid });
         let (yaw, back) = (lies.turned(), eye.turn.inverse());
         for side in 0..2 {
             let s = if side == 0 { -1.0 } else { 1.0 };
