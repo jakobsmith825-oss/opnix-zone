@@ -9,7 +9,7 @@
 use super::{
     body::Life,
     car::Car,
-    foe::{Foe, Side, turn},
+    foe::{Foe, Heel, Side, turn},
     game::{Ask, Game, Keep, MOST_PLAYERS, Named, Pose, STEP, Tell, Who},
     help::Help,
     line::{Between, Line},
@@ -347,6 +347,8 @@ impl Game {
         self.marks.retain(|m| m.0 != who);
         self.leaves_table(who);
         self.told.retain(|t| t.0 != Some(who));
+        // Whoever went along with them asks nobody else: they wait to be asked.
+        for f in self.foes.iter_mut().filter(|f| f.side == Side::Friend && f.mind.leader == who) { f.heel = Heel::Waits }
         self.helps.retain(|h| h.by != who && h.who != who);
     }
 

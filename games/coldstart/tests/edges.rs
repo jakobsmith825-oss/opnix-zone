@@ -427,20 +427,15 @@ fn who_walks_along_walks_with_whoever_asked_them() {
     g.need_land(far);
     let far = Vec3::new(far.x, g.places.ground(far.x, far.z), far.z);
     let (_, who) = joined_by(&mut g, far);
-    let what = HAPPENINGS.iter().position(|h| h.turns.contains(&Turn::Follows)).expect("some do");
-    g.begin_event(what, far + Vec3::X, Some(Turn::Follows));
-    let id = g.events[0].id;
-    g.settle(who, Ask::Answer { event: id });
+    g.settle(who, Ask::Hire { at: far + Vec3::X, name: "WREN".into() });
     let id = g.foes.last().expect("a friend").id;
     for _ in 0..30 { goes_on(&mut g, 0.2); if let Some(m) = g.mates.first_mut() { (m.at, m.since) = (far, 0.0) } }
     let f = g.foes.iter().find(|f| f.id == id).expect("still about");
     assert!(xz(f.at - far).length() < 40.0, "{} m away", xz(f.at - far).length());
-    // And with somebody else once they have left.
+    // Once those have left they follow nobody who did not ask, and nobody is there: they go home.
     g.leaves_us(who);
-    let me = g.hero.at;
     goes_on(&mut g, 4.0);
-    let f = g.foes.iter().find(|f| f.id == id).expect("still about");
-    assert!(xz(f.at - me).length() < 60.0);
+    assert!(g.foes.iter().all(|f| f.id != id), "they stand out there alone");
 }
 
 #[test]

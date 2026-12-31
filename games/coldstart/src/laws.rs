@@ -304,7 +304,8 @@ impl Watch {
                 (k.at, k.pose.vel, k.pose.seat, k.pose.down.is_some(), k.pose.resting, k.pose.gun.is_some())
             } else { self.is(SAME, tag(2, u64::from(m.id)), m.at, step, dt, || format!("{name} SEES {}, WHO IS NOT THERE", m.name)); continue };
             let id = u64::from(m.id);
-            let pace = keeper.cars.iter().find(|c| seat.is_some_and(|s| s.0 == c.id)).map_or(vel.length(), |c| c.vel.length());
+            // Whoever sits in a car, stands on one or is pushed by it goes as fast as that.
+            let pace = keeper.cars.iter().filter(|c| seat.is_some_and(|s| s.0 == c.id) || c.at.distance(at) < 5.0).fold(vel.length(), |v, c| v.max(c.vel.length()));
             if far(at, m.at, pace) { self.is(SAME, tag(3, id), at, step, dt, || format!("{name} (IN {:?}) SEES {} {:.1} M FROM WHERE THEY ARE, IN {seat:?} OR {:?} AT {pace:.1} M/S, {at:.1} NOT {:.1}", guest.hero.seat, m.name, at.distance(m.at), m.pose.seat, m.at)) }
             if seat != m.pose.seat { self.is(SAME, tag(4, id), at, step, dt, || format!("{name} SEES {} IN SEAT {:?}, NOT {seat:?}", m.name, m.pose.seat)) }
             if down != m.pose.down.is_some() { self.is(SAME, tag(5, id), at, step, dt, || format!("{name} SEES {} {}", m.name, if down { "STAND, WHO LIES THERE" } else { "LIE THERE, WHO STANDS" })) }

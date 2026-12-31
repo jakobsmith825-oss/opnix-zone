@@ -854,7 +854,7 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
                 // What runs in them comes out behind.
                 fx.pieces(*at, (*at - eye_at).normalize_or(Vec3::Z) * 2.5, 1 + usize::from(*head) * 2, 0.35, &[oz_core::model::Paint::Rust, oz_core::model::Paint::Steel], false);
                 let rgb = if *element == crate::data::stuff::Element::None { [1.0, 0.66, 0.3] } else { element.rgb() }; fx.sparks(*at, (eye_at - *at).normalize_or(Vec3::Y), if *head { 14 } else { 7 }, rgb, 4.4) }
-            News::Others { what, .. } => others(what, game, eye_at, &mut cast, &mut fx),
+            News::Others { what, .. } => others(what, eye_at, &mut cast, &mut fx),
             News::Struck { at, normal, paint } => fx.struck(*at, *normal, matches!(paint, oz_core::model::Paint::Linen | oz_core::model::Paint::Canvas | oz_core::model::Paint::Oak | oz_core::model::Paint::Wood | oz_core::model::Paint::Planks), matches!(paint, oz_core::model::Paint::Steel)),
             News::Blast { at, reach, element } => { fx.blast(*at, *reach, *element); let near = 1.0 - (at.distance(game.hero.at) / 30.0).min(1.0); if near > 0.0 { rumble.kick(near, near * 0.6, 0.35) } }
             News::Died2 { at, kind, mine } => {
@@ -912,7 +912,7 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
 }
 /// What another did or felt, as it looks from outside: the same sparks and pieces, at the same place, without
 /// what only the one it happened to feels of it.
-fn others(what: &crate::sim::shows::Shows, game: &Game, eye_at: Vec3, cast: &mut actors::Cast, fx: &mut fx::Fx) {
+fn others(what: &crate::sim::shows::Shows, eye_at: Vec3, cast: &mut actors::Cast, fx: &mut fx::Fx) {
     use crate::sim::shows::Shows;
     use oz_core::model::Paint;
     match what {
@@ -931,7 +931,6 @@ fn others(what: &crate::sim::shows::Shows, game: &Game, eye_at: Vec3, cast: &mut
         Shows::Five { at } => { fx.sparks(*at, Vec3::Y, 40, [1.0, 0.85, 0.4], 5.0); fx.hoop(*at, *at - eye_at, 1.3, 0.3, [4.0, 3.0, 1.2]) }
         _ => {}
     }
-    let _ = game;
 }
 
 impl Play {

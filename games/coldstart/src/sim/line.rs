@@ -102,13 +102,13 @@ mod tests {
         let mut rng = oz_core::rng::Rng::new(3);
         // Every third step something is said; it takes 5 to 14 steps, and one in twelve never comes.
         let mut under_way: Vec<(u64, u64)> = Vec::new();
-        let (mut line, mut last, mut most, mut behind) = (Line::default(), None, 0.0_f32, 0.0_f64);
+        let (mut line, mut last, mut most, mut behind) = (Line::default(), None::<f32>, 0.0_f32, 0.0_f64);
         for now in 1..3000_u64 {
             if now.is_multiple_of(3) && !rng.chance(0.08) { under_way.push((now + 5 + rng.below(10) as u64, now + 700)) }
             under_way.retain(|(due, step)| { let here = *due <= now; if here { line.hear(*step, now, *step as f32) } !here });
             line.go_on(now);
             let Some(b) = line.between() else { continue };
-            let at = b.next.map_or(*b.was + b.past, |n| b.was + (n - b.was) * b.k);
+            let at = b.next.map_or(*b.was + b.past, |n| *b.was + (*n - *b.was) * b.k);
             if let Some(l) = last && now > 300 { most = most.max((at - l - 1.0_f32).abs()) }
             last = Some(at);
             behind = behind.max((now + 700) as f64 - line.shown().unwrap());

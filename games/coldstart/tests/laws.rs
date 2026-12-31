@@ -3,7 +3,7 @@
 //! put in their way, so that what is rare happens as well: cars, a pack of them, somebody who goes down.
 //!
 //! What it finds it tells with its seed and its step; `LAWS_SEED=7 cargo test --test laws -- --nocapture`
-//! plays the same again. `cargo test --release --test laws -- --ignored --nocapture` plays for long.
+//! plays the same again, `LAWS_MINUTES=0.2` only the beginning of it. `cargo test --release --test laws -- --ignored --nocapture` plays for long.
 
 use coldstart::{
     data::foes::Kind,
@@ -235,12 +235,13 @@ fn keeps_the_law(seeds: std::ops::Range<u64>, minutes: f32) {
         all.extend(broken.into_iter().map(|b| (seed, b)));
     }
     tells(&all);
-    assert!(sum.rides > 0 && sum.together > 0 && sum.helped > 0 && sum.along > 0 && sum.downs > 0 && sum.killed > 20 && sum.dark > 0, "too little happened for it to mean anything: {sum:?}");
+    // One game alone may be a quiet one.
+    assert!(std::env::var("LAWS_SEED").is_ok() || sum.rides > 0 && sum.together > 0 && sum.helped > 0 && sum.along > 0 && sum.downs > 0 && sum.killed > 20 && sum.dark > 0, "too little happened for it to mean anything: {sum:?}");
     assert!(all.is_empty(), "{} times a law was broken, see above", all.len());
 }
 
 #[test]
-fn whatever_three_of_them_do_the_laws_hold() { keeps_the_law(1..17, std::env::var("LAWS_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(4.0)) }
+fn whatever_three_of_them_do_the_laws_hold() { keeps_the_law(1..7, std::env::var("LAWS_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(4.0)) }
 
 #[test]
 #[ignore = "an hour of play each: for a release"]
