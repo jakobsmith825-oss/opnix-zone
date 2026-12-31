@@ -63,6 +63,8 @@ pub struct Cast {
     pub(super) bodies: HashMap<u64, Body>,
     spin: HashMap<u32, f32>,
     doors: HashMap<(IVec2, u16), f32>,
+    /// Bodies that are on their way.
+    ahead: super::ahead::Ahead,
     /// What the things to come across have moved by.
     finds: finds::Kept,
     /// Who was hit: which way it was thrown, and how much of it is still felt.
@@ -421,7 +423,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
     let game: &Game = game;
     let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
     let seed = Some(game.places.world.seed);
-    if cast.seed != seed { *cast = Cast { seed, bodies: std::mem::take(&mut cast.bodies), ..Cast::default() } }
+    if cast.seed != seed { *cast = Cast { seed, bodies: std::mem::take(&mut cast.bodies), ahead: std::mem::take(&mut cast.ahead), ..Cast::default() } }
     let (cast, easel, meshes) = (&mut *cast, &mut *easel, &mut *meshes);
     shines.clear();
     beams.clear();
@@ -430,13 +432,16 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
     let near = |p: Vec3, m: f32| p.distance(eye.at) < m;
     let ahead = |p: Vec3, wide: f32| (p - eye.at).dot(eye.dir()) > -wide;
 
+    let part = oz_core::cost::part("  a:foes");
     // ---- Whoever is out there ----
+    cast.ahead.go_on(&game.foes, &mut cast.bodies, easel, meshes);
     for f in &game.foes {
         if !near(f.at, eye.far + 12.0) || !ahead(f.at, LIT_BEHIND) { continue }
         let facts = f.kind.facts();
         let person = f.side == Side::Friend && matches!(f.kind, Kind::Usher | Kind::Rustler);
         let look = f.id % bodies::LOOKS;
-        let looks = if person { key(("friend", look)) } else { key((f.kind, look)) };
+        let looks = super::ahead::looks_of(f);
+        if cast.ahead.waits(looks) { continue }
         let who = key(("foe", f.id));
         let g = cast.goes(who, rolling.foe(f), f.yaw, if facts.build == Build::Tripod { 0.9 } else { 2.9 / (facts.tall / 1.8).max(0.5) }, dt, now);
         let b = cast.bodies.entry(looks).or_insert_with(|| if person { bodies::person((look + 3) as u8, look + 2) } else { bodies::of(f.kind, look) });
@@ -547,6 +552,8 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         for (i, e) in [(1, Element::Fire), (2, Element::Shock), (3, Element::Acid), (4, Element::Frost)] { if f.ills[i] > 0.0 { fx.ill(f.middle() + (g.at - f.at), facts.wide, facts.tall, e, dt) } }
     }
 
+    drop(part);
+    let part = oz_core::cost::part("  a:friends");
     // ---- What one carries ----
     if game.carries() > 0 && game.hero.down.is_none() { let d = crate::sim::body::look(game.hero.yaw, 0.0); shines.push(Shine { at: game.hero.at + Vec3::Y * 1.1 + d * 0.9, rgb: [1.0, 0.56, 0.2], power: 1.5 + 0.12 * (now * 7.0).sin(), reach: 17.0 }) }
     if let Some(b) = game.bout && b.wait == 0.0 { shines.push(Shine { at: crate::sim::pit::MIDDLE + Vec3::Y * 7.0, rgb: [1.0, 0.84, 0.62], power: 1.6, reach: 30.0 }) }
@@ -598,11 +605,21 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let up = if t < 3.0 { smooth((t * 3.0 - 0.6).clamp(0.0, 1.0)) * smooth(((3.0 - t) * 3.0).clamp(0.0, 1.0)) } else { 0.0 };
         body(easel, meshes, b, key("mirrored"), looks, root, &bodies::stands().set(ARM_R, 0.0, 0.0, 0.1 + up * (2.4 + 0.25 * (t * 9.0).sin())).set(FORE_R, 0.0, 0.0, up * 0.3));
     }
+    drop(part);
+    let part = oz_core::cost::part("  a:touch");
     super::touch::draw(game, easel, meshes, shines, fx.as_mut(), eye.at, dt, now);
+    drop(part);
+    let part = oz_core::cost::part("  a:encounters");
     super::encounters::draw(game, easel, meshes, shines, fx.as_mut(), cast, eye.at, dt, now);
+    drop(part);
+    let part = oz_core::cost::part("  a:pastimes");
     pastimes::draw(game, easel, meshes, shines, fx.as_mut(), &mut cast.doors, eye.at, dt, now);
+    drop(part);
+    let part = oz_core::cost::part("  a:finds");
     finds::draw(game, easel, meshes, shines, fx.as_mut(), &mut cast.finds, eye.at, dt, now);
 
+    drop(part);
+    let part = oz_core::cost::part("  a:cars");
     // ---- What is driven ----
     // Where one went through the ice there is a hole for a while.
     for c in &game.cars {
@@ -629,6 +646,8 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         else if i % 2 == 1 { shines.push(Shine { at: at + Vec3::Y * 0.6, rgb: [1.0, 0.62, 0.3], power: 0.5, reach: 9.0 }) }
     }
 
+    drop(part);
+    let part = oz_core::cost::part("  a:lies about");
     // ---- What lies about ----
     for d in game.drops.iter().filter(|d| near(d.at, 55.0) && ahead(d.at, SEEN_BEHIND)) {
         let who = key(("drop", d.id));
@@ -692,6 +711,8 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         }
     }
 
+    drop(part);
+    let part = oz_core::cost::part("  a:by the road");
     // ---- What happens by the road ----
     // Whatever stands there comes and goes by way of the ground; it is never just gone.
     let looks = eye.turn * Vec3::NEG_Z;
@@ -757,6 +778,8 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         }
     }
 
+    drop(part);
+    let part = oz_core::cost::part("  a:houses");
     // ---- What is in the houses, and what has been done to them ----
     let here = chunk_of(eye.at);
     for x in -2..=2 {
@@ -823,6 +846,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
             }
         }
     }
+    drop(part);
     // What is on fire in the land itself.
     for (at, large) in super::scene::fires(game, here) { if near(at, 60.0) { { let step = f32::from(game.fire_step()); fx.flame(at, if large { 0.55 + 0.1 * step } else { 0.32 }, dt); if large && step > 0.0 { for i in 0..game.fire_step().min(6) { let a = f32::from(i) * 2.4 + now * 0.2; fx.flame(at + Vec3::new(a.sin(), 0.0, a.cos()) * (0.35 + 0.05 * step), 0.3 + 0.03 * step, dt * 0.5) } shines.push(Shine { at: at + Vec3::Y * (1.6 + 0.2 * step), rgb: [1.0, 0.56, 0.2], power: 0.35 * step * (0.92 + 0.08 * (now * 8.0).sin()), reach: 22.0 + 3.0 * step }) } } } }
 

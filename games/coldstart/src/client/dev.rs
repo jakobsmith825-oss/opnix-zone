@@ -13,7 +13,7 @@ use oz_core::rng::Rng;
 use oz_input::hands::Devices;
 
 /// Someone who has been out there for a while.
-fn veteran() -> Life {
+pub(super) fn veteran() -> Life {
     let mut l = Life::new("ROWAN");
     let mut rng = Rng::new(41);
     (l.level, l.points, l.paint) = (14, 2, 2);

@@ -39,6 +39,10 @@ impl Worth {
         let slowest = all.filter_map(|m| m.refresh_rate_millihertz).map(|r| r as f32 / 1000.0).fold(60.0, f32::min);
         self.screen = if slowest > 20.0 { slowest } else { 60.0 };
     }
+    /// Forgets how it went of late: something was loaded, which says nothing of what can be drawn.
+    pub fn rest(&mut self) {
+        (self.slow, self.fast) = (0.0, 0.0);
+    }
     pub fn coarser(&self) -> u32 {
         self.coarse
     }
@@ -229,6 +233,15 @@ pub fn goal(monitors: &Query<&Monitor>) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loading_is_not_slowness() {
+        let mut w = Worth::at(2);
+        for _ in 0..200 { w.watch(None, 0.09); w.rest() }
+        assert_eq!((w.level, w.coarser()), (2, 0));
+        for _ in 0..200 { w.watch(None, 0.09); }
+        assert!(w.level < 2);
+    }
 
     #[test]
     fn a_slow_machine_is_asked_for_less_and_a_fast_one_for_more() {

@@ -11,7 +11,7 @@ use oz_core::noise::{fbm, value};
 use oz_engine::canvas::{Canvas, Ink, PALE, mix};
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Mutex, mpsc::{Receiver, Sender, channel}},
+    sync::{Arc, Mutex, mpsc::{Receiver, Sender, channel}},
 };
 
 /// Dots along one side of a chunk, seen from near and from far.
@@ -101,7 +101,8 @@ struct Tile {
     fine: Option<Vec<Ink>>,
 }
 
-enum Job { Rough(IVec2), Fine(IVec2), Way(Vec2, Vec2) }
+/// What is to be drawn. A piece of land that is there already is not made a second time for it.
+enum Job { Rough(IVec2), Fine(IVec2, Option<Arc<Chunk>>), Way(Vec2, Vec2) }
 enum Done { Rough(IVec2, Vec<Ink>), Fine(IVec2, Vec<Ink>), Way(Vec2, Vec<Vec2>) }
 
 /// Whoever draws the map, off the thread of the picture. It stops by itself when nobody asks any more.
@@ -113,7 +114,7 @@ impl Drawer {
         let (tell, done) = channel();
         std::thread::Builder::new().name("map".into()).spawn(move || {
             while let Ok(job) = jobs.recv() {
-                let said = match job { Job::Rough(c) => Done::Rough(c, rough(&world, c)), Job::Fine(c) => Done::Fine(c, fine(&world, &make(&world, c))), Job::Way(from, to) => Done::Way(to, crate::sim::world::way(&world, from, to)) };
+                let said = match job { Job::Rough(c) => Done::Rough(c, rough(&world, c)), Job::Fine(c, k) => Done::Fine(c, fine(&world, &k.unwrap_or_else(|| Arc::new(make(&world, c))))), Job::Way(from, to) => Done::Way(to, crate::sim::world::way(&world, from, to)) };
                 if tell.send(said).is_err() { return }
             }
         }).ok()?;
@@ -271,12 +272,12 @@ impl Atlas {
         }
     }
 
-    fn ask(&mut self, mut wanted: Vec<(i32, IVec2, bool)>, view: &View) {
+    fn ask(&mut self, g: &Game, mut wanted: Vec<(i32, IVec2, bool)>, view: &View) {
         let Some(d) = &self.drawer else { return };
         wanted.sort_unstable_by_key(|w| w.0);
         for (_, c, fine) in wanted {
             if self.asked.len() >= MOST_ASKED { break }
-            if self.asked.insert((c, fine)) { let _ = d.ask.send(if fine { Job::Fine(c) } else { Job::Rough(c) }); }
+            if self.asked.insert((c, fine)) { let _ = d.ask.send(if fine { Job::Fine(c, g.places.made.get(&c).cloned()) } else { Job::Rough(c) }); }
         }
         if self.tiles.values().filter(|t| t.fine.is_some()).count() > MOST_FINE {
             let far = view.at[2].max(view.at[3]) as f32 / view.scale + CHUNK * 4.0;
@@ -294,7 +295,7 @@ impl Atlas {
         let wide = hi.x - lo.x + 1;
         let me = chunk_of(Vec3::new(v.mid.x, 0.0, v.mid.y));
         let mut wanted = Vec::new();
-        struct Piece<'a> { dots: Option<(&'a [Ink], usize)>, flat: Ink, open: [bool; 4] }
+        struct Piece<'a> { dots: Option<(&'a [Ink], usize)>, flat: Ink, open: [bool; 4], fades: bool }
         for z in lo.y..=hi.y { for x in lo.x..=hi.x {
             let k = IVec2::new(x, z);
             if !g.seen.contains(&k) { continue }
@@ -303,27 +304,28 @@ impl Atlas {
             if t.is_none_or(|t| t.rough.is_empty()) { wanted.push((far, k, false)) }
             if near && t.is_none_or(|t| t.fine.is_none()) { wanted.push((far + 2, k, true)) }
         } }
-        self.ask(wanted, v);
+        self.ask(g, wanted, v);
         let pieces: Vec<Option<Piece>> = (lo.y..=hi.y).flat_map(|z| (lo.x..=hi.x).map(move |x| IVec2::new(x, z))).map(|k| {
             if !g.seen.contains(&k) { return None }
             let t = self.tiles.get(&k);
             let dots = t.and_then(|t| t.fine.as_ref().filter(|_| near).map(|f| (&f[..], FINE)).or_else(|| (!t.rough.is_empty()).then_some((&t.rough[..], ROUGH))));
             let open = [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].map(|d| !g.seen.contains(&(k + d)));
-            Some(Piece { dots, flat: if dots.is_none() { land_ink(g.places.world.land(k)) } else { VERGE }, open })
+            Some(Piece { dots, flat: if dots.is_none() { land_ink(g.places.world.land(k)) } else { VERGE }, open, fades: open.contains(&true) })
         }).collect();
         let (origin, right, down) = (v.from((x0, y0)), v.from((x0 + 1, y0)) - v.from((x0, y0)), v.from((x0, y0 + 1)) - v.from((x0, y0)));
         let r2 = (w as f32 / 2.0).powi(2);
         let at_middle = black::since(g.clock, Vec3::ZERO) as f32;
         for j in 0..h {
-            for i in 0..w {
-                if v.round && (i as f32 + 0.5 - w as f32 / 2.0).powi(2) + (j as f32 + 0.5 - h as f32 / 2.0).powi(2) > r2 { continue }
+            // How far to either side the round one goes in this row.
+            let half = if v.round { (r2 - (j as f32 + 0.5 - h as f32 / 2.0).powi(2)).max(0.0).sqrt() } else { w as f32 / 2.0 };
+            for i in (w as f32 / 2.0 - half - 0.5).ceil() as i32..=(w as f32 / 2.0 + half - 0.5).floor() as i32 {
                 let p = (origin + right * i as f32 + down * j as f32) / CHUNK;
                 let (cx, cz) = (p.x.floor(), p.y.floor());
                 let n = (cz as i32 - lo.y) * wide + cx as i32 - lo.x;
                 let Some(Some(k)) = usize::try_from(n).ok().and_then(|n| pieces.get(n)) else { continue };
                 let (u, t) = (p.x - cx, p.y - cz);
                 let mut ink = k.dots.map_or(k.flat, |(d, side)| d[(t * side as f32) as usize * side + (u * side as f32) as usize]);
-                if k.open.iter().any(|o| *o) {
+                if k.fades {
                     let to = [(1.0 - u, 0), (u, 1), (1.0 - t, 2), (t, 3)].iter().filter(|e| k.open[e.1]).map(|e| e.0 * CHUNK / FADES).fold(1.0, f32::min);
                     // Broken up into dots, as ink runs out.
                     let grain = ((i * 7 + j * 13) % 5) as f32 / 5.0;
