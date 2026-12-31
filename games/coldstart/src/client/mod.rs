@@ -635,7 +635,8 @@ fn lamp_burns(game: &Game, at: Vec3, yaw: f32, pitch: f32) -> f32 {
     let ahead = look(yaw, pitch);
     let foes = game.foes.iter().map(|f| (f.at, f.kind.facts().tall, f.kind.facts().wide));
     let mates = game.mates.iter().map(|m| (m.at, 1.8, 0.35));
-    foes.chain(mates).filter(|b| b.0.distance(at) < LAMP_WHOLE + b.1).fold(sky::lamp_for(far, LAMP_WHOLE, LAMP_MORE.0), |burns, (feet, tall, wide)| {
+    let folk = game.places.made.values().flat_map(|c| &c.people).map(|p| (p.at, 1.8, 0.35));
+    foes.chain(mates).chain(folk).filter(|b| b.0.distance(at) < LAMP_WHOLE + b.1).fold(sky::lamp_for(far, LAMP_WHOLE, LAMP_MORE.0), |burns, (feet, tall, wide)| {
         // The part of them that is nearest to the middle of the light.
         let long = ahead.dot(feet + Vec3::Y * tall / 2.0 - at).max(0.0);
         let to = Vec3::new(feet.x, (at.y + ahead.y * long).clamp(feet.y, feet.y + tall), feet.z) - at;

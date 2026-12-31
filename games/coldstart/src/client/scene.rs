@@ -145,7 +145,7 @@ pub fn build(mut commands: Commands, mut play: ResMut<Play>, eye: Res<Eye>, wort
 }
 
 /// How large a lamp is to what stands right beside it, in metres.
-const LAMP_WIDE: f32 = 1.1;
+const LAMP_WIDE: f32 = 1.6;
 
 /// How much one lamp of power 1 gives, in lumens.
 const LUMENS: f32 = 1_500_000.0;
