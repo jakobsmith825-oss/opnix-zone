@@ -1,0 +1,251 @@
+//! What it sounds like. Every sound is a recipe: struck tones and moving noise.
+
+use crate::{
+    city::{Loot, Mood, News},
+    items::{Load, Rarity, gun},
+    round::Round,
+    scene::Scene,
+    shots::{Fire, Hit, Who},
+    walker::{Busy, Fx, State},
+};
+use oz_arcade::{
+    controls::Shakes,
+    prelude::*,
+    song::{Beat, DORIAN, Lead, MINOR, PHRYGIAN, PLAIN, Pad, Song},
+};
+use std::f32::consts::TAU;
+
+/// Name: seconds, how much of the place comes back with it, for how long, and what it is made of.
+macro_rules! sounds {
+    ($($name:ident: $seconds:expr, $wet:expr, $tail:expr, $make:expr;)*) => {
+        #[allow(clippy::upper_case_acronyms)]
+        #[repr(usize)]
+        #[derive(Clone, Copy, PartialEq)]
+        pub enum S { $($name),* }
+        pub static SOUNDS: &[Noise] = &[$(Noise { seconds: $seconds, make: $make, wet: $wet, tail: $tail }),*];
+    };
+}
+
+/// A shot: a crack, a body under it, and air after it.
+fn bang(m: &mut Mix, low: f32, crack: f32, long: f32, loud: f32) {
+    m.sweep(0.0, |t| 1.5 * loud * (-t * 60.0).exp(), |_| crack, 0.7);
+    m.sweep(0.0, |t| 1.1 * loud * (-t / long * 5.0).exp(), |t| crack * 0.35 * (-t * 14.0).exp() + low * 3.0, 0.8);
+    m.each(0.0, |t, _| ((TAU * (low * t + low * 0.05 * (1.0 - (-t * 40.0).exp()))).sin() * 1.8).tanh() * 0.8 * loud * (-t / long * 7.0).exp());
+}
+
+sounds! {
+    PISTOL: 0.30, 0.30, 0.7, |m| bang(m, 118.0, 3400.0, 0.20, 0.55);
+    SMG: 0.22, 0.25, 0.5, |m| bang(m, 135.0, 4200.0, 0.14, 0.50);
+    RIFLE: 0.36, 0.35, 0.9, |m| bang(m, 92.0, 3600.0, 0.24, 0.62);
+    HEAVY: 0.55, 0.45, 1.3, |m| bang(m, 66.0, 2600.0, 0.42, 0.80);
+    BLAST: 0.60, 0.40, 1.1, |m| { bang(m, 58.0, 1900.0, 0.45, 0.85); m.sweep(0.0, |t| 0.5 * (-t * 16.0).exp(), |_| 5200.0, 0.6); };
+    THUMP: 0.45, 0.35, 0.8, |m| { m.each(0.0, |t, _| (TAU * (150.0 * t - 160.0 * t * t)).sin() * 0.8 * (-t * 11.0).exp()); m.sweep(0.0, |t| 0.5 * (-t * 30.0).exp(), |_| 900.0, 0.7); };
+    WHOOSH: 0.9, 0.4, 1.0, |m| { bang(m, 70.0, 2200.0, 0.3, 0.5); m.sweep(0.03, |t| 0.8 * (t * 20.0).min(1.0) * (-t * 4.0).exp(), |t| 1800.0 - 1200.0 * t, 0.6); };
+    BOOM: 1.8, 0.6, 2.2, |m| { m.sweep(0.0, |t| 1.6 * (-t * 5.0).exp(), |t| 1500.0 * (-t * 9.0).exp() + 90.0, 0.8); m.each(0.0, |t, _| ((TAU * (52.0 * t + 1.6 * (1.0 - (-t * 18.0).exp()))).sin() * 2.6).tanh() * 0.9 * (-t * 3.4).exp()); m.sweep(0.25, |t| 0.22 * (-t * 3.0).exp(), |t| 2600.0 - 900.0 * t, 0.5); };
+    GLASS: 0.9, 0.3, 0.9, |m| { m.sweep(0.0, |t| 0.6 * (-t * 26.0).exp(), |_| 5200.0, 0.4); for i in 0..9 { let at = 0.02 + i as f32 * 0.055 + (i * 7 % 5) as f32 * 0.008; m.strike(at, 0.20 * (1.0 - i as f32 * 0.09), &[(2300.0 + (i * 613 % 2100) as f32, 0.7, 30.0), (4100.0 + (i * 377 % 1900) as f32, 0.4, 42.0)]); } };
+    WALL: 0.22, 0.25, 0.4, |m| { m.sweep(0.0, |t| 0.45 * (-t * 50.0).exp(), |_| 2400.0, 0.5); m.strike(0.0, 0.16, &[(1900.0, 0.5, 60.0), (720.0, 0.5, 55.0)]); };
+    FLESH: 0.24, 0.15, 0.3, |m| { m.sweep(0.0, |t| 0.6 * (-t * 38.0).exp(), |_| 620.0, 0.7); m.strike(0.0, 0.5, &[(105.0, 0.8, 32.0)]); };
+    // For whoever hit: a tick, and something fuller when that was the end of it.
+    TICK: 0.08, 0.05, 0.1, |m| m.strike(0.0, 0.32, &[(1650.0, 0.8, 70.0), (3300.0, 0.3, 90.0)]);
+    KILL: 0.35, 0.15, 0.4, |m| { m.strike(0.0, 0.36, &[(880.0, 0.8, 22.0), (1760.0, 0.3, 30.0)]); m.strike(0.07, 0.36, &[(1320.0, 0.8, 16.0), (2640.0, 0.25, 24.0)]); };
+    HURT: 0.45, 0.2, 0.5, |m| { m.strike(0.0, 0.8, &[(82.0, 1.0, 16.0), (164.0, 0.4, 24.0)]); m.each(0.02, |t, n| { let p = TAU * (190.0 * t - 120.0 * t * t); ((p.sin() + 0.5 * (2.0 * p).sin() + n * 0.4) * 1.3).tanh() * 0.32 * (t * 60.0).min(1.0) * (-t * 11.0).exp() }); };
+    CLICK: 0.10, 0.1, 0.2, |m| m.strike(0.0, 0.35, &[(2100.0, 0.7, 70.0), (840.0, 0.5, 60.0)]);
+    MAGOUT: 0.35, 0.2, 0.4, |m| { m.strike(0.0, 0.32, &[(1250.0, 0.6, 46.0), (430.0, 0.6, 40.0)]); m.sweep(0.06, |t| 0.22 * (-t * 22.0).exp(), |_| 1700.0, 0.6); m.strike(0.18, 0.18, &[(320.0, 0.7, 40.0)]); };
+    MAGIN: 0.35, 0.2, 0.4, |m| { m.strike(0.0, 0.4, &[(520.0, 0.7, 42.0), (1480.0, 0.4, 56.0)]); m.strike(0.13, 0.42, &[(1700.0, 0.6, 48.0), (860.0, 0.5, 44.0)]); m.strike(0.19, 0.32, &[(1180.0, 0.6, 50.0)]); };
+    DRAW: 0.25, 0.2, 0.3, |m| { m.sweep(0.0, |t| 0.3 * (t * 40.0).min(1.0) * (-t * 18.0).exp(), |t| 1300.0 + 2400.0 * t, 0.5); m.strike(0.09, 0.22, &[(1450.0, 0.6, 50.0)]); };
+    STEP: 0.14, 0.15, 0.3, |m| { m.sweep(0.0, |t| 0.28 * (-t * 60.0).exp(), |_| 620.0, 0.8); m.strike(0.0, 0.3, &[(110.0, 0.8, 46.0)]); };
+    RUSTLE: 0.5, 0.15, 0.3, |m| for i in 0..4 { m.sweep(i as f32 * 0.11, |t| 0.26 * (t * 50.0).min(1.0) * (-t * 24.0).exp(), |t| 2600.0 - 3000.0 * t + i as f32 * 300.0, 0.5); };
+    // The best sound there is: a long zip.
+    ZIP: 0.8, 0.2, 0.5, |m| { m.each(0.0, |t, n| { let rate = 55.0 + 160.0 * t; (TAU * rate * t).sin().max(0.0).powi(3) * n * 0.6 * (t * 14.0).min(1.0) * (1.0 - t / 0.75).max(0.0).sqrt() }); m.sweep(0.0, |t| 0.16 * (1.0 - t / 0.75).max(0.0), |t| 2200.0 + 2600.0 * t, 0.4); };
+    COMMON: 0.7, 0.4, 0.8, |m| { m.bell(0.0, semis(-5.0), 0.2, 6.0); m.bell(0.08, semis(2.0), 0.2, 6.0); };
+    FINE: 1.3, 0.5, 1.4, |m| for (i, n) in [-5.0, 0.0, 4.0, 7.0].into_iter().enumerate() { m.bell(i as f32 * 0.075, semis(n), 0.2, 3.6); };
+    GOLD: 2.6, 0.7, 2.4, |m| { for (i, n) in [-12.0, -5.0, 0.0, 4.0, 7.0, 12.0, 16.0].into_iter().enumerate() { m.bell(i as f32 * 0.085, semis(n), 0.17, 1.8); } m.strike(0.0, 0.6, &[(65.4, 1.0, 2.4), (98.0, 0.5, 2.8)]); m.sweep(0.0, |t| 0.18 * (t * 3.0).min(1.0) * (-t * 2.2).exp(), |t| 3000.0 + 2500.0 * t, 0.3); };
+    AMMO: 0.4, 0.2, 0.4, |m| for i in 0..5 { m.strike(i as f32 * 0.045, 0.24, &[(2500.0 + (i * 311 % 900) as f32, 0.6, 50.0), (900.0, 0.4, 60.0)]); };
+    COINS: 0.6, 0.3, 0.6, |m| for i in 0..6 { m.strike(i as f32 * 0.05, 0.2, &[(3100.0 + (i * 521 % 1400) as f32, 0.7, 22.0), (5200.0, 0.3, 30.0)]); };
+    HEALED: 0.7, 0.3, 0.7, |m| { m.sweep(0.0, |t| 0.3 * (-t * 16.0).exp(), |_| 3000.0, 0.5); m.bell(0.12, semis(0.0), 0.18, 5.0); m.bell(0.2, semis(7.0), 0.16, 5.0); };
+    LEVEL: 1.8, 0.5, 1.8, |m| for (i, n) in [-12.0, -5.0, 0.0, 4.0, 7.0].into_iter().enumerate() { m.bell(i as f32 * 0.10, semis(n), 0.2, 2.4); m.strike(i as f32 * 0.10, 0.1, &[(110.0, 1.0, 9.0)]); };
+    ALARM: 1.4, 0.5, 1.4, |m| for from in [0.0, 0.42] { m.each(from, |t, _| { let p = TAU * 73.0 * t; ((p.sin() + 0.6 * (1.5 * p).sin() + 0.4 * (2.02 * p).sin()) * 2.0).tanh() * 0.42 * (t * 30.0).min(1.0) * (-t * 4.5).exp() }); };
+    HORN: 1.1, 0.45, 1.2, |m| for (from, long) in [(0.0, 0.18), (0.27, 0.6)] { m.each(from, move |t, _| { if t > long { return 0.0; } let v: f32 = [349.0, 440.0].iter().map(|hz| ((TAU * hz * t).sin() * 2.5).tanh()).sum(); v * 0.2 * (t * 60.0).min(1.0) * ((long - t) * 30.0).min(1.0) }); };
+    AWAY: 2.8, 0.4, 1.4, |m| { m.strike(0.0, 0.7, &[(95.0, 0.9, 14.0), (210.0, 0.5, 22.0)]); m.each(0.25, |t, n| { let p = TAU * (48.0 * t + 22.0 * t * t); ((p.sin() + 0.6 * (2.0 * p).sin() + 0.3 * n) * 1.8).tanh() * 0.4 * (t * 5.0).min(1.0) * (2.5 - t).clamp(0.0, 1.0) }); };
+    DEAD: 2.6, 0.7, 2.2, |m| { m.strike(0.0, 0.9, &[(55.0, 1.0, 1.8), (58.3, 0.7, 2.0), (82.4, 0.4, 2.6)]); m.sweep(0.0, |t| 0.4 * (-t * 3.0).exp(), |t| 1300.0 * (-t * 2.0).exp() + 80.0, 0.6); };
+    // Somebody who only wanted a coffee.
+    SCREAM: 0.8, 0.45, 1.0, |m| m.each(0.0, |t, n| { let p = TAU * (720.0 * t + 300.0 * t * t - 520.0 * t * t * t) + 0.9 * (TAU * 7.0 * t).sin(); (p.sin() + 0.5 * (2.0 * p).sin() + 0.25 * (3.0 * p).sin() + n * 0.25) * 0.24 * (t * 30.0).min(1.0) * (1.0 - t / 0.78).max(0.0) });
+    GRUNT: 0.4, 0.3, 0.6, |m| m.each(0.0, |t, n| { let p = TAU * (150.0 * t - 90.0 * t * t); ((p.sin() + 0.7 * (2.0 * p).sin() + 0.4 * (3.0 * p).sin() + n * 0.5) * 1.4).tanh() * 0.36 * (t * 50.0).min(1.0) * (-t * 9.0).exp() });
+    MOVE: 0.06, 0.2, 0.3, |m| m.strike(0.0, 0.18, &[(900.0, 0.7, 70.0), (1800.0, 0.2, 90.0)]);
+    ACCEPT: 0.25, 0.3, 0.5, |m| { m.strike(0.0, 0.3, &[(520.0, 0.7, 40.0), (1480.0, 0.3, 60.0)]); m.bell(0.03, semis(-5.0), 0.14, 14.0); };
+    BACK: 0.2, 0.3, 0.4, |m| m.strike(0.0, 0.3, &[(330.0, 0.7, 40.0), (820.0, 0.3, 60.0)]);
+    DENY: 0.25, 0.3, 0.4, |m| m.strike(0.0, 0.4, &[(104.0, 0.8, 18.0), (111.0, 0.7, 18.0)]);
+}
+
+const TOWN: usize = 0;
+const FLAMES: usize = 1;
+const ENGINE: usize = 2;
+const HEART: usize = 3;
+pub static HUMS: &[Noise] = &[
+    // A city that does not sleep: far traffic, a train, a siren that is not for you.
+    Noise { seconds: 14.0, wet: 0.0, tail: 0.0, make: |m| {
+        m.sweep(0.0, |t| 0.16 + 0.05 * (TAU * t / 7.0).sin(), |t| 190.0 + 60.0 * (TAU * t / 14.0).sin(), 0.8);
+        m.sweep(0.0, |t| 0.05 + 0.04 * (TAU * t / 3.5).sin(), |t| 700.0 + 260.0 * (TAU * t / 7.0).cos(), 0.6);
+        m.each(3.0, |t, _| (TAU * (610.0 * t + 95.0 / TAU / 0.35 * (TAU * 0.35 * t).sin())).sin() * 0.012 * (t * 0.5).min(1.0) * (6.0 - t).clamp(0.0, 1.0));
+    } },
+    Noise { seconds: 2.0, wet: 0.0, tail: 0.0, make: |m| { m.sweep(0.0, |t| 0.8 + 0.15 * (TAU * 5.5 * t).sin(), |t| 620.0 + 220.0 * (TAU * 1.5 * t).sin(), 0.7); m.sweep(0.0, |_| 0.4, |_| 170.0, 0.8); } },
+    Noise { seconds: 1.0, wet: 0.0, tail: 0.0, make: |m| m.each(0.0, |t, n| { let p = TAU * 31.0 * t; ((p.sin() + 0.6 * (2.0 * p).sin() + 0.3 * (3.0 * p).sin() + 0.15 * n) * 1.4).tanh() * 0.3 }) },
+    Noise { seconds: 1.0, wet: 0.0, tail: 0.0, make: |m| { m.strike(0.0, 0.9, &[(54.0, 1.0, 14.0)]); m.strike(0.26, 0.6, &[(48.0, 1.0, 16.0)]); } },
+];
+
+pub static SONGS: &[Song] = &[
+    Song {
+        name: "HIDEOUT", bpm: 86.0, key: 45, scale: DORIAN, chords: [1, 1, 4, 4, 6, 7, 1, 1],
+        tune: ["a---5-7-", "a-----c-", "b---a-6-", "4-------", "a---c---", "b---d-b-", "a-------", "----5-7-"],
+        lead: Lead::Pluck, arp: [0, 2, 4, 6, 4, 2, 5, 2], arp_voice: Lead::Bell, beat: Beat::Trap, grit: 0.35, seed: 51, pad: Pad::Warm, swing: 0.3, ..PLAIN
+    },
+    Song {
+        name: "AFTER CLOSING TIME", bpm: 94.0, key: 43, scale: MINOR, chords: [1, 6, 1, 7, 1, 6, 4, 5],
+        tune: ["1---5---", "3-----4-", "5---3-1-", "7-------", "1---5---", "a---6---", "4---6-5-", "5-------"],
+        lead: Lead::Flute, arp: [0, 4, 2, 4, 0, 5, 2, 4], arp_voice: Lead::Marimba, beat: Beat::Half, grit: 0.45, seed: 52, pad: Pad::Glass, swing: 0.2,
+        other: Some(([4, 6, 1, 5], ["a---6-4-", "a---c---", "b---a-5-", "5-------"])), ..PLAIN
+    },
+    Song {
+        name: "LAST VAN OUT", bpm: 126.0, key: 40, scale: PHRYGIAN, chords: [1, 1, 2, 1, 1, 7, 2, 1],
+        tune: ["a.a.5.a.", "a.b.a---", "b.b.d.b.", "a---5---", "a.a.c.a.", "7.7.b.7.", "d.c.b.c.", "a-------"],
+        lead: Lead::Saw, arp: [0, 0, 4, 0, 2, 0, 5, 4], arp_voice: Lead::Square, beat: Beat::Break, grit: 0.75, pump: true, seed: 53, pad: Pad::Organ,
+        other: Some(([6, 7, 1, 2], ["c.c.e.c.", "d.d.f.d.", "e-c-a---", "b-------"])), ..PLAIN
+    },
+];
+
+fn shot(speaker: &mut Speaker, fire: &Fire, mine: bool) {
+    let g = gun(fire.arm.gun);
+    let sound = match (g.load, g.name) {
+        (Load::Flame, _) => return,
+        (Load::Grenade, _) => S::THUMP,
+        (Load::Rocket, _) => S::WHOOSH,
+        (_, "SHOTGUN") => S::BLAST,
+        (_, "MARKSMAN RIFLE" | "REVOLVER") => S::HEAVY,
+        (_, "SMG" | "MACHINE PISTOL" | "MINIGUN") => S::SMG,
+        (_, "PISTOL") => S::PISTOL,
+        _ => S::RIFLE,
+    };
+    // A suppressor is heard, or rather is not.
+    let hush = (fire.arm.stats().loud_metres / g.loud_metres).clamp(0.3, 1.0);
+    let pitch = (0.94 + (fire.seed % 13) as f32 * 0.01) * (2.0 - hush);
+    let at = Vec3::new(fire.at.x, 1.0, fire.at.y);
+    if mine { speaker.play_as(sound as usize, 0.75 * hush, pitch) } else { speaker.at(sound as usize, at, 0.85 * hush, pitch) }
+}
+
+#[derive(Default)]
+pub struct Memo {
+    /// How long the fight still sounds on.
+    hot: f32,
+    flame: f32,
+    tick: f32,
+}
+
+pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResMut<Speaker>, mut shakes: ResMut<Shakes>, time: Res<Time>, mut memo: Local<Memo>) {
+    let (m, dt, me) = (&mut *memo, time.delta_secs(), &r.me);
+    speaker.quiet();
+    speaker.carry = 11.0;
+    if scene.zip {
+        speaker.play(S::ZIP as usize);
+    }
+    if let Some(best) = scene.reveal {
+        speaker.play(match best { Rarity::Common | Rarity::Uncommon => S::COMMON, Rarity::Rare => S::FINE, _ => S::GOLD } as usize);
+        shakes.0.push((0.2 + 0.18 * best as u8 as f32, 0.25));
+    }
+    if !room.playing() {
+        speaker.song = 0;
+        speaker.drive = 0.35;
+        speaker.hum(TOWN, 0.25, 1.0);
+        return;
+    }
+    let ground = |p: Vec2| Vec3::new(p.x, 1.0, p.y);
+    let fought = r.city.bodies.iter().any(|b| b.mood == Mood::Fights && b.at.distance(me.at) < 26.0);
+    let leaves = me.busy == Busy::Leave;
+    m.hot = if fought || leaves { 7.0 } else { (m.hot - dt).max(0.0) };
+    speaker.song = if m.hot > 0.0 || r.city.time > crate::city::LOCKDOWN_SECONDS - 180.0 { 2 } else { 1 };
+    speaker.drive = if m.hot > 0.0 { 1.0 } else { 0.3 };
+    speaker.hum(TOWN, 0.55, 1.0);
+    let van = r.place.exits.iter().map(|e| e.at.distance(me.at)).fold(f32::MAX, f32::min);
+    speaker.hum(ENGINE, (1.0 - van / 22.0).max(0.0).powi(2) * 0.5, if leaves { 1.0 + me.done * 0.6 } else { 1.0 });
+    let health = me.health / me.perks.health;
+    speaker.hum(HEART, if me.state == State::Gone { 0.0 } else { ((0.35 - health) * 3.0).clamp(0.0, 1.0) }, 1.1 + (0.35 - health).max(0.0));
+
+    // Shots, one's own first.
+    for fx in &r.fx {
+        if let Fx::Fire(fire) = fx {
+            shot(&mut speaker, fire, true);
+            let g = gun(fire.arm.gun);
+            shakes.0.push(((0.12 + g.kick * 6.0 + g.damage * g.pellets as f32 * 0.002).min(1.0), 0.07));
+            m.flame = if g.load == Load::Flame { 0.14 } else { m.flame };
+        }
+    }
+    for news in &r.news {
+        match news {
+            News::Fire(who, fire) if *who != Who::Player(room.me) => {
+                shot(&mut speaker, fire, false);
+                if gun(fire.arm.gun).load == Load::Flame && fire.at.distance(me.at) < 16.0 {
+                    m.flame = 0.12;
+                }
+            }
+            News::Shatter(tile) => speaker.at(S::GLASS as usize, ground(r.place.middle_of(*tile as usize)), 0.6, 0.9 + (tile % 7) as f32 * 0.04),
+            News::Died { who, at, kind: Some(kind), .. } if *who != Who::Player(room.me) => speaker.at(if *kind == crate::city::Kind::Folk { S::SCREAM } else { S::GRUNT } as usize, ground(*at), 0.8, 0.85 + (at.x.fract() * 0.3).abs()),
+            News::Hunt => speaker.play_as(S::ALARM as usize, 0.7, 1.0),
+            News::Gone(at) => speaker.at(S::AWAY as usize, ground(*at), 0.8, 1.0),
+            _ => {}
+        }
+    }
+    m.flame -= dt;
+    speaker.hum(FLAMES, if m.flame > 0.0 { 0.8 } else { 0.0 }, 1.0);
+    // People who run for their lives are heard now and then.
+    m.tick -= dt;
+    if m.tick < 0.0 {
+        m.tick = 1.7;
+        if let Some(b) = r.city.bodies.iter().filter(|b| b.mood == Mood::Flees).min_by(|a, b| a.at.distance(me.at).total_cmp(&b.at.distance(me.at))) {
+            speaker.at(S::SCREAM as usize, ground(b.at), 0.4, 0.85 + (b.id % 7) as f32 * 0.06);
+        }
+    }
+    for l in &r.landed {
+        if l.shot.burst_metres > 0.0 {
+            speaker.at(S::BOOM as usize, ground(l.at), 1.3, 0.95 + l.at.x.fract().abs() * 0.12);
+            let near = (1.0 - l.at.distance(me.at) / 16.0).max(0.0);
+            shakes.0.push((near, 0.4));
+        } else if l.shot.load == Load::Bullet {
+            match l.hit {
+                Hit::Hard => speaker.at(S::WALL as usize, ground(l.at), 0.35, 0.8 + l.at.y.fract().abs() * 0.5),
+                Hit::Someone(_) => speaker.at(S::FLESH as usize, ground(l.at), 0.5, 1.0),
+                Hit::Spent => {}
+            }
+        }
+    }
+    for fx in &r.fx {
+        let (sound, volume, pitch) = match fx {
+            Fx::Click => (S::CLICK, 0.7, 1.0),
+            Fx::Reload => (S::MAGOUT, 0.7, 1.0),
+            Fx::Loaded => (S::MAGIN, 0.8, 1.0),
+            Fx::Draw => (S::DRAW, 0.7, 1.0),
+            Fx::Hurt { amount, .. } => {
+                shakes.0.push(((amount * 0.03).clamp(0.25, 1.0), 0.18));
+                (S::HURT, 0.8, 1.0)
+            }
+            Fx::Struck(false) => (S::TICK, 0.5, 1.0),
+            Fx::Struck(true) => (S::KILL, 0.7, 1.0),
+            Fx::Found(Loot::Bag(r)) => (if *r >= Rarity::Legendary { S::GOLD } else if *r >= Rarity::Rare { S::FINE } else { S::COMMON }, 0.8, 1.0),
+            Fx::Found(Loot::Ammo) => (S::AMMO, 0.8, 1.0),
+            Fx::Found(Loot::Medkit) => (S::RUSTLE, 0.9, 1.2),
+            Fx::Found(Loot::Goods(_)) => (S::COINS, 0.7, 1.0),
+            Fx::Found(Loot::Nothing) => (S::RUSTLE, 0.5, 0.8),
+            Fx::Full | Fx::Worn(_) => (S::DENY, 1.0, 1.0),
+            Fx::Healed | Fx::Raised => (S::HEALED, 0.8, 1.0),
+            Fx::Level(_) => (S::LEVEL, 0.9, 1.0),
+            Fx::Calls => (S::HORN, 0.8, 1.0),
+            Fx::Out => (S::AWAY, 1.0, 1.0),
+            Fx::Dead | Fx::Falls => (S::DEAD, 1.0, 1.0),
+            Fx::Step(runs) => (S::STEP, if *runs { 0.42 } else { 0.22 }, 0.92 + (me.walked * 0.37).fract() * 0.16),
+            Fx::Xp(_) | Fx::Fire(_) => continue,
+        };
+        speaker.play_as(sound as usize, volume, pitch);
+    }
+    // Hands in a drawer.
+    if matches!(me.busy, Busy::Search(_)) && (me.done * 6.0).fract() < dt * 3.0 {
+        speaker.play_as(S::RUSTLE as usize, 0.5, 0.9 + me.done * 0.3);
+    }
+}

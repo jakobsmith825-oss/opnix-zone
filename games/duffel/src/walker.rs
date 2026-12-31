@@ -1,0 +1,641 @@
+//! One player: feet, guns, lungs, and the bags on their back. Each machine moves its own, and says
+//! what it did.
+
+use crate::{
+    city::{City, Did, LOCKDOWN_SECONDS, Loot, News, muzzle},
+    items::{Arm, PISTOL, Rarity, SMG, gun},
+    kit::{Haul, Kit, Perks, SIDE, SLOTS},
+    place::{EXIT_METRES, Finder, Place, REACH_METRES},
+    shots::{Fire, Who},
+};
+use oz_arcade::prelude::*;
+use oz_core::rng::Rng;
+use std::f32::consts::PI;
+
+const WALK: f32 = 4.5;
+const RUN: f32 = 7.2;
+const BREATH_SECONDS: f32 = 5.0;
+/// Until one gets back what health comes by itself, how much of it, and how fast.
+const HEALS_AFTER_SECONDS: f32 = 7.0;
+const HEALS_TO: f32 = 0.45;
+const HEALS_PER_SECOND: f32 = 6.0;
+const MEDKIT: f32 = 65.0;
+const MEDKIT_SECONDS: f32 = 2.4;
+pub const MOST_MEDKITS: u8 = 4;
+/// How long one waits for the van, with the whole street listening.
+pub const LEAVE_SECONDS: f32 = 9.0;
+/// Down, but not dead: so long a friend has.
+/// How much of a hit by gangs and looters counts.
+const MERCY: f32 = 0.75;
+pub const BLEEDS_SECONDS: f32 = 35.0;
+const RAISE_SECONDS: f32 = 3.0;
+const TAKE_SECONDS: f32 = 0.35;
+/// How far the crosshair can be from oneself.
+const AIM_METRES: (f32, f32) = (1.5, 17.0);
+/// XP a second, and how much more for every minute one is still alive.
+const XP: (f32, f32) = (2.0, 0.35);
+/// A share of all XP on top, for getting out.
+pub const OUT_BONUS: f32 = 0.4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum State {
+    Up,
+    /// On the ground; a friend can help.
+    Down,
+    /// Out of the city, or dead.
+    Gone,
+}
+
+/// What their hands are busy with.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Busy {
+    No,
+    Search(u16),
+    Take(u16),
+    Raise(u8),
+    Heal,
+    Reload,
+    Leave,
+}
+
+/// What others see of a player.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pose {
+    pub at: Vec2,
+    pub yaw: f32,
+    pub walked: f32,
+    pub arm: Arm,
+    pub state: State,
+    pub busy: Busy,
+    /// 0..1.
+    pub health: f32,
+    pub bags: u8,
+    /// How much more often they find a bag.
+    pub luck: f32,
+}
+
+impl Blend for Pose {
+    fn blend(&self, to: &Self, k: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * k;
+        Self { at: self.at.lerp(to.at, k), yaw: self.yaw + turn(self.yaw, to.yaw) * k, walked: mix(self.walked, to.walked), ..*to }
+    }
+}
+
+/// The short way around from one direction to another.
+pub fn turn(from: f32, to: f32) -> f32 {
+    (to - from + PI).rem_euclid(PI * 2.0) - PI
+}
+
+/// What the player wants this frame.
+#[derive(Clone, Copy, Default)]
+pub struct Hands {
+    /// To the right, and down the screen.
+    pub step: Vec2,
+    /// How much the crosshair moves, in metres.
+    pub aim: Vec2,
+    /// Or where it is, from oneself: a stick says so.
+    pub point: Option<Vec2>,
+    pub fire: bool,
+    pub focus: bool,
+    pub run: bool,
+    pub reload: bool,
+    /// Pressed, and held.
+    pub touch: bool,
+    pub holds: bool,
+    pub heal: bool,
+    pub draw: Option<usize>,
+    pub next: bool,
+}
+
+/// What happened to this player, for eyes and ears.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fx {
+    Fire(Fire),
+    /// The magazine is empty.
+    Click,
+    Reload,
+    Loaded,
+    Draw,
+    Hurt { amount: f32, from: Vec2 },
+    /// One's own shot hit somebody; and killed them.
+    Struck(bool),
+    Found(Loot),
+    /// No room for that bag.
+    Full,
+    Healed,
+    Falls,
+    Raised,
+    Level(u32),
+    Xp(u32),
+    /// A gun from a bag fell apart.
+    Worn(usize),
+    Calls,
+    Out,
+    Dead,
+    Step(bool),
+}
+
+/// A gun in a pocket or in the hand.
+#[derive(Clone, Copy, Debug)]
+pub struct Held {
+    pub arm: Arm,
+    pub mag: u16,
+    pub spare: u16,
+    /// Seconds until it falls apart; plain ones do not.
+    pub left: Option<f32>,
+}
+
+impl Held {
+    pub fn new(arm: Arm, left: Option<f32>) -> Self {
+        let mag = arm.stats().mag;
+        Self { arm, mag, spare: mag * gun(arm.gun).spare_mags, left }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    Out,
+    Dead,
+}
+
+pub struct Walker {
+    pub id: u8,
+    pub at: Vec2,
+    pub vel: Vec2,
+    /// Where the crosshair is, from oneself.
+    pub aim: Vec2,
+    pub walked: f32,
+    pub health: f32,
+    pub breath: f32,
+    winded: bool,
+    pub guns: [Option<Held>; SLOTS],
+    pub drawn: usize,
+    pub medkits: u8,
+    pub bags: Vec<Rarity>,
+    pub perks: Perks,
+    pub busy: Busy,
+    /// 0..1 of what one is busy with.
+    pub done: f32,
+    pub state: State,
+    pub end: Option<End>,
+    /// Who brought one down.
+    pub by: Option<Who>,
+    pub bleeds: f32,
+    trigger: f32,
+    let_go: bool,
+    /// How much hotter the barrel strays, in radians.
+    pub heat: f32,
+    pub focus: f32,
+    since_hurt: f32,
+    xp: f32,
+    /// What came from where, for the page after it.
+    pub kills: u32,
+    pub looters: u32,
+    pub seconds: f32,
+    /// Level and XP one came with.
+    from: (u32, u32),
+    told_level: u32,
+    waits: f32,
+    rng: Rng,
+}
+
+impl Walker {
+    pub fn new(place: &Place, kit: &Kit, id: u8, start: usize) -> Self {
+        let perks = kit.perks();
+        let mut guns: [Option<Held>; SLOTS] = std::array::from_fn(|slot| kit.arm(slot).map(|arm| Held::new(arm, kit.left(slot).map(|s| s as f32))));
+        if guns.iter().all(Option::is_none) {
+            guns[0] = Some(Held::new(Arm::plain(SMG), None));
+        }
+        // (Side by side, not in one another.)
+        let at = place.slide(place.starts[start % place.starts.len()] + [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE][id as usize % 4] * 1.4);
+        let middle = Vec2::splat(place.metres() * 0.5) - at;
+        Self {
+            id, at, vel: Vec2::ZERO, aim: middle.normalize_or(Vec2::Y) * 6.0, walked: 0.0, health: perks.health, breath: BREATH_SECONDS * perks.breath, winded: false, drawn: guns.iter().position(Option::is_some).unwrap_or(0),
+            guns, medkits: 2, bags: Vec::new(), perks, busy: Busy::No, done: 0.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
+            kills: 0, looters: 0, seconds: 0.0, from: (kit.level, kit.xp), told_level: kit.level, waits: 0.0, rng: Rng::new(id as u64 + 77),
+        }
+    }
+    pub fn yaw(&self) -> f32 {
+        self.aim.x.atan2(self.aim.y)
+    }
+    pub fn held(&self) -> Option<&Held> {
+        self.guns[self.drawn].as_ref()
+    }
+    fn arm(&self) -> Arm {
+        self.held().map_or(Arm::plain(PISTOL), |h| h.arm)
+    }
+    pub fn pose(&self) -> Pose {
+        Pose { at: self.at, yaw: self.yaw(), walked: self.walked, arm: self.arm(), state: self.state, busy: self.busy, health: self.health / self.perks.health, bags: self.bags.len() as u8, luck: self.perks.luck }
+    }
+    pub fn full_breath(&self) -> f32 {
+        BREATH_SECONDS * self.perks.breath
+    }
+    pub fn xp(&self) -> u32 {
+        self.xp as u32
+    }
+    /// The level one would have by now, and how far it is to the next, 0..1.
+    pub fn level(&self) -> (u32, f32) {
+        let (mut level, mut xp) = (self.from.0, self.from.1 + self.xp());
+        while level < crate::kit::TOP_LEVEL && xp >= crate::kit::need(level) {
+            xp -= crate::kit::need(level);
+            level += 1;
+        }
+        (level, (xp as f32 / crate::kit::need(level) as f32).min(1.0))
+    }
+    /// How far shots stray just now, in radians.
+    pub fn spread(&self) -> f32 {
+        let moving = (self.vel.length() / WALK).min(1.6);
+        (self.arm().stats().spread * (1.0 + 0.5 * moving) * (1.0 - 0.5 * self.focus) + self.heat) * self.perks.spread
+    }
+    pub fn haul(&self) -> Haul {
+        let alive = self.end == Some(End::Out);
+        Haul { alive, seconds: self.seconds, bags: if alive { self.bags.clone() } else { Vec::new() }, xp: self.xp() }
+    }
+    fn gain(&mut self, xp: f32) {
+        self.xp += xp * self.perks.xp;
+    }
+
+    /// What E would do here.
+    pub fn at_hand(&self, place: &Place, city: &City, others: &[(u8, Pose)]) -> Busy {
+        let friend = others.iter().filter(|(_, p)| p.state == State::Down && !city.free).find(|(_, p)| p.at.distance(self.at) < REACH_METRES);
+        if let Some((id, _)) = friend {
+            return Busy::Raise(*id);
+        }
+        let near = |at: Vec2| at.distance(self.at);
+        let drop = city.drops.iter().filter(|d| matches!(d.loot, Loot::Bag(_)) && near(d.at) < REACH_METRES).min_by(|a, b| near(a.at).total_cmp(&near(b.at)));
+        if let Some(d) = drop {
+            return Busy::Take(d.id);
+        }
+        let spot = place.spots.iter().enumerate().filter(|(i, s)| near(s.at) < REACH_METRES + 0.5 && !city.is_open(*i)).min_by(|a, b| near(a.1.at).total_cmp(&near(b.1.at)));
+        spot.map_or(Busy::No, |(i, _)| Busy::Search(i as u16))
+    }
+    pub fn at_exit(&self, place: &Place) -> Option<usize> {
+        place.exits.iter().position(|e| e.at.distance(self.at) < EXIT_METRES)
+    }
+
+    pub fn step(&mut self, place: &Place, city: &City, others: &[(u8, Pose)], hands: &Hands, dt: f32) -> (Vec<Fx>, Vec<Did>) {
+        let (mut fx, mut dids) = (Vec::new(), Vec::new());
+        if self.state == State::Gone {
+            return (fx, dids);
+        }
+        self.seconds += dt;
+        self.since_hurt += dt;
+        self.waits -= dt;
+
+        // The crosshair.
+        self.aim = hands.point.unwrap_or(self.aim + hands.aim);
+        let far = self.aim.length().clamp(AIM_METRES.0, AIM_METRES.1 + 5.0 * hands.focus as u8 as f32);
+        self.aim = self.aim.normalize_or(Vec2::Y) * far;
+
+        if self.state == State::Down {
+            self.vel = Vec2::ZERO;
+            self.bleeds -= dt;
+            // (Whoever has nobody left to help them is not kept waiting.)
+            if self.bleeds <= 0.0 || !others.iter().any(|(_, p)| p.state == State::Up) {
+                self.die(&mut fx, &mut dids);
+            }
+            return (fx, dids);
+        }
+        self.gain((XP.0 + XP.1 * self.seconds / 60.0) * dt);
+        let level = self.level().0;
+        if level > self.told_level {
+            self.told_level = level;
+            fx.push(Fx::Level(level));
+        }
+
+        self.act(place, city, others, hands, dt, &mut fx, &mut dids);
+        self.walk(place, hands, dt, &mut fx, &mut dids);
+        self.shoot(place, hands, dt, &mut fx, &mut dids);
+
+        if self.since_hurt > HEALS_AFTER_SECONDS / self.perks.rest && self.health < self.perks.health * HEALS_TO {
+            self.health += HEALS_PER_SECOND * self.perks.heal * dt;
+        }
+        if city.time > LOCKDOWN_SECONDS {
+            self.die(&mut fx, &mut dids);
+        }
+        (fx, dids)
+    }
+
+    fn walk(&mut self, place: &Place, hands: &Hands, dt: f32, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
+        let full = self.full_breath();
+        let runs = hands.run && !self.winded && !hands.fire && !hands.focus && hands.step.length() > 0.3 && matches!(self.busy, Busy::No | Busy::Reload | Busy::Leave);
+        self.breath = if runs { self.breath - dt } else { (self.breath + dt * 0.8 * self.perks.rest).min(full) };
+        self.winded = self.breath <= 0.0 || self.winded && self.breath < full * 0.3;
+        self.focus += ((hands.focus as u8 as f32) - self.focus) * (dt * 10.0).min(1.0);
+        let weight = 1.0 - gun(self.arm().gun).weight;
+        let pace = match self.busy {
+            Busy::Heal => 0.45,
+            _ => 1.0,
+        } * if runs { RUN } else { WALK * (1.0 - 0.42 * self.focus) } * weight * self.perks.pace;
+        self.vel += (hands.step.clamp_length_max(1.0) * pace - self.vel) * (dt * 12.0).min(1.0);
+        let was = self.at;
+        self.at = place.slide(self.at + self.vel * dt);
+        let before = self.walked;
+        self.walked += was.distance(self.at);
+        const STRIDE: f32 = 1.35;
+        if (self.walked / STRIDE).floor() > (before / STRIDE).floor() {
+            fx.push(Fx::Step(runs));
+            if runs {
+                dids.push(Did::Noise(11.0 * self.perks.loud));
+            }
+        }
+    }
+
+    /// What hands do beside shooting.
+    #[expect(clippy::too_many_arguments, reason = "hands reach everywhere")]
+    fn act(&mut self, place: &Place, city: &City, others: &[(u8, Pose)], hands: &Hands, dt: f32, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
+        // What lies on the ground and weighs nothing is just picked up.
+        if self.waits < 0.0 && let Some(d) = city.drops.iter().find(|d| d.at.distance(self.at) < 1.2 && match d.loot { Loot::Ammo => true, Loot::Medkit => self.medkits < MOST_MEDKITS, _ => false }) {
+            self.waits = 0.4;
+            dids.push(Did::Take(d.id));
+        }
+        // The van.
+        let leaves = self.at_exit(place).is_some();
+        if leaves && matches!(self.busy, Busy::No) {
+            (self.busy, self.done) = (Busy::Leave, 0.0);
+            fx.push(Fx::Calls);
+            dids.push(Did::Calls);
+        }
+        let here = self.at_hand(place, city, others);
+        if hands.touch && here != Busy::No && !matches!(self.busy, Busy::Search(_) | Busy::Take(_) | Busy::Raise(_)) {
+            if matches!(here, Busy::Take(_)) && self.bags.len() >= self.perks.bags {
+                fx.push(Fx::Full);
+            } else {
+                (self.busy, self.done) = (here, 0.0);
+            }
+        }
+        if hands.heal && self.medkits > 0 && self.health < self.perks.health && matches!(self.busy, Busy::No | Busy::Reload | Busy::Leave) {
+            (self.busy, self.done) = (Busy::Heal, 0.0);
+        }
+        let seconds = match self.busy {
+            Busy::No => return,
+            Busy::Search(spot) => {
+                if !hands.holds || here != self.busy {
+                    self.busy = Busy::No;
+                    return;
+                }
+                place.spots[spot as usize].find.seconds() / self.perks.search
+            }
+            Busy::Take(_) | Busy::Raise(_) => {
+                if !hands.holds || here != self.busy {
+                    self.busy = Busy::No;
+                    return;
+                }
+                if matches!(here, Busy::Raise(_)) { RAISE_SECONDS } else { TAKE_SECONDS }
+            }
+            Busy::Heal => {
+                if hands.fire {
+                    self.busy = Busy::No;
+                    return;
+                }
+                MEDKIT_SECONDS / self.perks.heal
+            }
+            Busy::Reload => self.arm().stats().reload_seconds * self.perks.reload,
+            Busy::Leave => {
+                if !leaves {
+                    self.busy = Busy::No;
+                    return;
+                }
+                LEAVE_SECONDS
+            }
+        };
+        self.done += dt / seconds.max(0.05);
+        if self.done < 1.0 {
+            return;
+        }
+        match std::mem::replace(&mut self.busy, Busy::No) {
+            Busy::Search(spot) => dids.push(Did::Open(spot)),
+            Busy::Take(drop) => dids.push(Did::Take(drop)),
+            Busy::Raise(friend) => {
+                dids.push(Did::Raise(friend));
+                self.gain(40.0);
+            }
+            Busy::Heal => {
+                self.medkits -= 1;
+                self.health = (self.health + MEDKIT).min(self.perks.health);
+                fx.push(Fx::Healed);
+            }
+            Busy::Reload => {
+                if let Some(h) = &mut self.guns[self.drawn] {
+                    let more = (h.arm.stats().mag - h.mag).min(h.spare);
+                    (h.mag, h.spare) = (h.mag + more, h.spare - more);
+                }
+                fx.push(Fx::Loaded);
+            }
+            Busy::Leave => {
+                (self.state, self.end) = (State::Gone, Some(End::Out));
+                self.xp *= 1.0 + OUT_BONUS;
+                fx.push(Fx::Out);
+            }
+            Busy::No => {}
+        }
+        self.done = 0.0;
+    }
+
+    fn shoot(&mut self, place: &Place, hands: &Hands, dt: f32, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
+        self.trigger -= dt;
+        self.heat *= 1.0 - (dt * 4.5).min(1.0);
+        // Another gun.
+        let next = || (1..SLOTS).map(|i| [0, 1, SIDE][(self.drawn + i) % SLOTS]).find(|s| self.guns[*s].is_some());
+        let draw = hands.draw.filter(|s| self.guns[*s].is_some()).or_else(|| hands.next.then(next).flatten()).filter(|s| *s != self.drawn);
+        if let Some(slot) = draw {
+            (self.drawn, self.trigger, self.heat) = (slot, 0.3, 0.0);
+            if self.busy == Busy::Reload {
+                self.busy = Busy::No;
+            }
+            fx.push(Fx::Draw);
+        }
+        // What comes from a bag does not last.
+        for slot in 0..SLOTS {
+            let Some(h) = &mut self.guns[slot] else { continue };
+            let Some(left) = &mut h.left else { continue };
+            *left -= dt;
+            if *left <= 0.0 {
+                *h = Held::new(Arm::plain(if slot == SIDE { PISTOL } else { SMG }), None);
+                fx.push(Fx::Worn(slot));
+            }
+        }
+        let free = matches!(self.busy, Busy::No | Busy::Leave | Busy::Reload);
+        let (at, yaw, reach, spread) = (self.at, self.yaw(), self.aim.length(), self.spread());
+        let Some(h) = &mut self.guns[self.drawn] else { return };
+        let (g, stats) = (gun(h.arm.gun), h.arm.stats());
+        let loads = self.busy == Busy::Reload;
+        let empty = h.mag == 0;
+        if !loads && free && h.spare > 0 && h.mag < stats.mag && (hands.reload || empty && self.trigger < 0.0) {
+            // (The van does not drive off for that.)
+            if self.busy == Busy::No {
+                (self.busy, self.done) = (Busy::Reload, 0.0);
+            } else {
+                let more = (stats.mag - h.mag).min(h.spare);
+                (h.mag, h.spare, self.trigger) = (h.mag + more, h.spare - more, stats.reload_seconds * self.perks.reload);
+            }
+            fx.push(Fx::Reload);
+            return;
+        }
+        let pulls = hands.fire && (g.auto || self.let_go);
+        self.let_go = !hands.fire;
+        if !pulls || self.trigger > 0.0 || !free {
+            // (Pressed a little early is meant all the same.)
+            self.let_go |= hands.fire && self.trigger > 0.0 && self.trigger < 0.12;
+            return;
+        }
+        if empty {
+            self.trigger = 0.3;
+            fx.push(Fx::Click);
+            return;
+        }
+        if loads {
+            self.busy = Busy::No;
+        }
+        h.mag -= 1;
+        self.trigger = (self.trigger + 1.0 / g.per_second).max(0.5 / g.per_second);
+        let fire = Fire { at: muzzle(place, at, yaw), yaw, reach, arm: h.arm, spread, seed: self.rng.next_u64() as u32 };
+        self.heat = (self.heat + stats.kick).min(0.16);
+        fx.push(Fx::Fire(fire));
+        dids.push(Did::Fire(fire));
+    }
+
+    fn die(&mut self, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
+        (self.state, self.end, self.busy) = (State::Gone, Some(End::Dead), Busy::No);
+        dids.push(Did::Lay(self.bags.iter().map(|bag| Loot::Bag(*bag)).collect()));
+        fx.push(Fx::Dead);
+    }
+
+    /// What everyone was told, as far as it is about this player.
+    pub fn hear(&mut self, news: &News, others: &[(u8, Pose)], friends: bool) -> (Vec<Fx>, Vec<Did>) {
+        let (mut fx, mut dids) = (Vec::new(), Vec::new());
+        let me = Who::Player(self.id);
+        match news {
+            News::Hurt { who, amount, by, at } if *who == me && self.state == State::Up => {
+                // (Who lives here shoots at many things, and not as well as they think.)
+                let amount = &(amount * if matches!(by, Who::Body(_)) { MERCY } else { 1.0 });
+                self.health -= amount;
+                self.since_hurt = 0.0;
+                fx.push(Fx::Hurt { amount: *amount, from: *at });
+                if matches!(self.busy, Busy::Search(_) | Busy::Raise(_)) {
+                    self.busy = Busy::No;
+                }
+                if self.health <= 0.0 {
+                    (self.health, self.by) = (0.0, Some(*by));
+                    dids.push(Did::Falls(Some(*by)));
+                    if friends && others.iter().any(|(_, p)| p.state == State::Up) {
+                        (self.state, self.bleeds, self.busy) = (State::Down, BLEEDS_SECONDS, Busy::No);
+                        fx.push(Fx::Falls);
+                    } else {
+                        self.die(&mut fx, &mut dids);
+                    }
+                }
+            }
+            News::Hurt { by, who, .. } if *by == me && *who != me => fx.push(Fx::Struck(false)),
+            News::Died { by: Some(by), who, kind, .. } if *by == me && *who != me => {
+                fx.push(Fx::Struck(true));
+                // (Another player is worth as much as a rival; a citizen is worth nothing.)
+                let xp = kind.map_or(90, |k| k.xp());
+                if xp > 0 {
+                    self.kills += 1;
+                    self.looters += (*kind == Some(crate::city::Kind::Looter)) as u32;
+                    self.gain(xp as f32);
+                    fx.push(Fx::Xp(xp));
+                }
+            }
+            News::Raised(id) if *id == self.id && self.state == State::Down => {
+                (self.state, self.health, self.since_hurt) = (State::Up, self.perks.health * 0.4, 0.0);
+                fx.push(Fx::Raised);
+            }
+            News::Opened { by: Some(by), loot, .. } | News::Took { by, loot, .. } if *by == self.id => {
+                match loot {
+                    Loot::Nothing => {}
+                    Loot::Ammo => self.guns.iter_mut().flatten().for_each(|h| {
+                        let mag = h.arm.stats().mag;
+                        // (Never more than twice what one set out with.)
+                        h.spare = (h.spare + mag.max(2)).min(mag * gun(h.arm.gun).spare_mags * 2);
+                    }),
+                    Loot::Medkit if self.medkits < MOST_MEDKITS => self.medkits += 1,
+                    Loot::Medkit => dids.push(Did::Lay(vec![Loot::Medkit])),
+                    Loot::Goods(xp) => self.gain(*xp as f32),
+                    Loot::Bag(rarity) if self.bags.len() < self.perks.bags && self.state == State::Up => self.bags.push(*rarity),
+                    Loot::Bag(rarity) => {
+                        dids.push(Did::Lay(vec![Loot::Bag(*rarity)]));
+                        fx.push(Fx::Full);
+                        return (fx, dids);
+                    }
+                }
+                fx.push(Fx::Found(*loot));
+            }
+            _ => {}
+        }
+        (fx, dids)
+    }
+}
+
+/// Plays by itself: for tests, and to watch.
+#[derive(Default)]
+pub struct Autopilot {
+    finder: Finder,
+    way: Vec<Vec2>,
+    again: f32,
+    spot: Option<usize>,
+    bored: Vec<usize>,
+    was: Vec2,
+    stuck: f32,
+}
+
+impl Autopilot {
+    pub fn hands(&mut self, me: &Walker, place: &Place, city: &City, others: &[(u8, Pose)], dt: f32) -> Hands {
+        let mut hands = Hands::default();
+        self.again -= dt;
+        let foe = city
+            .bodies
+            .iter()
+            .filter(|b| b.mood != crate::city::Mood::Dead && b.kind != crate::city::Kind::Folk && b.at.distance(me.at) < 19.0 && place.clear_shot(me.at, b.at))
+            .min_by(|a, b| a.at.distance(me.at).total_cmp(&b.at.distance(me.at)));
+        if let Some(b) = foe {
+            hands.point = Some(b.at - me.at);
+            hands.fire = !((me.seconds * 9.0) as u32).is_multiple_of(3);
+            hands.focus = true;
+        }
+        hands.heal = me.health < me.perks.health * 0.5;
+        // Home with what it has, or something new to look through.
+        let full = me.bags.len() >= me.perks.bags || city.time > LOCKDOWN_SECONDS * 0.6;
+        let friend = others.iter().find(|(_, p)| p.state == State::Down && !city.free).map(|(_, p)| p.at);
+        let goal = if let Some(at) = friend {
+            Some(at)
+        } else if full {
+            place.exits.iter().map(|e| e.at).min_by(|a, b| a.distance(me.at).total_cmp(&b.distance(me.at)))
+        } else {
+            if self.spot.is_none_or(|s| city.is_open(s) || self.bored.contains(&s)) {
+                let far = |s: &usize| place.spots[*s].at.distance(me.at) * if place.spots[*s].find == crate::place::Find::Bag { 0.5 } else { 1.0 };
+                self.spot = (0..place.spots.len()).filter(|s| !city.is_open(*s) && !self.bored.contains(s)).min_by(|a, b| far(a).total_cmp(&far(b)));
+                self.again = 0.0;
+            }
+            self.spot.map(|s| place.spots[s].at)
+        };
+        let Some(goal) = goal else { return hands };
+        self.stuck = if me.at.distance(self.was) > 1.0 { self.was = me.at; 0.0 } else { self.stuck + dt };
+        if self.stuck > 12.0 && let Some(s) = self.spot.take() {
+            self.bored.push(s);
+            self.stuck = 0.0;
+        }
+        if self.again <= 0.0 {
+            self.again = 1.5;
+            self.way = self.finder.way(place, me.at, goal);
+        }
+        while self.way.first().is_some_and(|p| p.distance(me.at) < 0.4) {
+            self.way.remove(0);
+        }
+        let there = me.at_hand(place, city, others) != Busy::No && (goal.distance(me.at) < REACH_METRES || self.way.is_empty());
+        let leaves = me.busy == Busy::Leave;
+        if let Some(next) = self.way.first().filter(|_| !(there && foe.is_none()) && !leaves) {
+            hands.step = (*next - me.at).normalize_or_zero();
+            hands.run = me.breath > 1.5;
+            if foe.is_none() {
+                hands.point = Some(hands.step * 7.0);
+            }
+        }
+        if there && foe.is_none() {
+            hands.point = Some(goal - me.at);
+            (hands.touch, hands.holds) = (me.busy == Busy::No, true);
+        }
+        hands
+    }
+}

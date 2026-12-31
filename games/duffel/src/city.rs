@@ -1,0 +1,820 @@
+//! Everything in the city that is not a player: who lives there, who hunts there, what lies around.
+//!
+//! The host moves it on with [`City::step`]; the others follow what the host [publishes]. What a
+//! player does comes in as [`Did`], and what comes of it goes out to everyone as [`News`].
+//!
+//! [publishes]: oz_arcade::room::Room::publish
+
+use crate::{
+    items::{Arm, Class, GUNS, Load, MARKSMAN, PISTOL, RIFLE, Rarity, SHOTGUN, SMG, gun, roll},
+    place::{Find, Finder, Place, REACH_METRES, Tile},
+    shots::{Fire, Hit, MUZZLE_METRES, Mark, Shot, Who, ahead, fly},
+    walker::{Pose, State},
+};
+use oz_arcade::prelude::*;
+use oz_core::rng::Rng;
+use std::collections::HashMap;
+
+/// When the army shuts the city, whoever is still in it stays in it.
+pub const LOCKDOWN_SECONDS: f32 = 15.0 * 60.0;
+/// Around somebody, that is what can be hit.
+pub const RADIUS: f32 = 0.45;
+
+/// Nobody farther than this from every player moves; looters do, but only so far.
+const AWAKE_METRES: f32 = 62.0;
+const LOOTERS: usize = 8;
+const LOOTER_EVERY_SECONDS: f32 = 55.0;
+const FOLK: usize = 44;
+const FOLK_METRES: (f32, f32) = (27.0, 58.0);
+/// The gangs who have been here all along, and the parties that come looking later.
+const GANGS: usize = 26;
+const HUNT_FIRST_SECONDS: f32 = 110.0;
+const HUNT_EVERY_SECONDS: f32 = 80.0;
+const MOST_BODIES: usize = 170;
+/// How long somebody dead is still to be seen.
+const LIES_SECONDS: f32 = 30.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    /// Lives here, and wants no trouble.
+    Folk,
+    Thug,
+    /// Slow, large, with a shotgun.
+    Bruiser,
+    Gunner,
+    /// Came for the same as the players do.
+    Looter,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        ["CITIZEN", "THUG", "BRUISER", "GUNNER", "RIVAL LOOTER"][self as usize]
+    }
+    fn health(self) -> f32 {
+        [40.0, 60.0, 170.0, 80.0, 110.0][self as usize]
+    }
+    /// What it is worth to whoever brings it down.
+    pub fn xp(self) -> u32 {
+        [0, 20, 45, 30, 70][self as usize]
+    }
+    fn pace(self) -> f32 {
+        [1.3, 3.9, 3.0, 3.6, 4.6][self as usize]
+    }
+    /// Seconds from seeing somebody to the first shot, and how badly it aims at first, in radians.
+    fn nerve(self) -> (f32, f32) {
+        [(9.0, 1.0), (0.75, 0.17), (0.7, 0.10), (0.65, 0.12), (0.5, 0.085)][self as usize]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mood {
+    Calm,
+    /// Heard or saw something, and goes to look.
+    Wary,
+    Fights,
+    Flees,
+    /// Bent over something with its hands in it.
+    Searches,
+    Dead,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Body {
+    pub id: u16,
+    pub kind: Kind,
+    /// Which gang, or for the painter.
+    pub gang: u8,
+    pub at: Vec2,
+    pub yaw: f32,
+    pub walked: f32,
+    /// 0..1.
+    pub health: f32,
+    pub mood: Mood,
+    pub arm: Arm,
+    /// How many stash bags it carries.
+    pub bags: u8,
+    #[serde(skip)]
+    mind: Mind,
+}
+
+/// What only the host needs to know.
+#[derive(Clone, Debug, Default)]
+struct Mind {
+    way: Vec<Vec2>,
+    vel: Vec2,
+    foe: Option<Who>,
+    foe_at: Vec2,
+    /// Seconds since the foe was last seen, and for how long it is seen without a break.
+    unseen: f32,
+    seen: f32,
+    looks: f32,
+    /// Until the next shot, how many are left in this burst, and in the gun.
+    trigger: f32,
+    burst: u8,
+    mag: u16,
+    /// Until it thinks about where to go again.
+    plans: f32,
+    home: Vec2,
+    /// What a looter is after.
+    spot: Option<usize>,
+    searching: f32,
+    haul: Vec<Rarity>,
+    lies: f32,
+    since_hurt: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Loot {
+    Nothing,
+    /// A magazine for every gun one has.
+    Ammo,
+    Medkit,
+    /// Something worth so many XP.
+    Goods(u16),
+    Bag(Rarity),
+}
+
+/// Something on the ground.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Drop {
+    pub id: u16,
+    pub at: Vec2,
+    pub loot: Loot,
+}
+
+/// What a player did.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Did {
+    Fire(Fire),
+    Open(u16),
+    Take(u16),
+    /// Puts these down.
+    Lay(Vec<Loot>),
+    Raise(u8),
+    /// Can be heard so far away.
+    Noise(f32),
+    /// Began to wait for the van.
+    Calls,
+    Falls(Option<Who>),
+}
+
+/// What everyone is told.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum News {
+    Fire(Who, Fire),
+    Hurt { who: Who, amount: f32, by: Who, at: Vec2 },
+    Died { who: Who, by: Option<Who>, at: Vec2, kind: Option<Kind> },
+    Shatter(u32),
+    Opened { spot: u16, by: Option<u8>, loot: Loot },
+    Took { by: u8, loot: Loot, at: Vec2 },
+    Raised(u8),
+    /// A looter got away.
+    Gone(Vec2),
+    Hunt,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct City {
+    pub seed: u64,
+    pub time: f32,
+    /// Players hurt each other.
+    pub free: bool,
+    pub bodies: Vec<Body>,
+    pub opened: Vec<u16>,
+    pub drops: Vec<Drop>,
+    pub broken: Vec<u32>,
+    #[serde(skip)]
+    host: Host,
+}
+
+#[derive(Clone, Default)]
+struct Host {
+    rng: Option<Rng>,
+    shots: Vec<Shot>,
+    finder: Finder,
+    next: u16,
+    folk_in: f32,
+    looter_in: f32,
+    hunt_in: f32,
+    hunts: u32,
+    /// How often somebody asked for a way in this step.
+    asked: u8,
+}
+
+impl City {
+    pub fn new(place: &Place, players: usize, free: bool, seed: u64) -> Self {
+        let mut city = Self { seed, time: 0.0, free, bodies: Vec::new(), opened: Vec::new(), drops: Vec::new(), broken: Vec::new(), host: default() };
+        let mut rng = Rng::new(seed ^ 0xc17);
+        (city.host.hunt_in, city.host.looter_in) = (HUNT_FIRST_SECONDS, LOOTER_EVERY_SECONDS);
+        // Gangs hang around where something is to be had, but not where one sets out.
+        let starts = &place.starts[..if free { players.clamp(1, 4) } else { 1 }];
+        let mut haunts: Vec<Vec2> = Vec::new();
+        for _ in 0..3000 {
+            let spot = place.spots[rng.below(place.spots.len())].at;
+            if haunts.len() < GANGS && starts.iter().all(|s| s.distance(spot) > 42.0) && haunts.iter().all(|h| h.distance(spot) > 26.0) {
+                haunts.push(spot);
+            }
+        }
+        for (i, haunt) in haunts.into_iter().enumerate() {
+            for _ in 0..2 + rng.below(3) {
+                let kind = gangster(0.0, &mut rng);
+                if let Some(at) = place.stand_near(haunt, 7.0, &mut rng) {
+                    city.add(kind, i as u8 % 3, at, &mut rng);
+                }
+            }
+        }
+        for _ in 0..LOOTERS - 2 {
+            let spot = place.spots[rng.below(place.spots.len())].at;
+            if starts.iter().all(|s| s.distance(spot) > 50.0) && let Some(at) = place.stand_near(spot, 6.0, &mut rng) {
+                city.add(Kind::Looter, 9, at, &mut rng);
+            }
+        }
+        city.host.rng = Some(rng);
+        city
+    }
+
+    fn add(&mut self, kind: Kind, gang: u8, at: Vec2, rng: &mut Rng) -> &mut Body {
+        self.host.next = self.host.next.wrapping_add(1);
+        let arm = arm_of(kind, rng);
+        let mind = Mind { home: at, mag: arm.stats().mag, plans: rng.range(0.0, 2.0), looks: rng.range(0.0, 0.2), unseen: 99.0, since_hurt: 99.0, ..default() };
+        let gang = if kind == Kind::Folk || kind == Kind::Looter { rng.below(200) as u8 } else { gang };
+        // (Some looters have found something already.)
+        let haul: Vec<Rarity> = if kind == Kind::Looter { (0..1 + rng.below(2)).map(|_| bag_of(Find::Crate, 1.0, rng)).collect() } else { Vec::new() };
+        self.bodies.push(Body { id: self.host.next, kind, gang, at, yaw: rng.range(-3.1, 3.1), walked: 0.0, health: 1.0, mood: Mood::Calm, arm, bags: haul.len() as u8, mind: Mind { haul, ..mind } });
+        let last = self.bodies.len() - 1;
+        &mut self.bodies[last]
+    }
+
+    pub fn is_open(&self, spot: usize) -> bool {
+        self.opened.contains(&(spot as u16))
+    }
+
+    /// One step of all of it. `luck`: how much more often there is a bag in something, by player.
+    pub fn step(&mut self, place: &mut Place, players: &[(u8, Pose)], dids: Vec<(u8, Did)>, dt: f32) -> Vec<News> {
+        let mut news = Vec::new();
+        let mut host = std::mem::take(&mut self.host);
+        let mut rng = host.rng.take().unwrap_or_else(|| Rng::new(self.seed));
+        host.asked = 0;
+        self.time += dt;
+        self.host.next = host.next;
+        // (Heard from where, and how far.)
+        let mut noises: Vec<(Vec2, f32, Who)> = Vec::new();
+        let pose = |id: u8| players.iter().find(|(p, _)| *p == id).map(|(_, p)| *p);
+
+        for (id, did) in dids {
+            let Some(p) = pose(id) else { continue };
+            match did {
+                Did::Fire(fire) => {
+                    noises.push((fire.at, fire.arm.stats().loud_metres, Who::Player(id)));
+                    host.shots.extend(fire.shots(Who::Player(id)));
+                    news.push(News::Fire(Who::Player(id), fire));
+                }
+                Did::Open(spot) => {
+                    if !self.opened.contains(&spot) && let Some(s) = place.spots.get(spot as usize) {
+                        self.opened.push(spot);
+                        let loot = find(s.find, p.luck, &mut rng);
+                        news.push(News::Opened { spot, by: Some(id), loot });
+                    }
+                }
+                Did::Take(drop) => {
+                    if let Some(i) = self.drops.iter().position(|d| d.id == drop) {
+                        let d = self.drops.swap_remove(i);
+                        news.push(News::Took { by: id, loot: d.loot, at: d.at });
+                    }
+                }
+                Did::Lay(loot) => self.lay(place, p.at, &loot, &mut rng),
+                Did::Raise(who) => news.push(News::Raised(who)),
+                Did::Noise(metres) => noises.push((p.at, metres, Who::Player(id))),
+                Did::Calls => noises.push((p.at, 55.0, Who::Player(id))),
+                Did::Falls(by) => news.push(News::Died { who: Who::Player(id), by, at: p.at, kind: None }),
+            }
+        }
+
+        self.people(place, players, &mut host, &mut rng, &mut news, dt);
+        self.think(place, players, &noises, &mut host, &mut rng, &mut news, dt);
+        self.shoot(place, players, &mut host, &mut rng, &mut news, dt);
+
+        host.rng = Some(rng);
+        host.next = self.host.next;
+        self.host = host;
+        news
+    }
+
+    /// Who comes and who goes.
+    fn people(&mut self, place: &Place, players: &[(u8, Pose)], host: &mut Host, rng: &mut Rng, news: &mut Vec<News>, dt: f32) {
+        let near = |at: Vec2| players.iter().filter(|(_, p)| p.state != State::Gone).map(|(_, p)| p.at.distance(at)).fold(f32::INFINITY, f32::min);
+        self.bodies.retain_mut(|b| {
+            if b.mood == Mood::Dead {
+                b.mind.lies += dt;
+                return b.mind.lies < LIES_SECONDS;
+            }
+            b.kind != Kind::Folk || near(b.at) < FOLK_METRES.1 + 14.0
+        });
+        let Some((_, anyone)) = (!players.is_empty()).then(|| players[rng.below(players.len())]) else { return };
+        host.folk_in -= dt;
+        if host.folk_in < 0.0 && self.bodies.iter().filter(|b| b.kind == Kind::Folk).count() < FOLK {
+            host.folk_in = 0.15;
+            let at = anyone.at + Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU)) * rng.range(FOLK_METRES.0, FOLK_METRES.1);
+            // (The first ones may stand anywhere: nobody has looked yet.)
+            let far = near(at) > FOLK_METRES.0 || self.time < 1.0;
+            if place.fits_at(at) && matches!(place.at(at), Tile::Walk | Tile::Square | Tile::Floor) && far {
+                self.add(Kind::Folk, 0, at, rng);
+            }
+        }
+        if self.bodies.len() > MOST_BODIES {
+            return;
+        }
+        host.looter_in -= dt;
+        if host.looter_in < 0.0 && self.bodies.iter().filter(|b| b.kind == Kind::Looter && b.mood != Mood::Dead).count() < LOOTERS {
+            host.looter_in = LOOTER_EVERY_SECONDS;
+            let at = place.crossings[rng.below(place.crossings.len())];
+            if near(at) > 60.0 {
+                self.add(Kind::Looter, 9, at, rng);
+            }
+        }
+        host.hunt_in -= dt;
+        if host.hunt_in < 0.0 && self.time < LOCKDOWN_SECONDS {
+            host.hunt_in = HUNT_EVERY_SECONDS;
+            let from = (0..60).map(|_| anyone.at + Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU)) * rng.range(40.0, 56.0)).find(|at| place.fits_at(*at) && near(*at) > 38.0 && !place.sees(*at, anyone.at));
+            if let Some(from) = from.filter(|_| anyone.state == State::Up) {
+                host.hunts += 1;
+                let gang = rng.below(3) as u8;
+                for _ in 0..(3 + host.hunts as usize / 2).min(7) {
+                    let Some(at) = place.stand_near(from, 4.0, rng) else { continue };
+                    let kind = gangster(self.time, rng);
+                    let b = self.add(kind, gang, at, rng);
+                    (b.mood, b.mind.foe_at, b.mind.unseen, b.mind.plans) = (Mood::Wary, anyone.at, 1.0, 0.0);
+                }
+                news.push(News::Hunt);
+            }
+        }
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "all that a head needs to know")]
+    fn think(&mut self, place: &Place, players: &[(u8, Pose)], noises: &[(Vec2, f32, Who)], host: &mut Host, rng: &mut Rng, news: &mut Vec<News>, dt: f32) {
+        // Where everybody is, for those who look around.
+        struct Seen {
+            who: Who,
+            at: Vec2,
+            kind: Option<Kind>,
+            gang: u8,
+        }
+        let mut all: Vec<Seen> = players.iter().filter(|(_, p)| p.state == State::Up).map(|(id, p)| Seen { who: Who::Player(*id), at: p.at, kind: None, gang: 255 }).collect();
+        all.extend(self.bodies.iter().filter(|b| b.mood != Mood::Dead).map(|b| Seen { who: Who::Body(b.id), at: b.at, kind: Some(b.kind), gang: b.gang }));
+        let mut shots_heard: Vec<(Vec2, f32, Who)> = noises.to_vec();
+        shots_heard.extend(news.iter().filter_map(|n| if let News::Fire(who @ Who::Body(_), f) = n { Some((f.at, f.arm.stats().loud_metres, *who)) } else { None }));
+        let (mut fires, mut opened, mut gone) = (Vec::new(), Vec::new(), Vec::new());
+        let taken: Vec<usize> = self.bodies.iter().filter_map(|b| b.mind.spot).collect();
+
+        for b in self.bodies.iter_mut().filter(|b| b.mood != Mood::Dead) {
+            let near = players.iter().filter(|(_, p)| p.state != State::Gone).map(|(_, p)| p.at.distance(b.at)).fold(f32::INFINITY, f32::min);
+            if near > AWAKE_METRES && b.kind != Kind::Looter {
+                continue;
+            }
+            let m = &mut b.mind;
+            m.since_hurt += dt;
+            m.trigger -= dt;
+            m.plans -= dt;
+            m.looks -= dt;
+            m.unseen += dt;
+
+            // Ears.
+            for (at, metres, who) in &shots_heard {
+                let far = at.distance(b.at);
+                if *who == Who::Body(b.id) || far > *metres {
+                    continue;
+                }
+                match b.kind {
+                    Kind::Folk => (b.mood, m.foe_at, m.unseen, m.plans) = (Mood::Flees, *at, 0.0, if b.mood == Mood::Flees { m.plans } else { 0.0 }),
+                    // (Gangs shoot all day: only somebody else's shots are news.)
+                    _ if b.mood == Mood::Calm || b.mood == Mood::Searches => {
+                        let ours = all.iter().any(|s| s.who == *who && s.kind.is_some_and(|k| k != Kind::Looter) && b.kind != Kind::Looter && s.gang == b.gang);
+                        // Looters keep out of what is not their business.
+                        if !ours && (b.kind != Kind::Looter || far < 14.0) {
+                            (b.mood, m.foe_at, m.unseen, m.plans, m.spot) = (Mood::Wary, *at + Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU)) * far * 0.12, 0.0, rng.range(0.2, 0.9), None);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            // Eyes.
+            if m.looks < 0.0 && b.kind != Kind::Folk {
+                m.looks = 0.18;
+                let facing = ahead(b.yaw);
+                let sight = if m.foe.is_some() || b.mood == Mood::Wary { 25.0 } else { 16.0 };
+                let foe = all
+                    .iter()
+                    .filter(|s| s.who != Who::Body(b.id))
+                    .filter(|s| match s.kind {
+                        None => true,
+                        Some(Kind::Folk) => false,
+                        Some(Kind::Looter) => b.kind != Kind::Looter || s.at.distance(b.at) < 9.0,
+                        Some(_) => b.kind == Kind::Looter || s.gang != b.gang,
+                    })
+                    .filter(|s| {
+                        let to = s.at - b.at;
+                        let far = to.length();
+                        far < sight && (far < 4.0 || m.foe == Some(s.who) || to.dot(facing) > far * -0.1) && place.sees(b.at, s.at)
+                    })
+                    .min_by(|x, y| {
+                        // (Whoever is a foe already stays one, unless another is much closer.)
+                        let far = |s: &Seen| s.at.distance(b.at) * if m.foe == Some(s.who) { 0.6 } else { 1.0 };
+                        far(x).total_cmp(&far(y))
+                    });
+                if let Some(s) = foe {
+                    if m.foe != Some(s.who) {
+                        (m.foe, m.seen) = (Some(s.who), 0.0);
+                        m.trigger = b.kind.nerve().0 * rng.range(0.8, 1.3);
+                        m.plans = 0.0;
+                    }
+                    (m.foe_at, m.unseen, b.mood, m.spot) = (s.at, 0.0, Mood::Fights, None);
+                    m.seen += 0.18;
+                } else if m.unseen > 0.5 && b.mood == Mood::Fights {
+                    (b.mood, m.foe, m.seen, m.plans) = (Mood::Wary, None, 0.0, 0.0);
+                }
+            }
+
+            // Where to.
+            let g = gun(b.arm.gun);
+            let reach = b.arm.stats().range_metres.min(21.0);
+            if m.plans < 0.0 {
+                let mut go = |to: Vec2, m: &mut Mind| {
+                    if host.asked < 3 {
+                        host.asked += 1;
+                        m.way = host.finder.way(place, b.at, to);
+                        true
+                    } else {
+                        m.plans = 0.05;
+                        false
+                    }
+                };
+                match b.mood {
+                    Mood::Fights => {
+                        let far = m.foe_at.distance(b.at);
+                        m.plans = rng.range(0.9, 1.9);
+                        if far > reach * 0.75 || !place.clear_shot(b.at, m.foe_at) {
+                            go(m.foe_at, m);
+                        } else {
+                            // To the side, or back if it is too close; and never where it cannot shoot.
+                            let want = if g.pellets > 1 { 4.5 } else { 9.0 };
+                            let to = (0..12).map(|_| b.at + Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU)) * rng.range(1.5, 5.0)).filter(|p| place.fits_at(*p) && place.ray(b.at, *p, Tile::stops_feet).is_none() && place.clear_shot(*p, m.foe_at));
+                            m.way = to.min_by(|a, c| (a.distance(m.foe_at) - want).abs().total_cmp(&(c.distance(m.foe_at) - want).abs())).into_iter().collect();
+                        }
+                    }
+                    Mood::Wary => {
+                        m.plans = 2.5;
+                        if m.unseen > 16.0 || b.at.distance(m.foe_at) < 2.5 {
+                            if m.unseen > 9.0 {
+                                (b.mood, m.plans) = (Mood::Calm, 1.0);
+                            } else if let Some(to) = place.stand_near(b.at, 9.0, rng) {
+                                go(to, m);
+                            }
+                        } else {
+                            go(m.foe_at, m);
+                        }
+                    }
+                    Mood::Flees => {
+                        m.plans = 2.0;
+                        if m.unseen > 9.0 {
+                            b.mood = Mood::Calm;
+                        } else {
+                            let away = (b.at - m.foe_at).normalize_or(Vec2::Y);
+                            let to = b.at + Vec2::from_angle(rng.range(-0.8, 0.8)).rotate(away) * 18.0;
+                            go(place.stand_near(to, 8.0, rng).unwrap_or(m.home), m);
+                        }
+                    }
+                    Mood::Calm if b.kind == Kind::Looter => {
+                        m.plans = 1.5;
+                        if m.way.is_empty() {
+                            let full = m.haul.len() >= 4;
+                            let exit = place.exits.iter().map(|e| e.at).min_by(|a, c| a.distance(b.at).total_cmp(&c.distance(b.at)));
+                            if let Some(exit) = exit.filter(|_| full) {
+                                if b.at.distance(exit) < 3.5 {
+                                    gone.push(b.id);
+                                } else {
+                                    go(exit, m);
+                                }
+                            } else if m.spot.is_some_and(|s| place.spots[s].at.distance(b.at) < REACH_METRES + 0.6) {
+                                (b.mood, m.searching) = (Mood::Searches, 0.0);
+                            } else {
+                                let free = |i: &usize| !self.opened.contains(&(*i as u16)) && !taken.contains(i) && place.spots[*i].at.distance(b.at) < 45.0;
+                                let some: Vec<usize> = (0..place.spots.len()).filter(free).collect();
+                                m.spot = (!some.is_empty()).then(|| some[rng.below(some.len())]);
+                                let to = m.spot.map_or(place.crossings[rng.below(place.crossings.len())], |s| place.spots[s].at);
+                                go(to, m);
+                            }
+                        }
+                    }
+                    Mood::Calm => {
+                        // A few steps, and then it stands around again.
+                        m.plans = rng.range(1.0, 6.0);
+                        if m.way.is_empty() {
+                            let (from, far) = if b.kind == Kind::Folk { (b.at, 22.0) } else { (m.home, 7.0) };
+                            let paved = |p: &Vec2| b.kind != Kind::Folk || !matches!(place.at(*p), Tile::Road | Tile::Alley);
+                            if let Some(to) = place.stand_near(from, far, rng).filter(paved) {
+                                go(to, m);
+                            }
+                        }
+                    }
+                    Mood::Searches | Mood::Dead => {}
+                }
+            }
+
+            // Hands.
+            if b.mood == Mood::Searches {
+                m.searching += dt;
+                match m.spot {
+                    Some(s) if !self.opened.contains(&(s as u16)) => {
+                        b.yaw = turned(b.yaw, place.spots[s].at - b.at, dt * 8.0);
+                        if m.searching > place.spots[s].find.seconds() * 2.0 {
+                            opened.push((s, b.id));
+                            (b.mood, m.spot) = (Mood::Calm, None);
+                        }
+                    }
+                    _ => (b.mood, m.spot) = (Mood::Calm, None),
+                }
+            }
+
+            // Feet.
+            let pace = match b.mood {
+                Mood::Calm if b.kind == Kind::Looter => 4.0,
+                Mood::Calm => 1.3,
+                Mood::Flees => 5.2,
+                Mood::Wary => b.kind.pace(),
+                Mood::Fights => b.kind.pace() * if m.seen > 0.0 && m.foe_at.distance(b.at) < reach { 0.7 } else { 1.1 },
+                _ => 0.0,
+            };
+            let mut want = Vec2::ZERO;
+            if let Some(next) = m.way.first() {
+                let to = *next - b.at;
+                if to.length() < 0.35 {
+                    m.way.remove(0);
+                } else {
+                    want = to.normalize_or_zero() * pace;
+                }
+            }
+            m.vel += (want - m.vel) * (dt * 9.0).min(1.0);
+            // (Not into one another.)
+            let push: Vec2 = all.iter().filter(|s| s.who != Who::Body(b.id)).map(|s| b.at - s.at).filter(|d| d.length_squared() < 0.72).map(|d| d.normalize_or(Vec2::X) * (0.85 - d.length())).sum();
+            let was = b.at;
+            b.at = place.slide(b.at + (m.vel + push * 6.0).clamp_length_max(7.0) * dt);
+            b.walked += was.distance(b.at);
+            let look = if b.mood == Mood::Fights { m.foe_at - b.at } else { m.vel };
+            if look.length_squared() > 0.05 {
+                b.yaw = turned(b.yaw, look, dt * 9.0);
+            }
+
+            // Fingers.
+            if b.mood == Mood::Fights && m.trigger < 0.0 && m.unseen < 0.4 {
+                let to = m.foe_at - b.at;
+                let far = to.length();
+                let off = crate::walker::turn(b.yaw, to.x.atan2(to.y)).abs();
+                if far < reach && off < 0.3 && place.clear_shot(b.at, m.foe_at) {
+                    if m.mag == 0 {
+                        (m.mag, m.trigger, m.burst) = (b.arm.stats().mag, g.reload_seconds * 1.3, 0);
+                    } else {
+                        m.mag -= 1;
+                        // It aims better the longer it looks.
+                        let spread = b.arm.stats().spread + b.kind.nerve().1 / (1.0 + m.seen * 0.55);
+                        fires.push((Who::Body(b.id), Fire { at: muzzle(place, b.at, b.yaw), yaw: to.x.atan2(to.y), reach: far, arm: b.arm, spread, seed: rng.next_u64() as u32 }));
+                        m.burst = if m.burst == 0 { if g.auto { 2 + rng.below(4) as u8 } else { 1 + rng.below(2) as u8 } } else { m.burst - 1 };
+                        // (Slower than a player's: they are many.)
+                        m.trigger = if m.burst == 0 { rng.range(0.6, 1.4) } else { 1.35 / g.per_second };
+                    }
+                }
+            }
+        }
+
+        for (spot, id) in opened {
+            self.opened.push(spot as u16);
+            let loot = find(place.spots[spot].find, 1.4, rng);
+            if let (Loot::Bag(rarity), Some(b)) = (loot, self.bodies.iter_mut().find(|b| b.id == id)) {
+                b.mind.haul.push(rarity);
+                b.bags = b.mind.haul.len() as u8;
+            }
+            news.push(News::Opened { spot: spot as u16, by: None, loot });
+        }
+        for id in gone {
+            if let Some(i) = self.bodies.iter().position(|b| b.id == id) {
+                news.push(News::Gone(self.bodies[i].at));
+                self.bodies.swap_remove(i);
+            }
+        }
+        for (who, fire) in fires {
+            host.shots.extend(fire.shots(who));
+            news.push(News::Fire(who, fire));
+        }
+    }
+
+    /// Moves all shots on, and sees whom they hit.
+    fn shoot(&mut self, place: &mut Place, players: &[(u8, Pose)], host: &mut Host, rng: &mut Rng, news: &mut Vec<News>, dt: f32) {
+        let marks = self.marks(players);
+        let mut glass = Vec::new();
+        let landed = fly(&mut host.shots, place, &marks, |a, b| self.spares(a, b), &mut glass, dt);
+        for tile in glass {
+            if place.shatter(tile) {
+                self.broken.push(tile as u32);
+                news.push(News::Shatter(tile as u32));
+            }
+        }
+        // What was hit by many pellets at once is hurt once.
+        let mut hurts: HashMap<(u32, u32), (Who, Who, f32, Vec2)> = HashMap::new();
+        let key = |who: Who| match who {
+            Who::Player(id) => id as u32,
+            Who::Body(id) => 1000 + id as u32,
+        };
+        let mut hurt = |who: Who, by: Who, amount: f32, at: Vec2| hurts.entry((key(who), key(by))).or_insert((who, by, 0.0, at)).2 += amount;
+        for l in landed {
+            if l.shot.burst_metres > 0.0 {
+                for m in &marks {
+                    let far = m.at.distance(l.at);
+                    // (One's own rocket is no friend, but half as bad.)
+                    let own = m.who == l.shot.by;
+                    if far < l.shot.burst_metres && (own || !self.spares(l.shot.by, m.who)) && (far < 1.0 || place.ray(l.at, m.at, Tile::stops_eyes).is_none()) {
+                        hurt(m.who, l.shot.by, l.shot.damage * (1.0 - 0.75 * far / l.shot.burst_metres) * if own { 0.4 } else { 1.0 }, l.at);
+                    }
+                }
+                let reach = (l.shot.burst_metres / crate::place::TILE) as i32;
+                for (x, y) in (-reach..=reach).flat_map(|y| (-reach..=reach).map(move |x| (x, y))) {
+                    let tile = place.index(l.at + Vec2::new(x as f32, y as f32) * crate::place::TILE);
+                    if place.middle_of(tile).distance(l.at) < l.shot.burst_metres && place.shatter(tile) {
+                        self.broken.push(tile as u32);
+                        news.push(News::Shatter(tile as u32));
+                    }
+                }
+            } else if let Hit::Someone(who) = l.hit {
+                hurt(who, l.shot.by, l.shot.damage, l.at);
+            }
+        }
+        for (who, by, amount, at) in hurts.into_values() {
+            // (Those with a computer for a hand hit softer.)
+            let amount = amount * if matches!(by, Who::Body(_)) { 0.62 } else { 1.0 };
+            news.push(News::Hurt { who, amount, by, at });
+            let Who::Body(id) = who else { continue };
+            let Some(b) = self.bodies.iter_mut().find(|b| b.id == id && b.mood != Mood::Dead) else { continue };
+            b.health -= amount / b.kind.health();
+            b.mind.since_hurt = 0.0;
+            if b.health <= 0.0 {
+                let (at, kind, haul) = (b.at, b.kind, std::mem::take(&mut b.mind.haul));
+                (b.mood, b.health, b.bags) = (Mood::Dead, 0.0, 0);
+                news.push(News::Died { who, by: Some(by), at, kind: Some(kind) });
+                let mut loot: Vec<Loot> = haul.into_iter().map(Loot::Bag).collect();
+                if kind != Kind::Folk {
+                    if rng.chance(0.45) {
+                        loot.push(Loot::Ammo);
+                    }
+                    if rng.chance(if kind == Kind::Looter { 0.5 } else { 0.12 }) {
+                        loot.push(Loot::Medkit);
+                    }
+                    if kind != Kind::Looter && rng.chance(if kind == Kind::Bruiser { 0.16 } else { 0.05 }) {
+                        loot.push(Loot::Bag(bag_of(Find::Crate, 1.0, rng)));
+                    }
+                }
+                self.lay(place, at, &loot, rng);
+            } else if b.kind == Kind::Folk {
+                (b.mood, b.mind.foe_at, b.mind.unseen, b.mind.plans) = (Mood::Flees, at, 0.0, 0.0);
+            } else if b.mind.foe.is_none() {
+                // It knows where that came from.
+                let from = marks.iter().find(|m| m.who == by).map_or(at, |m| m.at);
+                (b.mood, b.mind.foe_at, b.mind.unseen, b.mind.plans) = (Mood::Wary, from, 0.0, 0.0);
+                b.yaw = (from.x - b.at.x).atan2(from.y - b.at.y);
+            }
+        }
+    }
+
+    /// Everybody who can be hit.
+    pub fn marks(&self, players: &[(u8, Pose)]) -> Vec<Mark> {
+        let mut marks: Vec<Mark> = players.iter().filter(|(_, p)| p.state == State::Up).map(|(id, p)| Mark { who: Who::Player(*id), at: p.at, radius: RADIUS }).collect();
+        marks.extend(self.bodies.iter().filter(|b| b.mood != Mood::Dead).map(|b| Mark { who: Who::Body(b.id), at: b.at, radius: if b.kind == Kind::Bruiser { 0.6 } else { RADIUS } }));
+        marks
+    }
+    /// Whether the shots of one go past the other.
+    pub fn spares(&self, by: Who, who: Who) -> bool {
+        let gang = |w: Who| if let Who::Body(id) = w { self.bodies.iter().find(|b| b.id == id).map(|b| (b.kind == Kind::Looter, b.gang)) } else { None };
+        match (by, who) {
+            (Who::Player(_), Who::Player(_)) => !self.free,
+            (Who::Body(_), Who::Body(_)) => matches!((gang(by), gang(who)), (Some((false, a)), Some((false, b))) if a == b),
+            _ => false,
+        }
+    }
+
+    fn lay(&mut self, place: &Place, at: Vec2, loot: &[Loot], rng: &mut Rng) {
+        for loot in loot.iter().filter(|l| **l != Loot::Nothing) {
+            self.host.next = self.host.next.wrapping_add(1);
+            let at = place.stand_near(at, 1.2, rng).unwrap_or(at);
+            self.drops.push(Drop { id: self.host.next, at, loot: *loot });
+        }
+        // (Old ammunition is not kept for ever; bags are.)
+        const MOST: usize = 70;
+        while self.drops.len() > MOST && let Some(old) = self.drops.iter().position(|d| !matches!(d.loot, Loot::Bag(_))) {
+            self.drops.remove(old);
+        }
+    }
+
+    /// A guest: towards what the host said last.
+    pub fn follow(&mut self, newest: &City, dt: f32) {
+        let k = 1.0 - (-dt * 12.0).exp();
+        let old: HashMap<u16, (Vec2, f32)> = self.bodies.iter().map(|b| (b.id, (b.at, b.yaw))).collect();
+        (self.time, self.free) = (self.time + dt + (newest.time - self.time - dt) * 0.05, newest.free);
+        (self.opened, self.drops, self.broken) = (newest.opened.clone(), newest.drops.clone(), newest.broken.clone());
+        self.bodies = newest.bodies.clone();
+        for b in &mut self.bodies {
+            if let Some((at, yaw)) = old.get(&b.id).filter(|(at, _)| at.distance(b.at) < 4.0) {
+                (b.at, b.yaw) = (at.lerp(b.at, k), yaw + crate::walker::turn(*yaw, b.yaw) * k);
+            }
+        }
+    }
+    /// Panes that broke while one was not there.
+    pub fn catch_up(&self, place: &mut Place) {
+        for tile in &self.broken {
+            place.shatter(*tile as usize);
+        }
+    }
+    /// All that is sent: only who is near enough to be met soon.
+    pub fn told(&self, players: &[(u8, Pose)]) -> City {
+        let bodies = self.bodies.iter().filter(|b| players.iter().any(|(_, p)| p.at.distance(b.at) < AWAKE_METRES)).map(|b| Body { mind: default(), ..b.clone() }).collect();
+        City { bodies, opened: self.opened.clone(), drops: self.drops.clone(), broken: self.broken.clone(), host: default(), ..*self }
+    }
+    /// For scripts and tests.
+    pub fn call(&mut self, kind: Kind, at: Vec2) {
+        let mut rng = Rng::new(at.x.to_bits() as u64);
+        self.add(kind, 1, at, &mut rng);
+    }
+}
+
+fn turned(yaw: f32, to: Vec2, most: f32) -> f32 {
+    yaw + crate::walker::turn(yaw, to.x.atan2(to.y)).clamp(-most, most)
+}
+
+/// Where a shot leaves the gun: not on the other side of a wall one leans against.
+pub fn muzzle(place: &Place, at: Vec2, yaw: f32) -> Vec2 {
+    let to = at + ahead(yaw) * MUZZLE_METRES;
+    if place.clear_shot(at, to) { to } else { at }
+}
+
+/// Who a gang sends: worse ones the later it is.
+fn gangster(time: f32, rng: &mut Rng) -> Kind {
+    let late = (time / LOCKDOWN_SECONDS).min(1.0);
+    match rng.unit() {
+        x if x < 0.12 + 0.14 * late => Kind::Bruiser,
+        x if x < 0.34 + 0.36 * late => Kind::Gunner,
+        _ => Kind::Thug,
+    }
+}
+
+fn arm_of(kind: Kind, rng: &mut Rng) -> Arm {
+    match kind {
+        Kind::Folk => Arm::plain(PISTOL),
+        Kind::Thug => Arm::plain(if rng.chance(0.45) { SMG } else { PISTOL }),
+        Kind::Bruiser => Arm::plain(SHOTGUN),
+        Kind::Gunner => Arm::plain(if rng.chance(0.2) { MARKSMAN } else { RIFLE }),
+        Kind::Looter => {
+            let rarity = roll(&[0.40, 0.32, 0.18, 0.08, 0.02], rng);
+            // (What bursts stays with the players: it is no fun to be hit by from out of sight.)
+            let fits: Vec<u8> = (0..GUNS.len() as u8).filter(|n| { let g = gun(*n); g.class == Class::Primary && g.from <= rarity && matches!(g.load, Load::Bullet | Load::Flame) }).collect();
+            Arm { gun: fits[rng.below(fits.len())], rarity, parts: [None; 4] }
+        }
+    }
+}
+
+fn bag_of(find: Find, luck: f32, rng: &mut Rng) -> Rarity {
+    let better = match find {
+        Find::Safe => 3.0,
+        Find::GunCase => 1.6,
+        _ => 1.0,
+    } * luck;
+    roll(&[0.60 / better, 0.27, 0.095 * better, 0.03 * better, 0.005 * better], rng)
+}
+
+/// What is in something.
+pub fn find(what: Find, luck: f32, rng: &mut Rng) -> Loot {
+    // Shares: a bag, ammunition, something for wounds, something worth money.
+    let [bag, ammo, med, goods] = match what {
+        Find::Register => [0.03, 0.0, 0.0, 0.97],
+        Find::Shelf => [0.06, 0.15, 0.32, 0.35],
+        Find::Drawer => [0.07, 0.25, 0.2, 0.36],
+        Find::Dumpster => [0.06, 0.22, 0.12, 0.25],
+        Find::Crate => [0.12, 0.40, 0.12, 0.2],
+        Find::GunCase => [0.16, 0.74, 0.0, 0.1],
+        Find::Safe => [0.62, 0.0, 0.0, 0.38],
+        Find::Bag => [1.0, 0.0, 0.0, 0.0],
+    };
+    let bag = (bag * luck).min(1.0);
+    let x = rng.unit() * (1.0 + (bag - bag / luck.max(0.1)).max(0.0));
+    if x < bag {
+        Loot::Bag(bag_of(what, 1.0 + (luck - 1.0) * 0.5, rng))
+    } else if x < bag + ammo {
+        Loot::Ammo
+    } else if x < bag + ammo + med {
+        Loot::Medkit
+    } else if x < bag + ammo + med + goods {
+        Loot::Goods(match what {
+            Find::Safe => 60,
+            Find::Register => 15,
+            _ => 10,
+        } + 5 * rng.below(4) as u16)
+    } else {
+        Loot::Nothing
+    }
+}

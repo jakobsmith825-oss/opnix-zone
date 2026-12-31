@@ -1,0 +1,368 @@
+//! The hideout: stash bags to open, guns to choose, points to spend. And what is said before a
+//! trip and after it.
+
+use crate::{
+    items::{Item as Thing, Part, Rarity, What, gun},
+    kit::{COST, Kit, Pick, RANKS, SIDE, SLOTS, STASH, Skill, TOP_LEVEL, need},
+    round::{Round, Rules},
+    walker::End,
+};
+use oz_arcade::prelude::*;
+
+pub const RESULT: u8 = 0;
+pub const HIDEOUT: u8 = 1;
+pub const BAGS: u8 = 2;
+pub const LOADOUT: u8 = 3;
+pub const THINGS: u8 = 4;
+pub const SKILLS: u8 = 5;
+pub const THROW: u8 = 6;
+
+// What the choices on these pages are called by.
+const RULES: u16 = 1;
+const RESPEC: u16 = 2;
+const RESPEC_YES: u16 = 3;
+/// By slot: the gun, and then each part.
+const TURN: u16 = 100;
+const EACH: u16 = 5;
+/// By place in the stash.
+const WEAR: u16 = 200;
+const TOSS: u16 = 300;
+const TOSS_YES: u16 = 400;
+/// By rarity, and by skill.
+const OPEN: u16 = 500;
+const LEARN: u16 = 600;
+
+fn accent() -> Vec3 {
+    crate::GAME.accent
+}
+fn clock(seconds: i32) -> String {
+    let s = seconds.max(0);
+    if s >= 600 { format!("{} MIN", s / 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+fn slot_name(slot: usize) -> &'static str {
+    ["PRIMARY", "SECOND PRIMARY", "SIDEARM"][slot]
+}
+/// The slots as they stand on a page.
+const ORDER: [usize; SLOTS] = [0, 1, SIDE];
+
+fn standing(kit: &Kit) -> Vec<Line> {
+    let share = if kit.level >= TOP_LEVEL { 1.0 } else { kit.xp as f32 / need(kit.level) as f32 };
+    vec![
+        big(format!("LEVEL {}", kit.level), 24.0, accent()),
+        bar(share, accent()),
+        pair("XP TO THE NEXT", if kit.level >= TOP_LEVEL { "-".into() } else { (need(kit.level) - kit.xp).to_string() }),
+        pair("SKILL POINTS", kit.points().to_string()),
+        pair("STASH BAGS TO OPEN", kit.bags.iter().sum::<u32>().to_string()),
+    ]
+}
+
+fn wearing(kit: &Kit) -> Vec<Line> {
+    let mut lines = vec![big("YOU TAKE ALONG", 20.0, accent())];
+    for slot in ORDER {
+        let text = match kit.arm(slot) {
+            Some(arm) => pair(gun(arm.gun).name, kit.left(slot).map_or("NEVER WEARS OUT".into(), clock)).color(arm.rarity.color()),
+            None if kit.opens(slot) => pair(slot_name(slot), "EMPTY"),
+            None => continue,
+        };
+        lines.push(text);
+        for part in Part::ALL {
+            if let Some(item) = kit.arm(slot).and(kit.parts[slot][part as usize]).and_then(|p| kit.item(p)) {
+                lines.push(pair(format!("  {}", item.name()), clock(item.left)).color(item.rarity.color()).size(14.0));
+            }
+        }
+    }
+    lines.push(pair("ROOM FOR STASH BAGS", kit.perks().bags.to_string()));
+    lines
+}
+
+pub fn setup(world: &World) -> Vec<Item<Act>> {
+    if !world.resource::<Room>().online() {
+        return Vec::new();
+    }
+    vec![Item::new("PLAYERS", Act::Own(RULES)).turns(if world.resource::<Rules>().free { "AGAINST EACH OTHER" } else { "TOGETHER" })]
+}
+
+pub fn own(world: &World) -> Vec<Item<Act>> {
+    vec![Item::new("HIDEOUT", Act::Go(Page::Game(HIDEOUT))).value(waiting(world.resource::<Kit>()))]
+}
+
+/// What there is to do at home.
+fn waiting(kit: &Kit) -> String {
+    let bags: u32 = kit.bags.iter().sum();
+    match (bags, kit.points()) {
+        (0, 0) => String::new(),
+        (0, points) => format!("{points} SKILL POINTS"),
+        (1, _) => "1 STASH BAG".into(),
+        (bags, _) => format!("{bags} STASH BAGS"),
+    }
+}
+
+pub fn brief(world: &World) -> Vec<Line> {
+    let mut lines = wearing(world.resource::<Kit>());
+    lines.extend([
+        gap(),
+        big("THE CITY", 20.0, accent()),
+        line("GO IN, SEARCH SHOPS AND ALLEYS FOR STASH BAGS, AND LEAVE WITH A VAN. THE LONGER YOU LIVE, THE MORE XP. EVERY LEVEL IS A BAG MORE."),
+        gap(),
+        line("GANGS HOLD THE STREETS, AND RIVAL LOOTERS WANT WHAT YOU WANT. SHOOT ONE, AND THEIR BAGS ARE YOURS."),
+        gap(),
+        line("IF YOU DIE YOU KEEP YOUR XP, BUT LOSE YOUR BAGS AND ALL THAT CAME OUT OF ONE AND WAS IN YOUR HANDS. AFTER 15 MINUTES THE ARMY CLOSES THE CITY."),
+    ]);
+    if world.resource::<Room>().online() {
+        lines.extend([gap(), line(if world.resource::<Rules>().free { "EVERYONE FOR THEMSELVES: YOU START APART, AND YOU CAN SHOOT EACH OTHER." } else { "TOGETHER: WHO GOES DOWN CAN BE HELPED UP AGAIN BY A FRIEND." })]);
+    }
+    lines
+}
+
+/// All about one thing out of a bag.
+fn about(kit: &Kit, thing: Thing, slot: Option<usize>) -> Vec<Line> {
+    let mut lines = vec![big(thing.name(), 24.0, thing.rarity.color()), line(thing.rarity.name()).color(thing.rarity.color()), pair("HOLDS FOR", clock(thing.left)), bar(thing.left as f32 / thing.rarity.lasts() as f32, thing.rarity.color())];
+    match thing.what {
+        What::Part(part) => lines.push(line(part.about())),
+        What::Gun(n) => lines.extend(numbers(&slot.and_then(|s| kit.arm(s)).unwrap_or(crate::items::Arm { rarity: thing.rarity, ..crate::items::Arm::plain(n) }))),
+    }
+    if let Some(slot) = slot {
+        lines.push(pair("WORN", slot_name(slot)));
+    }
+    lines.extend([gap(), line("TIME IN THE CITY WEARS IT OUT. THE RARER, THE SOONER.").size(14.0)]);
+    lines
+}
+
+fn numbers(arm: &crate::items::Arm) -> Vec<Line> {
+    let (g, s) = (gun(arm.gun), arm.stats());
+    let measure = |name: &str, k: f32, words: String| [pair(name, words).size(15.0), bar(k.clamp(0.02, 1.0), accent())];
+    let mut lines = Vec::new();
+    lines.extend(measure("DAMAGE", (s.damage * g.pellets as f32 / 200.0).sqrt(), if g.pellets > 1 { format!("{} X {:.0}", g.pellets, s.damage) } else { format!("{:.0}", s.damage) }));
+    lines.extend(measure("SHOTS A SECOND", (g.per_second / 24.0).sqrt(), format!("{:.1}", g.per_second)));
+    lines.extend(measure("ACCURACY", 1.0 - (s.spread / 0.14).sqrt(), format!("{:.0}", 100.0 * (1.0 - (s.spread / 0.14).sqrt()).max(0.0))));
+    lines.extend(measure("CALM", 1.0 - s.kick / 0.07, format!("{:.0}", 100.0 * (1.0 - s.kick / 0.07).max(0.0))));
+    lines.extend(measure("RANGE", s.range_metres / 60.0, format!("{:.0} M", s.range_metres)));
+    lines.extend(measure("MAGAZINE", (s.mag as f32 / 200.0).sqrt(), s.mag.to_string()));
+    lines
+}
+
+pub fn page(world: &World, which: u8) -> View<Act> {
+    let kit = world.resource::<Kit>();
+    let cursor = world.resource::<Shell>().cursor();
+    let mut v = View::new("", accent());
+    match which {
+        RESULT => return result(world),
+        HIDEOUT => {
+            v.title = "HIDEOUT".into();
+            v.sub = "WHAT YOU BRING HOME IS OPENED, WORN AND LEARNT HERE".into();
+            let bags: u32 = kit.bags.iter().sum();
+            v.items = vec![
+                Item::new("STASH BAGS", Act::Go(Page::Game(BAGS))).value(if bags > 0 { format!("{bags} TO OPEN") } else { String::new() }),
+                Item::new("GUNS YOU TAKE ALONG", Act::Go(Page::Game(LOADOUT))),
+                Item::new("STASH", Act::Go(Page::Game(THINGS))).value(format!("{} OF {STASH}", STASH - kit.room())),
+                Item::new("SKILLS", Act::Go(Page::Game(SKILLS))).value(if kit.points() > 0 { format!("{} POINTS", kit.points()) } else { String::new() }),
+            ];
+            v.side = standing(kit);
+            v.side.push(gap());
+            v.side.extend(wearing(kit));
+        }
+        BAGS => {
+            (v.title, v.clear) = ("STASH BAGS".into(), true);
+            v.sub = if kit.room() < 3 { "THE STASH IS FULL: THROW SOMETHING AWAY FIRST" } else { "ONE FOR EACH LEVEL, AND ALL YOU GET OUT OF THE CITY" }.into();
+            v.items = Rarity::ALL.iter().rev().map(|r| Item::new(format!("OPEN {}", r.name()), Act::Own(OPEN + *r as u16)).value(format!("{}", kit.bags[*r as usize])).color(r.color()).lock(kit.bags[*r as usize] == 0)).collect();
+            if !kit.fresh.is_empty() {
+                v.side = vec![big("INSIDE", 22.0, accent())];
+                for item in &kit.fresh {
+                    v.side.push(pair(item.name(), clock(item.left)).color(item.rarity.color()).size(19.0));
+                    v.side.push(line(item.rarity.name()).color(item.rarity.color()).size(13.0));
+                }
+                v.items.push(Item::new("GUNS YOU TAKE ALONG", Act::Go(Page::Game(LOADOUT))));
+            }
+            v.low = true;
+        }
+        LOADOUT => {
+            (v.title, v.sub) = ("GUNS YOU TAKE ALONG".into(), "LEFT AND RIGHT CHOOSE WHAT IS IN EACH PLACE".into());
+            for slot in ORDER {
+                if !kit.opens(slot) {
+                    v.items.push(Item::new(slot_name(slot), Act::None).value(if slot == SIDE { "NEEDS ENCUMBRANCE 1" } else { "NEEDS ENCUMBRANCE 5" }).lock(true));
+                    continue;
+                }
+                let (text, color) = kit.arm(slot).map_or(("EMPTY", Vec3::splat(0.4)), |arm| (gun(arm.gun).name, arm.rarity.color()));
+                v.items.push(Item::new(slot_name(slot), Act::Own(TURN + slot as u16 * EACH)).turns(text).color(color));
+                if kit.arm(slot).is_none() {
+                    continue;
+                }
+                for part in Part::ALL {
+                    let item = kit.parts[slot][part as usize].and_then(|p| kit.item(p));
+                    let many = kit.part_choices(slot, part).len() - 1;
+                    let mut i = Item::new(format!("   {}", part.title()), Act::Own(TURN + slot as u16 * EACH + 1 + part as u16)).turns(item.map_or(if many == 0 { "YOU HAVE NONE" } else { "NOTHING" }, |i| i.name())).lock(many == 0);
+                    if let Some(item) = item {
+                        i = i.color(item.rarity.color());
+                    }
+                    v.items.push(i);
+                }
+            }
+            // What is under the cursor.
+            if let Some(Act::Own(n)) = v.items.get(cursor).map(|i| i.act) {
+                let (slot, part) = ((n - TURN) / EACH, (n - TURN) % EACH);
+                let slot = slot as usize;
+                let place = if part == 0 { if let Some(Pick::Stash(p)) = kit.slots[slot] { Some(p) } else { None } } else { kit.parts[slot][part as usize - 1] };
+                v.side = match (place.and_then(|p| kit.item(p)), kit.arm(slot)) {
+                    (Some(item), _) => about(kit, item, Some(slot)),
+                    (None, Some(arm)) if part == 0 => {
+                        let mut lines = vec![big(gun(arm.gun).name, 24.0, arm.rarity.color()), line("A PLAIN ONE. IT NEVER WEARS OUT, AND YOU ALWAYS GET ANOTHER.")];
+                        lines.extend(numbers(&arm));
+                        lines
+                    }
+                    (None, _) if part > 0 => vec![big(Part::ALL[part as usize - 1].title(), 24.0, accent()), line(Part::ALL[part as usize - 1].about())],
+                    _ => vec![line("NOTHING HERE")],
+                };
+            }
+        }
+        THINGS | THROW => {
+            let throws = which == THROW;
+            v.title = if throws { "THROW AWAY" } else { "STASH" }.into();
+            v.sub = if throws { "WHAT YOU CHOOSE HERE IS GONE".into() } else { format!("{} OF {STASH}. CHOOSE SOMETHING TO WEAR IT, OR TO TAKE IT OFF", STASH - kit.room()) };
+            let mut places: Vec<usize> = (0..STASH).filter(|p| kit.item(*p).is_some()).collect();
+            // Guns first, and the best of them.
+            places.sort_by_key(|p| kit.item(*p).map(|i| (matches!(i.what, What::Part(_)), std::cmp::Reverse(i.rarity), i.name())));
+            for p in &places {
+                let Some(item) = kit.item(*p) else { continue };
+                let worn = kit.worn_at(*p);
+                v.items.push(Item::new(item.name(), Act::Own(if throws { TOSS } else { WEAR } + *p as u16)).value(format!("{}{}", if worn.is_some() { "WORN   " } else { "" }, clock(item.left))).color(item.rarity.color()).mark(worn.is_some()));
+            }
+            if let Some(p) = places.get(cursor) {
+                v.side = kit.item(*p).map(|i| about(kit, i, kit.worn_at(*p))).unwrap_or_default();
+            }
+            if places.is_empty() {
+                v.items.push(Item::new("NOTHING YET", Act::Back));
+                v.side = vec![line("OPEN A STASH BAG FIRST.")];
+            } else if !throws {
+                v.items.push(Item::new("THROW SOMETHING AWAY", Act::Go(Page::Game(THROW))));
+            }
+        }
+        _ => {
+            v.title = "SKILLS".into();
+            v.sub = format!("{} POINTS LEFT. ONE COMES WITH EACH LEVEL", kit.points());
+            for skill in Skill::ALL {
+                let rank = kit.skills[skill as usize];
+                let dots: String = (0..RANKS).map(|i| if i < rank { '#' } else { '-' }).collect();
+                v.items.push(Item::new(format!("{}: {}", skill.branch(), skill.name()), Act::Own(LEARN + skill as u16)).value(format!("{dots}  {rank}")).mark(rank > 0).lock(kit.may_learn(skill).is_err()));
+            }
+            v.items.push(Item::new("RESPEC: TAKE ALL POINTS BACK", Act::Own(RESPEC)).lock(kit.skills == [0; 9]));
+            v.side = match Skill::ALL.get(cursor) {
+                Some(skill) => {
+                    let rank = kit.skills[*skill as usize];
+                    let mut lines = vec![big(skill.name(), 24.0, accent()), pair("NOW", format!("{rank} OF {RANKS}")), bar(rank as f32 / RANKS as f32, accent()), line(skill.about(rank))];
+                    if rank < RANKS {
+                        lines.extend([gap(), pair("NEXT", format!("COSTS {}", COST[rank as usize])).color(accent()), line(skill.about(rank + 1))]);
+                    }
+                    if let Err(why) = kit.may_learn(*skill) {
+                        lines.extend([gap(), line(why).color(Vec3::new(1.0, 0.5, 0.35))]);
+                    }
+                    lines
+                }
+                None => vec![line("ALL POINTS COME BACK, AND YOU SPEND THEM ANEW. THERE ARE NEVER ENOUGH FOR EVERYTHING.")],
+            };
+            v.side.extend([gap(), pair("SKILL POINTS", kit.points().to_string())]);
+        }
+    }
+    v
+}
+
+fn result(world: &World) -> View<Act> {
+    let (round, kit) = (world.resource::<Round>(), world.resource::<Kit>());
+    let mut v = View::new("", accent());
+    v.items = vec![Item::new("HIDEOUT", Act::Go(Page::Game(HIDEOUT))).value(waiting(kit)), Item::new("AGAIN", Act::Begin), Item::new("BACK", Act::Back)];
+    if !world.resource::<Room>().hosting() {
+        v.items.remove(1);
+    }
+    let Some(last) = &round.last else { return v };
+    let out = last.end == End::Out;
+    v.title = if out { "YOU GOT OUT" } else { "YOU DIED IN THERE" }.into();
+    v.sub = match (&last.by, out) {
+        (_, true) if last.bags.is_empty() => "WITH NOTHING BUT YOUR LIFE".into(),
+        (_, true) => "THE VAN SMELLS OF OLD BREAD AND FREEDOM".into(),
+        (Some(by), _) => format!("BROUGHT DOWN BY {by}"),
+        _ => "THE CITY WAS CLOSED WITH YOU IN IT".into(),
+    };
+    let mut side = vec![big("THIS TRIP", 22.0, accent()), pair("ALIVE FOR", clock_full(last.seconds)), pair("BROUGHT DOWN", if last.looters > 0 { format!("{}, {} OF THEM LOOTERS", last.kills, last.looters) } else { last.kills.to_string() })];
+    side.push(pair(if out { "XP, WITH 40% FOR GETTING OUT" } else { "XP" }, format!("+{}", last.xp)));
+    side.extend([gap(), big(format!("LEVEL {}", kit.level), 20.0, accent()), bar(if kit.level >= TOP_LEVEL { 1.0 } else { kit.xp as f32 / need(kit.level) as f32 }, accent())]);
+    for (level, bag) in &last.outcome.levels {
+        side.push(pair(format!("LEVEL {level}"), format!("{} STASH BAG", bag.name())).color(bag.color()));
+    }
+    if !last.bags.is_empty() {
+        side.extend([gap(), big("BROUGHT HOME", 20.0, accent())]);
+        side.extend(last.bags.iter().map(|b| line(format!("{} STASH BAG", b.name())).color(b.color())));
+    }
+    let gone: Vec<_> = last.outcome.lost.iter().map(|i| (i, "LOST")).chain(last.outcome.worn.iter().map(|i| (i, "FELL APART"))).collect();
+    if !gone.is_empty() || last.lost_bags > 0 {
+        side.extend([gap(), big("GONE", 20.0, Vec3::new(1.0, 0.45, 0.3))]);
+        if last.lost_bags > 0 {
+            side.push(pair(if last.lost_bags == 1 { "1 STASH BAG".into() } else { format!("{} STASH BAGS", last.lost_bags) }, "LOST"));
+        }
+        side.extend(gone.iter().map(|(i, how)| pair(i.name(), *how).color(i.rarity.color())));
+    }
+    v.side = side;
+    v
+}
+
+fn clock_full(seconds: f32) -> String {
+    format!("{}:{:02}", seconds as u32 / 60, seconds as u32 % 60)
+}
+
+/// A choice was made on one of these pages.
+pub fn act(world: &mut World, what: u16, by: i32) {
+    if what == RULES {
+        let mut rules = world.resource_mut::<Rules>();
+        rules.free = !rules.free;
+        return;
+    }
+    let mut note = None;
+    let mut sure = None;
+    let mut kit = world.resource_mut::<Kit>();
+    match what {
+        RESPEC => sure = Some(("TAKE ALL SKILL POINTS BACK?".to_string(), "EVERY SKILL STARTS FROM NOTHING. GUNS YOU CAN NO LONGER CARRY STAY AT HOME", RESPEC_YES)),
+        RESPEC_YES => kit.respec(),
+        TURN..WEAR => {
+            let (slot, part) = (((what - TURN) / EACH) as usize, (what - TURN) % EACH);
+            if slot < SLOTS {
+                let by = if by == 0 { 1 } else { by };
+                if part == 0 { kit.turn(slot, by) } else { kit.turn_part(slot, Part::ALL[part as usize - 1], by) }
+            }
+        }
+        WEAR..TOSS => {
+            if !kit.wear((what - WEAR) as usize) {
+                note = Some("NO PLACE FOR IT YET. ENCUMBRANCE HELPS");
+            }
+        }
+        TOSS..TOSS_YES => {
+            if let Some(item) = kit.item((what - TOSS) as usize) {
+                sure = Some((format!("THROW AWAY {}?", item.name()), "IT DOES NOT COME BACK", what - TOSS + TOSS_YES));
+            }
+        }
+        TOSS_YES..OPEN => kit.throw_away((what - TOSS_YES) as usize % STASH),
+        OPEN..LEARN => {
+            if kit.open(Rarity::of((what - OPEN) as usize)).is_none() {
+                note = Some("NO ROOM IN THE STASH, OR NO SUCH BAG");
+            }
+        }
+        _ => {
+            if let Some(skill) = Skill::ALL.get((what - LEARN) as usize) {
+                kit.learn(*skill);
+            }
+        }
+    }
+    let kit = kit.clone();
+    kit.save(&mut world.resource_mut::<Profile>());
+    let mut shell = world.resource_mut::<Shell>();
+    if let Some(note) = note {
+        shell.say(note);
+    }
+    if let Some((question, about, yes)) = sure {
+        shell.sure(question, about, Act::Own(yes));
+    }
+}
+
+pub fn pack(world: &World) -> Vec<u8> {
+    vec![world.resource::<Rules>().free as u8]
+}
+pub fn unpack(world: &mut World, bytes: &[u8]) {
+    world.resource_mut::<Rules>().free = bytes.first() == Some(&1);
+}

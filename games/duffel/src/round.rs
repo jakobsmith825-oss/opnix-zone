@@ -1,0 +1,411 @@
+//! One trip into the city as this machine sees it: the place, all who are in it, and its own player.
+//!
+//! Alone or together is the same here. This machine moves its own player and [`Room::say`]s what
+//! they did; whoever hosts hears it, moves the city on and [`Room::tell`]s everyone what came of it.
+//! Alone, one hosts a room with nobody else in it.
+
+use crate::{
+    city::{City, Did, News},
+    kit::{Kit, Outcome},
+    pages::RESULT,
+    place::Place,
+    shots::{Landed, Shot, Who, fly},
+    walker::{Autopilot, End, Fx, Hands, Pose, State, Walker},
+};
+use oz_arcade::{controls::Menu, prelude::*};
+
+pub const FIRE: Do = Do::first(0);
+pub const FOCUS: Do = Do::first(1);
+pub const TOUCH: Do = Do::first(2);
+pub const RUN: Do = Do::first(3);
+pub const RELOAD: Do = Do::first(4);
+pub const HEAL: Do = Do::first(5);
+pub const NEXT: Do = Do::first(6);
+pub const DRAW: [Do; 3] = [Do::first(7), Do::first(8), Do::first(9)];
+pub const MAP: Do = Do::first(10);
+
+/// How much of the city is seen from top to bottom, in metres.
+pub const VIEW_METRES: f32 = 17.0;
+/// How long the end is looked at before the page about it comes.
+const END_SECONDS: f32 = 3.5;
+/// What [`Play::look`] counts for a pixel, and for a full stick in a second.
+const LOOK_A_PIXEL: f32 = 0.0022;
+const LOOK_A_SECOND: Vec2 = Vec2::new(3.6, 2.6);
+/// The city behind the title.
+const TITLE_SEED: u64 = 11;
+
+/// What the host chose.
+#[derive(Resource, Clone, Copy, Default, PartialEq, Debug)]
+pub struct Rules {
+    /// Everyone against everyone.
+    pub free: bool,
+}
+
+/// How the last trip went, for the page after it.
+#[derive(Clone)]
+pub struct Last {
+    pub end: End,
+    pub by: Option<String>,
+    pub seconds: f32,
+    pub xp: u32,
+    pub kills: u32,
+    pub looters: u32,
+    pub bags: Vec<crate::items::Rarity>,
+    pub lost_bags: usize,
+    pub outcome: Outcome,
+}
+
+#[derive(Resource)]
+pub struct Round {
+    no: u32,
+    pub place: Place,
+    pub city: City,
+    /// A guest: the newest copy the host sent. Until the first one nobody knows which city it is.
+    newest: Option<City>,
+    known: bool,
+    pub me: Walker,
+    pub others: Vec<(u8, Pose)>,
+    /// What flies, as far as eyes can tell.
+    pub shots: Vec<Shot>,
+    /// What happened in this frame: to this player, to everyone, and where shots landed.
+    pub fx: Vec<Fx>,
+    pub news: Vec<News>,
+    pub landed: Vec<Landed>,
+    pub bot: Option<Autopilot>,
+    /// Always the same city, for scripts.
+    pub seed: Option<u64>,
+    pub map: bool,
+    /// What the camera behind the title looks at.
+    pub title: Vec2,
+    /// Seconds since this player's end, and since everybody's.
+    pub after: f32,
+    over: f32,
+    pub last: Option<Last>,
+}
+
+impl FromWorld for Round {
+    fn from_world(world: &mut World) -> Self {
+        let kit = world.get_resource::<Kit>().cloned().unwrap_or_default();
+        Self::new(&kit)
+    }
+}
+
+impl Round {
+    pub fn new(kit: &Kit) -> Self {
+        let place = Place::new(TITLE_SEED);
+        Self {
+            no: 0, city: City::new(&place, 1, false, TITLE_SEED), newest: None, known: false, me: Walker::new(&place, kit, 0, 0), place, others: Vec::new(), shots: Vec::new(), fx: Vec::new(), news: Vec::new(), landed: Vec::new(),
+            bot: None, seed: None, map: false, title: Vec2::ZERO, after: 0.0, over: 0.0, last: None,
+        }
+    }
+    /// Whom one looks at: oneself, or after that a friend who is still in there.
+    pub fn watched(&self) -> (Vec2, Option<u8>) {
+        if self.me.state == State::Gone && self.after > 2.0 && let Some((id, p)) = self.others.iter().find(|(_, p)| p.state != State::Gone) {
+            return (p.at, Some(*id));
+        }
+        (self.me.at, None)
+    }
+    fn enter(&mut self, kit: &Kit, me: u8, seed: u64, free: bool, players: usize) {
+        self.place = Place::new(seed);
+        self.city = City::new(&self.place, players, free, seed);
+        self.me = Walker::new(&self.place, kit, me, if free { me as usize } else { 0 });
+        self.shots.clear();
+        self.known = true;
+    }
+    pub fn name_of(&self, who: Who, room: &Room) -> String {
+        match who {
+            Who::Player(id) => room.name(id),
+            Who::Body(id) => self.city.bodies.iter().find(|b| b.id == id).map_or("SOMEBODY", |b| b.kind.name()).into(),
+        }
+    }
+}
+
+/// What is in hand this frame, as the player wants it.
+fn hands(play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Place, city: &City, dt: f32) -> Hands {
+    let step = Vec2::new(play.step.x, -play.step.y);
+    let mut hands = Hands {
+        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT),
+        draw: DRAW.iter().position(|d| play.hit(*d)), aim: Vec2::ZERO, point: None,
+    };
+    if !menu.device.is_pad() {
+        // (As far on the ground as the mouse went on a screen 1080 pixels high.)
+        hands.aim = Vec2::new(play.look.x, -play.look.y) * (VIEW_METRES / 1080.0 / LOOK_A_PIXEL);
+        if settings.on("mouse_flip") {
+            hands.aim.y *= -1.0;
+        }
+        return hands;
+    }
+    // The stick points: how far it is pushed is how far away.
+    let speed = LOOK_A_SECOND * Vec2::new(settings.get("look_x"), settings.get("look_y") * if settings.on("look_flip") { -1.0 } else { 1.0 });
+    let push = Vec2::new(play.look.x, -play.look.y) / (speed * dt.max(1e-4));
+    const PUSHED: f32 = 0.25;
+    if push.length() > PUSHED {
+        let mut to = push.normalize() * (4.0 + 9.0 * push.length().min(1.0));
+        // And a little help: it means whoever is nearly in that direction.
+        let wide = 0.20 * settings.get("aim_help");
+        let off = |at: Vec2| to.angle_to(at - me.at).abs();
+        let meant = city
+            .bodies
+            .iter()
+            .filter(|b| b.mood != crate::city::Mood::Dead && b.kind != crate::city::Kind::Folk)
+            .map(|b| b.at)
+            .filter(|at| at.distance(me.at) < 20.0 && off(*at) < wide && place.sees(me.at, *at))
+            .min_by(|a, b| off(*a).total_cmp(&off(*b)));
+        if let Some(at) = meant {
+            to = at - me.at;
+        }
+        hands.point = Some(to);
+    } else if step.length() > 0.3 && !hands.fire && !hands.focus {
+        hands.point = Some(step.normalize() * 6.0);
+    }
+    hands
+}
+
+#[expect(clippy::too_many_arguments, reason = "a system asks for what it needs")]
+pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit>, rules: Res<Rules>, shell: Option<ResMut<Shell>>, mut profile: ResMut<Profile>, play: Res<Play>, menu: Res<Menu>, settings: Res<Settings>, time: Res<Time>) {
+    let r = &mut *round;
+    r.fx.clear();
+    r.landed.clear();
+    if r.no != room.round() {
+        // Another city each time.
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_micros() as u64);
+        (r.no, r.after, r.over, r.newest, r.last, r.map) = (room.round(), 0.0, 0.0, None, None, false);
+        r.others.clear();
+        r.known = false;
+        if room.hosting() {
+            r.enter(&kit, room.me, r.seed.unwrap_or(seed), rules.free, room.here().count());
+        }
+    }
+    // (After a hitch nobody is suddenly somewhere else.)
+    let dt = time.delta_secs().min(0.05);
+    if !room.hosting()
+        && let Some((_, newest)) = room.learn::<City>()
+    {
+        if !r.known || newest.seed != r.city.seed {
+            r.enter(&kit, room.me, newest.seed, newest.free, 1);
+        }
+        newest.catch_up(&mut r.place);
+        r.newest = Some(newest);
+    }
+    if !r.known {
+        r.news = room.news();
+        return;
+    }
+    r.others = room.others::<Pose>();
+    let friends = !r.city.free;
+
+    // This player.
+    let hands = match &mut r.bot {
+        Some(bot) => bot.hands(&r.me, &r.place, &r.city, &r.others, dt),
+        None => hands(&play, &menu, &settings, &r.me, &r.place, &r.city, time.delta_secs()),
+    };
+    r.map ^= play.hit(MAP);
+    let me = Who::Player(room.me);
+    let (fx, dids) = r.me.step(&r.place, &r.city, &r.others, &hands, dt);
+    // (One's own shots are seen at once, not when the host has heard of them.)
+    r.shots.extend(fx.iter().filter_map(|fx| if let Fx::Fire(fire) = fx { Some(fire.shots(me)) } else { None }).flatten());
+    r.fx.extend(fx);
+    room.pose(&r.me.pose());
+    dids.iter().for_each(|did| room.say(did));
+
+    // The city.
+    if room.hosting() {
+        let dids = room.hear::<Did>();
+        let mut players = r.others.clone();
+        players.push((room.me, r.me.pose()));
+        for news in r.city.step(&mut r.place, &players, dids, dt) {
+            room.tell(&news);
+        }
+        room.publish(|| r.city.told(&players));
+    } else if let Some(newest) = &r.newest {
+        r.city.follow(newest, dt);
+    }
+
+    // What came of it all.
+    r.news = room.news();
+    let mut said = Vec::new();
+    for news in &r.news {
+        if let News::Fire(who, fire) = news && *who != me {
+            r.shots.extend(fire.shots(*who));
+        }
+        if let News::Shatter(tile) = news {
+            r.place.shatter(*tile as usize);
+        }
+        let (fx, dids) = r.me.hear(news, &r.others, friends);
+        r.fx.extend(fx);
+        said.extend(dids);
+    }
+    said.iter().for_each(|did| room.say(did));
+
+    // What is seen to fly.
+    let mut players = r.others.clone();
+    players.push((room.me, r.me.pose()));
+    let marks = r.city.marks(&players);
+    let (city, place) = (&r.city, &r.place);
+    r.landed = fly(&mut r.shots, place, &marks, |a, b| city.spares(a, b), &mut Vec::new(), dt);
+
+    if let Some(end) = r.me.end {
+        if r.after == 0.0 {
+            settle(r, end, &room, &mut kit, &mut profile);
+            if let Some(mut shell) = shell {
+                shell.results = Some(RESULT);
+            }
+        }
+        r.after += dt.max(f32::EPSILON);
+    }
+    // It is over when nobody is left in there.
+    let gone = r.me.state == State::Gone && room.here().filter(|id| *id != room.me).all(|id| r.others.iter().any(|(other, p)| *other == id && p.state == State::Gone));
+    r.over = if gone { r.over + dt } else { 0.0 };
+    if r.over > END_SECONDS && room.hosting() {
+        room.finish();
+    }
+}
+
+/// Behind the menus the city goes on without anybody.
+pub fn idle(mut round: ResMut<Round>, time: Res<Time>, mut ghost: Local<Option<Pose>>) {
+    let r = &mut *round;
+    r.fx.clear();
+    let dt = time.delta_secs().min(0.05);
+    // (Down, so that all are awake and nobody shoots at it; it goes from crossing to crossing.)
+    let ghost = ghost.get_or_insert_with(|| Pose { state: State::Down, ..r.me.pose() });
+    ghost.at = r.title;
+    r.news = r.city.step(&mut r.place, &[(0, *ghost)], Vec::new(), dt);
+    for news in &r.news {
+        if let News::Fire(who, fire) = news {
+            r.shots.extend(fire.shots(*who));
+        }
+    }
+    let marks = r.city.marks(&[]);
+    let (city, place) = (&r.city, &r.place);
+    r.landed = fly(&mut r.shots, place, &marks, |a, b| city.spares(a, b), &mut Vec::new(), dt);
+}
+
+/// Home, or not: what one had along is counted, and kept.
+fn settle(r: &mut Round, end: End, room: &Room, kit: &mut Kit, profile: &mut Profile) {
+    let haul = r.me.haul();
+    let outcome = kit.settle(&haul);
+    let by = r.me.by.filter(|_| end == End::Dead).map(|by| r.name_of(by, room));
+    r.last = Some(Last { end, by, seconds: r.me.seconds, xp: haul.xp, kills: r.me.kills, looters: r.me.looters, lost_bags: if end == End::Dead { r.me.bags.len() } else { 0 }, bags: haul.bags, outcome });
+    let more = |profile: &mut Profile, key: &str, n: i64| {
+        let had = profile.get(key);
+        profile.set(key, had + n);
+    };
+    more(profile, "trips", 1);
+    more(profile, "homes", (end == End::Out) as i64);
+    more(profile, "kills", r.me.kills as i64);
+    profile.most("longest", r.me.seconds as i64);
+    kit.save(profile);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oz_arcade::pair::{Pair, once};
+
+    fn dress(w: &mut World) {
+        let kit = Kit::default();
+        let mut round = Round::new(&kit);
+        (round.bot, round.seed) = (Some(default()), Some(4));
+        w.insert_resource(round);
+        w.insert_resource(kit);
+        w.insert_resource(Rules::default());
+    }
+    fn frame(w: &mut World) {
+        if w.resource::<Room>().playing() {
+            once(w, run);
+        }
+    }
+
+    /// Two machines, real sockets, one city.
+    #[test]
+    fn host_and_guest_share_one_city() {
+        let mut pair = Pair::new(&crate::GAME, dress);
+        pair.until(300, frame, |p| p.host.resource::<Round>().others.len() == 1 && p.guest.resource::<Round>().others.len() == 1);
+        assert_eq!(pair.host.resource::<Round>().place.seed, pair.guest.resource::<Round>().place.seed);
+        // The guest finds something, and both know it.
+        pair.until(3000, frame, |p| !p.guest.resource::<Round>().city.opened.is_empty() && !p.host.resource::<Round>().city.opened.is_empty());
+        // One goes down, a friend gets them up again.
+        for w in [&mut pair.host, &mut pair.guest] {
+            w.resource_mut::<Round>().city.bodies.clear();
+        }
+        let at = pair.host.resource::<Round>().me.at;
+        pair.guest.resource_mut::<Round>().me.at = at;
+        pair.guest.resource_mut::<Round>().me.health = 1.0;
+        let hit = News::Hurt { who: Who::Player(pair.guest.resource::<Room>().me), amount: 5.0, by: Who::Body(1), at };
+        pair.host.resource_mut::<Room>().tell(&hit);
+        pair.until(200, frame, |p| p.guest.resource::<Round>().me.state == State::Down);
+        pair.until(900, frame, |p| p.guest.resource::<Round>().me.state == State::Up);
+        // Both take the van, and the round is over.
+        for w in [&mut pair.host, &mut pair.guest] {
+            let mut r = w.resource_mut::<Round>();
+            r.me.health = 1e6;
+            r.me.at = r.place.exits[1].at;
+            r.me.bags = vec![crate::items::Rarity::Rare; r.me.perks.bags];
+        }
+        pair.until(900, frame, |p| p.host.resource::<Round>().last.is_some() && p.guest.resource::<Round>().last.is_some() && !p.guest.resource::<Room>().playing());
+        for w in [&pair.host, &pair.guest] {
+            assert!(w.resource::<Round>().last.as_ref().is_some_and(|l| l.end == End::Out));
+            assert!(w.resource::<Kit>().bags[2] >= 2 && w.resource::<Profile>().get("homes") == 1);
+        }
+    }
+
+    /// Whole trips by themselves, over and over: most get somewhere, and none breaks anything.
+    #[test]
+    fn one_can_live_and_die_in_there() {
+        let tune = std::env::var("TUNE").is_ok();
+        let trips = if tune { 24 } else { 8 };
+        let all: Vec<_> = std::thread::scope(|s| {
+            let trips: Vec<_> = (0..trips).map(|seed| s.spawn(move || trip(seed))).collect();
+            trips.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        if tune {
+            all.iter().for_each(|(end, w, opened)| eprintln!("{end:?} after {:.0}s: {} XP, {} kills ({} looters), {} bags, {opened} opened, {} medkits", w.seconds, w.xp(), w.kills, w.looters, w.bags.len(), w.medkits));
+        }
+        assert!(all.iter().all(|(end, ..)| end.is_some()), "somebody never got out nor died");
+        assert!(all.iter().map(|(_, w, _)| w.kills).sum::<u32>() > trips as u32, "nobody shoots straight");
+        assert!(all.iter().map(|(_, w, _)| w.bags.len()).sum::<usize>() > 0, "nobody finds a bag");
+    }
+
+    fn trip(seed: u64) -> (Option<End>, Walker, usize) {
+        let mut place = Place::new(seed);
+        let mut city = City::new(&place, 1, false, seed);
+        let mut me = Walker::new(&place, &Kit::default(), 0, 0);
+        let mut bot = Autopilot::default();
+        let mut heard: Vec<(u8, Did)> = Vec::new();
+        const DT: f32 = 1.0 / 30.0;
+        for _ in 0..(16.0 * 60.0 / DT) as u32 {
+            let hands = bot.hands(&me, &place, &city, &[], DT);
+            let (_, dids) = me.step(&place, &city, &[], &hands, DT);
+            heard.extend(dids.into_iter().map(|d| (0, d)));
+            let news = city.step(&mut place, &[(0, me.pose())], std::mem::take(&mut heard), DT);
+            for n in &news {
+                heard.extend(me.hear(n, &[], true).1.into_iter().map(|d| (0, d)));
+            }
+            assert!(me.at.is_finite() && city.bodies.iter().all(|b| b.at.is_finite()) && city.bodies.len() < 220);
+            if me.end.is_some() {
+                break;
+            }
+        }
+        (me.end, me, city.opened.len())
+    }
+
+    /// What the host has to work out in a frame, at the worst of it.
+    #[test]
+    fn a_full_city_is_moved_quickly() {
+        let mut place = Place::new(9);
+        let mut city = City::new(&place, 4, false, 9);
+        let me = Walker::new(&place, &Kit::default(), 0, 0);
+        let mut pose = me.pose();
+        let mut worst = Vec::new();
+        for i in 0..900 {
+            pose.at = place.spots[(i / 90) * 20].at;
+            let t = std::time::Instant::now();
+            city.step(&mut place, &[(0, pose)], Vec::new(), 1.0 / 30.0);
+            worst.push(t.elapsed().as_secs_f32() * 1000.0);
+        }
+        worst.sort_by(f32::total_cmp);
+        let bytes = city.told(&[(0, pose)]);
+        eprintln!("a step: {:.2} ms, one in a hundred {:.2} ms; {} bodies near", worst[450], worst[890], bytes.bodies.len());
+        assert!(worst[450] < 4.0);
+    }
+}
