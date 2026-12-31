@@ -4,7 +4,7 @@
 
 use super::{ride::{self, GUN_SIZE, Held, How, Rides, pose}, vehicles::{self, Bit, Stands, put, seats}};
 use crate::{
-    data::{bodies::{self, Body, man::*}, cabins::{Board, Space, Way}, rig::{self, Limb}},
+    data::{bodies::{self, Body, SOLE, man::*}, cabins::{Board, Space, Way}, rig::{self, Limb}},
     sim::chunk::CarKind,
 };
 use bevy::math::{Quat, Vec2, Vec3};
@@ -50,7 +50,7 @@ fn car(kind: CarKind, s: &Stands) -> Vec<(String, Bit, Part, f32)> {
     all
 }
 
-const NAMES: [&str; 11] = ["hips", "chest", "head", "left arm", "left forearm", "right arm", "right forearm", "left leg", "left shin", "right leg", "right shin"];
+const NAMES: [&str; 13] = ["hips", "chest", "head", "left arm", "left forearm", "right arm", "right forearm", "left leg", "left shin", "right leg", "right shin", "left foot", "right foot"];
 
 /// What of somebody is in what. A hand is meant to be round what it holds, and a foot on what it treads on.
 #[derive(Default)]
@@ -63,7 +63,7 @@ impl Found {
         for (n, p) in l {
             let hand = matches!(*n, FORE_L | FORE_R);
             for (name, bit, q, gives) in car {
-                if hand && (*bit == Bit::Helm || matches!(bit, Bit::Door(d) if Some(*d) == holds)) || matches!(bit, Bit::Pedal(_)) && matches!(*n, SHIN_L | SHIN_R) { continue }
+                if hand && (*bit == Bit::Helm || matches!(bit, Bit::Door(d) if Some(*d) == holds)) || matches!(bit, Bit::Pedal(_)) && matches!(*n, FOOT_L | FOOT_R) { continue }
                 let deep = depth(p, q);
                 if deep > *gives { self.note(format!("{who}: {} in {name}, {:?} at {:.2}", NAMES[*n], q.paint, q.pos), deep, when) }
             }
@@ -88,7 +88,7 @@ impl Found {
 fn all_seats(kind: CarKind) -> std::ops::Range<u8> { 0..kind.cabin().places.len() as u8 }
 fn ahead(kind: CarKind, seat: u8) -> Vec2 { Vec2::new(kind.place(seat).faces, 0.0) }
 fn hand(b: &Body, r: &Rides, n: usize) -> Vec3 { r.at + r.turn * rig::end(b, &r.stance, Limb::HANDS[n]).0 }
-fn sole(b: &Body, r: &Rides, n: usize) -> Vec3 { r.at + r.turn * rig::end(b, &r.stance, Limb::FEET[n]).0 }
+fn sole(b: &Body, r: &Rides, n: usize) -> Vec3 { let (at, q) = b.at(&r.stance, [FOOT_L, FOOT_R][n]); r.at + r.turn * (at + q * Vec3::NEG_Y * SOLE * b.size) }
 
 /// Everything a drive does to those in a car: the wheel all the way round, both pedals, and being thrown about.
 fn drives() -> Vec<How> {
@@ -299,7 +299,7 @@ fn a_gun_is_held_with_both_hands_and_into_nobody() {
             let look = Vec2::new(least + (most - least) * n as f32 / 12.0, up);
             let r = pose(&b, kind, seat, &How { look, raise, held: Some(held), ..How::default() });
             let Some((at, q)) = r.gun else { assert!(kind.place(seat).space == Space::Saddle && raise == 0.0); continue };
-            let off = [hand(&b, &r, 0).distance(at + q * r.fore * GUN_SIZE), hand(&b, &r, 1).distance(at + q * Vec3::new(0.0, -0.06, 0.03) * GUN_SIZE)];
+            let off = [hand(&b, &r, 0).distance(at + q * r.fore * GUN_SIZE), hand(&b, &r, 1).distance(at + q * held.grip * GUN_SIZE)];
             if off[0].max(off[1]) > 0.02 { bad.push(format!("{kind:?} seat {seat}, looking {look:.2}, up {raise}: hands are {off:.2?} m off the gun")) }
             if raise == 1.0 && kind.place(seat).space != Space::Saddle {
                 // The sights are before the eye, and look where it looks.
@@ -319,7 +319,7 @@ fn a_gun_is_held_with_both_hands_and_into_nobody() {
     found.none();
 }
 /// A gun as long as most.
-const GUN: Held = Held { rear: Vec3::new(0.0, 0.09, 0.02), sees: Vec3::NEG_Z, fore: Vec3::new(0.0, -0.03, -0.36) };
+const GUN: Held = Held { rear: Vec3::new(0.0, 0.09, 0.02), sees: Vec3::NEG_Z, grip: Vec3::new(0.0, -0.10, 0.03), fore: Vec3::new(0.0, -0.04, -0.36), near: Vec3::new(0.0, -0.04, -0.10) };
 /// A limb that is not left out: what a gun counts as.
 const HANDS_ARE: usize = HIPS;
 

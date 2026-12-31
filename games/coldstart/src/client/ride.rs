@@ -5,7 +5,7 @@
 
 use super::vehicles::{self, PEDALS, TREAD};
 use crate::{
-    data::{bodies::{Body, Stance, man::*}, cabins::{Board, CUSHION, Door, Hinge, Place, Space, Way}, rig::{self, Limb}},
+    data::{bodies::{Body, SOLE, Stance, man::*}, cabins::{Board, CUSHION, Door, Hinge, Place, Space, Way}, rig::{self, Limb}},
     sim::chunk::CarKind,
 };
 use glam::{EulerRot, Quat, Vec2, Vec3};
@@ -13,16 +13,17 @@ use std::f32::consts::{PI, TAU};
 
 /// Metres from where a body stands up to where its hips turn.
 const HIPS_UP: f32 = 0.94;
-/// Metres its soles are over what it stands on, as [`rig::SOLE`] has them.
+/// Metres its soles are kept over what it stands on.
 const SOLE_UP: f32 = 0.012;
 /// Where the eyes are from where the head turns.
 const EYES: Vec3 = Vec3::new(0.0, 0.155, -0.125);
 /// How large a gun is that somebody holds.
 pub const GUN_SIZE: f32 = 0.9;
 
-/// What somebody holds: where on it the rear sight is and which way that looks, and where the other hand goes.
+/// What somebody holds: where on it the rear sight is and which way that looks, where the hand is that fires it, and
+/// where the other one goes: as far ahead as it would like to be, and as near as it may be.
 #[derive(Clone, Copy, Debug)]
-pub struct Held { pub rear: Vec3, pub sees: Vec3, pub fore: Vec3 }
+pub struct Held { pub rear: Vec3, pub sees: Vec3, pub grip: Vec3, pub fore: Vec3, pub near: Vec3 }
 
 /// Everything a pose follows from.
 #[derive(Clone, Copy, Debug, Default)]
@@ -75,6 +76,8 @@ const FEET: usize = 3;
 const HANDS: usize = 5;
 const KNEES: usize = 7;
 const ELBOWS: usize = 9;
+/// How far the toes of either foot are up, in radians: the left one is X, the right one Y.
+const TOES: usize = 11;
 
 /// Left and right.
 const SIDES: [f32; 2] = [-1.0, 1.0];
@@ -85,7 +88,7 @@ fn smooth(k: f32) -> f32 { let k = k.clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) }
 fn near(yaw: f32, to: f32) -> f32 { to + (yaw - to + PI).rem_euclid(TAU) - PI }
 
 impl Frame {
-    const N: usize = 11;
+    const N: usize = 12;
 
     /// The same with one thing somewhere else.
     fn with(mut self, what: usize, at: Vec3) -> Self { self.0[what] = at; self }
@@ -121,12 +124,27 @@ impl Frame {
         let mine = (-ahead.x).atan2(-ahead.z);
         s.turns[HEAD] = over.inverse() * Quat::from_euler(EulerRot::YXZ, mine + (near(look.x, mine) - mine).clamp(-NECK_TURNS, NECK_TURNS), (look.y * 0.8).clamp(-0.6, 0.6), 0.0);
         let own = |p: Vec3| yaw.inverse() * (p - at);
-        for (i, l) in Limb::FEET.into_iter().enumerate() { rig::reach(body, &mut s, l, own(f[FEET + i]), f[KNEES + i]); }
+        for (i, l) in Limb::FEET.into_iter().enumerate() {
+            // A sole lies on what is under it as long as the ankle lets it.
+            let up = f[TOES][i];
+            let mut put = |up: f32| {
+                let q = Quat::from_rotation_x(up);
+                rig::plant(body, &mut s, l, own(f[FEET + i]) + q * Vec3::Y * SOLE * body.size, q, f[KNEES + i]);
+                let shin = body.at(&s, l.parts().1).1 * Vec3::Y;
+                (-shin.z).atan2(shin.y.max(0.0))
+            };
+            let leans = -put(up);
+            let within = up.clamp(leans - TOES_DOWN, leans + TOES_UP);
+            if within != up { put(within); }
+        }
         for (i, l) in Limb::HANDS.into_iter().enumerate() { rig::reach(body, &mut s, l, own(f[HANDS + i]), f[ELBOWS + i]); }
         let head = body.place(&s)[HEAD];
         Rides { at, turn: yaw, stance: s, eyes: at + yaw * (head.0 + head.1 * EYES * body.size), gun: None, fore: Vec3::ZERO }
     }
 }
+/// Radians a foot goes up and down at the ankle, from where it is square to the shin.
+const TOES_UP: f32 = 0.45;
+const TOES_DOWN: f32 = 0.85;
 /// Radians a head turns on its shoulders.
 const NECK_TURNS: f32 = 1.35;
 
@@ -170,11 +188,11 @@ fn sits(kind: CarKind, seat: u8, how: &How) -> Frame {
     let lap = SIDES.map(|s| to(v(0.125 * s, 0.155, -0.27)));
     match p.space {
         Space::Front if drives => {
-            f = f.both(FEET, feet_on_pedals(p, how)).both(HANDS, SIDES.map(|s| vehicles::grip(kind, s, how.steer))).both(ELBOWS, SIDES.map(|s| v(0.42 * s, -1.0, 0.2)));
+            f = f.both(FEET, feet_on_pedals(p, how)).with(TOES, v(PEDAL_LIES, PEDAL_LIES, 0.0)).both(HANDS, SIDES.map(|s| vehicles::grip(kind, s, how.steer))).both(ELBOWS, SIDES.map(|s| v(0.42 * s, -1.0, 0.2)));
             // The shoulders go a little with the wheel.
             f.0[BACK].y += vehicles::turned(kind, how.steer) * 0.10;
         }
-        Space::Front => f = f.both(FEET, [to(v(-p.apart, sole + 0.045, -p.ahead)), to(v(p.apart, sole + 0.04, -p.ahead + 0.06))]).both(HANDS, lap),
+        Space::Front => f = f.both(FEET, [to(v(-p.apart, sole, -p.ahead)), to(v(p.apart, sole, -p.ahead + 0.06))]).both(HANDS, lap),
         Space::Rear | Space::Bed => f = f.both(FEET, [to(v(-p.apart, sole, -p.ahead)), to(v(p.apart, sole, -p.ahead + 0.02))]).both(HANDS, lap),
         Space::Saddle => {
             f = f.both(FEET, SIDES.map(|s| to(v(p.apart * s, sole, -p.ahead)))).both(KNEES, SIDES.map(|s| v(0.35 * s, 0.3, -1.0)));
@@ -212,8 +230,8 @@ pub fn pedal(kind: CarKind, n: usize, how: &How) -> (Vec3, Quat) {
     (pedal_at(kind.place(0), n) + down + q * v(0.0, 0.03, -0.012), q)
 }
 
-/// Where on a gun the hand is that fires it.
-const GRIP: Vec3 = Vec3::new(0.0, -0.06, 0.03);
+/// In how many steps the other hand comes nearer until the arm is long enough.
+const NEARER: usize = 16;
 /// Metres from the eye to the rear sight.
 const RELIEF: f32 = 0.22;
 /// Radians the shoulders turn on the hips, and the hips on a seat.
@@ -260,9 +278,16 @@ fn holds(kind: CarKind, seat: u8, mut f: Frame, how: &How, held: &Held, body: &B
     let gun = (gun.0 + gun.1 * (v(-0.10, 0.02, -0.02) * how.tip * raise + Vec3::Z * how.kick.x), gun.1 * Quat::from_rotation_x(how.kick.y + 0.34 * how.tip * raise) * Quat::from_rotation_z(-0.62 * how.tip * raise));
     // The left hand is as far along it as an arm is long; it sees to the magazine as well.
     let shoulder = first.at + first.turn * body.place(&first.stance)[ARM_L].0;
-    let (mut fore, long) = (held.fore, Limb::HANDS[0].reaches(body) * 0.97);
-    while fore.z < -0.06 && shoulder.distance(gun.0 + gun.1 * fore * GUN_SIZE) > long { fore.z += 0.02 }
-    let hands = [fore.lerp(v(0.0, -0.20 - 0.22 * how.mag, -0.02), how.tip), GRIP].map(|o| gun.0 + gun.1 * o * GUN_SIZE);
+    let long = Limb::HANDS[0].reaches(body) * 0.97;
+    // Arms are as long as they are: what is held comes to them, and not the other way round.
+    let right = first.at + first.turn * body.place(&first.stance)[ARM_R].0;
+    let mut gun = gun;
+    for _ in 0..4 { for (from, on) in [(shoulder, held.near), (right, held.grip)] {
+        let way = from - (gun.0 + gun.1 * on * GUN_SIZE);
+        gun.0 += way.normalize_or_zero() * (way.length() - long).max(0.0);
+    } }
+    let fore = (0..=NEARER).map(|n| held.fore.lerp(held.near, n as f32 / NEARER as f32)).find(|o| shoulder.distance(gun.0 + gun.1 * *o * GUN_SIZE) <= long).unwrap_or(held.near);
+    let hands = [fore.lerp(v(0.0, -0.20 - 0.22 * how.mag, -0.02), how.tip), held.grip].map(|o| gun.0 + gun.1 * o * GUN_SIZE);
     let hands = if saddle { [0, 1].map(|i| f.0[HANDS + i].lerp(hands[i], raise)) } else { hands };
     let r = f.both(HANDS, hands).both(ELBOWS, SIDES.map(|s| v(0.35 * s, -1.0, 0.25))).takes(body, look.lerp(aim, raise));
     Rides { gun: Some(gun), fore, ..r }
@@ -400,7 +425,7 @@ const BY_DOOR: [Shift; 6] = [
     [v(0.33, -0.17, 0.11), v(-0.08, 0.42, 0.02), v(-0.20, 0.26, 0.30), v(0.13, 0.09, 0.01), v(-0.02, 0.06, 0.11), v(0.0, -0.03, 0.19), v(0.0, 0.0, 0.0)],
     [v(0.33, -0.14, 0.18), v(0.22, 0.0, 0.02), v(-0.22, -0.02, 0.26), v(0.10, 0.24, 0.05), v(0.03, 0.11, 0.16), v(0.02, -0.06, 0.31), v(0.23, 0.06, -0.11)],
     [v(0.15, -0.04, 0.04), v(-0.02, -0.16, -0.08), v(0.08, -0.16, -0.06), v(0.20, 0.04, -0.02), v(0.08, 0.16, 0.04), v(0.26, -0.03, 0.20), v(0.23, -0.05, -0.16)],
-    [v(0.16, -0.07, 0.02), v(-0.04, -0.06, 0.0), v(0.28, -0.30, 0.16), v(0.03, -0.08, -0.02), v(0.06, -0.16, 0.09), v(-0.08, 0.04, 0.07), v(0.22, -0.06, -0.12)],
+    [v(0.16, -0.07, 0.02), v(-0.04, -0.06, 0.0), v(0.28, -0.30, 0.16), v(0.06, -0.04, -0.02), v(0.06, -0.16, 0.09), v(-0.08, 0.04, 0.07), v(0.22, -0.06, -0.12)],
     [v(0.07, -0.04, 0.03), v(-0.02, 0.02, 0.0), v(-0.08, -0.02, 0.24), v(-0.01, -0.01, 0.01), v(0.01, 0.05, 0.03), v(-0.26, 0.09, -0.10), v(0.11, -0.16, -0.53)],
 ];
 /// The same up a step, into a truck.
@@ -408,8 +433,8 @@ const BY_HIGH_DOOR: [Shift; 6] = [
     [v(0.27, -0.12, -0.07), v(-0.38, 0.62, 0.14), v(-0.06, 0.34, 0.16), v(0.05, 0.10, -0.15), v(-0.09, 0.06, -0.04), v(-0.01, 0.05, -0.03), v(0.0, 0.0, 0.0)],
     [v(0.37, -0.17, 0.17), v(-0.08, 0.42, 0.02), v(-0.20, 0.26, 0.30), v(0.13, 0.09, 0.01), v(-0.02, 0.06, 0.11), v(0.0, -0.03, 0.19), v(0.0, 0.0, 0.0)],
     [v(0.38, -0.14, 0.24), v(0.22, 0.0, 0.02), v(-0.22, -0.02, 0.26), v(0.10, 0.24, 0.05), v(0.03, 0.11, 0.16), v(0.02, -0.06, 0.31), v(0.23, 0.06, -0.11)],
-    [v(0.15, -0.04, 0.04), v(-0.02, -0.16, -0.08), v(0.08, -0.16, -0.06), v(0.20, 0.04, -0.02), v(0.08, 0.16, 0.04), v(0.26, -0.03, 0.20), v(0.23, -0.05, -0.16)],
-    [v(0.16, -0.07, 0.02), v(-0.04, -0.06, 0.0), v(0.28, -0.30, 0.16), v(0.03, -0.08, -0.02), v(0.06, -0.16, 0.09), v(-0.08, 0.04, 0.07), v(0.22, -0.06, -0.12)],
+    [v(0.15, -0.04, 0.04), v(-0.02, -0.16, -0.08), v(0.08, -0.16, -0.06), v(0.2, 0.09, -0.07), v(0.08, 0.16, 0.04), v(0.26, -0.03, 0.20), v(0.23, -0.05, -0.16)],
+    [v(0.16, -0.07, 0.02), v(-0.04, -0.06, 0.0), v(0.28, -0.30, 0.16), v(0.05, -0.03, -0.06), v(0.06, -0.11, 0.09), v(-0.08, 0.04, 0.07), v(0.22, -0.06, -0.12)],
     [v(0.07, -0.04, 0.03), v(-0.02, 0.02, 0.0), v(-0.08, -0.02, 0.24), v(-0.01, -0.01, 0.01), v(0.01, 0.05, 0.03), v(-0.26, 0.09, -0.10), v(0.11, -0.16, -0.53)],
 ];
 
@@ -417,7 +442,7 @@ const BY_HIGH_DOOR: [Shift; 6] = [
 const OVER_LOW: [Shift; 6] = [
     [v(-0.05, 0.12, 0.03), v(0.12, -0.06, -0.10), v(0.02, 0.0, 0.04), v(0.0, 0.14, 0.01), v(0.09, -0.02, 0.0), v(0.17, -0.07, 0.0), v(0.19, -0.11, 0.01)],
     [v(0.22, 0.04, -0.02), v(-0.10, -0.08, 0.08), v(-0.04, -0.14, -0.04), v(0.27, -0.01, -0.01), v(0.14, 0.21, -0.03), v(-0.01, 0.08, -0.02), v(0.02, 0.05, -0.01)],
-    [v(0.16, 0.10, -0.01), v(-0.04, -0.26, -0.02), v(-0.12, 0.08, 0.04), v(0.15, 0.09, 0.04), v(0.35, 0.03, 0.0), v(-0.11, 0.09, -0.01), v(-0.11, 0.09, 0.0)],
+    [v(0.16, 0.10, -0.01), v(-0.04, -0.26, -0.02), v(-0.12, 0.08, 0.04), v(0.15, 0.09, 0.04), v(0.35, 0.08, 0.0), v(-0.11, 0.09, -0.01), v(-0.11, 0.09, 0.0)],
     [v(0.21, 0.14, -0.03), v(-0.14, 0.02, 0.0), v(-0.08, -0.02, -0.02), v(-0.02, -0.01, 0.0), v(-0.03, 0.20, -0.03), v(-0.17, 0.0, -0.03), v(-0.21, -0.02, 0.04)],
     [v(0.30, 0.08, -0.02), v(0.0, -0.02, 0.04), v(-0.08, -0.02, 0.0), v(0.24, 0.02, 0.0), v(-0.17, 0.06, -0.02), v(0.10, -0.04, -0.02), v(0.12, -0.06, 0.02)],
     [v(0.29, 0.09, 0.0), v(-0.12, 0.0, 0.08), v(-0.16, -0.10, 0.0), v(-0.05, 0.18, -0.02), v(-0.08, 0.03, -0.01), v(-0.23, 0.26, -0.37), v(-0.18, 0.10, 0.37)],

@@ -8,6 +8,7 @@ use crate::sim::{
     game::Who,
 };
 use oz_net::{
+    small,
     ClientEvent, DEFAULT_PORT, HostEvent, PeerId,
     doorway::Reach,
     lan::{Beacon, Finder},
@@ -37,14 +38,16 @@ pub enum Says {
     /// The version comes first and is never moved, so that any two builds can at least tell each
     /// other apart.
     Hello { version: u32, life: Vec<u8> },
-    Up(Up),
+    /// An [`Up`], made small.
+    Up(Vec<u8>),
 }
 
 #[derive(Serialize, Deserialize)]
 pub enum Hears {
     Welcome { version: u32, host: String, begin: Begin },
     No(String),
-    Word(Word),
+    /// A [`Word`], made small.
+    Word(Vec<u8>),
 }
 
 /// The door of whoever keeps the world.
@@ -61,6 +64,9 @@ pub struct Door {
 }
 
 impl Door {
+    /// Bytes sent so far to all who are along.
+    #[must_use]
+    pub fn carried(&self) -> u64 { self.lobby.host.carried() }
     pub fn open(boards: Option<Boards>) -> std::io::Result<Self> {
         Self::open_as(boards, None)
     }
@@ -151,7 +157,7 @@ impl Door {
                         Err(why) => { self.lobby.host.send(peer, &Hears::No(why.into())); self.leaving.push((peer, Instant::now())) }
                     }
                 }
-                HostEvent::Message(peer, Says::Up(up)) => if let Some((_, id)) = self.seats.iter().find(|(p, _)| *p == peer) { self.inbox.push((*id, up)) },
+                HostEvent::Message(peer, Says::Up(up)) => if let (Some((_, id)), Some(up)) = (self.seats.iter().find(|(p, _)| *p == peer), small::unpack::<Up>(&up)) { self.inbox.push((*id, up)) },
             }
         }
         let gone: Vec<PeerId> = self.seats.iter().map(|(peer, _)| *peer).filter(|p| self.silent(*p) > GONE).collect();
@@ -167,11 +173,12 @@ impl Door {
     }
 
     pub fn step(&mut self, game: &mut Game, input: &Input) {
-        for (id, up) in std::mem::take(&mut self.inbox) { self.hosting.hear(game, id, up) }
+        { let _part = oz_core::cost::part("  heard"); for (id, up) in std::mem::take(&mut self.inbox) { self.hosting.hear(game, id, up) } }
         game.step(input);
+        let _part = oz_core::cost::part("  told");
         for (id, word, latest) in self.hosting.after(game) {
             let Some((peer, _)) = self.seats.iter().find(|(_, i)| *i == id) else { continue };
-            let word = Hears::Word(word);
+            let Some(word) = small::pack(&word).map(Hears::Word) else { continue };
             if latest { self.lobby.host.send_latest(*peer, &word) } else { self.lobby.host.send(*peer, &word) }
         }
     }
@@ -203,6 +210,9 @@ pub struct Visit {
 }
 
 impl Visit {
+    /// Bytes sent so far.
+    #[must_use]
+    pub fn carried(&self) -> u64 { self.attempt.client.carried() }
     /// `target` is a code, an invite, or an address.
     pub fn knock(target: &str, life: Life, boards: Boards) -> std::io::Result<Self> {
         Ok(Self { attempt: Attempt::join(target, boards)?, life, visiting: None, host: String::new(), asked: false, shut: None, lost: false, waiting: Vec::new() })
@@ -242,7 +252,7 @@ impl Visit {
                 }
                 ClientEvent::Message(Hears::Welcome { .. }) => {}
                 ClientEvent::Message(Hears::No(why)) => self.shut = Some(why),
-                ClientEvent::Message(Hears::Word(word)) => self.waiting.push(word),
+                ClientEvent::Message(Hears::Word(word)) => self.waiting.extend(small::unpack::<Word>(&word)),
                 ClientEvent::Disconnected => if self.shut.is_none() {
                     // Someone who leaves says so. A line that fails goes quiet first.
                     self.lost = self.visiting.is_some() && self.is_quiet();
@@ -273,10 +283,10 @@ impl Visit {
 
     pub fn step(&mut self, game: &mut Game, input: &Input) {
         let Some(v) = &mut self.visiting else { return };
-        for w in self.waiting.drain(..) { v.hear(game, w) }
+        { let _part = oz_core::cost::part("  heard"); for w in self.waiting.drain(..) { v.hear(game, w) } }
         game.step(input);
         for (up, latest) in v.after(game) {
-            let says = Says::Up(up);
+            let Some(says) = small::pack(&up).map(Says::Up) else { continue };
             if latest { self.attempt.client.send_latest(&says) } else { self.attempt.client.send(&says) }
         }
     }

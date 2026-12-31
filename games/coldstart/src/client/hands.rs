@@ -80,7 +80,7 @@ pub fn aboard(game: &Game, rolling: &super::glide::Rolling, f: &Feel) -> Option<
     if h.down.is_some() { return None }
     let gun = in_hand(game).filter(|_| seat != 0).map(|g| {
         let whole = g.stats.reload / game.reload_haste().max(0.1);
-        (riders::held(g), riders::Works { kick: Vec2::new(0.036, 0.040) * f.recoil, load: h.arms.reload.map(|t| (t / whole.max(0.1)).clamp(0.0, 1.0)) })
+        (riders::held(g).0, riders::Works { kick: Vec2::new(0.036, 0.040) * f.recoil, load: h.arms.reload.map(|t| (t / whole.max(0.1)).clamp(0.0, 1.0)) })
     });
     Some(riders::shown(rolling, game.my_car()?, game.me, seat, f.looks, gun))
 }

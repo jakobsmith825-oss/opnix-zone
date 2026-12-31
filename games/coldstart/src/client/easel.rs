@@ -14,7 +14,8 @@ pub fn key(of: impl Hash) -> u64 {
     h.finish()
 }
 
-type Skins = [Option<Handle<Mesh>>; 2];
+/// The two meshes of a shape: what light falls on, and what glows.
+pub type Skins = [Option<Handle<Mesh>>; 2];
 /// How many shapes are kept that nobody has asked for lately.
 const KEPT: usize = 1400;
 
@@ -58,6 +59,10 @@ impl Easel {
     pub fn whole(&mut self, meshes: &mut Assets<Mesh>, id: u64, shape: u64, at: Transform, model: impl FnOnce() -> BlockModel) {
         self.lay(meshes, id, shape, at, (false, true), model);
     }
+    /// Takes in a shape that was made somewhere else, before anybody asks for it.
+    pub fn has(&mut self, shape: u64, skins: Skins) { self.shapes.insert(shape, (skins, self.frame)); }
+    #[cfg(test)]
+    pub fn knows(&self, shape: u64) -> bool { self.shapes.contains_key(&shape) }
     fn lay(&mut self, meshes: &mut Assets<Mesh>, id: u64, shape: u64, at: Transform, (shadow, whole): (bool, bool), model: impl FnOnce() -> BlockModel) {
         if !at.translation.is_finite() { return }
         let frame = self.frame;
@@ -68,7 +73,7 @@ impl Easel {
             self.shapes.entry(shape).or_insert_with(|| {
                 let mut b = Built::default();
                 b.model(&model);
-                ([b.lit, b.glow].map(|m| (!m.is_empty()).then(|| meshes.add(m.build()))), frame)
+                (b.meshes().map(|m| m.map(|m| meshes.add(m))), frame)
             });
         }
         if let Some(s) = self.shapes.get_mut(&shape) { s.1 = frame }

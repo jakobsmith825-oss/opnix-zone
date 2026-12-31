@@ -179,6 +179,7 @@ scripts and co-op, without a screen. The design is in `docs/GOS_ENGINE.md`.
 * [`oz_core::body`](oz_core.md#oz_corebody): What a creature is built like. The rules may ask (how tall is it, can it be tripped), and `oz_engine::skeleton` gives each of them bones.
 * [`oz_core::collide`](oz_core.md#oz_corecollide): Static collision: every wall, floor, stair and prop as an axis-aligned box, bucketed in a coarse grid so movement, line-of-sight and bullets only test the handful of boxes near them.
 * [`oz_core::content`](oz_core.md#oz_corecontent): Content definitions and the [`Catalog`] that a game hands to the engine.
+* [`oz_core::cost`](oz_core.md#oz_corecost): What each part of a program costs, for whoever makes it quicker: name a part with [`part`], begin with [`watch`], and [`take`] what was spent. As long as nobody watches, a part costs next to nothing.
 * [`oz_core::economy`](oz_core.md#oz_coreeconomy): Shared team stock and prices.
 * [`oz_core::flush`](oz_core.md#oz_coreflush): Faces that lie in one plane. Two overlapping faces of different paint at the same depth flicker against each other as the camera moves (z-fighting): neither is in front. [`fights`] finds every such pair in a set of parts, and [`separate`] settles them, by growing the smaller piece (the plate on the casing, the cap on the barrel, the trim on the wall) just far enough that it is drawn in front.
 * [`oz_core::forge`](oz_core.md#oz_coreforge): Maps players build themselves: a catalogue of props ([`props`]), a map as a base world with a list of placed objects ([`ForgeMap`]), and how those objects collide and are drawn.
@@ -228,6 +229,7 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_engine::canvas`](oz_engine.md#oz_enginecanvas): Everything flat is drawn here, on one sheet of real pixels laid over the world: bars, words, maps, marks. One size of pixel for all of it, whatever the window.
 * [`oz_engine::capture`](oz_engine.md#oz_enginecapture): Pictures and timings, for checking a game without somebody there to look. Nothing happens unless it is asked for:
 * [`oz_engine::clipboard`](oz_engine.md#oz_engineclipboard): The system clipboard (copy the lobby code, paste it into JOIN). Never fatal: with no clipboard to talk to (a headless box, a sandbox) copying reports failure and pasting finds nothing.
+* [`oz_engine::cost`](oz_engine.md#oz_enginecost): [`oz_core::cost`] for systems: [`timed`] around one, and what it takes is counted under a name.
 * [`oz_engine::eye`](oz_engine.md#oz_engineeye): A camera for the world that looks after itself. Spawn [`WorldEye`] and turn it as you like: its picture is made, kept the right size and shown by [`crate::present`]; how much detail there is follows what the machine can manage ([`crate::pace`]), and what cannot be seen from it is not drawn ([`crate::lod`]).
 * [`oz_engine::files`](oz_engine.md#oz_enginefiles): Where a game keeps what is the user's: a folder of its own in this one.
 * [`oz_engine::frugal`](oz_engine.md#oz_enginefrugal): What Bevy hands to the graphics card that these games are better off without.
@@ -279,6 +281,7 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_net::lan`](oz_net.md#oz_netlan): Finding games and getting reachable without any cloud service.
 * [`oz_net::meet`](oz_net.md#oz_netmeet): Everything it takes for two players to find each other, in one place: a game opens a [`Lobby`] or an [`Attempt`], polls it every frame, and is handed a working connection.
 * [`oz_net::rendezvous`](oz_net.md#oz_netrendezvous): Join codes, and the message boards that are their second way to work.
+* [`oz_net::small`](oz_net.md#oz_netsmall): Messages that say much in few bytes, for what is sent many times a second.
 
 ## [`oz_rack`](oz_rack.md)
 

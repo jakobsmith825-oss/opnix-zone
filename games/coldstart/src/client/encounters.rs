@@ -95,8 +95,7 @@ impl Stage<'_> {
     fn shape(&mut self, n: usize, looks: u64, size: f32, at: Vec3, yaw: f32, still: Stance) -> (Vec3, f32) {
         let who = key(("met one", self.id, n));
         let g = self.cast.goes(who, at, yaw, 2.4 / size.max(0.3), self.dt, self.now);
-        let to = if g.pace > 0.35 { stride(g.phase, g.pace, bodies::stands(), 0.8) } else { still };
-        let s = self.cast.eased(who, to, 12.0, self.dt);
+        let s = self.cast.walks(self.game, who, looks, &g, still, size, self.dt, self.now);
         let root = self.root(g.at, Quat::from_rotation_y(g.yaw), size);
         body(self.easel, self.meshes, &self.cast.bodies[&looks], who, looks, root, &s);
         (g.at, g.yaw)

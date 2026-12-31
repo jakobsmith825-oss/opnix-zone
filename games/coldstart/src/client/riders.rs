@@ -1,14 +1,14 @@
 //! Everybody who sits in something, gets into it or out of it, as they are drawn: friends, and whoever plays, out of
 //! whose eyes one looks. All of it comes from [`ride::pose`], with the same numbers for everybody.
 
-use super::{actors, easel::{Easel, key}, glide::Rolling, props, ride::{self, GUN_SIZE, Held, Rides}, vehicles::{self, Bit}};
+use super::{actors, easel::{Easel, key}, glide::Rolling, poses::{Grips, Hold}, props, ride::{self, GUN_SIZE, Held, Rides}, vehicles::{self, Bit}};
 use crate::{
-    data::{bodies::{self, Body, man::*}, guns::Gun},
+    data::{bodies::{self, Body, man::*}, guns::{Gun, GunSeed}},
     sim::{car::{Car, Lies}, chunk::CarKind, game::{Pose, Who}},
 };
 use bevy::prelude::*;
-use oz_core::{arsenal::{GunClass, muzzle_distance, sight_line}, noise::smooth};
-use std::sync::LazyLock;
+use oz_core::{arsenal::sight_line, noise::smooth};
+use std::{collections::HashMap, sync::{LazyLock, Mutex}};
 
 /// Seconds a body takes to go over from how it stood to its way in.
 const TAKES_OVER: f32 = 0.10;
@@ -17,13 +17,28 @@ const PACK_OFF: f32 = 0.28;
 /// All people have the same bones: with these it is known where somebody looks from.
 static BONES: LazyLock<Body> = LazyLock::new(|| ride::seated(&bodies::person(0, 0)));
 
-/// A gun, as far as whoever holds it goes.
-pub fn held(gun: &Gun) -> Held {
-    let sight = sight_line(&gun.def, &gun.parts);
-    let long = muzzle_distance(&gun.def, &gun.parts);
-    let short = matches!(gun.def.class, GunClass::Pistol);
-    Held { rear: sight.rear, sees: sight.dir(), fore: if short { Vec3::new(-0.03, -0.1, 0.0) } else { Vec3::new(0.0, -0.03, -(long * 0.55).min(0.42)) } }
+/// A gun, as far as whoever holds it goes, and the seconds it takes to load. It is measured once.
+pub fn held(gun: &Gun) -> (Held, f32) {
+    static KNOWN: Mutex<Option<HashMap<GunSeed, (Held, f32)>>> = Mutex::new(None);
+    let measured = || {
+        let (sight, on) = (sight_line(&gun.def, &gun.parts), Grips::of(gun));
+        let (fore, near) = match on.hold {
+            // The other hand lies round the one that fires it.
+            Hold::Small => (on.grip + ROUND, on.grip + ROUND),
+            Hold::Tube => (on.below(on.fore), on.below(-0.16)),
+            Hold::Long => (on.below(on.fore), on.below(-0.10)),
+        };
+        (Held { rear: sight.rear, sees: sight.dir(), grip: on.grip, fore, near }, on.reload)
+    };
+    let Ok(mut known) = KNOWN.lock() else { return measured() };
+    let known = known.get_or_insert_default();
+    if known.len() > MANY { known.clear() }
+    *known.entry(gun.seed).or_insert_with(measured)
 }
+/// Where the other hand is on a small gun, from the one that fires it.
+const ROUND: Vec3 = Vec3::new(-0.045, -0.012, -0.045);
+/// Of so many guns it is remembered at most.
+const MANY: usize = 400;
 
 /// What a gun does by itself while it is held: how far back and up a shot has thrown it, how far into a reload it is.
 #[derive(Clone, Copy, Default)]
@@ -64,10 +79,10 @@ pub fn body(easel: &mut Easel, meshes: &mut Assets<Mesh>, b: &Body, who: u64, lo
 }
 
 /// A friend in a car, or oneself seen from outside.
-pub(super) fn rider(easel: &mut Easel, meshes: &mut Assets<Mesh>, cast: &mut actors::Cast, rolling: &Rolling, c: &Car, m: &crate::sim::game::Mate, seat: u8, dt: f32) -> Vec3 {
+pub(super) fn rider(easel: &mut Easel, meshes: &mut Assets<Mesh>, cast: &mut actors::Cast, rolling: &Rolling, c: &Car, m: &crate::sim::game::Mate, seat: u8, dt: f32, now: f32) -> Vec3 {
     let p: &Pose = &m.pose;
     let who = key(("mate", m.id));
-    let gun = p.gun.map(|seed| cast.guns.entry(key(seed)).or_insert_with(|| { let g = seed.build(); (held(&g), g.stats.reload) }).to_owned());
+    let gun = p.gun.map(|seed| held(&cast.grips.entry(seed).or_insert_with(|| { let g = seed.build(); let at = Grips::of(&g); (g, at) }).0));
     let works = gun.map(|(h, reload)| (h, Works { kick: Vec2::ZERO, load: (p.doing == RELOADS).then_some((p.t / reload.max(0.1)).clamp(0.0, 1.0)) }));
     let s = shown(rolling, c, m.id, seat, Vec2::new(p.yaw, p.pitch), works);
     // Off with the pack before they are in.
@@ -76,13 +91,20 @@ pub(super) fn rider(easel: &mut Easel, meshes: &mut Assets<Mesh>, cast: &mut act
     let b = cast.bodies.entry(looks).or_insert_with(|| { let b = bodies::person(m.paint, looks_of(m.id)); if packed { b } else { ride::seated(&b) } });
     let b = b.clone();
     // Only for a moment, from how they stood: after that hands are exactly where they belong.
+    if !cast.sits.contains_key(&who) && let Some(w) = cast.people.get(&who) { cast.held.insert(who, w.stance()); }
     let since = cast.sits.entry(who).or_insert(0.0);
     *since += dt;
     let k = smooth((*since / TAKES_OVER).min(1.0));
     let stance = cast.held.get(&who).map_or(s.rides.stance, |h| h.toward(&s.rides.stance, k));
     cast.held.insert(who, stance);
+    // From here they go on when they are out.
+    cast.people.insert(who, actors::Walker::was(stance, now));
     body(easel, meshes, &b, who, looks, &s, &stance, true);
-    if let (Some(t), Some(seed)) = (s.gun, p.gun) { easel.put(meshes, key((who, "hand")), key(("gun", seed)), t, || props::gun(&seed.build())) }
+    if let (Some(t), Some(seed)) = (s.gun, p.gun) {
+        easel.put(meshes, key((who, "hand")), key(("gun", seed)), t, || props::gun(&seed.build()));
+        // What they fire comes out of it.
+        if p.aim > 0.5 && let Some((_, at)) = cast.grips.get(&seed) { cast.muzzles.insert(m.id, t.transform_point(at.muzzle)); }
+    }
     s.root.translation
 }
 /// What [`Pose::doing`] is while somebody loads their gun.
@@ -123,3 +145,32 @@ pub fn own_gun(easel: &mut Easel, meshes: &mut Assets<Mesh>, gun: &Gun, t: Trans
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{data::{cabins::Space, guns::{GunKind, Maker}, rig::{self, Limb}, stuff::Rare}, client::ride::{How, pose}};
+
+    /// Whatever gun it is, both hands are on it: at rest, and at the eye wherever one may aim.
+    #[test]
+    fn every_gun_is_held_with_both_hands_from_every_seat() {
+        let mut wrong = Vec::new();
+        for (n, kind) in GunKind::ALL.into_iter().enumerate() {
+            let gun = GunSeed { seed: 40 + n as u32, maker: Maker::ALL[n % Maker::ALL.len()], kind, rare: Rare::Plain, level: 1, worked: crate::data::fits::Worked::NOT }.build();
+            let h = held(&gun).0;
+            for car in CarKind::ALL { for seat in 1..car.cabin().places.len() as u8 { for raise in [0.0, 1.0] { for turn in 0..5 {
+                if car.place(seat).space == Space::Saddle && raise == 0.0 { continue }
+                let (least, most) = car.field(seat);
+                let way = least + (most - least) * turn as f32 / 4.0;
+                if !car.may_hold(seat, way) { continue }
+                let r = pose(&BONES, car, seat, &How { look: Vec2::new(way, 0.0), raise, held: Some(h), ..How::default() });
+                let Some((at, q)) = r.gun else { wrong.push(format!("{kind:?} in {car:?} {seat}: no gun")); continue };
+                for (limb, on) in [(Limb::HandL, r.fore), (Limb::HandR, h.grip)] {
+                    let off = (r.at + r.turn * rig::end(&BONES, &r.stance, limb).0).distance(at + q * on * GUN_SIZE);
+                    if off > 0.02 { wrong.push(format!("{kind:?} in {car:?} {seat}, up {raise}, toward {way:.2}: {limb:?} is {:.1} cm off", off * 100.0)) }
+                }
+            } } } }
+        }
+        assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+    }
+}

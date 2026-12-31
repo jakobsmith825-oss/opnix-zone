@@ -2,6 +2,7 @@
 //! whatever the screen does; everything here only watches them and draws.
 
 mod actors;
+mod ahead;
 mod bot;
 mod glide;
 mod chart;
@@ -12,6 +13,7 @@ mod encounters;
 mod film;
 mod finds;
 mod fx;
+pub mod gauge;
 mod hands;
 mod hud;
 mod icons;
@@ -20,6 +22,7 @@ mod outline;
 mod tv;
 mod pages;
 mod pastimes;
+mod poses;
 mod props;
 mod quick;
 mod ride;
@@ -29,12 +32,14 @@ mod rides_tests;
 pub mod saves;
 mod scene;
 mod shapes;
+mod sheet;
 mod signs;
 mod sky;
 mod smithy;
 #[cfg(feature = "audio")]
 mod sound;
 mod touch;
+mod treads;
 mod turntable;
 mod ui;
 mod vehicles;
@@ -52,7 +57,7 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use options::{Do, Options, Set};
-use oz_engine::{clipboard, eye::WorldEye, pace::Worth, present::{Picture, PresentPlugin}, start::{EnginePlugin, present_mode, window_mode}};
+use oz_engine::{clipboard, cost::timed, eye::WorldEye, pace::Worth, present::{Picture, PresentPlugin}, start::{EnginePlugin, present_mode, window_mode}};
 use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, LookStick, Rumble, nav::Repeat, shape};
 use oz_net::rendezvous::Boards;
 use pages::{Desk, Front, Open, Wants};
@@ -153,6 +158,8 @@ pub struct Play {
     pub waited: f32,
     quit: bool,
     kept: f32,
+    /// What writes it down.
+    writer: saves::Writer,
     pub still: bool,
     /// How it is shown while somebody films it.
     film: film::View,
@@ -188,7 +195,7 @@ impl Play {
     fn new() -> Self {
         Self {
             game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), beams: Vec::new(), outside: false, grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, prompt: None, aims: 0.0, runs: 0.0, taught: false, black: 1.0, land: false, waited: 0.0, quit: false, kept: 0.0, still: false, film: film::View::default(), player: None, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, turns_in: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, prompt: None, aims: 0.0, runs: 0.0, taught: false, black: 1.0, land: false, waited: 0.0, quit: false, kept: 0.0, writer: saves::Writer::default(), still: false, film: film::View::default(), player: None, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, turns_in: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -242,17 +249,32 @@ impl Play {
 
     /// Writes down whoever plays, and their world if it is theirs.
     fn keep(&mut self) {
+        let Some(kept) = self.what_to_keep() else { return };
+        // Whatever is still being written is older than this.
+        let _ = self.writer.rest();
+        if let Err(error) = saves::write(&options::home(), self.slot, &kept) { self.not_saved(&error) }
+        if let Some(l) = self.desk.lives.get_mut(self.slot) { *l = Some(kept) }
+    }
+
+    /// The same while one plays on: another thread does the writing.
+    fn keep_on(&mut self) {
+        let _part = oz_core::cost::part("  written down");
+        if let Some(kept) = self.what_to_keep() { self.writer.give(options::home(), self.slot, kept) }
+    }
+
+    fn not_saved(&mut self, error: &std::io::Error) {
+        warn!("Could not save: {error}");
+        self.say("NOTHING CAN BE SAVED. IS THE DISK FULL?");
+    }
+
+    /// All there is to write down of this life, and of the world if it is one's own.
+    fn what_to_keep(&mut self) -> Option<Kept> {
         self.kept = 0.0;
-        let (Some(game), true) = (&self.game, self.on) else { return };
+        let (Some(game), true) = (&self.game, self.on) else { return None };
         let life = game.life_to_keep();
         let world = if game.keeps { game.save() } else { self.desk.lives.get(self.slot).and_then(Option::as_ref).map_or_else(|| new_kept(&life).world, |k| k.world.clone()) };
         let world = WorldSave { trades: game.dealt(), met: game.met, ..world };
-        let kept = Kept { life, world };
-        if let Err(error) = saves::write(&options::home(), self.slot, &kept) {
-            warn!("Could not save: {error}");
-            self.say("NOTHING CAN BE SAVED. IS THE DISK FULL?");
-        }
-        if let Some(l) = self.desk.lives.get_mut(self.slot) { *l = Some(kept) }
+        Some(Kept { life, world })
     }
 
     /// Back to the title, however it came to that.
@@ -356,6 +378,7 @@ impl Play {
         self.look.y = self.look.y.clamp(-LOOKS_UP, LOOKS_UP);
         self.between = self.owed / STEP;
         self.rolling.look(game, self.steps, self.between);
+        let _part = oz_core::cost::part("  line");
         if let Some(door) = &mut self.door { door.flush() }
         if let Some(visit) = &mut self.visit { visit.flush() }
     }
@@ -372,21 +395,42 @@ const KICK_STAYS: f32 = 0.6;
 const LOOKS_UP: f32 = 1.42;
 
 pub fn run() {
+    if gauge::asked() { return }
+    app(false).run();
+}
+
+/// The whole of it. Without a screen nothing is drawn, and no window is opened.
+fn app(unseen: bool) -> App {
     let o = Options::load();
     let mut app = App::new();
-    app.add_plugins(EnginePlugin { vsync: o.on(Set::Vsync), fullscreen: o.on(Set::Full), ..EnginePlugin::new("COLD START") });
+    app.add_plugins(EnginePlugin { vsync: o.on(Set::Vsync), fullscreen: o.on(Set::Full), unseen, ..EnginePlugin::new("COLD START") });
     app.configure_sets(PreUpdate, GatherInput.after(oz_shell::Deaf));
     app.add_plugins((PresentPlugin, InputPlugin));
     app.insert_resource(ClearColor(Color::BLACK)).insert_resource(o).insert_resource(Play::new());
-    app.init_resource::<Worth>().init_resource::<scene::Stage>().init_resource::<Eye>().init_resource::<easel::Easel>().init_resource::<tv::Sets>().init_resource::<outline::Rim>().init_resource::<actors::Cast>().init_resource::<fx::Fx>().init_resource::<hands::Feel>().init_resource::<hud::Hud>().init_resource::<Gait>().init_resource::<Paper>();
+    // All of it from the first moment, and less only where a machine shows that it cannot.
+    app.insert_resource(Worth::at(2)).init_resource::<scene::Stage>().init_resource::<Eye>().init_resource::<easel::Easel>().init_resource::<tv::Sets>().init_resource::<outline::Rim>().init_resource::<actors::Cast>().init_resource::<fx::Fx>().init_resource::<hands::Feel>().init_resource::<hud::Hud>().init_resource::<Gait>().init_resource::<Paper>();
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
     app.add_systems(Startup, (sky::set_up, wall::set_up, scene::set_up, scene::set_up_headlights, fx::set_up, outline::set_up).chain());
     app.add_systems(PreUpdate, (dev::drive, film::drive).after(GatherInput)).add_plugins(film::FilmPlugin);
     app.add_systems(Update, (
-        (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, outline::mark, tv::tune, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, film_lamps, easel::hang).chain(), (sky::see, wall::stands, scene::shine, scene::headlights, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
+        (scene::age, weigh, look, timed("step", step), timed("stand", stand), happened).chain(),
+        (timed("land", scene::build), outline::mark, tv::tune, timed("act", actors::act), timed("ghost", ghost), timed("hands", hands::take_up), turntable::turn, timed("fx", fx::draw), timed("fx", fx::scatter), film_lamps, timed("hang", easel::hang)).chain(),
+        (timed("sky", sky::see), sky::rest, wall::stands, timed("shine", scene::shine), scene::headlights, bright).chain(), timed("paper", paper), (timed("lod", oz_engine::lod::make), timed("lod", oz_engine::lod::choose), timed("give", oz_engine::lod::give)).chain(), (window, leave).chain(),
     ).chain());
-    app.run();
+    // What the engine does by itself, after all of that.
+    app.add_systems(PostUpdate, began.before(bevy::transform::TransformSystems::Propagate)).add_systems(Last, ended);
+    app
+}
+
+/// Milliseconds at which the engine's own part of a picture began.
+#[derive(Resource, Default)]
+struct Began(f64);
+fn began(mut commands: Commands) {
+    if oz_core::cost::is_watched() { commands.insert_resource(Began(oz_core::cost::thread_ms())) }
+}
+fn ended(began: Option<Res<Began>>) {
+    if let Some(b) = began.filter(|_| oz_core::cost::is_watched()) { oz_core::cost::add("the engine", oz_core::cost::thread_ms() - b.0) }
 }
 
 /// How much slower a stick is over somebody, and how much of their way the view goes with them, with all the help there is.
@@ -462,6 +506,10 @@ struct Flick {
     page: bool,
 }
 
+/// How much longer or shorter than the others, as a share of them, a picture was that something held up, and by how many
+/// seconds the clock may be wrong between two that nothing did.
+const HELD_UP: f32 = 0.4;
+const CLOCK_ERRS: f32 = 0.0025;
 /// Evens out the clock. A screen shows pictures at an even pace, but the time between two of them is
 /// measured a little long or a little short; walking by it would shiver.
 #[derive(Default)]
@@ -470,7 +518,8 @@ impl Even {
     fn tick(&mut self, dt: f32) -> f32 {
         self.mean = if self.mean == 0.0 { dt } else { self.mean + (dt - self.mean) * 0.06 };
         // Something held the picture up: that is real, and is not spread about.
-        if (dt - self.mean).abs() > self.mean * 0.4 { return (dt + std::mem::take(&mut self.owed)).max(0.0) }
+        // (On a quick screen the clock's own error is a large part of a picture, and still only an error.)
+        if (dt - self.mean).abs() > (self.mean * HELD_UP).max(CLOCK_ERRS.min(self.mean * 0.9)) { return (dt + std::mem::take(&mut self.owed)).max(0.0) }
         self.owed += dt - self.mean;
         let back = self.owed * 0.08;
         self.owed -= back;
@@ -556,7 +605,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
     let went = flick.front && !front;
     flick.back = if front && !flick.front { 0.0 } else { flick.back + dt };
     flick.front = front;
-    play.listen();
+    { let _part = oz_core::cost::part("  line"); play.listen() }
     if !play.on {
         if play.game.is_none() {
             // Something to look at behind the title.
@@ -673,7 +722,8 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
     play.kept += dt;
     // What was given away is written down soon, so that it is not there twice after a sudden end.
     if play.game.as_mut().is_some_and(|g| std::mem::take(&mut g.gave)) && !play.alone() { play.kept = play.kept.max(KEEPS_EVERY - GIVEN_WAITS) }
-    if play.kept > KEEPS_EVERY && play.game.as_ref().is_some_and(|g| g.hero.down.is_none()) || play.news.iter().any(|n| matches!(n, News::Dawn(_) | News::Kindled { .. })) { play.keep() }
+    if play.kept > KEEPS_EVERY && play.game.as_ref().is_some_and(|g| g.hero.down.is_none()) || play.news.iter().any(|n| matches!(n, News::Dawn(_) | News::Kindled { .. })) { play.keep_on() }
+    if let Some(error) = play.writer.look() { play.not_saved(&error) }
 }
 
 /// How the eye goes along with the body.
@@ -869,7 +919,7 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
             News::Fired { who, from, to, gun, silent } => {
                 let g = gun.build();
                 let mine = *who == game.me;
-                let from = if mine { feel.muzzle } else { *from };
+                let from = if mine { feel.muzzle } else { cast.muzzles.get(who).copied().unwrap_or(*from) };
                 fx.tracer(from, *to, g.element, if g.stats.pellets > 1 { 0.6 } else { 1.0 });
                 if !silent {
                     // One's own is so near that it would turn the snow white.
@@ -987,7 +1037,7 @@ fn bright(o: Res<Options>, mut commands: Commands, eyes: Query<Entity, With<Worl
 }
 
 /// How much is drawn, by what was chosen or by how well the machine keeps up.
-fn weigh(mut commands: Commands, o: Res<Options>, w: Res<Worth>, mut eyes: Query<(Entity, &mut WorldEye, &Msaa)>, mut point: ResMut<PointLightShadowMap>, mut moon: ResMut<DirectionalLightShadowMap>, mut last: Local<Option<usize>>) {
+fn weigh(mut commands: Commands, o: Res<Options>, play: Res<Play>, mut w: ResMut<Worth>, mut eyes: Query<(Entity, &mut WorldEye, &Msaa)>, mut point: ResMut<PointLightShadowMap>, mut moon: ResMut<DirectionalLightShadowMap>, mut last: Local<Option<usize>>) {
     let asked = std::env::var("COLDSTART_DETAIL").ok().and_then(|d| d.parse().ok());
     // The eye watches how the machine keeps up, and is the only one to: it is told what was chosen.
     let edges = std::env::var("COLDSTART_EDGES").map_or(o.on(Set::Edges), |v| v != "0");
@@ -996,6 +1046,8 @@ fn weigh(mut commands: Commands, o: Res<Options>, w: Res<Worth>, mut eyes: Query
         e.detail = asked.or_else(|| (o.n(Set::Detail) as usize).checked_sub(1));
         if *now != edges { commands.entity(id).insert(edges); }
     }
+    // In the dark a world is made: that it takes long says nothing of how it runs.
+    if play.black > 0.5 { w.rest() }
     let level = w.level.min(2);
     if last.replace(level) != Some(level) {
         point.size = [256, 512, 1024][level];
@@ -1122,6 +1174,7 @@ fn paper(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Quer
     }
     if play.black > 0.0 { let (w, h) = (ui.c.w, ui.c.h); ui.c.rect(0, 0, w, h, [2, 2, 4, (play.black.min(1.0) * 255.0) as u8]); if play.waited > SAYS_SO && !play.land { ui.c.centred(w / 2, h / 2, 1, oz_engine::canvas::DIM, "IT IS STILL DARK. A MOMENT.") } }
     picture.sheet_each = each;
+    let _part = oz_core::cost::part("  p:lay");
     picture.lay(ui.c.w as u32, &ui.c.data);
     if let Some(wants) = wants { play.does(wants) }
 }
