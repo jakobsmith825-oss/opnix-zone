@@ -268,15 +268,15 @@ impl Game {
         self.lays_hand(spot, super::touch::How::Tap);
     }
 
-    /// What comes of it, for all of them.
-    pub(super) fn find_used(&mut self, who: Who, c: IVec2, n: u8, at: Vec3) {
+    /// What comes of it, for all of them. Whether anything did.
+    pub(super) fn find_used(&mut self, who: Who, c: IVec2, n: u8, at: Vec3) -> bool {
         let n = usize::from(n);
-        let Some(t) = self.places.chunk(c).finds.get(n).and_then(|f| f.what.facts().touch) else { return };
+        let Some(t) = self.places.chunk(c).finds.get(n).and_then(|f| f.what.facts().touch) else { return false };
         let key = TOUCHED + n as u16;
         let new = self.can_open(c, key);
-        if !new && !t.again { return }
+        if !new && !t.again { return false }
         self.tell(Tell::Cue { cue: t.cue, at });
-        if !new { return }
+        if !new { return true }
         let day = self.day();
         self.change(c, |k| { k.opened.insert(key, day); });
         if !t.says.is_empty() { self.tell(Tell::Speech { at: at + Vec3::Y * 0.7, words: t.says.into() }) }
@@ -286,6 +286,7 @@ impl Game {
         let large = self.places.chunk(c).finds.get(n).map(|f| f.what).filter(|f| f.large());
         if let Some(f) = large { self.tell(Tell::Paid { tokens: 12, learned: 50.0 + 8.0 * level, words: f.facts().name.into() }) }
         for g in t.gives { self.gives(who, *g, c, at) }
+        true
     }
 
     /// Whoever is at a large one that still has something to give has enough to do: nothing else comes for them.

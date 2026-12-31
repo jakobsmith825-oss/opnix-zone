@@ -56,6 +56,8 @@ pub fn stands_before(g: &mut Game, spot: Spot) -> bool {
             g.step(&i);
             let i = looks_at(g, aim);
             g.step(&i);
+            // What is in a thing comes first, and what the thing is after that.
+            if let Some(Thing::Hold(c, n)) = g.prompt().map(|p| p.what) && t.foot.distance(g.hero.at) < 2.5 { let day = g.day(); g.places.changed.entry(c).or_default().opened.insert(n, day); g.step(&i); }
             if g.prompt().is_some_and(|p| p.what == Thing::Touch(spot.0, spot.1)) { return true }
         }
     }
