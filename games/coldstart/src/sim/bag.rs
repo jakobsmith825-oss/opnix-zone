@@ -66,6 +66,11 @@ impl Item {
     pub fn wear(&self) -> f32 {
         match self { Item::Gun { wear, .. } | Item::Blade { wear, .. } | Item::Plate { wear, .. } => *wear, Item::Core { .. } | Item::Fit { .. } => 0.0 }
     }
+    /// Brings what is counted in it to where it can be: it may come from a file, or from a stranger.
+    pub fn put_right(&mut self) {
+        if let Some(w) = self.wear_mut() { *w = if w.is_finite() { w.clamp(0.0, WORN_OUT) } else { 0.0 } }
+        if let Item::Gun { seed, loaded, .. } = self { *loaded = (*loaded).min(seed.build().stats.mag) }
+    }
     pub fn wear_mut(&mut self) -> Option<&mut f32> {
         match self { Item::Gun { wear, .. } | Item::Blade { wear, .. } | Item::Plate { wear, .. } => Some(wear), Item::Core { .. } | Item::Fit { .. } => None }
     }
@@ -145,6 +150,12 @@ impl Bag {
     pub fn is_full(&self) -> bool {
         self.items.len() >= THINGS
     }
+    /// Puts back what was somebody's already, whether there is room for it or not.
+    pub fn put_back(&mut self, heap: Heap) {
+        if self.heaps.len() < KINDS { self.heaps.resize(KINDS, 0) }
+        let slot = &mut self.heaps[heap.what as usize];
+        *slot = slot.saturating_add(heap.many);
+    }
     /// Puts it in, and returns how much did not fit.
     pub fn put(&mut self, heap: Heap) -> u16 {
         self.heaps.resize(KINDS, 0);
@@ -162,7 +173,8 @@ impl Bag {
             return false;
         }
         for h in cost {
-            self.heaps[h.what as usize] -= h.many;
+            // A bag that was written before there was such a thing has no place for it.
+            if let Some(n) = self.heaps.get_mut(h.what as usize) { *n -= h.many }
         }
         true
     }

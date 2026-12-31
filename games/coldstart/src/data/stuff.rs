@@ -97,8 +97,8 @@ static FACTS: [Facts; KINDS] = [
     of("FIREBOMB", "A BOTTLE, A RAG. THE FLOOR BURNS.", Thrown, 0.4, 9, Paint::Spark),
     of("PIPE BOMB", "SHORT FUSE.", Thrown, 0.5, 11, Paint::Iron),
     of("MUSIC BOX", "WIND IT AND THROW IT. THEY ALL REMEMBER THE TUNE.", Thrown, 0.4, 12, Paint::Gold),
-    of("TOKEN", "TRAM TOKENS. EVERYBODY STILL TAKES THEM.", Money, 0.0, 1, Paint::Gold),
-    of("EMBER", "A PIECE OF THE SUN. TAKE IT HOME TO THE GREAT FIRE. EVERYTHING WILL SEE YOU.", Sun, 3.0, 0, Paint::Spark),
+    of("TOKENS", "TRAM TOKENS. EVERYBODY STILL TAKES THEM.", Money, 0.0, 1, Paint::Gold),
+    of("EMBER", "A PIECE OF THE SUN FOR THE GREAT FIRE. EVERYTHING SEES YOU.", Sun, 3.0, 0, Paint::Spark),
 ];
 
 impl Stuff {
@@ -218,7 +218,7 @@ mod tests {
         for (i, s) in Stuff::ALL.iter().enumerate() {
             assert_eq!(*s as usize, i);
         }
-        assert_eq!(Stuff::Token.name(), "TOKEN");
+        assert_eq!(Stuff::Token.name(), "TOKENS");
         assert_eq!(Stuff::Stew.facts().sort, Sort::Meal);
     }
 

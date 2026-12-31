@@ -667,7 +667,7 @@ impl Game {
             }
             Tell::Pot(p) => self.pot = p,
             Tell::Rolled(r) => {
-                if r.winner == Some(self.me) { self.hero.life.bag.put(heap(Stuff::Token, r.pot)); }
+                if r.winner == Some(self.me) { self.pockets(&[heap(Stuff::Token, r.pot)]) }
                 self.news.push(News::CueAt(Cue::Rolls, r.at));
                 self.news.push(News::Rolled { won: r.throws.iter().any(|t| t.0 == Some(self.me)).then_some(r.winner == Some(self.me)), pot: r.pot, at: r.at });
                 self.rolled = Some((r, 0.0));

@@ -78,8 +78,6 @@ pub struct Director {
     pub wounded: Vec<(u32, Vec3)>,
     /// Seconds each of [`Game::events`] has waited for somebody.
     waited: HashMap<u32, f32>,
-    /// The last errands somebody brought something for, and what: whoever brings it a moment later keeps theirs.
-    pub fetched: Vec<(u32, crate::data::stuff::Heap)>,
     /// Seconds to the next star, and to the next knock on a quiet night.
     next_star: f32,
 }

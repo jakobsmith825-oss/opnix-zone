@@ -24,6 +24,8 @@ use std::f32::consts::TAU;
 const FINE: f32 = 32.0;
 /// How many can be kept in mind.
 pub const MOST_QUESTS: usize = 6;
+/// Of how many it is known what was brought, for whoever comes with the same a moment later.
+const BROUGHT_MOST: usize = 12;
 
 /// What one comes down to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,17 +340,15 @@ impl Game {
     }
 
     pub(super) fn hand_in(&mut self, who: Who, id: u32) {
-        /// How many of them are remembered.
-        const LAST: usize = 8;
         let Some(q) = self.quests.iter().find(|q| q.id == id) else {
-            // Two brought it at once, and each has paid.
-            if let Some((_, h)) = self.director.fetched.iter().find(|f| f.0 == id).copied() { self.tell_one(who, Tell::Refund(vec![h])) }
+            // Two brought it at once, and each has given it out of their hands.
+            if let Some((_, h)) = self.brought.iter().find(|b| b.0 == id).copied() { self.tell_one(who, Tell::Refund(vec![h])) }
             return;
         };
         if let Errand::Fetch(h) = q.what {
             // What was handed over has been paid by whoever brought it; only the world is told.
-            if self.director.fetched.len() >= LAST { self.director.fetched.remove(0); }
-            self.director.fetched.push((id, h));
+            if self.brought.len() >= BROUGHT_MOST { self.brought.remove(0); }
+            self.brought.push((id, h));
             self.finish(id, who);
         }
     }

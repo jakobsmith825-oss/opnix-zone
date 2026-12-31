@@ -3,7 +3,7 @@
 
 use super::{
     bag::Item,
-    body::{Hand, Input, xz},
+    body::{Do, Hand, Input, xz},
     car::{PARTS, fix_price},
     chunk::{Job, Station},
     foe::Side,
@@ -70,6 +70,8 @@ pub struct Prompt {
 #[derive(Clone, Debug)]
 pub struct Task {
     pub job: Doing,
+    /// Which thing it is about, when it is one: it may be put elsewhere meanwhile, or given away.
+    thing: Option<u64>,
     /// Where the needle is, from 0 to 1, and which way it goes.
     pub needle: f32,
     way: f32,
@@ -133,6 +135,16 @@ const MEETS_FROM: f32 = 3.2;
 
 /// What is said to whoever can carry no more things.
 pub const BAG_FULL: &str = "YOUR BAG IS FULL. SELL OR STORE SOMETHING.";
+
+/// The most a trader asks for one thing: as many tokens as anybody can carry.
+pub const ASKS_MOST: u32 = 9999;
+/// What somebody wants for coming along.
+pub const HIRE: u16 = 60;
+/// Cans that go into a tank at a time, and litres left in it below which it counts as full.
+const POURS: u16 = 10;
+const TANK_FULL: f32 = 0.5;
+/// How good a part, or a tool, has to be for nothing to be left to mend.
+const AS_NEW: f32 = 0.995;
 
 /// What a trader gives for so much of something. Less than it costs to make it again from what they sell:
 /// nobody gets rich between two counters.
@@ -324,7 +336,8 @@ impl Game {
             Thing::Mate(who) => { self.share_rounds(who); 0.0 }
             Thing::Gate(chunk, gate) => {
                 let Some(g) = self.places.made.get(&chunk).map(|k| k.gates[usize::from(gate)]) else { return 0.0 };
-                if !self.pay(&[board_price(!g.door)]) { self.lack(&[board_price(!g.door)]); return 0.0 }
+                if self.places.shut(chunk, gate).boards >= BOARDS { self.toast("NO MORE BOARDS GO ON IT"); self.cue(Cue::Deny); return 0.0 }
+                if !self.pay(&[board_price(!g.door)]) { self.lack_beside(&[board_price(!g.door)]); return 0.0 }
                 let health = BOARD_HEALTH * (1.0 + self.hero.perk(Perk::Carpenter)) * (1.0 + 0.05 * self.hero.skill(Skill::Homes));
                 self.ask(Ask::Board { chunk, gate, health });
                 self.learn(Skill::Homes, 4.0);
@@ -338,9 +351,16 @@ impl Game {
         }
     }
 
+    /// Says how much more it takes than they carry.
     pub(super) fn lack(&mut self, cost: &[Heap]) {
-        let bag = &self.hero.life.bag;
-        let short: Vec<String> = cost.iter().filter(|h| bag.has(h.what) < h.many).map(|h| format!("{} {}", h.many - bag.has(h.what), h.what.name())).collect();
+        self.lacks(cost, |g, s| g.hero.life.bag.has(s));
+    }
+    /// The same for what is also paid out of the chests beside.
+    pub(super) fn lack_beside(&mut self, cost: &[Heap]) {
+        self.lacks(cost, Self::to_hand);
+    }
+    fn lacks(&mut self, cost: &[Heap], has: impl Fn(&Self, Stuff) -> u16) {
+        let short: Vec<String> = cost.iter().filter_map(|h| { let more = h.many.saturating_sub(has(self, h.what)); (more > 0).then(|| format!("{more} {}", h.what.name())) }).collect();
         self.toast(format!("YOU NEED {} MORE", short.join(", ")));
         self.cue(Cue::Deny);
     }
@@ -373,6 +393,8 @@ impl Game {
                 self.ask(Ask::Answer { event });
             }
             Thing::Meet(id, n) => self.uses_meeting(id, n),
+            // With a full bag there is still an empty hand, or no coat yet.
+            Thing::Drop(id) if self.hero.life.bag.is_full() && self.drops.iter().find(|d| d.id == id).is_some_and(|d| if let Loot::Item(i) = d.what { self.place_of(&i).is_some_and(|s| self.worn(s).is_none()) } else { false }) => self.swap_for(id),
             Thing::Drop(id) => if self.hero.life.bag.is_full() { self.toast(BAG_FULL); self.cue(Cue::Deny) } else { self.ask(Ask::Grab { id }) },
             Thing::Page(chunk, page) => self.ask(Ask::Page { chunk, page }),
             Thing::Mess(chunk, mess) => {
@@ -380,8 +402,8 @@ impl Game {
                 self.learn(Skill::Homes, 6.0);
                 self.cue(Cue::StepWood);
                 let what = [Stuff::Scrap, Stuff::Cloth, Stuff::Wood][self.rng.below(3)];
-                let left = self.hero.life.bag.put(heap(what, 1));
-                if left == 0 { self.news.push(News::Got(Loot::Heap(heap(what, 1)))) }
+                self.pockets(&[heap(what, 1)]);
+                self.news.push(News::Got(Loot::Heap(heap(what, 1))));
                 let left = self.places.made.get(&chunk).map_or(0, |k| k.mess.len()) - self.places.changed.get(&chunk).map_or(0, |k| k.cleared.len());
                 if left == 0 { self.toast("SPOTLESS. IT LOOKS LIKE SOMEBODY LIVES HERE."); self.grow(60.0); self.cue(Cue::Good) }
             }
@@ -474,6 +496,10 @@ impl Game {
     // ---- A steady hand ----
 
     pub fn begin(&mut self, job: Doing) {
+        // Nobody works for nothing: what stands in the way is said before, and not after.
+        let price = match job { Doing::Fix(_, part) => Some(fix_price(usize::from(part))), Doing::Mend(_) => Some(MENDS_WITH), _ => None };
+        if let Some(why) = self.is_whole_already(job) { self.toast(why); self.cue(Cue::Deny); return }
+        if let Some(p) = price && !self.affords(&[p]) { self.lack_beside(&[p]); return }
         let h = &self.hero;
         let (skill, need, allowed, room) = match job {
             Doing::Lock(c, _) => (h.skill(Skill::Scavenging), 3 + self.places.made.get(&c).map_or(0, |k| k.level / 6).min(2), 3, 0.15 * (1.0 + h.perk(Perk::Locksmith))),
@@ -485,11 +511,26 @@ impl Game {
             Doing::Dig(_) => (h.skill(Skill::Scavenging), 4, 9, 0.24),
         };
         let room = (room * (1.0 + 0.03 * skill)).min(0.42);
-        let mut t = Task { job, needle: 0.0, way: 1.0, pace: 0.85, spot: 0.5, room, hits: 0, need, misses: 0, allowed, since: 9.0, good: false };
+        let thing = if let Doing::Mend(s) = job { self.worn(s).map(Item::tag) } else { None };
+        let mut t = Task { job, thing, needle: 0.0, way: 1.0, pace: 0.85, spot: 0.5, room, hits: 0, need, misses: 0, allowed, since: 9.0, good: false };
         t.spot = self.rng.range(0.25, 0.8);
         self.hero.vel = Vec3::ZERO;
         self.task = Some(t);
         self.cue(Cue::Click);
+    }
+
+    /// Why there is nothing to mend there, if there is not.
+    fn is_whole_already(&self, job: Doing) -> Option<&'static str> {
+        match job {
+            Doing::Fix(car, part) => match self.cars.iter().find(|c| c.id == car) { None => Some("IT IS NOT HERE ANY MORE"), Some(c) => c.parts.get(usize::from(part)).is_none_or(|p| *p >= AS_NEW).then_some("NOTHING IS WRONG WITH THAT") },
+            Doing::Mend(s) => match self.worn(s) { None => Some("IT IS NOT HERE ANY MORE"), Some(i) => (i.wear() <= 1.0 - AS_NEW).then_some("IT IS AS GOOD AS NEW") },
+            _ => None,
+        }
+    }
+    /// Where that thing is now: in its place, or somewhere else on them.
+    fn slot_of(&self, was: Slot, tag: u64) -> Option<Slot> {
+        let is = |s: &Slot| self.worn(*s).is_some_and(|i| i.tag() == tag);
+        [was, Slot::Gun(0), Slot::Gun(1), Slot::Blade, Slot::Plate].into_iter().chain((0..self.hero.life.bag.items.len()).map(Slot::Bag)).find(is)
     }
 
     fn task_step(&mut self, input: &Input, dt: f32) {
@@ -536,7 +577,8 @@ impl Game {
             Doing::Lock(c, n) => { self.learn(Skill::Scavenging, 16.0); self.search(c, n) }
             Doing::Fix(car, part) => {
                 let cost = fix_price(usize::from(part));
-                if !self.pay(&[cost]) { self.lack(&[cost]); return }
+                if let Some(why) = self.is_whole_already(t.job) { self.toast(why); self.cue(Cue::Deny); return }
+                if !self.pay(&[cost]) { self.lack_beside(&[cost]); return }
                 self.learn(Skill::Engines, 18.0);
                 let by = (0.3 + 0.03 * self.hero.skill(Skill::Engines)) * (0.7 + 0.5 * well);
                 self.ask(Ask::Fix { car, part, by });
@@ -544,8 +586,8 @@ impl Game {
             }
             Doing::Make(n) => self.make_it(n, well),
             Doing::Mend(slot) => {
-                let cost = [heap(Stuff::Scrap, 2)];
-                if !self.pay(&cost) { self.lack(&cost); return }
+                let Some(slot) = t.thing.and_then(|tag| self.slot_of(slot, tag)) else { self.toast("IT IS NOT HERE ANY MORE"); self.cue(Cue::Deny); return };
+                if !self.pay(&[MENDS_WITH]) { self.lack_beside(&[MENDS_WITH]); return }
                 let by = 0.35 + 0.35 * well + 0.02 * self.hero.skill(Skill::Craft);
                 if let Some(w) = self.worn_mut(slot).and_then(Item::wear_mut) { *w = (*w - by).max(0.0) }
                 self.learn(Skill::Craft, 9.0);
@@ -635,6 +677,9 @@ impl Game {
             return;
         }
         let i = l.bag.items.remove(n);
+        // A blow is struck with what it was begun with, or not at all.
+        if matches!(i, Item::Gun { .. } | Item::Blade { .. }) && matches!(self.hero.now, Do::Strike { .. }) { self.hero.begin(Do::Stand) }
+        let l = &mut self.hero.life;
         let old = match i {
             Item::Gun { .. } => l.guns[usize::from(hand.min(1))].replace(i),
             Item::Blade { .. } => Some(std::mem::replace(&mut l.blade, i)),
@@ -643,9 +688,8 @@ impl Game {
             Item::Fit { .. } => None,
         };
         if let Some(o) = old { l.bag.items.insert(n.min(l.bag.items.len()), o) }
-        if matches!(i, Item::Gun { .. }) { l.hand = Hand::Gun(hand.min(1)) }
+        if matches!(i, Item::Gun { .. }) { l.hand = Hand::Gun(hand.min(1)); self.hero.arms.other_gun() }
         self.hero.dress();
-        self.hero.arms.reload = None;
         self.cue(Cue::Swap);
     }
 
@@ -658,7 +702,7 @@ impl Game {
     pub fn toss(&mut self, n: usize) {
         let Some(item) = self.take_out(n) else { return };
         let vel = self.hero.dir() * 4.0 + Vec3::Y * 2.0;
-        let at = self.hero.eye() + self.hero.dir() * 0.4;
+        let at = self.before_a_wall(self.hero.eye() + self.hero.dir() * 0.4);
         self.ask(Ask::Toss { at, vel, item });
         self.cue(Cue::Whoosh);
     }
@@ -668,21 +712,31 @@ impl Game {
         if many == 0 { self.cue(Cue::Deny); return }
         self.hero.life.bag.pay(&[heap(what, many)]);
         let at = self.hero.eye() + self.hero.dir() * 2.6;
-        let at = if self.places.sees(self.hero.eye(), at) { at } else { self.hero.at + Vec3::Y };
+        let at = self.before_a_wall(at);
         self.ask(Ask::Leave { at, heaps: vec![heap(what, many)] });
         self.cue(Cue::Whoosh);
     }
     /// Takes something apart.
     pub fn scrap(&mut self, n: usize) {
-        // What hangs on a gun is worth keeping.
+        if self.is_to_stay(n) { return }
+        // What hangs on a gun is worth keeping, and so are the rounds in it.
         self.strip(Slot::Bag(n));
         let Some(item) = self.take_out(n) else { return };
         let more = 1.0 + 0.5 * self.hero.perk(Perk::Tinkerer);
-        for h in item.scrap() { self.hero.life.bag.put(heap(h.what, (f32::from(h.many) * more) as u16)); }
+        let mut left: Vec<Heap> = item.scrap().into_iter().map(|h| heap(h.what, (f32::from(h.many) * more) as u16)).collect();
+        if let Item::Gun { seed, loaded, .. } = item { left.push(heap(seed.build().ammo, loaded)) }
+        self.pockets(&left);
         self.learn(Skill::Craft, 6.0);
         self.cue(Cue::Break);
     }
-    /// Gives something to whoever stands nearest.
+    /// Whether that is marked to be kept, which is said.
+    fn is_to_stay(&mut self, n: usize) -> bool {
+        let b = &self.hero.life.bag;
+        let stays = b.items.get(n).is_some_and(|i| b.is_kept(i));
+        if stays { self.toast("YOU MARKED THAT TO KEEP"); self.cue(Cue::Deny) }
+        stays
+    }
+    /// Learns one of the perks, if there is a point to spend.
     pub fn choose_perk(&mut self, p: Perk) -> bool {
         let l = &mut self.hero.life;
         if l.points == 0 || l.perks.contains(&p) { self.cue(Cue::Deny); return false }
@@ -709,8 +763,8 @@ impl Game {
             Job::Keeper => self.opens(Page::Quests(p.at)),
             Job::Friend => {
                 let friends = self.foes.iter().filter(|f| f.side == Side::Friend).count();
-                if friends >= 2 { self.toast("YOU HAVE ALL THE COMPANY YOU CAN LOOK AFTER"); return }
-                let cost = [heap(Stuff::Token, 60)];
+                if friends >= super::fair::FRIENDS { self.toast("YOU HAVE ALL THE COMPANY YOU CAN LOOK AFTER"); return }
+                let cost = [heap(Stuff::Token, HIRE)];
                 if !self.hero.life.bag.pay(&cost) { self.lack(&cost); return }
                 self.ask(Ask::Hire { at: p.at, name: p.name });
             }
@@ -730,7 +784,7 @@ impl Game {
             for i in 0..THINGS {
                 let t = thing(&mut rng, level, 1.6 + 0.2 * f32::from(self.fire_step()), if i == 0 { Rare::Fine } else { Rare::Plain }, match i { 0..=3 => Some(0), 4 => Some(1), 5 => Some(2), _ => Some(4) });
                 let sold = self.bought.get(&(chunk.x, chunk.y, person * 16 + i)) == Some(&self.day());
-                if !sold { out.push((Loot::Item(t), t.worth() * 3)) }
+                if !sold { out.push((Loot::Item(t), (t.worth() * 3).min(ASKS_MOST))) }
             }
         }
         out
@@ -739,7 +793,11 @@ impl Game {
     pub fn buy(&mut self, chunk: IVec2, person: u16, n: usize) {
         let stock = self.stock(chunk, person);
         let Some((l, cost)) = stock.get(n).copied() else { return };
-        let cost = [heap(Stuff::Token, cost.min(60_000) as u16)];
+        // Before anything is paid: it would only lie on the floor.
+        let bag = &self.hero.life.bag;
+        let full = match l { Loot::Item(_) => bag.is_full().then(|| BAG_FULL.into()), Loot::Heap(h) => (bag.room(h.what) < h.many).then(|| format!("YOU CANNOT CARRY MORE {}", h.what.name())) };
+        if let Some(why) = full { self.toast(why); self.cue(Cue::Deny); return }
+        let cost = [heap(Stuff::Token, cost.min(ASKS_MOST) as u16)];
         if !self.hero.life.bag.pay(&cost) { self.lack(&cost); return }
         if let Loot::Item(_) = l {
             // Which of them it was: the same list, with what is gone left in.
@@ -756,16 +814,27 @@ impl Game {
         self.cue(Cue::Coin);
         self.got(l, Came::Made);
     }
-    pub fn sell(&mut self, n: usize) {
-        let Some(i) = self.take_out(n) else { return };
-        self.hero.life.bag.put(heap(Stuff::Token, item_fetches(&i)));
+    /// Sells a thing, and says whether it did.
+    pub fn sell(&mut self, n: usize) -> bool {
+        let Some(pays) = self.hero.life.bag.items.get(n).map(item_fetches) else { return false };
+        if self.is_to_stay(n) || !self.can_take_pay(pays) { return false }
+        self.hero.life.bag.items.remove(n);
+        self.hero.life.bag.put(heap(Stuff::Token, pays));
         self.cue(Cue::Coin);
+        true
+    }
+    /// Nobody sells anything for tokens they cannot carry.
+    fn can_take_pay(&mut self, pays: u16) -> bool {
+        let can = self.hero.life.bag.room(Stuff::Token) >= pays;
+        if !can { self.toast("YOU CANNOT CARRY MORE TOKENS"); self.cue(Cue::Deny) }
+        can
     }
     pub fn sell_heap(&mut self, what: Stuff, many: u16) {
         let many = many.min(self.hero.life.bag.has(what));
         if many == 0 || what == Stuff::Token { self.cue(Cue::Deny); return }
         let pays = heap_fetches(what, many);
         if pays == 0 { self.toast(if what.facts().worth == 0 { "NOBODY HERE WOULD TOUCH IT" } else { "NOT WORTH A TOKEN. BRING MORE OF IT." }); self.cue(Cue::Deny); return }
+        if !self.can_take_pay(pays) { return }
         self.hero.life.bag.pay(&[heap(what, many)]);
         self.hero.life.bag.put(heap(Stuff::Token, pays));
         self.cue(Cue::Coin);
@@ -776,6 +845,7 @@ impl Game {
     }
     pub fn take_lesson(&mut self, s: Skill) {
         let Some(cost) = self.lesson() else { self.toast("ENOUGH FOR ONE DAY"); self.cue(Cue::Deny); return };
+        if self.hero.life.skills[s as usize].0 >= crate::data::skills::SKILL_MOST { self.toast("THERE IS NOTHING LEFT TO TEACH YOU ABOUT THAT"); self.cue(Cue::Deny); return }
         if !self.hero.life.bag.pay(&[heap(Stuff::Token, cost)]) { self.lack(&[heap(Stuff::Token, cost)]); return }
         self.taught = self.day() + 1;
         let by = crate::data::skills::skill_next(self.hero.life.skills[s as usize].0) * 0.8;
@@ -790,18 +860,39 @@ impl Game {
     }
     pub fn service(&mut self, car: u32) {
         let Some(cost) = self.service_price(car) else { return };
+        if self.cars.iter().any(|c| c.id == car && c.parts.iter().all(|p| *p >= AS_NEW) && c.kind.facts().tank - c.fuel < TANK_FULL) { self.toast("NOTHING IS WRONG WITH IT"); self.cue(Cue::Deny); return }
         if !self.hero.life.bag.pay(&[heap(Stuff::Token, cost)]) { self.lack(&[heap(Stuff::Token, cost)]); return }
         self.ask(Ask::Service { car });
         self.cue(Cue::Good);
     }
     pub fn refuel(&mut self, car: u32) {
-        let Some(room) = self.cars.iter().find(|c| c.id == car).map(|c| (c.kind.facts().tank - c.fuel - LAST_DROP).ceil().max(0.0) as u16) else { return };
-        if room == 0 { self.toast("THE TANK IS FULL"); self.cue(Cue::Deny); return }
-        let have = self.hero.life.bag.has(Stuff::Fuel).min(10).min(room);
+        let Some(room) = self.cars.iter().find(|c| c.id == car).map(|c| c.kind.facts().tank - c.fuel) else { return };
+        if room < TANK_FULL { self.toast("THE TANK IS FULL"); self.cue(Cue::Deny); return }
+        let have = self.hero.life.bag.has(Stuff::Fuel).min(POURS).min((room - TANK_FULL).ceil() as u16);
         if have == 0 { self.lack(&[heap(Stuff::Fuel, 1)]); return }
         self.hero.life.bag.pay(&[heap(Stuff::Fuel, have)]);
         self.ask(Ask::Refuel { car, litres: f32::from(have) });
         self.cue(Cue::Splash);
+    }
+
+    /// Mends a part. Whoever was too late has what it took back.
+    pub(super) fn fixed(&mut self, who: Who, car: u32, part: u8, by: f32) {
+        let part = usize::from(part);
+        let broken = self.cars.iter_mut().find(|c| c.id == car).and_then(|c| { c.used = true; c.parts.get_mut(part) }).filter(|p| **p < 1.0);
+        if let Some(p) = broken { *p = (*p + by).min(1.0) } else { self.tell_one(who, Tell::Refund(vec![fix_price(part)])) }
+        self.show_car(car);
+    }
+    /// Fills it up. Cans that are not needed any more go back unopened.
+    pub(super) fn filled(&mut self, who: Who, car: u32, litres: f32) {
+        let mut left = litres;
+        if let Some(c) = self.cars.iter_mut().find(|c| c.id == car) {
+            c.used = true;
+            let goes_in = litres.min(c.kind.facts().tank - c.fuel).max(0.0);
+            c.fuel += goes_in;
+            left -= goes_in;
+        }
+        if left >= 1.0 { self.tell_one(who, Tell::Refund(vec![heap(Stuff::Fuel, left as u16)])) }
+        self.show_car(car);
     }
 
     // ---- Doors, boards and what is put up. On the machine that keeps the world ----
@@ -884,20 +975,35 @@ impl Game {
             Works::Floor => floor + 0.12,
             _ => floor,
         };
-        let same = |p: &Placed| p.what == what && p.at.distance(at) < 0.3 && p.turn % 2 == turn % 2;
-        let taken = self.places.changed.values().flat_map(|k| &k.placed).filter(|p| p.at.distance(at) < 3.0).any(|p| same(p) || (!structural && !matches!(p.what, Works::Floor | Works::Roof | Works::Rug) && p.at.distance(at) < 0.6));
+        let taken = self.places.changed.values().flat_map(|k| &k.placed).filter(|p| p.at.distance(at) < 3.0).any(|p| same_place(p, what, at, turn) || (!structural && !matches!(p.what, Works::Floor | Works::Roof | Works::Rug) && p.at.distance(at) < 0.6));
         let half = if turn.is_multiple_of(2) { (f.half[0], f.half[2]) } else { (f.half[2], f.half[0]) };
         let (dx, dz) = (h.at.x - at.x, h.at.z - at.z);
         let on_me = f.solid && dx.abs() < half.0 + 0.3 && dz.abs() < half.1 + 0.3 && !matches!(what, Works::Floor | Works::Roof);
+        // Nor on somebody else, nor through a car.
+        let stands_up = f.solid && !matches!(what, Works::Floor | Works::Roof);
+        let over = |p: Vec3, wide: f32, high: f32| stands_up && (p.x - at.x).abs() < half.0 + wide && (p.z - at.z).abs() < half.1 + wide && p.y < at.y + 2.0 * f.half[1] && p.y + high > at.y + STEPS_OVER;
+        let on_them = self.mates.iter().any(|m| over(m.at, BODY_WIDE, BODY_HIGH)) || self.places.at(at).is_some_and(|k| k.people.iter().any(|p| over(p.at, BODY_WIDE, BODY_HIGH)));
+        let on_car = stands_up && self.cars.iter().any(|c| {
+            let (to, c_half) = (at + Vec3::Y * f.half[1] - c.at, c.half());
+            // How far it is from the middle of the car, along it and across.
+            let (ahead, d) = (super::body::flat(c.yaw), xz(to));
+            let (along, across) = (d.dot(ahead).abs(), d.dot(glam::Vec2::new(-ahead.y, ahead.x)).abs());
+            let reach = |way: glam::Vec2| way.x.abs() * half.0 + way.y.abs() * half.1;
+            along < c_half.z + reach(ahead) && across < c_half.x + reach(glam::Vec2::new(-ahead.y, ahead.x)) && to.y.abs() < c_half.y * 2.0 + f.half[1]
+        });
+        // What is put down by hand is put where one can reach, and not behind a wall.
+        let eye = h.eye();
+        let in_reach = structural || [STEPS_OVER, 2.0 * f.half[1]].iter().any(|y| self.places.sees(eye, at + Vec3::Y * y.max(STEPS_OVER)));
         let room = structural || self.places.blocked(at + Vec3::Y * 0.35, half.0.min(half.1).min(0.4), 0.5).is_none();
-        (at, !taken && !on_me && room && (at.y - h.at.y).abs() < 3.4)
+        (at, !taken && !on_me && !on_them && !on_car && in_reach && room && (at.y - h.at.y).abs() < 3.4)
     }
 
     /// Puts it up.
     pub fn put_up(&mut self, what: Works, turn: u8) -> bool {
         let (at, room) = self.would_stand(what, turn);
+        if self.hero.down.is_some() || self.hero.seat.is_some() { self.toast(if self.hero.seat.is_some() { "GET OUT FIRST" } else { "NOT WHILE YOU ARE DOWN" }); self.cue(Cue::Deny); return false }
         if !room { self.toast("NO ROOM FOR IT THERE"); self.cue(Cue::Deny); return false }
-        if !self.pay(what.facts().takes) { self.lack(what.facts().takes); return false }
+        if !self.pay(what.facts().takes) { self.lack_beside(what.facts().takes); return false }
         self.ask(Ask::Place { what, at, turn });
         self.learn(Skill::Homes, 5.0 + what.facts().takes.iter().map(|h| f32::from(h.many)).sum::<f32>() * 0.6);
         true
@@ -907,7 +1013,13 @@ impl Game {
         let c = chunk_of(at);
         let f = what.facts();
         let full = self.places.changed.get(&c).is_some_and(|k| k.placed.len() >= 400);
-        if full || !at.is_finite() { self.tell_one(who, Tell::Refund(f.takes.to_vec())); return }
+        // Two can put up the same in the same place at the same moment: one of them has it back.
+        let there = self.places.changed.get(&c).is_some_and(|k| k.placed.iter().any(|p| same_place(p, what, at, turn)));
+        if full || there || !at.is_finite() {
+            self.tell_one(who, Tell::Refund(f.takes.to_vec()));
+            self.tell_one(who, Tell::Toast(if there { "IT STANDS THERE ALREADY. YOU HAVE YOURS BACK." } else { "TOO MUCH STANDS HERE. YOU HAVE IT BACK." }.into()));
+            return;
+        }
         let id = self.new_id();
         let on = matches!(what, Works::Fire | Works::Lamp);
         self.change(c, |k| k.placed.push(Placed { id, what, at, turn: turn % 4, health: f.health, on, heaps: Vec::new(), items: Vec::new() }));
@@ -989,10 +1101,19 @@ impl Game {
     }
 }
 
+/// The same already stands there, and the same way round.
+fn same_place(p: &Placed, what: Works, at: Vec3, turn: u8) -> bool {
+    p.what == what && p.at.distance(at) < 0.3 && p.turn % 2 == turn % 2
+}
+/// Metres somebody is wide, to one side, and high; and how high above the floor something may be to be
+/// stepped over.
+const BODY_WIDE: f32 = 0.3;
+const BODY_HIGH: f32 = 1.75;
+const STEPS_OVER: f32 = 0.35;
+/// What it takes to clean and mend one thing.
+const MENDS_WITH: Heap = Heap { what: Stuff::Scrap, many: 2 };
 /// Metres from a turret in which a chest feeds it.
 const FEEDS: f32 = 12.0;
-/// Litres so few that nobody pours them.
-const LAST_DROP: f32 = 0.5;
 /// Metres one sees out of a window.
 const WINDOW_SHOWS: f32 = 40.0;
 /// Steps a stove stays warm after somebody cooked on it.

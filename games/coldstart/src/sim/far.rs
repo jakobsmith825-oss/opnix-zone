@@ -157,7 +157,7 @@ impl Hosting {
                 }
             }
             Up::Asks(all) => for a in all.into_iter().take(super::fair::ASKS) {
-                let held = super::fair::held_out(&a);
+                let held = super::fair::held_out(game, &a);
                 if let Some(a) = game.fair(who, a) { game.settle(who, a) } else { game.gives_back(who, held) }
             },
         }

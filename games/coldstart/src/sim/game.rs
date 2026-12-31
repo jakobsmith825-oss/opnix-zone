@@ -311,6 +311,8 @@ pub enum Tell {
     Shown { by: Who, what: Item },
     Seen { chunks: Vec<IVec2>, found: Vec<Known> },
     Keep(Keep, Vec<u16>, Vec<Item>),
+    /// Rounds somebody near found for everybody.
+    Shared(crate::data::stuff::Heap),
 }
 
 /// Who is who.
@@ -576,6 +578,10 @@ pub struct Game {
     /// The stove last cooked on, and until which step it stays warm.
     pub stove: Option<(Vec3, u64)>,
     trades: Vec<Traded>,
+    /// What there was no room for, and until which step that need not be said again.
+    pub(super) no_room: Vec<(Stuff, u64)>,
+    /// What was asked for lately and has been brought: whoever brings it a moment later has theirs back.
+    pub(super) brought: Vec<(u32, crate::data::stuff::Heap)>,
     pub met: u64,
     pub embers: u16,
     pub first_fell: bool,
@@ -587,6 +593,7 @@ pub struct Game {
     pub gave: bool,
     /// What lies there and is to be put on as soon as one has it.
     pub(super) wish: super::swaps::Wish,
+    pub(super) next_hand: super::swaps::Next,
     pub(super) pit_ember: u32,
     pub(super) pit_hurries: f32,
     /// From which step on each car, and the train, is heard to sound its horn again.
@@ -646,8 +653,8 @@ impl Game {
         let mut places = Places::new(save.seed);
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
-            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), encounters: Vec::new(), meets_changed: false, strolls: std::collections::HashMap::new(), pace: super::pace::Pace::default(), owed: save.owed, quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
-            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, drank: 0, stove: None, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
+            me: 0, keeps: true, places, hero: Hero::new({ let mut life = life; life.put_right(); life }, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), encounters: Vec::new(), meets_changed: false, pace: super::pace::Pace::default(), owed: save.owed, quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
+            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, drank: 0, stove: None, trades: Vec::new(), strolls: std::collections::HashMap::new(), no_room: Vec::new(), brought: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, next_hand: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         // Before anything is held against the most there can be.
         g.hero.hearth = g.hearth_health();
@@ -1223,9 +1230,9 @@ impl Game {
             Ask::Fetch { chest, heap, item } => self.fetch(who, chest, heap, item),
             Ask::Sit { car, seat } => self.sit(who, car, seat),
             Ask::Rise => self.rise(who),
-            Ask::Fix { car, part, by } => { if let Some(c) = self.cars.iter_mut().find(|c| c.id == car) { c.used = true; if let Some(p) = c.parts.get_mut(usize::from(part)) { *p = (*p + by).min(1.0) } } self.show_car(car) }
+            Ask::Fix { car, part, by } => self.fixed(who, car, part, by),
+            Ask::Refuel { car, litres } => self.filled(who, car, litres),
             Ask::Dent { car, part, by } => self.dent(car, part, by),
-            Ask::Refuel { car, litres } => { if let Some(c) = self.cars.iter_mut().find(|c| c.id == car) { c.used = true; c.fuel = (c.fuel + litres).min(c.kind.facts().tank) } self.show_car(car) }
             Ask::Service { car } => { if let Some(c) = self.cars.iter_mut().find(|c| c.id == car) { c.used = true; c.parts = [1.0; 4]; c.fuel = c.kind.facts().tank } self.show_car(car) }
             Ask::Answer { event } => self.answer(who, event),
             Ask::Meet { id, n, paid } => self.meets_used(who, id, n, paid),
@@ -1321,7 +1328,9 @@ impl Game {
             Tell::Gone(id) => self.drops.retain(|d| d.id != id),
             Tell::Give(l) => self.got(l, Came::Found),
             Tell::Back(l) => self.got(l, Came::Back),
-            Tell::Refund(heaps) => for h in heaps { self.hero.life.bag.put(h); },
+            Tell::Refund(heaps) => self.pockets(&heaps),
+            // It was never anybody's: whoever has their pockets full of it goes without.
+            Tell::Shared(h) => { self.hero.life.bag.put(h); }
             Tell::Quests(q, chapter) => (self.quests, self.chapter) = (q, chapter),
             Tell::Tale(n, beat) => self.tale(n, beat),
             Tell::Events(e) => self.events = e,
@@ -1334,7 +1343,7 @@ impl Game {
             Tell::Judge { foe, attack, at, way } => self.judge(foe, attack, at, way),
             Tell::Died { foe, at, kind, by, blade, level, again } => { self.somebody_died(foe, at, kind, by, blade); if !again { self.learns_from(at, kind, by, level) } },
             Tell::Paid { tokens, learned, words } => {
-                self.hero.life.bag.put(crate::data::stuff::heap(Stuff::Token, tokens));
+                self.pockets(&[crate::data::stuff::heap(Stuff::Token, tokens)]);
                 self.grow(learned);
                 self.cue(Cue::QuestDone);
                 self.news.push(News::Paid { tokens, words });

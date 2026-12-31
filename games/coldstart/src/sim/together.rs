@@ -342,6 +342,7 @@ impl Game {
     pub fn store_heap(&mut self, k: Keep, what: Stuff, many: u16) {
         let many = many.min(self.hero.life.bag.has(what));
         if many == 0 { self.cue(Cue::Deny); return }
+        if what.facts().sort == Sort::Sun { self.toast("NO CHEST HOLDS THAT. IT BELONGS IN THE GREAT FIRE."); self.cue(Cue::Deny); return }
         self.hero.life.bag.pay(&[heap(what, many)]);
         self.ask(Ask::Store { chest: k, heap: Some(heap(what, many)), item: None });
         self.cue(Cue::Swap);
@@ -357,10 +358,15 @@ impl Game {
     pub fn sell_junk(&mut self) {
         let all = self.junk();
         if all.is_empty() { self.toast("NOTHING IS MARKED AS JUNK"); self.cue(Cue::Deny); return }
-        let worth: u32 = all.iter().map(|n| u32::from(super::deeds::item_fetches(&self.hero.life.bag.items[*n]))).sum();
-        let many = all.len();
-        for n in all { self.sell(n) }
-        self.toast(format!("{many} SOLD FOR {worth} TOKENS"));
+        let (mut many, mut worth) = (0, 0);
+        for n in all {
+            let pays = u32::from(super::deeds::item_fetches(&self.hero.life.bag.items[n]));
+            // It has said why, and the next one would not go either.
+            if !self.sell(n) { break }
+            (many, worth) = (many + 1, worth + pays);
+        }
+        if many > 0 { self.toast(format!("{many} SOLD FOR {worth} TOKENS")) }
+        self.tidy();
     }
     pub fn scrap_junk(&mut self) {
         let all = self.junk();
@@ -368,13 +374,17 @@ impl Game {
         let many = all.len();
         for n in all { self.scrap(n) }
         self.toast(format!("{many} TAKEN APART"));
+        self.tidy();
     }
     /// Marks everything plain and lower than what is worn.
     pub fn mark_junk(&mut self) {
         let level = self.hero.life.level;
         let b = &mut self.hero.life.bag;
         let tags: Vec<u64> = b.items.iter().filter(|i| !matches!(i, super::bag::Item::Fit { .. }) && i.rare() == Rare::Plain && i.level() + 1 < level.max(2) && !b.kept.contains(&i.tag()) && !b.junk.contains(&i.tag())).map(Item::tag).collect();
+        let many = tags.len();
         b.junk.extend(tags);
+        self.toast(if many == 0 { "NOTHING ELSE IS PLAIN AND OLD ENOUGH".into() } else { format!("{many} MARKED AS JUNK") });
+        self.cue(if many == 0 { Cue::Deny } else { Cue::Click });
     }
     /// Forgets the marks of what is no longer there.
     pub fn tidy(&mut self) {
