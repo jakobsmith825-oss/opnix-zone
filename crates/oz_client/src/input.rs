@@ -561,7 +561,7 @@ fn drive_player(
     (placing, riding): (Res<crate::stations::Placement>, Res<crate::war::Riding>),
     (map, statics): (Res<Map>, Res<Statics>),
     mut steady: ResMut<Steady>,
-    (killcam, spectate): (Res<crate::killcam::KillCam>, Res<crate::spectate::Spectate>),
+    (killcam, spectate, going): (Res<crate::killcam::KillCam>, Res<crate::spectate::Spectate>, Res<crate::war::menu::Going>),
     (role, prediction, rules): (Res<NetRole>, Res<crate::predict::Prediction>, Res<Rules>),
     mut players: Query<(Entity, &Transform, &mut PlayerInput, &Arsenal, &Health, &mut Mover, &oz_sim::player::Player), With<LocalPlayer>>,
     mut body: Local<Body>,
@@ -587,6 +587,11 @@ fn drive_player(
     let watching = !health.alive() && killcam.holds_respawn();
     if input.watching != watching {
         input.watching = watching;
+    }
+    // In a battle one comes back when one says so.
+    let choosing = rules.battle && !health.alive() && !going.0;
+    if input.choosing != choosing {
+        input.choosing = choosing;
     }
     input.reload_mode = settings.reload_mode;
     if !arsenal.owns(usize::from(input.weapon)) {
