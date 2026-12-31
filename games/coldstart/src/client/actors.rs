@@ -63,6 +63,8 @@ pub struct Cast {
     pub(super) bodies: HashMap<u64, Body>,
     spin: HashMap<u32, f32>,
     doors: HashMap<(IVec2, u16), f32>,
+    /// Bodies that are on their way.
+    ahead: super::ahead::Ahead,
     /// What the things to come across have moved by.
     finds: finds::Kept,
     /// Who was hit: which way it was thrown, and how much of it is still felt.
@@ -421,7 +423,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
     let game: &Game = game;
     let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
     let seed = Some(game.places.world.seed);
-    if cast.seed != seed { *cast = Cast { seed, bodies: std::mem::take(&mut cast.bodies), ..Cast::default() } }
+    if cast.seed != seed { *cast = Cast { seed, bodies: std::mem::take(&mut cast.bodies), ahead: std::mem::take(&mut cast.ahead), ..Cast::default() } }
     let (cast, easel, meshes) = (&mut *cast, &mut *easel, &mut *meshes);
     shines.clear();
     beams.clear();
@@ -432,12 +434,14 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
 
     let part = oz_core::cost::part("  a:foes");
     // ---- Whoever is out there ----
+    cast.ahead.go_on(&game.foes, &mut cast.bodies, easel, meshes);
     for f in &game.foes {
         if !near(f.at, eye.far + 12.0) || !ahead(f.at, LIT_BEHIND) { continue }
         let facts = f.kind.facts();
         let person = f.side == Side::Friend && matches!(f.kind, Kind::Usher | Kind::Rustler);
         let look = f.id % bodies::LOOKS;
-        let looks = if person { key(("friend", look)) } else { key((f.kind, look)) };
+        let looks = super::ahead::looks_of(f);
+        if cast.ahead.waits(looks) { continue }
         let who = key(("foe", f.id));
         let g = cast.goes(who, rolling.foe(f), f.yaw, if facts.build == Build::Tripod { 0.9 } else { 2.9 / (facts.tall / 1.8).max(0.5) }, dt, now);
         let b = cast.bodies.entry(looks).or_insert_with(|| if person { bodies::person((look + 3) as u8, look + 2) } else { bodies::of(f.kind, look) });

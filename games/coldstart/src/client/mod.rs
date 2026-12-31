@@ -2,6 +2,7 @@
 //! whatever the screen does; everything here only watches them and draws.
 
 mod actors;
+mod ahead;
 mod bot;
 mod glide;
 mod chart;

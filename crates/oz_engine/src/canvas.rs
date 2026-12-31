@@ -193,14 +193,13 @@ impl Canvas {
         for c in text.chars() {
             let l = letter(c);
             for (row, bits) in l.rows.iter().enumerate() {
-                for column in 0..l.wide {
-                    if bits >> column & 1 == 1 {
-                        if size == 1 {
-                            self.dot(at + column, y + row as i32, ink);
-                        } else {
-                            self.rect(at + column * size, y + row as i32 * size, size, size, ink);
-                        }
-                    }
+                // What lies side by side is laid in one go: words are most of what is written in a fight.
+                let mut left = *bits;
+                while left != 0 {
+                    let from = left.trailing_zeros();
+                    let many = (left >> from).trailing_ones();
+                    self.rect(at + from as i32 * size, y + row as i32 * size, many as i32 * size, size, ink);
+                    left &= !(((1_u16 << many) - 1) << from) as u8;
                 }
             }
             at += (l.wide + 1) * size;
@@ -268,5 +267,22 @@ mod tests {
         c.rect(-9, -9, 400, 400, fade(BLUE, 0.5));
         assert_eq!(c.data.len(), 40 * 20 * 4);
         assert!(c.data.chunks(4).all(|p| p[3] > 0));
+    }
+
+    #[test]
+    fn letters_are_what_their_dots_are() {
+        for size in [1, 2, 3] {
+            let (mut c, mut dots) = (Canvas::default(), Canvas::default());
+            c.fit(90, 30);
+            dots.fit(90, 30);
+            let ink = fade(RED, 0.5);
+            c.text(-2, 3, size, ink, "WAX 8%?");
+            let mut at = -2;
+            for l in "WAX 8%?".chars().map(letter) {
+                for y in 0..8 * size { for x in 0..l.wide * size { if l.rows[(y / size) as usize] >> (x / size) & 1 == 1 { dots.dot(at + x, 3 + y, ink) } } }
+                at += (l.wide + 1) * size;
+            }
+            assert!(c.data == dots.data, "at size {size}");
+        }
     }
 }
