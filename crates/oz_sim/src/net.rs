@@ -48,7 +48,7 @@ use std::{
     time::Duration,
 };
 
-pub const PROTOCOL: u32 = 46;
+pub const PROTOCOL: u32 = 48;
 /// How long the host remembers someone who dropped, so they can reconnect into the same seat.
 pub const REJOIN_WINDOW: f32 = 600.0;
 /// How far behind the host's clock clients play back remote entities.
@@ -725,7 +725,7 @@ pub fn host_setup(rules: Rules, player_name: impl Into<String>, addr: &str, dedi
     host_setup_with(rules, player_name, addr, dedicated, board)
 }
 
-/// Message boards of one's own that join codes also go through; none unless set (see [`Boards::chosen`]).
+/// The message boards that join codes also go through (see [`Boards::chosen`]).
 pub fn default_board() -> Boards {
     Boards::chosen()
 }
@@ -870,6 +870,7 @@ pub fn poll_joining(time: Res<Time>, joining: Option<ResMut<Joining>>, mut pendi
         let router = joining.router.as_ref().and_then(|status| status.lock().ok().map(|s| s.clone()));
         let ours = oz_net::meet::candidates(client.local_port(), client.public_addr(), client.v6_addr(), router.as_ref());
         if client.public_addr().is_some() || joining.waited > 2.0 {
+            client.tell(&ours);
             rendezvous.set_ours(ours);
         }
         client.add_candidates(&rendezvous.host_addrs());
@@ -1006,6 +1007,7 @@ pub fn host_receive(
         link.rendezvous_timer = 1.0;
         let candidates = link.candidates();
         if let Some(rendezvous) = &link.rendezvous {
+            link.host.tell(&candidates);
             rendezvous.set_ours(candidates);
         }
     }
@@ -1138,6 +1140,8 @@ pub fn host_receive(
                     Some(seat) if selected.pvp && !selected.hunt => seat.team,
                     // Terrorist hunt: every human is on the squad.
                     _ if selected.hunt || !selected.pvp => 0,
+                    // In a battle friends fight side by side (bots are the rest of both sides).
+                    _ if selected.battle => crate::versus::team_with_friends(everyone.iter().filter(|(_, bot)| !bot).map(|(p, _)| p.team).chain(players.iter().map(|(_, p, ..)| p.team))),
                     _ => crate::versus::team_for_newcomer(everyone.iter().map(|(p, bot)| (p.team, bot)).chain(players.iter().map(|(_, p, ..)| (p.team, false)))),
                 };
                 let seat = Seat { id, name: name.clone(), team };

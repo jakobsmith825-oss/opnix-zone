@@ -69,6 +69,8 @@ pub struct Settings {
     pub minimap_size: u8,
     pub minimap_zoom: u8,
     pub minimap_heading: bool,
+    /// The compass along the top of a battlefield.
+    pub compass: bool,
     pub reduced_debris: bool,
     /// How much grows underfoot on the battlefields: 0 (nothing) to [`Settings::UNDERGROWTH`]'s last.
     pub undergrowth: u8,
@@ -151,6 +153,7 @@ impl Default for Settings {
             minimap_size: 1,
             minimap_zoom: 0,
             minimap_heading: false,
+            compass: true,
             reduced_debris: false,
             undergrowth: 2,
             crosshair: 0,
@@ -238,6 +241,7 @@ impl Settings {
                 "minimap_size" => s.minimap_size = value.parse::<u8>().unwrap_or(1).min(2),
                 "minimap_zoom" => s.minimap_zoom = value.parse::<u8>().unwrap_or(0).min(2),
                 "minimap_heading" => s.minimap_heading = flag,
+                "compass" => s.compass = flag,
                 "reduced_debris" => s.reduced_debris = flag,
                 "undergrowth" => s.undergrowth = value.parse::<u8>().unwrap_or(2).min(Self::UNDERGROWTH.len() as u8 - 1),
                 "crosshair" => s.crosshair = value.parse::<u8>().unwrap_or(0).min(3),
@@ -311,8 +315,8 @@ impl Settings {
         let text = text + &format!("camera_shake={}\nhead_bob={}\ndark_flashbangs={}\n", self.camera_shake, self.head_bob, self.dark_flashbangs);
         let text = text + &format!("aim_assist={}\nstick_curve={}\n", if self.aim_assist { "on" } else { "off" }, if self.dynamic_curve { "dynamic" } else { "standard" });
         let text = text + &format!("lobby_mode={}\nlobby_map={}\n", self.lobby_mode, self.lobby_map);
-        let text = text + &format!("minimap_size={}\nminimap_zoom={}\nminimap_heading={}\nhud_margin={}\nblue_gold_markers={}\n",
-            self.minimap_size, self.minimap_zoom, self.minimap_heading, self.hud_inset, self.blue_gold_markers);
+        let text = text + &format!("minimap_size={}\nminimap_zoom={}\nminimap_heading={}\ncompass={}\nhud_margin={}\nblue_gold_markers={}\n",
+            self.minimap_size, self.minimap_zoom, self.minimap_heading, self.compass, self.hud_inset, self.blue_gold_markers);
         let text = text + &format!(
             "move_deadzone={}\nlook_deadzone={}\ntoggle_aim={}\nvibration={}\nui_scale={}\nreduced_debris={}\nundergrowth={}\ncrosshair={}\n",
             self.move_deadzone, self.look_deadzone, self.toggle_aim, self.vibration, self.ui_scale, self.reduced_debris, self.undergrowth, self.crosshair,

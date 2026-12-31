@@ -86,7 +86,7 @@ fn text(size: f32, color: Color) -> impl Bundle {
 fn spawn(mut commands: Commands) {
     let across = |top: Val| Node { position_type: PositionType::Absolute, top, width: Val::Percent(100.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(4.0), ..default() };
     // Domination: A B C under the scores.
-    commands.spawn((MatchEntity, Part::Flags, across(Val::Px(48.0)), GlobalZIndex(crate::layers::MODE), Visibility::Hidden)).with_children(|top| {
+    commands.spawn((MatchEntity, Part::Flags, crate::compass::Below::screen(48.0), across(Val::Px(48.0)), GlobalZIndex(crate::layers::MODE), Visibility::Hidden)).with_children(|top| {
         top.spawn(Node { column_gap: Val::Px(10.0), ..default() }).with_children(|row| {
             for i in 0..FLAGS {
                 row.spawn((
@@ -103,7 +103,7 @@ fn spawn(mut commands: Commands) {
         });
     });
     // Search and destroy: who is up, the clock, the bomb.
-    commands.spawn((MatchEntity, Part::Round, across(Val::Px(48.0)), GlobalZIndex(crate::layers::MODE), Visibility::Hidden)).with_children(|top| {
+    commands.spawn((MatchEntity, Part::Round, crate::compass::Below::screen(48.0), across(Val::Px(48.0)), GlobalZIndex(crate::layers::MODE), Visibility::Hidden)).with_children(|top| {
         top.spawn(Node { column_gap: Val::Px(14.0), align_items: AlignItems::Center, ..default() }).with_children(|row| {
             for team in 0..2u8 {
                 if team == 1 {
