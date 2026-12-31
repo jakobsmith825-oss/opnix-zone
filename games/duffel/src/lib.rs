@@ -36,14 +36,14 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 6;
+pub const BUILD: u32 = 7;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
     id: "duffel",
     tagline: "GO IN. FILL THE BAG. GET OUT",
     port: 27_683,
-    version: 4,
+    version: 5,
     endless: false,
     most: 4,
     accent: Vec3::new(1.0, 0.72, 0.25),
@@ -106,7 +106,7 @@ fn words() -> oz_arcade::script::Words {
     }));
     // `call 1 6 0`: one of that kind, so many metres to the right and down. `quiet`: nobody else.
     words.0.push(("call", |w, n| {
-        let kinds = [city::Kind::Folk, city::Kind::Thug, city::Kind::Bruiser, city::Kind::Gunner, city::Kind::Looter, city::Kind::Guard, city::Kind::Boss, city::Kind::Zombie, city::Kind::Runner];
+        let kinds = [city::Kind::Folk, city::Kind::Thug, city::Kind::Bruiser, city::Kind::Gunner, city::Kind::Looter, city::Kind::Guard, city::Kind::Boss, city::Kind::Zombie, city::Kind::Runner, city::Kind::Nest];
         let r = &mut *w.resource_mut::<round::Round>();
         let at = r.me.at + Vec2::new(n.get(1).copied().unwrap_or(6.0), n.get(2).copied().unwrap_or(0.0));
         r.city.call(kinds[n.first().map_or(1, |n| *n as usize).min(8)], at);
@@ -178,6 +178,20 @@ fn words() -> oz_arcade::script::Words {
         let r = &mut *w.resource_mut::<round::Round>();
         if let Some((_, p)) = r.others.first() {
             r.me.at = r.place.stand_near(p.at, n.first().copied().unwrap_or(1.2), &mut oz_core::rng::Rng::new(3)).unwrap_or(p.at);
+        }
+    }));
+    // `nest 5`: to the first nest, that near to it. `nest 5 1`: and it is as good as destroyed.
+    words.0.push(("nest", |w, n| {
+        let r = &mut *w.resource_mut::<round::Round>();
+        let Some(b) = r.city.bodies.iter_mut().find(|b| b.kind == city::Kind::Nest && b.mood != city::Mood::Dead) else { return };
+        if n.len() > 1 {
+            b.health = 0.01;
+        }
+        let (at, far) = (b.at, n.first().copied().unwrap_or(5.0));
+        let mut rng = oz_core::rng::Rng::new(4);
+        let spot = (0..200).filter_map(|_| r.place.stand_near(at, far, &mut rng)).filter(|p| r.place.clear_shot(*p, at)).max_by(|a, b| a.distance(at).total_cmp(&b.distance(at)));
+        if let Some(spot) = spot {
+            (r.me.at, r.me.aim) = (spot, at - spot);
         }
     }));
     // `locked 6`: to the first thing of that kind, by its number.

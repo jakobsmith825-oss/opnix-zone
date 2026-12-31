@@ -24,7 +24,9 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
   (Everyone for themselves: no road, all begin at different edges.) Friends go
   on together, but a van home takes only who chose it.
 - **Outbreak:** about one district in three belongs to the dead, and to the gangs that fight them for
-  it. Noise draws them. Who is bitten to death gets up as one of them. A player who is, while a friend
+  it. They crawl out of **nests** inside random houses (three in the first district, up to five further
+  in; `N` on the map, red light at the door), and do not stop until you go in and shoot, burn or blow up
+  the nest. Each leaves ammunition, a medkit and a cure. Noise draws them. Who is bitten to death gets up as one of them. A player who is, while a friend
   still stands, turns: their body hunts the others with all they carry still on it. Knock it down
   and hold `E` with a **cure** (search for them, pharmacies are best), and they are back with
   everything. With nobody else there, a cure you carry saves you once.
@@ -38,7 +40,8 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 - If you die you keep the XP. Bags you carried are lost, and so are guns and parts that came out of a
   bag and were with you. Plain guns are always there again.
 - **Finding the way:** arrows at the rim of the screen point to the ways out and to friends. The job
-  (orange) is shown only while the map is open. The small map in the corner shows what is near. On the
+  (orange) is written out only while the map is open. The small map in the corner shows what is near: `!` the job,
+  `N` nests, `S` sewers, `V` vans, plain gold the vault. Job and nests stay at its rim when far away. On the
   large one a cursor tells what each thing is, and
   puts down a waypoint: always on the screen, in your own color, and friends see it too. Choose it again
   to take it away.
@@ -49,7 +52,8 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 - **Stash bags** can only be opened here. They hold guns and parts (sight, grip, magazine, muzzle).
 - **Rarity:** common (grey), uncommon (green), rare (blue), legendary (purple), gold exotic (gold).
   The rarer, the stronger, and the sooner it wears out: after 6, 5, 4, 3 and 2 times getting out with
-  it. Going on to the next district does not count.
+  it. Going on to the next district does not count. About one bag in twenty of those lying around is
+  rare or better, more in safes and further in; the vault and the job always pay at least rare.
 - **Shop:** cash is found where you search, most of it in registers, safes and cash machines, and more
   further in. You keep it only if you get out. Five guns are for sale, others after each trip, and they
   are dear: most guns are meant to come out of bags.
@@ -94,4 +98,4 @@ Raise `BUILD` in `lib.rs` for every build that is given to players: the main men
 `cargo test -p duffel` lets a bot make whole trips, and has a host and a guest share one city over a
 real socket. `TUNE=1` prints how the trips went. Script words for `OZ_SCRIPT`: `bot`, `seed n`,
 `arm gun rarity`, `call kind x y`, `quiet`, `shop n`, `exit n`, `bags ..`, `hurt n`, `level n`,
-`vankey`, `homekeys n`, `cures n`, `skill n rank`, `locked find`, `turns`, `mate`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`. `job.rs` has the jobs, `ride.rs` the cutscene.
+`vankey`, `homekeys n`, `cures n`, `skill n rank`, `locked find`, `turns`, `mate`, `nest metres dying`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`. `job.rs` has the jobs, `ride.rs` the cutscene.

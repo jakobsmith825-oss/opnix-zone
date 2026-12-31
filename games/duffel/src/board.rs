@@ -11,7 +11,7 @@ use crate::{
     place::{EXIT_METRES, Way},
     ride,
     round::{DRAW, HEAL, HOLSTER, HOME, LAY, MAP, NEXT, PICK, Round, TOUCH},
-    scene::{CURE, NEXT_ONE, WORK},
+    scene::{CURE, NEST, NEXT_ONE, WORK},
     walker::{BLEEDS_SECONDS, Busy, Drive, End, Extra, Fx, Pose, State},
 };
 use oz_arcade::{controls::Menu, prelude::*};
@@ -137,7 +137,9 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         match news {
             News::Alarm => hud.toast("THE VAULT IS OPEN, AND EVERYBODY KNOWS", RED),
             News::Step => hud.toast(r.city.job.words(r.city.depth), WORK),
-            News::Horde => hud.toast("A HORDE HAS YOUR SCENT", RED),
+            News::Horde => hud.toast("A HORDE LEAVES ITS NEST. IT HAS YOUR SCENT", RED),
+            News::Nest(_, 0) => hud.toast("THE LAST NEST IS GONE. NO MORE OF THEM WILL COME", GREEN),
+            News::Nest(_, left) => hud.toast(format!("NEST DESTROYED. {left} LEFT"), NEST),
             News::Turned(id) if *id != room.me => hud.toast(format!("{} HAS TURNED. CURE THEM", room.name(*id)), RED),
             News::Cured(id, _) if *id != room.me => hud.toast(format!("{} IS CURED", room.name(*id)), CURE),
             News::Hunt => hud.toast("A GANG IS LOOKING FOR YOU", RED),
@@ -278,6 +280,14 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         hud.bar(At::Share(q), Vec2::new(-40.0, 0.0), Vec2::new(80.0, 6.0), me.done, ink);
         lean(hud, At::Share(q), Vec2::new(0.0, -20.0), 13.0, ink, 1.0, what, false, 0.5);
     }
+    // How much of a nest is left.
+    const NEST_SHOWN_METRES: f32 = 14.0;
+    for b in r.city.nests().filter(|b| b.at.distance(me.at) < NEST_SHOWN_METRES && r.place.sees(me.at, b.at)) {
+        if let Some(q) = find(hud, up(b.at, 2.4)) {
+            lean(hud, At::Share(q), Vec2::new(0.0, -20.0), 14.0, NEST, 1.0, "NEST", true, 0.5);
+            hud.bar(At::Share(q), Vec2::new(-45.0, 0.0), Vec2::new(90.0, 6.0), b.health, NEST);
+        }
+    }
     let exit = me.at_exit(&r.place).map(|i| r.place.exits[i]);
     if me.busy == Busy::Leave && !me.waiting {
         let ink = if me.drive == Some(Drive::Onward) { NEXT_ONE } else { GREEN };
@@ -395,11 +405,16 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         hud.plate(At::TopLeft, Vec2::new(18.0, 88.0), Vec2::new(330.0, 76.0), Vec3::ZERO, 0.5, 8.0);
         lean(hud, At::TopLeft, Vec2::new(30.0, 94.0), 15.0, PALE, 1.0, if is_kingpin(depth) { format!("DISTRICT {depth}: THE KINGPIN'S") } else { format!("DISTRICT {depth}   KINGPIN AT {}", (depth / KINGPIN_AT + 1) * KINGPIN_AT) }, true, 0.0);
         lean(hud, At::TopLeft, Vec2::new(30.0, 117.0), 14.0, if job.paid { DIM } else { WORK }, 1.0, if r.on_road { "FIGHT YOUR WAY INTO THE CITY".into() } else { job.words(depth) }, false, 0.0);
+        let nests = r.city.nests().count();
+        if nests > 0 {
+            hud.plate(At::TopLeft, Vec2::new(18.0, 164.0), Vec2::new(330.0, 26.0), Vec3::ZERO, 0.5, 8.0);
+            lean(hud, At::TopLeft, Vec2::new(30.0, 165.0), 14.0, NEST, 1.0, format!("NESTS TO DESTROY: {nests}"), false, 0.0);
+        }
         let keys = if me.key { "VAN KEY: YOU HAVE IT. ON BY VAN, OR HOME" } else if key { "VAN KEY: A FRIEND HAS IT" } else { "VAN KEY: DO THE JOB, OR SEARCH" };
         lean(hud, At::TopLeft, Vec2::new(30.0, 139.0), 14.0, if key { NEXT_ONE } else { DIM }, 1.0, keys, false, 0.0);
     }
     if m.xp.1 > 0.0 {
-        lean(hud, At::TopLeft, Vec2::new(30.0, if r.map { 172.0 } else { 90.0 }), 18.0, GOLD, m.xp.1.min(1.0), format!("+{} XP", m.xp.0), true, 0.0);
+        lean(hud, At::TopLeft, Vec2::new(30.0, if r.map { 200.0 } else { 90.0 }), 18.0, GOLD, m.xp.1.min(1.0), format!("+{} XP", m.xp.0), true, 0.0);
     }
 
     let health = me.health / me.perks.health;
@@ -543,7 +558,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         lean(hud, At::Middle, Vec2::new(0.0, -210.0), 52.0, GOLD, k, if r.on_road { format!("THE ROAD TO DISTRICT {depth}") } else { format!("DISTRICT {depth}") }, true, 0.5);
         let held = format!("{} HOLD IT. WORSE GANGS, BETTER LOOT", GANG_NAMES[ruler(r.city.seed) as usize]);
         if r.city.outbreak() {
-            lean(hud, At::Middle, Vec2::new(0.0, -108.0), 24.0, CURE, k, "OUTBREAK: THE DEAD WALK HERE. LOOK FOR CURES", true, 0.5);
+            lean(hud, At::Middle, Vec2::new(0.0, -108.0), 24.0, CURE, k, "OUTBREAK: DESTROY THE NESTS, OR THE DEAD KEEP COMING", true, 0.5);
         }
         lean(hud, At::Middle, Vec2::new(0.0, -140.0), 18.0, PALE, k, if is_kingpin(depth) { "ALL THIS BELONGS TO THE KINGPIN" } else if depth > 1 { &held } else { "THE KINGPIN IS FOUR DISTRICTS FURTHER IN" }, false, 0.5);
     }

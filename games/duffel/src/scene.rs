@@ -46,6 +46,8 @@ const BLOOD: Vec3 = Vec3::new(0.16, 0.012, 0.01);
 pub const WAY_OUT: Vec3 = Vec3::new(0.25, 1.0, 0.55);
 pub const NEXT_ONE: Vec3 = Vec3::new(0.30, 0.62, 1.0);
 pub const CURE: Vec3 = Vec3::new(0.25, 1.0, 0.85);
+/// Where the dead crawl out of.
+pub const NEST: Vec3 = Vec3::new(1.0, 0.16, 0.42);
 pub const WORK: Vec3 = Vec3::new(1.0, 0.50, 0.14);
 
 /// A light that is only there for a moment.
@@ -491,7 +493,10 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     // ---- Everybody ------------------------------------------------------------------------------
     let eyes = if playing { Some(me.at) } else { friend.map(|_| watched) };
     s.seen.retain(|id, _| r.city.bodies.iter().any(|b| b.id == *id));
-    for b in r.city.bodies.iter().filter(|b| near(focus, b.at, 1.0)) {
+    for b in r.city.nests().filter(|b| near(focus, b.at, 12.0)) {
+        nest(easel, sparks, place, b, now, dt);
+    }
+    for b in r.city.bodies.iter().filter(|b| b.kind != Who_::Nest && near(focus, b.at, 1.0)) {
         let clear = eyes.is_none_or(|from| place.sees(from, b.at));
         let k = s.seen.entry(b.id).or_insert(clear as u8 as f32);
         *k += ((clear as u8 as f32) - *k).clamp(-dt * 3.0, dt * 9.0);
@@ -585,6 +590,14 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
                     }
                 }
             }
+            News::Nest(at, _) if near(focus, *at, 6.0) => {
+                sparks.blast(up(*at, 0.9), NEST, 1.6);
+                sparks.burst(up(*at, 1.0), NEST, 50, 7.0);
+                sparks.puff(up(*at, 0.8), BLOOD, 16, 1.2);
+                sparks.hoop(up(*at, 0.3), Vec3::Y, NEST * 1.5, 5.0, 0.9);
+                s.flashes.push(Flash { at: up(*at, 1.6), color: NEST, power: 3_000.0, left: 0.5, life: 0.5 });
+                s.shake = s.shake.max(0.9);
+            }
             News::Died { at, .. } if near(focus, *at, 0.0) => sparks.puff(up(*at, 0.8), BLOOD, 5, 0.35),
             News::Bite(at) if near(focus, *at, 0.0) => {
                 sparks.puff(up(*at, 1.2), BLOOD, 3, 0.2);
@@ -646,6 +659,45 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         }
         f.left > 0.0
     });
+}
+
+/// A nest: a heap of flesh that breathes, with roots along the floor; and what of it grows out of the door,
+/// so that the house is known from the street.
+fn nest(easel: &mut Easel, sparks: &mut Sparks, place: &Place, b: &Body, now: f32, dt: f32) {
+    let foot = up(b.at, high(place, b.at));
+    let mut blob = |at: Vec3, size: Vec3, paint: Paint| easel.put("ball", Transform::from_translation(at).with_scale(size), paint);
+    // (It beats faster the worse it is hurt.)
+    let beat = 0.5 + 0.5 * (now * (2.6 + 6.0 * (1.0 - b.health))).sin();
+    let flesh = |i: usize| Paint::Tint(Vec3::new(0.24, 0.035, 0.06) * (0.7 + 0.12 * (i % 5) as f32));
+    blob(foot + Vec3::Y * 0.5, Vec3::new(0.95, 0.85 + 0.10 * beat, 0.95), flesh(4));
+    for i in 0..7 {
+        let way = Vec2::from_angle(i as f32 * 0.9 + 0.3);
+        let swell = 0.36 + 0.05 * (now * 2.1 + i as f32 * 1.7).sin();
+        blob(foot + up(way * 0.85, 0.28), Vec3::splat(swell), flesh(i));
+        // Sacs that shine.
+        blob(foot + up(way * 0.55, 0.95 + 0.05 * beat), Vec3::splat(0.17 + 0.03 * beat), Paint::Light(NEST * (0.35 + 0.8 * beat)));
+        for step in 1..5 {
+            let bend = Vec2::from_angle(i as f32 * 0.9 + 0.3 + 0.25 * (step as f32 + i as f32).sin());
+            let at = b.at + bend * (0.9 + 0.42 * step as f32);
+            if place.fits_at(at) {
+                blob(up(at, high(place, at) + 0.03), Vec3::new(0.26, 0.09, 0.26) * (1.25 - 0.17 * step as f32), flesh(i + step));
+            }
+        }
+    }
+    easel.lamp(foot + Vec3::Y * 2.0, NEST, 110.0 + 130.0 * beat, 8.0);
+    if sparks.rng.chance(dt * 5.0) {
+        let from = foot + Vec3::new(sparks.rng.range(-1.2, 1.2), 0.6, sparks.rng.range(-1.2, 1.2));
+        sparks.add(oz_arcade::sparks::Spark { at: from, vel: Vec3::Y * 0.7, color: NEST * 1.6, size: 0.035, life: 1.8, ..default() });
+    }
+    let Some(house) = place.building(b.at).map(|i| &place.buildings[i]) else { return };
+    let along = house.front.perp();
+    for i in 0..10 {
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let k = (i / 2) as f32;
+        let at = house.door + along * side * (0.75 + 0.22 * k) + house.front * (0.25 + 0.16 * (i as f32 * 2.3).sin().abs());
+        easel.put("ball", Transform::from_translation(up(at, 0.12 + 0.42 * k)).with_scale(Vec3::splat(0.34 - 0.03 * k)), flesh(i));
+    }
+    easel.lamp(up(house.door + house.front * 1.0, 2.2), NEST, 200.0 + 140.0 * beat, 7.0);
 }
 
 /// Behind the title one drifts over the roofs, from crossing to crossing.

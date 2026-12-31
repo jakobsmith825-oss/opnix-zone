@@ -207,7 +207,7 @@ const ONE_MORE: f32 = 0.35;
 
 /// How likely each rarity is in a bag of each: a better bag is better on the whole, and never worse
 /// than one step below itself.
-const ODDS: [[f32; 5]; 5] = [[0.62, 0.28, 0.08, 0.018, 0.002], [0.20, 0.52, 0.21, 0.06, 0.01], [0.0, 0.25, 0.52, 0.19, 0.04], [0.0, 0.0, 0.32, 0.55, 0.13], [0.0, 0.0, 0.0, 0.50, 0.50]];
+const ODDS: [[f32; 5]; 5] = [[0.73, 0.23, 0.034, 0.0055, 0.0005], [0.30, 0.57, 0.11, 0.018, 0.002], [0.0, 0.42, 0.48, 0.09, 0.01], [0.0, 0.0, 0.50, 0.45, 0.05], [0.0, 0.0, 0.0, 0.65, 0.35]];
 
 pub fn roll(odds: &[f32; 5], rng: &mut Rng) -> Rarity {
     let mut at = rng.unit() * odds.iter().sum::<f32>();

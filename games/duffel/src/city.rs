@@ -41,7 +41,19 @@ const KEY_AFTER: (u8, usize) = (10, 14);
 const GUARD_HEARS_METRES: f32 = 18.0;
 /// Where the dead walk: of so many districts one is like that; of so many haunts, those are theirs.
 const OUTBREAK_ONE_IN: u64 = 3;
-const HAUNTS_OF_THE_DEAD: (usize, usize) = (3, 5);
+const HAUNTS_OF_THE_DEAD: (usize, usize) = (2, 5);
+/// Where they come from: so many nests, in rooms; one more every other district, but no more than that.
+/// So far apart, so far from where one sets out, and with so many around each from the start.
+const NESTS: (usize, usize) = (3, 5);
+const NESTS_APART_METRES: f32 = 45.0;
+const NEST_CROWD: usize = 5;
+/// Seconds from one crawling out to the next: usually, and with somebody that near. It goes on for as long
+/// as the nest is there, but no more than so many of one nest (and one for each district) walk at a time.
+const NEST_EVERY_SECONDS: (f32, f32) = (9.0, 4.5);
+const NEST_ROUSED_METRES: f32 = 18.0;
+const NEST_MOST: usize = 6;
+/// Whoever crawls out goes for players no farther away than that.
+const NEST_SMELLS_METRES: f32 = 45.0;
 const FOLK_LEFT: usize = 12;
 /// They have no gang, but they are of one mind.
 const DEAD_GANG: u8 = 8;
@@ -80,6 +92,8 @@ pub enum Kind {
     Runner,
     /// Was a player, and can be one again.
     Turned,
+    /// Grows in a room, and the dead crawl out of it until somebody destroys it.
+    Nest,
 }
 
 /// The gangs, by their colors: one of them holds the next district.
@@ -106,17 +120,17 @@ pub fn rich(depth: u32) -> f32 {
 
 impl Kind {
     pub fn name(self) -> &'static str {
-        ["CITIZEN", "THUG", "BRUISER", "GUNNER", "RIVAL LOOTER", "GUARD", "GANG BOSS", "ZOMBIE", "RUNNER", "TURNED FRIEND"][self as usize]
+        ["CITIZEN", "THUG", "BRUISER", "GUNNER", "RIVAL LOOTER", "GUARD", "GANG BOSS", "ZOMBIE", "RUNNER", "TURNED FRIEND", "NEST"][self as usize]
     }
     fn health(self) -> f32 {
-        [40.0, 60.0, 170.0, 80.0, 110.0, 120.0, 620.0, 75.0, 45.0, 170.0][self as usize]
+        [40.0, 60.0, 170.0, 80.0, 110.0, 120.0, 620.0, 75.0, 45.0, 170.0, 560.0][self as usize]
     }
     /// What it is worth to whoever brings it down.
     pub fn xp(self) -> u32 {
-        [0, 20, 45, 30, 70, 40, 150, 12, 15, 0][self as usize]
+        [0, 20, 45, 30, 70, 40, 150, 12, 15, 0, 120][self as usize]
     }
     fn pace(self) -> f32 {
-        [1.3, 3.9, 3.0, 3.6, 4.6, 3.7, 3.4, 2.7, 4.9, 3.6][self as usize]
+        [1.3, 3.9, 3.0, 3.6, 4.6, 3.7, 3.4, 2.7, 4.9, 3.6, 0.0][self as usize]
     }
     /// Has teeth, and no gun.
     pub fn is_dead(self) -> bool {
@@ -127,7 +141,7 @@ impl Kind {
     }
     /// Seconds from seeing somebody to the first shot, and how badly it aims at first, in radians.
     fn nerve(self) -> (f32, f32) {
-        [(9.0, 1.0), (0.75, 0.17), (0.7, 0.10), (0.65, 0.12), (0.5, 0.085), (0.75, 0.12), (0.7, 0.12), (0.35, 0.0), (0.2, 0.0), (0.4, 0.0)][self as usize]
+        [(9.0, 1.0), (0.75, 0.17), (0.7, 0.10), (0.65, 0.12), (0.5, 0.085), (0.75, 0.12), (0.7, 0.12), (0.35, 0.0), (0.2, 0.0), (0.4, 0.0), (9.0, 0.0)][self as usize]
     }
 }
 
@@ -192,6 +206,8 @@ struct Mind {
     rises: bool,
     /// How long no player was in it.
     empty: f32,
+    /// The nest it crawled out of.
+    born: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -266,6 +282,8 @@ pub enum News {
     Cured(u8, Vec2),
     /// Somebody was bitten.
     Bite(Vec2),
+    /// A nest is destroyed, there; so many are left.
+    Nest(Vec2, u8),
     /// Something of the job is done; all of it, there.
     Step,
     Done(Vec2),
@@ -347,6 +365,16 @@ impl City {
                 }
             }
         }
+        if outbreak {
+            for at in city.nesting(place, starts, &mut rng) {
+                let nest = city.add(Kind::Nest, DEAD_GANG, at, &mut rng).id;
+                for _ in 0..NEST_CROWD {
+                    if let Some(at) = place.stand_near(at, 6.0, &mut rng) {
+                        city.add(corpse(depth, &mut rng), DEAD_GANG, at, &mut rng).mind.born = Some(nest);
+                    }
+                }
+            }
+        }
         // Whoever has the city has its road too.
         let gang = ruler(seed);
         if let Some(road) = &place.approach {
@@ -396,6 +424,30 @@ impl City {
     /// Whether the dead walk here.
     pub fn outbreak(&self) -> bool {
         is_outbreak(self.seed, self.depth)
+    }
+    /// The nests that are still there.
+    pub fn nests(&self) -> impl Iterator<Item = &Body> + '_ {
+        self.bodies.iter().filter(|b| b.kind == Kind::Nest && b.mood != Mood::Dead)
+    }
+    /// In which rooms nests grow: any, but with space around, and not where the job is.
+    fn nesting(&self, place: &Place, starts: &[Vec2], rng: &mut Rng) -> Vec<Vec2> {
+        const TRIES: usize = 3000;
+        let many = (NESTS.0 + (self.depth as usize - 1) / 2).min(NESTS.1);
+        let mut nests: Vec<Vec2> = Vec::new();
+        for i in 0..TRIES {
+            if nests.len() == many {
+                break;
+            }
+            let b = &place.buildings[rng.below(place.buildings.len())];
+            // (Nearer to one another if there is no other way.)
+            let apart = NESTS_APART_METRES * (1.0 - 0.6 * i as f32 / TRIES as f32);
+            if matches!(b.trade, Trade::Tower | Trade::Vault) || self.job.sites.iter().any(|s| b.lot.holds(*s)) || starts.iter().chain(&nests).any(|s| s.distance(b.door) < apart) {
+                continue;
+            }
+            let free = |at: &Vec2| b.lot.holds(*at) && [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y].iter().all(|d| place.fits_at(*at + *d * 0.8));
+            nests.extend(place.stand_near(b.lot.middle(), 4.0, rng).filter(free));
+        }
+        nests
     }
     /// The body of a player who turned.
     pub fn turned(&self, player: u8) -> Option<&Body> {
@@ -542,7 +594,7 @@ impl City {
     /// The job is done: a good bag for each, and a key.
     fn pay(&mut self, place: &Place, at: Vec2, players: usize, rng: &mut Rng, news: &mut Vec<News>) {
         self.job.paid = true;
-        let odds = if is_kingpin(self.depth) { [0.0, 0.0, 0.0, 0.5, 0.5] } else { [0.0, 0.0, 0.75 / rich(self.depth), 0.22, 0.03 * rich(self.depth)] };
+        let odds = if is_kingpin(self.depth) { [0.0, 0.0, 0.0, 0.75, 0.25] } else { [0.0, 0.0, 0.87 / rich(self.depth), 0.12, 0.01 * rich(self.depth)] };
         let mut loot = vec![Loot::Key];
         loot.extend((0..players.max(1)).map(|_| Loot::Bag(roll(&odds, rng))));
         self.lay(place, at, &loot, rng);
@@ -596,6 +648,28 @@ impl City {
                 self.add(Kind::Looter, 9, at, rng);
             }
         }
+        // The nests: one after the other, until somebody goes in there.
+        for i in 0..self.bodies.len() {
+            let (nest, id) = (self.bodies[i].at, self.bodies[i].id);
+            if self.bodies[i].kind != Kind::Nest || self.bodies[i].mood == Mood::Dead || near(nest) > AWAKE_METRES {
+                continue;
+            }
+            self.bodies[i].mind.trigger -= dt;
+            if self.bodies[i].mind.trigger > 0.0 {
+                continue;
+            }
+            let roused = near(nest) < NEST_ROUSED_METRES;
+            self.bodies[i].mind.trigger = if roused { NEST_EVERY_SECONDS.1 } else { NEST_EVERY_SECONDS.0 } * rng.range(0.8, 1.2);
+            let out = self.bodies.iter().filter(|b| b.mind.born == Some(id) && b.mood != Mood::Dead).count();
+            if out < NEST_MOST + self.depth as usize && let Some(at) = place.stand_near(nest, 2.2, rng) {
+                let prey = players.iter().filter(|(_, p)| p.state == State::Up).map(|(_, p)| p.at).filter(|p| p.distance(nest) < NEST_SMELLS_METRES).min_by(|a, b| a.distance(nest).total_cmp(&b.distance(nest)));
+                let b = self.add(corpse(self.depth, rng), DEAD_GANG, at, rng);
+                b.mind.born = Some(id);
+                if let Some(prey) = prey {
+                    (b.mood, b.mind.foe_at, b.mind.unseen, b.mind.plans) = (Mood::Wary, prey, 1.0, 0.0);
+                }
+            }
+        }
         host.hunt_in -= dt;
         if host.hunt_in < 0.0 && self.time < LOCKDOWN_SECONDS {
             let chased = self.job.task == Task::Case && self.job.done[0] && !self.job.paid;
@@ -603,8 +677,14 @@ impl City {
             let from = (0..60).map(|_| anyone.at + Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU)) * rng.range(40.0, 56.0)).find(|at| place.fits_at(*at) && near(*at) > 38.0 && !place.sees(*at, anyone.at));
             if let Some(from) = from.filter(|_| anyone.state == State::Up) {
                 host.hunts += 1;
-                // (Where the dead walk, they are the first to come, and then every other time.)
-                if self.outbreak() && !chased && host.hunts % 2 == 1 {
+                // (Where the dead walk, they are the first to come, and then every other time: out of the
+                // nearest nest. Without any nest left, nobody comes instead.)
+                let theirs = self.outbreak() && !chased && host.hunts % 2 == 1;
+                let nest = self.nests().map(|b| b.at).min_by(|a, b| a.distance(anyone.at).total_cmp(&b.distance(anyone.at)));
+                if theirs && nest.is_none() {
+                    return;
+                }
+                if let Some(from) = nest.filter(|at| theirs && at.distance(anyone.at) < AWAKE_METRES) {
                     for _ in 0..(7 + host.hunts as usize + self.depth as usize).min(14) {
                         let Some(at) = place.stand_near(from, 5.0, rng) else { continue };
                         let b = self.add(corpse(self.depth, rng), DEAD_GANG, at, rng);
@@ -635,13 +715,14 @@ impl City {
             gang: u8,
         }
         let mut all: Vec<Seen> = players.iter().filter(|(_, p)| p.state == State::Up).map(|(id, p)| Seen { who: Who::Player(*id), at: p.at, kind: None, gang: 255 }).collect();
-        all.extend(self.bodies.iter().filter(|b| b.mood != Mood::Dead).map(|b| Seen { who: Who::Body(b.id), at: b.at, kind: Some(b.kind), gang: b.gang }));
+        // (Nobody but players minds a nest.)
+        all.extend(self.bodies.iter().filter(|b| b.mood != Mood::Dead && b.kind != Kind::Nest).map(|b| Seen { who: Who::Body(b.id), at: b.at, kind: Some(b.kind), gang: b.gang }));
         let mut shots_heard: Vec<(Vec2, f32, Who)> = noises.to_vec();
         shots_heard.extend(news.iter().filter_map(|n| if let News::Fire(who @ Who::Body(_), f) = n { Some((f.at, f.arm.stats().loud_metres, *who)) } else { None }));
         let (mut fires, mut opened, mut gone) = (Vec::new(), Vec::new(), Vec::new());
         let taken: Vec<usize> = self.bodies.iter().filter_map(|b| b.mind.spot).collect();
 
-        for b in self.bodies.iter_mut().filter(|b| b.mood != Mood::Dead) {
+        for b in self.bodies.iter_mut().filter(|b| b.mood != Mood::Dead && b.kind != Kind::Nest) {
             let near = players.iter().filter(|(_, p)| p.state != State::Gone).map(|(_, p)| p.at.distance(b.at)).fold(f32::INFINITY, f32::min);
             if near > AWAKE_METRES && b.kind != Kind::Looter {
                 continue;
@@ -970,7 +1051,10 @@ impl City {
                 (b.mind.lies, b.mind.rises) = (0.0, bite && kind != Kind::Boss);
                 news.push(News::Died { who, by: Some(by), at, kind: Some(kind) });
                 let mut loot: Vec<Loot> = haul.into_iter().map(Loot::Bag).collect();
-                if kind.is_dead() {
+                if kind == Kind::Nest {
+                    loot.extend([Loot::Ammo, Loot::Medkit, Loot::Cure]);
+                    news.push(News::Nest(at, self.nests().count() as u8));
+                } else if kind.is_dead() {
                     for (share, what) in [(0.18, Loot::Ammo), (0.04, Loot::Medkit), (0.04, Loot::Cure)] {
                         if kind != Kind::Turned && rng.chance(share) {
                             loot.push(what);
@@ -993,7 +1077,7 @@ impl City {
                 }
             } else if b.kind == Kind::Folk {
                 (b.mood, b.mind.foe_at, b.mind.unseen, b.mind.plans) = (Mood::Flees, at, 0.0, 0.0);
-            } else if b.mind.foe.is_none() {
+            } else if b.mind.foe.is_none() && b.kind != Kind::Nest {
                 // It knows where that came from.
                 let from = marks.iter().find(|m| m.who == by).map_or(at, |m| m.at);
                 (b.mood, b.mind.foe_at, b.mind.unseen, b.mind.plans) = (Mood::Wary, from, 0.0, 0.0);
@@ -1005,7 +1089,7 @@ impl City {
     /// Everybody who can be hit.
     pub fn marks(&self, players: &[(u8, Pose)]) -> Vec<Mark> {
         let mut marks: Vec<Mark> = players.iter().filter(|(_, p)| p.state == State::Up).map(|(id, p)| Mark { who: Who::Player(*id), at: p.at, radius: RADIUS }).collect();
-        marks.extend(self.bodies.iter().filter(|b| b.mood != Mood::Dead).map(|b| Mark { who: Who::Body(b.id), at: b.at, radius: if matches!(b.kind, Kind::Bruiser | Kind::Boss) { 0.62 } else { RADIUS } }));
+        marks.extend(self.bodies.iter().filter(|b| b.mood != Mood::Dead).map(|b| Mark { who: Who::Body(b.id), at: b.at, radius: match b.kind { Kind::Nest => 0.95, Kind::Bruiser | Kind::Boss => 0.62, _ => RADIUS } }));
         marks
     }
     /// Whether the shots of one go past the other.
@@ -1013,6 +1097,8 @@ impl City {
         let gang = |w: Who| if let Who::Body(id) = w { self.bodies.iter().find(|b| b.id == id).map(|b| (b.kind == Kind::Looter, b.gang)) } else { None };
         match (by, who) {
             (Who::Player(_), Who::Player(_)) => !self.free,
+            // (A nest is for players to destroy.)
+            (Who::Body(_), Who::Body(id)) if self.bodies.iter().any(|b| b.id == id && b.kind == Kind::Nest) => true,
             (Who::Body(_), Who::Body(_)) => matches!((gang(by), gang(who)), (Some((false, a)), Some((false, b))) if a == b),
             _ => false,
         }
@@ -1056,15 +1142,15 @@ impl City {
             place.shatter(*tile as usize);
         }
     }
-    /// All that is sent: only who is near enough to be met soon.
+    /// All that is sent: only who is near enough to be met soon, and nests, which are on the map.
     pub fn told(&self, players: &[(u8, Pose)]) -> City {
-        let bodies = self.bodies.iter().filter(|b| players.iter().any(|(_, p)| p.at.distance(b.at) < AWAKE_METRES)).map(|b| Body { mind: default(), ..b.clone() }).collect();
+        let bodies = self.bodies.iter().filter(|b| b.kind == Kind::Nest && b.mood != Mood::Dead || players.iter().any(|(_, p)| p.at.distance(b.at) < AWAKE_METRES)).map(|b| Body { mind: default(), ..b.clone() }).collect();
         City { bodies, opened: self.opened.clone(), drops: self.drops.clone(), broken: self.broken.clone(), host: default(), ..*self }
     }
     /// For scripts and tests.
     pub fn call(&mut self, kind: Kind, at: Vec2) {
         let mut rng = Rng::new(at.x.to_bits() as u64);
-        self.add(kind, if kind.is_dead() { DEAD_GANG } else { 1 }, at, &mut rng);
+        self.add(kind, if kind.is_dead() || kind == Kind::Nest { DEAD_GANG } else { 1 }, at, &mut rng);
     }
 }
 
@@ -1103,7 +1189,7 @@ fn arm_of(kind: Kind, depth: u32, rng: &mut Rng) -> Arm {
     match kind {
         Kind::Guard => Arm { rarity: rarity.max(Rarity::Uncommon), ..Arm::plain(if rng.chance(0.3) { SHOTGUN } else { RIFLE }) },
         Kind::Boss => Arm { rarity: Rarity::Rare, ..Arm::plain(LMG) },
-        Kind::Folk | Kind::Zombie | Kind::Runner | Kind::Turned => Arm::plain(PISTOL),
+        Kind::Folk | Kind::Zombie | Kind::Runner | Kind::Turned | Kind::Nest => Arm::plain(PISTOL),
         Kind::Thug => plain(if rng.chance(0.45) { SMG } else { PISTOL }),
         Kind::Bruiser => plain(SHOTGUN),
         Kind::Gunner => plain(if rng.chance(0.2) { MARKSMAN } else { RIFLE }),
@@ -1118,7 +1204,7 @@ fn arm_of(kind: Kind, depth: u32, rng: &mut Rng) -> Arm {
 
 fn bag_of(find: Find, luck: f32, rng: &mut Rng) -> Rarity {
     if find == Find::Strongbox {
-        return roll(&[0.0, 0.0, 0.62 / luck, 0.30, 0.08 * luck], rng);
+        return roll(&[0.0, 0.0, 0.80 / luck, 0.175, 0.025 * luck], rng);
     }
     let better = match find {
         Find::Safe => 3.4,
@@ -1126,7 +1212,8 @@ fn bag_of(find: Find, luck: f32, rng: &mut Rng) -> Rarity {
         Find::Workbench => 1.6,
         _ => 1.0,
     } * luck;
-    roll(&[0.60 / better, 0.27, 0.095 * better, 0.03 * better, 0.005 * better], rng)
+    // (About one in twenty of those that lie around is rare or better; in a safe, one in four.)
+    roll(&[0.66 / better, 0.285, 0.042 * better, 0.010 * better, 0.0015 * better], rng)
 }
 
 /// The dollars something worth so much brings: a quarter more in each district further in. (About a

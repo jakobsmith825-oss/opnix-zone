@@ -8,7 +8,7 @@ use crate::{
     city::Loot,
     place::{Place, Trade, Way},
     round::{FIRE, Round, TOUCH},
-    scene::{NEXT_ONE, WORK, map_color},
+    scene::{NEST, NEXT_ONE, WORK, map_color},
     walker::State,
 };
 use oz_arcade::{controls::Menu, hud::Pixels, prelude::*};
@@ -17,9 +17,9 @@ use oz_arcade::{controls::Menu, hud::Pixels, prelude::*};
 const MAP_TILES: i32 = 2;
 const MAP_WIDE: f32 = 600.0;
 /// The small one: how wide it is drawn, how far it stands from the corner, and how much of the city it shows.
-pub const MINI_WIDE: f32 = 190.0;
+pub const MINI_WIDE: f32 = 220.0;
 const MINI_OFF: Vec2 = Vec2::new(-MINI_WIDE - 18.0, 16.0);
-const MINI_METRES: f32 = 72.0;
+const MINI_METRES: f32 = 80.0;
 /// How near the cursor has to be to something, as a share of the map.
 const HOVER: f32 = 0.028;
 /// The cursor crosses the whole map with so many radians of looking (a mouse), or in so many seconds (a stick).
@@ -30,6 +30,7 @@ const ACROSS_SECONDS: f32 = 1.5;
 pub enum Sort {
     Exit,
     Vault,
+    Nest,
     Job,
     Shop,
     Friend,
@@ -71,6 +72,9 @@ pub fn spots(r: &Round, room: &Room) -> Vec<Spot> {
         add(e.at, Sort::Exit, ink, e.name.into(), about.into());
     }
     add(place.vault.lot.middle(), Sort::Vault, GOLD, "VAULT".into(), "GUARDED. RARE BAGS OR BETTER INSIDE".into());
+    for b in r.city.nests() {
+        add(b.at, Sort::Nest, NEST, "NEST".into(), "THE DEAD CRAWL OUT OF IT UNTIL IT IS DESTROYED".into());
+    }
     let job = &r.city.job;
     for at in job.marks() {
         add(at, Sort::Job, WORK, if job.task == Task::Boss { job.boss_name(r.city.depth) } else { "JOB" }.into(), format!("{}. PAYS A STASH BAG AND A VAN KEY", job.words(r.city.depth)));
@@ -130,6 +134,29 @@ pub fn arrow(hud: &mut Hud, at: At, off: Vec2, way: Vec2, size: f32, ink: Vec3, 
     }
 }
 
+/// What stands for something that matters, the same on both maps: a letter on its color, with a dark rim.
+fn badge(hud: &mut Hud, at: At, off: Vec2, s: &Spot, size: f32) {
+    let dark = Vec3::splat(0.01);
+    let letter = match s.sort {
+        Sort::Job => "!",
+        Sort::Nest => "N",
+        // (Gold, and nothing on it: a $ looks like an S.)
+        Sort::Vault => "",
+        Sort::Exit if s.ink == NEXT_ONE => "V",
+        _ => "S",
+    };
+    if matches!(s.sort, Sort::Exit | Sort::Vault) {
+        hud.diamond(at, off, size * 1.25 + 3.0, dark, 0.9);
+        hud.diamond(at, off, size * 1.25, s.ink, 1.0);
+    } else {
+        hud.disc(at, off, size + 2.5, dark, 0.9, 0.0);
+        hud.disc(at, off, size, s.ink, 1.0, 0.0);
+    }
+    let tall = size * 1.45;
+    hud.rise();
+    lean(hud, at, off - Vec2::Y * tall * 0.62, tall, dark, 1.0, letter, true, 0.5);
+}
+
 /// The city from above, a pixel for a few tiles.
 fn picture(place: &Place) -> (u64, u32) {
     (place.seed ^ 0x3a9 ^ (place.side as u64) << 48, (place.side / MAP_TILES) as u32)
@@ -163,9 +190,9 @@ pub fn map(r: &Round, room: &Room, menu: &Menu, settings: &Settings, hud: &mut H
                 arrow(hud, At::Middle, at - Vec2::Y * 9.0, Vec2::Y, 16.0, s.ink, 1.0);
                 hud.disc(At::Middle, at, 7.0, s.ink, 1.0, 2.0);
             }
-            Sort::Exit | Sort::Vault | Sort::Job => {
-                hud.diamond(At::Middle, at, 9.0, s.ink, 1.0);
-                lean(hud, At::Middle, at + Vec2::new(0.0, 9.0), 12.0, s.ink, 1.0, if s.sort == Sort::Job { "JOB".into() } else { s.name }, true, 0.5);
+            Sort::Exit | Sort::Vault | Sort::Nest | Sort::Job => {
+                badge(hud, At::Middle, at, &s, 10.0);
+                lean(hud, At::Middle, at + Vec2::new(0.0, 13.0), 12.0, s.ink, 1.0, if s.sort == Sort::Job { "JOB".into() } else { s.name }, true, 0.5);
             }
         }
     }
@@ -227,16 +254,16 @@ pub fn minimap(r: &Round, room: &Room, hud: &mut Hud) {
             hud.disc(At::TopRight, MINI_OFF + on(d.at), 3.5, Rarity::color(rarity), 1.0, 0.0);
         }
     }
-    // (The job is for the large one.)
-    for s in spots(r, room).into_iter().filter(|s| s.sort != Sort::Job) {
+    for s in spots(r, room) {
         let q = on(s.at);
-        let stays = matches!(s.sort, Sort::Waypoint | Sort::Friend);
+        let stays = matches!(s.sort, Sort::Waypoint | Sort::Friend | Sort::Job | Sort::Nest);
         if !stays && !inside(q) {
             continue;
         }
         let at = MINI_OFF + rim(q);
         match s.sort {
-            Sort::Shop => hud.disc(At::TopRight, at, 2.5, s.ink, 0.9, 0.0),
+            // (Faint: there are many of them.)
+            Sort::Shop => hud.disc(At::TopRight, at, 2.0, s.ink, 0.55, 0.0),
             Sort::Friend => hud.disc(At::TopRight, at, 5.0, s.ink, 1.0, 0.0),
             // (Out of the picture: that way.)
             Sort::Waypoint if !inside(q) => arrow(hud, At::TopRight, at, (q - rim(q)).normalize_or(Vec2::Y), 13.0, s.ink, 1.0),
@@ -244,7 +271,15 @@ pub fn minimap(r: &Round, room: &Room, hud: &mut Hud) {
                 hud.disc(At::TopRight, at, 6.0, s.ink, 1.0, 2.0);
                 hud.disc(At::TopRight, at, 2.0, s.ink, 1.0, 0.0);
             }
-            Sort::Exit | Sort::Vault | Sort::Job => hud.diamond(At::TopRight, at, 6.5, s.ink, 1.0),
+            Sort::Job | Sort::Nest if !inside(q) => {
+                // (Its badge, a little in from the rim, and an arrow that way behind it.)
+                let way = (q - Vec2::splat(MINI_WIDE * 0.5)).normalize_or(Vec2::Y);
+                let size = if s.sort == Sort::Job { 9.5 } else { 7.5 };
+                let at = MINI_OFF + q.clamp(Vec2::splat(21.0), Vec2::splat(MINI_WIDE - 21.0));
+                arrow(hud, At::TopRight, at + way * (size + 6.0), way, 11.0, s.ink, 1.0);
+                badge(hud, At::TopRight, at, &s, size);
+            }
+            Sort::Exit | Sort::Vault | Sort::Nest | Sort::Job => badge(hud, At::TopRight, at, &s, if s.sort == Sort::Job { 11.0 } else { 9.0 }),
         }
     }
     if r.me.state != State::Gone {

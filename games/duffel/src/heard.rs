@@ -152,6 +152,7 @@ pub struct Memo {
     tick: f32,
     /// Until the next of the dead is heard.
     groan: f32,
+    beat: f32,
 }
 
 pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResMut<Speaker>, mut shakes: ResMut<Shakes>, time: Res<Time>, mut memo: Local<Memo>) {
@@ -218,6 +219,11 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             News::Shatter(tile) => speaker.at(S::GLASS as usize, ground(r.place.middle_of(*tile as usize)), 0.6, 0.9 + (tile % 7) as f32 * 0.04),
             News::Died { at, kind: Some(kind), .. } if kind.is_dead() => speaker.at(S::GROAN as usize, ground(*at), 0.9, 1.5 + (at.x.fract() * 0.3).abs()),
             News::Died { who, at, kind: Some(kind), .. } if *who != Who::Player(room.me) => speaker.at(if *kind == crate::city::Kind::Folk { S::SCREAM } else { S::GRUNT } as usize, ground(*at), 0.8, 0.85 + (at.x.fract() * 0.3).abs()),
+            News::Nest(at, _) => {
+                speaker.at(S::BOOM as usize, ground(*at), 1.1, 0.7);
+                speaker.at(S::HOWL as usize, ground(*at), 1.0, 0.75);
+                shakes.0.push(((1.0 - at.distance(me.at) / 24.0).max(0.0), 0.5));
+            }
             News::Horde => {
                 speaker.play_as(S::HOWL as usize, 1.0, 1.0);
                 shakes.0.push((0.5, 0.6));
@@ -240,6 +246,15 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
         m.tick = 1.7;
         if let Some(b) = r.city.bodies.iter().filter(|b| b.mood == Mood::Flees).min_by(|a, b| a.at.distance(me.at).total_cmp(&b.at.distance(me.at))) {
             speaker.at(S::SCREAM as usize, ground(b.at), 0.4, 0.85 + (b.id % 7) as f32 * 0.06);
+        }
+    }
+    // A nest beats like a heart, through walls.
+    m.beat -= dt;
+    if m.beat < 0.0 {
+        const HEARD_METRES: f32 = 26.0;
+        m.beat = 1.15;
+        if let Some(b) = r.city.nests().filter(|b| b.at.distance(me.at) < HEARD_METRES).min_by(|a, b| a.at.distance(me.at).total_cmp(&b.at.distance(me.at))) {
+            speaker.at(S::FLESH as usize, ground(b.at), 1.0, 0.45);
         }
     }
     // The dead are heard before they are seen: the nearer and the more of them, the oftener.

@@ -474,7 +474,8 @@ mod tests {
         for w in [&pair.host, &pair.guest] {
             assert!(w.resource::<Round>().last.as_ref().is_some_and(|l| l.end == End::Out));
             // (Once, not again at the end.)
-            assert_eq!(w.resource::<Kit>().bags[4] as usize, w.resource::<Round>().me.sent.len());
+            let gold = w.resource::<Round>().me.sent.iter().filter(|b| **b == crate::items::Rarity::Exotic).count();
+            assert_eq!(w.resource::<Kit>().bags[4] as usize, gold);
             assert!(w.resource::<Kit>().bags[2] >= 2 && w.resource::<Profile>().get("homes") == 1);
         }
     }
@@ -732,6 +733,54 @@ mod tests {
             a.go(Hands::default());
         }
         assert!(a.city.bodies.iter().any(|b| b.id == id && b.kind == Kind::Zombie), "nobody got up");
+    }
+
+    /// Out of a nest they come for as long as it is there, and not any more after that.
+    #[test]
+    fn nests_go_on_until_they_are_destroyed() {
+        use crate::city::{Kind, Mood, is_outbreak};
+        for seed in (0..60).filter(|s| is_outbreak(*s, 1)).take(12) {
+            let a = Alone::new(seed, &Kit::default());
+            let nests: Vec<Vec2> = a.city.nests().map(|b| b.at).collect();
+            assert!(nests.len() == 3 && nests.iter().all(|n| a.place.building(*n).is_some() && n.distance(a.me.at) > 15.0), "seed {seed}: {nests:?}");
+            // (One can walk in from the street.)
+            let mut finder = crate::place::Finder::default();
+            for n in &nests {
+                let house = &a.place.buildings[a.place.building(*n).unwrap()];
+                let way = finder.way(&a.place, house.door + house.front * 1.5, *n);
+                assert!(way.last().is_some_and(|p| p.distance(*n) < 1.5), "seed {seed}: {n}");
+            }
+        }
+        let calm = (0..).find(|s| !is_outbreak(*s, 1)).unwrap();
+        assert_eq!(Alone::new(calm, &Kit::default()).city.nests().count(), 0);
+        let mut a = Alone::new((0..).find(|s| is_outbreak(*s, 1)).unwrap(), &Kit::default());
+        a.quiet = false;
+        let nest = a.city.nests().next().unwrap().clone();
+        a.city.bodies.retain(|b| b.id == nest.id);
+        a.me.at = a.place.stand_near(nest.at, 2.5, &mut oz_core::rng::Rng::new(1)).unwrap();
+        a.me.health = 1e9;
+        let dead = |a: &Alone| a.city.bodies.iter().filter(|b| b.kind.is_dead() && b.mood != Mood::Dead).count();
+        // Kill them, and there are more.
+        let mut born = 0;
+        for _ in 0..6 {
+            (0..100).for_each(|_| { a.go(Hands::default()); });
+            born += dead(&a);
+            a.city.bodies.retain(|b| b.kind == Kind::Nest);
+        }
+        assert!(born >= 8, "only {born}");
+        // But never without end. (Before a horde comes on top of them.)
+        (0..400).for_each(|_| { a.go(Hands::default()); });
+        assert!((4..=8).contains(&dead(&a)), "{}", dead(&a));
+        a.city.bodies.retain(|b| b.kind == Kind::Nest);
+        a.city.bodies[0].health = 0.01;
+        let to = nest.at - a.me.at;
+        let fire = crate::shots::Fire { at: a.me.at, yaw: to.x.atan2(to.y), reach: 5.0, arm: crate::items::Arm::plain(crate::items::RIFLE), spread: 0.0, seed: 1 };
+        a.heard.push((0, Did::Fire(fire)));
+        (0..10).for_each(|_| { a.go(Hands::default()); });
+        assert_eq!(a.city.nests().count(), 0);
+        a.city.bodies.clear();
+        (0..900).for_each(|_| { a.go(Hands::default()); });
+        assert_eq!(dead(&a), 0);
     }
 
     /// Jobs pay with a key, the vault with good bags, and both let one know.
