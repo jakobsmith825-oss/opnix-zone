@@ -339,6 +339,15 @@ pub fn event(p: Prop) -> BlockModel {
         Prop::Cage => { let mut m = one(6, 6, sits()).cube(P::Wood, [0.0, 0.05, 0.0], [1.6, 0.1, 1.6]).cube(P::Iron, [0.0, 2.0, 0.0], [1.6, 0.08, 1.6]); for i in 0..6 { let x = i as f32 * 0.3 - 0.75; for (px, pz) in [(x, -0.78), (x, 0.78), (-0.78, x), (0.78, x)] { m = m.cylinder(P::Iron, [px, 1.0, pz], [0.035, 1.95, 0.035]) } } m }
         Prop::Television => b().cube(P::Walnut, [0.0, 0.25, 0.0], [0.9, 0.5, 0.5]).cube(P::Walnut, [0.0, 0.85, 0.0], [0.8, 0.62, 0.55]).cube(P::White, [-0.08, 0.87, -0.28], [0.54, 0.44, 0.02]).cube(P::Gold, [0.3, 0.95, -0.28], [0.06, 0.06, 0.03]).segment(P::Steel, [0.0, 1.15, 0.0], [-0.3, 1.7, 0.0], 0.015).segment(P::Steel, [0.0, 1.15, 0.0], [0.3, 1.65, 0.0], 0.015),
         Prop::Suitcase => b().cube(P::Oak, [0.0, 0.25, 0.0], [0.75, 0.5, 0.24]).cube(P::Burnt, [-0.2, 0.25, 0.0], [0.06, 0.52, 0.26]).cube(P::Burnt, [0.2, 0.25, 0.0], [0.06, 0.52, 0.26]).cube(P::Gold, [0.0, 0.46, -0.125], [0.1, 0.05, 0.02]).segment(P::Burnt, [-0.1, 0.52, 0.0], [0.1, 0.56, 0.0], 0.03).cube(P::Coral, [0.05, 0.22, -0.125], [0.13, 0.1, 0.01]),
+        Prop::Bike => {
+            // On its side, one wheel still up.
+            let mut m = car(CarKind::Bike, P::Coral, true);
+            let (at, r, w) = wheels(CarKind::Bike);
+            for p in at { m = super::cover::turned(m, &wheel(r, w), p, Quat::IDENTITY, 1.0) }
+            super::cover::turned(b(), &m, Vec3::new(-0.3, 0.2, 0.0), Quat::from_rotation_z(-1.25), 1.0).shard(P::Olive, [0.3, 0.1, 0.9], [0.3, 0.3, 0.3])
+        }
+        Prop::Radio => b().cube(P::Planks, [0.0, 0.2, 0.0], [0.7, 0.4, 0.5]).cube(P::Walnut, [0.0, 0.58, 0.0], [0.56, 0.36, 0.24]).cube(P::Glow, [0.1, 0.66, -0.125], [0.26, 0.07, 0.02]).cube(P::Canvas, [-0.14, 0.55, -0.125], [0.2, 0.22, 0.02]).cube(P::Gold, [0.06, 0.5, -0.14], [0.05, 0.05, 0.04]).cube(P::Gold, [0.18, 0.5, -0.14], [0.05, 0.05, 0.04]).segment(P::Steel, [0.24, 0.74, 0.08], [0.42, 1.5, 0.16], 0.015),
+        Prop::Door => b().cube(P::Oak, [-0.52, 1.1, 0.0], [0.1, 2.2, 0.18]).cube(P::Oak, [0.52, 1.1, 0.0], [0.1, 2.2, 0.18]).cube(P::Oak, [0.0, 2.2, 0.0], [1.14, 0.12, 0.18]).cube(P::Teal, [0.0, 1.12, 0.0], [0.92, 2.04, 0.07]).cube(P::Navy, [0.0, 1.6, -0.04], [0.6, 0.7, 0.02]).cube(P::Navy, [0.0, 0.62, -0.04], [0.6, 0.7, 0.02]).cube(P::Gold, [0.36, 1.08, -0.07], [0.06, 0.06, 0.1]).cube(P::Glow, [0.0, 0.06, 0.0], [0.92, 0.05, 0.05]).cube(P::Concrete, [0.0, 0.02, -0.35], [1.1, 0.05, 0.5]),
         Prop::Pram => b().cube(P::Navy, [0.0, 0.68, 0.0], [0.5, 0.34, 0.9]).cube(P::Linen, [0.0, 0.84, 0.05], [0.42, 0.08, 0.7]).cylinder(P::Navy, [0.0, 0.92, 0.28], [0.56, 0.5, 0.56]).rotated([0.0, 0.0, 90.0]).segment(P::Steel, [-0.2, 0.75, -0.45], [-0.2, 1.05, -0.75], 0.03).segment(P::Steel, [0.2, 0.75, -0.45], [0.2, 1.05, -0.75], 0.03).merged(&wheel(0.22, 0.05), [-0.27, 0.22, -0.3]).merged(&wheel(0.22, 0.05), [0.27, 0.22, -0.3]).merged(&wheel(0.22, 0.05), [-0.27, 0.22, 0.3]).merged(&wheel(0.22, 0.05), [0.27, 0.22, 0.3]),
         Prop::Well => { let mut m = b(); for i in 0..10 { let a = i as f32 * 0.628; m = m.cube([P::Rock, P::Slate][i % 2], [a.sin() * 0.8, 0.42, a.cos() * 0.8], [0.52, 0.84, 0.22]).rotated([0.0, a.to_degrees(), 0.0]) } m.cylinder(P::Dark, [0.0, 0.5, 0.0], [1.4, 0.02, 1.4]).cube(P::Wood, [-0.85, 1.2, 0.0], [0.12, 1.8, 0.12]).cube(P::Wood, [0.85, 1.2, 0.0], [0.12, 1.8, 0.12]).cube(P::Wood, [0.0, 2.2, -0.35], [2.1, 0.06, 0.9]).rotated([30.0, 0.0, 0.0]).cube(P::Wood, [0.0, 2.2, 0.35], [2.1, 0.06, 0.9]).rotated([-30.0, 0.0, 0.0]).segment(P::Oak, [-0.85, 1.7, 0.0], [0.85, 1.7, 0.0], 0.1).segment(P::Linen, [0.0, 1.7, 0.0], [0.0, 0.9, 0.0], 0.02).cylinder(P::Iron, [0.0, 0.85, 0.0], [0.26, 0.26, 0.26]) }
         Prop::Statue => b().cube(P::Concrete, [0.0, 0.4, 0.0], [1.4, 0.8, 1.4]).cube(P::Gold, [0.0, 0.5, -0.71], [0.6, 0.24, 0.02]).merged(&{ let mut m = bodies::of(crate::data::foes::Kind::Mannequin, 1).still(&bodies::looks_up()); for p in &mut m.parts { p.paint = P::Sandstone } m }, [0.0, 0.8, 0.0]),
@@ -396,5 +405,15 @@ mod fit_tests {
         let faces = |m: &BlockModel| m.parts.len() * 6 + m.hulls.iter().map(|h| crate::client::shapes::wrapped(&h.points).len()).sum::<usize>();
         for f in Fit::all() { let m = part(f); assert!(faces(&m) > 0 && (m.parts.len() != 1 || m.parts[0].size != nothing().parts[0].size), "{}", f.name()); }
         for n in 1..crate::data::fits::CHARMS.len() { let m = charm(n as u8); assert!(faces(&m) > 20 && m.hulls.iter().all(|h| crate::client::shapes::wrapped(&h.points).len() > 8), "{}", crate::data::fits::CHARMS[n].0); }
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    #[test]
+    fn what_gives_light_has_a_lamp_on_it() {
+        for p in Prop::ALL { assert!(!p.is_lit() || p == Prop::Camper || event(p).parts.iter().any(|q| q.paint.unlit()), "{p:?}") }
     }
 }

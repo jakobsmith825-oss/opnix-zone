@@ -67,6 +67,8 @@ pub struct Disc;
 
 /// Where the ember hangs: low, and it does not move.
 pub const EMBER: Vec3 = Vec3::new(-0.62, 0.20, -0.76);
+/// How grey it is once the day is there.
+const BY_DAY: f32 = 0.9;
 /// The far away on the morning it is all for, and how fast a morning comes, in shares a second.
 const MORNING: [f32; 3] = [0.46, 0.33, 0.30];
 const DAWNS: f32 = 0.35;
@@ -236,7 +238,7 @@ pub fn see(
     play: Res<Play>, worth: Res<Worth>, mut eye: ResMut<Eye>, mut ambient: ResMut<GlobalAmbientLight>,
     mut cameras: Query<(&mut Transform, &mut Projection, &mut DistanceFog, &mut Camera), With<WorldEye>>,
     mut ember: Query<&mut DirectionalLight, With<Ember>>, mut lamp: Query<&mut SpotLight, With<HeadLamp>>, mut dome: Query<&mut Transform, (With<Dome>, Without<WorldEye>)>,
-    (mut dawn, mut seen): (Local<f32>, Local<bool>), morning: Query<&MeshMaterial3d<StandardMaterial>, With<Morning>>, disc: Query<&MeshMaterial3d<StandardMaterial>, With<Disc>>, curtains: Query<&MeshMaterial3d<StandardMaterial>, With<Curtains>>, time: Res<Time>, skies: Query<&MeshMaterial3d<StandardMaterial>, (With<Dome>, Without<Sun>)>, mut materials: ResMut<Assets<StandardMaterial>>,
+    (mut dawn, mut seen, mut held): (Local<f32>, Local<bool>, Local<(bool, bool)>), morning: Query<&MeshMaterial3d<StandardMaterial>, With<Morning>>, disc: Query<&MeshMaterial3d<StandardMaterial>, With<Disc>>, curtains: Query<&MeshMaterial3d<StandardMaterial>, With<Curtains>>, time: Res<Time>, skies: Query<&MeshMaterial3d<StandardMaterial>, (With<Dome>, Without<Sun>)>, mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     eye.turn = Quat::from_euler(EulerRot::YXZ, eye.yaw, eye.pitch, eye.roll);
     let grey = play.grey;
@@ -245,6 +247,12 @@ pub fn see(
     let base = { let (a, b) = (haze(grey), omen.haze); LinearRgba::rgb(a.red + (b[0] - a.red) * how, a.green + (b[1] - a.green) * how, a.blue + (b[2] - a.blue) * how) };
     // How far the morning is. It is let in slowly: whoever just fed the fire can watch it come.
     let goal = play.game.as_ref().map_or(0.0, |g| match g.fire_step() { crate::sim::ember::SUNRISE => 1.0, step => (f32::from(step) / f32::from(crate::sim::ember::SUNRISE)).powf(1.2) * BEFORE_IT }) * grey.min(1.0) * (1.0 - how * 0.7);
+    // Kindled in the night, it comes at once, and stays until the day does.
+    let sun = play.game.as_ref().is_some_and(|g| g.fire_step() == crate::sim::ember::SUNRISE);
+    if sun && !held.0 && *seen && play.game.is_some() { held.1 = true }
+    if !sun || grey > BY_DAY { held.1 = false }
+    held.0 = sun;
+    let goal = if held.1 { 1.0 } else { goal };
     // Whoever comes in finds it as it is.
     if play.game.is_none() || !*seen { *dawn = goal }
     *seen = play.game.is_some() && grey > 0.0;

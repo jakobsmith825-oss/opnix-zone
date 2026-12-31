@@ -253,3 +253,69 @@ fn stand(b: &mut Built, s: &Stand, at: Vec3) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{data::{bodies::{self, Stance}, foes::Kind}, sim::shown};
+    use bevy::mesh::VertexAttributeValues;
+
+    /// The corners of all that is drawn, three to a face.
+    fn faces(m: &BlockModel) -> Vec<[Vec3; 3]> {
+        let mut b = Built::default();
+        b.model(m);
+        [b.lit, b.glow].into_iter().filter(|m| !m.is_empty()).flat_map(|m| {
+            let mesh = m.build();
+            let Some(VertexAttributeValues::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("no corners") };
+            // Corners that are alike are there once.
+            let order: Vec<usize> = mesh.indices().map_or_else(|| (0..at.len()).collect(), |i| i.iter().collect());
+            order.as_chunks::<3>().0.iter().map(|t| t.map(|i| Vec3::from(at[i]))).collect::<Vec<_>>()
+        }).collect()
+    }
+    fn drawn(faces: &[[Vec3; 3]], from: Vec3, dir: Vec3) -> bool {
+        faces.iter().any(|[a, b, c]| {
+            let (e, f) = (b - a, c - a);
+            let p = dir.cross(f);
+            let det = e.dot(p);
+            if det.abs() < 1e-9 { return false }
+            let s = from - a;
+            let u = s.dot(p) / det;
+            let q = s.cross(e);
+            let v = dir.dot(q) / det;
+            u >= 0.0 && v >= 0.0 && u + v <= 1.0 && f.dot(q) / det > 0.0
+        })
+    }
+
+    /// What is seen is what can be hit: lines from all sides at everybody there is.
+    #[test]
+    fn everybody_is_hit_where_they_are_drawn_and_nowhere_else() {
+        /// Metres that make no odds.
+        const EDGE: f32 = 0.025;
+        let mut rng = Rng::new(7);
+        let mut wrong = Vec::new();
+        for kind in Kind::ALL {
+            let b = bodies::of(kind, 1);
+            let stance = Stance::default();
+            let faces = faces(&b.still(&stance));
+            let pieces = shown::pieces(kind, &b, &b.place(&stance), (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE));
+            let (lo, hi) = faces.iter().flatten().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+            let (mut seen, mut missed, mut air) = (0, 0, 0);
+            for _ in 0..1500 {
+                let to = Vec3::new(rng.range(lo.x, hi.x), rng.range(lo.y, hi.y), rng.range(lo.z, hi.z));
+                let way = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.3, 0.3), rng.range(-1.0, 1.0)).normalize_or(Vec3::Z);
+                let from = to - way * 20.0;
+                let there = drawn(&faces, from, way);
+                seen += u32::from(there);
+                // As it is drawn, without what is given for free; but what is round here has fewer sides.
+                missed += u32::from(there && !pieces.iter().any(|p| p.met(from, way, EDGE).is_some()));
+                if !there && pieces.iter().any(|p| p.met(from, way, 0.0).is_some()) {
+                    let (x, y) = way.any_orthonormal_pair();
+                    air += u32::from(![x, -x, y, -y].iter().any(|o| drawn(&faces, from + *o * EDGE, way)));
+                }
+            }
+            assert!(seen > 100, "{kind:?} was hardly there: {seen}");
+            if missed * 200 >= seen || air * 40 >= seen { wrong.push(format!("{kind:?}: {seen} lines meet it, {missed} of them go through, and {air} more hit air")) }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+}

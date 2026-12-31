@@ -60,8 +60,8 @@ pub fn storied(rng: &mut Rng) -> (&'static str, &'static str) {
 /// Somebody: a first name they were given, and what the body they are in was made for.
 pub fn someone(rng: &mut Rng) -> String {
     const FIRST: [&str; 48] = [
-        "ALMA", "BRAM", "CECILY", "DESMOND", "EDIE", "FENNEL", "GUS", "HATTIE", "IVO", "JUNE", "KOFI", "LENKA", "MARROW", "NADIA", "OTIS", "PEARL", "QUILL", "ROSA", "SAUL", "TILDA", "UMA", "VERNON", "WREN", "XENIA", "YUSUF", "ZELDA",
-        "ARLO", "BIRDIE", "COLM", "DOT", "EZRA", "FLORA", "GRETA", "HOLLIS", "INEZ", "JONAH", "KIT", "LORNE", "MABEL", "NILS", "OPAL", "PIPER", "RHODES", "SUNNY", "TOVE", "VIOLET", "WALT", "ABRA",
+        "ALMA", "BRAM", "CECILY", "DESMOND", "EDIE", "FENNEL", "GUS", "HATTIE", "IVO", "JUNE", "KOFI", "LENKA", "MORWEN", "NADIA", "OTIS", "PEARL", "QUILL", "ROSA", "SAUL", "TILDA", "UMA", "VERNON", "WREN", "XENIA", "YUSUF", "ZELDA",
+        "ARLO", "BIRDIE", "COLM", "DOT", "EZRA", "FLORA", "GRETA", "HESTER", "INEZ", "JONAH", "KIT", "LORNE", "MABEL", "NILS", "OPAL", "PIPER", "RHODES", "SUNNY", "TOVE", "VIOLET", "WALT", "ABRA",
     ];
     const WAS: [&str; 24] = [
         "THE POSTMAN", "OF PLATFORM 4", "THE NURSE", "TILL NUMBER 6", "THE LIFTMAN", "WHO SWEEPS", "THE LIBRARIAN", "THE BUS", "THE TUNER", "OF THE POOL", "THE BAKER", "NIGHT SHIFT", "THE USHER", "WHO WAITED", "THE CRANE", "OF THE FAIR", "THE WAITER",
@@ -72,7 +72,7 @@ pub fn someone(rng: &mut Rng) -> String {
 
 /// A town, a camp or a stop on the road.
 pub fn place(rng: &mut Rng) -> String {
-    const A: [&str; 26] = ["LANTERN", "KETTLE", "SUNDAY", "COPPER", "HOLLOW", "TIN", "EMBER", "CANDLE", "WINTER", "MILK", "LATE", "PENNY", "HARBOUR", "THREAD", "SPARE", "LONG", "GOOD", "LAST", "PAPER", "WARM", "BARLEY", "SIGNAL", "FERRY", "MARROW", "OLD", "QUIET"];
+    const A: [&str; 26] = ["LANTERN", "KETTLE", "SUNDAY", "COPPER", "HOLLOW", "TIN", "EMBER", "CANDLE", "WINTER", "MILK", "LATE", "PENNY", "HARBOUR", "THREAD", "SPARE", "LONG", "GOOD", "LAST", "PAPER", "WARM", "BARLEY", "SIGNAL", "FERRY", "BRAMBLE", "OLD", "QUIET"];
     const B: [&str; 22] = ["END", "CROSS", "MARKET", "HALT", "STEPS", "GATE", "FIELD", "HOPE", "ROW", "YARD", "WICK", "COMMON", "BRIDGE", "KITCHEN", "FOLD", "REACH", "PARADE", "HEARTH", "CORNER", "SIDING", "TERRACE", "FALLS"];
     format!("{} {}", one(rng, &A), one(rng, &B))
 }

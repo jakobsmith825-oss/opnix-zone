@@ -5,6 +5,7 @@
 
 use coldstart::sim::{
     build::Sort,
+    finds,
     chunk::{CarKind, Chunk, Ribbon, Scenery, Station},
     make::hearsay,
     places::{Places, STEP, Shut},
@@ -307,6 +308,14 @@ fn look(f: &mut Found, places: &mut Places, at: IVec2, walks: bool) {
         f.look("furniture is in other furniture", hit.is_some(), || say(&format!("{:.1?} and {:.1?}", (a.max - a.min).to_array(), hit.map(|b| (b.max - b.min).to_array())), (a.min + a.max) / 2.0));
     }
 
+    // What there is to come across: each has its place to itself.
+    for (n, a) in c.finds.iter().enumerate() {
+        let what = format!("{:?}", a.what);
+        *f.1.entry(format!("find {what}")).or_default() += 1;
+        f.look("two places are in one another", c.finds[..n].iter().any(|b| b.at.distance(a.at) < a.room + b.room), || say(&what, a.at));
+        f.look("a house is in a place", c.homes.iter().any(|h| { let p = a.at.clamp(h.min, h.max); Vec2::new(p.x - a.at.x, p.z - a.at.z).length() < a.room * 0.7 }), || say(&what, a.at));
+    }
+
     // Scenes: not half on the kerb or in the street.
     if c.land.urban() {
         for l in c.layers.iter().filter(|l| l.reach > 50.0) {
@@ -370,8 +379,12 @@ fn chosen(world: &World, each: usize, bands: &[(i32, i32)]) -> Vec<IVec2> {
             if world.land(c) == Land::Settlement { name = "SETTLEMENT".into() }
             if world.rail(c) { name += " RAIL" }
             if c.x.rem_euclid(8) % 7 == 0 || c.y.rem_euclid(8) % 7 == 0 { name += " ROAD" }
-            let n = have.entry((name, b)).or_default();
-            if *n < each { *n += 1; all.push(c) }
+            // The small places to come across as well, each of them.
+            let names: Vec<String> = finds::plan(world, c, world.land(c)).into_iter().map(|s| format!("{:?}", s.what)).chain([name]).collect();
+            if names.iter().any(|n| have.get(&(n.clone(), b)).is_none_or(|n| *n < each)) {
+                for n in names { *have.entry((n, b)).or_default() += 1 }
+                all.push(c);
+            }
         }
     }
     all

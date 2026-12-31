@@ -8,7 +8,9 @@ mod chart;
 pub mod cover;
 mod dev;
 mod easel;
+mod encounters;
 mod film;
+mod finds;
 mod fx;
 mod hands;
 mod hud;
@@ -17,6 +19,7 @@ pub mod options;
 mod pages;
 mod pastimes;
 mod props;
+mod quick;
 mod saves;
 mod scene;
 mod shapes;
@@ -70,6 +73,9 @@ const TITLE_SEED: u64 = 1;
 /// Pixels a page has to have, across and down, to hold what is on it.
 const PAGE: (u32, u32) = (600, 330);
 
+/// Pixels across that have to be left when what is written is made larger, so that nothing meets.
+const LEAST_WIDE: u32 = 400;
+
 /// What is being played, or what is behind the title.
 #[derive(Resource)]
 pub struct Play {
@@ -111,6 +117,8 @@ pub struct Play {
     /// It would stand where it is shown.
     pub stands: bool,
     pub shout: Option<Vec2>,
+    /// The wheel of weapons or things, while its button is held.
+    pub quick: Option<quick::Quick>,
     /// The wheel is turned over: gestures instead of words.
     pub gestures: bool,
     pub gives_up: f32,
@@ -155,7 +163,7 @@ impl Play {
     fn new() -> Self {
         Self {
             game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, film: film::View::default(), slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, film: film::View::default(), slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -352,7 +360,7 @@ const MOUSE: f32 = 0.0044;
 fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<Play>, mut stick: Local<LookStick>, mut quiet: Local<f32>, mut followed: Local<Option<(u32, f32, f32)>>) {
     let dt = time.delta_secs().min(0.05);
     let play = &mut *play;
-    if play.pages_open() || play.shout.is_some() || play.black > 0.7 { return }
+    if play.pages_open() || play.shout.is_some() || play.quick.is_some() || play.black > 0.7 { return }
     let Some(game) = &play.game else { return };
     let aim = game.hero.arms.aim;
     // The nearer a sight brings things, the slower one turns, so that a hand's width stays one.
@@ -398,6 +406,8 @@ struct Flick {
     back: f32,
     /// How long the button that points things out has been held.
     ping: f32,
+    /// The button for weapons or things that is held, for how long, and what was in hand before.
+    held: Option<(Do, f32, (crate::sim::body::Hand, crate::data::stuff::Stuff))>,
     /// And the one for the pack.
     pack: f32,
     /// A page was open a frame ago: what is still held then was meant for it.
@@ -420,6 +430,14 @@ impl Even {
     }
 }
 
+/// Whether the button that uses things reloads just now, whatever is near. A pad has no button left for
+/// reloading: with the sights up, and something to put into the gun, it is this one.
+fn use_loads(d: &Devices, o: &Options, game: &Game) -> bool {
+    let h = &game.hero;
+    d.is_pad() && o.binds.get(Do::Reload, oz_input::hands::map::Slot::Pad).is_none() && h.down.is_none() && (o.binds.down(d, Do::Aim) || h.arms.aims)
+        && h.gun().is_some_and(|(g, _)| h.loaded() < g.stats.mag && h.life.bag.has(g.ammo) > 0)
+}
+
 /// What the buttons say to the body.
 fn to_body(d: &Devices, o: &Options, game: &Game) -> Input {
     let b = &o.binds;
@@ -440,11 +458,12 @@ fn to_body(d: &Devices, o: &Options, game: &Game) -> Input {
         let brake = d.triggers[0].max(-keys.y).clamp(0.0, 1.0);
         return Input { go: Vec2::new(go.x, 0.0), gas, brake, horn: held(Do::Melee), jump: held(Do::Jump), tap: hit(Do::Use), hold: held(Do::Use), lamp: hit(Do::Lamp), ..Input::default() };
     }
-    let free = d.is_pad() && hit(Do::Use) && game.prompt().is_none();
+    let loads = use_loads(d, o, game);
+    let free = d.is_pad() && hit(Do::Use) && (loads || game.prompt().is_none());
     Input {
         go, run: held(Do::Run), crouch: held(Do::Crouch), jump: hit(Do::Jump), dodge: hit(Do::Dodge), fire: hit(Do::Fire), fire_held: held(Do::Fire), aim: held(Do::Aim), melee: hit(Do::Melee), melee_held: held(Do::Melee), reload: hit(Do::Reload) || free,
         swap: i8::from(hit(Do::Swap)) - (d.scroll.clamp(-1.0, 1.0) as i8), slot: if hit(Do::First) { Some(0) } else if hit(Do::Second) { Some(1) } else if hit(Do::Blade) { Some(2) } else { None },
-        throw: hit(Do::Throw), item: i8::from(hit(Do::ItemNext)), tap: hit(Do::Use), hold: held(Do::Use), lamp: hit(Do::Lamp), ..Input::default()
+        throw: hit(Do::Throw), item: i8::from(hit(Do::ItemNext)), tap: hit(Do::Use) && !loads, hold: held(Do::Use) && !loads, lamp: hit(Do::Lamp), ..Input::default()
     }
 }
 
@@ -482,7 +501,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
     let mut new = Input::default();
     if play.pages_open() {
         flick.page = true;
-        (flick.ping, play.shout) = (0.0, None);
+        (flick.ping, play.shout, play.quick, flick.held) = (0.0, None, None, None);
     } else if let Some(game) = &mut play.game {
         new = to_body(&d, &o, game);
         // The button that shut a page is not also a blow.
@@ -512,6 +531,34 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
             if let Some(n) = hud::picked(at) { if play.gestures { game.emote(n) } else { game.ask(Ask::Say { words: n }) } }
         } else {
             new.ping = std::mem::take(&mut flick.ping) > 0.0;
+        }
+        // Pressed, the next one; held, the wheel of all of them.
+        let able = game.hero.down.is_none() && game.task.is_none() && play.build.is_none() && play.shout.is_none() && !(game.hero.seat.is_some_and(|s| s.1 == 0));
+        if let Some(b) = [Do::Swap, Do::ItemNext].into_iter().find(|b| hit(*b)) && able && play.quick.is_none() { flick.held = Some((b, 0.0, (game.hero.life.hand, game.hero.life.item))) }
+        if let Some((by, held, had)) = &mut flick.held {
+            if !able { (flick.held, play.quick) = (None, None) }
+            else if !o.binds.down(&d, *by) && !play.still {
+                if let Some(q) = play.quick.take() && !q.take(game) {
+                    // Nothing was chosen: all is as it was.
+                    if game.hero.life.hand != had.0 { new.slot = Some(match had.0 { crate::sim::body::Hand::Gun(n) => n, crate::sim::body::Hand::Blade => 2 }) }
+                    game.hero.life.item = had.1;
+                }
+                flick.held = None;
+            } else {
+                *held += dt;
+                if *held > quick::HELD_AFTER && play.quick.is_none() { play.quick = Some(quick::Quick::new(game, *by, *had)); play.heard.push(Heard::Move) }
+            }
+        }
+        if let Some(q) = &mut play.quick {
+            let was = q.on();
+            let stick = [d.right, d.left].into_iter().find(|s| s.length() > 0.4);
+            q.at = stick.unwrap_or(q.at + Vec2::new(d.mouse.x, -d.mouse.y) * 0.012).clamp_length_max(1.0);
+            if d.scroll != 0.0 { q.turn(-d.scroll.signum() as i32) }
+            if stick.is_some() && d.left.length() > 0.4 { new.go = Vec2::ZERO }
+            if hit(Do::Throw) { let did = q.drop(game); play.heard.push(if did { Heard::Accept } else { Heard::Deny }) }
+            if q.on() != was { play.heard.push(Heard::Move) }
+            (new.fire, new.fire_held, new.aim, new.swap, new.item, new.throw, new.slot) = (false, false, false, 0, 0, false, None);
+            play.slow = (quick::PACE.0, quick::PACE.1);
         }
         // Down, holding on to the button lets go.
         play.gives_up = if game.hero.down.is_some() && new.hold { play.gives_up + dt / GIVES_UP } else { 0.0 };
@@ -633,7 +680,7 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
         if o.n(Set::Seat) == 1 {
             let from = lies.at + Vec3::Y * BEHIND.1;
             let way = -crate::sim::body::look(yaw, pitch - 0.10);
-            let long = game.places.ray(from, way, BEHIND.0).map_or(BEHIND.0, |r| (r.far - 0.4).max(0.6));
+            let long = game.line_past(from, way, BEHIND.0, Some(c.id)).map_or(BEHIND.0, |r| (r.far - 0.4).max(0.6));
             at = from + way * long;
         } else {
             at = lies.out(c.eyes(seat));
@@ -651,7 +698,7 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
         let from = feet + Vec3::Y * 1.5;
         let way = -crate::sim::body::look(yaw, pitch - 0.16);
         let far = STEPS_BACK * oz_core::noise::smooth(g.back);
-        let long = game.places.ray(from, way, far + 0.4).map_or(far, |r| (r.far - 0.4).clamp(0.0, far));
+        let long = game.line(from, way, far + 0.4).map_or(far, |r| (r.far - 0.4).clamp(0.0, far));
         at = at.lerp(from + way * long, oz_core::noise::smooth(g.back));
     }
     if game.hero.down.is_some() { eye.roll += (0.5 - eye.roll) * ease(4.0) } else { let lean = if ridden.is_some() { g.sits.y } else { g.lean }; eye.roll += (lean - eye.roll) * ease(12.0) }
@@ -707,7 +754,7 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
                 // What runs in them comes out behind.
                 fx.pieces(*at, (*at - eye_at).normalize_or(Vec3::Z) * 2.5, 1 + usize::from(*head) * 2, 0.35, &[oz_core::model::Paint::Rust, oz_core::model::Paint::Steel], false);
                 let rgb = if *element == crate::data::stuff::Element::None { [1.0, 0.66, 0.3] } else { element.rgb() }; fx.sparks(*at, (eye_at - *at).normalize_or(Vec3::Y), if *head { 14 } else { 7 }, rgb, 4.4) }
-            News::Struck { at, normal, paint } => fx.struck(*at, *normal, matches!(paint, oz_core::model::Paint::Linen | oz_core::model::Paint::Canvas | oz_core::model::Paint::Oak | oz_core::model::Paint::Wood | oz_core::model::Paint::Planks)),
+            News::Struck { at, normal, paint } => fx.struck(*at, *normal, matches!(paint, oz_core::model::Paint::Linen | oz_core::model::Paint::Canvas | oz_core::model::Paint::Oak | oz_core::model::Paint::Wood | oz_core::model::Paint::Planks), matches!(paint, oz_core::model::Paint::Steel)),
             News::Blast { at, reach, element } => { fx.blast(*at, *reach, *element); let near = 1.0 - (at.distance(game.hero.at) / 30.0).min(1.0); if near > 0.0 { rumble.kick(near, near * 0.6, 0.35) } }
             News::Died2 { at, kind, mine } => {
                 let facts = kind.facts();
@@ -735,7 +782,7 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
             News::Down | News::Curfew => rumble.kick(1.0, 0.4, 0.6),
             News::Level(_) => { fx.rises(game.hero.at, [1.0, 0.72, 0.28]); rumble.kick(0.5, 0.8, 0.5) }
             News::Clean => { fx.sparks(eye_at + eye.dir() * 0.6 - Vec3::Y * 0.2, Vec3::Y, 10, [0.6, 0.85, 1.0], 1.6); rumble.kick(0.0, 0.5, 0.06) }
-            News::Step { surface, loud } => { use oz_core::model::Paint as P; if !matches!(surface, P::Planks | P::Tile | P::Carpet | P::Lino | P::Concrete) && *loud > 0.3 { fx.dust(game.hero.at + Vec3::Y * 0.04 - Vec3::new(game.hero.vel.x, 0.0, game.hero.vel.z) * 0.05, 0.05, loud * 2.5) } }
+            News::Step { surface, loud } => if *loud > 0.3 { fx.thrown_up(*surface, game.hero.at + Vec3::Y * 0.04 - Vec3::new(game.hero.vel.x, 0.0, game.hero.vel.z) * 0.05, 0.05, loud * 2.5, false) }
             News::Rises { at, good } => { fx.rises(*at, if *good { [1.0, 0.8, 0.4] } else { [0.3, 1.0, 0.45] }); fx.flash(*at + Vec3::Y, if *good { [1.0, 0.8, 0.4] } else { [0.3, 1.0, 0.45] }, 1.6, 0.3) }
             News::Flash { at, blinds } => { fx.flash(*at, [0.9, 0.95, 1.0], 9.0, 0.22); fx.hoop(*at, eye_at - *at, 1.6, 0.25, [2.4, 2.6, 3.0]); if *blinds { rumble.kick(0.5, 1.0, 0.3) } }
             News::Robbed(_) => { fx.sparks(eye_at + eye.dir() * 0.7, Vec3::Y, 16, [1.0, 0.8, 0.3], 3.0); rumble.kick(0.6, 0.6, 0.18) }
@@ -813,10 +860,16 @@ fn weigh(o: Res<Options>, w: Res<Worth>, mut eyes: Query<&mut WorldEye>, mut poi
 
 /// What everything written is written on.
 #[derive(Resource, Default)]
-struct Paper { ui: Ui, letters: Repeat, drag: f32, each: u32 }
+struct Paper { ui: Ui, letters: Repeat, drag: f32, pressed: (i32, i32), each: u32 }
+
+/// How far a pointer has to go with its button down to pull something along, in pixels of the sheet.
+const PULLED: i32 = 5;
+
+/// Keys that do something on a page, whatever they do outside.
+const PAGE_KEYS: [KeyCode; 12] = [KeyCode::KeyG, KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::KeyX, KeyCode::KeyZ, KeyCode::Space, KeyCode::Enter, KeyCode::Delete];
 
 /// What the hands say to a page.
-fn to_page(d: &Devices, paper: &mut Paper, play: &Play, cursor: Option<Vec2>, dt: f32) -> Said {
+fn to_page(d: &Devices, o: &Options, paper: &mut Paper, play: &Play, cursor: Option<Vec2>, dt: f32) -> Said {
     let key = |k| d.hit(Bind::Key(k));
     let pad = |b| d.hit(Bind::Pad(b));
     let mouse = |b| Bind::Mouse(b);
@@ -831,7 +884,7 @@ fn to_page(d: &Devices, paper: &mut Paper, play: &Play, cursor: Option<Vec2>, dt
     let enter = key(KeyCode::Enter) && !(typing && ((100..200).contains(&paper.ui.at) || (20..40).contains(&paper.ui.at)));
     let at = cursor.map(|c| (c / paper.each.max(1) as f32).as_ivec2()).map(|p| (p.x, p.y));
     let left = mouse(MouseButton::Left);
-    if d.hit(left) { paper.drag = 0.0 }
+    if d.hit(left) { (paper.drag, paper.pressed) = (0.0, at.unwrap_or_default()) }
     let mut turn = shape(d.right, 0.15) * dt;
     // Over the map the letters move it, as they do the body.
     let way = |a, b| f32::from(u8::from(d.down(Bind::Key(a)))) - f32::from(u8::from(d.down(Bind::Key(b))));
@@ -841,14 +894,21 @@ fn to_page(d: &Devices, paper: &mut Paper, play: &Play, cursor: Option<Vec2>, dt
         paper.drag += d.mouse.length();
         if map { click = d.up(left) && paper.drag < 5.0 }
     }
+    // In the pack things can be pulled about, so that a click counts when the button comes up again.
+    let gear = play.on && !play.desk.settings && play.open == Some(Open::Pack(0));
+    let pulled = gear && (d.down(left) || d.up(left)) && at.is_some_and(|p| (p.0 - paper.pressed.0).abs().max((p.1 - paper.pressed.1).abs()) >= PULLED);
+    if gear { click = d.up(left) && !pulled }
     // The map is moved by the pixel, a thing is turned by the radian.
-    turn = if map { (turn + (shape(d.left, 0.15) + if map { held } else { Vec2::ZERO }) * dt) * 300.0 - if d.down(left) { d.mouse / paper.each.max(1) as f32 } else { Vec2::ZERO } } else { turn * 3.0 + if d.down(left) && at.is_some_and(|p| if matches!(play.open, Some(Open::Smith(_))) { let [x, y, w, h] = smithy::window(paper.ui.c.w); p.0 > x && p.0 < x + w && p.1 > y && p.1 < y + h } else { p.0 > paper.ui.c.w - 212 }) { d.mouse * 0.012 } else { Vec2::ZERO } };
+    turn = if map { (turn + (shape(d.left, 0.15) + if map { held } else { Vec2::ZERO }) * dt) * 300.0 - if d.down(left) { d.mouse / paper.each.max(1) as f32 } else { Vec2::ZERO } } else { turn * 3.0 + if d.down(left) && at.is_some_and(|p| if matches!(play.open, Some(Open::Smith(_))) { let [x, y, w, h] = smithy::window(paper.ui.c.w); p.0 > x && p.0 < x + w && p.1 > y && p.1 < y + h } else { p.0 > paper.ui.c.w - 212 && (!gear || paper.pressed.0 > paper.ui.c.w - 212) }) { d.mouse * 0.012 } else { Vec2::ZERO } };
     let zoom = if map { d.scroll.clamp(-1.0, 1.0) + (d.triggers[1] - d.triggers[0]) * dt * 5.0 + (f32::from(u8::from(d.down(Bind::Key(KeyCode::Equal)))) - f32::from(u8::from(d.down(Bind::Key(KeyCode::Minus))))) * dt * 5.0 } else { 0.0 };
-    let again = matches!(play.open, Some(Open::Pack(t)) if t != pages::MAP) && key(KeyCode::Tab) || map && key(KeyCode::KeyM) || play.open.is_some() && (pad(GamepadButton::Start) || pad(GamepadButton::Select));
+    // The key that opened it shuts it, unless that key means something on a page.
+    let shuts = |a| o.binds.get(a, oz_input::hands::map::Slot::Keys).is_some_and(|b| d.hit(b) && matches!(b, Bind::Key(k) if !PAGE_KEYS.contains(&k)));
+    let again = matches!(play.open, Some(Open::Pack(_))) && !play.desk.settings && (shuts(Do::Pack) || map && shuts(Do::Map)) || play.open.is_some() && (pad(GamepadButton::Start) || pad(GamepadButton::Select));
     Said {
         step, scroll: if map { 0 } else { d.scroll.clamp(-1.0, 1.0) as i32 }, accept: enter || key(KeyCode::Space) && !typing || key(KeyCode::KeyE) && !tabs && !typing || pad(GamepadButton::South),
         back: key(KeyCode::Escape) || key(KeyCode::Backspace) && !typing || pad(GamepadButton::East) || d.hit(mouse(MouseButton::Right)) || again,
         alt: key(KeyCode::KeyX) && !typing || pad(GamepadButton::West), more: (key(KeyCode::KeyZ) || key(KeyCode::Delete)) && !typing || pad(GamepadButton::North),
+        drop: key(KeyCode::KeyG) && !typing || pad(GamepadButton::RightTrigger2), pulls: pulled.then_some(paper.pressed), lets_go: pulled && d.up(left),
         tab: i32::from(key(KeyCode::KeyE) && !typing || pad(GamepadButton::RightTrigger)) - i32::from(key(KeyCode::KeyQ) && !typing || pad(GamepadButton::LeftTrigger)),
         at, moved: d.mouse.length() > 0.5, click, drags: map && d.down(left), go: [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6].iter().position(|k| key(*k) && !typing), turn: (turn.x, turn.y), zoom,
     }
@@ -879,12 +939,12 @@ fn paper(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Quer
     // As large as a page still fits; what is written while one plays may be larger, or smaller.
     let fits = (wide / PAGE.0).min(high / PAGE.1).max(1);
     let words = o.n(Set::Words);
-    let each = if words == 0 { fits.saturating_sub(1).max(1) } else if words == 2 && !paged { fits + 1 } else { fits };
+    let each = if words == 0 { fits.saturating_sub(1).max(1) } else if words == 2 && !paged && wide / (fits + 1) >= LEAST_WIDE { fits + 1 } else { fits };
     paper.each = each;
     let cursor = w.physical_cursor_position().filter(|_| !d.is_pad());
     let text: Vec<Key> = typed.read().filter(|k| k.state.is_pressed()).map(|k| k.logical_key.clone()).collect();
     let ctrl = d.down(Bind::Key(KeyCode::ControlLeft)) || d.down(Bind::Key(KeyCode::ControlRight)) || d.down(Bind::Key(KeyCode::SuperLeft));
-    let said = if paged { to_page(&d, paper, play, cursor, dt) } else { Said::default() };
+    let said = if paged { to_page(&d, &o, paper, play, cursor, dt) } else { Said::default() };
     let ui = &mut paper.ui;
     ui.tick(dt);
     ui.begin(wide.div_ceil(each) as i32, high.div_ceil(each) as i32, said, page_of(play));

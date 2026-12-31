@@ -266,7 +266,7 @@ impl Game {
                 self.cue(match i.rare() { Rare::Storied => Cue::Storied, Rare::Fine | Rare::Great => Cue::Rare, _ => Cue::Pick });
                 if came != Came::Back { self.learn(Skill::Scavenging, 2.0) }
                 if came != Came::Back && i.rare() >= Rare::Great && !self.mates.is_empty() { let words = format!("{} FOUND {}", self.hero.life.name, i.name()); self.ask(Ask::Tell { words }) }
-                self.wear_if_empty();
+                if !self.grant(i) { self.wear_if_empty() }
             }
         }
         self.news.push(News::Got(shown));

@@ -36,8 +36,8 @@ const EVENT_TRIES: usize = 20;
 /// How near a chunk has to be for whoever lives in it to be there, and how far off they are let go.
 const WAKES: f32 = 62.0;
 const LETS_GO: f32 = 150.0;
-/// Seconds between one thing happening on the road and the next, about.
-const HAPPENS_EVERY: f32 = 85.0;
+/// How often one of the [`HAPPENINGS`] is drawn again when it was here lately.
+const DRAWS: usize = 14;
 /// Steps between one thing falling from the sky and the next.
 const RAIN_EVERY: u64 = 40;
 /// How many of the falling stars have a piece of the sun in them.
@@ -57,7 +57,6 @@ pub struct Director {
     /// Who sits at the top of a tower: nobody, when they were let go alive and have to come back.
     thrones: HashMap<IVec2, Option<u32>>,
     cars: HashMap<IVec2, bool>,
-    next_event: f32,
     next_wave: f32,
     /// Called by a scream: where, and how many.
     pub owed: Vec<(Vec3, usize)>,
@@ -109,13 +108,14 @@ impl Event {
     }
     /// How it makes itself heard while it waits.
     pub fn cue(&self) -> Cue {
-        match self.facts().prop { Prop::Phone => Cue::Phone, Prop::Pinned => Cue::Scream, _ => Cue::Bell }
+        self.facts().cue()
     }
 }
 
 impl Game {
     pub(super) fn direct(&mut self, dt: f32) {
         self.events_step(dt);
+        self.encounters_step(dt);
         if !self.steps.is_multiple_of(20) { return }
         let dt = dt * 20.0;
         if self.director.day != Some(self.day()) {
@@ -127,11 +127,7 @@ impl Game {
         self.let_go();
         for (at, many) in std::mem::take(&mut self.director.owed) { self.wave(at, many, 26.0, 40.0) }
         self.night(dt);
-        self.director.next_event -= dt;
-        if self.director.next_event <= 0.0 {
-            self.director.next_event = self.rng.range(0.6, 1.4) * HAPPENS_EVERY;
-            self.happen();
-        }
+        self.pace_step(dt);
     }
 
     /// Those who live in the places near enough.
@@ -260,7 +256,7 @@ impl Game {
     }
 
     /// Somewhere nobody is looking, if there is such a place.
-    fn out_of_sight(&mut self, to: Vec3, near: f32, far: f32) -> Option<Vec3> {
+    pub(super) fn out_of_sight(&mut self, to: Vec3, near: f32, far: f32) -> Option<Vec3> {
         let mut seen = None;
         for _ in 0..14 {
             let (a, r) = (self.rng.range(0.0, TAU), self.rng.range(near, far));
@@ -294,7 +290,10 @@ impl Game {
         if hunters as f32 >= most { return }
         // Who cannot be seen is not found by many.
         let many = (1.0 + level * 0.14 + 0.8 * (self.players() - 1) as f32) * (0.6 + 1.3 * seen) * f.many;
+        let before = self.foes.len();
         self.wave(at, (many.round() as usize).clamp(1, 9), 42.0, 70.0);
+        // They know that somebody is about here. Where, the light and the noise say.
+        for i in before..self.foes.len() { let to = self.guess(at, seen); self.foes[i].mind.goal = Some(to) }
     }
 
     /// What sort of night this day ends in.
@@ -358,10 +357,8 @@ impl Game {
 
     // ---- What happens ----
 
-    fn happen(&mut self) {
-        if self.events.iter().filter(|e| e.waits()).count() > self.players() { return }
-        let who: Vec<(Vec3, Vec3)> = std::iter::once((self.hero.at, self.hero.vel)).chain(self.mates.iter().map(|m| (m.at, m.pose.vel))).filter(|p| !Self::in_sanctuary(p.0)).collect();
-        let Some((at, vel)) = self.rng.pick(&who).copied() else { return };
+    /// One of the [`HAPPENINGS`] that `fits`, near somebody who goes this way: which, if there was room.
+    pub(super) fn happen(&mut self, at: Vec3, vel: Vec3, fits: impl Fn(usize) -> bool) -> Option<usize> {
         // Ahead of where they are going, if they are going anywhere.
         let ahead = xz(vel);
         let fast = ahead.length();
@@ -379,10 +376,12 @@ impl Game {
             let spot = Vec3::new(p.x, y, p.y);
             if self.places.at(spot).is_none() || self.places.at(spot).is_some_and(|k| k.home(spot + Vec3::Y * 0.5).is_some() || k.people.len() > 3) || self.places.blocked(spot + Vec3::Y * 0.4, 0.8, 1.6).is_some() || Self::in_sanctuary(spot) { continue }
             if self.witnessed(spot) { continue }
-            let chance = self.rng.unit();
-            self.begin_event(pick(road, chance), spot, None);
-            return;
+            let curfew = self.phase().curfew();
+            let what = (0..DRAWS).map(|_| pick(road, self.rng.unit())).find(|w| fits(*w) && (!HAPPENINGS[*w].night || curfew))?;
+            self.begin_event(what, spot, None);
+            return Some(what);
         }
+        None
     }
 
     /// Puts one of them somewhere.
@@ -392,6 +391,7 @@ impl Game {
         let turn = turn.unwrap_or_else(|| f.turns[self.rng.below(f.turns.len())]);
         let e = Event { id, what: what as u8, turn, call: self.rng.below(f.calls.len()) as u8, at, yaw: self.rng.range(0.0, TAU), stage: Stage::Waits, goal: at };
         self.events.push(e);
+        self.worth_telling(at);
         self.tell(Tell::Speech { at: at + Vec3::Y * 1.9, words: e.calls().into() });
         self.tell(Tell::Cue { cue: e.cue(), at });
         self.tell_events();
@@ -464,7 +464,7 @@ impl Game {
     }
 
     /// One thing out of the sky, beside where it was asked for.
-    fn rains(&mut self, at: Vec3) {
+    pub(super) fn rains(&mut self, at: Vec3) {
         let mut rng = self.rng.fork();
         let (a, r) = (rng.range(0.0, TAU), rng.range(1.5, 7.0));
         let from = at + Vec3::new(a.cos() * r, 11.0, a.sin() * r);
@@ -501,7 +501,7 @@ impl Game {
         }
     }
 
-    fn thank(&mut self, at: Vec3, learned: f32) {
+    pub(super) fn thank(&mut self, at: Vec3, learned: f32) {
         let level = f32::from(level_at(xz(at)));
         self.tell(Tell::Paid { tokens: 0, learned: learned * (1.0 + 0.15 * level), words: String::new() });
     }
@@ -525,8 +525,9 @@ impl Game {
             if let Some(h) = e.facts().asks { self.tell_one(who, Tell::Refund(vec![h])) }
             return;
         }
+        self.worth_telling(e.at);
         let level = level_at(xz(e.at));
-        let words = turned(e.turn);
+        let words = turned(e.turn, e.facts().prop);
         let mut words = words[self.rng.below(words.len())].to_string();
         let mut stage = Stage::Over(5.0);
         let at = e.at;
@@ -594,9 +595,10 @@ impl Game {
             Turn::Follows => {
                 let friends = self.foes.iter().filter(|f| f.side == Side::Friend).count();
                 if friends >= 2 { words = "YOU HAVE ENOUGH TO LOOK AFTER. TAKE THIS INSTEAD.".into(); self.reward(at, 1, Rare::Good) } else {
-                    let dog = matches!(e.facts().prop, crate::data::happenings::Prop::Cage) || self.rng.chance(0.3);
+                    let dog = matches!(e.facts().prop, Prop::Cage) || self.rng.chance(0.3);
                     let mut rng = self.rng.fork();
                     let name = crate::data::names::someone(&mut rng);
+                    if dog { words = "IT SEEMS YOU HAVE A FRIEND.".into() }
                     let name = if dog { name.split(' ').next().unwrap_or("PATCH").to_string() } else { name };
                     self.befriend(name, if dog { Kind::Hound } else { Kind::Usher }, level.max(self.party_level()), at);
                 }
@@ -632,13 +634,13 @@ impl Game {
                 if self.quests.len() >= super::story::MOST_QUESTS { words = "COME BACK WHEN YOU ARE LESS BUSY. TAKE THIS.".into(); self.reward(at, 1, Rare::Good) } else { self.settle(who, Ask::Accept { quest }) }
             }
             Turn::Wheels => {
-                let kind = if e.facts().name.contains("BIKE") { CarKind::Bike } else { [CarKind::Hatch, CarKind::Pickup, CarKind::Bike, CarKind::Van][self.rng.below(4)] };
+                let kind = if e.facts().prop == Prop::Bike { CarKind::Bike } else { [CarKind::Hatch, CarKind::Pickup, CarKind::Bike, CarKind::Van][self.rng.below(4)] };
                 let near = [Vec3::new(3.5, 0.0, 0.0), Vec3::new(-3.5, 0.0, 0.0), Vec3::new(0.0, 0.0, 3.5), Vec3::new(0.0, 0.0, -3.5)];
                 let spot = near.into_iter().map(|d| at + d).find(|p| self.places.blocked(*p + Vec3::Y * 0.5, 1.3, 1.0).is_none()).unwrap_or(at + near[0]);
                 let id = self.new_id();
                 let yaw = self.rng.range(0.0, TAU);
                 let mut car = Car::new(id, kind, Vec3::new(spot.x, self.places.ground(spot.x, spot.z) + 0.2, spot.z), yaw, 0.9);
-                (car.fuel, car.used, car.lamps) = (car.kind.facts().tank * 0.7, true, true);
+                (car.fuel, car.used, car.lamps) = (car.kind.facts().tank, true, true);
                 self.cars.push(car);
                 self.show_car(id);
                 self.tell(Tell::Cue { cue: Cue::CarHorn, at: spot });
