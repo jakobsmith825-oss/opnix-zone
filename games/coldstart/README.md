@@ -63,8 +63,8 @@ cargo run --release -p coldstart
   and never the same sort twice in a row.
 * **Friends.** A door with a code: no server and no account. You share one map, notes and marks; trade
   across a table where nothing changes hands until both shake on it, look through what the other carries and
-  ask for it; hold a find up for everybody to see; hand things and rounds over; pick
-  each other up; ride in one car; travel to whoever is far off.
+  ask for it; hold a find up for everybody to see; hand things and rounds over; get
+  each other up with one press, which everybody sees; ride in one car; travel to whoever is far off.
 * **Cars and dirt bikes** want an engine, tyres, a battery and fuel, and are driven from the seat
   or from behind. They run common things over; the great ones stop a car. The ice of a lake does not hold one:
   get off it, or lose it. A bike it bears for as long as you keep moving. The train stops for nobody.
@@ -104,6 +104,30 @@ where they stand (`src/sim/fair.rs`). What a friend carries in their own bag is 
 machine and cannot be checked, so play with people you trust. Making things only to sell them,
 taking down what you put up, leaving and coming back, and enemies without an end bring no profit;
 `tests/fair.rs` and `tests/habits.rs` hold that.
+
+## What one sees, everybody sees
+
+Whoever is not here is shown as they were **in one moment**, a little while ago: about a sixteenth of a second more
+than the line takes, the same for people, creatures, cars, the clock, and for what was told of that moment. Nothing is
+drawn when a message happens to come; `src/sim/line.rs` keeps it until its step is due and shows it evenly
+between two tellings. A guest makes nothing up about the others: no timers of its own, no guessing.
+
+| What is seen or heard | Where it comes from |
+|---|---|
+| Creatures and friends that go along: place, mood and since when, attack, wounds, what they ride in, how they fall | The keeper of the world tells how all of it is 20 times a second (`Word::Now`); shown between two of those |
+| The others: place, look, stance, what is in hand, health, down, lamp, what their hands do and how far (`Pose`) | Each one's own machine tells the keeper, who tells what it shows itself |
+| Whoever sits in a car, player or friend | Never told as a place: from the seat of the car, on every machine (`mates_ride`) |
+| Cars: place, wheel, lamps, horn, doors | Whoever drives it, or the keeper. One's own is not late |
+| Who gets whom up, and how far they are | One list, kept and counted by the keeper (`src/sim/help.rs`), part of `Word::Now` |
+| Time, night, weather, what runs by the clock (the train, the wheel, lamps of the street) | Worked out from the seed and the clock, which is shown as of the same moment |
+| Doors, boards, things put up or used, boards of quests, happenings, encounters, games | State of the world, told whole when it changes, and all of it to whoever comes in |
+| Shots, tracers, blasts, fires, things thrown | Told with their place and step (`Tell::Fired`, `Shot`, `Blast`, `Patch`); each machine lets them fly by the same rules |
+| Hits, sparks, blades that meet, steps, reloading, swallowing, car doors, crashes, words said | `src/sim/shows.rs`: whatever is news on one machine and could be seen or heard from outside is told to the others by itself. A new `News` needs its answer in `seen_of` |
+| Deaths | Told once with the place; the body falls and lies where the keeper has it |
+| Shake, blood at the edge, numbers of harm, the pictures of a game machine, menus | One's own only: nobody else could see them |
+
+`src/laws.rs` holds what must be so in every step, `tests/laws.rs` plays at random against it, and `tests/same.rs` holds
+what every guest shows against the very step it shows, on a line that takes 80 to 250 ms and loses some of it.
 
 ## Where things are
 

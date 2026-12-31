@@ -145,6 +145,10 @@ impl Lines {
     pub fn shown(&self) -> Option<f64> {
         self.world.shown()
     }
+    /// Which step of one of the guests is shown where the world is kept.
+    pub fn shown_of(&self, who: Who) -> Option<f64> {
+        self.guests.get(&who).and_then(Line::shown)
+    }
     pub(super) fn tells_of(&self, car: u32) -> bool {
         self.world.newest().is_some_and(|n| n.cars.iter().any(|c| c.id == car))
     }
@@ -399,6 +403,8 @@ impl Game {
                 if let Some(off) = lines.off.get_mut(&c.id) { *off *= (-SETTLES * STEP).exp(); o.at += *off; if off.length_squared() < 1e-6 { lines.off.remove(&c.id); } }
             }
         }
+        // The car one drives oneself is a moment ahead of whoever comes for it: they are at its side, not in it.
+        if mine.is_some() { self.out_of_cars(mine) }
         // It rolls on until somebody says where to.
         if let Some((id, until)) = lines.drove && mine != Some(id) {
             if until < now { lines.drove = None } else if let Some(c) = self.cars.iter_mut().find(|c| c.id == id) { c.at += Vec3::new(c.vel.x, 0.0, c.vel.y) * STEP }

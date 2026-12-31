@@ -36,7 +36,11 @@ const CAR_NEAR: f32 = 9.0;
 impl Foe {
     /// It takes up room where others stand.
     fn is_solid(&self) -> bool {
-        self.alive() && self.rides.is_none() && self.kind.facts().build != Build::Tripod
+        self.alive() && self.rides.is_none()
+    }
+    /// So tall on its three legs that the others go under it.
+    fn is_over(&self) -> bool {
+        self.kind.facts().build == Build::Tripod
     }
     /// It stands on top of one there, or that one on it.
     fn level_with(&self, y: f32, tall: f32) -> bool {
@@ -89,7 +93,7 @@ impl Game {
             if !a.is_solid() { continue }
             for j in i + 1..self.foes.len() {
                 let b = &self.foes[j];
-                if !b.is_solid() { continue }
+                if !b.is_solid() || a.is_over() != b.is_over() { continue }
                 let (d, want) = (xz(a.at - b.at), between(a, b));
                 if d.x.abs() > want || d.y.abs() > want || !a.level_with(b.at.y, b.kind.facts().tall) { continue }
                 let gap = want - d.length();
@@ -101,7 +105,7 @@ impl Game {
                 by[j] -= way * gap * y;
             }
             // Whoever strikes comes as near as that takes.
-            if a.mood != Mood::Act && !stays[i] {
+            if a.mood != Mood::Act && !stays[i] && !a.is_over() {
                 let mut from = |p: Vec3, wide: f32| {
                     let (d, want) = (xz(a.at - p), (a.kind.facts().wide + wide) * SHOULDERS);
                     let gap = want - d.length();
@@ -118,11 +122,12 @@ impl Game {
             let (at, _) = self.places.walk(f.at, by.clamp_length_max(GIVES_WAY), facts.wide.min(BODY_WIDE), facts.tall.min(BODY_TALL), if f.kind.aloft() > 0.0 { 0.3 } else { 0.5 });
             f.at = at;
         }
-        self.out_of_cars();
+        self.out_of_cars(None);
     }
 
     /// Nobody stands in a car, whatever they are doing and whichever of the two came there: they are beside it.
-    fn out_of_cars(&mut self) {
+    /// `only` one of the cars, or all of them.
+    pub(super) fn out_of_cars(&mut self, only: Option<u32>) {
         for n in 0..self.foes.len() {
             let f = &self.foes[n];
             let facts = f.kind.facts();
@@ -130,7 +135,7 @@ impl Game {
             if !f.is_solid() || f.climbs() || facts.wide >= GREAT_WIDE { continue }
             let (at, wide, tall) = (f.at, (facts.wide.min(BODY_WIDE) - LEANS_IN).max(LEANS_LEAST), facts.tall.min(BODY_TALL));
             let mut to = at;
-            for c in self.cars.iter().filter(|c| (c.at - at).length_squared() < CAR_NEAR * CAR_NEAR) { push_from(c, &mut to, tall, wide) }
+            for c in self.cars.iter().filter(|c| only.is_none_or(|o| o == c.id) && (c.at - at).length_squared() < CAR_NEAR * CAR_NEAR) { push_from(c, &mut to, tall, wide); }
             if to == at { continue }
             // Between a car and a wall there is no room: round it then.
             let kind = f.kind;

@@ -36,6 +36,13 @@ pub struct Help {
     pub(super) health: f32,
 }
 
+impl Help {
+    /// It begins.
+    pub fn new(by: Who, who: Who) -> Self {
+        Self { by, who, k: 0.0, more: false, health: 1.0 }
+    }
+}
+
 /// What one's own hands are at.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Helping {
@@ -100,7 +107,7 @@ impl Game {
             return;
         }
         let health = self.health_of(by);
-        self.helps.push(Help { by, who, k: 0.0, more, health });
+        self.helps.push(Help { more, health, ..Help::new(by, who) });
     }
 
     fn health_of(&self, who: Who) -> f32 {

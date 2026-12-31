@@ -51,6 +51,8 @@ const EMPTY_FOR: u32 = 3;
 const LEFT_BEHIND: f32 = 70.0;
 const GETS_IN: f32 = 2.6;
 const FRIENDS_EVERY: u64 = 6;
+/// How tall one may be to fit in a seat, in metres.
+const SITS_TALL: f32 = 2.1;
 /// How near somebody on their feet has to stay to what is held out for.
 const HOLDS_WITHIN: f32 = 45.0;
 /// Seconds something by the road waits for somebody, for as long as they are near, and how it says that it is over.
@@ -793,11 +795,11 @@ impl Game {
         let mut home = Vec::new();
         for n in 0..self.foes.len() {
             let f = &self.foes[n];
-            if f.side != Side::Friend || !f.alive() { continue }
+            if f.side != Side::Friend || !f.alive() && f.rides.is_none() { continue }
             let (at, lead, heel) = (f.at, f.mind.leader, f.heel);
             let near = self.everybody().map(|p| p.distance(at)).fold(f32::MAX, f32::min);
             if near > LEFT_BEHIND || heel == Heel::Leaves { if !self.witnessed(at) { home.push(f.id) } else { self.foes[n].heel = Heel::Leaves } continue }
-            let seat = if lead == self.me { self.hero.seat } else { self.mates.iter().find(|m| m.id == lead).and_then(|m| m.pose.seat) }.map(|s| s.0).filter(|_| heel == Heel::Follows && f.kind != Kind::Hound);
+            let seat = if lead == self.me { self.hero.seat } else { self.mates.iter().find(|m| m.id == lead).and_then(|m| m.pose.seat) }.map(|s| s.0).filter(|_| heel == Heel::Follows && f.alive() && f.kind != Kind::Hound && f.kind.facts().tall < SITS_TALL && f.kind.aloft() == 0.0);
             let taken = |g: &Self, id: u32, s: u8| g.cars.iter().any(|c| c.id == id && c.seats[usize::from(s)].is_some()) || g.foes.iter().any(|o| o.id != g.foes[n].id && o.rides == Some((id, s)));
             if let Some((id, s)) = f.rides {
                 if seat == Some(id) && !taken(self, id, s) && self.cars.iter().any(|c| c.id == id) { continue }
