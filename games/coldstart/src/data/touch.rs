@@ -205,7 +205,7 @@ pub static TABLE: [Row; 102] = {
         row(T::Tub, "BATH", "SIT IN IT", D::Sits, C::Creak, &["DRY. DIGNIFIED. PRIVATE."]).at(0.5, 0.0).other("RUN THE WATER", D::Moves, C::Splash, &["BROWN, THEN RED, THEN A SPIDER WITH LUGGAGE", "COLD. ALWAYS HAS BEEN."]),
         row(T::Box, "BOX", "DRUM ON IT", D::Moves, C::WoodHit, &["TA-DA", "EMPTY THINGS SOUND BEST"]).at(0.8, 0.1).cheers(20.0),
         row(T::Till, "TILL", "RING IT UP", D::Moves, C::Ding, &["NO SALE", "TOTAL: EVERYTHING", "THE DRAWER SPRINGS OUT. A MOTH PAYS AND LEAVES."]).at(1.05, 0.2).noise(12.0),
-        row(T::Plant, "PLANT", "TALK TO IT", D::Speaks, C::Creak, &["IT LISTENS. THAT IS MORE THAN MOST.", "YOU TELL IT ABOUT THE SUN. IT LEANS IN.", "A LEAF FALLS OFF. IT IS NOT A CRITICISM."]).at(0.9, 0.0).cheers(40.0),
+        row(T::Plant, "PLANT", "TALK TO IT", D::Speaks, C::Creak, &["IT LISTENS. THAT IS MORE THAN MOST.", "YOU TELL IT ABOUT THE SUN. IT LEANS IN.", "A LEAF FALLS OFF. IT IS NOT A CRITICISM."]).other("WATER IT", D::Moves, C::Splash, &["IT DRINKS LIKE SOMEBODY WHO HAD GIVEN UP", "A LITTLE GREENER. OR IT IS THE LAMP."]).at(0.9, 0.0).cheers(40.0),
         row(T::Hay, "HAY", "LIE BACK IN IT", D::Sits, C::StepSoft, &["IT SMELLS OF AUGUST. YOU HAD FORGOTTEN AUGUST."]).at(0.8, 0.0).cheers(60.0),
         row(T::Basket, "BIN", "KICK IT", D::Moves, C::Clang, &["PAPER. LETTERS THAT BEGIN DEAR, AND STOP."]).at(0.6, 0.0).moves(M::Shakes).noise(EARSHOT).hit(D::Moves),
         // ---- What stands in them now as well ----

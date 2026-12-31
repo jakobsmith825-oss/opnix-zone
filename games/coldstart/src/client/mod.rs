@@ -369,7 +369,7 @@ pub fn run() {
     app.configure_sets(PreUpdate, GatherInput.after(oz_shell::Deaf));
     app.add_plugins((PresentPlugin, InputPlugin));
     app.insert_resource(ClearColor(Color::BLACK)).insert_resource(o).insert_resource(Play::new());
-    app.init_resource::<Worth>().init_resource::<scene::Stage>().init_resource::<Eye>().init_resource::<easel::Easel>().init_resource::<actors::Cast>().init_resource::<fx::Fx>().init_resource::<hands::Feel>().init_resource::<hud::Hud>().init_resource::<Gait>().init_resource::<Paper>();
+    app.init_resource::<Worth>().init_resource::<scene::Stage>().init_resource::<Eye>().init_resource::<easel::Easel>().init_resource::<tv::Sets>().init_resource::<outline::Rim>().init_resource::<actors::Cast>().init_resource::<fx::Fx>().init_resource::<hands::Feel>().init_resource::<hud::Hud>().init_resource::<Gait>().init_resource::<Paper>();
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
     app.add_systems(Startup, (sky::set_up, wall::set_up, scene::set_up, scene::set_up_headlights, fx::set_up, outline::set_up).chain());
@@ -1149,7 +1149,8 @@ mod tests {
         }
         fn game(&mut self) -> &mut Game { self.play.game.as_mut().unwrap() }
         fn picture(&mut self, press: bool) {
-            let mut d = Devices { device: if self.pad { Device::Pad } else { Device::default() }, ..Devices::default() };
+            let mut d = Devices::default();
+            if self.pad { d.device = Device::Pad }
             if press { d.press(self.o.binds.get(Do::Use, if self.pad { oz_input::hands::map::Slot::Pad } else { oz_input::hands::map::Slot::Keys }).unwrap()) }
             let new = to_body(&d, &self.o, self.play.game.as_ref().unwrap());
             self.play.ask = then(self.play.ask, new);

@@ -797,6 +797,7 @@ fn a_car_takes_no_more_than_it_needs() {
     g.hero.life.bag.put(heap(Stuff::Fuel, 30));
     g.cars[0].fuel = tank - 3.0;
     g.refuel(id);
+    for _ in 0..600 { if g.work.is_none() { break } g.step(&Input::default()); }
     assert_eq!((g.cars[0].fuel, g.hero.life.bag.has(Stuff::Fuel)), (tank, 27));
     g.refuel(id);
     says(&mut g, "TANK IS FULL");

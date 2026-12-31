@@ -46,8 +46,24 @@ fn with_car(kind: CarKind) -> (Game, u32) {
     (g, id)
 }
 /// What the first of its boxes is that a look goes into: reckoned here once more, by another way than the game's own.
+/// Nothing, if it goes through the middle of the car before that, or only grazes the side the part is on.
 fn first_hit(c: &Car, eye: Vec3, dir: Vec3) -> Option<CarPart> {
-    (0..320).map(|n| eye + dir * n as f32 * 0.01).find_map(|p| car_parts(c.kind).into_iter().map(|q| q.0).find(|q| c.part(*q).is_some_and(|s| s.nearest(p).distance(p) < 0.004)))
+    /// How much of the car a look may go through (m), and how flat it may fall on a part.
+    const SKIN: f32 = 0.16;
+    const GRAZES: f32 = 0.35;
+    let all = c.whole();
+    let inner = Section { half: all.half - SKIN, ..all };
+    for p in (0..320).map(|n| eye + dir * n as f32 * 0.01) {
+        for (part, _) in car_parts(c.kind) {
+            let Some(s) = c.part(part) else { continue };
+            if s.nearest(p).distance(p) > 0.004 { continue }
+            let own = s.turn.inverse() * dir;
+            let thin = (0..3).min_by(|a, b| s.half[*a].total_cmp(&s.half[*b])).unwrap();
+            return (own[thin].abs() > GRAZES).then_some(part);
+        }
+        if c.kind != CarKind::Bike && inner.nearest(p).distance(p) < 0.001 { return None }
+    }
+    None
 }
 
 #[test]
@@ -243,6 +259,8 @@ fn one_press_fills_the_tank() {
     let tank = CarKind::Van.facts().tank;
     let stand = g.hero.at;
     for _ in 0..3 {
+        // Others stand about at such a place, and the nearest is meant.
+        g.cars.retain(|c| c.id == id);
         if let Some(c) = g.cars.iter_mut().find(|c| c.id == id) { c.fuel = 0.0; c.at = at + Vec3::new(0.0, 0.0, HOSE - 1.5) }
         g.move_to(stand);
         g.step(&i.unwrap());

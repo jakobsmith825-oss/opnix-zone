@@ -466,6 +466,8 @@ fn stands_at_touch(g: &mut Game, n: usize, which: usize, metres: f32, how: u8, a
     g.clock = f64::from(clock);
     let to = t.aim() - g.hero.eye();
     (g.hero.yaw, g.hero.pitch) = (toward(Vec2::new(to.x, to.z)), to.y.atan2(to.x.hypot(to.z)));
+    // That it was moved is nothing to be told of: the view would be levelled.
+    g.news.clear();
     info!("{:?} at {} {}", t.what, spot.0, t.foot);
     let how = match how { 1 => How::Tap, 2 => How::Other, 3 => How::Struck, _ => return };
     g.settle(0, Ask::Touch { chunk: spot.0, n: spot.1, how, way: crate::sim::body::flat(g.hero.yaw) });
@@ -486,7 +488,7 @@ fn outlines(play: &mut Play, frame: u32, more: &[f32]) {
     const REACH: i32 = 9;
     let at = |n: usize, usual: f32| more.get(n).copied().unwrap_or(usual);
     let every = at(1, 20.0).max(4.0) as u32;
-    let Some(g) = &mut play.game else { return };
+    let Play { game: Some(g), look, .. } = play else { return };
     g.clock = f64::from(at(2, 240.0));
     g.foes.retain(|f| !f.wild());
     g.events.clear();
@@ -507,6 +509,9 @@ fn outlines(play: &mut Play, frame: u32, more: &[f32]) {
                 let to = b.at - g.hero.eye();
                 g.step(&Input { yaw: toward(Vec2::new(to.x, to.z)), pitch: to.y.atan2(to.x.hypot(to.z)), ..Input::default() });
             }
+            // That it was moved is nothing to be told of: it would get dark, and the view be levelled.
+            g.news.clear();
+            *look = Vec2::new(g.hero.yaw, g.hero.pitch);
             if g.prompt().is_some_and(|p| is(&p.what)) { return true }
         } }
         false

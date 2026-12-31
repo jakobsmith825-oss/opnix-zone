@@ -69,14 +69,14 @@ fn frame(half: Vec3, near: f32) -> BlockModel {
 }
 
 /// What is to be outlined: things of the easel by their numbers, or something of its own.
-enum Of { Shown(Vec<u64>), Own { key: u64, at: Transform, model: BlockModel }, Nothing }
+enum Of { Shown(Vec<u64>), Own { key: u64, at: Transform, model: BlockModel, bars: bool }, Nothing }
 
 fn framed(s: &Section, eye: Vec3) -> Of {
     let own = s.turn.inverse() * (eye - s.at);
     let thin = (0..3).min_by(|a, b| s.half[*a].total_cmp(&s.half[*b])).unwrap_or(0);
     let near = if own[thin] < 0.0 { -1.0 } else { 1.0 };
     let size = s.half.to_array().map(|v| (v * 1000.0) as i32);
-    Of::Own { key: key(("frame", size, near as i32)), at: Transform::from_translation(s.at).with_rotation(s.turn), model: frame(s.half, near) }
+    Of::Own { key: key(("frame", size, near as i32)), at: Transform::from_translation(s.at).with_rotation(s.turn), model: frame(s.half, near), bars: true }
 }
 
 /// The parts of the land that are that thing.
@@ -89,7 +89,7 @@ fn of_land(g: &Game, c: IVec2, l: Option<&Lying>, what: Thing, p: &Prompt, eye: 
     let mut model = model;
     let mid = p.section.at - chunk.corner();
     for q in &mut model.parts { q.pos -= mid }
-    Of::Own { key: key(("land", c, n)), at: Transform::from_translation(p.section.at), model }
+    Of::Own { key: key(("land", c, n)), at: Transform::from_translation(p.section.at), model, bars: false }
 }
 
 fn find(g: &Game, p: &Prompt, eye: Vec3) -> Of {
@@ -133,15 +133,14 @@ pub fn mark(mut commands: Commands, mut play: ResMut<Play>, eye: Res<super::sky:
     easel.outlined.clear();
     let of = match (&play.game, &play.prompt) { (Some(g), Some(p)) if g.hero.seat.is_none() && g.hero.perch.is_none() && g.hero.rides.is_none() => find(g, p, eye.at), _ => Of::Nothing };
     let mut own = None;
-    match of { Of::Shown(ids) => easel.outlined.extend(ids), Of::Own { key, at, model } => own = Some((key, at, model)), Of::Nothing => {} }
-    let Some((key, at, model)) = own else { if let Some((_, e)) = rim.shown.take() { commands.entity(e).despawn() } return };
+    match of { Of::Shown(ids) => easel.outlined.extend(ids), Of::Own { key, at, model, bars } => own = Some((key, at, model, bars)), Of::Nothing => {} }
+    let Some((key, at, model, bars)) = own else { if let Some((_, e)) = rim.shown.take() { commands.entity(e).despawn() } return };
     if let Some((was, e)) = rim.shown {
         if was == key { if let Ok(mut t) = places.get_mut(e) { *t = at } return }
         commands.entity(e).despawn();
         rim.shown = None;
     }
-    let frame = matches!(play.prompt.as_ref().map(|p| p.what), Some(Thing::Car(..) | Thing::Hood(_) | Thing::Boot(_) | Thing::Cap(_)));
-    let Some(mesh) = (if frame { one_mesh(&model) } else { shell(&model) }) else { return };
+    let Some(mesh) = (if bars { one_mesh(&model) } else { shell(&model) }) else { return };
     let e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(rim.material.clone()), at, NotShadowCaster, AsItIs)).id();
     rim.shown = Some((key, e));
 }

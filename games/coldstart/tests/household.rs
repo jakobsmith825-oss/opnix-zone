@@ -128,7 +128,7 @@ fn everybody_sees_the_same_programme() {
             for (up, _) in v.after(guest) { hosting.hear(host, guest.me, up) }
             host.step(&coldstart::sim::Input::default());
             heard.0.append(&mut said(&std::mem::take(&mut host.news)));
-            for (to, down, _) in hosting.after(host) { if to.is_none_or(|w| w == guest.me) { v.hear(guest, down) } }
+            for (to, down, _) in hosting.after(host) { if to == guest.me { v.hear(guest, down) } }
             guest.step(&coldstart::sim::Input::default());
             heard.1.append(&mut said(&std::mem::take(&mut guest.news)));
         }
