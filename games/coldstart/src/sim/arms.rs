@@ -73,6 +73,10 @@ pub struct Mark {
     pub head: bool,
 }
 
+/// Radians past what a seat gives in which a gun stays up; and seconds it does after a shot.
+const EDGE_GIVES: f32 = 0.12;
+const STAYS_UP: f32 = 1.4;
+
 impl Game {
     pub(super) fn arms_step(&mut self, input: &Input, dt: f32) {
         let h = &mut self.hero;
@@ -99,7 +103,7 @@ impl Game {
         }
         self.strike_step(input, dt);
         // From a car: passengers shoot, drivers drive.
-        if self.hero.seat.is_some_and(|s| s.1 == 0) {
+        if self.hero.seat.is_some_and(|s| s.1 == 0) || self.hero.board.is_some() {
             (self.hero.arms.aim, self.hero.arms.aims) = (0.0, false);
             return;
         }
@@ -172,7 +176,23 @@ impl Game {
         wide
     }
 
+    /// Whether whoever rides along can hold a gun that way: not into somebody beside them, nor the wall behind.
+    pub fn may_aim(&self) -> bool {
+        let (Some((_, seat)), Some(c)) = (self.hero.seat, self.my_car()) else { return true };
+        let (least, most) = c.kind.field(seat);
+        // Nothing jumps at the edge of it.
+        let to = super::foe::turn(c.yaw + (least + most) / 2.0, self.hero.yaw);
+        to.abs() < (most - least) / 2.0 + EDGE_GIVES
+    }
+    /// How far whoever rides along has their gun up: to aim, and for a while after each shot.
+    pub fn has_up(&self) -> f32 {
+        let a = &self.hero.arms;
+        if self.may_aim() { a.aim.max(f32::from(u8::from(a.shots > 0 && a.since < STAYS_UP && a.reload.is_none()))) } else { 0.0 }
+    }
+
     fn gun_step(&mut self, input: &Input, dt: f32) {
+        let clear = self.may_aim();
+        if !clear && input.fire && matches!(self.hero.life.hand, Hand::Gun(_)) { self.toast("NOT THROUGH THE CAR"); self.cue(Cue::Deny) }
         let h = &mut self.hero;
         let Hand::Gun(_) = h.life.hand else {
             (h.arms.aim, h.arms.aims) = (0.0, false);
@@ -182,6 +202,7 @@ impl Game {
         let gun = gun.clone();
         let handling = gun.stats.handling.max(0.4);
         let ready = matches!(h.now, Do::Stand) && h.arms.drawn > SWAP;
+        let ready = ready && clear;
         let wants_aim = input.aim && ready && h.arms.reload.is_none();
         h.arms.aims = wants_aim;
         let by = dt / (TO_THE_EYE / handling * (1.0 + gun.stats.weight * 0.05));

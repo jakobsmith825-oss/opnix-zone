@@ -1,7 +1,7 @@
 //! One's own two hands, and what is in them: how it is held, brought up to the eye, fired, reloaded,
 //! swung and put away.
 
-use super::{Play, easel::{Easel, key}, props, sky::Eye};
+use super::{Play, easel::{Easel, key}, props, riders::{self, Shown}, sky::Eye};
 use crate::{
     data::{blades::{BladeKind, Path}},
     sim::{Game, arms::SWAP, bag::Item, body::{Do, Hand}},
@@ -64,6 +64,60 @@ pub struct Feel {
     flash: f32,
     lower: f32,
     pub sway_level: f32,
+    /// Which way they look who sit in something, as it is drawn: to the left, and up.
+    pub looks: Vec2,
+}
+
+/// The gun that is in one's hands.
+fn in_hand(game: &Game) -> Option<&crate::data::guns::Gun> {
+    let Hand::Gun(n) = game.hero.life.hand else { return None };
+    game.hero.built[usize::from(n)].as_ref()
+}
+
+/// Whoever plays, if they sit in something: held just as everybody else sees them.
+pub fn aboard(game: &Game, rolling: &super::glide::Rolling, f: &Feel) -> Option<Shown> {
+    let (h, (_, seat)) = (&game.hero, game.hero.seat?);
+    if h.down.is_some() { return None }
+    let gun = in_hand(game).filter(|_| seat != 0).map(|g| {
+        let whole = g.stats.reload / game.reload_haste().max(0.1);
+        (riders::held(g), riders::Works { kick: Vec2::new(0.036, 0.040) * f.recoil, load: h.arms.reload.map(|t| (t / whole.max(0.1)).clamp(0.0, 1.0)) })
+    });
+    Some(riders::shown(rolling, game.my_car()?, game.me, seat, f.looks, gun))
+}
+
+/// One's own body in a car, without the head one looks out of, and what it holds.
+fn rides(game: &Game, outside: bool, eye: &Eye, f: &mut Feel, s: &Shown, easel: &mut Easel, meshes: &mut Assets<Mesh>) {
+    let h = &game.hero;
+    let gun = s.gun.and_then(|t| in_hand(game).map(|g| (t, g)));
+    if let Some((t, gun)) = gun { f.muzzle = t.transform_point(Vec3::new(0.0, 0.03, -muzzle_distance(&gun.def, &gun.parts) - 0.05)) }
+    // Seen from outside it is drawn with everybody else.
+    if outside { return }
+    if let Some((_, gun)) = gun && gun.has_tube() && h.arms.aim > super::hud::THROUGH_TUBE { f.muzzle = eye.at + eye.dir() * 1.5 - Vec3::Y * 0.12; return }
+    static MINE: std::sync::Mutex<Option<(u8, u8, crate::data::bodies::Body)>> = std::sync::Mutex::new(None);
+    let paint = h.life.paint;
+    let Ok(mut mine) = MINE.lock() else { return };
+    if mine.as_ref().is_none_or(|m| (m.0, m.1) != (paint, game.me)) { *mine = Some((paint, game.me, super::ride::seated(&crate::data::bodies::person(paint, riders::looks_of(game.me))))) }
+    let Some((.., body)) = &*mine else { return };
+    riders::body(easel, meshes, body, key("oneself in a car"), key(("oneself in a car", paint, game.me)), s, &s.rides.stance, false);
+    let Some((t, gun)) = gun else { return };
+    let (load, haste) = (h.arms.reload, game.reload_haste().max(0.1));
+    let k = load.map(|t| (t / (gun.stats.reload / haste).max(0.1)).clamp(0.0, 1.0));
+    let cycle = (-f.since_shot * 16.0).exp() * f32::from(u8::from(f.since_shot < 0.5));
+    riders::own_gun(easel, meshes, gun, t, riders::loads(k).1, slides(cycle, k));
+    flashes(gun, h.arms.shots, eye, f, easel, meshes);
+}
+
+/// How far back the slide of a gun is: from a shot, and at the end of a reload.
+fn slides(cycle: f32, load: Option<f32>) -> f32 {
+    cycle.max(load.map_or(0.0, |k| ((k - 0.80) * 9.0).clamp(0.0, 1.0) * ((0.95 - k) * 9.0).clamp(0.0, 1.0) * 2.0)).min(1.0)
+}
+
+/// The fire before the muzzle.
+fn flashes(gun: &crate::data::guns::Gun, shots: u32, eye: &Eye, f: &Feel, easel: &mut Easel, meshes: &mut Assets<Mesh>) {
+    if f.flash <= 0.0 { return }
+    let p = if gun.element == crate::data::stuff::Element::None { P::Spark } else { gun.element.paint() };
+    let s = (0.06 + 0.12 * f.flash) * if shots.is_multiple_of(2) { 1.0 } else { 1.3 } * (f32::from(gun.stats.muzzle_flash) / 100.0).clamp(0.25, 1.0);
+    easel.light(meshes, key("flash"), key(("shard", p)), Transform { translation: f.muzzle, rotation: eye.turn * Quat::from_rotation_z(shots as f32 * 2.4), scale: Vec3::new(s, s, s * 2.8) }, move || BlockModel::new().shard(p, [0.0; 3], [1.0; 3]));
 }
 
 fn palm(side: f32) -> BlockModel {
@@ -139,7 +193,7 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     if h.on_ground && f.fell < -3.0 { f.land.velocity += (-f.fell / 9.0).min(1.3) * 22.0 }
     f.fell = if h.on_ground { 0.0 } else { h.vel.y };
     let land = f.land.update(0.0, 150.0, 0.55, dt);
-    let busy = play.film.camera.is_some() || game.task.is_some() || h.emote.is_some() || h.rides.is_some() || h.perch.is_some() || game.fiddle.is_some() || play.pages_open() || h.down.is_some() || h.resting || h.seat.is_some_and(|s| s.1 == 0);
+    let busy = play.film.camera.is_some() || game.task.is_some() || h.emote.is_some() || h.rides.is_some() || h.perch.is_some() || game.fiddle.is_some() || play.pages_open() || h.down.is_some() || h.resting;
     f.lower += (f32::from(u8::from(busy)) - f.lower) * (1.0 - (-10.0 * dt).exp());
     let root = Transform::from_translation(eye.at).with_rotation(eye.turn);
     let cloth = crate::data::bodies::PAINTS[usize::from(h.life.paint) % 8];
@@ -150,25 +204,23 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
         let way = (elbow - wrist).normalize_or(Vec3::Z);
         easel.light(meshes, key(("sleeve", side)), key(("sleeve", cloth)), root * Transform { translation: wrist, rotation: Quat::from_rotation_arc(Vec3::Z, way), scale: grip.scale }, || sleeve(cloth));
     };
-    // From outside one is seen whole, and has no loose arms.
-    if play.outside { return }
-    if h.seat.is_some_and(|s| s.1 == 0) {
-        // Both hands on the wheel.
-        let Some(c) = game.my_car() else { return };
-        let bike = c.kind == crate::sim::chunk::CarKind::Bike;
-        let lies = play.rolling.lies(c);
-        let mid = lies.out(if bike { props::FORK_AT + Vec3::Y * props::BARS_HIGH } else { c.kind.cabin().wheel.mid });
-        let (yaw, back) = (lies.turned(), eye.turn.inverse());
-        for side in 0..2 {
-            let s = if side == 0 { -1.0 } else { 1.0 };
-            let a = -c.steer * 1.6;
-            let off = if bike { Quat::from_rotation_y(-c.steer * super::actors::BARS_TURN) * Vec3::new(s * props::GRIPS, 0.03, 0.06) } else { Quat::from_rotation_x(-0.45) * Quat::from_rotation_z(a) * Vec3::new(s * 0.18, 0.03, 0.0) };
-            let at = back * (mid + yaw * off - eye.at);
-            let turned = back * yaw * Quat::from_rotation_x(0.2) * Quat::from_rotation_z(if bike { 0.0 } else { a - s * 0.3 });
-            arm(easel, meshes, side, Transform { translation: at, rotation: turned, scale: Vec3::splat(0.8) }, at + back * (yaw * Vec3::new(s * 0.12, -0.24, 0.5)));
+    // A shot that was fired since the last frame.
+    if let Some(gun) = in_hand(game) && h.arms.shots != f.shots {
+        if f.shots != 0 || h.arms.shots == 1 {
+            let kick = (gun.stats.recoil * 26.0).clamp(0.35, 2.2);
+            f.recoil = (f.recoil + kick).min(3.0);
+            f.side = if h.arms.shots.is_multiple_of(2) { 0.012 } else { -0.012 } * kick;
+            (f.since_shot, f.flash) = (0.0, 1.0);
         }
+        f.shots = h.arms.shots;
+    }
+    // In a car one has all of oneself, just as others see it.
+    if let Some(s) = aboard(game, &play.rolling, f) {
+        rides(game, play.outside, &eye, f, &s, easel, meshes);
         return;
     }
+    // From outside one is seen whole, and has no loose arms.
+    if play.outside { return }
     if f.lower > 0.98 { return }
     let aim = play.aims;
     let idle = 1.0 - aim;
@@ -247,16 +299,6 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     let Some(gun) = &h.built[usize::from(n)] else { return };
     let sight = sight_line(&gun.def, &gun.parts);
     let tube = gun.def.class == GunClass::Launcher;
-    // A shot that was fired since the last frame.
-    if h.arms.shots != f.shots {
-        if f.shots != 0 || h.arms.shots == 1 {
-            let kick = (gun.stats.recoil * 26.0).clamp(0.35, 2.2);
-            f.recoil = (f.recoil + kick).min(3.0);
-            f.side = if h.arms.shots.is_multiple_of(2) { 0.012 } else { -0.012 } * kick;
-            (f.since_shot, f.flash) = (0.0, 1.0);
-        }
-        f.shots = h.arms.shots;
-    }
     let turned = Quat::from_rotation_arc(sight.dir(), Vec3::NEG_Z);
     let aimed = Vec3::new(0.0, 0.0, -RELIEF) - turned * sight.rear * GUN_SIZE;
     let sprint = play.runs * idle;
@@ -269,7 +311,7 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     // Reloading: down and over, magazine out, magazine in, and up again.
     let whole = gun.stats.reload / game.reload_haste().max(0.1);
     let load = h.arms.reload.map(|t| (t / whole.max(0.1)).clamp(0.0, 1.0));
-    let tip = load.map_or(0.0, |k| smooth((k * 6.0).min(1.0)) * smooth(((1.0 - k) * 6.0).min(1.0)));
+    let (tip, mag) = riders::loads(load);
     let sprint = sprint * (1.0 - tip);
     // It turns with each stride as well as moving: the muzzle draws a flat figure eight.
     let walks = f.stride * level;
@@ -288,8 +330,7 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
         * Quat::IDENTITY.slerp(turned, aim);
     let t = Transform { translation: at, rotation, scale: Vec3::splat(GUN_SIZE) };
     let cycle = (-f.since_shot * 16.0).exp() * f32::from(u8::from(f.since_shot < 0.5));
-    let mag = load.map_or(0.0, |k| if k < 0.42 { smooth((k - 0.12) / 0.2) } else { 1.0 - smooth((k - 0.5) / 0.18) });
-    let slide = cycle.max(load.map_or(0.0, |k| ((k - 0.80) * 9.0).clamp(0.0, 1.0) * ((0.95 - k) * 9.0).clamp(0.0, 1.0) * 2.0)).min(1.0);
+    let slide = slides(cycle, load);
     let seed = gun.seed;
     // Through a tube one sees what it shows, not the gun it is on.
     let through = gun.has_tube() && aim > super::hud::THROUGH_TUBE;
@@ -307,11 +348,7 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     }
     let long = muzzle_distance(&gun.def, &gun.parts);
     f.muzzle = (root * t).transform_point(Vec3::new(0.0, 0.03, -long - 0.05));
-    if f.flash > 0.0 {
-        let p = if gun.element == crate::data::stuff::Element::None { P::Spark } else { gun.element.paint() };
-        let s = (0.06 + 0.12 * f.flash) * if h.arms.shots.is_multiple_of(2) { 1.0 } else { 1.3 } * (f32::from(gun.stats.muzzle_flash) / 100.0).clamp(0.25, 1.0);
-        easel.light(meshes, key("flash"), key(("shard", p)), Transform { translation: f.muzzle, rotation: eye.turn * Quat::from_rotation_z(h.arms.shots as f32 * 2.4), scale: Vec3::new(s, s, s * 2.8) }, move || BlockModel::new().shard(p, [0.0; 3], [1.0; 3]));
-    }
+    flashes(gun, h.arms.shots, &eye, f, easel, meshes);
     // The right hand never lets go; the left one sees to the magazine.
     let grip = t.transform_point(Vec3::new(0.0, -0.06, 0.02));
     arm(easel, meshes, 1, Transform { translation: grip, rotation, scale: Vec3::splat(0.74) }, grip + Vec3::new(0.14, -0.26, 0.42));

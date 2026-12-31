@@ -12,7 +12,7 @@ use super::{
 use crate::data::{cues::Cue, skills::{Perk, Skill}, stuff::{Element, Heap}};
 use glam::{IVec2, Vec2, Vec3};
 use oz_core::model::Paint;
-pub use crate::data::cabins::{Door, Hinge, Panel, Part, Space};
+pub use crate::data::cabins::{Board, Door, Hinge, Panel, Part, Space, Way};
 use serde::{Deserialize, Serialize};
 
 /// All there is to know of a kind.
@@ -112,6 +112,12 @@ const HEAVIEST: f32 = 4.0;
 /// From the hips of somebody who sits to their neck, along their back, and from there to their eyes.
 const NECK: f32 = 0.66;
 const EYES_FROM_NECK: Vec3 = Vec3::new(0.0, 0.155, -0.11);
+/// How far in somebody is when the door falls shut, and how far out; and from where on they can drive or shoot.
+const DOOR_FALLS_IN: f32 = 0.96;
+const DOOR_FALLS_OUT: f32 = 0.12;
+const HANDS_FREE: f32 = 0.93;
+/// Metres over the ground at which somebody is put down beside it.
+const STANDS_OVER: f32 = 0.05;
 /// Radians a bike leans over in the tightest bend its tyres bear, and a car the other way.
 const LEANS_IN: f32 = 0.5;
 const LEANS_OUT: f32 = 0.05;
@@ -206,6 +212,11 @@ impl Car {
     /// A place of the car's own, in the world.
     pub fn out(&self, p: Vec3) -> Vec3 {
         self.lies().out(p)
+    }
+    /// A place in the world, as the car sees it.
+    pub fn within(&self, p: Vec3) -> Vec3 {
+        let l = self.lies();
+        l.turned().inverse() * (p - l.at)
     }
     pub fn seat_at(&self, n: u8) -> Vec3 {
         self.out(self.kind.facts().seats.get(usize::from(n)).copied().unwrap_or(Vec3::Y))
@@ -426,6 +437,8 @@ impl Game {
         let (at, vel, deep) = (c.out(c.eyes(seat)), c.vel, self.places.ground(c.at.x, c.at.z) - c.at.y);
         if deep > TOO_DEEP && self.places.ice(c.at) { self.bathes(); return }
         self.hero.at = at - Vec3::Y * super::body::EYE;
+        // On the way in they are on the way there.
+        if let Some(b) = self.hero.board && matches!(b.way, Way::Door(_)) && let Some(c) = self.my_car() { let k = b.k * b.k * (3.0 - 2.0 * b.k); self.hero.at = c.out(b.spot).lerp(self.hero.at, k) }
         self.hero.vel = Vec3::new(vel.x, 0.0, vel.y);
         self.hero.on_ground = true;
         self.hero.run = false;
@@ -433,7 +446,9 @@ impl Game {
     }
 
     pub(crate) fn drive_step(&mut self, input: &Input, dt: f32) {
+        self.boards(dt);
         let driving = self.hero.seat.filter(|s| s.1 == 0).map(|s| s.0);
+        let hands = self.sits_still();
         let (engines, roadie) = (self.hero.skill(Skill::Engines), self.hero.perk(Perk::Roadie) + self.mates.iter().filter(|m| m.pose.roadie && driving.is_some() && m.pose.seat.map(|s| s.0) == driving).count() as f32);
         let mut cars = std::mem::take(&mut self.cars);
         let me = self.me;
@@ -464,7 +479,7 @@ impl Game {
             if !mine && !ice && c.vel.length() < 0.05 && c.rise.abs() < 0.3 && c.used { c.honks = false; continue }
             if !mine && !c.used { continue }
             let ground = self.surface(c.at);
-            let (gas, brake, steer, slide) = if mine { (input.gas, input.brake, input.go.x, input.jump || input.dodge) } else { (0.0, 0.35, 0.0, false) };
+            let (gas, brake, steer, slide) = if mine && hands { (input.gas, input.brake, input.go.x, input.jump || input.dodge) } else { (0.0, 0.35, 0.0, false) };
             let (mut hard, what) = c.drive(&self.places, gas, brake, steer, slide, ground, dt);
             if mine || c.vel.length() > 0.5 {
                 for o in before.iter_mut().chain(after) {
@@ -481,13 +496,13 @@ impl Game {
             if ice { self.on_ice(c, mine, dt) } else { self.director.ice.remove(&c.id); }
             if mine {
                 let pace = c.pace().abs();
-                c.honks = input.horn && c.parts[BATTERY] > DEAD;
+                c.honks = input.horn && hands && c.parts[BATTERY] > DEAD;
                 if input.horn && !c.honks && !self.honked.contains_key(&c.id) {
                     self.honked.insert(c.id, self.steps + HONK_STEPS * 3);
                     self.news.push(News::Toast("THE BATTERY IS FLAT".into()));
                     self.news.push(News::Cue(Cue::Click));
                 }
-                if input.lamp { c.lamps = !c.lamps; self.news.push(News::Cue(Cue::Click)) }
+                if input.lamp && hands { c.lamps = !c.lamps; self.news.push(News::Cue(Cue::Click)) }
                 c.lamps &= c.parts[BATTERY] > DEAD;
                 if c.runs() {
                     let less = (1.0 - 0.022 * engines) * (1.0 - 0.35 * roadie.min(1.0));
@@ -563,7 +578,7 @@ impl Game {
 
     /// Out of a car that is under water, cold and wet.
     fn bathes(&mut self) {
-        self.leave_car();
+        self.out_at_once();
         let at = self.hero.at;
         self.hero.at.y = self.places.ground(at.x, at.z).max(at.y);
         self.hero.life.warmth = (self.hero.life.warmth - BATH_COLD).max(0.0);
@@ -658,10 +673,13 @@ impl Game {
 
     pub(super) fn sit(&mut self, who: Who, car: u32, seat: u8) {
         let Some(c) = self.cars.iter_mut().find(|c| c.id == car) else { return };
-        let many = c.kind.facts().seats.len();
-        let want = usize::from(seat).min(many - 1);
-        // Their own seat is free for them too: whoever asks twice stays where they are.
-        let Some(free) = std::iter::once(want).chain(0..many).find(|i| c.seats[*i].is_none_or(|w| w == who)) else { self.tell_one(who, Tell::Toast("NO SEAT IS FREE".into())); return };
+        let many = c.kind.facts().seats.len() as u8;
+        let free = |n: u8| n < many && c.seats[usize::from(n)].is_none_or(|w| w == who);
+        // The seat that was asked for and no other: whoever opens a door gets in by it.
+        let wanted = if seat == ANY_SEAT { (1..many).find(|n| free(*n)) } else { Some(seat).filter(|n| free(*n)) };
+        // From the bed into the cab one has to get out.
+        let from = c.seats.iter().position(|s| *s == Some(who)).map(|n| n as u8);
+        let Some(free) = wanted.filter(|n| from.is_none_or(|f| f == *n || c.kind.beside(f).any(|b| b == *n))).map(usize::from) else { self.tell_one(who, Tell::Toast(if seat == ANY_SEAT { "NO SEAT IS FREE" } else { "SOMEBODY SITS THERE" }.into())); return };
         for s in &mut c.seats { if *s == Some(who) { *s = None } }
         c.seats[free] = Some(who);
         c.used = true;
@@ -681,43 +699,102 @@ impl Game {
         if let Some(c) = self.cars.iter().find(|c| c.id == id).cloned() { self.told.push((None, Tell::Car(Box::new(c)))) }
     }
 
+    /// They have a seat now, and are on their way to it, or none.
     pub(super) fn seated(&mut self, s: Option<(u32, u8)>) {
-        self.hero.seat = s;
+        let was = std::mem::replace(&mut self.hero.seat, s);
         self.hero.arms.reload = None;
-        if let Some((id, seat)) = s {
-            let runs = self.cars.iter().find(|c| c.id == id).map(|c| (c.runs(), c.wrong(), c.yaw));
-            self.cue(Cue::CarDoor);
-            if seat == 0 && let Some((runs, wrong, _)) = runs {
-                self.cue(if runs { Cue::Start } else { Cue::Stall });
-                if let Some(w) = wrong { self.toast(w) }
-                if let Some(c) = self.cars.iter_mut().find(|c| c.id == id) { c.lamps = c.parts[BATTERY] > DEAD }
-            }
+        let Some((id, seat)) = s else { self.hero.board = None; return };
+        if was == s { return }
+        let Some(c) = self.cars.iter().find(|c| c.id == id) else { return };
+        let same = was.filter(|w| w.0 == id && w.1 != seat);
+        self.hero.board = Some(match same {
+            Some((_, from)) => Board { k: 0.0, out: false, way: Way::Across(from), spot: Vec3::ZERO, yaw: 0.0 },
+            None => Board::into(c.kind, seat, c.within(self.hero.at), turn(c.yaw, self.hero.yaw)),
+        });
+        self.cue(if same.is_some() { Cue::Thud } else { Cue::CarDoor });
+        if seat == 0 { self.hero.starts = true }
+    }
+
+    /// In or out, a step further. Whatever happens to the car meanwhile happens to them: the way is the car's own.
+    fn boards(&mut self, dt: f32) {
+        let (Some((id, seat)), Some(mut b)) = (self.hero.seat, self.hero.board) else { self.hero.board = None; return };
+        let Some(c) = self.cars.iter().find(|c| c.id == id) else { return };
+        let door = matches!(b.way, Way::Door(_)) && c.kind.place(seat).space.is_closed();
+        let was = b.k;
+        let all = b.goes(c.kind, dt);
+        // A door falls shut behind whoever sits, and behind whoever stands beside it.
+        let shuts = door && if b.out { was > DOOR_FALLS_OUT && b.k <= DOOR_FALLS_OUT } else { was < DOOR_FALLS_IN && b.k >= DOOR_FALLS_IN };
+        let (kind, runs, wrong) = (c.kind, c.runs(), c.wrong());
+        self.hero.board = Some(b).filter(|_| !all);
+        if shuts { self.cue(Cue::CarDoor) }
+        if all && b.out { self.stands_beside(id, b.spot); return }
+        if all && seat == 0 && std::mem::take(&mut self.hero.starts) {
+            self.cue(if runs { Cue::Start } else { Cue::Stall });
+            if let Some(w) = wrong { self.toast(w) }
+            if let Some(c) = self.cars.iter_mut().find(|c| c.id == id) { c.lamps = c.parts[BATTERY] > DEAD }
         }
     }
 
-    /// Out of it, on a side where there is room.
+    /// Whether whoever has a seat sits in it by now, and can do with their hands what one does there.
+    pub fn sits_still(&self) -> bool { self.hero.seat.is_some() && self.hero.board.is_none_or(|b| !b.out && b.k > HANDS_FREE) }
+
+    /// Room to stand there, and nothing between that and the car.
+    fn is_free(&self, c: &Car, own: Vec3) -> bool {
+        let (p, from) = (c.out(own + Vec3::Y * STANDS_OVER), c.at + Vec3::Y);
+        let d = p + Vec3::Y * 0.7 - from;
+        self.places.blocked(p, 0.3, 1.75).is_none() && self.places.ray(from, d.normalize_or(Vec3::Y), d.length()).is_none()
+    }
+
+    /// Gets out: by the door of the own seat, or that of the one beside if something stands before it.
     pub fn leave_car(&mut self) {
-        let Some((id, _)) = self.hero.seat.take() else { return };
+        let Some((id, seat)) = self.hero.seat else { return };
+        let Some(c) = self.cars.iter().find(|c| c.id == id) else { self.out_at_once(); return };
+        // Half in already: out again the way they came.
+        if let Some(b) = self.hero.board.as_mut().filter(|b| matches!(b.way, Way::Door(_))) { b.out = true; return }
+        let sides: &[f32] = if c.kind == CarKind::Bike { &[-1.0, 1.0] } else { &[-1.0] };
+        let ways = std::iter::once(seat).chain(c.kind.beside(seat).filter(|_| c.kind != CarKind::Bike)).flat_map(|d| sides.iter().map(move |s| (d, *s)));
+        let Some((door, spot)) = ways.map(|(d, s)| (d, c.kind.stands(d, s))).find(|w| self.is_free(c, w.1)) else { self.out_at_once(); return };
+        let yaw = turn(c.yaw, self.hero.yaw);
+        self.hero.board = Some(Board { k: 1.0, out: true, way: Way::Door(door), spot, yaw });
+        self.hero.starts = false;
+        self.cue(if c_closed(c.kind, seat) { Cue::CarDoor } else { Cue::Thud });
+    }
+
+    /// Out of it from one moment to the next: whoever falls, or bathes.
+    pub(super) fn out_at_once(&mut self) {
+        let Some((id, seat)) = self.hero.seat else { return };
+        let own = self.cars.iter().find(|c| c.id == id).map_or(Vec3::ZERO, |c| c.kind.stands(seat, -1.0));
+        self.stands_beside(id, own);
+    }
+
+    /// Beside it, there or on another side where there is room.
+    fn stands_beside(&mut self, id: u32, own: Vec3) {
+        (self.hero.seat, self.hero.board, self.hero.starts) = (None, None, false);
         self.ask(Ask::Rise);
-        self.cue(Cue::CarDoor);
-        let Some(c) = self.cars.iter().find(|c| c.id == id).cloned() else { return };
-        let out = c.half().x + 0.55;
-        let ways = [Vec3::new(-out, 0.3, -0.2), Vec3::new(out, 0.3, -0.2), Vec3::new(0.0, 0.3, c.half().z + 0.6), Vec3::new(0.0, 0.3, -c.half().z - 0.6), Vec3::new(0.0, c.half().y * 2.0 + 0.1, 0.0)];
-        // Not through the wall it stands at.
-        let from = c.at + Vec3::Y;
-        let open = |p: Vec3| { let d = p + Vec3::Y * 0.7 - from; self.places.ray(from, d.normalize_or(Vec3::Y), d.length()).is_none() };
-        let to = ways.iter().map(|w| c.out(*w)).find(|p| self.places.blocked(*p, 0.3, 1.75).is_none() && open(*p)).unwrap_or_else(|| c.out(ways[4]));
-        self.hero.at = to;
+        let Some(c) = self.cars.iter().find(|c| c.id == id) else { return };
+        let (h, over) = (c.half(), Vec3::Y * STANDS_OVER);
+        let ways = [own, own * Vec3::new(-1.0, 1.0, 1.0), Vec3::Z * (h.z + 0.6), Vec3::NEG_Z * (h.z + 0.6)];
+        // Not through the wall it stands at; and on its roof if there is no other place.
+        let to = ways.into_iter().find(|w| self.is_free(c, *w)).unwrap_or(Vec3::Y * (h.y * 2.0));
+        self.hero.at = c.out(to + over);
+        // The ground beside it may lie higher than it does itself.
+        let ground = self.places.support(self.hero.at, 0.3, UP);
+        self.hero.at.y = self.hero.at.y.max(ground);
         self.hero.vel = Vec3::ZERO;
         self.hero.on_ground = false;
     }
 
-    /// The next seat that is free.
-    pub fn change_seat(&mut self) {
-        let Some((id, seat)) = self.hero.seat else { return };
-        let Some(c) = self.cars.iter().find(|c| c.id == id) else { return };
+    /// The next seat that is free in the same space: nobody climbs from the bed into the cab.
+    pub fn next_seat(&self) -> Option<u8> {
+        let (id, seat) = self.hero.seat?;
+        let c = self.cars.iter().find(|c| c.id == id)?;
         let many = c.kind.facts().seats.len() as u8;
-        if let Some(n) = (1..many).map(|k| (seat + k) % many).find(|n| c.seats[usize::from(*n)].is_none()) { self.ask(Ask::Sit { car: id, seat: n }) }
+        (1..many).map(|k| (seat + k) % many).find(|n| c.seats[usize::from(*n)].is_none() && c.kind.beside(seat).any(|b| b == *n))
+    }
+    pub fn change_seat(&mut self) {
+        let Some((car, _)) = self.hero.seat else { return };
+        if self.hero.board.is_some() { return }
+        match self.next_seat() { Some(seat) => self.ask(Ask::Sit { car, seat }), None => { self.toast("NO OTHER SEAT IS FREE"); self.cue(Cue::Deny) } }
     }
 
     /// Everything in the back of one.
@@ -725,6 +802,12 @@ impl Game {
         self.cars.iter().find(|c| c.id == id).map(|c| (c.heaps.as_slice(), c.items.as_slice()))
     }
 }
+
+/// Asked for as a seat: any that is free but the driver's.
+pub const ANY_SEAT: u8 = u8::MAX;
+
+/// Whether that seat has walls about it.
+fn c_closed(kind: CarKind, seat: u8) -> bool { kind.place(seat).space.is_closed() }
 
 /// What it takes to mend a part, and how much better that makes it.
 pub fn fix_price(part: usize) -> Heap {
@@ -779,7 +862,8 @@ mod tests {
         g.cars = vec![Car::new(7, CarKind::Hatch, mid, 0.0, 1.0)];
         g.hero.seat = Some((7, 0));
         g.leave_car();
-        assert!(g.hero.at.x > mid.x, "{}", g.hero.at);
+        for _ in 0..90 { g.drive_step(&Input::default(), DT) }
+        assert!(g.hero.seat.is_none() && g.hero.at.x > mid.x, "{}", g.hero.at);
     }
 
     #[test]
@@ -872,6 +956,78 @@ mod tests {
         g
     }
 
+    fn steps(g: &mut Game, seconds: f32) { for _ in 0..(seconds / DT) as u32 { g.drive_step(&Input::default(), DT) } }
+
+    /// Every door gives its own seat, one gets in and out by it in about a second, and stands beside it after.
+    #[test]
+    fn a_door_gives_its_own_seat_and_one_gets_out_by_it() {
+        for kind in KINDS {
+            for seat in 0..kind.doors().len() as u8 {
+                let mut g = driving(kind);
+                g.out_at_once();
+                let stands = g.cars[0].out(kind.stands(seat, -1.0));
+                g.hero.at = stands;
+                g.settle(0, Ask::Sit { car: 1, seat });
+                assert_eq!(g.hero.seat, Some((1, seat)), "{kind:?}");
+                assert!(g.hero.board.is_some_and(|b| b.way == Way::Door(seat) && b.k == 0.0) && !g.sits_still());
+                let (mut last, mut worst, mut n) = (g.hero.at, 0.0_f32, 0);
+                while g.hero.board.is_some() && n < 200 { g.drive_step(&Input::default(), DT); worst = worst.max(g.hero.at.distance(last) / DT); last = g.hero.at; n += 1 }
+                assert!((30..90).contains(&n) && worst < 6.0, "{kind:?} {seat}: {n} steps, {worst} m/s");
+                assert!((g.hero.at + Vec3::Y * super::super::body::EYE).distance(g.cars[0].out(g.cars[0].eyes(seat))) < 0.01);
+                g.leave_car();
+                assert!(g.hero.seat.is_some(), "not at once");
+                steps(&mut g, 1.4);
+                assert!(g.hero.seat.is_none() && g.hero.board.is_none() && g.cars[0].seats.iter().all(Option::is_none));
+                assert!(xz(g.hero.at - stands).length() < 0.05, "{kind:?} {seat}: beside its own door: {} {stands}", g.hero.at);
+            }
+        }
+    }
+
+    /// One that is taken is taken, and nobody climbs from the bed into the cab.
+    #[test]
+    fn no_other_seat_is_given() {
+        for kind in KINDS {
+            let many = kind.doors().len() as u8;
+            for seat in 0..many {
+                let mut g = driving(kind);
+                g.out_at_once();
+                g.cars[0].seats[usize::from(seat)] = Some(3);
+                g.settle(0, Ask::Sit { car: 1, seat });
+                assert_eq!(g.hero.seat, None, "{kind:?} {seat}");
+                g.cars[0].seats[usize::from(seat)] = None;
+                g.settle(0, Ask::Sit { car: 1, seat });
+                steps(&mut g, 1.4);
+                for to in 0..many {
+                    let was = g.hero.seat;
+                    g.settle(0, Ask::Sit { car: 1, seat: to });
+                    steps(&mut g, 1.4);
+                    let (from, closed) = (was.unwrap().1, |n: u8| kind.place(n).space.is_closed());
+                    assert_eq!(g.hero.seat.unwrap().1, if closed(from) == closed(to) { to } else { from }, "{kind:?}: from {from} to {to}");
+                }
+            }
+        }
+    }
+
+    /// One changes one's mind, the car rolls away, and one is hurt: none of it leaves anybody in between.
+    #[test]
+    fn nothing_breaks_getting_in() {
+        let mut g = driving(CarKind::Pickup);
+        g.out_at_once();
+        g.hero.at = g.cars[0].out(CarKind::Pickup.stands(1, 1.0));
+        g.settle(0, Ask::Sit { car: 1, seat: 1 });
+        steps(&mut g, 0.4);
+        g.leave_car();
+        steps(&mut g, 0.6);
+        assert!(g.hero.seat.is_none() && g.cars[0].seats[1].is_none());
+        g.settle(0, Ask::Sit { car: 1, seat: 1 });
+        g.cars[0].vel = Vec2::new(14.0, 0.0);
+        let from = g.cars[0].at;
+        steps(&mut g, 0.4);
+        g.hurt(5.0, from);
+        steps(&mut g, 0.8);
+        assert!(g.sits_still() && g.hero.board.is_none() && g.cars[0].at.distance(from) > 3.0 && g.hero.at.distance(g.cars[0].at) < 2.0);
+    }
+
     #[test]
     fn whoever_goes_down_in_a_crash_is_out_of_the_car() {
         let mut g = driving(CarKind::Hatch);
@@ -916,7 +1072,7 @@ mod tests {
     #[test]
     fn nobody_walks_through_a_car() {
         let mut g = driving(CarKind::Van);
-        g.leave_car();
+        g.out_at_once();
         let c = g.cars[0].clone();
         let id = { let f = g.spawn(crate::data::foes::Kind::Husk, 1, c.at + Vec3::new(0.3, 0.0, 3.0)); f.mood = super::super::foe::Mood::Walk; f.mind.goal = Some(c.at - Vec3::Z * 9.0); f.id };
         g.hero.at = c.at + Vec3::new(0.0, 0.0, -30.0);

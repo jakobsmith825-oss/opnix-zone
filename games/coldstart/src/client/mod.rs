@@ -20,6 +20,8 @@ mod pages;
 mod pastimes;
 mod props;
 mod quick;
+mod ride;
+mod riders;
 pub mod saves;
 mod scene;
 mod shapes;
@@ -31,6 +33,7 @@ mod sound;
 mod touch;
 mod turntable;
 mod ui;
+mod vehicles;
 mod wall;
 
 use crate::{
@@ -313,7 +316,7 @@ impl Play {
             if let Some(p) = &mut self.player { self.ask = p.plays(game); self.look = Vec2::new(self.ask.yaw, self.ask.pitch) }
             (self.ask.yaw, self.ask.pitch) = (self.look.x, self.look.y);
             let was = game.my_car().map(|c| c.yaw);
-            let drove = driving(game);
+            let sat = game.hero.seat;
             match (&mut self.door, &mut self.visit) {
                 (Some(door), _) => door.step(game, &self.ask),
                 (_, Some(visit)) => visit.step(game, &self.ask),
@@ -328,8 +331,8 @@ impl Play {
             self.look += Vec2::new(-game.hero.kick.x, game.hero.kick.y) * KICK_STAYS;
             // Whoever sits in a car is turned with it.
             if let (Some(was), Some(c)) = (was, game.my_car()) { self.look.x += (c.yaw - was + PI).rem_euclid(TAU) - PI }
-            // Down behind the wheel one turns to the road.
-            if !drove && driving(game) { self.turns_in = TURNS_IN }
+            // Sitting down one turns to the road, or to whoever sits across.
+            if game.hero.seat.is_some() && sat != game.hero.seat { self.turns_in = TURNS_IN }
             self.news.append(&mut game.news);
             // Said once; what is held goes on.
             let a = self.ask;
@@ -418,7 +421,7 @@ fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<Play
     // Behind a wheel one looks where one goes, unless one means to look elsewhere.
     *quiet = if by.length() > 0.0008 { 0.0 } else { *quiet + dt };
     if let Some(c) = game.my_car().filter(|c| driving(game) && *quiet > LOOKS_ROUND && c.pace() > 3.0) {
-        let off = Vec2::new(crate::sim::foe::turn(play.look.x, c.yaw), LOOKS_DOWN - play.look.y);
+        let off = Vec2::new(crate::sim::foe::turn(play.look.x, c.yaw + game.hero.seat.map_or(0.0, |s| c.kind.place(s.1).faces)), LOOKS_DOWN - play.look.y);
         play.look += off * (1.0 - (-dt * 2.6 * ((*quiet - LOOKS_ROUND) * 1.5).min(1.0)).exp());
     }
     play.turns_in = if by.length() > 0.0008 { 0.0 } else { (play.turns_in - dt).max(0.0) };
@@ -690,6 +693,9 @@ fn lamp_burns(game: &Game, at: Vec3, yaw: f32, pitch: f32) -> f32 {
 }
 /// How much of a car's tilt the head of whoever sits in it takes on: along, and across.
 const GOES_WITH: (f32, f32) = (0.6, 0.45);
+/// The part of the way into a car after which the eye is where the head is.
+const HEAD_JOINS: f32 = 0.12;
+
 /// Whoever plays here is behind the wheel of something.
 fn driving(game: &Game) -> bool {
     game.hero.seat.is_some_and(|s| s.1 == 0)
@@ -760,8 +766,14 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     g.rush += (ridden.map_or(0.0, |(c, _)| (c.pace().abs() * 0.35).min(9.0)) - g.rush) * ease(4.0);
     fov += g.rush;
     play.outside = ridden.is_some() && o.n(Set::Seat) == 1 && play.film.camera.is_none();
-    if let Some((c, lies)) = ridden {
-        let (_, seat) = game.hero.seat.unwrap_or_default();
+    feel.looks = Vec2::new(yaw, pitch);
+    if let (Some((c, lies)), Some(rides)) = (ridden, hands::aboard(game, &play.rolling, &feel)) {
+        // Out of the eyes of the very body that everybody sees; on the way in from where one stood.
+        let (eyes, sits) = play.rolling.board(game.me).map_or((rides.eyes(), 1.0), |b| {
+            let stood = lies.out(b.spot) + Vec3::Y * crate::sim::body::EYE;
+            (stood.lerp(rides.eyes(), oz_core::noise::smooth(b.k / HEAD_JOINS)), oz_core::noise::smooth(b.k))
+        });
+        g.high = crate::sim::body::EYE;
         if o.n(Set::Seat) == 1 {
             let half = c.half();
             let (far, up) = (half.z + BEHIND.0, (half.y * 2.0 + BEHIND.1).max(BEHIND_LOWEST) - INSIDE);
@@ -773,11 +785,11 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
             let long = room(from, way, far);
             // In at once, and out again gently.
             g.long = if g.long == 0.0 { long } else { long.min(g.long + (long - g.long) * ease(3.0)) };
-            at = from + way * g.long;
+            at = eyes.lerp(from + way * g.long, sits);
             g.sits = g.sits.lerp(Vec2::ZERO, ease(5.0));
         } else {
             g.long = 0.0;
-            at = lies.out(c.eyes(seat));
+            at = eyes;
             // The head goes some of the way with a hill or a bend, and later than the car does.
             let tilt = Vec2::new(lies.pitch * GOES_WITH.0, lies.roll * GOES_WITH.1) * ahead_of(yaw, lies.yaw);
             let k = ease(5.0);

@@ -95,7 +95,7 @@ pub fn hull(kind: CarKind, paint: P, worn: bool) -> BlockModel {
                 .slab(P::Iron, [-0.86, 0.30, -1.95], [0.86, 0.46, -1.87]).slab(paint, [-0.74, 0.935, -1.93], [0.74, 0.955, -1.88])
                 .rounds(P::Iron, [0.62, 0.70, -1.93], 0.24, 0.04).rounds(P::Cream, [0.62, 0.70, -1.945], 0.19, 0.03)
                 // The windscreen's frame: a sill, two posts and a bar, and the roof over all.
-                .slab(paint, [-0.80, 0.95, -1.12], [0.80, 0.985, -1.02]).bars(paint, [0.79, 0.97, -1.05], [0.73, 1.68, -0.56], 0.055).slab(paint, [-0.77, 1.655, -0.60], [0.77, 1.715, 1.88])
+                .slab(paint, [-0.80, 0.95, -1.12], [0.80, 0.985, -1.02]).bars(paint, [0.79, 0.97, -1.05], [0.73, 1.68, -0.56], 0.055).slab(paint, [-0.77, 1.675, -0.60], [0.77, 1.735, 1.88])
                 .slabs(paint, [0.775, 1.625, -0.52], [0.815, 1.66, 1.86])
                 // Between the doors, and behind them.
                 .slabs(paint, [0.745, 0.26, 0.24], [0.785, 1.66, 0.295]).slabs(paint, [0.75, 0.26, 1.125], [0.79, 0.70, 1.15]).slabs(paint, [0.785, 0.70, 1.13], [0.85, 0.95, 1.90]).slabs(patch, [0.77, 0.30, 1.81], [0.85, 0.70, 1.90])
@@ -115,7 +115,7 @@ pub fn hull(kind: CarKind, paint: P, worn: bool) -> BlockModel {
                 .slabs(P::Dark, [0.38, 0.40, -2.30], [0.52, 0.52, 2.36]).slab(P::Dark, [-0.86, 0.46, -1.30], [0.86, 0.53, 0.0]).slabs(paint, [0.87, 0.40, -1.28], [0.965, 0.47, -0.02])
                 // Wings, a high bonnet, and iron before it all.
                 .slabs(paint, [0.85, 0.93, -2.38], [0.98, 1.17, -1.075]).slabs(paint, [0.87, 0.47, -1.29], [0.965, 0.93, -1.08]).slabs(paint, [0.86, 0.56, -2.38], [0.965, 0.93, -2.18])
-                .slab(P::Dark, [-0.85, 0.53, -1.30], [0.85, 1.165, -1.26]).slabs(P::Dark, [0.70, 0.735, 0.89], [0.904, 0.915, 1.81]).slab(paint, [-0.86, 0.56, -2.40], [0.86, 1.14, -2.34]).slab(P::Dark, [-0.52, 0.72, -2.415], [0.52, 1.02, -2.385]).slab(paint, [-0.52, 0.85, -2.42], [0.52, 0.89, -2.40])
+                .slab(P::Dark, [-0.85, 0.53, -1.325], [0.85, 1.165, -1.285]).slabs(P::Dark, [0.70, 0.735, 0.89], [0.904, 0.915, 1.81]).slab(paint, [-0.86, 0.56, -2.40], [0.86, 1.14, -2.34]).slab(P::Dark, [-0.52, 0.72, -2.415], [0.52, 1.02, -2.385]).slab(paint, [-0.52, 0.85, -2.42], [0.52, 0.89, -2.40])
                 .slab(P::Iron, [-0.98, 0.44, -2.45], [0.98, 0.64, -2.36]).bars(P::Iron, [0.50, 0.62, -2.435], [0.50, 1.08, -2.435], 0.05).slab(P::Iron, [-0.525, 1.05, -2.45], [0.525, 1.095, -2.41])
                 .rounds(P::Iron, [0.70, 0.90, -2.395], 0.25, 0.05).rounds(P::Cream, [0.70, 0.90, -2.41], 0.20, 0.05)
                 // The cab.
@@ -137,7 +137,7 @@ pub fn hull(kind: CarKind, paint: P, worn: bool) -> BlockModel {
             let m = b()
                 .slabs(P::Dark, [0.40, 0.36, -2.40], [0.55, 0.46, 2.46]).slab(P::Lino, [-0.90, 0.46, -1.54], [0.90, 0.52, 2.46]).slab(P::Dark, [-0.68, 0.46, -2.0], [0.68, 0.52, -1.54])
                 // Over the front wheels one's feet go beside.
-                .slabs(P::Dark, [0.70, 0.52, -1.99], [0.93, 0.82, -1.62])
+                .slabs(P::Dark, [0.745, 0.52, -1.99], [0.93, 0.82, -1.68])
                 .slabs(paint, [0.90, 0.82, -2.49], [1.0, 1.26, -1.625]).slabs(paint, [0.91, 0.40, -2.50], [0.99, 0.82, -2.41]).slab(P::Dark, [-0.90, 0.52, -2.0], [0.90, 1.27, -1.96])
                 .slab(paint, [-0.90, 0.50, -2.51], [0.90, 1.22, -2.46]).slab(P::Dark, [-0.50, 0.70, -2.525], [0.50, 0.90, -2.50]).slab(P::Iron, [-1.0, 0.38, -2.55], [1.0, 0.58, -2.47]).rounds(P::Iron, [0.72, 0.84, -2.51], 0.26, 0.04).rounds(P::Cream, [0.72, 0.84, -2.525], 0.21, 0.035).slab(P::Cream, [-0.18, 0.43, -2.56], [0.18, 0.53, -2.545])
                 // The windscreen, the roof, and the walls with a hole for each door.
@@ -451,10 +451,16 @@ impl Bit {
     }
 }
 
+/// All of it but the wheels in one, with everything shut.
+pub fn still(kind: CarKind, paint: P, worn: bool) -> BlockModel { together(kind, paint, worn, |bit| !matches!(bit, Bit::Wheel(_))) }
+
 /// All of it in one, standing on its wheels with everything shut: for pictures of it and for what only stands there.
 pub fn whole(kind: CarKind, paint: P, worn: bool) -> BlockModel {
+    together(kind, paint, worn, |_| true)
+}
+fn together(kind: CarKind, paint: P, worn: bool, wants: impl Fn(Bit) -> bool) -> BlockModel {
     let mut m = b();
-    for bit in Bit::all(kind) { let (at, q) = bit.at(kind, &Stands::default()); m.parts.extend(put(&bit.model(kind, paint, worn).parts, at, q)) }
+    for bit in Bit::all(kind).filter(|b| wants(*b)) { let (at, q) = bit.at(kind, &Stands::default()); m.parts.extend(put(&bit.model(kind, paint, worn).parts, at, q)) }
     m
 }
 

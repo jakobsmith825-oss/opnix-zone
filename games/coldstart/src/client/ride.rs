@@ -38,6 +38,10 @@ pub struct How {
     /// How far they have brought up what they hold.
     pub raise: f32,
     pub held: Option<Held>,
+    /// What a shot does to it: metres back, and radians up. How far it is tipped over to be loaded, and its magazine out.
+    pub kick: Vec2,
+    pub tip: f32,
+    pub mag: f32,
     pub board: Option<Board>,
 }
 
@@ -71,7 +75,7 @@ const ELBOWS: usize = 9;
 
 /// Left and right.
 const SIDES: [f32; 2] = [-1.0, 1.0];
-fn v(x: f32, y: f32, z: f32) -> Vec3 { Vec3::new(x, y, z) }
+const fn v(x: f32, y: f32, z: f32) -> Vec3 { Vec3::new(x, y, z) }
 fn turned(e: Vec3) -> Quat { Quat::from_euler(EulerRot::YXZ, e.y, e.x, e.z) }
 fn smooth(k: f32) -> f32 { let k = k.clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) }
 /// The same angle, given so that it is less than half a turn from `to`.
@@ -205,14 +209,6 @@ pub fn pedal(kind: CarKind, n: usize, how: &How) -> (Vec3, Quat) {
     (pedal_at(kind.place(0), n) + down + q * v(0.0, 0.03, -0.012), q)
 }
 
-/// How far to either side of straight ahead (to the left is more) somebody there can hold a gun without
-/// holding it into somebody else or the wall behind.
-fn field(kind: CarKind, seat: u8) -> (f32, f32) {
-    let p = kind.place(seat);
-    let right = match p.space { Space::Front => (-1.9, 0.12), Space::Rear => (-2.0, -0.75), Space::Bed => (-0.55, 2.6), Space::Saddle => (-2.4, 2.4) };
-    if p.hips.x < 0.0 { (-right.1, -right.0) } else { right }
-}
-
 /// Where on a gun the hand is that fires it.
 const GRIP: Vec3 = Vec3::new(0.0, -0.06, 0.03);
 /// Metres from the eye to the rear sight.
@@ -228,7 +224,7 @@ fn holds(kind: CarKind, seat: u8, mut f: Frame, how: &How, held: &Held, body: &B
     let raise = smooth(how.raise);
     // On a bike one holds on, for as long as there is nothing to aim at.
     if saddle && raise < 0.02 { return f.takes(body, how.look) }
-    let (least, most) = field(kind, seat);
+    let (least, most) = kind.field(seat);
     let look = Vec2::new(near(how.look.x, p.faces), how.look.y.max(-0.55));
     let aim = Vec2::new(look.x.clamp(least, most), look.y);
     let own = aim.x - p.faces;
@@ -247,7 +243,9 @@ fn holds(kind: CarKind, seat: u8, mut f: Frame, how: &How, held: &Held, body: &B
     let (side, faces) = (if p.hips.x < 0.0 { -1.0 } else { 1.0 }, Quat::from_rotation_y(p.faces));
     let rest = (p.hips + faces * v(0.055, 0.17, -0.31), faces * Quat::from_euler(EulerRot::YXZ, 0.12 * side, 1.15, 0.0));
     let gun = (rest.0.lerp(up.0, raise), rest.1.slerp(up.1, raise));
-    let hands = [held.fore, GRIP].map(|o| gun.0 + gun.1 * o * GUN_SIZE);
+    let gun = (gun.0 + gun.1 * (v(-0.10, 0.02, -0.02) * how.tip * raise + Vec3::Z * how.kick.x), gun.1 * Quat::from_rotation_x(how.kick.y + 0.34 * how.tip * raise) * Quat::from_rotation_z(-0.62 * how.tip * raise));
+    // The left hand sees to the magazine.
+    let hands = [held.fore.lerp(v(0.0, -0.20 - 0.22 * how.mag, -0.02), how.tip), GRIP].map(|o| gun.0 + gun.1 * o * GUN_SIZE);
     let hands = if saddle { [0, 1].map(|i| f.0[HANDS + i].lerp(hands[i], raise)) } else { hands };
     let r = f.both(HANDS, hands).both(ELBOWS, SIDES.map(|s| v(0.35 * s, -1.0, 0.25))).takes(body, look.lerp(aim, raise));
     Rides { gun: Some(gun), ..r }
@@ -276,6 +274,10 @@ impl Side {
     fn outer(self) -> usize { usize::from(self.0 > 0.0) }
 }
 
+/// The parts of the way through a door at which a hand is on the handle, and lets go of it.
+const TAKES_HOLD: f32 = 0.10;
+const PULLS: f32 = 0.19;
+
 /// Through a door that is as far open as `board` has it.
 fn by_door(kind: CarKind, door: u8, board: &Board, seated: Frame) -> Vec<(f32, Frame)> {
     let d = &kind.doors()[usize::from(door)];
@@ -298,13 +300,16 @@ fn by_door(kind: CarKind, door: u8, board: &Board, seated: Frame) -> Vec<(f32, F
         .both(FEET, s.pair(v(seat + 0.08, sill + 0.08, z - 0.42), v(wall + if high { 0.08 } else { 0.24 }, step + 0.03, z - 0.08)))
         .both(HANDS, s.pair(v(seat - 0.10, p.hips.y + 0.36, z - 0.42), v(wall + 0.20, p.hips.y + 0.36, z - 0.30)))
         .both(KNEES, s.pair(v(0.0, 1.0, -0.8), v(0.25, 0.3, -1.0))).both(ELBOWS, s.pair(v(-0.2, -1.0, 0.2), v(0.3, -1.0, 0.3)));
+    // The hand stays on the handle for as long as the door is only being pulled.
+    let mut pulls = ready.between(&before);
+    pulls.0[HANDS + s.outer()] = on_door(kind, d, Board::open_at(PULLS), false);
     let down = seated.with(HIP, seated.0[HIP] + s.to(0.07, 0.05, 0.0)).with(TURN, v(0.0, s.0 * 0.10, s.0 * 0.10)).with(BACK, v(-0.30, 0.0, 0.0))
         .both(FEET, s.pair(v(seat - 0.02, sill + 0.09, z - 0.50), v(wall - 0.06, sill + 0.20, z - 0.36)))
         .both(HANDS, s.pair(v(seat - 0.14, p.hips.y + 0.34, z - 0.36), v(wall - 0.12, p.hips.y + 0.36, z - 0.34)));
     // It is pulled shut by a strap.
     let mut shut = seated;
     if !slides { shut.0[HANDS + s.outer()] = on_door(kind, d, board.opens(kind, door), true) }
-    vec![(0.0, spot), (0.10, ready), (0.30, before), (0.48, within), (0.66, down), (0.86, shut), (1.0, seated)]
+    vec![(0.0, spot), (TAKES_HOLD, ready), (PULLS, pulls), (0.30, before), (0.48, within), (0.66, down), (0.86, shut), (1.0, seated)]
 }
 
 /// Metres over the road of the step on the side of a bed.
@@ -360,6 +365,105 @@ fn astride(kind: CarKind, seat: u8, board: &Board, seated: Frame) -> Vec<(f32, F
     vec![(0.0, spot), (0.12, ready), (0.34, raised), (0.54, over), (0.76, sinks), (1.0, seated)]
 }
 
+// ---- What was found by trying ----
+//
+// The moments above are where one would guess that everything is. With only these, a knee goes through a door and
+// a hat through a roof. How far each has to be from there was found by trying, over and over, until nothing went
+// through anything at any time on the way, and everything still moved evenly. Change a car or a moment and
+// `rides_tests` says what goes through what.
+
+/// How far one moment is from the guess: hips, how they are turned, the back, the foot and the hand nearer to the
+/// car (or to its front, at a bed) and then the other two. Out from the middle of the car, up, and back.
+type Shift = [Vec3; 7];
+
+/// Hand on the door, pulling it, beside it, half in, down, and shutting it.
+const BY_DOOR: [Shift; 6] = [
+    [v(0.03, -0.08, -0.07), v(-0.06, 0.46, 0.06), v(0.02, 0.34, 0.0), v(0.05, 0.10, -0.11), v(-0.09, 0.06, -0.04), v(-0.01, 0.01, -0.03), v(0.0, 0.0, 0.0)],
+    [v(0.25, -0.09, 0.11), v(0.08, 0.10, 0.02), v(-0.20, 0.10, 0.14), v(0.05, 0.09, 0.01), v(-0.10, 0.06, 0.07), v(-0.04, -0.03, 0.11), v(0.0, 0.0, 0.0)],
+    [v(0.29, -0.10, 0.18), v(0.06, 0.0, 0.02), v(-0.06, -0.02, 0.10), v(0.10, 0.24, 0.05), v(-0.01, 0.07, 0.08), v(-0.06, -0.02, 0.19), v(0.35, 0.02, -0.19)],
+    [v(0.15, -0.04, 0.04), v(-0.02, -0.16, -0.08), v(0.0, -0.08, -0.06), v(0.20, 0.0, -0.02), v(0.08, 0.16, 0.04), v(0.14, -0.03, 0.16), v(0.19, -0.05, -0.16)],
+    [v(0.16, -0.07, 0.02), v(0.04, -0.06, 0.0), v(0.12, -0.06, 0.16), v(0.03, -0.08, -0.02), v(0.06, -0.16, 0.09), v(-0.04, 0.04, 0.07), v(0.22, -0.10, -0.12)],
+    [v(0.07, -0.04, 0.03), v(-0.02, 0.02, 0.0), v(-0.08, -0.02, 0.16), v(-0.01, -0.01, 0.01), v(0.01, 0.05, 0.03), v(-0.14, 0.05, -0.06), v(0.11, -0.12, -0.33)],
+];
+
+/// At the side of a pickup: hands on it, on the step, astride it, on the bench, over, and down.
+const OVER_LOW: [Shift; 6] = [
+    [v(0.03, 0.04, -0.02), v(-0.02, 0.02, 0.08), v(-0.02, 0.0, 0.0), v(-0.06, 0.09, 0.01), v(0.01, -0.02, 0.0), v(0.17, -0.13, -0.01), v(0.18, -0.12, 0.0)],
+    [v(0.14, 0.04, -0.01), v(-0.10, 0.0, 0.04), v(-0.04, 0.0, 0.0), v(0.09, -0.03, -0.02), v(0.10, 0.17, -0.03), v(0.0, 0.08, 0.01), v(0.0, 0.05, -0.04)],
+    [v(0.16, 0.14, 0.0), v(-0.04, -0.10, -0.02), v(-0.12, 0.02, 0.04), v(0.08, 0.08, 0.01), v(0.33, 0.01, -0.01), v(-0.05, 0.09, -0.02), v(-0.08, 0.09, 0.0)],
+    [v(0.17, 0.14, -0.02), v(-0.08, 0.02, 0.0), v(-0.06, -0.02, 0.0), v(-0.06, 0.04, 0.0), v(-0.02, 0.20, -0.01), v(-0.10, -0.02, -0.02), v(-0.13, -0.02, 0.02)],
+    [v(0.22, 0.08, -0.02), v(0.0, -0.02, 0.04), v(0.0, -0.02, 0.0), v(0.16, 0.0, 0.0), v(-0.10, 0.06, 0.0), v(0.13, -0.04, 0.02), v(0.12, -0.06, -0.02)],
+    [v(0.21, 0.05, 0.0), v(0.04, 0.0, 0.0), v(-0.08, -0.02, 0.0), v(-0.05, 0.10, 0.0), v(-0.08, 0.01, -0.01), v(-0.15, 0.12, -0.21), v(-0.14, 0.10, 0.21)],
+];
+
+/// The same at a truck, with one rung more after the step.
+const OVER_HIGH: [Shift; 7] = [
+    [v(0.0, 0.09, -0.01), v(0.02, 0.0, 0.02), v(0.04, 0.0, 0.0), v(-0.07, 0.08, 0.02), v(-0.04, -0.11, 0.01), v(0.18, -0.28, -0.02), v(0.18, -0.29, 0.02)],
+    [v(0.20, 0.09, 0.0), v(-0.04, 0.0, 0.0), v(0.04, 0.0, 0.0), v(0.07, -0.07, 0.03), v(-0.05, -0.03, 0.0), v(0.0, 0.03, 0.0), v(0.03, 0.02, 0.0)],
+    [v(0.16, 0.08, 0.03), v(-0.16, 0.06, -0.16), v(0.0, 0.0, 0.08), v(-0.02, 0.01, 0.01), v(0.16, 0.02, -0.02), v(-0.06, 0.07, 0.02), v(-0.01, 0.08, 0.0)],
+    [v(0.16, 0.11, 0.0), v(-0.08, -0.04, 0.06), v(0.04, 0.02, -0.06), v(0.11, 0.08, 0.02), v(0.16, -0.08, 0.01), v(-0.05, 0.09, 0.01), v(-0.02, 0.04, -0.01)],
+    [v(0.13, 0.07, 0.0), v(0.0, 0.0, 0.0), v(-0.04, 0.0, 0.0), v(-0.10, -0.01, 0.02), v(-0.01, 0.12, 0.0), v(-0.14, -0.02, -0.02), v(-0.14, -0.04, 0.01)],
+    [v(0.24, 0.08, 0.0), v(-0.02, 0.0, 0.0), v(-0.02, 0.0, 0.0), v(0.21, -0.01, 0.0), v(-0.10, 0.03, 0.0), v(0.16, -0.04, 0.03), v(0.16, -0.04, -0.04)],
+    [v(0.20, 0.12, 0.0), v(0.0, 0.0, 0.0), v(0.0, 0.0, 0.0), v(-0.05, 0.14, 0.0), v(-0.06, 0.08, -0.01), v(-0.12, 0.12, -0.21), v(-0.12, 0.12, 0.21)],
+];
+
+/// Onto a bike, to drive it: hands on, leg up, leg over, and down.
+const ASTRIDE_FIRST: [Shift; 4] = [
+    [v(0.28, 0.08, -0.04), v(0.0, 0.48, 0.08), v(-0.08, 0.32, 0.08), v(0.0, 0.20, 0.08), v(-0.08, -0.04, -0.04), v(0.04, -0.16, 0.20), v(0.08, -0.16, 0.12)],
+    [v(0.12, 0.08, -0.16), v(0.0, 0.0, 0.08), v(0.08, 0.0, 0.08), v(0.04, -0.08, 0.04), v(0.0, 0.0, 0.0), v(-0.12, 0.04, -0.08), v(0.0, 0.04, -0.04)],
+    [v(0.0, 0.08, -0.16), v(0.0, 0.0, 0.08), v(0.0, 0.0, 0.0), v(-0.04, 0.0, -0.04), v(0.0, 0.0, 0.0), v(0.12, 0.08, 0.08), v(0.0, 0.08, -0.08)],
+    [v(-0.08, 0.08, -0.08), v(0.08, 0.0, 0.0), v(0.0, 0.0, -0.08), v(0.0, 0.04, -0.04), v(0.12, 0.24, 0.04), v(-0.04, 0.0, 0.0), v(0.0, 0.0, -0.04)],
+];
+
+/// And behind whoever drives.
+const ASTRIDE_SECOND: [Shift; 4] = [
+    [v(0.04, 0.08, 0.04), v(0.0, 0.12, -0.04), v(-0.04, 0.0, 0.08), v(0.06, 0.09, 0.03), v(-0.06, 0.0, -0.04), v(0.0, -0.06, 0.24), v(0.0, -0.16, 0.02)],
+    [v(-0.01, 0.04, 0.08), v(0.08, -0.08, 0.0), v(-0.04, -0.04, 0.08), v(0.04, -0.16, 0.06), v(0.01, 0.0, 0.0), v(-0.04, 0.10, -0.04), v(0.01, 0.04, -0.01)],
+    [v(-0.03, 0.08, 0.08), v(0.06, -0.04, 0.02), v(0.0, -0.02, 0.0), v(-0.02, -0.04, -0.04), v(-0.02, -0.01, -0.01), v(-0.14, 0.02, -0.04), v(-0.02, -0.03, -0.08)],
+    [v(-0.02, 0.08, 0.08), v(-0.08, -0.06, -0.08), v(-0.02, 0.0, -0.04), v(-0.07, 0.06, 0.02), v(0.05, 0.24, 0.0), v(0.0, 0.0, 0.05), v(0.02, 0.02, 0.04)],
+];
+
+/// Moves the moments on the way in to where nothing touches.
+fn shift(kind: CarKind, door: u8, side: Side, keys: &mut [(f32, Frame)]) {
+    let bed = kind.place(door).space == Space::Bed;
+    let by: &[Shift] = match kind.place(door).space {
+        Space::Saddle if door == 0 => &ASTRIDE_FIRST,
+        Space::Saddle => &ASTRIDE_SECOND,
+        Space::Bed if kind == CarKind::Truck => &OVER_HIGH,
+        Space::Bed => &OVER_LOW,
+        _ => &BY_DOOR,
+    };
+    // Which of a pair comes first: they who climb look inward, everybody else ahead.
+    let (first, second) = if (side.0 > 0.0) != bed { (0, 1) } else { (1, 0) };
+    for ((_, f), o) in keys.iter_mut().skip(1).zip(by) {
+        let at = |p: Vec3| v(p.x * side.0, p.y, p.z);
+        let turn = |p: Vec3| v(p.x, p.y * side.0, p.z * side.0);
+        for (n, by) in [(HIP, at(o[0])), (TURN, turn(o[1])), (BACK, turn(o[2])), (FEET + first, at(o[3])), (FEET + second, at(o[4])), (HANDS + first, at(o[5])), (HANDS + second, at(o[6]))] { f.0[n] += by }
+    }
+}
+
+/// Metres of one step on the way to a door, and how high a foot is lifted for it.
+const PACE: f32 = 0.34;
+const FOOT_LIFTS: f32 = 0.07;
+
+/// The way from where somebody stood to where they take hold: with steps, not sliding.
+fn walks_up(from: &Frame, to: &Frame, t: f32, f: &mut Frame) {
+    let far = (from.0[HIP] - to.0[HIP]).with_y(0.0).length();
+    let steps = ((far / PACE).ceil() as usize).max(1) + 1;
+    let now = t.clamp(0.0, 1.0) * steps as f32;
+    // Where a foot is after so many steps, that takes every other one.
+    let after = |n: usize| (n as f32 / (steps - 1) as f32).min(1.0);
+    for i in 0..2 {
+        let (mut at, mut up) = (0.0, 0.0);
+        for n in (0..steps).filter(|n| n % 2 == i) {
+            let u = smooth(now - n as f32);
+            at += (after(n + 1) - at) * u;
+            up += (u * PI).sin();
+        }
+        f.0[FEET + i] = from.0[FEET + i].lerp(to.0[FEET + i], at) + Vec3::Y * FOOT_LIFTS * up;
+    }
+}
+
 /// Over to the seat beside.
 fn across(from: Frame, to: Frame) -> [(f32, Frame); 3] {
     let mut mid = from.between(&to);
@@ -388,6 +492,9 @@ pub fn pose(body: &Body, kind: CarKind, seat: u8, how: &How) -> Rides {
     };
     let by = if door == seat { seated } else { sits(kind, door, &quiet) };
     let mut keys = match kind.place(door).space { Space::Bed => over_side(kind, door, &board, by), Space::Saddle => astride(kind, door, &board, by), _ => by_door(kind, door, &board, by) };
+    let side = if kind == CarKind::Bike { board.spot.x } else { kind.doors()[usize::from(door)].mid.x };
+    let side = Side(if side > 0.0 { 1.0 } else { -1.0 });
+    shift(kind, door, side, &mut keys);
     // By the door beside: in there, and then over.
     if door != seat {
         for k in &mut keys { k.0 *= OVER_FIRST }
@@ -396,7 +503,12 @@ pub fn pose(body: &Body, kind: CarKind, seat: u8, how: &How) -> Rides {
     // The first of them is where they stood; the steps to the second are as long as they are.
     let walks = board.takes(kind).0;
     for k in keys.iter_mut().skip(1) { k.0 = walks + k.0 * (1.0 - walks) }
-    along(&keys, board.k).takes(body, how.look)
+    let mut f = along(&keys, board.k);
+    if board.k < keys[1].0 { walks_up(&keys[0].1, &keys[1].1, board.k / keys[1].0, &mut f) }
+    // While the door is pulled the hand goes where its handle goes.
+    let (d, through) = (&kind.doors()[usize::from(door)], board.through(kind) / if door == seat { 1.0 } else { OVER_FIRST });
+    if d.inside && (TAKES_HOLD..PULLS).contains(&through) { f.0[HANDS + side.outer()] = on_door(kind, d, board.opens(kind, door), false) }
+    f.takes(body, how.look)
 }
 
 /// The body of somebody who sits in something: what they carry on their back is off, and under a roof what

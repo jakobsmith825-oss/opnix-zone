@@ -164,7 +164,7 @@ impl Icons {
     }
     pub fn car(&mut self, c: &mut Canvas, car: &crate::sim::car::Car, at: [i32; 4]) {
         let (kind, paint) = (car.kind, car.paint.paint());
-        self.draw(c, key(("car", kind, paint)), at, 1.0, Quat::from_rotation_z(0.22) * Quat::from_rotation_y(-0.55), || { let mut m = props::car(kind, paint, false); let (all, r, w) = props::wheels(kind); for p in all { m = m.merged(&props::wheel(r, w), p.to_array()) } m });
+        self.draw(c, key(("car", kind, paint)), at, 1.0, Quat::from_rotation_z(0.22) * Quat::from_rotation_y(-0.55), || super::vehicles::whole(kind, paint, false));
     }
 }
 

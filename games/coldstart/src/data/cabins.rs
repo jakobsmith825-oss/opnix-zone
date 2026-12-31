@@ -233,7 +233,7 @@ const STEPS_UP: f32 = 4.5;
 /// Metres from a seat's door up to which somebody walks to it; from farther off they are simply there.
 const WALKS_UP: f32 = 3.5;
 /// The parts of the way in at which a door begins to open, is wide open, begins to shut and is shut.
-const OPENS: [f32; 4] = [0.06, 0.27, 0.80, 0.985];
+const OPENS: [f32; 4] = [0.09, 0.30, 0.80, 0.985];
 
 fn eased(k: f32) -> f32 { let k = k.clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) }
 
@@ -262,7 +262,11 @@ impl Board {
     /// How far they have opened the door of that seat.
     pub fn opens(&self, kind: CarKind, door: u8) -> f32 {
         if self.way != Way::Door(door) || !kind.doors().get(usize::from(door)).is_some_and(|d| d.inside) { return 0.0 }
-        let (k, o) = (self.through(kind), OPENS);
+        Self::open_at(self.through(kind))
+    }
+    /// How far a door is open to whoever is so far through it.
+    pub fn open_at(k: f32) -> f32 {
+        let o = OPENS;
         eased((k - o[0]) / (o[1] - o[0])) * eased((o[3] - k) / (o[3] - o[2]))
     }
 }
@@ -278,8 +282,15 @@ impl CarKind {
             Space::Saddle => v(if side > 0.0 { 0.52 } else { -0.52 }, 0.0, p.hips.z + 0.02),
             Space::Bed => v(d.mid.x + out * 0.50, 0.0, p.hips.z),
             // Clear of the door as it swings, or of the one that slides.
-            _ => v(d.mid.x + out * 0.54, 0.0, if matches!(d.hinge, Hinge::Slides { .. }) { p.hips.z - 0.10 } else { d.mid.z + d.half.z + 0.34 }),
+            _ => v(d.mid.x + out * 0.54, 0.0, if matches!(d.hinge, Hinge::Slides { .. }) { p.hips.z - 0.28 } else { d.mid.z + d.half.z + 0.34 }),
         }
+    }
+    /// How far to either side of straight ahead (to the left is more) somebody there can hold a gun without
+    /// holding it into somebody else or the wall behind.
+    pub fn field(self, seat: u8) -> (f32, f32) {
+        let p = self.place(seat);
+        let right = match p.space { Space::Front => (-1.9, 0.12), Space::Rear => (-2.0, -0.75), Space::Bed => (-0.55, 2.6), Space::Saddle => (-2.4, 2.4) };
+        if p.hips.x < 0.0 { (-right.1, -right.0) } else { right }
     }
     /// Those who sit beside, in the same space.
     pub fn beside(self, seat: u8) -> impl Iterator<Item = u8> {
