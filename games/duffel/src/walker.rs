@@ -15,6 +15,11 @@ use oz_core::rng::Rng;
 use std::f32::consts::PI;
 
 const WALK: f32 = 4.5;
+/// With all guns away: so much faster when running, so much less breath for it, and how long it takes to
+/// have a gun in hand again.
+const FREE_PACE: f32 = 1.22;
+const FREE_BREATH: f32 = 0.55;
+const DRAW_SECONDS: f32 = 0.45;
 const RUN: f32 = 7.2;
 const BREATH_SECONDS: f32 = 5.0;
 /// Until one gets back what health comes by itself, how much of it, and how fast.
@@ -98,6 +103,10 @@ pub struct Pose {
     pub key: bool,
     /// How good they are at each lock.
     pub locks: [u8; 3],
+    /// All guns are put away.
+    pub empty: bool,
+    /// Where they put a waypoint.
+    pub waypoint: Option<Vec2>,
 }
 
 impl Blend for Pose {
@@ -136,6 +145,8 @@ pub struct Hands {
     pub pick: bool,
     /// At a van: home, not onward.
     pub home: bool,
+    /// All guns away, or out again.
+    pub holster: bool,
 }
 
 /// What happened to this player, for eyes and ears.
@@ -147,6 +158,8 @@ pub enum Fx {
     Reload,
     Loaded,
     Draw,
+    /// Put all guns away.
+    Holsters,
     Hurt { amount: f32, from: Vec2 },
     /// One's own shot hit somebody; and killed them.
     Struck(bool),
@@ -171,6 +184,8 @@ pub enum Fx {
     /// Put a bag down, or in exchange for another.
     Laid(Rarity),
     Picks,
+    /// Put a waypoint on the map, or took it away.
+    Pins(bool),
     Drills,
     /// The job is done.
     Done,
@@ -237,9 +252,11 @@ pub struct Walker {
     pub walked: f32,
     pub health: f32,
     pub breath: f32,
-    winded: bool,
+    pub winded: bool,
     pub guns: [Option<Held>; SLOTS],
     pub drawn: usize,
+    /// Nothing in hand: legs are quicker, and breath lasts longer.
+    pub holstered: bool,
     pub medkits: u8,
     pub bags: Vec<Rarity>,
     /// Which of them goes next, if the player said so.
@@ -248,6 +265,8 @@ pub struct Walker {
     pub key: bool,
     /// Came with it from home; had one until the end.
     brought_key: bool,
+    /// Magazines that came along from home.
+    brought_ammo: u32,
     pub had_key: bool,
     /// It is this that goes next, not a bag; and where each was last put down.
     pub marked: Option<Extra>,
@@ -255,6 +274,8 @@ pub struct Walker {
     /// What the player told the van in whose ring they stand.
     pub drive: Option<Drive>,
     pub cures: u8,
+    /// Put on the map by hand: stays until it is taken away, or until the next district.
+    pub waypoint: Option<Vec2>,
     /// Dollars found on this trip: kept by getting out, and only so.
     pub cash: u32,
     /// Which district this is.
@@ -309,11 +330,14 @@ impl Walker {
         // (Side by side, not in one another.)
         let at = begin(place, id, start);
         let middle = Vec2::splat(place.town_metres() * 0.5) - at;
-        Self {
+        let mut me = Self {
             id, at, vel: Vec2::ZERO, aim: middle.normalize_or(Vec2::Y) * 6.0, walked: 0.0, health: perks.health, breath: BREATH_SECONDS * perks.breath, winded: false, drawn: guns.iter().position(Option::is_some).unwrap_or(0),
-            guns, medkits: 2, bags: Vec::new(), picked: None, swaps: false, key: kit.takes_key(), brought_key: kit.takes_key(), had_key: false, marked: None, left: [None; 3], drive: None, cures: 0, cash: 0, depth: 1, jobs: 0, waiting: false, perks, busy: Busy::No, done: 0.0, needs: 1.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
+            guns, medkits: 2, bags: Vec::new(), picked: None, swaps: false, key: kit.takes_key(), brought_key: kit.takes_key(), brought_ammo: kit.takes_ammo(), had_key: false, marked: None, left: [None; 3], drive: None, cures: 0, holstered: false, waypoint: None, cash: 0, depth: 1, jobs: 0, waiting: false, perks, busy: Busy::No, done: 0.0, needs: 1.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
             kills: 0, looters: 0, seconds: 0.0, from: (kit.level, kit.xp), told_level: kit.level, waits: 0.0, rng: Rng::new(id as u64 + 77),
-        }
+        };
+        // (What came of scrap goes into the guns.)
+        (0..me.brought_ammo).for_each(|_| me.feed());
+        me
     }
     pub fn yaw(&self) -> f32 {
         self.aim.x.atan2(self.aim.y)
@@ -325,7 +349,7 @@ impl Walker {
         self.held().map_or(Arm::plain(PISTOL), |h| h.arm)
     }
     pub fn pose(&self) -> Pose {
-        Pose { at: self.at, yaw: self.yaw(), walked: self.walked, arm: self.arm(), state: self.state, busy: self.busy, health: self.health / self.perks.health, bags: self.bags.len() as u8, luck: self.perks.luck, key: self.key, locks: self.perks.locks }
+        Pose { at: self.at, yaw: self.yaw(), walked: self.walked, arm: self.arm(), state: self.state, busy: self.busy, health: self.health / self.perks.health, bags: self.bags.len() as u8, luck: self.perks.luck, key: self.key, locks: self.perks.locks, empty: self.holstered, waypoint: self.waypoint }
     }
     pub fn full_breath(&self) -> f32 {
         BREATH_SECONDS * self.perks.breath
@@ -349,7 +373,7 @@ impl Walker {
     }
     pub fn haul(&self) -> Haul {
         let alive = self.end == Some(End::Out);
-        Haul { alive, bags: if alive { self.bags.clone() } else { Vec::new() }, xp: self.xp(), brought_key: self.brought_key, key: self.key, cash: if alive { self.cash } else { 0 } }
+        Haul { alive, bags: if alive { self.bags.clone() } else { Vec::new() }, xp: self.xp(), brought_key: self.brought_key, key: self.key, cash: if alive { self.cash } else { 0 }, ammo: self.brought_ammo }
     }
     fn gain(&mut self, xp: f32) -> u32 {
         let xp = xp * self.perks.xp * worth(self.depth);
@@ -376,6 +400,7 @@ impl Walker {
         (self.at, self.vel, self.depth) = (begin(place, self.id, start), Vec2::ZERO, depth);
         self.aim = (Vec2::splat(place.town_metres() * 0.5) - self.at).normalize_or(Vec2::Y) * 6.0;
         (self.busy, self.done, self.waiting, self.drive) = (Busy::No, 0.0, false, None);
+        self.waypoint = None;
         if self.state == State::Gone {
             return;
         }
@@ -493,14 +518,16 @@ impl Walker {
     fn walk(&mut self, place: &Place, hands: &Hands, dt: f32, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
         let full = self.full_breath();
         let runs = hands.run && !self.winded && !hands.fire && !hands.focus && hands.step.length() > 0.3 && matches!(self.busy, Busy::No | Busy::Reload | Busy::Leave);
-        self.breath = if runs { self.breath - dt } else { (self.breath + dt * 0.8 * self.perks.rest).min(full) };
+        // (With both hands free one runs like nobody with a gun does.)
+        let (faster, tires) = if self.holstered { (FREE_PACE, FREE_BREATH) } else { (1.0, 1.0) };
+        self.breath = if runs { self.breath - dt * tires } else { (self.breath + dt * 0.8 * self.perks.rest).min(full) };
         self.winded = self.breath <= 0.0 || self.winded && self.breath < full * 0.3;
         self.focus += ((hands.focus as u8 as f32) - self.focus) * (dt * 10.0).min(1.0);
-        let weight = 1.0 - gun(self.arm().gun).weight;
+        let weight = if self.holstered { 1.0 } else { 1.0 - gun(self.arm().gun).weight };
         let pace = match self.busy {
             Busy::Heal => 0.45,
             _ => 1.0,
-        } * if runs { RUN } else { WALK * (1.0 - 0.42 * self.focus) } * weight * self.perks.pace;
+        } * if runs { RUN * faster } else { WALK * (1.0 - 0.42 * self.focus) } * weight * self.perks.pace;
         self.vel += (hands.step.clamp_length_max(1.0) * pace - self.vel) * (dt * 12.0).min(1.0);
         let was = self.at;
         self.at = place.slide(self.at + self.vel * dt);
@@ -683,6 +710,24 @@ impl Walker {
     fn shoot(&mut self, place: &Place, hands: &Hands, dt: f32, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
         self.trigger -= dt;
         self.heat *= 1.0 - (dt * 4.5).min(1.0);
+        // All of them away; and whoever wants to shoot has one out again.
+        let free = matches!(self.busy, Busy::No | Busy::Leave | Busy::Reload);
+        if self.holstered {
+            if free && (hands.holster || hands.fire || hands.focus || hands.reload || hands.next || hands.draw.is_some_and(|s| self.guns[s].is_some())) {
+                (self.holstered, self.trigger, self.let_go) = (false, DRAW_SECONDS, true);
+                self.drawn = hands.draw.filter(|s| self.guns[*s].is_some()).unwrap_or(self.drawn);
+                fx.push(Fx::Draw);
+            }
+            return;
+        }
+        if hands.holster && free {
+            (self.holstered, self.heat) = (true, 0.0);
+            if self.busy == Busy::Reload {
+                self.busy = Busy::No;
+            }
+            fx.push(Fx::Holsters);
+            return;
+        }
         // Another gun.
         let next = || (1..SLOTS).map(|i| [0, 1, SIDE][(self.drawn + i) % SLOTS]).find(|s| self.guns[*s].is_some());
         let draw = hands.draw.filter(|s| self.guns[*s].is_some()).or_else(|| hands.next.then(next).flatten()).filter(|s| *s != self.drawn);
@@ -693,7 +738,6 @@ impl Walker {
             }
             fx.push(Fx::Draw);
         }
-        let free = matches!(self.busy, Busy::No | Busy::Leave | Busy::Reload);
         let (at, yaw, reach, spread) = (self.at, self.yaw(), self.aim.length(), self.spread());
         let Some(h) = &mut self.guns[self.drawn] else { return };
         let (g, stats) = (gun(h.arm.gun), h.arm.stats());

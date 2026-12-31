@@ -273,6 +273,7 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::Reload => (S::MAGOUT, 0.7, 1.0),
             Fx::Loaded => (S::MAGIN, 0.8, 1.0),
             Fx::Draw => (S::DRAW, 0.7, 1.0),
+            Fx::Holsters => (S::DRAW, 0.6, 0.7),
             Fx::Hurt { amount, .. } => {
                 shakes.0.push(((amount * 0.03).clamp(0.25, 1.0), 0.18));
                 (S::HURT, 0.8, 1.0)
@@ -286,6 +287,7 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::Found(Loot::Key) => (S::GOLD, 0.8, 1.2),
             Fx::Laid(_) => (S::RUSTLE, 0.9, 0.8),
             Fx::Picks => (S::MOVE, 0.8, 1.0),
+            Fx::Pins(on) => (S::CLICK, 0.9, if *on { 1.3 } else { 0.8 }),
             Fx::Drills => (S::CLONK, 0.8, 1.0),
             Fx::Done => (S::LEVEL, 1.0, 1.1),
             Fx::Onward(_) => (S::AWAY, 0.9, 1.0),

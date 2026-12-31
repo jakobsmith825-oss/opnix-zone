@@ -3,7 +3,7 @@
 
 use crate::{
     items::{Item as Thing, Part, Rarity, What, gun},
-    kit::{COST, Kit, MANY_SKILLS, Pick, RANKS, SIDE, SLOTS, STASH, Skill, TOP_LEVEL, need, price},
+    kit::{COST, Kit, MANY_SKILLS, Pick, RANKS, SIDE, SLOTS, STASH, Skill, TOP_LEVEL, need, price, scrap},
     round::{RECORDS, Round, Rules},
     walker::End,
 };
@@ -15,7 +15,7 @@ pub const BAGS: u8 = 2;
 pub const LOADOUT: u8 = 3;
 pub const THINGS: u8 = 4;
 pub const SKILLS: u8 = 5;
-pub const THROW: u8 = 6;
+pub const SCRAP: u8 = 6;
 pub const SHOP: u8 = 7;
 
 // What the choices on these pages are called by.
@@ -31,8 +31,8 @@ const TURN: u16 = 100;
 const EACH: u16 = 5;
 /// By place in the stash.
 const WEAR: u16 = 200;
-const TOSS: u16 = 300;
-const TOSS_YES: u16 = 400;
+const SCRAPS: u16 = 300;
+const SCRAP_YES: u16 = 400;
 /// By rarity, and by skill.
 const OPEN: u16 = 500;
 const LEARN: u16 = 600;
@@ -48,6 +48,9 @@ const DANGER: Vec3 = Vec3::new(1.0, 0.38, 0.32);
 
 fn accent() -> Vec3 {
     crate::GAME.accent
+}
+fn magazines(n: u32) -> String {
+    if n == 1 { "1 MAGAZINE".into() } else { format!("{n} MAGAZINES") }
 }
 /// How many more times one gets out with something.
 fn extracts(left: i32) -> String {
@@ -207,6 +210,7 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                 Item::new("WHAT YOU TAKE ALONG", Act::Go(Page::Game(LOADOUT))),
                 take_last(kit),
                 Item::new("STASH", Act::Go(Page::Game(THINGS))).value(format!("{} OF {STASH}", STASH - kit.room())),
+                Item::new("SCRAP", Act::Go(Page::Game(SCRAP))).value(if kit.ammo > 0 { magazines(kit.ammo) } else { String::new() }),
                 Item::new("SHOP", Act::Go(Page::Game(SHOP))).value(format!("${}", kit.cash)),
                 Item::new("SKILLS", Act::Go(Page::Game(SKILLS))).value(if kit.points() > 0 { format!("{} POINTS", kit.points()) } else { String::new() }),
                 Item::new("RESET CHARACTER", Act::Own(RESET)).color(DANGER),
@@ -214,6 +218,9 @@ pub fn page(world: &World, which: u8) -> View<Act> {
             v.side = standing(kit);
             v.side.push(pair("VAN KEYS", kit.keys.to_string()));
             v.side.push(pair("CASH", format!("${}", kit.cash)).color(MONEY));
+            if kit.ammo > 0 {
+                v.side.push(pair("FROM SCRAP", format!("{}, {} GO ALONG", magazines(kit.ammo), kit.takes_ammo())));
+            }
             v.side.push(gap());
             let looks = v.items.get(cursor).is_some_and(|i| i.act == Act::Own(LAST)) && kit.last.is_some();
             v.side.extend(if looks { last_time(kit) } else { wearing(kit) });
@@ -232,7 +239,7 @@ pub fn page(world: &World, which: u8) -> View<Act> {
         }
         BAGS => {
             (v.title, v.clear) = ("STASH BAGS".into(), true);
-            v.sub = if kit.room() < 3 { "THE STASH IS FULL: THROW SOMETHING AWAY FIRST" } else { "ONE FOR EACH LEVEL, AND ALL YOU GET OUT OF THE CITY" }.into();
+            v.sub = if kit.room() < 3 { "THE STASH IS FULL: SCRAP SOMETHING FIRST" } else { "ONE FOR EACH LEVEL, AND ALL YOU GET OUT OF THE CITY" }.into();
             v.items = Rarity::ALL.iter().rev().map(|r| Item::new(format!("OPEN {}", r.name()), Act::Own(OPEN + *r as u16)).value(format!("{}", kit.bags[*r as usize])).color(r.color()).lock(kit.bags[*r as usize] == 0)).collect();
             if !kit.fresh.is_empty() {
                 v.side = vec![big("INSIDE", 22.0, accent())];
@@ -290,26 +297,30 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                 };
             }
         }
-        THINGS | THROW => {
-            let throws = which == THROW;
-            v.title = if throws { "THROW AWAY" } else { "STASH" }.into();
-            v.sub = if throws { "WHAT YOU CHOOSE HERE IS GONE".into() } else { format!("{} OF {STASH}. CHOOSE SOMETHING TO WEAR IT, OR TO TAKE IT OFF", STASH - kit.room()) };
+        THINGS | SCRAP => {
+            let scraps = which == SCRAP;
+            v.title = if scraps { "SCRAP" } else { "STASH" }.into();
+            v.sub = if scraps { format!("WHAT YOU CHOOSE IS TAKEN APART. YOU HAVE ${} AND {}", kit.cash, magazines(kit.ammo)) } else { format!("{} OF {STASH}. CHOOSE SOMETHING TO WEAR IT, OR TO TAKE IT OFF", STASH - kit.room()) };
             let mut places: Vec<usize> = (0..STASH).filter(|p| kit.item(*p).is_some()).collect();
             // Guns first, and the best of them.
             places.sort_by_key(|p| kit.item(*p).map(|i| (matches!(i.what, What::Part(_)), std::cmp::Reverse(i.rarity), i.name())));
             for p in &places {
                 let Some(item) = kit.item(*p) else { continue };
                 let worn = kit.worn_at(*p);
-                v.items.push(Item::new(item.name(), Act::Own(if throws { TOSS } else { WEAR } + *p as u16)).value(format!("{}{}", if worn.is_some() { "WORN   " } else { "" }, extracts(item.left))).color(item.rarity.color()).mark(worn.is_some()));
+                v.items.push(Item::new(item.name(), Act::Own(if scraps { SCRAPS } else { WEAR } + *p as u16)).value(format!("{}{}", if worn.is_some() { "WORN   " } else { "" }, if scraps { format!("${}", scrap(&item).0) } else { extracts(item.left) })).color(item.rarity.color()).mark(worn.is_some()));
             }
             if let Some(p) = places.get(cursor) {
                 v.side = kit.item(*p).map(|i| about(kit, i, kit.worn_at(*p))).unwrap_or_default();
+                if let Some(item) = kit.item(*p).filter(|_| scraps) {
+                    let (dollars, mags) = scrap(&item);
+                    v.side.splice(2..2, [pair("SCRAP BRINGS", format!("${dollars} AND {}", magazines(mags))).color(MONEY), gap()]);
+                }
             }
             if places.is_empty() {
                 v.items.push(Item::new("NOTHING YET", Act::Back));
                 v.side = vec![line("OPEN A STASH BAG FIRST.")];
-            } else if !throws {
-                v.items.push(Item::new("THROW SOMETHING AWAY", Act::Go(Page::Game(THROW))));
+            } else if !scraps {
+                v.items.push(Item::new("SCRAP SOMETHING", Act::Go(Page::Game(SCRAP))));
             }
         }
         _ => {
@@ -450,17 +461,21 @@ pub fn act(world: &mut World, what: u16, by: i32) {
                 if part == 0 { kit.turn(slot, by) } else { kit.turn_part(slot, Part::ALL[part as usize - 1], by) }
             }
         }
-        WEAR..TOSS => {
+        WEAR..SCRAPS => {
             if !kit.wear((what - WEAR) as usize) {
                 note = Some("NO PLACE FOR IT YET. ENCUMBRANCE HELPS".to_string());
             }
         }
-        TOSS..TOSS_YES => {
-            if let Some(item) = kit.item((what - TOSS) as usize) {
-                sure = Some((format!("THROW AWAY {}?", item.name()), "IT DOES NOT COME BACK".to_string(), what - TOSS + TOSS_YES));
+        SCRAPS..SCRAP_YES => {
+            if let Some(item) = kit.item((what - SCRAPS) as usize) {
+                sure = Some((format!("SCRAP {}?", item.name()), format!("FOR ${} AND {}. IT DOES NOT COME BACK", scrap(&item).0, magazines(scrap(&item).1)), what - SCRAPS + SCRAP_YES));
             }
         }
-        TOSS_YES..OPEN => kit.throw_away((what - TOSS_YES) as usize % STASH),
+        SCRAP_YES..OPEN => {
+            if let Some((dollars, mags)) = kit.scrap((what - SCRAP_YES) as usize % STASH) {
+                note = Some(format!("+${dollars}, +{}", magazines(mags)));
+            }
+        }
         OPEN..LEARN => {
             if kit.open(Rarity::of((what - OPEN) as usize)).is_none() {
                 note = Some("NO ROOM IN THE STASH, OR NO SUCH BAG".to_string());
@@ -542,7 +557,7 @@ mod tests {
         kit.stash[0] = Some(Thing { left: 1, ..Thing::new(What::Gun(RIFLE), Rarity::Exotic) });
         kit.stash[1] = Some(Thing { left: 2, ..Thing::new(What::Part(Part::ALL[0]), Rarity::Rare) });
         assert!(kit.wear(0) && kit.wear(1));
-        let out = kit.settle(&crate::kit::Haul { alive: true, bags: vec![], xp: 0, brought_key: false, key: false, cash: 0 });
+        let out = kit.settle(&crate::kit::Haul { alive: true, bags: vec![], xp: 0, brought_key: false, key: false, cash: 0, ammo: 0 });
         assert!(out.worn.len() == 1 && kit.item(0).is_none() && kit.item(1).is_some());
         // (A title and one line for each of the two, and the gaps between.)
         assert_eq!(ruined(&kit, &out.worn, true).len(), 6);

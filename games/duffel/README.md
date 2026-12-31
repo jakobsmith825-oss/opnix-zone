@@ -36,6 +36,12 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
   level is a stash bag and a skill point.
 - If you die you keep the XP. Bags you carried are lost, and so are guns and parts that came out of a
   bag and were with you. Plain guns are always there again.
+- **Finding the way:** arrows at the rim of the screen point to the ways out and to friends. The job
+  (orange) is shown only while the map is open. The small map in the corner shows what is near. On the
+  large one a cursor tells what each thing is, and
+  puts down a waypoint: always on the screen, in your own color, and friends see it too. Choose it again
+  to take it away.
+- **Holster** all guns to run a fifth faster, and nearly twice as long. Fire or aim to draw.
 
 ## Hideout
 
@@ -46,6 +52,8 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 - **Shop:** cash is found where you search, most of it in registers, safes and cash machines, and more
   further in. You keep it only if you get out. Five guns are for sale, others after each trip, and they
   are dear: most guns are meant to come out of bags.
+- **Scrap** what you do not need for a little cash and one to three magazines. Up to three magazines go
+  along on each trip, one after the other into every gun you carry.
 - **Van keys** wait here too. Take one along and any van is yours from the start; die with it and it is
   gone.
 - **Take last loadout** puts on again what you had on the last trip. What is gone is replaced by what
@@ -67,7 +75,9 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 | Next gun, or one of them | F, 1 2 3 | north |
 | Drop what is marked, mark another | G, X | d-pad left, right |
 | At a van: go on, go home | E, H | south, press right stick |
+| Holster all guns, draw again | Z | LB |
 | Map | M | d-pad down |
+| On the map: cursor, waypoint | mouse, left button | right stick, south |
 
 All of them can be changed under SETTINGS.
 

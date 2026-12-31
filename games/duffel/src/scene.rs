@@ -453,6 +453,14 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         }
     }
 
+    // ---- Waypoints: a pillar of light in the color of who put it there ------------------------------
+    if playing {
+        for (id, at) in crate::chart::waypoints(r, &room).into_iter().filter(|(_, at)| near(focus, *at, 4.0)) {
+            easel.put_light("zone", Transform::from_translation(up(at, 0.05)).with_scale(Vec3::new(0.9, 5.0, 0.9)), Paint::Light(room.color(id) * (0.8 + 0.4 * pulse)));
+            easel.lamp(up(at, 1.4), room.color(id), 180.0, 5.0);
+        }
+    }
+
     // ---- The ways out ------------------------------------------------------------------------
     for e in place.exits.iter().filter(|e| near(focus, e.at, 9.0)) {
         let calls = playing && me.busy == Busy::Leave && e.at.distance(me.at) < EXIT_METRES;
@@ -529,7 +537,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
             (_, Busy::Search(_) | Busy::Take(_) | Busy::Raise(_) | Busy::Heal | Busy::Job(_) | Busy::Drill | Busy::Cure(_)) => Stance::Bent,
             _ => Stance::Stands,
         };
-        person(easel, high(place, p.at), &player(color, *id), &Figure { at: p.at, yaw: p.yaw, walked: p.walked, stance, arm: Some(p.arm), bags: p.bags as usize, time: now });
+        person(easel, high(place, p.at), &player(color, *id), &Figure { at: p.at, yaw: p.yaw, walked: p.walked, stance, arm: (!p.empty).then_some(p.arm), bags: p.bags as usize, time: now });
         // A ring under everyone's feet, to be found again in a crowd.
         easel.put_light("zone", Transform::from_translation(up(p.at, high(place, p.at) + 0.08)).with_scale(Vec3::new(0.70, 1.6, 0.70)), Paint::Light(color * if *id == room.me { 1.6 } else { 0.9 }));
         easel.lamp(up(p.at + ahead(p.yaw) * 1.2, 2.2), Vec3::new(1.0, 0.92, 0.82), 240.0, 8.0);

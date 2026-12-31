@@ -5,13 +5,14 @@
 //! Alone, one hosts a room with nobody else in it.
 
 use crate::{
+    chart,
     city::{City, Did, News},
     kit::{Kit, Outcome},
     pages::RESULT,
     place::Place,
     ride::RIDE_SECONDS,
     shots::{Landed, Shot, Who, fly},
-    walker::{Autopilot, Drive, End, Fx, Hands, Pose, State, Walker},
+    walker::{Autopilot, Busy, Drive, End, Fx, Hands, Pose, State, Walker},
 };
 use oz_arcade::{controls::Menu, prelude::*};
 
@@ -27,6 +28,7 @@ pub const MAP: Do = Do::first(10);
 pub const LAY: Do = Do::first(11);
 pub const PICK: Do = Do::first(12);
 pub const HOME: Do = Do::first(13);
+pub const HOLSTER: Do = Do::first(14);
 
 /// How much of the city is seen from top to bottom, in metres.
 pub const VIEW_METRES: f32 = 17.0;
@@ -34,7 +36,7 @@ pub const VIEW_METRES: f32 = 17.0;
 const END_SECONDS: f32 = 3.5;
 /// What [`Play::look`] counts for a pixel, and for a full stick in a second.
 const LOOK_A_PIXEL: f32 = 0.0022;
-const LOOK_A_SECOND: Vec2 = Vec2::new(3.6, 2.6);
+pub const LOOK_A_SECOND: Vec2 = Vec2::new(3.6, 2.6);
 /// The city behind the title.
 const TITLE_SEED: u64 = 11;
 
@@ -88,6 +90,8 @@ pub struct Round {
     /// Always the same city, for scripts.
     pub seed: Option<u64>,
     pub map: bool,
+    /// Where on the map the cursor is, in metres of the city.
+    pub cursor: Vec2,
     /// Seconds since the van drove off, while it does; and in the frame before.
     pub rode: f32,
     pub rode_before: f32,
@@ -114,7 +118,7 @@ impl Round {
         let place = Place::new(TITLE_SEED);
         Self {
             no: 0, city: City::new(&place, 1, false, TITLE_SEED, 1), newest: None, known: false, me: Walker::new(&place, kit, 0, 0), place, others: Vec::new(), shots: Vec::new(), fx: Vec::new(), news: Vec::new(), landed: Vec::new(),
-            bot: None, seed: None, map: false, rode: 0.0, rode_before: 0.0, here: 0.0, on_road: false, title: Vec2::ZERO, after: 0.0, over: 0.0, last: None,
+            bot: None, seed: None, map: false, cursor: Vec2::ZERO, rode: 0.0, rode_before: 0.0, here: 0.0, on_road: false, title: Vec2::ZERO, after: 0.0, over: 0.0, last: None,
         }
     }
     /// Whom one looks at: oneself, or after that a friend who is still in there.
@@ -161,7 +165,7 @@ pub const RECORDS: [&str; 6] = ["trips", "homes", "kills", "jobs", "deepest", "l
 fn hands(play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Place, city: &City, dt: f32) -> Hands {
     let step = Vec2::new(play.step.x, -play.step.y);
     let mut hands = Hands {
-        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK), home: play.hit(HOME),
+        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK), home: play.hit(HOME), holster: play.hit(HOLSTER),
         draw: DRAW.iter().position(|d| play.hit(*d)), aim: Vec2::ZERO, point: None,
     };
     if !menu.device.is_pad() {
@@ -232,11 +236,23 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
     let friends = !r.city.free;
 
     // This player.
-    let hands = match &mut r.bot {
+    if play.hit(MAP) {
+        (r.map, r.cursor) = (!r.map, r.me.at);
+    }
+    let mut hands = match &mut r.bot {
         Some(bot) => bot.hands(&r.me, &r.place, &r.city, &r.others, dt),
         None => hands(&play, &menu, &settings, &r.me, &r.place, &r.city, time.delta_secs()),
     };
-    r.map ^= play.hit(MAP);
+    // (With the map open, what aims moves the cursor on it, and what fires puts a waypoint there. Legs go on.)
+    if r.map && r.bot.is_none() {
+        r.cursor = (r.cursor + chart::steps(&play, &menu, &settings, time.delta_secs()) * r.place.metres()).clamp(Vec2::ZERO, Vec2::splat(r.place.metres()));
+        (hands.aim, hands.point, hands.fire, hands.focus, hands.touch, hands.home) = (Vec2::ZERO, None, false, false, false, false);
+        hands.holds &= r.me.busy != Busy::No;
+        if play.hit(FIRE) || play.hit(TOUCH) {
+            let on = chart::pin(r, &room);
+            r.fx.push(Fx::Pins(on));
+        }
+    }
     let me = Who::Player(room.me);
     let (fx, dids) = r.me.step(&r.place, &r.city, &r.others, &hands, dt);
     // (One's own shots are seen at once, not when the host has heard of them.)
@@ -574,6 +590,32 @@ mod tests {
         a.me.at = a.place.exits[0].at;
         a.wait(7.0);
         assert!(a.me.end == Some(End::Out) && a.me.haul().key);
+    }
+
+    /// With all guns away one gets farther in the same time, and before one is out of breath; and a pull of
+    /// the trigger is enough to have one in hand again.
+    #[test]
+    fn free_hands_run_faster_and_longer() {
+        let run = |holster: bool| {
+            let mut a = Alone::new(3, &Kit::default());
+            let to = (Vec2::splat(a.place.town_metres() * 0.5) - a.me.at).normalize();
+            a.go(Hands { holster, ..default() });
+            assert!(a.me.holstered == holster && a.me.pose().empty == holster);
+            let (mut seconds, mut fastest) = (0.0, 0.0f32);
+            // (There and back again, so that no wall is in the way for long.)
+            while !a.me.winded && seconds < 60.0 {
+                let was = a.me.at;
+                a.go(Hands { run: true, step: if seconds % 2.0 < 1.0 { to } else { -to }, ..default() });
+                fastest = fastest.max(was.distance(a.me.at));
+                seconds += 0.1;
+            }
+            (a, seconds, fastest)
+        };
+        let ((_, short, slow), (mut a, long, fast)) = (run(false), run(true));
+        assert!(long > short * 1.5 && fast > slow * 1.1, "{short} s, {slow} and {long} s, {fast}");
+        // The first pull draws, and it goes off as soon as it is out.
+        assert!(!a.go(Hands { fire: true, ..default() }).iter().any(|f| matches!(f, Fx::Fire(_))) && !a.me.holstered);
+        assert!((0..8).any(|_| a.go(Hands { fire: true, ..default() }).iter().any(|f| matches!(f, Fx::Fire(_)))));
     }
 
     /// Medkits, cures and the key can be put down like bags, and do not jump back into the pocket.

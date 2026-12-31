@@ -2,32 +2,55 @@
 //! and the map.
 
 use crate::{
+    chart::{self, arrow},
     art::{GUN_HIGH, hint, up},
     city::{GANG_NAMES, LOCKDOWN_SECONDS, Loot, Mood, News, STUNNED_SECONDS, ruler},
-    items::{Rarity, gun},
+    items::gun,
     kit::{SLOTS, Skill},
     job::{KINGPIN_AT, Task, is_kingpin},
     place::{EXIT_METRES, Way},
     ride,
-    round::{DRAW, HEAL, HOME, LAY, MAP, NEXT, PICK, Round, TOUCH},
-    scene::{CURE, NEXT_ONE, WORK, map_color},
-    walker::{BLEEDS_SECONDS, Busy, Drive, End, Extra, Fx, State},
+    round::{DRAW, HEAL, HOLSTER, HOME, LAY, MAP, NEXT, PICK, Round, TOUCH},
+    scene::{CURE, NEXT_ONE, WORK},
+    walker::{BLEEDS_SECONDS, Busy, Drive, End, Extra, Fx, Pose, State},
 };
-use oz_arcade::{controls::Menu, hud::Pixels, prelude::*};
+use oz_arcade::{controls::Menu, prelude::*};
 use std::f32::consts::TAU;
 
-const PALE: Vec3 = Vec3::new(0.90, 0.90, 0.88);
-const DIM: Vec3 = Vec3::new(0.60, 0.63, 0.68);
+pub const PALE: Vec3 = Vec3::new(0.90, 0.90, 0.88);
+pub const DIM: Vec3 = Vec3::new(0.60, 0.63, 0.68);
 const RED: Vec3 = Vec3::new(1.0, 0.30, 0.22);
-const GREEN: Vec3 = Vec3::new(0.35, 1.0, 0.60);
-const GOLD: Vec3 = Vec3::new(1.0, 0.78, 0.30);
+pub const GREEN: Vec3 = Vec3::new(0.35, 1.0, 0.60);
+pub const GOLD: Vec3 = Vec3::new(1.0, 0.78, 0.30);
 const HINT_SECONDS: f32 = 14.0;
 /// How long a hit is marked, and a hurt.
 const MARK_SECONDS: f32 = 0.16;
 const HURT_SECONDS: f32 = 0.9;
-/// Tiles for a pixel of the map, and how large it is drawn.
-const MAP_TILES: i32 = 2;
-const MAP_WIDE: f32 = 600.0;
+
+/// What the way is shown to.
+struct Lead {
+    at: Vec2,
+    name: String,
+    ink: Vec3,
+    kind: Aim,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Aim {
+    Objective,
+    Exit,
+    Friend,
+    Waypoint,
+}
+/// Around what, and how far from it, arrows stand: not in the edges, where other things are written.
+const MIDDLE: Vec2 = Vec2::new(0.5, 0.48);
+const RIM: Vec2 = Vec2::new(0.40, 0.32);
+/// (Below, tips are written.)
+const RIM_BELOW: f32 = 0.265;
+/// So far down and to the left the corner of the minimap reaches, with room for a name.
+const MINI_LOW: f32 = chart::MINI_WIDE + 50.0;
+fn under_minimap(hud: &Hud, q: Vec2) -> bool {
+    (1.0 - q.x) * hud.area.x < (chart::MINI_WIDE + 100.0) * hud.grow() && q.y * hud.area.y < MINI_LOW * hud.grow()
+}
 
 #[derive(Default)]
 pub struct Memo {
@@ -43,7 +66,7 @@ fn clock(seconds: f32) -> String {
 
 /// Text of which the top edge is at `off`; `side` 0 begins there, 1 ends there.
 #[expect(clippy::too_many_arguments, reason = "as the one it stands for")]
-fn lean(hud: &mut Hud, at: At, off: Vec2, size: f32, ink: Vec3, alpha: f32, text: impl Into<String>, loud: bool, side: f32) {
+pub fn lean(hud: &mut Hud, at: At, off: Vec2, size: f32, ink: Vec3, alpha: f32, text: impl Into<String>, loud: bool, side: f32) {
     hud.lean(at, off + Vec2::Y * size * 0.62, size, ink, alpha, text, loud, side);
 }
 
@@ -173,16 +196,17 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
                 // (Of who turned: what is left of the thing that has them.)
                 let health = if turned { r.city.turned(*id).map_or(0.0, |b| b.health) } else { p.health };
                 hud.bar(At::Share(q), Vec2::new(-26.0, -4.0), Vec2::new(52.0, 4.0), health, ink);
-            } else if !r.city.free {
-                hud.diamond(At::Share(q), Vec2::ZERO, 9.0, ink, 0.9);
-                word(hud, At::Share(q), Vec2::new(0.0, 12.0), 13.0, ink, format!("{} {:.0} M", room.name(*id), p.at.distance(me.at)));
             }
+            // (Out of sight they are among the ways, below.)
         }
     }
     // Shops say what they are.
     for b in r.place.buildings.iter().filter(|b| !b.sign.is_empty() && b.door.distance(me.at) < 17.0 && !b.lot.holds(me.at)) {
         if let Some(q) = find(hud, up(b.door + b.front * 0.3, 3.4)) && (0.03..0.97).contains(&q.x) && (0.05..0.88).contains(&q.y) {
             let far = b.door.distance(me.at);
+            if under_minimap(hud, q) {
+                continue;
+            }
             lean(hud, At::Share(q), Vec2::new(0.0, -8.0), 15.0, b.trade.light().lerp(Vec3::ONE, 0.3), ((17.0 - far) / 5.0).clamp(0.0, 0.95), b.sign, true, 0.5);
         }
     }
@@ -282,25 +306,62 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     // ---- The ways out ------------------------------------------------------------------------------
     let closest = |way: Way| r.place.exits.iter().filter(|e| e.way == way).min_by(|a, b| a.at.distance(me.at).total_cmp(&b.at.distance(me.at))).map(|e| (e.at, e.name.to_string()));
     let job = r.city.job;
-    let mut ways: Vec<(Vec2, String, Vec3, f32)> = Vec::new();
+    let mut ways: Vec<Lead> = Vec::new();
     let gate = r.place.approach.as_ref().filter(|_| r.on_road).map(|a| a.gate - Vec2::Y * 4.0);
-    ways.extend(gate.map(|at| (at, "INTO THE CITY".to_string(), WORK, 0.95)));
-    ways.extend(job.marks().into_iter().map(|at| (at, if job.task == Task::Boss { job.boss_name(r.city.depth) } else { "JOB" }.to_string(), WORK, 0.95)));
+    ways.extend(gate.map(|at| Lead { at, name: "INTO THE CITY".into(), ink: WORK, kind: Aim::Objective }));
+    // (The job only with the map open: while one plays, the picture is kept clear of it.)
+    ways.extend(job.marks().into_iter().filter(|_| r.map).map(|at| Lead { at, name: if job.task == Task::Boss { job.boss_name(r.city.depth) } else { "JOB" }.into(), ink: WORK, kind: Aim::Objective }));
     // (A van is worth showing to whoever can start it.)
     let key = me.key || !r.city.free && r.others.iter().any(|(_, p)| p.key);
-    ways.extend(closest(Way::Van).filter(|_| key).map(|(at, name)| (at, name, NEXT_ONE, 0.95)));
-    ways.extend(closest(Way::Sewer).map(|(at, name)| (at, name, GREEN, 0.7)));
+    ways.extend(closest(Way::Van).filter(|_| key).map(|(at, name)| Lead { at, name, ink: NEXT_ONE, kind: Aim::Exit }));
+    ways.extend(closest(Way::Sewer).map(|(at, name)| Lead { at, name, ink: GREEN, kind: Aim::Exit }));
     // (One thing after the other.)
     ways.truncate(if gate.is_some() { 1 } else { usize::MAX });
+    ways.retain(|w| w.at.distance(me.at) > EXIT_METRES);
+    // (What somebody put on the map is always shown, however near.)
+    ways.extend(chart::waypoints(&r, &room).into_iter().map(|(id, at)| Lead { at, name: if id == room.me { "WAYPOINT".into() } else { room.name(id) }, ink: room.color(id), kind: Aim::Waypoint }));
+    if settings.on("show_names") && !r.city.free {
+        let apart = |p: &Pose| !hud.toward(&easel.eye, easel.fov, up(p.at, 2.1)).1;
+        ways.extend(r.others.iter().filter(|(_, p)| p.state != State::Gone && apart(p)).map(|(id, p)| Lead { at: p.at, name: room.name(*id), ink: if matches!(p.state, State::Down | State::Turned) { RED } else { room.color(*id) }, kind: Aim::Friend }));
+    }
+    if r.map {
+        // (Ways out and friends are on the map itself, and the job is written where their arrows would be.)
+        ways.retain(|w| matches!(w.kind, Aim::Objective | Aim::Waypoint));
+    }
+    let beat = (time.elapsed_secs() * 4.5).sin();
     let mut shown = Vec::new();
-    for (at, name, ink, faint) in ways.into_iter().filter(|w| w.0.distance(me.at) > EXIT_METRES) {
-        let (q, _) = hud.toward(&easel.eye, easel.fov, up(at, 1.0));
-        hud.diamond(At::Share(q), Vec2::ZERO, 8.0, ink, faint);
+    for Lead { at, name, ink, kind } in ways {
+        let (mut q, seen) = hud.toward(&easel.eye, easel.fov, up(at, 1.0));
+        // (One looks straight down: a way on the ground is the same way on the screen.)
+        let way = (at - me.at).normalize_or(Vec2::Y);
+        if !seen {
+            let share = way / hud.area;
+            q = MIDDLE + share / (share.abs() / if share.y > 0.0 { Vec2::new(RIM.x, RIM_BELOW) } else { RIM }).max_element().max(1e-6);
+        }
+        // (The corner of the minimap is taken.)
+        if under_minimap(hud, q) {
+            q.y = (MINI_LOW * hud.grow()) / hud.area.y;
+        }
+        let faint = if kind == Aim::Exit { 0.75 } else { 1.0 };
+        match (kind, seen) {
+            // On the screen: from above, onto it.
+            (Aim::Objective, true) => arrow(hud, At::Share(q), Vec2::new(0.0, -22.0 + 5.0 * beat), Vec2::Y, 26.0, ink, faint),
+            (Aim::Waypoint, true) => {
+                arrow(hud, At::Share(q), Vec2::new(0.0, -14.0), Vec2::Y, 18.0, ink, faint);
+                hud.disc(At::Share(q), Vec2::ZERO, 9.0, ink, faint, 2.5);
+            }
+            (Aim::Exit | Aim::Friend, true) => hud.diamond(At::Share(q), Vec2::ZERO, 8.0, ink, faint),
+            // Out of sight: that way.
+            (Aim::Objective, false) => arrow(hud, At::Share(q), way * (4.0 + 5.0 * beat), way, 34.0, ink, faint),
+            (Aim::Waypoint, false) => arrow(hud, At::Share(q), Vec2::ZERO, way, 26.0, ink, faint),
+            (Aim::Exit | Aim::Friend, false) => arrow(hud, At::Share(q), Vec2::ZERO, way, 18.0, ink, faint),
+        }
         // (Two in the same corner: one under the other.)
-        const CLOSE: f32 = 0.05;
-        let row = shown.iter().filter(|o: &&Vec2| o.distance(q) < CLOSE).count() as f32;
+        const CLOSE: Vec2 = Vec2::new(0.13, 0.05);
+        let row = shown.iter().filter(|o: &&Vec2| (**o - q).abs().cmplt(CLOSE).all()).count() as f32;
         shown.push(q);
-        lean(hud, At::Share(q), Vec2::new(0.0, 12.0 + 17.0 * row), 13.0, ink, faint, format!("{name} {:.0} M", at.distance(me.at)), false, 0.5);
+        let below = if seen { 12.0 } else { 22.0 };
+        lean(hud, At::Share(q), Vec2::new(0.0, (below + 17.0 * row) * hud.grow()), if matches!(kind, Aim::Exit | Aim::Friend) { 13.0 } else { 15.0 }, ink, faint, format!("{name} {:.0} M", at.distance(me.at)), !matches!(kind, Aim::Exit | Aim::Friend), 0.5);
     }
 
     // The boss, while it is near enough to matter.
@@ -319,15 +380,17 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     let late = left < 180.0;
     lean(hud, At::Top, Vec2::new(0.0, 16.0), if late { 26.0 } else { 20.0 }, if late { RED } else { PALE }, 0.95, clock(left), true, 0.5);
     lean(hud, At::Top, Vec2::new(0.0, 48.0), 12.0, if late { RED } else { DIM }, 0.9, if late { "THE ARMY IS CLOSING THE CITY. GET OUT" } else { "UNTIL THE CITY IS CLOSED" }, false, 0.5);
-    // What there is to do.
+    // What there is to do: with the map.
     let depth = r.city.depth;
-    hud.plate(At::TopLeft, Vec2::new(18.0, 88.0), Vec2::new(330.0, 76.0), Vec3::ZERO, 0.5, 8.0);
-    lean(hud, At::TopLeft, Vec2::new(30.0, 94.0), 15.0, PALE, 1.0, if is_kingpin(depth) { format!("DISTRICT {depth}: THE KINGPIN'S") } else { format!("DISTRICT {depth}   KINGPIN AT {}", (depth / KINGPIN_AT + 1) * KINGPIN_AT) }, true, 0.0);
-    lean(hud, At::TopLeft, Vec2::new(30.0, 117.0), 14.0, if job.paid { DIM } else { WORK }, 1.0, if r.on_road { "FIGHT YOUR WAY INTO THE CITY".into() } else { job.words(depth) }, false, 0.0);
-    let keys = if me.key { "VAN KEY: YOU HAVE IT. ON BY VAN, OR HOME" } else if key { "VAN KEY: A FRIEND HAS IT" } else { "VAN KEY: DO THE JOB, OR SEARCH" };
-    lean(hud, At::TopLeft, Vec2::new(30.0, 139.0), 14.0, if key { NEXT_ONE } else { DIM }, 1.0, keys, false, 0.0);
+    if r.map {
+        hud.plate(At::TopLeft, Vec2::new(18.0, 88.0), Vec2::new(330.0, 76.0), Vec3::ZERO, 0.5, 8.0);
+        lean(hud, At::TopLeft, Vec2::new(30.0, 94.0), 15.0, PALE, 1.0, if is_kingpin(depth) { format!("DISTRICT {depth}: THE KINGPIN'S") } else { format!("DISTRICT {depth}   KINGPIN AT {}", (depth / KINGPIN_AT + 1) * KINGPIN_AT) }, true, 0.0);
+        lean(hud, At::TopLeft, Vec2::new(30.0, 117.0), 14.0, if job.paid { DIM } else { WORK }, 1.0, if r.on_road { "FIGHT YOUR WAY INTO THE CITY".into() } else { job.words(depth) }, false, 0.0);
+        let keys = if me.key { "VAN KEY: YOU HAVE IT. ON BY VAN, OR HOME" } else if key { "VAN KEY: A FRIEND HAS IT" } else { "VAN KEY: DO THE JOB, OR SEARCH" };
+        lean(hud, At::TopLeft, Vec2::new(30.0, 139.0), 14.0, if key { NEXT_ONE } else { DIM }, 1.0, keys, false, 0.0);
+    }
     if m.xp.1 > 0.0 {
-        lean(hud, At::TopLeft, Vec2::new(30.0, 172.0), 18.0, GOLD, m.xp.1.min(1.0), format!("+{} XP", m.xp.0), true, 0.0);
+        lean(hud, At::TopLeft, Vec2::new(30.0, if r.map { 172.0 } else { 90.0 }), 18.0, GOLD, m.xp.1.min(1.0), format!("+{} XP", m.xp.0), true, 0.0);
     }
 
     let health = me.health / me.perks.health;
@@ -391,8 +454,14 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         hud.plate(At::BottomRight, Vec2::new(-288.0, top + 6.0), Vec2::new(5.0, tall - 12.0), h.arm.rarity.color(), 1.0, 2.0);
         lean(hud, At::BottomRight, Vec2::new(-274.0, top + 8.0), 17.0, h.arm.rarity.color(), 1.0, g.name, true, 0.0);
         let low = h.mag as f32 <= h.arm.stats().mag as f32 * 0.25;
-        lean(hud, At::BottomRight, Vec2::new(-90.0, top + 30.0), 36.0, if low { RED } else { PALE }, 1.0, h.mag.to_string(), true, 1.0);
-        lean(hud, At::BottomRight, Vec2::new(-82.0, top + 48.0), 18.0, DIM, 1.0, format!("/ {}", h.spare), false, 0.0);
+        if me.holstered {
+            lean(hud, At::BottomRight, Vec2::new(-30.0, top + 34.0), 22.0, NEXT_ONE, 1.0, "HOLSTERED", true, 1.0);
+            lean(hud, At::BottomRight, Vec2::new(-30.0, top + 62.0), 12.0, PALE, 0.9, format!("{}: DRAW", prompt(HOLSTER)), false, 1.0);
+        } else {
+            lean(hud, At::BottomRight, Vec2::new(-90.0, top + 30.0), 36.0, if low { RED } else { PALE }, 1.0, h.mag.to_string(), true, 1.0);
+            lean(hud, At::BottomRight, Vec2::new(-82.0, top + 48.0), 18.0, DIM, 1.0, format!("/ {}", h.spare), false, 0.0);
+            lean(hud, At::BottomRight, Vec2::new(-30.0, top + 10.0), 12.0, DIM, 0.9, format!("{}: HOLSTER", prompt(HOLSTER)), false, 1.0);
+        }
         if let Some(left) = h.left {
             let soon = left <= 1;
             lean(hud, At::BottomRight, Vec2::new(-274.0, top + 52.0), 12.0, if soon { RED } else { DIM }, 1.0, if soon { "LAST EXTRACT".into() } else { format!("{left} EXTRACTS") }, false, 0.0);
@@ -413,13 +482,14 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     } else if me.state == State::Down {
         loud(hud, At::Middle, Vec2::new(0.0, 90.0), 30.0, RED, "YOU ARE DOWN");
         hud.bar(At::Middle, Vec2::new(-110.0, 136.0), Vec2::new(220.0, 8.0), me.bleeds / BLEEDS_SECONDS, RED);
-    } else if !shell.busy() && let Some(q) = find(hud, up(me.at + me.aim, GUN_HIGH)) {
+    } else if !shell.busy() && !r.map && let Some(q) = find(hud, up(me.at + me.aim, GUN_HIGH)) {
         // As wide as shots may stray there.
         let a_metre = hud.area.y / crate::round::VIEW_METRES;
         let gap = (me.spread() * me.aim.length() * a_metre * 0.7).clamp(5.0, 70.0);
         let empty = me.held().is_some_and(|h| h.mag == 0);
         let ink = if empty { RED } else { Vec3::ONE };
-        for i in 0..4 {
+        // (Nothing in hand: only where one looks.)
+        for i in 0..if me.holstered { 0 } else { 4 } {
             let way = Vec2::from_angle(i as f32 * TAU / 4.0);
             hud.tick(At::Share(q), way * (gap + 6.0), if i % 2 == 0 { Vec2::new(10.0, 2.0) } else { Vec2::new(2.0, 10.0) }, ink, 0.95, 0.0);
         }
@@ -431,7 +501,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             }
         }
         // A thing in the way: this is where a shot would end.
-        if !r.place.clear_shot(me.at, me.at + me.aim) {
+        if !me.holstered && !r.place.clear_shot(me.at, me.at + me.aim) {
             hud.disc(At::Share(q), Vec2::ZERO, gap + 16.0, RED, 0.35, 1.5);
         }
     }
@@ -469,43 +539,8 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         lean(hud, At::Middle, Vec2::new(0.0, -140.0), 18.0, PALE, k, if is_kingpin(depth) { "ALL THIS BELONGS TO THE KINGPIN" } else if depth > 1 { &held } else { "THE KINGPIN IS FOUR DISTRICTS FURTHER IN" }, false, 0.5);
     }
     if r.map {
-        map(&r, &room, hud);
+        chart::map(&r, &room, &menu, &settings, hud);
+    } else {
+        chart::minimap(&r, &room, hud);
     }
-}
-
-fn map(r: &Round, room: &Room, hud: &mut Hud) {
-    let half = MAP_WIDE * 0.5;
-    let place = &r.place;
-    hud.rise();
-    hud.plate(At::Middle, Vec2::splat(-half - 12.0), Vec2::splat(MAP_WIDE + 24.0), Vec3::splat(0.01), 0.86, 10.0);
-    let side = (place.side / MAP_TILES) as u32;
-    hud.picture(At::Middle, Vec2::splat(-half), Vec2::splat(MAP_WIDE), 1.0, place.seed ^ 0x3a9, || Pixels { size: UVec2::splat(side), all: (0..side * side).map(|i| map_color(place, (i % side) as i32 * MAP_TILES, (i / side) as i32 * MAP_TILES)).collect() });
-    hud.rise();
-    let on = |p: Vec2| p / place.metres() * MAP_WIDE - half;
-    for b in place.buildings.iter().filter(|b| !b.sign.is_empty()) {
-        hud.disc(At::Middle, on(b.lot.middle()), 3.0, b.trade.light(), 0.9, 0.0);
-    }
-    let mark = |hud: &mut Hud, at: Vec2, ink: Vec3, text: &str| {
-        hud.diamond(At::Middle, on(at), 9.0, ink, 1.0);
-        lean(hud, At::Middle, on(at) + Vec2::new(0.0, 9.0), 12.0, ink, 1.0, text, true, 0.5);
-    };
-    for e in &place.exits {
-        mark(hud, e.at, if e.way == Way::Van { NEXT_ONE } else { GREEN }, e.name);
-    }
-    mark(hud, place.vault.lot.middle(), GOLD, "VAULT");
-    for at in r.city.job.marks() {
-        mark(hud, at, WORK, "JOB");
-    }
-    for (id, p) in r.others.iter().filter(|(_, p)| p.state != State::Gone && !r.city.free) {
-        hud.disc(At::Middle, on(p.at), 6.0, room.color(*id), 1.0, 0.0);
-    }
-    for d in r.city.drops.iter().filter(|d| d.at.distance(r.me.at) < 60.0) {
-        if let Loot::Bag(rarity) = d.loot {
-            hud.disc(At::Middle, on(d.at), 4.0, Rarity::color(rarity), 1.0, 0.0);
-        }
-    }
-    let me = on(r.me.at);
-    hud.disc(At::Middle, me, 10.0, Vec3::ONE, 1.0, 2.0);
-    hud.disc(At::Middle, me, 5.0, room.color(room.me), 1.0, 0.0);
-    lean(hud, At::Middle, Vec2::new(0.0, half - 22.0), 13.0, PALE, 0.9, "WHITE RING: YOU   GREEN: HOME   BLUE: VAN, WITH A KEY: ON OR HOME   ORANGE: THE JOB", false, 0.5);
 }

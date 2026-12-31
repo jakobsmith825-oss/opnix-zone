@@ -61,6 +61,8 @@ struct Plate {
     layer: i32,
     /// A picture instead of a color, by its key.
     picture: Option<u64>,
+    /// Only this much of it, in its own pixels.
+    part: Option<Rect>,
 }
 
 /// Pixels of a picture, a row after another, from the top down.
@@ -149,7 +151,7 @@ impl Hud {
     }
     /// A filled shape by its top left corner.
     pub fn plate(&mut self, at: At, off: Vec2, size: Vec2, ink: Vec3, alpha: f32, round: f32) {
-        self.plates.push(Plate { at: self.place(at, off), size: size * self.grow, color: [ink.x, ink.y, ink.z, alpha * self.clear], round: round * self.grow, turn: 0.0, ring: 0.0, layer: self.layer, picture: None });
+        self.plates.push(Plate { at: self.place(at, off), size: size * self.grow, color: [ink.x, ink.y, ink.z, alpha * self.clear], round: round * self.grow, turn: 0.0, ring: 0.0, layer: self.layer, picture: None, part: None });
     }
     /// A picture of pixels by its top left corner. It is made only the first time its key is seen,
     /// so what is different needs another key: a hash of what is on it.
@@ -161,6 +163,13 @@ impl Hud {
         self.plate(at, off, size, Vec3::ONE, alpha, 0.0);
         if let Some(p) = self.plates.last_mut() {
             p.picture = Some(key);
+        }
+    }
+    /// Of the picture just asked for only this part is shown, in its own pixels: for one that is looked at
+    /// through a window.
+    pub fn cut(&mut self, part: Rect) {
+        if let Some(p) = self.plates.last_mut() {
+            p.part = Some(part);
         }
     }
     /// The edge of a shape by its top left corner, this thick.
@@ -178,7 +187,7 @@ impl Hud {
     /// A circle by its middle: filled, or a ring this thick.
     pub fn disc(&mut self, at: At, off: Vec2, radius: f32, ink: Vec3, alpha: f32, ring: f32) {
         let r = radius * self.grow;
-        self.plates.push(Plate { at: self.place(at, off) - r, size: Vec2::splat(r * 2.0), color: [ink.x, ink.y, ink.z, alpha * self.clear], round: r, turn: 0.0, ring: ring * self.grow, layer: self.layer, picture: None });
+        self.plates.push(Plate { at: self.place(at, off) - r, size: Vec2::splat(r * 2.0), color: [ink.x, ink.y, ink.z, alpha * self.clear], round: r, turn: 0.0, ring: ring * self.grow, layer: self.layer, picture: None, part: None });
     }
     /// A square standing on its corner, by its middle.
     pub fn diamond(&mut self, at: At, off: Vec2, radius: f32, ink: Vec3, alpha: f32) {
@@ -187,7 +196,7 @@ impl Hud {
     /// A bar by its middle, turned.
     pub fn tick(&mut self, at: At, off: Vec2, size: Vec2, ink: Vec3, alpha: f32, turn: f32) {
         let s = size * self.grow;
-        self.plates.push(Plate { at: self.place(at, off) - s * 0.5, size: s, color: [ink.x, ink.y, ink.z, alpha * self.clear], round: 1.0, turn, ring: 0.0, layer: self.layer, picture: None });
+        self.plates.push(Plate { at: self.place(at, off) - s * 0.5, size: s, color: [ink.x, ink.y, ink.z, alpha * self.clear], round: 1.0, turn, ring: 0.0, layer: self.layer, picture: None, part: None });
     }
     pub fn bar(&mut self, at: At, off: Vec2, size: Vec2, k: f32, ink: Vec3) {
         self.plate(at, off - 2.0, size + 4.0, Vec3::splat(0.01), 0.6, 5.0);
@@ -293,7 +302,7 @@ fn show(
         let (ink, k) = h.flash;
         h.flash.1 = (k - dt * 2.2).max(0.0);
         let (area, corner) = (h.area, h.corner);
-        h.plates.insert(0, Plate { at: corner, size: area, color: [ink.x, ink.y, ink.z, (k * settings.get("flash")).min(0.8)], round: 0.0, turn: 0.0, ring: 0.0, layer: 0, picture: None });
+        h.plates.insert(0, Plate { at: corner, size: area, color: [ink.x, ink.y, ink.z, (k * settings.get("flash")).min(0.8)], round: 0.0, turn: 0.0, ring: 0.0, layer: 0, picture: None, part: None });
     }
     h.rise();
     for (i, (text, ink, left)) in h.toasts.clone().into_iter().enumerate() {
@@ -369,6 +378,7 @@ fn show(
         match p.picture.and_then(|key| h.pictures.get(&key)) {
             Some(image) => {
                 *picture = ImageNode::new(image.clone()).with_mode(NodeImageMode::Stretch).with_color(ink(p.color));
+                picture.rect = p.part;
                 (fill.0, *edge) = (Color::NONE, BorderColor::all(Color::NONE));
                 at.rotation = Rot2::IDENTITY;
                 continue;
