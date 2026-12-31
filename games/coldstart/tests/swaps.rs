@@ -281,8 +281,14 @@ fn two_who_swap_for_the_same_thing_over_a_bad_line_make_one_of_them_happy() {
         (t.host.news, t.guest.news) = (Vec::new(), Vec::new());
         // The guest is sometimes a little earlier, for all the good it does them.
         let (a, b) = (down_at(&t.host, at), down_at(&t.guest, at));
-        t.turns(seed as usize * 2, &Input::default(), &b);
-        t.turns(60, &a, &b);
+        // One press each: a second one would swap it back.
+        let still = |i: &Input| Input { other: false, ..*i };
+        if seed == 0 { t.turns(1, &a, &b) } else {
+            t.turns(1, &still(&a), &b);
+            t.turns(seed as usize * 2 - 1, &still(&a), &still(&b));
+            t.turns(1, &a, &still(&b));
+        }
+        t.turns(60, &still(&a), &still(&b));
         t.turns(300, &Input::default(), &Input::default());
         assert_eq!(t.all(), all, "with {seed}");
         let has = |g: &Game| g.hero.life.guns.contains(&Some(new));
