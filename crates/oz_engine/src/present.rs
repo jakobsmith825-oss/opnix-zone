@@ -337,16 +337,16 @@ mod tests {
         let mut p = Picture::default();
         let mut data = vec![0; 8 * 4 * 40];
         p.lay(8, &data);
-        assert_eq!((p.size(), pieces(&p.rows), p.turn), (UVec2::new(8, 40), [0..40], 1));
+        assert_eq!((p.size(), pieces(&p.rows), p.turn), (UVec2::new(8, 40), vec![0..40], 1));
         p.lay(8, &data);
-        assert_eq!((pieces(&p.rows), p.turn), ([0..40], 1), "the same again is nothing new, and nothing is forgotten of what is not taken yet");
+        assert_eq!((pieces(&p.rows), p.turn), (vec![0..40], 1), "the same again is nothing new, and nothing is forgotten of what is not taken yet");
         // What is near each other goes as one, the top and the foot of the sheet do not.
         for row in [2, 4, 30] { data[8 * 4 * row + 5] = 9 }
         p.lay(8, &data);
-        assert_eq!((pieces(&p.rows), p.turn, p.sends()), ([2..5, 30..31], 2, 4 * 8 * 4));
+        assert_eq!((pieces(&p.rows), p.turn, p.sends()), (vec![2..5, 30..31], 2, 4 * 8 * 4));
         assert_eq!(p.sent, data);
         p.lay(4, &data);
-        assert_eq!((p.size(), pieces(&p.rows)), (UVec2::new(4, 80), [0..80]));
+        assert_eq!((p.size(), pieces(&p.rows)), (UVec2::new(4, 80), vec![0..80]));
     }
 
     #[test]
