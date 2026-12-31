@@ -63,7 +63,7 @@ impl Game {
     /// Rings the bell.
     pub(super) fn ring_bell(&mut self, _who: Who) {
         if self.bout.is_some() { return }
-        if self.phase() != super::game::Phase::Grey { self.tell(Tell::Toast("NOT AT CURFEW. EVEN THE PIT HAS RULES.".into())); return }
+        if self.phase() != super::game::Phase::Grey { self.tell(Tell::Toast("NOT IN THE BLACK. EVEN THE PIT HAS RULES.".into())); return }
         self.bout = Some(Bout { round: 0, left: 0, wait: BREATHER });
         self.tell(Tell::Cue { cue: Cue::Bell, at: MIDDLE + Vec3::Y * 3.0 });
         self.tell(Tell::Bout { now: self.bout, best: self.best_round });

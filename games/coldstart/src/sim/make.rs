@@ -143,7 +143,7 @@ fn lonely(world: &World, at: IVec2, land: Land, rng: &mut Rng) -> Option<Alone> 
     let chance = rng.unit();
     if by_road(at) {
         if chance < BY_ROAD && road_comes_in(world, at) > ROAD_LEAVES { return None }
-        return match chance { c if c < 0.10 => Some(Alone::Fuel), c if c < 0.17 => Some(Alone::Motel), c if c < 0.23 => Some(Alone::Crash), c if c < BY_ROAD => Some(Alone::Range), _ => None };
+        return match chance { c if c < 0.16 => Some(Alone::Fuel), c if c < 0.22 => Some(Alone::Motel), c if c < 0.26 => Some(Alone::Crash), c if c < BY_ROAD => Some(Alone::Range), _ => None };
     }
     if beside(at.x) || beside(at.y) {
         return None;
