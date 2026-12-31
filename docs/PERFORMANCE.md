@@ -116,6 +116,9 @@ vertices then panics. Count on `RenderAssetUsages`.
 **A page of words is drawn on the processor**, one point at a time. Full areas are most of it:
 `Canvas::rect` fills whole rows at once, which took a quarter off a page of HUSH's guide (now 2.7 ms
 at 640 x 360). A page that `covers` the world has the world behind it drawn only now and then.
+* Cold Start: a foe that finds no way searches all there is, and did so again every 0.7 s: with a few of them by one
+  shut house that was up to 16 ms in a step. Whoever found none now waits 1.8 s. Looking more closely at narrow
+  stairs is only cheap because `Places::looks_free` asks once for the whole metre before anybody walks it.
 
 ## Ideas not tried yet
 

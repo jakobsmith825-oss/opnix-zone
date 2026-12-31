@@ -15,7 +15,7 @@ cargo run --release -p coldstart
 * **What it is for.** Pieces of the sun came down when it went out, and the great ones out there
   keep them. Carried home to the great fire they make the days lighter and everybody by it
   stronger, for good: ten steps, and the last one is morning. A piece shows from afar, and you
-  can carry three.
+  can carry three. Once the walk after Marrow is over, each counts for two.
 * **Somebody called Marrow** walked out last winter to find the sun, and talks to you over the radio
   while you follow: seven chapters, each with a place to arrive at, a piece of the sun at the end of
   it and a leaf in your journal (**PAGES**, THE ROAD). It has an end, and somebody new by the fire.
@@ -131,7 +131,8 @@ nothing for it. `COLDSTART_BOT=story` lets them play in the program (after the k
 the long story from a new life to the morning, says what happened, and lists every errand. With `SAVES=<folder>` a life is
 kept just before the end of each chapter; start the program from one with `COLDSTART_HOME=<folder>/<chapter>` and
 `COLDSTART_STANDS=x,y,z` as it was printed (a life otherwise wakes in bed). `every_kind_of_errand` in the same
-file does one of each kind off the board.
+file does one of each kind off the board. In the first three worlds it came to the morning alone, from nothing, in 10 to
+13 hours of play: the seven chapters take about half of that.
 
 `src/sim/pace.rs` counts how long everybody has walked without anything worth telling and brings the next
 thing. Whatever else you put into the world that is worth stopping for should call `Game::worth_telling`, so
