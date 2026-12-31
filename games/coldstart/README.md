@@ -125,6 +125,14 @@ that many frames, `LOOK` and `BACK` turn right and left, and `COLDSTART_SEED=44`
 `COLDSTART_BOT=7` then lets a bot play on by itself, the number being its luck; `tools/playtest/record.sh` films it
 and finds what flickers. Buttons can be held together: `W+LSHIFT+MOUSE2*20`.
 
+`src/player.rs` is somebody who plays it all: they see what a player is shown, press what a player presses, and get
+nothing for it. `COLDSTART_BOT=story` lets them play in the program (after the keys, from the title), and
+`SEED=1 HOURS=14 LOUD=1 cargo test --release -p coldstart --test whole whole_story -- --ignored --nocapture` plays
+the long story from a new life to the morning, says what happened, and lists every errand. With `SAVES=<folder>` a life is
+kept just before the end of each chapter; start the program from one with `COLDSTART_HOME=<folder>/<chapter>` and
+`COLDSTART_STANDS=x,y,z` as it was printed (a life otherwise wakes in bed). `every_kind_of_errand` in the same
+file does one of each kind off the board.
+
 `src/sim/pace.rs` counts how long everybody has walked without anything worth telling and brings the next
 thing. Whatever else you put into the world that is worth stopping for should call `Game::worth_telling`, so
 that it is left alone for a while. A new meeting is an entry in `Meeting` and its facts

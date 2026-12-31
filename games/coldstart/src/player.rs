@@ -4,7 +4,7 @@
 //! be asking too much of. Used by `tests/whole.rs`, and by the program with `COLDSTART_BOT=story`.
 
 use crate::{
-    data::{guns::GunKind, skills::Perk, stuff::{Rare, Stuff}},
+    data::{guns::GunKind, skills::Perk, stuff::Stuff},
     sim::{
         Game, Input,
         bag::Item,
@@ -43,6 +43,9 @@ const ALL_LOOKS: usize = 14_000;
 /// Seconds one thing may take before it is let be, and for how long it then is.
 const PATIENCE: f32 = 40.0;
 const PATIENCE_LYING: f32 = 14.0;
+/// Seconds a fight may go on without a scratch to the other, and how long they are then let be.
+const NOTHING_COMES_OF_IT: f64 = 15.0;
+const LETS_BE: f64 = 45.0;
 const LET_BE: f32 = 600.0;
 /// Share of its health below which it takes something for it, and below which it runs.
 const MENDS_BELOW: f32 = 0.62;
@@ -186,9 +189,12 @@ pub struct Player {
     at_whom: Option<(u32, bool)>,
     steps_to: Vec2,
     side: f32,
-    fired: bool,
     rests: f32,
     thinks: u32,
+    /// The fight that goes on: whom with, how much was left of them, and since when that did not change.
+    round: (u32, f32, f64),
+    /// Whom to let be, for nothing came of it, and until when.
+    let_be: std::collections::HashMap<u32, f64>,
     /// Who is fought right now, of what level, with how much health, and how far off.
     foe_was: Option<(crate::data::foes::Kind, u8, f32, f32)>,
     /// Who is after it just now, for telling whom it fell to.
@@ -210,8 +216,6 @@ pub struct Player {
     idles: f32,
     rung: Option<u32>,
     tops: HashMap<[i32; 2], u32>,
-    /// What was pressed last.
-    last: Input,
 }
 
 /// Which way to press, for going some way over the ground while looking another.
@@ -230,7 +234,7 @@ fn eyes_on(from: Vec3, to: Vec3) -> Vec2 {
 
 impl Player {
     pub fn new(plan: Plan, seed: u64) -> Self {
-        Self { plan, story: Vec::new(), paid: Vec::new(), deaths: 0, rng: Rng::new(seed ^ 0x9_1a7e), look: Vec2::ZERO, want: Vec2::ZERO, walk: Walk::default(), doing: None, since: 0.0, let_be: HashMap::new(), seen: HashMap::new(), page: None, boards: HashMap::new(), shopped: HashMap::new(), tapped: 9.0, ate: 9.0, threw: 9.0, at_whom: None, steps_to: Vec2::ZERO, side: 1.0, fired: false, rests: 0.0, thinks: 0, foe_was: None, around: String::new(), blows: Vec::new(), clock: 0.0, last: Input::default(), ledger: Vec::new(), road: Vec::new(), along: 0, trip: None, backs: 0.0, slow: 0.0, crashes: 0, drove: 0.0, idles: 0.0, rung: None, tops: HashMap::new() }
+        Self { plan, round: (0, 0.0, 0.0), let_be: std::collections::HashMap::new(), story: Vec::new(), paid: Vec::new(), deaths: 0, rng: Rng::new(seed ^ 0x9_1a7e), look: Vec2::ZERO, want: Vec2::ZERO, walk: Walk::default(), doing: None, since: 0.0, let_be: HashMap::new(), seen: HashMap::new(), page: None, boards: HashMap::new(), shopped: HashMap::new(), tapped: 9.0, ate: 9.0, threw: 9.0, at_whom: None, steps_to: Vec2::ZERO, side: 1.0, rests: 0.0, thinks: 0, foe_was: None, around: String::new(), blows: Vec::new(), clock: 0.0, ledger: Vec::new(), road: Vec::new(), along: 0, trip: None, backs: 0.0, slow: 0.0, crashes: 0, drove: 0.0, idles: 0.0, rung: None, tops: HashMap::new() }
     }
 
     /// Asked for with `COLDSTART_BOT=story`.
@@ -282,7 +286,6 @@ impl Player {
         self.look += (d * TURNS_SHARE).clamp(Vec2::splat(-TURNS_MOST), Vec2::splat(TURNS_MOST));
         self.look.y = self.look.y.clamp(-1.42, 1.42);
         (i.yaw, i.pitch) = (self.look.x, self.look.y);
-        self.last = i;
         i
     }
 
@@ -380,7 +383,7 @@ impl Player {
         let strong = g.hero.life.health > g.hero.most() * 0.7;
         g.foes.iter().filter(|f| f.alive() && f.wild() && f.kind.facts().health > 0.0 && f.kind != crate::data::foes::Kind::Dummy).filter_map(|f| {
             let far = f.at.distance(at);
-            if far > MINDS { return None }
+            if far > MINDS || self.let_be.get(&f.id).is_some_and(|t| *t > self.clock) { return None }
             let mine = f.quest.is_some_and(|q| g.quests.iter().any(|k| k.id == q));
             // Those who mind nobody are let be, unless they are worth it and it is safe.
             let minded = f.hunts() || mine && far < 32.0 || f.mood == Mood::Look && far < 14.0 || strong && f.level <= level + 1 && far < 22.0;
@@ -400,6 +403,9 @@ impl Player {
         if !sees || (since as f32) < REACTS { return false }
         let h = &g.hero;
         let f = g.foes.iter().find(|f| f.id == id).expect("just found");
+        if self.round.0 != id || f.health < self.round.1 { self.round = (id, f.health, self.clock) }
+        // Two on two sides of a wall can stand there for ever.
+        if self.clock - self.round.2 > NOTHING_COMES_OF_IT { self.let_be.insert(id, self.clock + LETS_BE); self.at_whom = None; return false }
         let facts = f.kind.facts();
         let d = f.at - h.at;
         let far = xz(d).length();
@@ -484,7 +490,6 @@ impl Player {
             let steady = off < room * 1.05 + g.spread() * 0.4;
             if steady { i.fire_held = true; if self.thinks.is_multiple_of(5) { i.fire = true } }
         }
-        self.fired = true;
         true
     }
 
@@ -514,7 +519,7 @@ impl Player {
                 if matches!(d, Doing::Go(_, _, ROOF)) { self.tops.insert(chunk_of(at).to_array(), g.day()); }
                 // There, and nothing comes of it.
                 self.idles += 1.0 / STEPS as f32;
-                if self.idles > PATIENCE {
+                if self.idles > if matches!(d, Doing::Go(_, _, LIES)) { 4.0 } else { PATIENCE } {
                     let near: Vec<String> = g.foes.iter().filter(|f| f.alive() && f.at.distance(g.hero.at) < 6.0).map(|f| format!("{:?} {:?} AT {:.2} IN {:?} QUEST {:?}", f.kind, f.mood, f.at, g.places.blocked(f.at + Vec3::Y * 0.05, f.kind.facts().wide * 0.8, f.kind.facts().tall * 0.8), f.quest)).collect();
                     self.says(format!("NOTHING HAPPENS AT {:.2} {d:?}: {near:?}", g.hero.at));
                     self.let_be.insert(d.key(), self.clock + f64::from(LET_BE));
@@ -638,7 +643,7 @@ impl Player {
             .filter(|d| !self.is_let_be(d)).min_by(|a, b| spot(a).distance(at).total_cmp(&spot(b).distance(at)));
         if drop.is_some() { return drop }
         // To bed.
-        if g.hour() > BED_TIME && !g.hero.fire_near_foes(g) {
+        if g.hour() > BED_TIME && !uneasy(g) {
             let bed = g.places.made.values().flat_map(|k| k.stations.iter()).filter(|s| s.0 == Station::Bed && s.1.distance(at) < if Game::in_sanctuary(at) { 90.0 } else { 40.0 }).map(|s| Doing::Bed(s.1)).filter(|d| !self.is_let_be(d)).min_by(|a, b| spot(a).distance(at).total_cmp(&spot(b).distance(at)));
             if bed.is_some() && Game::in_sanctuary(at) { return bed }
             if g.affords(crate::data::recipes::Works::Cot.facts().takes) && let Some(d) = free(Doing::Camp, self) { return Some(d) }
@@ -759,7 +764,6 @@ impl Player {
             if let Loot::Item(i) = &stock[n].0 { self.says(format!("BOUGHT {}", i.name())) }
             g.buy(chunk, person, n);
         }
-        let _ = Rare::Plain;
     }
 
     // ---- On foot ----
@@ -824,18 +828,10 @@ impl Player {
             } else { (Vec3::new(to.x, if up < 2.4 { at.y } else { to.y - 0.6 }, to.z), ALL_LOOKS) };
             {
                 g.need_land(via);
-                if w.stuck > 1.2 && std::env::var("STUCK").is_ok() {
-                    let p = w.way.points.get(w.next).copied().unwrap_or(to);
-                    let by = xz(p - at).clamp_length_max(1.5);
-                    let gates: Vec<String> = g.places.made.get(&chunk_of(at)).iter().flat_map(|k| k.gates.iter().enumerate().filter(|k| k.1.mid.distance(at) < 3.0).map(|(n, k)| format!("{n} door {} {:.2} half {:.2} {:?}", k.door, k.mid, k.half, g.places.shut(chunk_of(at), n as u16)))).collect();
-                    println!("STUCK bag {:?} items {} at {at:.2} ground {} crouch {} laden {} vel {:.2} pressed {:?} next {p:.2} walk {:.2?} low {:.2?} now {:?} foes {:?} cars {:?} gates {gates:?}", Stuff::ALL.iter().filter(|s| g.hero.life.bag.has(**s) > 0).map(|s| (*s, g.hero.life.bag.has(*s))).collect::<Vec<_>>(), g.hero.life.bag.items.len(), g.hero.on_ground, g.hero.crouch, g.hero.laden(), g.hero.vel, self.last, g.places.walk(at, by, WIDE, TALL, STEP), g.places.walk(at + Vec3::Y * 0.96, by, WIDE, 1.2, 0.1), g.hero.now, g.foes.iter().filter(|f| f.at.distance(at) < 2.5).map(|f| (f.kind, f.mood)).collect::<Vec<_>>(), g.cars.iter().filter(|c| c.at.distance(at) < 4.0).map(|c| c.kind).collect::<Vec<_>>());
-                }
-                if std::env::var("WAYS").is_ok() { println!("way {at:.1} -> {via:.1} stuck {:.1} wrong {} over {over} age {:.1} was at {}/{} next {:?} through {:?}", w.stuck, w.wrong, w.age, w.next, w.way.points.len(), w.way.points.get(w.next), w.way.through) }
                 w.way = find_within(&g.places, at, via, WIDE, TALL, true, looks);
                 (w.next, w.age, w.stuck, w.was, w.waits) = (0, 0.0, 0.0, at, 0.4);
                 let ends = w.way.points.last().copied().unwrap_or(at);
                 if far <= LEG + 6.0 && w.way.through.is_none() && (xz(ends - to).length() > 2.2 || (ends.y - to.y).abs() > 2.6) { w.hopeless += 1; if w.hopeless > 2 { w.no_nearer = f32::MAX } }
-                if std::env::var("WAYS").is_ok() { println!("    {:?} {:?}", w.way.points.iter().map(|p| format!("{p:.1}")).collect::<Vec<_>>().join(" "), w.way.through) }
             }
             return false;
         }
@@ -874,7 +870,6 @@ fn spot(d: &Doing) -> Vec3 {
 }
 
 /// Whether anybody who hunts is too near for lying down.
-trait Uneasy { fn fire_near_foes(&self, g: &Game) -> bool; }
-impl Uneasy for crate::sim::body::Hero {
-    fn fire_near_foes(&self, g: &Game) -> bool { g.foes.iter().any(|f| f.alive() && f.wild() && f.hunts() && f.at.distance(self.at) < 17.0) }
+fn uneasy(g: &Game) -> bool {
+    g.foes.iter().any(|f| f.alive() && f.wild() && f.hunts() && f.at.distance(g.hero.at) < 17.0)
 }

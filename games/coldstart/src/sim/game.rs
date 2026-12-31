@@ -875,6 +875,8 @@ impl Game {
             self.look_round();
         }
         self.listen(input);
+        // Whoever starts a fight is in one.
+        if input.fire || input.melee || input.throw { self.hero.unseen = 0.0 }
         self.emotes_step(input, STEP);
         self.body_step(input, STEP);
         self.arms_step(input, STEP);

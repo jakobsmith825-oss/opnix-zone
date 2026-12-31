@@ -344,7 +344,7 @@ impl Game {
 
     fn prey(&self) -> Vec<Prey> {
         let h = &self.hero;
-        let mut all = vec![Prey { who: Target::Hero(self.me), side: Side::Friend, at: h.at, eye: h.eye(), vel: h.vel, wide: 0.3, seen: h.seen, noise: h.noise, look: h.dir(), down: h.down.is_some(), safe: Self::in_sanctuary(h.at) }];
+        let mut all = vec![Prey { who: Target::Hero(self.me), side: Side::Friend, at: h.at, eye: h.eye(), vel: h.vel, wide: 0.3, seen: h.seen, noise: h.noise, look: h.dir(), down: h.down.is_some(), safe: h.unseen > 0.0 || Self::in_sanctuary(h.at) }];
         for m in &self.mates {
             let p = &m.pose;
             all.push(Prey { who: Target::Hero(m.id), side: Side::Friend, at: m.at, eye: m.at + Vec3::Y * if m.down { 0.5 } else if p.crouch { super::body::EYE_LOW } else { super::body::EYE }, vel: p.vel, wide: 0.3, seen: p.seen, noise: p.noise, look: super::body::look(p.yaw, p.pitch), down: m.down, safe: Self::in_sanctuary(m.at) });

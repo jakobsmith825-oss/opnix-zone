@@ -33,6 +33,31 @@ fn whole(g: &Game) {
     assert!(g.foes.len() < 80 && g.drops.len() < 900, "{} {}", g.foes.len(), g.drops.len());
 }
 
+/// Six deaths in one night round one cot: whoever woke there half dead was found again before a minute was over.
+#[test]
+fn whoever_wakes_again_has_a_moment_to_get_away() {
+    for fights in [false, true] {
+        let mut g = game(5);
+        (g.clock, g.met, g.first_fell) = (900.0, u64::MAX, true);
+        g.move_to(Vec3::new(700.0, 1.0, 480.0));
+        g.hero.life.bag.put(heap(Stuff::Wood, 9));
+        g.hero.life.bag.put(heap(Stuff::Cloth, 9));
+        for n in 0..200 { g.hero.yaw = n as f32 * 0.4; g.step(&Input { yaw: g.hero.yaw, ..Input::default() }); if g.put_up(Works::Cot, 0) { break } }
+        g.step(&Input::default());
+        g.hurt(1.0e5, Vec3::ZERO);
+        g.hurt(1.0e5, Vec3::ZERO);
+        while g.hero.down.is_some() { g.step(&Input::default()) }
+        assert!(g.hero.at.distance(Vec3::new(700.0, 1.0, 480.0)) < 30.0, "the cot is where one wakes: {}", g.hero.at);
+        assert!(g.hero.life.health > g.hero.most() * 0.95);
+        g.foes.clear();
+        let at = g.hero.at + Vec3::new(4.0, 0.0, 0.0);
+        g.spawn(Kind::Runner, 3, at);
+        if fights { g.step(&Input { fire: true, ..Input::default() }) }
+        for _ in 0..60 * 15 { g.foes.truncate(1); g.step(&Input::default()) }
+        assert_eq!(g.hero.life.health < g.hero.most() * 0.9 || g.hero.down.is_some(), fights, "health {}", g.hero.life.health);
+    }
+}
+
 #[test]
 fn a_monkey_lives_through_a_night_anywhere() {
     for (n, far) in [0.0_f32, 380.0, 900.0, 2600.0].into_iter().enumerate() {

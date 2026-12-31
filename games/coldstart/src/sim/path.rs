@@ -28,6 +28,8 @@ pub fn find(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks:
 
 /// Metres to the side at which a narrow place is tried as well.
 const SQUEEZES: f32 = 0.33;
+/// How often within a metre somebody may sink onto a lower tread.
+const TREADS: usize = 4;
 
 /// The same with more patience: `most` places are looked at. Up a whole tower it takes thousands.
 pub fn find_within(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks: bool, most: usize) -> Way {
@@ -98,7 +100,16 @@ pub fn find_within(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, 
         for d in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
             let want = Vec2::new((at.x + d.x).round(), (at.z + d.y).round());
             let by = want - Vec2::new(at.x, at.z);
-            let (mut p, hit) = places.walk(at, by, wide, tall, STEP);
+            let (mut p, mut hit) = places.walk(at, by, wide, tall, STEP);
+            // Down a stair feet sink with every tread, and the head comes clear of the floor above.
+            for _ in 0..TREADS {
+                let rest = want - Vec2::new(p.x, p.z);
+                if hit.is_none() || rest.length() < 0.05 { break }
+                let floor = places.support(p + Vec3::Y * 0.1, wide * 0.8, STEP);
+                if p.y - floor < 0.05 || p.y - floor > STEP { break }
+                p.y = floor;
+                (p, hit) = places.walk(p, rest, wide, tall, STEP);
+            }
             let mut more = 1.0;
             let mut through = None;
             let mut short = Vec2::new(p.x, p.z).distance(want) > 0.3;
@@ -220,6 +231,18 @@ mod tests {
         let way = find_within(&places, from, up, 0.3, 1.78, true, UP_A_TOWER);
         let ends = way.points.last().copied().unwrap_or(from);
         assert!(way.through.is_some() || ends.distance(up) < 2.6, "it ends at {ends}, and not at {up}");
+    }
+
+    #[test]
+    fn the_way_down_a_low_stair_is_found() {
+        // In the second world a head met the floor above for as long as the feet did not sink, and nobody came down again.
+        let mut places = Places::new(2);
+        let from = Vec3::new(-422.0, 7.82, 47.0);
+        places.chunk(super::super::world::chunk_of(from));
+        let to = Vec3::new(-424.0, 6.54, 45.0);
+        let way = find_within(&places, from, to, 0.3, 1.78, true, UP_A_TOWER);
+        let ends = way.points.last().copied().unwrap_or(from);
+        assert!(ends.distance(to) < 1.4, "it ends at {ends}");
     }
 
     #[test]
