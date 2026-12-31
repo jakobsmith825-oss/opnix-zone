@@ -6861,6 +6861,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wick"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oz_arcade",
+ "oz_core",
+ "oz_input",
+]
+
+[[package]]
 name = "wide"
 version = "1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
