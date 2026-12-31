@@ -311,6 +311,9 @@ impl Play {
     fn go_on(&mut self, dt: f32) {
         let Some(game) = &mut self.game else { return };
         std::mem::swap(&mut game.shown, &mut self.limbs);
+        // What they look into is open, and everybody sees that.
+        use crate::sim::{car::Part, game::Keep};
+        game.hero.opens = match self.open { Some(Open::World(Page::Car(id))) => Some((id, Part::Bonnet)), Some(Open::World(Page::Chest(Keep::Boot(id)))) => Some((id, Part::Back)), _ => None };
         self.owed = (self.owed + if self.still { 0.0 } else { dt }).min(STEP * MOST_STEPS);
         while self.owed >= STEP {
             self.owed -= STEP;

@@ -214,6 +214,51 @@ mod tests {
         for w in &went[8..] { assert!((w - 0.125).abs() < 0.01, "{w}") }
     }
 
+    /// Two who play the same: one gets in, looks round, is driven round a bend and gets out, and the other, who is
+    /// told of it late and only now and then, sees the same body do the same with the same door.
+    #[test]
+    fn a_friend_sees_what_one_does_oneself() {
+        use crate::{client::riders::shown, sim::{Input, chunk::{CarKind, Chunk}, game::{Ask, Mate}, world::Land}};
+        /// Steps until a word is there, and between two of them.
+        const LATE: usize = 5;
+        const EVERY: usize = 3;
+        let world = || { let mut g = Game::open(crate::sim::game::WorldSave::default(), crate::sim::body::Life::new("X")); for x in -9..=9 { for z in -9..=9 { let at = IVec2::new(x, z); let mut k = Chunk::new(at, Land::Farms, 1); k.sort(); g.places.made.insert(at, std::sync::Arc::new(k)); } } g.foes.clear(); g };
+        for kind in CarKind::ALL { for seat in 0..kind.facts().seats.len() as u8 {
+            let (mut mine, mut theirs) = (world(), world());
+            let mut c = Car::new(77, kind, Vec3::new(20.0, 0.0, 20.0), 0.0, 1.0);
+            (c.used, c.fuel, c.parts) = (true, 20.0, [1.0; 4]);
+            mine.hero.at = c.out(kind.stands(seat, 1.0) * Vec3::new(1.2, 1.0, 1.0));
+            (mine.cars, theirs.cars, theirs.me) = (vec![c.clone()], vec![c], 1);
+            mine.settle(0, Ask::Sit { car: 77, seat });
+            theirs.mates = vec![Mate { id: 0, name: "X".into(), paint: 1, level: 1, at: mine.hero.at, down: false, stories: false, back_to_back: false, since: 0.0, pose: mine.pose() }];
+            let (mut a, mut b, mut told) = (Rolling::default(), Rolling::default(), std::collections::VecDeque::new());
+            let (mut open, mut seen_open, mut saw) = (0.0_f32, 0.0_f32, 0);
+            for n in 0..60 * 7 {
+                if n == 60 * 4 { mine.leave_car() }
+                mine.hero.yaw = 0.7 * (n as f32 * 0.01).sin();
+                mine.drive_step(&Input { gas: f32::from(u8::from((120..180).contains(&n))), brake: f32::from(u8::from((180..230).contains(&n))), go: Vec2::new(if n < 230 { 0.8 } else { 0.0 }, 0.0), ..Input::default() }, STEP);
+                told.push_back((mine.pose(), mine.cars[0].clone()));
+                if told.len() > LATE { let (pose, car) = told.pop_front().unwrap(); if n % EVERY == 0 { theirs.posed(0, pose); theirs.cars[0] = car } }
+                a.look(&mine, 1, 0.0);
+                b.look(&theirs, 1, 0.0);
+                let (x, y) = (a.stands(&mine.cars[0]).doors, b.stands(&theirs.cars[0]).doors);
+                open = open.max(x[usize::from(seat)]);
+                seen_open = seen_open.max(y[usize::from(seat)]);
+                let (Some(_), Some(_)) = (mine.hero.seat, theirs.mates[0].pose.seat) else { continue };
+                let look = |g: &Game, p: &crate::sim::game::Pose| { let _ = g; Vec2::new(p.yaw, p.pitch) };
+                let (s, t) = (shown(&a, &mine.cars[0], 0, seat, look(&mine, &mine.pose()), None), shown(&b, &theirs.cars[0], 0, seat, look(&theirs, &theirs.mates[0].pose), None));
+                // As the car sees them: where that is may be a little behind as well.
+                let off = s.rides.eyes.distance(t.rides.eyes).max(s.rides.at.distance(t.rides.at));
+                let still = mine.hero.board.is_none() && n > 90;
+                assert!(off < if still { 0.05 } else { 0.55 }, "{kind:?} seat {seat}, step {n}: {off} m from what a friend sees, {:?} and {:?}", mine.hero.board, theirs.mates[0].pose.board);
+                saw += 1;
+            }
+            assert!(saw > 200 && mine.hero.seat.is_none(), "{kind:?} seat {seat}: {saw}");
+            let has_door = kind.doors()[usize::from(seat)].inside;
+            assert_eq!((open > 0.95, seen_open > 0.9), (has_door, has_door), "{kind:?} seat {seat}: a door opens {open}, and to a friend {seen_open}");
+        } }
+    }
+
     #[test]
     fn a_long_drive_is_drawn_without_a_shiver() {
         use crate::sim::{Input, chunk::Chunk, game::Ask, world::Land};

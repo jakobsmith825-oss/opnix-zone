@@ -216,7 +216,7 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     }
     // In a car one has all of oneself, just as others see it.
     if let Some(s) = aboard(game, &play.rolling, f) {
-        rides(game, play.outside, &eye, f, &s, easel, meshes);
+        rides(game, play.outside || play.film.camera.is_some(), &eye, f, &s, easel, meshes);
         return;
     }
     // From outside one is seen whole, and has no loose arms.
