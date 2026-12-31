@@ -3,8 +3,8 @@
 
 use super::chunk::{Chunk, Gate, Hold, Holds, Home, Lamp, Layer, Station};
 use crate::data::stuff::Rare;
-use glam::{Vec2, Vec3};
-use oz_core::{model::{BlockModel, Paint}, rng::Rng};
+use glam::{Quat, Vec2, Vec3};
+use oz_core::{model::{Anim, BlockModel, Paint, Part, Shape}, rng::Rng};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -60,6 +60,22 @@ const PANE_FREE: f32 = 0.12;
 const WAY_FREE: f32 = 1.3;
 /// Metres a stair reaches down past the one under it.
 const TREAD: f32 = 0.06;
+/// How thick the board of a tread is, how wide the side of a stair, and how far that reaches over and under the treads.
+const BOARD: f32 = 0.05;
+const RAIL: f32 = 0.06;
+const SIDE_TALL: f32 = 0.82;
+const SIDE_BELOW: f32 = 0.14;
+/// What each part of a stair is painted with.
+struct StairPaints { tread: Paint, riser: Paint, edge: Paint, panel: Paint, rail: Paint }
+impl StairPaints {
+    fn of(sort: Sort) -> Self {
+        match sort {
+            Sort::House | Sort::Home | Sort::Cabin | Sort::Barn => Self { tread: Paint::Oak, riser: Paint::Cream, edge: Paint::Wood, panel: Paint::Ivory, rail: Paint::Walnut },
+            Sort::Hotel => Self { tread: Paint::Carpet, riser: Paint::Walnut, edge: Paint::Copper, panel: Paint::Walnut, rail: Paint::Copper },
+            _ => Self { tread: Paint::Concrete, riser: Paint::Slate, edge: Paint::Mustard, panel: Paint::Steel, rail: Paint::Dark },
+        }
+    }
+}
 /// In how many steps a gable goes up under its roof.
 const GABLE_STEPS: usize = 12;
 /// How far a pitched roof reaches over its walls, and how high its steps are at most.
@@ -491,12 +507,44 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
         // Stairs up from here.
         if stairs && (n + 1 < floors || roof_way) {
             let blocked = if flights.len() > 1 && rng.chance(0.55) { Some(rng.below(2)) } else { None };
+            let paints = StairPaints::of(sort);
             for (i, a) in flights.iter().enumerate() {
                 let steps = (tall / 0.32).round() as usize;
                 for s in 0..steps {
                     let (rise, run) = (tall / steps as f32, RUN / steps as f32);
                     let top = y + rise * (s + 1) as f32;
-                    block(c, inside, Paint::Slate, Vec2::new(WALL, a + run * s as f32), Vec2::new(FLIGHT - 0.06, a + run * (s + 1) as f32 + if s + 1 < steps { 0.02 } else { 0.0 }), top - rise - TREAD, top);
+                    let (from, to, last) = (a + run * s as f32, a + run * (s + 1) as f32, s + 1 == steps);
+                    let (lo, hi) = f.rect(Vec2::new(WALL, from), Vec2::new(FLIGHT - RAIL, to + if last { 0.0 } else { 0.02 }));
+                    c.solid(Vec3::new(lo.x, top - rise - TREAD, lo.y) + corner, Vec3::new(hi.x, top, hi.y) + corner, 0);
+                    // A riser that stands back, a tread that reaches over it, and an edge one can see in the dark.
+                    let look = |c: &mut Chunk, paint: Paint, v: (f32, f32), y: (f32, f32), side: f32| {
+                        let (lo, hi) = f.rect(Vec2::new(WALL, v.0), Vec2::new(FLIGHT - RAIL - side, v.1));
+                        c.seen(inside, paint, Vec3::new(lo.x, y.0, lo.y), Vec3::new(hi.x, y.1, hi.y));
+                    };
+                    look(c, paints.riser, (from + 0.03, to + if last { -0.01 } else { 0.05 }), (top - rise - TREAD, top - BOARD / 2.0), 0.01);
+                    look(c, paints.tread, (from - 0.02, to + if last { 0.0 } else { 0.04 }), (top - BOARD, top), 0.0);
+                    look(c, paints.edge, (from - 0.028, from + 0.022), (top - BOARD * 0.8, top + 0.006), 0.006);
+                    // The side of it is as hard as it looks.
+                    let (lo, hi) = f.rect(Vec2::new(FLIGHT - RAIL, from), Vec2::new(FLIGHT, to));
+                    if s > 0 { c.solid(Vec3::new(lo.x, top - rise, lo.y) + corner, Vec3::new(hi.x, top + SIDE_TALL - rise / 2.0, hi.y) + corner, 0) }
+                }
+                // A panel along the open side with a rail on it, a rail along the wall, and a post at either end.
+                let place = |u: f32, v: f32, up: f32| { let q = f.at(Vec2::new(u, v)); Vec3::new(q.x, y + tall * ((v - a) / RUN).clamp(0.0, 1.0) + up, q.y) };
+                let along = |c: &mut Chunk, paint: Paint, u: f32, cut: f32, up: f32, wide: f32, high: f32| {
+                    let (p, q) = (place(u, a + cut, up), place(u, a + RUN - cut, up));
+                    let (side, way) = (f.dir(Vec2::X), (q - p).normalize());
+                    let side = Vec3::new(side.x, 0.0, side.y);
+                    let rot = Quat::from_mat3(&glam::Mat3::from_cols(side, way.cross(side), way));
+                    c.layers[inside].model.parts.push(Part { shape: Shape::Cube, paint, pos: (p + q) / 2.0, size: Vec3::new(wide, high, p.distance(q)), rot, anim: Anim::None });
+                };
+                let mid = FLIGHT - RAIL / 2.0;
+                let level = (tall / RUN).atan().cos();
+                along(c, paints.panel, mid, 0.22, (SIDE_TALL - SIDE_BELOW) / 2.0, RAIL - 0.01, (SIDE_TALL + SIDE_BELOW) * level);
+                along(c, paints.rail, mid, 0.04, SIDE_TALL + 0.02, RAIL + 0.05, 0.06);
+                along(c, paints.rail, WALL + 0.07, 0.3, SIDE_TALL + 0.02, 0.045, 0.05);
+                for v in [a + 0.04, a + RUN - 0.06] {
+                    let q = place(mid, v, 0.0);
+                    c.seen(inside, paints.rail, q - Vec3::new(0.055, 0.1, 0.055), q + Vec3::new(0.055, SIDE_TALL + 0.14, 0.055));
                 }
                 if blocked == Some(i) {
                     // Somebody did not want to be followed.

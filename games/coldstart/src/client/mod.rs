@@ -820,7 +820,7 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     let (shake, sway) = (o.part(Set::Shake), o.part(Set::Sway));
     feel.sway_level = sway;
     g.shake = (g.shake * (-4.5 * dt).exp()).max(std::mem::take(&mut h.shake) * shake);
-    let high = h.eye().y - h.at.y;
+    let high = h.eye().y - h.at.y - h.soft;
     g.high += (high - g.high) * ease(14.0);
     let pace = Vec2::new(h.vel.x, h.vel.z).length();
     if h.on_ground && g.fell < -4.0 { g.land = (-g.fell * 0.018).min(0.25) }
@@ -840,7 +840,7 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     let aim = play.aims;
     let scope = h.gun().map_or(1.0, |(g, _)| g.narrows());
     let mut fov = o.n(Set::View) as f32 * (1.0 + (scope - 1.0) * aim) + RUNS_WIDE * play.runs * (1.0 - aim) + feel.kick.wide * KICK_WIDE * shake;
-    let feet = g.glide.to(h.at, play.steps, play.between);
+    let feet = g.glide.to(h.at + Vec3::Y * h.soft, play.steps, play.between);
     let mut at = feet + Vec3::Y * (g.high - g.land + (g.step * 2.0).cos() * 0.022 * g.stride * sway * (1.0 - aim * 0.8));
     // Whoever sits in something is turned with it as it is drawn, not as the last step left it.
     let ridden = game.my_car().map(|c| (c, play.rolling.lies(c)));
@@ -1092,6 +1092,11 @@ const PULLED: i32 = 5;
 /// Keys that do something on a page, whatever they do outside.
 const PAGE_KEYS: [KeyCode; 12] = [KeyCode::KeyG, KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::KeyX, KeyCode::KeyZ, KeyCode::Space, KeyCode::Enter, KeyCode::Delete];
 
+/// How far a stick has to go before it moves anything on a page.
+const PAGE_DEAD: f32 = 0.15;
+/// A stick as a page has it: there down is more, and on a stick up is.
+fn down_a_page(stick: Vec2) -> Vec2 { shape(stick, PAGE_DEAD) * Vec2::new(1.0, -1.0) }
+
 /// What the hands say to a page.
 fn to_page(d: &Devices, o: &Options, paper: &mut Paper, play: &Play, cursor: Option<Vec2>, dt: f32) -> Said {
     let key = |k| d.hit(Bind::Key(k));
@@ -1103,13 +1108,13 @@ fn to_page(d: &Devices, o: &Options, paper: &mut Paper, play: &Play, cursor: Opt
     // Letters walk through pages too, for those whose hand is already there.
     let letters = paper.letters.letters(d, dt).filter(|_| !typing && !map);
     // The stick moves the map itself; the cross goes from one thing on it to the next.
-    let steps = d.nav.step.filter(|_| !(map && d.left.length() > 0.4));
+    let steps = d.nav.step.filter(|_| !(map && d.left.length() > PAGE_DEAD));
     let step = steps.or(letters).map(|w| match w { Direction::Up => (0, -1), Direction::Down => (0, 1), Direction::Left => (-1, 0), Direction::Right => (1, 0) });
     let enter = key(KeyCode::Enter) && !(typing && ((100..200).contains(&paper.ui.at) || (20..40).contains(&paper.ui.at)));
     let at = cursor.map(|c| (c / paper.each.max(1) as f32).as_ivec2()).map(|p| (p.x, p.y));
     let left = mouse(MouseButton::Left);
     if d.hit(left) { (paper.drag, paper.pressed) = (0.0, at.unwrap_or_default()) }
-    let mut turn = shape(d.right, 0.15) * dt;
+    let mut turn = down_a_page(d.right) * dt;
     // Over the map the letters move it, as they do the body.
     let way = |a, b| f32::from(u8::from(d.down(Bind::Key(a)))) - f32::from(u8::from(d.down(Bind::Key(b))));
     let held = Vec2::new(way(KeyCode::KeyD, KeyCode::KeyA), way(KeyCode::KeyS, KeyCode::KeyW));
@@ -1123,7 +1128,7 @@ fn to_page(d: &Devices, o: &Options, paper: &mut Paper, play: &Play, cursor: Opt
     let pulled = gear && (d.down(left) || d.up(left)) && at.is_some_and(|p| (p.0 - paper.pressed.0).abs().max((p.1 - paper.pressed.1).abs()) >= PULLED);
     if gear { click = d.up(left) && !pulled }
     // The map is moved by the pixel, a thing is turned by the radian.
-    turn = if map { (turn + (shape(d.left, 0.15) + if map { held } else { Vec2::ZERO }) * dt) * 300.0 - if d.down(left) { d.mouse / paper.each.max(1) as f32 } else { Vec2::ZERO } } else { turn * 3.0 + if d.down(left) && at.is_some_and(|p| if matches!(play.open, Some(Open::Smith(_))) { let [x, y, w, h] = smithy::window(paper.ui.c.w); p.0 > x && p.0 < x + w && p.1 > y && p.1 < y + h } else { p.0 > paper.ui.c.w - 212 && (!gear || paper.pressed.0 > paper.ui.c.w - 212) }) { d.mouse * 0.012 } else { Vec2::ZERO } };
+    turn = if map { (turn + (down_a_page(d.left) + if map { held } else { Vec2::ZERO }) * dt) * 300.0 - if d.down(left) { d.mouse / paper.each.max(1) as f32 } else { Vec2::ZERO } } else { turn * 3.0 + if d.down(left) && at.is_some_and(|p| if matches!(play.open, Some(Open::Smith(_))) { let [x, y, w, h] = smithy::window(paper.ui.c.w); p.0 > x && p.0 < x + w && p.1 > y && p.1 < y + h } else { p.0 > paper.ui.c.w - 212 && (!gear || paper.pressed.0 > paper.ui.c.w - 212) }) { d.mouse * 0.012 } else { Vec2::ZERO } };
     let zoom = if map { d.scroll.clamp(-1.0, 1.0) + (d.triggers[1] - d.triggers[0]) * dt * 5.0 + (f32::from(u8::from(d.down(Bind::Key(KeyCode::Equal)))) - f32::from(u8::from(d.down(Bind::Key(KeyCode::Minus))))) * dt * 5.0 } else { 0.0 };
     // The key that opened it shuts it, unless that key means something on a page.
     let shuts = |a| o.binds.get(a, oz_input::hands::map::Slot::Keys).is_some_and(|b| d.hit(b) && matches!(b, Bind::Key(k) if !PAGE_KEYS.contains(&k)));
@@ -1338,5 +1343,18 @@ mod tests {
             seen += u32::from(i.tap) + u32::from(i.other);
         }
         assert_eq!(seen, 2);
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    /// The map goes where the stick goes: north is up on it, and that is less.
+    #[test]
+    fn a_stick_moves_a_page_the_way_it_is_pushed() {
+        assert!(down_a_page(Vec2::Y).y < -0.9 && down_a_page(Vec2::NEG_Y).y > 0.9);
+        assert!(down_a_page(Vec2::X).x > 0.9 && down_a_page(Vec2::NEG_X).x < -0.9);
+        assert_eq!(down_a_page(Vec2::splat(0.05)), Vec2::ZERO);
     }
 }

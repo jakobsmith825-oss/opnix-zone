@@ -5,12 +5,13 @@ use super::{
     bag::Item,
     body::{Do, Hand, Input, xz},
     car::{Car, PARTS, fix_price},
-    chunk::{CarKind, Holds, Job, Station},
+    chunk::{CarKind, Chunk, Holds, Job, Station},
     contact::{CarPart, LOW_MISS, Looks, Lying, Meant, NEAR_MISS, Section, about, car_parts},
     foe::Side,
     game::{Ask, Game, Keep, News, Page, SIREN_SECONDS, Tell, Who},
     loot::{Came, Loot, thing},
     places::{BOARD_HEALTH, BOARDS, Placed},
+    touch::Touch,
     world::{chunk_of, chunk_seed, level_at},
 };
 use crate::data::{
@@ -21,6 +22,7 @@ use crate::data::{
     recipes::{Made, Place, RECIPES, Works, board_price},
     skills::{Perk, Skill},
     stuff::{Heap, Rare, Stuff, heap},
+    touch::Touchy,
 };
 use glam::{IVec2, Vec3};
 use oz_core::rng::Rng;
@@ -226,6 +228,13 @@ pub enum Slot {
 const MEETS_FROM: f32 = 3.2;
 /// Half of somebody who stands there (m).
 const BODY: Vec3 = Vec3::new(0.32, 0.9, 0.32);
+/// Metres from the middle of a counter within which whoever stands there is the one behind it.
+const BEHIND_A_COUNTER: f32 = 1.6;
+/// Who stands behind that counter.
+fn behind(chunk: &Chunk, counter: &Touch) -> Option<u16> {
+    let far = |at: Vec3| xz(at - counter.foot).length();
+    chunk.people.iter().enumerate().filter(|(_, p)| far(p.at) < BEHIND_A_COUNTER).min_by(|a, b| far(a.1.at).total_cmp(&far(b.1.at))).map(|(n, _)| n as u16)
+}
 /// Metres from the eye to a part of a car.
 const CAR_REACH: f32 = 2.7;
 /// What has not been moved and is further off than this is not even looked at (m).
@@ -333,7 +342,12 @@ impl Game {
                     if chunk.home(lamp.at).is_some() || c == IVec2::ZERO { l.offer(Thing::Lamp(c, n as u16), boxed(&chunk.lies.lamps, n, lamp.at), 2.9, NEAR_MISS / 2.0, -0.2) }
                 }
                 // Last of all, and never when something is after one: it is in nobody's way.
-                for (n, t) in chunk.touches.iter().enumerate().filter(|(_, t)| leisure || t.find.is_some()) {
+                for (n, t) in chunk.touches.iter().enumerate().filter(|(_, t)| leisure || t.find.is_some() || t.what == Touchy::Stall) {
+                    // Whoever looks at a counter means the one behind it. The bell is for the second button.
+                    if t.what == Touchy::Stall && let Some(keeper) = behind(chunk, t) {
+                        l.offer(Thing::Person(c, keeper), self.touch_box((c, n as u16), t), REACH + 0.4, NEAR_MISS, LIES);
+                        continue;
+                    }
                     if t.foot.distance_squared(eye) > NOT_NEAR * NOT_NEAR && !self.touches.contains_key(&(c, n as u16)) { continue }
                     l.offer(Thing::Touch(c, n as u16), self.touch_box((c, n as u16), t), REACH, NEAR_MISS, if t.find.is_some() { 0.05 } else { TOUCHES });
                 }
@@ -420,13 +434,18 @@ impl Game {
                 Some((if s.boards > 0 { "TAKE A BOARD OFF" } else if s.open { "SHUT IT" } else { "OPEN IT" }.into(), board))
             }
             Thing::Station(s, at) => self.station_words(s, at).map(|w| (w, None)),
-            Thing::Person(c, n) => Some((format!("TALK TO {}", self.places.made.get(&c)?.people.get(usize::from(n))?.name), None)),
+            Thing::Person(c, n) => Some((format!("TALK TO {}", self.places.made.get(&c)?.people.get(usize::from(n))?.name), self.counter_of(c, n).map(|_| Touchy::Stall.row().tap.into()))),
             Thing::Page(c, n) => if self.places.changed.get(&c).is_some_and(|k| k.taken.contains(&n)) { None } else { one("READ IT") },
             Thing::Mess(c, n) => if self.places.changed.get(&c).is_some_and(|k| k.cleared.contains(&n)) { None } else { one("CLEAR IT AWAY") },
             Thing::Lamp(c, n) => one(if self.places.changed.get(&c).is_some_and(|k| k.dark.contains(&n)) { "LIGHT IT" } else { "PUT IT OUT" }),
             Thing::Touch(c, n) => self.touch((c, n)).and_then(|t| self.touch_words((c, n), &t)),
             Thing::Placed(c, id) => { let p = self.places.changed.get(&c)?.placed.iter().find(|p| p.id == id)?; Some((self.placed_words(p)?, Some(if burns(p) { "PUT IT OUT" } else { "TAKE IT DOWN" }.into()))) }
         }
+    }
+    /// The counter somebody stands behind, if they do.
+    fn counter_of(&self, c: IVec2, person: u16) -> Option<(IVec2, u16)> {
+        let chunk = self.places.made.get(&c)?;
+        chunk.touches.iter().position(|t| t.what == Touchy::Stall && behind(chunk, t) == Some(person)).map(|n| (c, n as u16))
     }
     fn car_kind(&self, id: u32) -> Option<CarKind> { self.cars.iter().find(|c| c.id == id).map(|c| c.kind) }
 
@@ -509,6 +528,7 @@ impl Game {
             Thing::Placed(chunk, id) => self.begin(Doing::TakeDown(chunk, id)),
             Thing::Drop(id) => self.swap_for(id),
             Thing::Touch(c, n) => self.touch_other((c, n)),
+            Thing::Person(c, n) => if let Some(bell) = self.counter_of(c, n) { self.touch_tap(bell) },
             _ => {}
         }
     }

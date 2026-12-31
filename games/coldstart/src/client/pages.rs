@@ -497,7 +497,7 @@ pub fn over(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &mut Ga
     }
     if let Some(to) = desk.to.take() { *open = Some(to) }
     if !desk.is_choosing() && ui.back() || std::mem::take(&mut desk.away) { if *open == Some(Open::World(Page::Trade)) { game.stop_trading() } *open = None }
-    let t = if d.is_pad() { d.family.hint(&hint) } else { hint.replace("(RT) DROP", "G DROP").replace("(A)", "CLICK").replace("(B)", "ESC").replace("(Y)", "Z").replace("(LS) MOVE   (LT) (RT) NEARER, FARTHER", "DRAG OR WASD MOVES IT   WHEEL NEARER, FARTHER").replace("(RS) TURN IT", "DRAG TURNS IT").replace("(X)", "X").replace("(LB)(RB)", "Q E") };
+    let t = if d.is_pad() { d.family.hint(&hint) } else { hint.replace("(RT) DROP", "G DROP").replace("(A)", "CLICK").replace("(B)", "ESC").replace("(Y)", "Z").replace("(LS) MOVE   (LT) (RT) FARTHER, NEARER", "DRAG OR WASD MOVES IT   WHEEL NEARER, FARTHER").replace("(RS) TURN IT", "DRAG TURNS IT").replace("(X)", "X").replace("(LB)(RB)", "Q E") };
     ui.hint(&name_buttons(&t, o, d));
     out
 }
@@ -995,7 +995,7 @@ fn map(ui: &mut Ui, desk: &mut Desk, g: &mut Game, now: f32) -> String {
     let reach = 60_000.0;
     desk.map = Some((mid.clamp(Vec2::splat(-reach), Vec2::splat(reach)), scale));
     let third = way.map_or_else(|| if errand.is_some() && !story { "LET IT GO".to_string() } else { "BACK TO YOU".into() }, |w| w.1);
-    format!("(A) {}   (X) NOTE   (Y) {third}   (LS) MOVE   (LT) (RT) NEARER, FARTHER   (B) BACK", if near.is_some_and(|s| matches!(s.look, Look::Way { mine: true })) { "NO MARK" } else { "GO HERE" })
+    format!("(A) {}   (X) NOTE   (Y) {third}   (LS) MOVE   (LT) (RT) FARTHER, NEARER   (B) BACK", if near.is_some_and(|s| matches!(s.look, Look::Way { mine: true })) { "NO MARK" } else { "GO HERE" })
 }
 
 /// Across a table from a friend. What one lays down is only given once both have shaken on it.

@@ -39,6 +39,15 @@ pub const EYE: f32 = 1.68;
 pub(super) const EYE_LOW: f32 = 1.05;
 pub const TALL: f32 = 1.78;
 const TALL_LOW: f32 = 1.2;
+/// How soon the eye is as high as the floor is on the whole; how far off that may be before it is no stair (m); how long
+/// a tread is (m), and where round about the floor is felt, in treads; how wide a place that is (m); and how near feet are to
+/// the land when they stand on it (m).
+const SOFTENS: f32 = 12.0;
+const SOFT_MOST: f32 = 0.75;
+const TREAD_LONG: f32 = 0.5;
+const ROUND_ABOUT: [(f32, f32); 9] = [(0.0, 0.0), (0.5, 0.0), (-0.5, 0.0), (0.0, 0.5), (0.0, -0.5), (0.25, 0.25), (-0.25, 0.25), (0.25, -0.25), (-0.25, -0.25)];
+const THIN: f32 = 0.02;
+const OF_LAND: f32 = 0.05;
 /// How high somebody is who lies there.
 const LIES_TALL: f32 = 0.6;
 pub const WIDE: f32 = 0.3;
@@ -241,6 +250,8 @@ pub struct Hero {
     pub yaw: f32,
     pub pitch: f32,
     pub on_ground: bool,
+    /// Metres the eye is over or under where the feet have it, so that it goes up a stair as up a slope.
+    pub soft: f32,
     pub crouch: bool,
     pub run: bool,
     pub now: Do,
@@ -333,7 +344,7 @@ impl Hero {
     pub fn new(life: Life, at: Vec3) -> Self {
         let blade = BladeSeed { seed: 7, kind: BladeKind::Pipe, rare: Rare::Plain, level: 1 }.build();
         let mut h = Self {
-            life, at, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: true, crouch: false, run: false, now: Do::Stand, t: 0.0, asked: [9.0; 5], next: 0, idle: 9.0, answer: 0.0, block: None, light_for: 0.0, arms: Arms::default(), built: [None, None], blade, plate: None, core: None,
+            life, at, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: true, soft: 0.0, crouch: false, run: false, now: Do::Stand, t: 0.0, asked: [9.0; 5], next: 0, idle: 9.0, answer: 0.0, block: None, light_for: 0.0, arms: Arms::default(), built: [None, None], blade, plate: None, core: None,
             guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, board: None, starts: false, leaves: false, opens: None, perch: None, borne: Vec2::ZERO, rides: None, rope: [Vec3::ZERO; 2], emote: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, power_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
             mending: 0.0, ills: [0.0; 5], needles: true, since_hurt: 9.0, unseen: 0.0, thrown_wait: 0.0, used: None, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false, quick: 1.0,
         };
@@ -383,7 +394,7 @@ impl Hero {
     }
     pub fn eye(&self) -> Vec3 {
         let up = if self.down.is_some() { 0.5 } else if self.crouch { EYE_LOW } else { EYE } - if self.perch.is_some() { super::touch::SITS_LOW } else { 0.0 };
-        self.at + Vec3::Y * up
+        self.at + Vec3::Y * (up + self.soft)
     }
     /// How high one is as one stands now, in metres.
     pub fn tall(&self) -> f32 {
@@ -652,6 +663,8 @@ impl Game {
         } else if at.y > floor + 0.02 {
             h.on_ground = false;
         }
+        self.softens(was, at, dt);
+        let h = &mut self.hero;
         let went = xz(at - was).length();
         // What carried somebody carries them on for as long as they are in the air over it.
         if let Some((_, by)) = carried { h.borne = by } else if h.on_ground { h.borne = Vec2::ZERO }
@@ -680,6 +693,22 @@ impl Game {
                 self.footstep();
             }
         }
+    }
+
+    /// Feet go up a stair by treads, a head does not: it goes by how high the floor is on the whole, a tread's
+    /// length round about, and a little after that.
+    fn softens(&mut self, was: Vec3, at: Vec3, dt: f32) {
+        let h = &self.hero;
+        let share = 1.0 - (-SOFTENS * dt).exp();
+        let soft = if h.on_ground {
+            // On something that is no part of the land, a car or a train, there is no stair.
+            let of_land = (self.places.support(at, WIDE * FEET, UP) - at.y).abs() < OF_LAND;
+            let under = |(x, z): &(f32, f32)| self.places.support(at + Vec3::new(*x, 0.0, *z) * TREAD_LONG, THIN, UP).max(at.y - UP);
+            let mean = if of_land { ROUND_ABOUT.iter().map(under).sum::<f32>() / ROUND_ABOUT.len() as f32 } else { at.y };
+            let eye = was.y + h.soft;
+            eye + (mean - eye) * share - at.y
+        } else { h.soft * (1.0 - share) };
+        self.hero.soft = if soft.abs() > SOFT_MOST { 0.0 } else { soft };
     }
 
     fn footstep(&mut self) {
@@ -1035,5 +1064,32 @@ mod tests {
         // Ahead, over the gap.
         for _ in 0..60 * 3 { g.walk(&Input { go: Vec2::Y, ..Input::default() }, DT); g.clock += f64::from(DT) }
         assert!(g.hero.at.y > top - 0.1 && (g.hero.at.z - wagon(&g, 0).z).abs() < train::WAGON.z + 0.4, "not over: {} {}", g.hero.at, wagon(&g, 0));
+    }
+
+    /// Up a stair and down again the eye goes as on a slope: no tread is felt in it, and it never is far from where it belongs.
+    #[test]
+    fn a_stair_is_walked_as_a_slope() {
+        let mut g = Game::open(crate::sim::game::WorldSave { seed: 44, ..Default::default() }, Life::new("X"));
+        // THE KITCHEN in Kindling has two floors, and its front is to the south.
+        let house = g.places.chunk(glam::IVec2::ZERO).homes.iter().find(|h| h.name == "THE KITCHEN").expect("it stands there").clone();
+        let (x, floor, front) = (house.max.x - 0.85, house.min.y + 0.45, house.max.z);
+        let (foot, top) = (Vec3::new(x, floor, front - 1.2), Vec3::new(x, floor + 3.2, front - 2.0 - super::super::build::RUN - 0.6));
+        for (from, to) in [(foot, top), (top, foot)] {
+            g.move_to(from);
+            let yaw = if to.z < from.z { 0.0 } else { std::f32::consts::PI };
+            let (mut was, mut worst) = (g.hero.eye().y, 0.0_f32);
+            for n in 0..400 {
+                if (g.hero.at.z - to.z).abs() < 0.2 { break }
+                g.foes.clear();
+                g.step(&Input { go: Vec2::Y, yaw, run: true, ..Input::default() });
+                let eye = g.hero.eye().y;
+                if n > 2 { worst = worst.max((eye - was).abs()) }
+                assert!((eye - g.hero.at.y - EYE).abs() < 0.6, "{} from where it belongs", eye - g.hero.at.y - EYE);
+                was = eye;
+            }
+            assert!((g.hero.at.y - to.y).abs() < 0.3, "from {from} to {to}: only to {}", g.hero.at);
+            println!("the eye goes {worst} m in a step at the most");
+            assert!(worst < 0.09, "the eye jumps {worst} m in a step");
+        }
     }
 }
