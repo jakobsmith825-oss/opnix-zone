@@ -5,7 +5,7 @@ use bevy::{math::{IVec3, Vec3}, platform::collections::{HashMap, HashSet}};
 use oz_core::history::History;
 use oz_brick::{
     control::Channel,
-    build::{Belt, Build, Finish, Part, PartId, Rope, RopeKind, Source, Sticker, Wire},
+    build::{MOST_PARTS, Belt, Build, Finish, Part, PartId, Rope, RopeKind, Source, Sticker, Wire},
     catalog::{def, kind},
     grid::Orient,
     part::{Device, Family, Material, PartDef},
@@ -192,7 +192,20 @@ impl Default for Bench {
     }
 }
 
+/// No machine gets bigger than can be saved and shared.
+const FULL: Note = Note::Refused("That is as many parts as a machine can have");
+
 impl Bench {
+    /// The machine as it is when nothing of it is in hand: what is saved, shared and driven.
+    pub fn kept(&self) -> &Build {
+        self.lifted.as_ref().unwrap_or(&self.build)
+    }
+
+    /// Whether there is room for all the parts about to be placed.
+    fn full(&self) -> bool {
+        self.build.parts.len() + self.ghost.iter().filter(|g| g.1).count() > MOST_PARTS
+    }
+
     pub fn load(&mut self, build: Build) {
         self.checkpoint();
         self.build = build;
@@ -651,6 +664,7 @@ impl Bench {
                 if self.ghost.is_empty() { return Note::Refused("Point at the mat or at a part") }
                 if !self.owns(def(self.part)) { return Note::Refused(if self.limit.allows(def(self.part)) { "Not unlocked yet" } else { "Not allowed in this puzzle" }) }
                 if !self.ghost[0].1 { return Note::Refused("It does not fit there") }
+                if self.full() { return FULL }
                 self.checkpoint();
                 let onto = on;
                 let parts = std::mem::take(&mut self.ghost);
@@ -860,7 +874,8 @@ impl Bench {
     // -------------------------------------------------------------------- groups
 
     fn target(&self) -> Vec<PartId> {
-        if self.selected.is_empty() { self.hover.and_then(|h| h.part).into_iter().collect() } else { self.selected.clone() }
+        let picked: Vec<PartId> = self.selected.iter().copied().filter(|id| self.build.get(*id).is_some()).collect();
+        if picked.is_empty() { self.hover.and_then(|h| h.part).filter(|id| self.build.get(*id).is_some()).into_iter().collect() } else { picked }
     }
 
     fn clip(&self, ids: &[PartId], outside: bool) -> Clip {
@@ -903,6 +918,7 @@ impl Bench {
 
     /// Picks the selection up to carry it somewhere else.
     pub fn lift(&mut self) -> Note {
+        if self.hand.is_some() { return Note::Refused("Put down what you are holding first") }
         let mut ids = self.target();
         if ids.is_empty() { return Note::Refused("Select something first") }
         // It hangs from the part the pointer is on.
@@ -923,6 +939,7 @@ impl Bench {
     fn set_down(&mut self) -> Note {
         if self.ghost.is_empty() { return Note::Refused("Point at the mat or at a part") }
         if !self.ghost.iter().zip(&self.copies).all(|(g, c)| g.1 || *c > 0) { return Note::Refused("It does not fit there") }
+        if self.full() { return FULL }
         if self.lifted.is_none() { self.checkpoint() }
         let clip = self.hand.clone().unwrap_or_default();
         let onto = self.hover.and_then(|h| h.part);
@@ -1016,7 +1033,7 @@ impl Bench {
 
     /// Changes parts where they stand, their twins too, if there is room for all of it.
     fn rework(&mut self, change: impl Fn(&Part) -> Part, across: Option<Across>) -> Note {
-        let ids = self.selected.clone();
+        let ids: Vec<PartId> = self.selected.iter().copied().filter(|id| self.build.get(*id).is_some()).collect();
         if ids.is_empty() { return Note::Refused("Select something first") }
         let whole = ids.len() == self.build.parts.len();
         let mut out: Vec<Part> = ids.iter().filter_map(|id| self.build.get(*id)).map(&change).collect();
@@ -1036,7 +1053,11 @@ impl Bench {
             }
         }
         // Stickers are lost in a mirror, not here.
-        for (p, old) in out.iter_mut().zip(&clip.parts) { p.stickers = old.stickers.clone() }
+        for p in &mut out {
+            let Some(old) = clip.parts.iter().find(|o| o.id == p.id) else { continue };
+            // A shorter part has fewer places to stick them on.
+            p.stickers = old.stickers.iter().filter(|s| p.def().cells.iter().any(|c| c.at == s.cell)).copied().collect();
+        }
         let before = self.build.clone();
         self.build.remove(&all);
         let mut taken = HashSet::new();
@@ -1170,6 +1191,7 @@ impl Bench {
         }
         self.join_alike(&twins);
         if new.is_empty() { self.settle(); return Note::Refused("Both sides are the same already") }
+        if self.build.parts.len() > MOST_PARTS { self.build = before; self.settle(); return FULL }
         let group = groups(&self.build);
         let of = |id: PartId| self.build.index(id).map(|i| group[i]);
         let half = twins.iter().any(|(a, b, _)| of(*a) != of(*b));
@@ -1735,5 +1757,29 @@ mod tests {
                 assert!(b.ghost[0].1, "{} does not land on the mat", def(i).id);
             }
         }
+    }
+
+    #[test]
+    fn a_machine_only_gets_as_big_as_can_be_saved() {
+        let mut full = Build::default();
+        for i in 0..MOST_PARTS as i32 - 1 {
+            full.add("brick22", [i % 20 * 2 - 20, i / 200, i / 20 % 10 * 2 - 10], Orient(0));
+        }
+        assert_eq!(full.parts.len(), MOST_PARTS - 1);
+        let mut b = Bench::default();
+        b.owned = u8::MAX;
+        b.load(full);
+        // One more, and then no more.
+        let down = |b: &mut Bench, x: f32| { aim(b, Vec3::new(x, 30.0, 0.3), Vec3::new(x + 0.01, 0.0, 0.3)); b.click(false, false) };
+        b.pick(kind("beam4"));
+        assert_eq!(down(&mut b, 0.5), Note::Placed);
+        assert_eq!(down(&mut b, 12.5), FULL, "and the player is told why");
+        // Nor by copies, however many there are of them.
+        b.use_tool(Tool::Select);
+        b.selected = b.build.parts.iter().rev().take(1).map(|p| p.id).collect();
+        b.duplicate();
+        assert_eq!(down(&mut b, 12.5), FULL);
+        b.cancel();
+        assert!(b.build.parts.len() == MOST_PARTS && crate::save::sound(&b.build));
     }
 }

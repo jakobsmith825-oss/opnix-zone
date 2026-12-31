@@ -3,7 +3,7 @@
 
 use crate::{
     catalog::{Kind, def, find},
-    control::{Channel, Ctl, blank_channels},
+    control::{CHANNELS, Channel, Ctl, blank_channels},
     grid::Orient,
     part::*,
 };
@@ -12,6 +12,23 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{HashMap, HashSet};
 
 pub type PartId = u32;
+
+/// The most parts a machine can have.
+pub const MOST_PARTS: usize = 600;
+/// The most ropes and belts, and the most wires, that are kept of a machine from outside.
+const MOST_TIES: usize = 600;
+const MOST_WIRES: usize = 4800;
+/// No part is further out than this (studs).
+const FAR_OUT: i32 = 200;
+/// Part numbers above this are not ours, and would run out.
+const LAST_ID: PartId = 1 << 30;
+/// The longest name of a machine and of a channel.
+const LONG_NAME: usize = 24;
+const LONG_LABEL: usize = 16;
+/// How much longer than its ends are apart a rope can be made (studs).
+const MOST_SLACK: f32 = 12.0;
+/// How many pictures there are for stickers.
+pub const STICKERS: u8 = 60;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Finish {
@@ -230,7 +247,56 @@ pub struct Problem {
     pub serious: bool,
 }
 
+/// Text that came from outside: only what can be shown, and not endless.
+fn plain(text: &str, most: usize) -> String {
+    text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(most).collect::<String>().trim().to_string()
+}
+
 impl Build {
+    /// Makes a machine that came from a file, a code or the network safe to use: whatever is out
+    /// of range goes back into it, and what leads nowhere is left out. False if it is beyond
+    /// that: far too big, or with parts inside each other.
+    pub fn tidy(&mut self) -> bool {
+        if self.parts.len() > MOST_PARTS || self.parts.iter().any(|p| p.rot > 23 || p.id >= LAST_ID || p.at.min_element() <= -FAR_OUT || p.at.max_element() >= FAR_OUT) { return false }
+        let ids: HashSet<PartId> = self.parts.iter().map(|p| p.id).collect();
+        if ids.len() != self.parts.len() || self.occupied().len() != self.parts.iter().map(|p| p.def().cells.len()).sum::<usize>() { return false }
+        self.name = plain(&self.name, LONG_NAME);
+        if self.name.is_empty() { self.name = "My machine".into() }
+        self.next = self.parts.iter().map(|p| p.id + 1).max().unwrap_or(1).max(self.next.min(LAST_ID));
+        for p in &mut self.parts {
+            let d = p.def();
+            p.tune = match d.device.and_then(Device::tuning) { Some((_, lo, hi, usual)) => if p.tune.is_finite() { p.tune.clamp(lo, hi) } else { usual }, None => 0.0 };
+            let mut faces = HashSet::new();
+            p.stickers.retain(|s| s.picture < STICKERS && s.dir.abs().element_sum() == 1 && d.cells.iter().any(|c| c.at == s.cell) && faces.insert((s.cell, s.dir)));
+            for s in &mut p.stickers { s.turn %= 4 }
+        }
+        self.channels.truncate(CHANNELS);
+        for (i, blank) in blank_channels().into_iter().enumerate() { if i >= self.channels.len() { self.channels.push(blank) } }
+        for (i, c) in self.channels.iter_mut().enumerate() {
+            c.name = plain(&c.name, LONG_LABEL);
+            if c.name.is_empty() { c.name = format!("Channel {}", i + 1) }
+            c.snap = if c.snap.is_finite() { c.snap.clamp(0.0, 1.0) } else { 1.0 };
+            for list in [&mut c.plus, &mut c.minus] { let mut seen = HashSet::new(); list.retain(|k| seen.insert(*k)) }
+        }
+        let mut seen = HashSet::new();
+        self.cuts.retain(|(a, b)| a < b && ids.contains(a) && ids.contains(b) && seen.insert((*a, *b)));
+        let (ropes, belts, wires) = (std::mem::take(&mut self.ropes), std::mem::take(&mut self.belts), std::mem::take(&mut self.wires));
+        for r in ropes.into_iter().take(MOST_TIES) {
+            // Tying a second time would untie.
+            if !self.ropes.iter().any(|o| (o.a, o.b) == (r.a, r.b) || (o.a, o.b) == (r.b, r.a)) && self.toggle_rope(r.a, r.b, r.kind) == Some(true) && let Some(new) = self.ropes.last_mut() { new.slack = if r.slack.is_finite() { r.slack.clamp(0.0, MOST_SLACK) } else { 0.0 } }
+        }
+        for r in belts.into_iter().take(MOST_TIES) {
+            if !self.belts.iter().any(|o| (o.a, o.b) == (r.a, r.b) || (o.a, o.b) == (r.b, r.a)) { let _ = self.toggle_belt(r.a, r.b); }
+        }
+        let devices: HashMap<PartId, Device> = self.parts.iter().filter_map(|p| Some((p.id, p.def().device?))).collect();
+        let mut seen = HashSet::new();
+        for w in wires.into_iter().take(MOST_WIRES) {
+            let from = match w.from { Source::Channel(c) => (c as usize) < CHANNELS, Source::Part(p) => p != w.to && devices.get(&p).is_some_and(|d| d.has_output()) };
+            if from && w.gain.is_finite() && devices.get(&w.to).is_some_and(|d| d.has_input()) && seen.insert((w.from, w.to)) { self.wires.push(Wire { gain: w.gain.clamp(-1.0, 1.0), ..w }) }
+        }
+        true
+    }
+
     pub fn get(&self, id: PartId) -> Option<&Part> {
         self.parts.iter().find(|p| p.id == id)
     }

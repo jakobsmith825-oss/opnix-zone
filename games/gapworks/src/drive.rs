@@ -235,7 +235,7 @@ fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, ask: Ask, over: Query<&Inte
                 Key::Escape => return game.act(Act::Back),
                 Key::Space if game.text.chars().count() < 60 => { game.text.push(' '); game.version += 1 }
                 Key::Character(s) if !ctrl(&ask.keys) && game.text.chars().count() < 60 => { game.text.push_str(s); game.version += 1 }
-                Key::Character(s) if s.as_str() == "v" => game.act(Act::PasteText),
+                Key::Character(s) if s.eq_ignore_ascii_case("v") => game.act(Act::PasteText),
                 _ => {}
             }
         }
@@ -259,8 +259,8 @@ fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, ask: Ask, over: Query<&Inte
             if ask.spare(&game, Job::Retry) { game.act(Act::Retry) }
             return;
         }
-        if ask.key(&game, Job::Retry) || ask.spare(&game, Job::Retry) { game.act(Act::Retry) }
-        else if ask.key(&game, Job::ToBench) || ask.spare(&game, Job::ToBench) { game.act(Act::ToBench) }
+        if ask.spare(&game, Job::Retry) { game.act(Act::Retry) }
+        else if ask.spare(&game, Job::ToBench) { game.act(Act::ToBench) }
         return;
     }
     if game.screen() == Screen::Results && (hit(KeyCode::Enter) || hit(KeyCode::Space)) {

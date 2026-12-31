@@ -46,6 +46,9 @@ pub const WATER: f32 = 0.32;
 pub const RATE: f32 = 60.0;
 const SUBSTEPS: usize = 4;
 const DT: f32 = 1.0 / RATE;
+/// Faster than this nothing moves (studs a second) or turns (radians a second).
+const TOP_SPEED: f32 = 400.0;
+const TOP_SPIN: f32 = 1000.0;
 const SUB: f32 = DT / SUBSTEPS as f32;
 /// Extra inertia of a turning shaft, and about its own axis when it has gears on it.
 const SHAFT_WOBBLE: f32 = 0.8;
@@ -595,6 +598,19 @@ impl Sim {
         }
     }
 
+    /// Things stuck deep inside each other push each other out harder and harder, until there are
+    /// no numbers for it any more. Nothing in a toy box needs to be this fast.
+    fn calm_down(&mut self) {
+        // Only those are touched that need it: the engine looks again at every body that is.
+        let fast: Vec<_> = self.world.bodies.iter().filter(|(_, b)| b.is_dynamic() && !(b.linvel().length_squared() <= TOP_SPEED * TOP_SPEED && b.angvel().length_squared() <= TOP_SPIN * TOP_SPIN)).map(|(h, _)| h).collect();
+        for h in fast {
+            let b = &mut self.world.bodies[h];
+            let (v, w) = (b.linvel().clamp_length_max(TOP_SPEED), b.angvel().clamp_length_max(TOP_SPIN));
+            b.set_linvel(if v.is_finite() { v } else { Vector::ZERO }, true);
+            b.set_angvel(if w.is_finite() { w } else { Vector::ZERO }, true);
+        }
+    }
+
     /// One tick (1/60 s).
     pub fn step(&mut self) {
         self.time += DT;
@@ -611,6 +627,7 @@ impl Sim {
             }
             self.float_props();
             self.world.step_with_events(&belts, &());
+            self.calm_down();
             for m in 0..self.machines.len() {
                 drivetrain(&mut self.world, &mut self.machines[m]);
             }
@@ -1397,7 +1414,9 @@ impl Sim {
     }
 
     pub fn is_finite(&self) -> bool {
-        self.world.rigid_bodies().all(|(_, b)| b.translation().is_finite() && b.linvel().is_finite())
+        // The speed of a platform is worked out anew from its path in every step. In a crush the
+        // engine may cut one so short that it divides by nothing, which harms nobody.
+        self.world.rigid_bodies().all(|(_, b)| b.translation().is_finite() && b.rotation().is_finite() && (!b.is_dynamic() || b.linvel().is_finite() && b.angvel().is_finite()))
     }
 }
 

@@ -532,7 +532,7 @@ impl Game {
 
     pub fn save(&mut self) {
         if self.mode == Mode::Story {
-            let build = self.bench.build.clone();
+            let build = self.bench.kept().clone();
             if let Some(i) = self.current && let Some(s) = self.stories[i].as_mut() {
                 s.bench = Some(build);
                 save::save_story(i, s);
@@ -540,10 +540,10 @@ impl Game {
         }
         if self.mode == Mode::Creative {
             if is_puzzle(self.level) {
-                self.puzzles.entry(levels::number(self.level).name.to_string()).or_default().build = Some(self.bench.build.clone());
+                self.puzzles.entry(levels::number(self.level).name.to_string()).or_default().build = Some(self.bench.kept().clone());
                 save::save_puzzles(&self.puzzles);
             } else {
-                self.creative.build = self.bench.build.clone();
+                self.creative.build = self.bench.kept().clone();
                 save::save_creative(&self.creative.build);
             }
         }
@@ -640,6 +640,7 @@ impl Game {
             Act::Quit => { if !self.maker.saved && self.screens.contains(&Screen::Maker) { self.act(Act::Make(crate::maker::Make::Save)) } self.save(); save::save_settings(&self.settings); self.online = None; self.quit = true }
             Act::Ask(text, yes) => { self.ask = Some((text, *yes)); self.go(Screen::Confirm) }
             Act::Yes => {
+                if self.screen() != Screen::Confirm { return }
                 self.screens.pop();
                 if let Some((_, yes)) = self.ask.take() { self.act(yes) }
             }
@@ -847,7 +848,7 @@ impl Game {
             }
             // ---------------------------------------------------------------- garage
             Act::Save => {
-                let b = self.bench.build.clone();
+                let b = self.bench.kept().clone();
                 if b.parts.is_empty() { return self.say("There is nothing on the mat to save") }
                 save::save_build(&b);
                 self.garage.retain(|g| g.name != b.name);
@@ -871,7 +872,7 @@ impl Game {
                 if let Some(b) = self.garage.get(i).cloned() { self.hand_out(&b) }
             }
             Act::ShareThis => {
-                let b = self.bench.build.clone();
+                let b = self.bench.kept().clone();
                 if b.parts.is_empty() { return self.say("There is nothing on the mat to share") }
                 self.hand_out(&b);
             }
@@ -960,11 +961,11 @@ impl Game {
                 // An empty bench has nothing to offer.
                 if self.ride == 0 && self.bench.build.receiver().is_none() { self.ride = if by > 0 { 1 } else { n as usize - 1 } }
             }
-            Act::Rivals(by) => { self.sound(Snd::Press); self.settings.rivals = (self.settings.rivals as i32 + by).clamp(i32::from(!matches!(self.sport, Sport::Laps | Sport::Gold)), 7) as u8 }
+            Act::Rivals(by) => { self.sound(Snd::Press); self.settings.rivals = (self.settings.rivals as i32 + by).clamp(i32::from(!matches!(self.sport, Sport::Laps | Sport::Gold)), save::MOST_RIVALS as i32) as u8 }
             Act::Skill(by) => { self.sound(Snd::Press); self.settings.skill = (self.settings.skill as i32 + by).clamp(0, 2) as u8 }
-            Act::Laps(by) => { self.sound(Snd::Press); self.settings.laps = (self.settings.laps as i32 + by).clamp(1, 9) as u8 }
+            Act::Laps(by) => { self.sound(Snd::Press); self.settings.laps = (self.settings.laps as i32 + by).clamp(1, save::MOST_LAPS as i32) as u8 }
             Act::Quick => {
-                let b = if self.ride == 0 { self.bench.build.clone() } else { let mut b = racers::ready(self.sport, self.ride - 1); dress(&mut b, self.ride as u64); b };
+                let b = if self.ride == 0 { self.bench.kept().clone() } else { let mut b = racers::ready(self.sport, self.ride - 1); dress(&mut b, self.ride as u64); b };
                 if let Err(why) = may_start(&b, self.here()) { self.sound(Snd::Refuse); return self.say(why) }
                 save::save_settings(&self.settings);
                 self.sound(Snd::Go);
@@ -1215,7 +1216,7 @@ impl Game {
         let same = |a: &Build| save::share(a) == save::share(&b);
         if !self.garage.iter().any(same) {
             let name = b.name.clone();
-            let taken = |n: &str| self.garage.iter().any(|g| save::same_file(&g.name, n));
+            let taken = |n: &str| self.garage.iter().any(|g| g.name.eq_ignore_ascii_case(n));
             if let Some(n) = std::iter::once(name.clone()).chain((2..).map(|i| format!("{name} {i}"))).find(|n| !taken(n)) { b.name = n }
             save::save_build(&b);
             self.garage.push(b.clone());
@@ -1257,10 +1258,12 @@ impl Game {
     }
 
     fn enter(&mut self) {
+        if self.screen() != Screen::Typing { return }
         let text = std::mem::take(&mut self.text);
         self.screens.pop();
         self.sound(Snd::Press);
-        let clean = text.trim().to_string();
+        // Names go through files and over the network, and have to be readable everywhere.
+        let clean = oz_client::settings::sanitize(text.trim(), 2000).trim().to_string();
         match self.field {
             Field::JoinCode => if !clean.is_empty() { self.join(&clean) },
             Field::Chat => if !clean.is_empty() && let Some(o) = &mut self.online { o.say(Say::Chat(clean)) },
@@ -1274,8 +1277,8 @@ impl Game {
                 if old != self.maker.plan.name && self.plans.iter().any(|p| p.name == old) { save::erase_plan(&old); self.plans.retain(|p| p.name != old) }
                 self.make(Make::Save);
             }
-            Field::BuildName => self.bench.change(|b| b.name = clean.chars().take(24).collect()),
-            Field::SaveAs => { self.bench.change(|b| b.name = clean.chars().take(24).collect()); self.act(Act::Save) }
+            Field::BuildName => self.bench.change(|b| b.name = clean.chars().take(24).collect::<String>().trim().to_string()),
+            Field::SaveAs => { self.bench.change(|b| b.name = clean.chars().take(24).collect::<String>().trim().to_string()); self.act(Act::Save) }
             Field::PlayerName => { self.settings.name = clean; self.settings.tidy(); save::save_settings(&self.settings) }
             Field::PieceName => if let Some(b) = self.bench.piece(&clean.chars().take(20).collect::<String>()) {
                 self.pieces.retain(|p| p.name != b.name);
@@ -1284,7 +1287,7 @@ impl Game {
                 save::save_pieces(&self.pieces);
                 self.say("Kept with your pieces");
             },
-            Field::ChannelName(c) => self.bench.change(|b| b.channels[c as usize].name = clean.chars().take(16).collect()),
+            Field::ChannelName(c) => self.bench.change(|b| b.channels[c as usize].name = clean.chars().take(16).collect::<String>().trim().to_string()),
         }
     }
 
@@ -1743,12 +1746,12 @@ impl Game {
     fn ready(&mut self) {
         let Some(o) = &self.online else { return };
         let build = o.room.phase == Phase::Build;
-        if build && let Err(why) = may_start(&self.bench.build, self.here()) {
+        if build && let Err(why) = may_start(self.bench.kept(), self.here()) {
             self.sound(Snd::Refuse);
             return self.say(why);
         }
         self.sound(Snd::Press);
-        let b = build.then(|| self.bench.build.clone());
+        let b = build.then(|| self.bench.kept().clone());
         if let Some(o) = &mut self.online { o.say(Say::Ready(b)) }
     }
 
@@ -1757,7 +1760,7 @@ impl Game {
         let before = (o.room.phase, o.room.round);
         let mut old = o.room.clone();
         let mine = o.mine().is_some_and(|p| p.ready);
-        let draft = (!mine && may_start(&self.bench.build, self.here()).is_ok()).then_some(&self.bench.build);
+        let draft = (!mine && may_start(self.bench.kept(), self.here()).is_ok()).then_some(self.bench.kept());
         o.update(dt, pad, draft, &self.settings);
         // The seconds going by are drawn on their own.
         old.left = o.room.left;
@@ -1816,7 +1819,7 @@ impl Game {
                 Phase::Build => {
                     self.play = None;
                     self.watching = None;
-                    let keep = self.bench.build.clone();
+                    let keep = self.bench.kept().clone();
                     let owned = self.owned();
                     self.open_bench(if keep.parts.iter().all(|p| p.def().unlock <= owned) { keep } else { Bench::default().build });
                     self.jump(&[Screen::Room, Screen::Bench]);
@@ -2220,5 +2223,38 @@ mod tests {
         assert!(g.settings.best_laps.values().all(|t| *t > 5.0) && g.settings.best_laps.len() == 1);
         g.act(Act::ToBench);
         assert!(g.building() && !g.bench.build.parts.is_empty(), "the machine that was driven is on the bench");
+    }
+
+    #[test]
+    fn what_is_in_hand_belongs_to_the_machine() {
+        let mut g = Game::new(Settings { public_lobby: false, ..Settings::default() });
+        g.act(Act::Creative);
+        g.act(Act::Starter);
+        let whole = g.bench.build.clone();
+        g.act(Act::SelectAll);
+        g.act(Act::Lift);
+        assert!(g.bench.build.parts.is_empty(), "all of it is in hand");
+        // Lifting again, a second press in a hurry, used to be the end of the game.
+        g.act(Act::Lift);
+        g.save();
+        assert_eq!(g.creative.build, whole, "saved whole");
+        g.act(Act::Save);
+        assert_eq!(g.garage.last().map(|b| b.parts.len()), Some(whole.parts.len()));
+        g.act(Act::Test);
+        assert!(g.driving());
+        assert_eq!(g.play.as_ref().unwrap().builds[0].parts.len(), whole.parts.len());
+    }
+
+    #[test]
+    fn names_can_be_read_everywhere() {
+        let mut g = Game::new(Settings::default());
+        g.act(Act::Creative);
+        for typed in ["Zoë's 日本 car", "\u{202e}\n\t", "   ", "a name that goes on and on and on and on"] {
+            g.act(Act::Type(Field::BuildName));
+            g.text = typed.into();
+            g.act(Act::Enter);
+            let n = &g.bench.build.name;
+            assert!(!n.is_empty() && n.len() <= 24 && n.trim() == n && n.is_ascii(), "{n:?}");
+        }
     }
 }

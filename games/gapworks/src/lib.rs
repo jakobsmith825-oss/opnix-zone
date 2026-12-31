@@ -12,6 +12,8 @@ mod game;
 mod hud;
 mod lobby;
 mod maker;
+#[cfg(test)]
+mod monkey;
 mod maker_view;
 mod net;
 mod panels;

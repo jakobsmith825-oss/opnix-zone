@@ -196,7 +196,7 @@ impl Maker {
         self.touched();
         (self.plan.won, self.plan.winner) = (won, winner);
         self.picked = self.picked.filter(|i| *i < self.plan.pieces.len());
-        (self.grip, self.ghost) = (None, None);
+        (self.grip, self.ghost, self.hover) = (None, None, None);
         true
     }
 
@@ -206,11 +206,12 @@ impl Maker {
     pub fn go_back_to(&mut self, step: u64) -> bool { let to = self.past.go(&self.plan, step); self.become_(to) }
 
     pub fn delete(&mut self) -> Result<(), &'static str> {
-        let Some(i) = self.picked else { return Err("Click a piece first") };
+        let Some(i) = self.picked.filter(|i| *i < self.plan.pieces.len()) else { return Err("Click a piece first") };
         if self.plan.pieces[i].kind == Kind::Finish { return Err("Every level needs its flag") }
         self.note();
         self.plan.pieces.remove(i);
-        (self.picked, self.hover) = (None, None);
+        // It may go while it is still being dragged.
+        (self.picked, self.hover, self.grip) = (None, None, None);
         Ok(())
     }
 
@@ -384,7 +385,7 @@ impl Maker {
     pub fn invent(&mut self, size: usize) {
         let (seed, hard, was) = (self.roll(), self.hard as f32 / 4.0, self.plan.clone());
         self.change(|p| *p = Plan { name: was.name, by: was.by, ..Plan::rolled(size, hard, was.place, seed) });
-        (self.picked, self.hover, self.ghost, self.hand) = (None, None, None, None);
+        (self.picked, self.hover, self.ghost, self.hand, self.grip) = (None, None, None, None, None);
         self.visit = Some(8.0);
     }
 
