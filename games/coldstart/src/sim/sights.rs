@@ -148,6 +148,8 @@ fn towers(s: &mut Set, what: Find) {
             s.put(&m, [0.0; 3], 0.0);
             s.hard([0.0; 3], [1.5, 1.5], y - 0.2);
             s.hard([0.0, y, 0.0], [0.8, 0.8], 2.4);
+            // The little one that still burns, for whoever flies.
+            s.seen(P::Red, [-0.11, y + 3.45, -0.11], [0.11, y + 3.75, 0.11]);
             s.touch([0.0, y + 1.1, 0.95]);
             s.crate_at([1.45, y, -1.5], Rare::Good);
             // Whoever kept it sits where the water was, and a boat waits with them.
@@ -577,7 +579,7 @@ fn upland(s: &mut Set, what: Find) {
             s.touch([0.5, 1.45, -0.75]);
             s.put(&b().cube(P::Oak, [0.0, 0.42, 0.0], [1.5, 0.07, 0.42]).cube(P::Oak, [0.0, 0.75, 0.2], [1.5, 0.3, 0.05]).cube(P::Iron, [-0.6, 0.2, 0.0], [0.07, 0.4, 0.38]).cube(P::Iron, [0.6, 0.2, 0.0], [0.07, 0.4, 0.38]), [-0.7, 0.14, 0.9], 0.0);
             s.one(&sits(), [-1.0, 0.1, 0.9], 0.1);
-            s.sign("BEST SUNSET FOR MILES", [2.1, 0.0, 1.9], -0.35, P::Teal, P::Cream);
+            s.sign("BEST SUNSET FOR MILES", [-2.9, 0.0, 0.6], 0.5, P::Teal, P::Cream);
             s.lamp([0.5, 2.0, -0.6], COOL, 0.35, 7.0, false);
             s.seen(P::Aether, [0.3, 1.7, -1.1], [0.7, 1.75, -1.0]);
         }

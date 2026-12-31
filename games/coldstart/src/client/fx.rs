@@ -7,6 +7,8 @@ use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::{model::{BlockModel, Paint}, rng::Rng};
 use oz_engine::{art::redraw, lod::AsItIs, pace::Worth};
 
+/// In so many pieces a beam of light is drawn.
+const BEAM_PIECES: u32 = 12;
 /// The most of each sort there are at once, at each level of detail.
 const MOST: [usize; 3] = [500, 1100, 2000];
 /// How many flakes of ash there are, at each level.
@@ -359,7 +361,12 @@ pub fn draw(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, 
             }
             for (a, b, wide, c) in fx.beams.drain(..) {
                 let side = (b - a).cross(a - eye.at).normalize_or(right) * wide;
-                quad([a - side * 0.1, a + side * 0.1, b + side, b - side], [c[0], c[1], c[2], 1.0]);
+                // Fainter the further it goes, a piece at a time.
+                let to = |n: u32| { let t = n as f32 / BEAM_PIECES as f32; (a + (b - a) * t, side * (0.1 + 0.9 * t)) };
+                for n in 0..BEAM_PIECES {
+                    let ((p, s), (q, r), k) = (to(n), to(n + 1), (1.0 - n as f32 / BEAM_PIECES as f32).powf(1.4));
+                    quad([p - s, p + s, q + r, q - r], [c[0] * k, c[1] * k, c[2] * k, 1.0]);
+                }
             }
         } else {
             for (at, normal, size, age) in &fx.holes {

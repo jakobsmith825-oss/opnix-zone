@@ -83,7 +83,7 @@ fn is_touched(g: &mut Game, c: IVec2, n: usize, f: &Found, stands: &[Vec3]) -> R
         if !matches!(says.what, Thing::Station(Station::Touch(_), _)) { continue }
         assert_eq!(says.tap, t.verb);
         let (drops, seen, hoards, cheer) = (g.drops.len(), g.seen.len(), g.hoards.len(), g.hero.life.cheer);
-        g.step(&Input { tap: true, ..look.clone() });
+        g.step(&Input { tap: true, ..look });
         if !g.touched(c, n) { return Err("it was pressed, and nothing came of it".into()) }
         for what in t.gives {
             let came = match what { Gives::Thing(_) | Gives::Heap(..) => g.drops.len() > drops, Gives::Places => g.seen.len() > seen, Gives::Treasure => g.hoards.len() > hoards || g.hoards.len() >= 3, Gives::Cheer(_) => g.hero.life.cheer > cheer.min(100.0), Gives::Rope => g.hero.rides.is_some(), _ => true };

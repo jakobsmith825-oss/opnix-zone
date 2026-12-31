@@ -15,6 +15,8 @@ const LARGE: f32 = 150.0;
 /// Within how many chunks the lights of large ones are seen, and between which distances those come up out of the fog.
 const FAR: i32 = 6;
 const COMES_UP: (f32, f32) = (70.0, 130.0);
+/// A light is drawn so far in front of what it is on, or that would hide it (m).
+const IN_FRONT: f32 = 6.0;
 /// Nothing is drawn further off than this (m): what is, is drawn nearer and smaller.
 const SKY: f32 = 340.0;
 /// How much of what there is of a head's turn is left after a second.
@@ -88,7 +90,7 @@ fn beacon(world: &World, c: IVec2) -> Option<(Vec3, [f32; 3], bool, Option<Find>
     let base = || world.height(&world.corners(c), c, m);
     if let Some(f) = make::large_at(world, c) {
         let (up, rgb, blinks) = match f {
-            Find::Lighthouse => (LAMP_UP, WARM, false), Find::Lookout => (14.0, WARM, false), Find::Ship => (11.4, RED, true), Find::Windmill => (6.0, WARM, false), Find::Chapel => (4.5, WARM, false), Find::Dish => (12.4, RED, true),
+            Find::Lighthouse => (LAMP_UP + 2.4, RED, true), Find::Lookout => (14.0, WARM, false), Find::Ship => (11.4, RED, true), Find::Windmill => (6.0, WARM, false), Find::Chapel => (4.5, WARM, false), Find::Dish => (12.4, RED, true),
             Find::Giant => (3.6, WARM, true), Find::DriveIn => (3.0, WARM, false), Find::Greenhouse => (2.6, [1.0, 0.6, 0.66], false), Find::Stair => (10.0, WARM, false), _ => (3.6, [1.0, 0.6, 0.4], false),
         };
         return Some((Vec3::new(m.x, base() + up, m.y), rgb, blinks, Some(f)));
@@ -106,20 +108,22 @@ fn from_afar(game: &Game, fx: &mut Fx, kept: &mut Kept, eye: Vec3, now: f32) {
     if kept.far.len() > 2000 { kept.far.clear() }
     for x in -FAR..=FAR { for z in -FAR..=FAR {
         let c = here + IVec2::new(x, z);
-        let Some((at, rgb, blinks, find)) = *kept.far.entry(c).or_insert_with(|| beacon(&game.places.world, c)) else { continue };
+        let Some((at, mut rgb, mut blinks, find)) = *kept.far.entry(c).or_insert_with(|| beacon(&game.places.world, c)) else { continue };
+        let lit = find.is_some() && game.touched(c, 0);
+        // Before somebody lights it, there is only the little red one on its roof.
+        if find == Some(Find::Lighthouse) && lit { (rgb, blinks) = (WARM, false) }
         let (way, far) = ((at - eye).normalize_or(Vec3::Y), at.distance(eye));
         let k = smooth((far - COMES_UP.0) / (COMES_UP.1 - COMES_UP.0));
         if k <= 0.0 || far > FAR as f32 * 64.0 { continue }
-        let near = far.min(SKY);
+        let near = far.min(SKY) - IN_FRONT;
         let p = eye + way * near;
         let k = k * (1.0 - smooth((far - 290.0) / 90.0)) * if blinks { 0.25 + 0.75 * f32::from(u8::from((now * 0.7 + c.x as f32 * 0.37).fract() < 0.45)) } else { 1.0 };
-        let lit = find.is_some() && game.touched(c, 0);
         // As the beam of a lighthouse comes round, it is a star for a moment.
         let round = if find == Some(Find::Lighthouse) && lit { let a = beam_at(now); 1.0 + 7.0 * Vec2::new(a.sin(), a.cos()).dot(Vec2::new(-way.x, -way.z).normalize_or_zero()).abs().powi(40) } else if lit { 1.7 } else { 1.0 };
-        let size = near * 0.0022;
-        fx.star(p, size, rgb.map(|v| v * 1.8 * k * round.min(2.5)));
-        fx.star(p, size * 3.0 * round.sqrt(), rgb.map(|v| v * 0.09 * k * round));
-        fx.star(p, size * 7.0 * round.sqrt(), rgb.map(|v| v * 0.028 * k * round));
+        let size = near * 0.0045;
+        fx.star(p, size, rgb.map(|v| v * 3.5 * k * round.min(2.5)));
+        fx.star(p, size * 3.0 * round.sqrt(), rgb.map(|v| v * 0.2 * k * round));
+        fx.star(p, size * 7.0 * round.sqrt(), rgb.map(|v| v * 0.06 * k * round));
     } }
 }
 
@@ -219,7 +223,7 @@ impl Brush<'_> {
                 let from = self.f.to([0.0, LAMP_UP, 0.0]);
                 for side in [0.0, PI] {
                     let way = Quat::from_rotation_y(self.f.yaw + a + side) * Vec3::Z;
-                    for (wide, k) in [(1.3, 0.05), (2.8, 0.03), (5.0, 0.018)] { self.fx.beam(from, from + way * 150.0 - Vec3::Y * 7.0, wide, WARM.map(|v| v * k)) }
+                    for (wide, k) in [(0.9, 0.035), (1.8, 0.028), (3.0, 0.022), (4.6, 0.016), (6.6, 0.011)] { self.fx.beam(from, from + way * 170.0 - Vec3::Y * 3.0, wide, WARM.map(|v| v * k)) }
                 }
                 self.shine([a.sin() * 3.0, LAMP_UP, a.cos() * 3.0], WARM, 2.4, 40.0);
             }
