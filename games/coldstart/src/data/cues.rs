@@ -25,5 +25,5 @@ pub enum Cue {
     // What is played.
     Whistle, Cheer, Ding, Kick, Clap, Rolls, Reel, Dig, Vault, Rocket,
     // What a hand is laid on.
-    Flush, Hollow, Buzz, Quack, Dial, Spray, Creak, Tick, Thunk, Note, Chime, Static, Secret, Squeak,
+    Telly, Laugh, Flush, Hollow, Buzz, Quack, Dial, Spray, Creak, Tick, Thunk, Note, Chime, Static, Secret, Squeak,
 }

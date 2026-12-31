@@ -1478,7 +1478,7 @@ fn car(ui: &mut Ui, desk: &mut Desk, g: &mut Game, id: u32) -> bool {
         y += 30;
     }
     let have = g.hero.life.bag.has(Stuff::Fuel);
-    if ui.row(10, 14, y + 4, 330, PALE, &format!("FILL IT UP  ({have} CANS)"), &format!("{:.0} OF {:.0} LITRES", c.fuel, f.tank)).accept { g.refuel(id) }
+    if ui.row(10, 14, y + 4, 330, PALE, &format!("FILL IT UP  ({have} CANS)"), &format!("{:.0} OF {:.0} LITRES", c.fuel, f.tank)).accept { g.refuel(id); return true }
     ui.c.bar(24, y + 26, 310, 3, c.fuel / f.tank, AMBER);
     if let Some(cost) = g.service_price(id) && ui.row(11, 14, y + 36, 330, GOOD, "HAVE THE MECHANIC DO ALL OF IT", &format!("{cost} TOKENS")).accept { g.service(id) }
     if let Some(p) = begin { g.begin(Doing::Fix(id, p)); return true }

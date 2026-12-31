@@ -47,8 +47,8 @@ cargo run --release -p coldstart
   things that are buried, vaults whose two wheels want turning at once, and radio masts that show the land
   round about to whoever keeps them running while everything comes to see what the noise is.
 * **Three things to do each day**, shared by all, and a reward that grows with days in a row.
-* **Wave, dance, sit down, hold up a hand** for a friend to clap: hold the button that points things out,
-  and turn the wheel over with the one that fires.
+* **Wave, dance, sit down, hold up a hand** for a friend to clap: press the button that points things out
+  twice, and turn the wheel over with the one that changes weapons.
 * **Fifty-six places to find on the way**, a different lot of them in each land: a lighthouse far from the
   sea, a ship in the snow, a giant that lay down, a drive-in where they still wait for the film. The large
   ones are seen by their lights through the fog. Nearly all have something to light, ring, open, read or ride,
@@ -78,15 +78,28 @@ cargo run --release -p coldstart
 
 ## Getting about
 
-Changing what you hold: tap Q (top button on a pad) for the next weapon, or hold it for a wheel of what you
-wear and the best of your pack; point and let go. Hold X (D-pad down) for the same with patch kits, food and
-things to throw. For what lies on the ground, a tap takes it, and holding swaps it for what you wear, even
+**Everything is one press.** What you look at has a line of light round it: that door, that drawer, that
+friend; and the prompt beside it says what the button does with exactly that. Where there is a second thing
+to do (board up, swap, take down, other channel) a second button does it: C, or D-pad left. What takes a
+while, such as getting somebody up, boarding or refuelling, starts with one press and goes on by itself while a ring
+fills; walking off or pressing again stops it. Nothing asks for a button to be held.
+
+A car has its doors, its back, its fuel cap, and its bonnet when something is broken. Each door leads to its own seat;
+inside, the second button changes seats. One press on the fuel cap pours in all that you carry and
+that fits, and a pump with a car beside it fills that car.
+
+When something is locked a needle runs over a dial: press while it is on the mark. A miss costs a moment and never the
+thing. STEADY HAND GAMES in the settings turns it off.
+
+Changing what you hold: Q (top button on a pad) for the next weapon; twice, quickly, for a wheel of what you
+wear and the best of your pack. X (D-pad down) does the same with patch kits, food and
+things to throw. For what lies on the ground, one press takes it, and the second button swaps it for what you wear, even
 with a full pack. In the pack, choosing a place shows only what goes there, the best first; with the mouse
 things can be pulled onto a place, off it, or out to drop them; G (right trigger) drops what is chosen.
 
 The pack has six pages: gear, stuff, map, self, friends, pages. It opens where you left it, and
-the key that opened it shuts it; the bumpers, Q and E or the number keys change pages, and holding
-the pack button goes straight to the map. On the map one press puts a mark, which everybody sees on the map, the compass, the
+the key that opened it shuts it; the bumpers, Q and E or the number keys change pages, and M
+goes straight to the map. On the map one press puts a mark, which everybody sees on the map, the compass, the
 little map and in the world, with a way there by road. Another button leaves a note: loot,
 danger, shelter or a car.
 
@@ -213,7 +226,20 @@ on, and its pieces), and where it stands in `src/sim/furnish.rs`: a word in `wan
 stays for ever, and what gives anything gives it once. Secrets are in `src/data/secrets.rs` (the words) and
 `src/sim/secrets.rs` (how each is found); each has a hint near it, and `tests/secrets.rs` finds every one of them with
 nothing but what its hint says. `COLDSTART_SHOW=touch:n,which,metres,how` stands before one: `n` is its line in the table, or 200
-and more for a secret, and `how` 1, 2 or 3 taps, holds or strikes it.
+and more for a secret, and `how` 1, 2 or 3 uses it, does the second thing or strikes it.
+
+`COLDSTART_SHOW=outlines:n,every,clock` stands before every part of every car and a good many other things, one after another.
+
+**What is meant by a look** is found in `src/sim/contact.rs`: everything that can be used has a box (`Section`), found
+once when a chunk is made (`settle`), and for cars in `car_parts`. `src/sim/deeds.rs` picks the one the middle of the view
+goes into and makes the `Prompt`; `src/client/outline.rs` draws the line round exactly that. A new `Thing` needs a box
+in the first, words in `words_for`, what it does in `use_step`, and what is outlined in `outline::find`.
+`tests/acts.rs` goes round all of them and presses once. What takes time is a `Doing` with its seconds; nothing reads a
+button that is held.
+
+**What is on** on televisions, radios, jukeboxes and telephones that ring is in `src/data/shows.rs`, what is said
+and played by the clock of the world in `src/sim/shows.rs`, so that all machines agree without being told; the pictures are painted
+in `src/client/tv.rs`.
 
 The trailer is made here too: `games/coldstart/trailer.sh <folder>` has the game play every shot of it
 (`src/client/film.rs`: cameras, lamps and who does what), writes down each picture and what is heard

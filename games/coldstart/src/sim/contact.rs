@@ -10,7 +10,7 @@ use super::{
     places::Struck,
     touch::{Spot, Touch},
 };
-use crate::data::{touch::Drawn, touch_shapes::{pivot, shape}};
+use crate::data::{touch::{Drawn, Touchy}, touch_shapes::{pivot, shape}};
 use glam::{IVec2, Quat, Vec3};
 use oz_core::model::Part;
 
@@ -209,7 +209,18 @@ pub fn settle(c: &mut Chunk) {
     let stations = c.stations.iter().map(|s| find(c, s.1, None)).collect();
     let touches = c.touches.iter().map(|t| match t.what.row().drawn {
         Drawn::Live => Lying { section: own_box(t), layer: 0, parts: Vec::new() },
-        _ => find(c, t.aim(), Some(t.foot)),
+        _ => {
+            let mut l = find(c, t.aim(), Some(t.foot));
+            if t.what == Touchy::Sofa {
+                // Of a sofa only the half one would sit on.
+                let half = l.section.half.x / 2.0;
+                let side = (Quat::from_rotation_y(-t.yaw) * (t.foot - l.section.at)).x.signum();
+                l.section.at += Quat::from_rotation_y(t.yaw) * Vec3::X * half * side;
+                l.section.half.x = half;
+                l.parts.clear();
+            }
+            l
+        }
     }).collect();
     let lamps = c.lamps.iter().map(|l| find(c, l.at, None)).collect();
     c.lies = Lies { holds, stations, touches, lamps };

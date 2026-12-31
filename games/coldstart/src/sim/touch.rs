@@ -7,11 +7,13 @@ use super::{
     game::{Ask, EMOTES_FROM, Emote, Game, News, RIDES, Tell, Who},
     loot::Loot,
     places::Places,
+    shows::{RINGING, is_phone},
     world::{CHUNK, chunk_of},
 };
 use crate::data::{
     cues::Cue,
     secrets::Secret,
+    shows::channels,
     stuff::{Heap, Stuff, heap},
     touch::{ANSWERS, Does, Drawn, MENDED, Moves, Touchy, WORDS},
     touch_shapes::pivot,
@@ -194,6 +196,8 @@ const WETS: f32 = 5.0;
 /// Seconds it takes until one has gone down a slide, up the ladder included.
 const SLIDES: f32 = 2.2;
 const CLIMBS: f32 = 0.9;
+/// How far from the middle of a sofa each of the two sits on it (m).
+pub const HALF_SOFA: f32 = 0.42;
 /// How much lower the eyes of somebody are who sits.
 pub const SITS_LOW: f32 = 0.42;
 /// Seconds a direction is held until it counts again.
@@ -283,13 +287,15 @@ impl Game {
         if r.tap.is_empty() || now.is_some_and(|n| n.broken) { return None }
         // Taken by another.
         if r.does == Does::Sits && now.is_some_and(|n| n.on && n.by != self.me) { return None }
+        // It rings, or somebody talks on it.
+        if is_phone(t.what) && let Some(n) = now.filter(|n| n.on) { return Some((if n.turn == RINGING { "ANSWER IT" } else { "HANG UP" }.into(), None)) }
         // First what is in it, then what it is.
         if r.drawn == Drawn::Already && let Some(k) = self.places.made.get(&s.0) {
             let at = t.aim();
             if k.holds.iter().enumerate().any(|(n, h)| h.at.distance(at) < 0.9 && self.can_open(s.0, n as u16)) { return None }
         }
         let tap = if now.is_some_and(|n| n.on) && !r.again.is_empty() { r.again } else { r.tap };
-        let other = (!r.other.is_empty() && !(r.others == Does::Siphons && self.is_spent(s, None))).then(|| r.other.to_string());
+        let other = (!r.other.is_empty() && !(r.others == Does::Channel && !now.is_some_and(|n| n.on)) && !(r.others == Does::Siphons && self.is_spent(s, None))).then(|| r.other.to_string());
         Some((tap.into(), other))
     }
 
@@ -480,6 +486,7 @@ impl Game {
         if !sat_on { s.by = who }
         if !sat_on || how == How::Rises { s.t = 0.0 }
         let moment = 1.6_f32.min(r.lasts);
+        let on_the_line = is_phone(t.what) && s.on && how == How::Tap;
         match how {
             How::Rises => { s.on = false; s.left = moment }
             How::Sat(_) => {}
@@ -497,12 +504,20 @@ impl Game {
                 s.left = moment;
             }
             How::Score(n) => { s.left = moment; words = self.score_of(who, &t, n) }
+            _ if on_the_line => words = self.lifted(&mut s),
             _ => match does {
                 Does::Switches | Does::Opens | Does::Music => {
                     // What was only brushed by goes on; what burns is not lit by a bullet.
                     s.on = !s.on && how != How::Struck;
                     s.left = if s.on { r.lasts } else { words.clear(); 0.8 };
+                    // What was on when it was turned off is not what is on now.
+                    if s.on { s.turn = self.rng.below(usize::from(channels(t.what))) as u8 }
                     if s.on && does == Does::Music { self.tell(Tell::Tune { good: 0.5, at, longer: false }) }
+                }
+                Does::Channel => {
+                    if !s.on { return }
+                    s.turn = (s.turn + 1) % channels(t.what);
+                    s.left = r.lasts;
                 }
                 Does::Sits => { s.on = true; s.left = MENDED }
                 Does::Lifts => { s.on = true; s.left = r.lasts }
@@ -659,6 +674,8 @@ impl Game {
             How::Other => Some(r.other_cue),
             How::Struck => Some(match r.hit { Does::Breaks => match t.what { Touchy::Gnome | Touchy::Doll => Cue::Crunch, Touchy::Hollow => Cue::WoodBreak, _ => Cue::Glass }, Does::Bursts | Does::Speaks => Cue::Clang, Does::Falls if t.what == Touchy::Chandelier => Cue::Glass, _ => r.cue }),
             How::Rises | How::Sat(_) => None,
+            // It was picked up while it rang, or put down.
+            How::Tap if is_phone(t.what) && (state.on || words.is_empty()) => { if state.on { self.news.push(News::Played { cue: Cue::Telly, at, rate: 1.1 }) } Some(Cue::Click) }
             How::Note(_) => Some(Cue::Note),
             How::Number(_) => Some(Cue::Click),
             How::Words(_) => Some(Cue::Page),

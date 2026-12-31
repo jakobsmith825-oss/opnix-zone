@@ -939,6 +939,7 @@ impl Game {
         self.pastimes_step(STEP);
         self.ball_step(STEP);
         self.touch_step(STEP);
+        self.shows_step();
         self.secrets_step();
         if self.keeps {
             self.foes_step(STEP);

@@ -16,7 +16,7 @@ fn monkey(rng: &mut Rng, i: &mut Input) {
     if rng.chance(0.01) { i.crouch = !i.crouch }
     if rng.chance(0.02) { i.aim = !i.aim }
     if rng.chance(0.03) { i.fire_held = !i.fire_held }
-    if rng.chance(0.02) { i.hold = !i.hold }
+    if rng.chance(0.02) { i.other = !i.other }
     i.fire = i.fire_held && rng.chance(0.2);
     (i.jump, i.dodge, i.melee, i.reload, i.throw) = (rng.chance(0.02), rng.chance(0.02), rng.chance(0.02), rng.chance(0.01), rng.chance(0.004));
     (i.tap, i.lamp, i.ping, i.horn) = (rng.chance(0.03), rng.chance(0.004), rng.chance(0.004), rng.chance(0.004));

@@ -5,6 +5,7 @@ use super::{easel::{Easel, key}, fx::Fx, scene::Shine};
 use crate::{
     data::{
         cues::Cue,
+        shows::Show,
         touch::{Does, Drawn, Moves, Touchy, WORDS},
         touch_shapes::{over, pivot, shape, wreckage},
     },
@@ -170,12 +171,14 @@ pub fn draw(g: &Game, easel: &mut Easel, meshes: &mut Assets<Mesh>, shines: &mut
                 Touchy::Hydrant if s.on => for k in 0..3 { let a = now * 9.0 + k as f32 * 2.1; fx.mote(foot * Vec3::new(a.sin() * 0.2, 0.7 + (a * 3.0).sin().abs() * 1.1, a.cos() * 0.2), [0.45, 0.65, 0.9], dt * 40.0); fx.dust(foot * Vec3::new(a.sin() * 0.7, 0.15, a.cos() * 0.7), 0.2, dt * 8.0) },
                 Touchy::Extinguisher if s.on => fx.smoke(foot * Vec3::new(0.0, 0.9, 0.5 + s.t * 0.3), 0.55, 0.02, dt * 26.0),
                 Touchy::Valve if s.on => fx.smoke(foot * Vec3::new(0.0, 0.9, 0.2), 0.3, 0.04, dt * 14.0),
-                Touchy::Jukebox | Touchy::MusicBox | Touchy::NumberRadio if s.on => fx.mote(aim + Vec3::new((now * 3.0).sin() * 0.3, 0.3, 0.0), [1.0, 0.7, 0.5], dt * 3.0),
+                Touchy::Jukebox | Touchy::MusicBox | Touchy::NumberRadio | Touchy::Radio if s.on => fx.mote(aim + Vec3::new((now * 3.0).sin() * 0.3, 0.3, 0.0), [1.0, 0.7, 0.5], dt * 3.0),
                 Touchy::Candle | Touchy::GraveLight if s.on => fx.mote(aim + Vec3::Y * 0.1, [1.0, 0.6, 0.2], dt * 1.2),
                 _ => {}
             }
             let Some((rgb, power, reach)) = row.glow.filter(|_| s.on || always_lit(t.what)).or((t.what == Touchy::PhoneBox).then_some(([1.0, 0.9, 0.7], 0.35, 5.0))) else { continue };
             if t.what == Touchy::Signals { continue }
+            // What is on the screen is what lights the room.
+            if t.what == Touchy::Television { let (rgb, k) = super::tv::light(Show::on(s.turn), g.clock); shines.push(Shine { at: t.out(Vec3::new(-0.06, 0.8, 0.75)), rgb, power: power * k, reach }); continue }
             // Flames breathe, tubes stutter, screens flicker.
             let k = match row.moves { Moves::Burns => 0.86 + 0.14 * (now * 11.0 + n as f32).sin() * (now * 7.3).sin(), Moves::Lights => 0.8 + 0.2 * (now * 5.0).sin(), Moves::Screen => 0.75 + 0.25 * (now * 13.0 + n as f32).sin() * (now * 3.1).sin(), _ => 1.0 };
             shines.push(Shine { at: aim + Quat::from_rotation_y(t.yaw) * Vec3::Z * if matches!(row.moves, Moves::Burns) { 0.0 } else { 0.35 }, rgb, power: power * k, reach });

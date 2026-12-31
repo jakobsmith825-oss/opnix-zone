@@ -54,15 +54,15 @@ const BOXROOM_TALL: f32 = 2.6;
 /// What each room may have in it, and how likely.
 fn wants(room: Room) -> &'static [(T, f32)] {
     match room {
-        Room::Kitchen | Room::Canteen => &[(T::Chair, 0.8), (T::Chair, 0.5), (T::Washer, 0.45), (T::Curtain, 0.5), (T::Picture, 0.4), (T::Telephone, 0.2), (T::Bottle, 0.25), (T::Candle, 0.2), (T::Fuses, 0.35)],
-        Room::Bedroom | Room::Bedsit => &[(T::Mirror, 0.5), (T::Curtain, 0.6), (T::Picture, 0.6), (T::Chair, 0.4), (T::Doll, 0.25), (T::MusicBox, 0.15), (T::Candle, 0.2), (T::Fan, 0.2), (T::Telephone, 0.15), (T::Globe, 0.1)],
+        Room::Kitchen | Room::Canteen => &[(T::Chair, 0.8), (T::Chair, 0.5), (T::Washer, 0.45), (T::Curtain, 0.5), (T::Picture, 0.4), (T::Telephone, 0.2), (T::Bottle, 0.25), (T::Candle, 0.2), (T::Fuses, 0.35), (T::Radio, 0.4)],
+        Room::Bedroom | Room::Bedsit => &[(T::Mirror, 0.5), (T::Curtain, 0.6), (T::Picture, 0.6), (T::Chair, 0.4), (T::Doll, 0.25), (T::MusicBox, 0.15), (T::Candle, 0.2), (T::Fan, 0.2), (T::Telephone, 0.15), (T::Globe, 0.1), (T::Radio, 0.2)],
         Room::Living => &[(T::Picture, 0.8), (T::Curtain, 0.6), (T::Clock, 0.4), (T::Telephone, 0.35), (T::Chandelier, 0.2), (T::Chair, 0.5), (T::Globe, 0.22), (T::Candle, 0.3), (T::Typewriter, 0.15), (T::Fan, 0.2), (T::Ball, 0.12)],
         Room::Bath => &[(T::Toilet, 1.0), (T::Mirror, 0.8), (T::Duck, 0.5), (T::Curtain, 0.2)],
         Room::Office => &[(T::Typewriter, 0.5), (T::Telephone, 0.4), (T::Cooler, 0.35), (T::Picture, 0.5), (T::Board, 0.3), (T::Extinguisher, 0.3), (T::Chair, 0.7), (T::Globe, 0.2), (T::Poster, 0.3), (T::Fan, 0.15)],
         Room::Shop => &[(T::Fuses, 0.4), (T::Poster, 0.6), (T::Vending, 0.2), (T::Extinguisher, 0.3), (T::Trolley, 0.45), (T::Ball, 0.2), (T::Doll, 0.3), (T::Gnome, 0.15), (T::Can, 0.3)],
         Room::Diner => &[(T::Jukebox, 0.7), (T::Darts, 0.6), (T::Pool, 0.4), (T::Arcade, 0.55), (T::Chair, 0.8), (T::Chair, 0.7), (T::Bottle, 0.6), (T::Poster, 0.4), (T::Chandelier, 0.25), (T::Clock, 0.2)],
         Room::Store => &[(T::Barrel, 0.5), (T::Tyre, 0.35), (T::GasBottle, 0.25), (T::Fuses, 0.4), (T::Extinguisher, 0.3), (T::Ball, 0.15), (T::Can, 0.4), (T::Poster, 0.2)],
-        Room::Workshop => &[(T::Tyre, 0.7), (T::Barrel, 0.5), (T::GasBottle, 0.5), (T::Fuses, 0.6), (T::Poster, 0.5), (T::Fan, 0.3), (T::Can, 0.4), (T::Chair, 0.3)],
+        Room::Workshop => &[(T::Tyre, 0.7), (T::Barrel, 0.5), (T::GasBottle, 0.5), (T::Fuses, 0.6), (T::Poster, 0.5), (T::Fan, 0.3), (T::Can, 0.4), (T::Chair, 0.3), (T::Radio, 0.5)],
         Room::Ward => &[(T::Picture, 0.5), (T::Curtain, 0.5), (T::Cooler, 0.4), (T::Mirror, 0.4), (T::Chair, 0.6), (T::Toilet, 0.3), (T::Telephone, 0.2)],
         Room::Lobby => &[(T::Chandelier, 0.6), (T::Telephone, 0.5), (T::Clock, 0.5), (T::Picture, 0.6), (T::Vending, 0.45), (T::Arcade, 0.3), (T::Globe, 0.2), (T::Candle, 0.2), (T::Extinguisher, 0.4)],
         Room::Hay => &[(T::Barrel, 0.6), (T::Tyre, 0.4), (T::Doll, 0.15), (T::Ball, 0.2), (T::Candle, 0.2), (T::Bottle, 0.3)],
@@ -78,7 +78,7 @@ fn fits(what: T) -> Fits {
     match what {
         T::Mirror => wall(0.7, 0.95, 1.95), T::Curtain => wall(1.6, 0.6, 2.4), T::Picture => wall(0.8, 1.25, 1.85), T::Board => wall(1.6, 0.9, 1.9), T::Darts => wall(0.7, 1.25, 1.95), T::Fuses => wall(0.55, 1.1, 1.8), T::Poster => wall(0.7, 1.05, 1.95),
         T::Extinguisher => wall(0.3, 0.6, 1.2), T::Hollow => wall(1.2, 0.1, 2.05), T::PaintedDoor => wall(1.0, 0.1, 2.1), T::Lift => Fits::Wall { wide: 2.0, deep: 0.1, low: 0.1, high: 2.3 },
-        T::Clock => Fits::Wall { wide: 0.5, deep: 0.2, low: 0.1, high: 2.1 }, T::Telephone => Fits::Wall { wide: 0.45, deep: 0.38, low: 0.1, high: 1.0 }, T::Typewriter => Fits::Wall { wide: 0.75, deep: 0.5, low: 0.1, high: 1.1 }, T::NumberRadio => Fits::Wall { wide: 0.55, deep: 0.38, low: 0.1, high: 1.1 }, T::RedBook => Fits::Wall { wide: 0.7, deep: 0.3, low: 0.9, high: 1.7 },
+        T::Clock => Fits::Wall { wide: 0.5, deep: 0.2, low: 0.1, high: 2.1 }, T::Telephone => Fits::Wall { wide: 0.45, deep: 0.38, low: 0.1, high: 1.0 }, T::Typewriter => Fits::Wall { wide: 0.75, deep: 0.5, low: 0.1, high: 1.1 }, T::NumberRadio | T::Radio => Fits::Wall { wide: 0.55, deep: 0.38, low: 0.1, high: 1.1 }, T::RedBook => Fits::Wall { wide: 0.7, deep: 0.3, low: 0.9, high: 1.7 },
         T::Washer => Fits::Wall { wide: 0.68, deep: 0.68, low: 0.1, high: 0.9 }, T::Toilet => Fits::Wall { wide: 0.6, deep: 0.75, low: 0.1, high: 0.85 }, T::Jukebox => Fits::Wall { wide: 0.85, deep: 0.65, low: 0.1, high: 1.5 }, T::Arcade => Fits::Wall { wide: 0.8, deep: 0.85, low: 0.1, high: 1.8 }, T::Vending => Fits::Wall { wide: 1.1, deep: 0.8, low: 0.1, high: 1.9 },
         T::Cooler => Fits::Wall { wide: 0.4, deep: 0.4, low: 0.1, high: 1.25 }, T::Combination => Fits::Wall { wide: 0.9, deep: 0.8, low: 0.1, high: 1.0 }, T::Bottle => Fits::Wall { wide: 0.7, deep: 0.35, low: 0.1, high: 1.0 }, T::KeyBox => Fits::Wall { wide: 0.7, deep: 0.5, low: 0.05, high: 0.4 },
         T::Chandelier => Fits::Ceiling,
@@ -628,8 +628,9 @@ pub fn of_in(i: In) -> &'static [Laid] {
         In::Boxes => &[(T::Box, [0.0, 0.0, 0.25], 0.0)],
         In::HoldingOn => &[],
         In::TrainSet => &[(T::Gong, [0.0, -1.0, 0.0], 0.0)],
-        In::Machine => &[(T::Television, [0.0, 0.05, 0.5], PI)],
-        In::Watching => &[(T::Television, [0.0, 0.0, -0.75], 0.0)],
+        In::Machine => &[],
+        // Its glass is a little higher than that of a set in a house.
+        In::Watching => &[(T::Television, [0.0, 0.08, -0.75], 0.0)],
         In::String_ => &[(T::Board, [0.0, -0.1, -0.5], 0.0)],
         In::Candles => &[(T::Picture, [0.0, -1.35, 0.0], 0.2)],
         In::Mirror => &[(T::Mirror, [0.0, -0.3, -0.56], 0.0)],

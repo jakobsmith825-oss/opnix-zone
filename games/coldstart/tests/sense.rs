@@ -246,15 +246,15 @@ fn a_lit_fire_is_put_out_and_only_then_taken_down() {
     let (mut g, at) = open();
     g.settle(0, Ask::Place { what: Works::Fire, at: at + Vec3::new(0.0, 0.0, -1.4), turn: 0 });
     (g.hero.yaw, g.hero.pitch) = (0.0, -0.7);
-    let hold = |g: &Game| g.prompt().and_then(|p| p.hold);
-    assert_eq!(hold(&g).as_deref(), Some("PUT IT OUT"));
-    let input = |down: bool| Input { hold: down, pitch: -0.7, ..Input::default() };
+    let second = |g: &Game| g.prompt().and_then(|p| p.other);
+    assert_eq!(second(&g).as_deref(), Some("PUT IT OUT"));
+    let input = |down: bool| Input { other: down, pitch: -0.7, ..Input::default() };
     let lit = |g: &Game| g.places.changed.values().flat_map(|k| &k.placed).find(|p| p.what == Works::Fire).map(|p| p.on);
-    for _ in 0..40 { g.step(&input(true)) }
+    for n in 0..40 { g.step(&input(n == 0)) }
     assert_eq!(lit(&g), Some(false));
     for _ in 0..4 { g.step(&input(false)) }
-    assert_eq!(hold(&g).as_deref(), Some("TAKE IT DOWN"));
-    for _ in 0..40 { g.step(&input(true)) }
+    assert_eq!(second(&g).as_deref(), Some("TAKE IT DOWN"));
+    for n in 0..100 { g.step(&input(n == 0)) }
     assert_eq!(lit(&g), None);
 }
 

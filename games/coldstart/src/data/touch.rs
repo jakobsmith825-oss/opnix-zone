@@ -28,6 +28,8 @@ pub enum Touchy {
     Hollow, RedBook, KeyBox, Combination, PaintedDoor, OldLamp, HandBell, Lift, LastStep, NumberRadio, Plaque, Organ, Niche,
     // The one thing to do at a place one comes across: `data/finds.rs` has the words of each.
     Handle,
+    // One that plays, in kitchens and workshops.
+    Radio,
 }
 
 /// What happens.
@@ -38,6 +40,8 @@ pub enum Does {
     Speaks,
     /// It is on until it is put off, or until its time is over.
     Switches,
+    /// What is on goes on to the next channel, station or song.
+    Channel,
     /// It swings open, and shut again.
     Opens,
     /// It moves for a moment, and is still.
@@ -119,17 +123,17 @@ pub struct Row {
     pub tap: &'static str,
     pub again: &'static str,
     pub does: Does,
-    /// What holding it says, and does.
+    /// What the second button says, and does.
     pub other: &'static str,
     pub others: Does,
     pub cue: Cue,
     /// What is heard when it goes off again.
     pub ends: Cue,
-    /// What is heard when it is held.
+    /// What is heard of the second.
     pub other_cue: Cue,
     /// What comes of it in words: one of them, the same for all.
     pub says: &'static [&'static str],
-    /// The same for holding.
+    /// The same for the second.
     pub also: &'static [&'static str],
     /// Seconds until it is as it was.
     pub lasts: f32,
@@ -185,7 +189,7 @@ const TUBE: [f32; 3] = [0.5, 0.75, 1.0];
 
 /// All of them, in the order of [`Touchy`].
 #[rustfmt::skip]
-pub static TABLE: [Row; 101] = {
+pub static TABLE: [Row; 102] = {
     use {Cue as C, Does as D, Moves as M, Touchy as T};
     [
         // ---- What stood in the rooms already: it is offered only once there is nothing left to take ----
@@ -196,7 +200,7 @@ pub static TABLE: [Row; 101] = {
         row(T::Counter, "COUNTER", "RING FOR SERVICE", D::Moves, C::Ding, &["NOBODY COMES. YOU ARE RELIEVED.", "SOMEWHERE A CHAIR IS PUSHED BACK. THEN IT IS QUIET.", "YOUR CALL IS IMPORTANT TO US"]).at(1.0, 0.1).noise(EARSHOT),
         row(T::Table, "TABLE", "KNOCK ON WOOD", D::Moves, C::Knock, &["IT CANNOT HURT", "THE TABLE DOES NOT ANSWER. THAT IS HOW YOU KNOW IT IS A TABLE."]).at(0.78, 0.2),
         row(T::Sofa, "SOFA", "SIT DOWN", D::Sits, C::Creak, &["IT REMEMBERS SOMEBODY HEAVIER"]).at(0.5, 0.2),
-        row(T::Television, "TELEVISION", "TURN IT ON", D::Switches, C::Static, &["AND NOW THE WEATHER: DARK. LATER, DARK.", "A MAN SELLS A LAMP. HE SOUNDS TIRED. HE HAS SOLD IT FOR NINE YEARS.", "NOTHING BUT SNOW. FOR ONCE THE NICE KIND.", "THE QUIZ IS STILL ON. NOBODY HAS ANSWERED. THE PRIZE IS ENORMOUS NOW.", "FORTY-ONE SECONDS OF THE LAST SUNSET. THEN IT BEGINS AGAIN."]).again("TURN IT OFF", C::Click).glow(TUBE, 0.7, 7.0).moves(M::Screen).at(0.75, 0.24).noise(12.0).hit(D::Breaks).cheers(60.0),
+        row(T::Television, "TELEVISION", "TURN IT ON", D::Switches, C::Static, &[]).again("TURN IT OFF", C::Click).other("OTHER CHANNEL", D::Channel, C::Click, &[]).glow(TUBE, 0.7, 7.0).moves(M::Screen).at(0.75, 0.24).noise(12.0).hit(D::Breaks).cheers(60.0),
         row(T::Shelf, "BOOKSHELF", "TAKE A BOOK DOWN", D::Reads, C::Page, &["SUNBURN AND YOU. IT IS A THIN BOOK.", "HOW TO MAKE FRIENDS. SOMEBODY UNDERLINED ALL OF IT.", "THE LAST PAGE IS TORN OUT. SOMEBODY WROTE: THE BUTLER.", "A FIELD GUIDE TO BIRDS. ALL OF THEM CROSSED OUT BUT ONE.", "AN ATLAS. MOST OF IT IS BLUE. THAT WAS THE SEA."]).at(1.3, 0.2),
         row(T::Tub, "BATH", "SIT IN IT", D::Sits, C::Creak, &["DRY. DIGNIFIED. PRIVATE."]).at(0.5, 0.0).other("RUN THE WATER", D::Moves, C::Splash, &["BROWN, THEN RED, THEN A SPIDER WITH LUGGAGE", "COLD. ALWAYS HAS BEEN."]),
         row(T::Box, "BOX", "DRUM ON IT", D::Moves, C::WoodHit, &["TA-DA", "EMPTY THINGS SOUND BEST"]).at(0.8, 0.1).cheers(20.0),
@@ -221,7 +225,7 @@ pub static TABLE: [Row; 101] = {
         row(T::Board, "BLACKBOARD", "READ IT", D::Reads, C::Page, &["THERE WILL BE A TEST ON MONDAY"]).at(1.3, 0.06).other("WRITE ON IT", D::Writes, C::Creak, &[]).still(),
         row(T::Darts, "DARTBOARD", "THROW THREE", D::Throws, C::Click, &[]).at(1.6, 0.06).still().hit(D::Speaks).wide(0.3),
         row(T::Pool, "POOL TABLE", "TAKE A SHOT", D::Pots, C::Ding, &[]).at(0.85, 0.0).still().hard(1.1, 0.62, 0.85),
-        row(T::Jukebox, "JUKEBOX", "PLAY A SONG", D::Music, C::Thunk, &["B7. EVERYBODY ALWAYS CHOSE B7.", "THE NEEDLE FINDS THE SCRATCH AND FORGIVES IT"]).again("ENOUGH", C::Thunk).lasts(48.0).glow([1.0, 0.45, 0.7], 0.8, 8.0).moves(M::Lights).at(1.1, 0.3).still().hard(0.4, 0.3, 1.5).noise(EARSHOT).cheers(240.0),
+        row(T::Jukebox, "JUKEBOX", "PLAY A SONG", D::Music, C::Thunk, &["B7. EVERYBODY ALWAYS CHOSE B7.", "THE NEEDLE FINDS THE SCRATCH AND FORGIVES IT"]).again("ENOUGH", C::Thunk).other("OTHER SONG", D::Channel, C::Thunk, &[]).lasts(90.0).glow([1.0, 0.45, 0.7], 0.8, 8.0).moves(M::Lights).at(1.1, 0.3).still().hard(0.4, 0.3, 1.5).noise(EARSHOT).cheers(240.0),
         row(T::Arcade, "ARCADE MACHINE", "PLAY", D::Plays, C::Accept, &[]).at(1.2, 0.3).still().moves(M::Screen).hard(0.36, 0.4, 1.8).glow([0.5, 1.0, 0.7], 0.5, 5.0).cheers(90.0),
         row(T::MusicBox, "MUSIC BOX", "WIND IT UP", D::Music, C::Tick, &["SOMETHING SMALL TURNS ON ONE LEG"]).again("SHUT IT", C::Click).lasts(16.0).at(0.92, 0.0).still().moves(M::Spins).cheers(120.0).wide(0.2),
         row(T::Chandelier, "CHANDELIER", "", D::Falls, C::Glass, &["THAT WAS SOMEBODY'S PRIDE"]).at(-0.4, 0.0).live().glow(WARM, 0.7, 10.0).hit(D::Falls).wide(0.5).noise(30.0),
@@ -296,9 +300,10 @@ pub static TABLE: [Row; 101] = {
         row(T::Organ, "OLD ORGAN", "PLAY NOTES", D::Keys, C::Note, &[]).at(1.0, 0.3).still().hard(0.75, 0.3, 1.5),
         row(T::Niche, "NICHE", "", D::Speaks, C::Creak, &[]).at(1.0, 0.0),
         row(T::Handle, "HANDLE", "USE IT", D::Speaks, C::Click, &[]).at(0.0, 0.0),
+        row(T::Radio, "RADIO", "TURN IT ON", D::Switches, C::Click, &[]).again("TURN IT OFF", C::Click).other("OTHER STATION", D::Channel, C::Static, &[]).glow([1.0, 0.7, 0.3], 0.35, 4.0).at(0.95, 0.12).still().moves(M::Lights).noise(12.0).cheers(60.0),
     ]
 };
-const _: () = assert!(TABLE.len() == Touchy::Handle as usize + 1);
+const _: () = assert!(TABLE.len() == Touchy::Radio as usize + 1);
 
 /// What a programme, a shop or a phone may say when nobody dials: the same for all.
 pub const ANSWERS: [&str; 6] = ["IT RINGS. IT RINGS. SOMEBODY LIFTS IT, AND LISTENS, AND PUTS IT DOWN.", "NO SUCH NUMBER. NO SUCH STREET. NO SUCH TOWN.", "THANK YOU FOR CALLING THE SUN. ALL OUR RAYS ARE BUSY.", "HELLO? HELLO? NO, YOU HANG UP.", "THE TIME IS NINE FORTY", "A CHILD COUNTS TO FORTY-ONE, AND GIGGLES"];

@@ -57,11 +57,11 @@ fn every_line_is_used_with_the_button() {
                     assert!(g.hero.perch.is_none(), "{what:?}: there is no getting up");
                     assert!(g.places.blocked(g.hero.at + Vec3::Y * 0.4, 0.28, 1.2).is_none(), "{what:?}: stuck in it");
                 }
-                if !row.hold.is_empty() && !g.touch_state(*spot).broken {
+                if !row.other.is_empty() && !g.touch_state(*spot).broken {
                     assert!(stands_before(&mut g, *spot), "{what:?} cannot be used again");
                     let mut heard = presses(&mut g, true);
                     heard.append(&mut finishes(&mut g));
-                    assert!(touched(&heard, *what), "{what:?}: nothing comes of holding it");
+                    assert!(touched(&heard, *what), "{what:?}: nothing comes of the second button");
                 }
                 return false;
             }
@@ -136,7 +136,7 @@ fn nobody_gets_rich_by_it() {
         let mut had = Vec::new();
         for _ in 0..4 {
             for _ in 0..12 {
-                for how in [How::Tap, How::Hold, How::Struck, How::Score(999), How::Number(123), How::Words([1, 2, 3]), How::Sat(41)] {
+                for how in [How::Tap, How::Other, How::Struck, How::Score(999), How::Number(123), How::Words([1, 2, 3]), How::Sat(41)] {
                     if how == How::Tap && row.does == Does::Sells { if !g.hero.life.bag.pay(&[heap(Stuff::Token, PRICE)]) { g.hero.life.bag.put(heap(Stuff::Token, PRICE)); continue } }
                     g.settle(0, coldstart::sim::game::Ask::Touch { chunk: spot.0, n: spot.1, how, way: Vec2::Y });
                     if let Some(s) = g.touches.get_mut(spot) { s.t = 1.0; if s.broken && row.does != Does::Sells { s.broken = false } }
@@ -204,7 +204,7 @@ fn nobody_reaches_across_the_town() {
     let (spot, t) = all.iter().find(|(_, t)| t.what == Touchy::Sofa || t.what == Touchy::Chair).copied().expect("something");
     p.guests[0].0.move_to(t.foot + Vec3::X * 120.0);
     p.turns(4);
-    for how in [How::Tap, How::Hold, How::Ends, How::Rests] { p.guests[0].0.ask(coldstart::sim::game::Ask::Touch { chunk: spot.0, n: spot.1, how, way: Vec2::X }) }
+    for how in [How::Tap, How::Other, How::Ends, How::Rests] { p.guests[0].0.ask(coldstart::sim::game::Ask::Touch { chunk: spot.0, n: spot.1, how, way: Vec2::X }) }
     p.guests[0].0.ask(coldstart::sim::game::Ask::Touch { chunk: spot.0, n: 60_000, how: How::Tap, way: Vec2::new(f32::NAN, 0.0) });
     p.turns(4);
     assert!(!p.host.touches.contains_key(&spot));

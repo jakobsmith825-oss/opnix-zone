@@ -773,7 +773,15 @@ fn stand(c: &mut Chunk, rng: &mut Rng, f: &Frame, layer: usize, thing: Thing, (a
         if facts.size.y > 0.1 {
             c.solid(Vec3::new(q.x - turned.x, y, q.y - turned.y) + corner, Vec3::new(q.x + turned.x, y + facts.size.y, q.y + turned.y) + corner, 0);
         }
-        if let Some(what) = thing.touched() { c.offers(what, Vec3::new(q.x, y, q.y) + corner, yaw); }
+        if let Some(what) = thing.touched() {
+            let foot = Vec3::new(q.x, y, q.y) + corner;
+            if what == super::super::data::touch::Touchy::Sofa {
+                // Room for two: each half is a seat.
+                let aside = glam::Quat::from_rotation_y(yaw) * Vec3::X * super::touch::HALF_SOFA;
+                c.offers(what, foot - aside, yaw);
+                c.offers(what, foot + aside, yaw).twin = true;
+            } else { c.offers(what, foot, yaw); }
+        }
         let front = Vec3::new(q.x, y + facts.size.y.min(1.1), q.y) + corner + Vec3::new(toward.x, 0.0, toward.y) * (d * 0.4);
         if let Some(kind) = facts.holds
             && sort != Sort::Home {

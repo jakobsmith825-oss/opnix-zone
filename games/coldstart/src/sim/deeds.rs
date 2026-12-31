@@ -160,6 +160,8 @@ pub enum Doing {
     Board(IVec2, u16),
     Pour(u32),
     Pump(u32, (IVec2, u16)),
+    /// Something that was put up is taken down again: never by an accident, so it takes a moment.
+    TakeDown(IVec2, u32),
     /// What hangs on the magnet, and what is under the cross.
     Fish(Vec3),
     Dig(Vec3),
@@ -179,6 +181,7 @@ impl Doing {
             Doing::Raise(_) => "GETTING THEM UP".into(),
             Doing::Board(..) => "BOARDING IT UP".into(),
             Doing::Pour(_) | Doing::Pump(..) => "FILLING THE TANK".into(),
+            Doing::TakeDown(..) => "TAKING IT DOWN".into(),
             Doing::Fish(_) => "SOMETHING PULLS".into(),
             Doing::Dig(_) => "DIGGING".into(),
             Doing::Darts(_) => "THREE DARTS".into(),
@@ -199,7 +202,7 @@ impl Doing {
     fn seconds(self) -> f32 {
         match self {
             Doing::Lock(..) | Doing::Fish(_) => 2.6, Doing::Fix(..) => 2.2, Doing::Make(_) => 1.1, Doing::Mend(_) => 1.6, Doing::Tune => 7.0, Doing::Dig(_) => 2.4,
-            Doing::Raise(_) => GETS_UP, Doing::Board(..) => 0.65, Doing::Pour(_) => 1.4, Doing::Pump(..) => 1.8, Doing::Darts(_) => 1.8, Doing::Pool(_) => 0.9,
+            Doing::Raise(_) => GETS_UP, Doing::Board(..) => 0.65, Doing::TakeDown(..) => 1.2, Doing::Pour(_) => 1.4, Doing::Pump(..) => 1.8, Doing::Darts(_) => 1.8, Doing::Pool(_) => 0.9,
         }
     }
     /// What is heard of it while it goes on.
@@ -415,8 +418,9 @@ impl Game {
                 let s = self.places.shut(c, n);
                 let cost = board_price(!g.door);
                 let board = (s.boards < BOARDS).then(|| format!("BOARD IT UP ({} {} EACH)", cost.many, cost.what.name()));
-                let tap = if s.boards > 0 { "TAKE A BOARD OFF" } else if s.broken { if g.door { "THE DOOR IS GONE" } else { "THE GLASS IS GONE" } } else if s.open { "SHUT IT" } else { "OPEN IT" };
-                Some((tap.into(), board))
+                // Where nothing is left to open, boards are the one thing to do.
+                if s.broken && s.boards == 0 { return board.map(|b| (b, None)) }
+                Some((if s.boards > 0 { "TAKE A BOARD OFF" } else if s.open { "SHUT IT" } else { "OPEN IT" }.into(), board))
             }
             Thing::Station(s, at) => self.station_words(s, at).map(|w| (w, None)),
             Thing::Person(c, n) => Some((format!("TALK TO {}", self.places.made.get(&c)?.people.get(usize::from(n))?.name), None)),
@@ -464,8 +468,8 @@ impl Game {
         Some(match p.what {
             Works::Doorway => if p.on { "SHUT IT" } else { "OPEN IT" }, Works::Fire => if p.on { "COOK SOMETHING" } else { "LIGHT IT" }, Works::Lamp => if p.on { "PUT IT OUT" } else { "LIGHT IT" }, Works::Generator => if p.on { "STOP IT" } else { "START IT" },
             Works::Bench => "USE THE BENCH", Works::Cot => "LIE DOWN", Works::Chest => "OPEN IT", Works::Guitar => "PLAY THE GUITAR", Works::Radio => "ASK WHO IS OUT THERE", Works::Planter => "PICK WHAT IS RIPE", Works::Turret => "IT EATS LIGHT ROUNDS FROM A CHEST NEAR IT",
-            _ if p.health < p.what.facts().health * 0.98 => "IT HAS TAKEN SOME BLOWS",
-            _ => "SOUND AS A BELL",
+            // A wall is only looked at: there is nothing to press for.
+            _ => "",
         }.into())
     }
 
@@ -503,7 +507,7 @@ impl Game {
             Thing::Mate(who) => self.share_rounds(who),
             Thing::Gate(chunk, gate) => self.begin(Doing::Board(chunk, gate)),
             Thing::Placed(chunk, id) if self.places.changed.get(&chunk).and_then(|k| k.placed.iter().find(|p| p.id == id)).is_some_and(burns) => { self.ask(Ask::Toggle { chunk, id }); self.cue(Cue::Sizzle) }
-            Thing::Placed(chunk, id) => { self.ask(Ask::TakeDown { chunk, id }); self.cue(Cue::WoodBreak) }
+            Thing::Placed(chunk, id) => self.begin(Doing::TakeDown(chunk, id)),
             Thing::Drop(id) => self.swap_for(id),
             Thing::Touch(c, n) => self.touch_other((c, n)),
             _ => {}
@@ -540,7 +544,7 @@ impl Game {
             }
             Thing::Gate(chunk, gate) => {
                 let s = self.places.shut(chunk, gate);
-                if s.boards > 0 { self.ask(Ask::Unboard { chunk, gate }) } else if !s.broken { self.ask(Ask::Gate { chunk, gate }) }
+                if s.boards > 0 { self.ask(Ask::Unboard { chunk, gate }) } else if s.broken { self.begin(Doing::Board(chunk, gate)) } else { self.ask(Ask::Gate { chunk, gate }) }
             }
             Thing::Station(s, at) => self.at_station(s, at),
             Thing::Person(chunk, n) => self.talk(chunk, n),
@@ -811,6 +815,7 @@ impl Game {
                 let had = self.places.shut(chunk, gate).boards;
                 if self.boards_up(chunk, gate) && had + 1 < BOARDS { self.work = Some(Work { job, thing, t: 0.0, long: job.seconds(), from: self.hero.at, beat: 0.0 }) }
             }
+            Doing::TakeDown(chunk, id) => { self.ask(Ask::TakeDown { chunk, id }); self.cue(Cue::WoodBreak) }
             Doing::Pour(car) => self.pour(car),
             Doing::Pump(car, _) => { self.ask(Ask::Pump { car }); self.toast("A FULL TANK. GO ANYWHERE YOU LIKE."); self.cue(Cue::Good) }
             Doing::Fish(_) | Doing::Dig(_) => self.pastime_done(job, well),

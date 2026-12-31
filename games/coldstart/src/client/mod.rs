@@ -17,6 +17,7 @@ mod hud;
 mod icons;
 pub mod options;
 mod outline;
+mod tv;
 mod pages;
 mod pastimes;
 mod props;
@@ -373,7 +374,7 @@ pub fn run() {
     app.add_systems(Startup, (sky::set_up, scene::set_up, scene::set_up_headlights, fx::set_up, outline::set_up).chain());
     app.add_systems(PreUpdate, (dev::drive, film::drive).after(GatherInput)).add_plugins(film::FilmPlugin);
     app.add_systems(Update, (
-        (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, outline::mark, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, film_lamps, easel::hang).chain(), (sky::see, scene::shine, scene::headlights, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
+        (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, outline::mark, tv::tune, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, film_lamps, easel::hang).chain(), (sky::see, scene::shine, scene::headlights, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
     ).chain());
     app.run();
 }
@@ -1127,4 +1128,115 @@ fn leave(mut play: ResMut<Play>, mut closing: MessageReader<bevy::window::Window
     // Friends are told, rather than left to wonder.
     if closing.read().next().is_some() { play.go_home() }
     if std::mem::take(&mut play.quit) { leaves.write(oz_shell::Leave::Home); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::deeds::Doing;
+    use oz_input::hands::Device;
+
+    /// Somebody at a machine that shows so many pictures a second, with nothing but what they see and one button.
+    struct Sits { play: Play, o: Options, pad: bool, dt: f32, drawn: Vec<(f32, f32, f32, bool)> }
+    impl Sits {
+        fn new(pictures: f32, pad: bool, guest: bool) -> Self {
+            let mut play = Play::new();
+            // Whoever visits somebody has a needle of their own: the line may be as slow as it likes.
+            play.game = Some(if guest { Game::guest(5, 60.0, 1, Life::new("BO")) } else { Game::new(5, Life::new("AL")) });
+            play.on = true;
+            Self { play, o: Options::default(), pad, dt: 1.0 / pictures, drawn: Vec::new() }
+        }
+        fn game(&mut self) -> &mut Game { self.play.game.as_mut().unwrap() }
+        fn picture(&mut self, press: bool) {
+            let mut d = Devices { device: if self.pad { Device::Pad } else { Device::default() }, ..Devices::default() };
+            if press { d.press(self.o.binds.get(Do::Use, if self.pad { oz_input::hands::map::Slot::Pad } else { oz_input::hands::map::Slot::Keys }).unwrap()) }
+            let new = to_body(&d, &self.o, self.play.game.as_ref().unwrap());
+            self.play.ask = then(self.play.ask, new);
+            self.play.go_on(self.dt);
+            if let Some(t) = &self.play.game.as_ref().unwrap().task { self.drawn.push((t.needle, t.spot, t.room, t.rests > 0.0)) }
+        }
+        /// What is on the screen while so many newer pictures are still on their way to it.
+        fn sees(&self, late: usize) -> Option<(f32, f32, f32, bool)> { self.drawn.len().checked_sub(1 + late).map(|n| self.drawn[n]) }
+        fn begins(&mut self) { self.drawn.clear(); self.game().begin(Doing::Lock(IVec2::ZERO, u16::MAX)); assert!(self.game().task.is_some()); }
+        fn score(&self) -> Option<(u8, u8)> { self.play.game.as_ref().unwrap().task.as_ref().map(|t| (t.hits, t.misses)) }
+    }
+
+    /// Whoever presses while the drawn needle is on the drawn mark hits: always, on any machine, and with any device.
+    #[test]
+    fn a_press_on_the_mark_is_a_hit_at_any_rate_of_pictures() {
+        for pictures in [20.0, 30.0, 47.0, 60.0, 144.0, 240.0] {
+            for (pad, guest) in [(false, false), (true, false), (true, true)] {
+                for late in 0..=1 {
+                    // Early on the mark, late on it, and in between.
+                    for want in [-0.98_f32, -0.5, 0.0, 0.6, 0.98] {
+                        let mut s = Sits::new(pictures, pad, guest);
+                        s.begins();
+                        let (mut n, mut waits) = (0, 0);
+                        while let Some((_, misses)) = s.score() {
+                            assert_eq!(misses, 0, "{pictures} a second, pad {pad}, guest {guest}, {late} late, at {want} of the mark");
+                            let press = waits == 0 && s.sees(late).is_some_and(|(needle, spot, room, rests)| {
+                                let off = (needle - spot) / (room / 2.0);
+                                !rests && off.abs() <= 1.0 && (off - want).abs() < 0.35
+                            });
+                            waits = if press { 8 } else if waits > 0 { waits - 1 } else { 0 };
+                            s.picture(press);
+                            n += 1;
+                            assert!(n < 9000, "it never ends");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Somebody who sees it, and presses a fifth of a second later, a little sooner or later each time.
+    #[test]
+    fn a_human_hand_wins_it_most_of_the_time() {
+        const REACTS: f32 = 0.2;
+        const SCATTER: f32 = 0.05;
+        let mut rng = oz_core::rng::Rng::new(9);
+        for pictures in [20.0, 30.0, 60.0, 144.0] {
+            let (mut hits, mut misses, mut longest) = (0_u32, 0_u32, 0.0_f32);
+            for _ in 0..40 {
+                let mut s = Sits::new(pictures, true, false);
+                s.begins();
+                let (mut presses_in, mut last, mut took): (Option<f32>, _, _) = (None, (0, 0), 0.0);
+                while let Some(now) = s.score() {
+                    last = now;
+                    let press = presses_in.is_some_and(|t| t <= 0.0);
+                    if press { presses_in = None }
+                    s.picture(press);
+                    took += s.dt;
+                    if let Some(t) = &mut presses_in { *t -= s.dt }
+                    // Seen going onto the mark: the thumb is on its way.
+                    let on = |v: Option<(f32, f32, f32, bool)>| v.is_some_and(|(needle, spot, room, rests)| !rests && (needle - spot).abs() < room / 2.0);
+                    if presses_in.is_none() && !press && on(s.sees(1)) && !on(s.sees(2)) { presses_in = Some(REACTS + (rng.unit() + rng.unit() + rng.unit() - 1.5) * 2.0 * SCATTER) }
+                    assert!(took < 60.0, "it never ends");
+                }
+                // The last hit ends it.
+                hits += u32::from(last.0);
+                misses += u32::from(last.1);
+                longest = longest.max(took);
+            }
+            println!("{pictures} a second: {hits} hits, {misses} misses, {longest:.1} s at most");
+            assert!(misses * 9 < hits, "{pictures} a second: {hits} hits and {misses} misses");
+            assert!(longest < 15.0);
+        }
+    }
+
+    /// Nothing is done by holding: a button that stays down for two seconds does what one press does, and the hands ask for nothing else.
+    #[test]
+    fn a_button_that_stays_down_is_one_press() {
+        let mut s = Sits::new(60.0, false, false);
+        let mut d = Devices::default();
+        let mut seen = 0;
+        for n in 0..120 {
+            let bind = |a| s.o.binds.get(a, oz_input::hands::map::Slot::Keys).unwrap();
+            let all = [bind(Do::Use), bind(Do::Other)];
+            if n == 0 { for b in all { d.press(b) } } else { d = Devices::default(); for b in all { d.hold(b) } }
+            let i = to_body(&d, &s.o, s.play.game.as_mut().unwrap());
+            seen += u32::from(i.tap) + u32::from(i.other);
+        }
+        assert_eq!(seen, 2);
+    }
 }

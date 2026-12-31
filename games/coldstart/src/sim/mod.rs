@@ -32,6 +32,7 @@ pub mod places;
 pub mod secrets;
 pub mod shown;
 pub mod sights;
+pub mod shows;
 pub mod smith;
 pub mod story;
 mod swaps;
