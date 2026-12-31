@@ -30,6 +30,7 @@ Showing them, quickly:
 And:
 * [`speaker`] - what `oz_sound` makes, to the ears.
 * [`files`], [`clipboard`] - what is the user's.
+* [`cost`] - what each system takes, for whoever makes it quicker.
 * [`capture`] - pictures and timings. Where a frame goes: `oz_shell`'s feature `profile`.
 
 
@@ -311,6 +312,27 @@ pub fn clean(text: &str) -> String
 Pasted text on one line: no surrounding whitespace, inner line breaks dropped.
 
 
+## `oz_engine::cost`
+
+[`oz_core::cost`] for systems: [`timed`] around one, and what it takes is counted under a name.
+
+```rust
+pub struct Timed(&'static str);
+```
+
+See [`timed`].
+
+```rust
+pub fn timed<M, S: IntoSystem<(), (), M>>(
+    name: &'static str,
+    system: S,
+) -> IntoAdapterSystem<Timed, S>
+```
+
+A system whose time is counted, for as long as somebody watches. What its commands take when they are
+carried out is not in it.
+
+
 ## `oz_engine::eye`
 
 A camera for the world that looks after itself. Spawn [`WorldEye`] and turn it as you like:
@@ -410,6 +432,64 @@ pub struct Fine { /* private fields */ }
 The versions of one thing, finest first.
 
 ```rust
+pub struct Waits { /* private fields */ }
+```
+
+The versions of one thing that nobody else wears, finest first. They stay here, and are given to the graphics card
+one at a time, when they are first wanted: what comes into sight far off is a few triangles, and what is never gone
+near to costs nothing but its place in memory. Spawn it with an [`Aabb`], and without a [`Mesh3d`].
+
+* `pub fn new(mesh: Mesh, most: usize) -> Option<(Self, Aabb)>` - For a mesh, with its box and up to `most` coarser versions of it. Takes a while: it is for other threads.
+
+```rust
+pub struct Gives {
+    pub bytes: usize,
+    /// How many wanted a version and had to wait, when it was last asked.
+    pub waiting: usize,
+}
+```
+
+How many bytes of [`Waits`] are given to the graphics card in one picture: a little at a time, so that no picture
+waits for land that is still far off. The nearest goes first.
+
+```rust
+pub const GIVES: usize = 1_000_000;
+```
+
+A sixtieth of what a slow machine's bus carries in a second is a hundred times this.
+
+```rust
+pub fn bytes(mesh: &Mesh) -> usize
+```
+
+What a mesh takes on the graphics card, in bytes.
+
+```rust
+pub fn give(
+    mut commands: Commands,
+    eye: Res<Looked>,
+    mut gives: ResMut<Gives>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut turn: Local<u32>,
+    mut asks: Local<Vec<(f32, Entity, usize)>>,
+    mut all: Query<
+        (
+            Entity,
+            &GlobalTransform,
+            &Aabb,
+            &mut RenderLayers,
+            &mut Waits,
+            Option<&Reach>,
+            Option<&AtMost>,
+        ),
+        Without<Elsewhere>,
+    >,
+)
+```
+
+Gives each of those that [`Waits`] the version it needs from here, as far as there is room for it in this picture.
+
+```rust
 pub struct AtMost(pub usize);
 ```
 
@@ -462,7 +542,10 @@ pub fn make(
     mut commands: Commands,
     mut works: ResMut<Works>,
     mut meshes: ResMut<Assets<Mesh>>,
-    fresh: Query<(Entity, &Mesh3d), (Without<Fine>, Without<AsItIs>)>,
+    fresh: Query<
+        (Entity, &Mesh3d, Option<&AtMost>),
+        (Without<Fine>, Without<AsItIs>, Without<Waits>),
+    >,
     all: Query<&Fine>,
     mut since: Local<u32>,
 )
@@ -486,7 +569,7 @@ pub fn choose(
             Option<&AtMost>,
             Option<&Closely>,
         ),
-        (Without<Camera>, Without<Elsewhere>),
+        (Without<Camera>, Without<Elsewhere>, Without<Waits>),
     >,
 )
 ```
@@ -613,6 +696,7 @@ How much is worth drawing just now: nought is least and two is most.
 
 * `pub fn at(level: usize) -> Self` - One that begins there.
 * `pub fn screens<'a>(&mut self, all: impl Iterator<Item = &'a Monitor>)` - A screen that shows fifty pictures a second is not a machine that cannot keep up.
+* `pub fn rest(&mut self)` - Forgets how it went of late: something was loaded, which says nothing of what can be drawn.
 * `pub fn coarser(&self) -> u32`
 * `pub fn lights(&self) -> usize`
 * `pub fn moon_shadows(&self) -> bool`
@@ -686,6 +770,7 @@ pub struct Picture {
 Everything there is to show. All of it belongs to the game; this only puts it on the screen.
 
 * `pub fn lay(&mut self, wide: u32, data: &[u8])` - Lays a sheet of straight-alpha sRGB pixels, `wide` across, over the world. Only the rows that are not as they were are sent to the graphics card; a sheet that is the same costs nothing at all.
+* `pub fn sends(&self) -> usize` - Bytes the last sheet sent to the graphics card, if it was laid just now.
 
 ```rust
 pub fn target_image(width: u32, height: u32) -> Image
@@ -1235,6 +1320,8 @@ pub struct EnginePlugin {
     /// Waits for the screen, so that no picture is torn.
     pub vsync: bool,
     pub fullscreen: bool,
+    /// No window is opened and nothing is drawn: to measure or to test what else there is.
+    pub unseen: bool,
     /// Where else what is logged should go.
     pub log: fn(&mut App) -> Option<BoxedLayer>,
 }
