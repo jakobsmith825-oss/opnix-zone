@@ -125,6 +125,8 @@ pub(super) fn stride(phase: f32, pace: f32, mut s: Stance, arms: f32) -> Stance 
 
 /// How far one goes from what is done with by the road before it is taken away, in metres.
 const LEFT_BEHIND: f32 = 45.0;
+/// How near another may come before what is left there makes room for it, in metres.
+const ROOM: f32 = 5.0;
 /// How far to the side of where one looks somebody by the road still is seen, as a cosine.
 const LOOKED_AT: f32 = 0.55;
 
@@ -661,6 +663,8 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         if let Some(o) = now { *e = *o }
         // One that nobody answered goes with its hour; one that is over stays a while.
         let still = (now.is_some() || matches!(e.stage, Stage::Over(_))) && stays(e, eye.at, looks);
+        // The next one needs the room.
+        let still = still && !(now.is_none() && game.events.iter().any(|o| o.at.distance(e.at) < ROOM));
         *k = (*k + if still { dt } else { -dt } / PROP_EASES).clamp(0.0, 1.0);
         if !still && *k > 0.0 { fx.dust(e.at + Vec3::Y * 0.2, 0.3, dt * 40.0) }
     }
