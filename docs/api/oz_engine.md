@@ -48,6 +48,7 @@ Accumulates painted primitives into one vertex-coloured mesh.
 
 * `pub fn is_empty(&self) -> bool`
 * `pub fn corner(&mut self, at: Vec3, normal: Vec3, paint: Paint, tint: f32)` - One corner as it is, for whoever shapes a mesh by hand: every three make a triangle, wound counter-clockwise from the front. `tint` darkens or lightens the paint.
+* `pub fn corner_on(&mut self, at: Vec3, normal: Vec3, paint: Paint, tint: f32, surface: Surface)` - The same in the colour of a paint, but made of something else than it usually is.
 * `pub fn build(self) -> Mesh`
 * `pub fn build_parts(self) -> Vec<Mesh>` - A thing as big as a house, in several pieces (see [`crate::lod::split`]).
 
@@ -1038,7 +1039,8 @@ also carries its surface in its first UV channel (`x` = array layer, `y` = tiles
 metre, see [`surface_uv`]); the shader (`surfaces.wesl`) projects that layer onto the
 geometry in world space from all three axes and blends by the normal, so boxes, hulls
 and terrain need no unwrapping. The paint stays the colour, the texture adds the
-brickwork, the rust and the relief. Layer 0 is plain: no texture.
+brickwork, the rust and the relief. Layer 0 is plain: no texture. A quarter over the number of the
+layer says that it may be laid down in shifted patches, for what would show that it repeats.
 
 What moves is drawn with [`Surfaces::moving`] instead: the same, laid on in the thing's own
 space. With the other one the texture stays where it is while the thing goes through it.
@@ -1079,6 +1081,12 @@ pub fn surface_uv(paint: Paint) -> [f32; 2]
 ```
 
 UV that selects `paint`'s surface for a vertex (see the module docs).
+
+```rust
+pub fn uv_of(surface: Surface) -> [f32; 2]
+```
+
+UV that selects a surface whatever the paint is.
 
 ```rust
 pub fn ground_uv(layout: oz_core::worldgen::Layout) -> [f32; 2]

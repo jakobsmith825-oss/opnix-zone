@@ -3,7 +3,7 @@
 
 use crate::sim::{chunk::{Chunk, Ribbon, Scenery, Stand}, world::{CELL, SIDE}};
 use bevy::{math::Affine3A, prelude::*};
-use oz_core::{model::{BlockModel, Paint, Part, Shape}, noise::{fbm, hash3}, rng::Rng};
+use oz_core::{model::{BlockModel, Paint, Part, Shape}, noise::{fbm, hash3}, rng::Rng, texture::Surface};
 use oz_engine::art::MeshBuilder;
 use std::f32::consts::TAU;
 
@@ -17,10 +17,14 @@ pub struct Built {
 /// Sides of what is round.
 const ROUND: usize = 9;
 
-fn quad(m: &mut MeshBuilder, [a, b, c, d]: [Vec3; 4], paint: Paint, tints: [f32; 2]) {
+fn quad(m: &mut MeshBuilder, all: [Vec3; 4], paint: Paint, tints: [f32; 2]) {
+    quad_on(m, all, paint, tints, paint.surface());
+}
+
+fn quad_on(m: &mut MeshBuilder, [a, b, c, d]: [Vec3; 4], paint: Paint, tints: [f32; 2], surface: Surface) {
     let n = (b - a).cross(c - a).normalize_or_zero();
     for (p, t) in [(a, tints[0]), (b, tints[0]), (c, tints[1]), (a, tints[0]), (c, tints[1]), (d, tints[1])] {
-        m.corner(p, n, paint, t);
+        m.corner_on(p, n, paint, t, surface);
     }
 }
 
@@ -87,7 +91,8 @@ impl Built {
             // Old asphalt is in patches, and the edges of it have gone.
             let n = |q: Vec3| 0.82 + 0.34 * (0.5 + 0.5 * fbm(5, (q.x + corner.x) / 7.0, (q.z + corner.z) / 7.0, 2));
             let (t0, t1) = (n(p[i]), n(p[i + 1]));
-            quad(self.of(r.paint), [p[i] - a, p[i] + a, p[i + 1] + b, p[i + 1] - b], r.paint, [t0, t1]);
+            let surface = if r.paint == Paint::Dark { Surface::Asphalt } else { r.paint.surface() };
+            quad_on(self.of(r.paint), [p[i] - a, p[i] + a, p[i + 1] + b, p[i + 1] - b], r.paint, [t0, t1], surface);
             if r.line && i % 2 == 0 && hash3((p[i].x + corner.x) as i32, 3, (p[i].z + corner.z) as i32) > 0.22 {
                 let (a, b, y) = (a * 0.022, b * 0.022, Vec3::Y * 0.012);
                 let q = p[i].lerp(p[i + 1], 0.75);
@@ -114,6 +119,51 @@ fn tri(m: &mut MeshBuilder, [a, b, c]: [Vec3; 3], paint: Paint, tint: f32) {
     }
 }
 
+/// The rules call the ice of a lake [`Paint::Haze`]; seen it is this blue, and so dark.
+const ICE: (Paint, f32) = (Paint::Blue, 0.34);
+/// Metres: up to here the ice goes at its edge, and from there up to here lies the snow the wind swept off it.
+const ICE_ENDS: f32 = -2.57;
+const RIM_ENDS: f32 = -2.05;
+/// What is lower than this touches a lake: they are frozen at -2.6.
+const LAKE: f32 = -2.55;
+/// How much whiter the snow along a lake is.
+const RIM_TINT: f32 = 1.25;
+
+/// A corner of the ground: where, how it lies, and how light it is.
+type Corner = (Vec3, Vec3, f32);
+
+/// The part of a flat piece that is above a height, or below it.
+fn cut(all: &[Corner], height: f32, above: bool) -> Vec<Corner> {
+    let over = |c: &Corner| if above { c.0.y - height } else { height - c.0.y };
+    let mut out = Vec::new();
+    for (i, a) in all.iter().enumerate() {
+        let b = &all[(i + 1) % all.len()];
+        let (oa, ob) = (over(a), over(b));
+        if oa >= 0.0 { out.push(*a) }
+        if (oa > 0.0 && ob < 0.0) || (oa < 0.0 && ob > 0.0) {
+            // Always from the lower end, so that two pieces that share an edge cut it at the same place.
+            let (lo, hi) = if a.0.y < b.0.y { (a, b) } else { (b, a) };
+            let k = (height - lo.0.y) / (hi.0.y - lo.0.y);
+            out.push((lo.0.lerp(hi.0, k), lo.1.lerp(hi.1, k).normalize(), lo.2 + (hi.2 - lo.2) * k));
+        }
+    }
+    out
+}
+
+/// A piece of the shore: ice, the snow along it, and the land it belongs to.
+fn shore(m: &mut MeshBuilder, t: [Corner; 3], land: Paint) {
+    let snow = cut(&t, ICE_ENDS, true);
+    for (piece, paint, tint, surface) in [
+        (cut(&t, ICE_ENDS, false), ICE.0, ICE.1, Surface::Ice),
+        (cut(&snow, RIM_ENDS, false), Paint::Snow, RIM_TINT, Surface::Snow),
+        (cut(&snow, RIM_ENDS, true), land, 1.0, land.surface()),
+    ] {
+        for i in 1..piece.len().max(2) - 1 {
+            for c in [piece[0], piece[i], piece[i + 1]] { m.corner_on(c.0, c.1, paint, c.2 * tint, surface) }
+        }
+    }
+}
+
 /// The ground of a chunk, and the roads on it.
 pub fn ground(c: &Chunk) -> Built {
     let mut b = Built::default();
@@ -128,12 +178,16 @@ pub fn ground(c: &Chunk) -> Built {
             let paint = c.ground[k * (SIDE - 1) + i];
             let shade = |i: usize, k: usize| {
                 let p = corner + at(i, k);
-                let n = 0.55 + 0.45 * (0.5 + 0.5 * fbm(77, p.x / 9.0, p.z / 9.0, 3));
-                if paint == Paint::Haze { 0.45 + 0.4 * n } else { n }
+                0.55 + 0.45 * (0.5 + 0.5 * fbm(77, p.x / 9.0, p.z / 9.0, 3))
             };
+            let ice = paint == Paint::Haze;
+            let wet = !ice && [(i, k), (i + 1, k), (i, k + 1), (i + 1, k + 1)].iter().any(|(i, k)| c.heights[k * SIDE + i] < LAKE);
             for t in [[(i, k), (i, k + 1), (i + 1, k)], [(i + 1, k + 1), (i + 1, k), (i, k + 1)]] {
-                for (i, k) in t {
-                    b.lit.corner(at(i, k), normal(i, k), paint, shade(i, k));
+                let corners = t.map(|(i, k)| (at(i, k), normal(i, k), shade(i, k)));
+                if wet { shore(&mut b.lit, corners, paint); continue }
+                let (paint, tint, surface) = if ice { (ICE.0, ICE.1, Surface::Ice) } else { (paint, 1.0, paint.surface()) };
+                for (at, n, light) in corners {
+                    b.lit.corner_on(at, n, paint, light * tint, surface);
                 }
             }
         }
@@ -291,5 +345,17 @@ mod tests {
             if missed * 200 >= seen || air * 40 >= seen { wrong.push(format!("{kind:?}: {seen} lines meet it, {missed} of them go through, and {air} more hit air")) }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn a_shore_is_all_there_and_nothing_of_it_twice() {
+        let area = |all: &[Corner]| (1..all.len().max(2) - 1).map(|i| (all[i].0 - all[0].0).cross(all[i + 1].0 - all[0].0).length() / 2.0).sum::<f32>();
+        for (a, b, c) in [(-2.6, -2.6, -1.0), (-2.6, 0.5, 1.0), (-2.6, -2.6, -2.58), (-2.6, -2.3, -2.1), (-2.0, -1.0, 0.0)] {
+            let t = [(Vec3::new(0.0, a, 0.0), Vec3::Y, 1.0), (Vec3::new(0.0, b, 2.0), Vec3::Y, 1.0), (Vec3::new(2.0, c, 0.0), Vec3::Y, 1.0)];
+            let snow = cut(&t, ICE_ENDS, true);
+            let parts = [cut(&t, ICE_ENDS, false), cut(&snow, RIM_ENDS, false), cut(&snow, RIM_ENDS, true)];
+            let sum: f32 = parts.iter().map(|p| area(p)).sum();
+            assert!((sum - area(&t)).abs() < 0.001, "{a} {b} {c}: {sum} of {}", area(&t));
+        }
     }
 }

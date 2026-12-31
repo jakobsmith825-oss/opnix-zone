@@ -6,7 +6,8 @@
 //! metre, see [`surface_uv`]); the shader (`surfaces.wesl`) projects that layer onto the
 //! geometry in world space from all three axes and blends by the normal, so boxes, hulls
 //! and terrain need no unwrapping. The paint stays the colour, the texture adds the
-//! brickwork, the rust and the relief. Layer 0 is plain: no texture.
+//! brickwork, the rust and the relief. Layer 0 is plain: no texture. A quarter over the number of the
+//! layer says that it may be laid down in shifted patches, for what would show that it repeats.
 //!
 //! What moves is drawn with [`Surfaces::moving`] instead: the same, laid on in the thing's own
 //! space. With the other one the texture stays where it is while the thing goes through it.
@@ -70,8 +71,16 @@ impl Surfaces {
 
 /// UV that selects `paint`'s surface for a vertex (see the module docs).
 pub fn surface_uv(paint: Paint) -> [f32; 2] {
-    let surface = paint.surface();
-    [surface.layer() as f32, 1.0 / surface.tile()]
+    uv_of(paint.surface())
+}
+
+/// Added to the layer of what may lie anywhere (see [`Surface::loose`]): the shader shifts it from patch to
+/// patch, so that no wall has the same stain on each of its panels.
+const LOOSE: f32 = 0.25;
+
+/// UV that selects a surface whatever the paint is.
+pub fn uv_of(surface: Surface) -> [f32; 2] {
+    [surface.layer() as f32 + if surface.loose() { LOOSE } else { 0.0 }, 1.0 / surface.tile()]
 }
 
 /// UV for a terrain vertex: rippled sand in the desert, earth everywhere else.
@@ -146,6 +155,18 @@ fn setup_surfaces(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_shader_can_be_read() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut read = 0;
+        for file in std::fs::read_dir(folder).unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "wesl")) {
+            let text = std::fs::read_to_string(&file).unwrap();
+            if let Err(wrong) = text.parse::<wgsl_parse::syntax::TranslationUnit>() { panic!("{}: {wrong}", file.display()) }
+            read += 1;
+        }
+        assert!(read > 3);
+    }
 
     #[test]
     fn the_arrays_hold_every_surface_and_every_mip() {

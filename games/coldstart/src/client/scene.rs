@@ -135,6 +135,9 @@ pub fn build(mut commands: Commands, mut play: ResMut<Play>, eye: Res<Eye>, wort
     }
 }
 
+/// How large a lamp is to what stands right beside it, in metres.
+const LAMP_WIDE: f32 = 1.1;
+
 /// How much one lamp of power 1 gives, in lumens.
 const LUMENS: f32 = 1_500_000.0;
 
@@ -186,6 +189,8 @@ pub fn shine(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>,
                 light.color = Color::linear_rgb(s.rgb[0], s.rgb[1], s.rgb[2]);
                 light.intensity = LUMENS * s.power * k;
                 light.range = s.reach;
+                // One that is held is close to what it lights; any other must not burn it out.
+                light.radius = if s.reach <= CLOSE { 0.1 } else { LAMP_WIDE };
             }
             None => light.intensity = 0.0,
         }

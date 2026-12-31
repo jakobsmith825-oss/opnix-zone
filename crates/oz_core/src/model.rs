@@ -179,7 +179,7 @@ impl Paint {
             Paint::Linen | Paint::Petrol | Paint::Ochre | Paint::Rose => S::Fabric,
             Paint::Porcelain => S::Enamel,
             Paint::Ivory | Paint::Sage | Paint::Blush | Paint::Haze => S::Paper,
-            Paint::Snow => S::Sand,
+            Paint::Snow => S::Snow,
             Paint::Flesh => S::Corroded,
             Paint::Spines => S::Planks,
             Paint::Awning => S::Fabric,

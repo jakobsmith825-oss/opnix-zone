@@ -559,6 +559,30 @@ struct Gait { glide: glide::Glide, step: f32, stride: f32, shake: f32, land: f32
 
 /// Metres off at which the lamp on one's head is as bright as it gets.
 const LAMP_WHOLE: f32 = 9.0;
+/// Where it looks for a wall, off the middle, in radians: one way alone would jump at every edge.
+const LAMP_LOOKS: [(f32, f32); 5] = [(0.0, 0.0), (0.15, 0.0), (-0.15, 0.0), (0.0, 0.15), (0.0, -0.15)];
+/// How much more light than from there lies on a wall right in front of one, and on somebody: they have to
+/// stand out from what is behind them, and their colours have to be seen.
+const LAMP_MORE: (f32, f32) = (1.5, 3.0);
+/// Cosine of how far off the middle somebody stands in the full light of it, and in none.
+const LAMP_CONE: (f32, f32) = (0.96, 0.82);
+
+/// How bright the lamp on one's head burns: whatever is near, wall or body, is not to burn out white.
+fn lamp_burns(game: &Game, at: Vec3, yaw: f32, pitch: f32) -> f32 {
+    let look = crate::sim::body::look;
+    let far = LAMP_LOOKS.iter().map(|(y, p)| game.places.ray(at, look(yaw + y, pitch + p), LAMP_WHOLE).map_or(LAMP_WHOLE, |r| r.far)).sum::<f32>() / LAMP_LOOKS.len() as f32;
+    let ahead = look(yaw, pitch);
+    let foes = game.foes.iter().map(|f| (f.at, f.kind.facts().tall, f.kind.facts().wide));
+    let mates = game.mates.iter().map(|m| (m.at, 1.8, 0.35));
+    foes.chain(mates).filter(|b| b.0.distance(at) < LAMP_WHOLE + b.1).fold(sky::lamp_for(far, LAMP_WHOLE, LAMP_MORE.0), |burns, (feet, tall, wide)| {
+        // The part of them that is nearest to the middle of the light.
+        let long = ahead.dot(feet + Vec3::Y * tall / 2.0 - at).max(0.0);
+        let to = Vec3::new(feet.x, (at.y + ahead.y * long).clamp(feet.y, feet.y + tall), feet.z) - at;
+        let off = to.length();
+        let lit = oz_core::noise::smooth(((to.dot(ahead) / off.max(0.01) - LAMP_CONE.1) / (LAMP_CONE.0 - LAMP_CONE.1)).clamp(0.0, 1.0));
+        burns + (sky::lamp_for((off - wide).max(0.0), LAMP_WHOLE, LAMP_MORE.1).min(burns) - burns) * lit
+    })
+}
 /// Metres behind a car the eye is, from outside, and over it.
 const BEHIND: (f32, f32) = (6.4, 2.3);
 /// How much of a car's tilt the head of whoever sits in it takes on: along, and across.
@@ -624,8 +648,8 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     let (yaw, pitch) = (play.look.x + ridden.map_or(0.0, |(c, l)| crate::sim::foe::turn(c.yaw, l.yaw)), play.look.y);
     // A swing takes the head a little of the way with it.
     (eye.yaw, eye.pitch) = (yaw - feel.carry.x * shake, pitch + g.punch + feel.carry.y * shake);
-    let wants = if game.hero.lamp && game.hero.seat.is_none() { let far = game.places.ray(at, crate::sim::body::look(yaw, pitch), LAMP_WHOLE).map_or(LAMP_WHOLE, |r| r.far); (far / LAMP_WHOLE).powf(1.4).max(0.03) } else { 0.0 };
-    play.head_lamp += (wants - play.head_lamp) * ease(7.0);
+    let wants = if game.hero.lamp && game.hero.seat.is_none() { lamp_burns(game, at, yaw, pitch) } else { 0.0 };
+    play.head_lamp += (wants - play.head_lamp) * ease(5.0);
     g.rush += (ridden.map_or(0.0, |(c, _)| (c.pace().abs() * 0.35).min(9.0)) - g.rush) * ease(4.0);
     fov += g.rush;
     if let Some((c, lies)) = ridden {

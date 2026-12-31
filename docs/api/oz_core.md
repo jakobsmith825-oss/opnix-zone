@@ -3289,14 +3289,19 @@ pub enum Surface {
     Enamel,
     /// Papered or painted walls: a faint stripe.
     Paper,
+    /// Snow that lies: soft hollows, a crust the wind left, single grains that glitter.
+    Snow,
+    /// The ice of a lake: dark and glassy, with white cracks through it.
+    Ice,
 }
 ```
 
 A kind of finish. Layer 0 ([`Surface::Plain`]) means "no texture".
 
-* `pub const ALL: [Surface; 24]`
+* `pub const ALL: [Surface; 26]`
 * `pub fn layer(self) -> u32` - Its layer in the texture array.
 * `pub fn tile(self) -> f32` - Metres one tile of the texture covers.
+* `pub fn loose(self) -> bool` - It has no courses, boards or seams: pieces of it may lie anywhere, so that no two places have the same stain. What is laid in rows has to stay in them.
 
 ```rust
 pub struct SurfaceMaps {

@@ -4675,6 +4675,7 @@ dependencies = [
  "oz_shell",
  "oz_sound",
  "ttf-parser",
+ "wgsl-parse",
 ]
 
 [[package]]
