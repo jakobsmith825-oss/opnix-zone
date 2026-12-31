@@ -31,7 +31,7 @@ cargo run --release -p coldstart
   before anything is done. Parts are found, bought, made at a bench and traded, and none is ever used up.
 * **Sixty of them, and each has its way.** Every one is introduced when you first see it, with a
   hint. The nesting doll has two more in it. The janitor gets up again unless it was steel or the
-  head. Wallflowers come only while nobody looks; others only while you do. Shoot the gasman while
+  head. Wallflowers come only while you look; others only while nobody does. Shoot the gasman while
   he stands among his friends.
 * **Nobody appears out of nothing.** They are there before you look, or they claw their way out of the
   ground, come down out of the dark or jump out of something, and have to finish that before they can touch you.
@@ -101,6 +101,7 @@ For whoever works on it: `COLDSTART_SHOW=<scene> OPNIX_SHOT=<file.png>` sets up 
 picture and closes (`src/client/dev.rs` lists them: `fight`, `juice`, `night`, `map`, `trade` and
 so on; `at:x,z,yaw,pitch` is any place, `more:x,z,yaw,pitch,0` to `5` the later creatures six at a
 time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n` a special night, `pit`,
+`road:x,z,yaw,pitch,n,metres` the n-th happening by the road,
 `play:x,z,yaw,pitch,n` what is played: 1 a race, 2 the range, 3 a mast, 4 a vault, 5 a gesture, 6 dice, 7 something buried, 8 the wheel;
 `tale:x,z,yaw,pitch,n` a scene of the long story). `OPNIX_FRAMES=60,90,120` takes several,
 `COLDSTART_KEYS=DOWN,PAD_SOUTH,RIGHT` goes through a page as a hand would (try it with `smith`, `trade` or
@@ -126,6 +127,11 @@ answered well, badly and not at all, and prints a table (`JOB=` plays one line o
 they do). `tests/outside.rs` does the races, vaults, nights, sieges and everybody great.
 `COLDSTART_SHOW=event:n,every,turn,x,z,far,yaw,clock` shows them one after another, each for so many frames, the
 meetings after the happenings; with a turn from 0 on the key is pressed.
+
+Whatever flies, looks or strikes asks `Game::line`, `Game::sees` or `Game::between` (`src/sim/cover.rs`) what is
+in its way: they know cars and the train too, where `Places::ray` and `Places::sees` know only what stands
+still. What goes off calls `Game::breaks`, so that glass, doors, walls and cars near it feel it.
+`tests/sense.rs` holds what stops what, and that hiding, fires, fuel and turrets do what is said of them.
 
 `tests/loose.rs` plays too: it runs into everything in many worlds, and nobody may get stuck or end up
 inside a wall, and what is seen must be hard.

@@ -110,7 +110,7 @@ impl Event {
     }
     /// How it makes itself heard while it waits.
     pub fn cue(&self) -> Cue {
-        match self.facts().prop { Prop::Phone => Cue::Phone, Prop::Pinned => Cue::Scream, _ => Cue::Bell }
+        self.facts().cue()
     }
 }
 
@@ -305,7 +305,10 @@ impl Game {
         if hunters as f32 >= most { return }
         // Who cannot be seen is not found by many.
         let many = (1.0 + level * 0.14 + 0.8 * (self.players() - 1) as f32) * (0.6 + 1.3 * seen) * f.many;
+        let before = self.foes.len();
         self.wave(at, (many.round() as usize).clamp(1, 9), 42.0, 70.0);
+        // They know that somebody is about here. Where, the light and the noise say.
+        for i in before..self.foes.len() { let to = self.guess(at, seen); self.foes[i].mind.goal = Some(to) }
     }
 
     /// What sort of night this day ends in.
@@ -390,7 +393,8 @@ impl Game {
     /// One of the [`HAPPENINGS`] that `fits`, near somebody who goes this way: which, if there was room.
     pub(super) fn happen(&mut self, at: Vec3, vel: Vec3, fits: impl Fn(usize) -> bool) -> Option<usize> {
         let (spot, road) = self.event_spot(at, vel)?;
-        let what = (0..DRAWS).map(|_| pick(road, self.rng.unit())).find(|w| fits(*w))?;
+        let curfew = self.phase().curfew();
+        let what = (0..DRAWS).map(|_| pick(road, self.rng.unit())).find(|w| fits(*w) && (!HAPPENINGS[*w].night || curfew))?;
         self.begin_event(what, spot, None);
         Some(what)
     }
@@ -590,7 +594,7 @@ impl Game {
         }
         self.worth_telling(e.at);
         let level = level_at(xz(e.at));
-        let words = turned(e.turn);
+        let words = turned(e.turn, e.facts().prop);
         let mut words = words[self.rng.below(words.len())].to_string();
         let mut stage = Stage::Over(5.0);
         let at = e.at;
@@ -658,9 +662,10 @@ impl Game {
             Turn::Follows => {
                 let friends = self.foes.iter().filter(|f| f.side == Side::Friend).count();
                 if friends >= 2 { words = "YOU HAVE ENOUGH TO LOOK AFTER. TAKE THIS INSTEAD.".into(); self.reward(at, 1, Rare::Good) } else {
-                    let dog = matches!(e.facts().prop, crate::data::happenings::Prop::Cage) || self.rng.chance(0.3);
+                    let dog = matches!(e.facts().prop, Prop::Cage) || self.rng.chance(0.3);
                     let mut rng = self.rng.fork();
                     let name = crate::data::names::someone(&mut rng);
+                    if dog { words = "IT SEEMS YOU HAVE A FRIEND.".into() }
                     let name = if dog { name.split(' ').next().unwrap_or("PATCH").to_string() } else { name };
                     self.befriend(name, if dog { Kind::Hound } else { Kind::Usher }, level.max(self.party_level()), at);
                 }
@@ -696,7 +701,7 @@ impl Game {
                 if self.quests.len() >= super::story::MOST_QUESTS { words = "COME BACK WHEN YOU ARE LESS BUSY. TAKE THIS.".into(); self.reward(at, 1, Rare::Good) } else { self.settle(who, Ask::Accept { quest }) }
             }
             Turn::Wheels => {
-                let kind = if e.facts().name.contains("BIKE") { CarKind::Bike } else { [CarKind::Hatch, CarKind::Pickup, CarKind::Bike, CarKind::Van][self.rng.below(4)] };
+                let kind = if e.facts().prop == Prop::Bike { CarKind::Bike } else { [CarKind::Hatch, CarKind::Pickup, CarKind::Bike, CarKind::Van][self.rng.below(4)] };
                 let id = self.new_id();
                 // Where all of it has room, and one can get in.
                 let mut car = Car::new(id, kind, at, 0.0, 0.9);
@@ -709,7 +714,7 @@ impl Game {
                     if clear && car.fits(&self.places) && self.places.blocked(door, 0.35, 1.5).is_none() && self.can_walk(door, at) { break }
                 }
                 let spot = car.at;
-                (car.fuel, car.used, car.lamps) = (car.kind.facts().tank * 0.7, true, true);
+                (car.fuel, car.used, car.lamps) = (car.kind.facts().tank, true, true);
                 self.cars.push(car);
                 self.show_car(id);
                 self.tell(Tell::Cue { cue: Cue::CarHorn, at: spot });

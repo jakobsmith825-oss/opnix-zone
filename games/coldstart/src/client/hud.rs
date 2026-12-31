@@ -203,8 +203,10 @@ impl Hud {
                 News::Shown { by, what } => self.held_up = Some((*by, *what, 0.0)),
                 News::Page(n) => self.page = Some((*n, 0.0)),
                 News::Tale { title, words, radio } => self.tales.push((title, words, *radio, 0.0)),
-                News::Paid { tokens, words } => self.banner = Some((words.clone(), format!("{tokens} TOKENS"), 0.0, AMBER)),
-                News::Dawn(d) => { self.banner = Some((format!("DAY {}", d + 1), "THE GREY. YOU ARE STILL HERE.".into(), 0.0, PALE)); self.dawned = 0.0 }
+                // Whoever only thanks says so in their own words.
+                News::Paid { words, .. } if words.is_empty() => {}
+                News::Paid { tokens, words } => self.banner = Some((words.clone(), if *tokens == 0 { String::new() } else { format!("{tokens} TOKENS") }, 0.0, AMBER)),
+                News::Dawn(d) => { self.banner = Some((format!("DAY {}", d + 1), if g.fire_step() == SUNRISE { "THE MORNING. IT CAME." } else { "THE GREY. YOU ARE STILL HERE." }.into(), 0.0, PALE)); self.dawned = 0.0 }
                 News::Siren => { let n = g.tonight(); self.banner = Some((if n == Night::Usual { "THE SIREN" } else { n.facts().name }.into(), n.facts().warning.into(), 0.0, night_ink(n))) }
                 News::Curfew => { let n = g.tonight(); self.banner = Some((n.facts().name.into(), n.facts().begins.into(), 0.0, night_ink(n))) }
                 News::Today => self.today = TODAY_SHOWS,

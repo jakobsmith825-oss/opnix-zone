@@ -652,8 +652,8 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let p = e.facts().prop;
         let wave = if matches!(p, Prop::Stranger | Prop::Small) { 0.04 * (now * 3.0).sin() } else { 0.0 };
         easel.put(meshes, key(("event", e.id)), key(("prop", p as u8)), Transform::from_translation(e.at - Vec3::Y * 0.5 * (1.0 - there)).with_rotation(Quat::from_rotation_y(e.yaw) * Quat::from_rotation_z(wave)).with_scale(Vec3::new(1.0, there.max(0.02), 1.0)), || props::event(p));
-        let (rgb, power) = match p { Prop::Camper => ([1.0, 0.5, 0.18], 0.9 + 0.15 * (now * 9.0).sin()), Prop::Television => ([0.7, 0.8, 1.0], 0.5 + 0.2 * hash3((now * 9.0) as i32, 1, 1)), Prop::Phone | Prop::Vending | Prop::Carousel | Prop::Lift | Prop::Door => ([1.0, 0.76, 0.45], 0.7), Prop::IceCream | Prop::Radio => ([1.0, 0.76, 0.45], 0.2), Prop::Burning => ([1.0, 0.45, 0.14], 1.1 + 0.2 * (now * 11.0).sin()), Prop::Stranger | Prop::Small | Prop::BusStop | Prop::Choir | Prop::Body => ([1.0, 0.72, 0.42], 0.14), _ => ([1.0, 0.72, 0.42], 0.3) };
-        shines.push(Shine { at: e.at + Vec3::new(0.0, if p == Prop::Phone { 2.2 } else { 0.9 }, 0.0) - Vec3::new(flat(e.yaw + PI).x, 0.0, flat(e.yaw + PI).y) * if p == Prop::Camper { 1.3 } else { 0.7 }, rgb, power, reach: 9.0 });
+        let (rgb, power) = match p { Prop::Camper => ([1.0, 0.5, 0.18], 0.9 + 0.15 * (now * 9.0).sin()), Prop::Television => ([0.7, 0.8, 1.0], 0.5 + 0.2 * hash3((now * 9.0) as i32, 1, 1)), Prop::Phone | Prop::Vending | Prop::Carousel | Prop::Lift | Prop::Door => ([1.0, 0.76, 0.45], 0.7), Prop::IceCream | Prop::Radio => ([1.0, 0.76, 0.45], 0.2), Prop::Burning => ([1.0, 0.45, 0.14], 1.1 + 0.2 * (now * 11.0).sin()), _ => ([1.0, 0.72, 0.42], 0.3) };
+        if p.is_lit() { shines.push(Shine { at: e.at + Vec3::new(0.0, if p == Prop::Phone { 2.2 } else { 0.9 }, 0.0) - Vec3::new(flat(e.yaw + PI).x, 0.0, flat(e.yaw + PI).y) * if p == Prop::Camper { 1.3 } else { 0.7 }, rgb, power, reach: 9.0 }); }
         if p == Prop::Burning && there > 0.9 && !matches!(e.stage, Stage::Over(_)) { fx.flame(e.at + Vec3::new((now * 3.0).sin() * 0.4, 0.85, (now * 2.3).cos() * 0.2), 0.45, dt) }
         if p == Prop::Camper { let f = flat(e.yaw); fx.flame(e.at + Vec3::new(f.x, 0.05, f.y) * 1.3, 0.3, dt) }
         if e.turn == crate::data::happenings::Turn::Rain && matches!(e.stage, Stage::Runs(_)) { shines.push(Shine { at: e.at + Vec3::Y * 5.0, rgb: [1.0, 0.8, 0.4], power: 1.6, reach: 18.0 }); fx.mote(e.at + Vec3::Y * 5.0, [1.0, 0.8, 0.4], dt * 20.0) }
@@ -802,7 +802,8 @@ fn car(game: &Game, cast: &mut Cast, easel: &mut Easel, meshes: &mut Assets<Mesh
     }
     if runs { fx.smoke(root.transform_point(Vec3::new(f.half.x * 0.5, 0.3, f.half.z + 0.1)), 0.09, 0.5, dt * if c.parts[0] < 0.4 { 14.0 } else { 4.0 }) }
     let pace = c.pace().abs();
-    if pace > 5.0 { for p in wheels.iter().filter(|p| p.z > 0.0) { fx.dust(root.transform_point(Vec3::new(p.x, 0.05, p.z)), 0.16 + 0.2 * c.skids.min(1.0), dt * (pace * 0.35 + c.skids * 14.0)) } }
+    let ground = game.surface(c.at);
+    if pace > 5.0 { for p in wheels.iter().filter(|p| p.z > 0.0) { fx.thrown_up(ground, root.transform_point(Vec3::new(p.x, 0.05, p.z)), 0.16 + 0.2 * c.skids.min(1.0), dt * (pace * 0.35 + c.skids * 14.0), c.skids > 0.5) } }
 }
 
 /// Black water a metre across, and the floes round it.

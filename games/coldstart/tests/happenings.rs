@@ -7,7 +7,7 @@
 mod player;
 
 use coldstart::{
-    data::{cues::Cue, foes::Kind, happenings::{HAPPENINGS, Turn, turned}, stuff::Stuff},
+    data::{foes::Kind, happenings::{HAPPENINGS, Turn, turned}, stuff::Stuff},
     sim::{Input, body::xz, deeds::Thing, director::Stage, foe::Side, game::STEP, loot::Loot, story::Errand, world::Land},
 };
 use glam::Vec3;
@@ -57,7 +57,7 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
     p.step(Input::default(), None);
     let Some(e) = p.g.events.last().copied() else { return done(p, End::Broken, false, vec!["it does not begin".into()], from) };
     if !p.log.said.iter().any(|s| f.calls.contains(&s.as_str())) { trouble.push("no call".into()) }
-    if !p.log.cues.iter().any(|c| matches!(c, Cue::Bell | Cue::Phone | Cue::Scream)) { trouble.push("no sound".into()) }
+    if !p.log.cues.iter().any(|c| *c == f.cue()) { trouble.push("no sound".into()) }
     // There, and what is written there.
     if !p.walk_to(e.at, 6.0, 70.0) {
         let why = if p.log.died > 0 { "died on the way" } else { "cannot be reached" };
@@ -80,7 +80,7 @@ fn plays(what: usize, turn: Turn, land: Land, hour: usize, luck: u64, manner: Ma
     if let (Some(h), Some(had)) = (f.asks, had) && p.g.hero.life.bag.has(h.what) > had - h.many + 60 { trouble.push("it took nothing".into()) }
     if p.g.events.iter().any(|o| o.id == e.id && o.waits()) { trouble.push("pressed, and nothing comes of it".into()) }
     let new: Vec<u32> = p.g.foes.iter().filter(|o| !before.contains(&o.id)).map(|o| o.id).collect();
-    let answered = p.log.said.iter().any(|s| turned(turn).iter().any(|t| s.starts_with(t))) || matches!(turn, Turn::Gamble | Turn::Follows | Turn::Bounty);
+    let answered = p.log.said.iter().any(|s| turned(turn, f.prop).iter().any(|t| s.starts_with(t))) || matches!(turn, Turn::Gamble | Turn::Follows | Turn::Bounty);
     if !answered || p.log.said.is_empty() { trouble.push(format!("nothing is said: {:?}", p.log.said)) }
     if manner == Manner::Leaves {
         // Off, and as far as it takes for all of it to be over.

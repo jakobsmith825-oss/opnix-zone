@@ -63,7 +63,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     // `at:x,z,yaw`: somewhere in particular.
     let place = |g: &mut Game, x: f32, z: f32, yaw: f32| { g.need_land(Vec3::new(x, 0.0, z)); let y = g.places.support(Vec3::new(x, g.places.ground(x, z) + 1.0, z), 0.3, 2.0); g.move_to(Vec3::new(x, y + 0.05, z)); g.hero.yaw = yaw };
     match &*name {
-        "at" | "meet" | "aimed" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
+        "at" | "road" | "meet" | "aimed" | "tale" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
         "event" => { g.first_fell = true; if at(7, -1.0) >= 0.0 { g.clock = f64::from(at(7, 0.0)) } place(&mut g, at(3, 220.0), at(4, -70.0), at(6, 0.0)) }
         _ => {}
     }
@@ -82,6 +82,15 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         g.hero.life.hand = Hand::Gun(0);
         g.hero.arms.drawn = 9.0;
         g.hero.dress();
+    }
+    // `road:x,z,yaw,pitch,n,metres`: the n-th thing that can happen by the road, so many metres ahead.
+    if &*name == "road" {
+        g.first_fell = true;
+        let f = face(&g);
+        let p = g.hero.at + Vec3::new(f.x, 0.0, f.y) * at(5, 4.0);
+        let p = Vec3::new(p.x, g.places.ground(p.x, p.z), p.z);
+        g.begin_event(at(4, 0.0) as usize % crate::data::happenings::HAPPENINGS.len(), p, None);
+        if let Some(e) = g.events.last_mut() { e.yaw = g.hero.yaw + std::f32::consts::PI - 0.4 }
     }
     // `more:x,z,yaw,pitch,n`: the later kinds, six at a time.
     if &*name == "more" {

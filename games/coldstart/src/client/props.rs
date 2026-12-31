@@ -384,7 +384,7 @@ pub fn event(p: Prop) -> BlockModel {
         Prop::GasBottle => b().cube(P::Porcelain, [0.35, 0.45, 0.0], [0.7, 0.9, 0.6]).cube(P::Dark, [0.35, 0.92, 0.0], [0.62, 0.04, 0.52]).cube(P::Dark, [0.35, 0.36, -0.31], [0.5, 0.4, 0.02]).cylinder(P::Iron, [0.2, 0.95, 0.0], [0.2, 0.03, 0.2]).cylinder(P::Iron, [0.52, 0.95, 0.0], [0.2, 0.03, 0.2]).cylinder(P::Coral, [-0.45, 0.42, 0.0], [0.42, 0.8, 0.42]).cone(P::Coral, [-0.45, 0.92, 0.0], [0.42, 0.22, 0.42]).cylinder(P::Gold, [-0.45, 1.06, 0.0], [0.09, 0.14, 0.09]).cylinder(P::Red, [-0.45, 1.14, 0.0], [0.2, 0.04, 0.2]).segment(P::Rubber, [-0.4, 1.05, 0.0], [-0.05, 0.7, 0.32], 0.04).segment(P::Rubber, [-0.05, 0.7, 0.32], [0.3, 0.8, 0.3], 0.04).cube(P::Mustard, [-0.45, 0.5, -0.215], [0.2, 0.2, 0.01]).rotated([0.0, 0.0, 45.0]),
         Prop::Rockets => { let mut m = b().cube(P::Oak, [0.0, 0.3, 0.0], [1.2, 0.6, 0.7]).cube(P::Red, [0.0, 0.32, -0.355], [0.9, 0.24, 0.01]).cube(P::Cream, [0.0, 0.32, -0.362], [0.7, 0.05, 0.01]); for i in 0..6 { let x = i as f32 * 0.19 - 0.47; let z = [-0.14, 0.12][i % 2]; let p = [P::Coral, P::Teal, P::Mustard][i % 3]; m = m.cylinder(p, [x, 0.95, z], [0.13, 0.5, 0.13]).cone([P::Cream, P::Gold][i % 2], [x, 1.29, z], [0.18, 0.2, 0.18]).segment(P::Wood, [x + 0.05, 0.4, z], [x + 0.05, 0.9, z], 0.02) } m.segment(P::Linen, [0.5, 0.62, -0.3], [0.75, 0.1, -0.5], 0.025).ball(P::Glow, [0.76, 0.1, -0.51], [0.06, 0.06, 0.06]) }
         Prop::BusStop => one(4, 2, bodies::stands()).merged(&one(6, 5, bodies::sits()), [1.0, 0.0, 0.3]).cube(P::Oak, [1.0, 0.42, 0.42], [1.3, 0.08, 0.44]).cube(P::Iron, [0.5, 0.2, 0.42], [0.08, 0.4, 0.4]).cube(P::Iron, [1.5, 0.2, 0.42], [0.08, 0.4, 0.4]).segment(P::Steel, [-0.8, 0.0, 0.2], [-0.8, 2.6, 0.2], 0.07).cylinder(P::Mustard, [-0.8, 2.5, 0.16], [0.7, 0.05, 0.7]).rotated([90.0, 0.0, 0.0]).cube(P::Dark, [-0.8, 2.52, 0.12], [0.36, 0.2, 0.02]).cube(P::Ivory, [-0.8, 1.5, 0.15], [0.34, 0.5, 0.02]),
-        Prop::Burning => event(Prop::Crate).cube(P::Burnt, [0.0, 0.815, 0.0], [1.1, 0.03, 0.7]).cube(P::Burnt, [0.2, 0.4, -0.415], [0.7, 0.7, 0.012]),
+        Prop::Burning => event(Prop::Crate).cube(P::Burnt, [0.0, 0.815, 0.0], [1.1, 0.03, 0.7]).cube(P::Burnt, [0.2, 0.4, -0.415], [0.7, 0.7, 0.012]).cube(P::Spark, [0.1, 0.835, 0.05], [0.5, 0.02, 0.3]).cube(P::Spark, [0.25, 0.3, -0.425], [0.3, 0.1, 0.01]),
     }
 }
 
@@ -444,5 +444,15 @@ mod fit_tests {
             let low = m.parts.iter().flat_map(oz_core::model::part_points).map(|p| p.y).fold(f32::MAX, f32::min);
             assert!((-IN..ABOVE).contains(&low), "{}: its lowest point is at {low} m", h.name);
         }
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    #[test]
+    fn what_gives_light_has_a_lamp_on_it() {
+        for p in Prop::ALL { assert!(!p.is_lit() || p == Prop::Camper || event(p).parts.iter().any(|q| q.paint.unlit()), "{p:?}") }
     }
 }

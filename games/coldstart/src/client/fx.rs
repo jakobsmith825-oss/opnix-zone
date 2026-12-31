@@ -14,6 +14,8 @@ const MOST: [usize; 3] = [500, 1100, 2000];
 const ASH: [usize; 3] = [90, 220, 420];
 /// One in so many flakes is asked again at a time what is under it.
 const ASH_ASKS: usize = 12;
+/// The light of snow in the air.
+const SNOW_DUST: [f32; 3] = [0.34, 0.36, 0.41];
 /// The box round the eye they fall in, in metres.
 const ASH_BOX: Vec3 = Vec3::new(22.0, 10.0, 22.0);
 
@@ -182,6 +184,15 @@ impl Fx {
             self.bits.push(Bit { at, vel, age: 0.0, long, size, grows: 2.6, falls: 0.3, rgb: [0.11, 0.09, 0.075], streak: 0.0, glows: false });
         }
     }
+    /// What feet and wheels throw up: white from snow, brown from earth, and from a road nothing, unless
+    /// something slides over it.
+    pub fn thrown_up(&mut self, from: Paint, at: Vec3, size: f32, many: f32, slides: bool) {
+        match from {
+            Paint::White | Paint::Snow | Paint::Haze => { let first = self.bits.len(); self.dust(at, size, many); for b in &mut self.bits[first..] { b.rgb = SNOW_DUST } }
+            Paint::Slate | Paint::Concrete | Paint::Planks | Paint::Tile | Paint::Carpet | Paint::Lino | Paint::Oak | Paint::Metal | Paint::Steel | Paint::Glass | Paint::Aether => if slides { self.smoke(at, size, 0.3, many * 0.5) },
+            _ => self.dust(at, size, many),
+        }
+    }
     pub fn flame(&mut self, at: Vec3, wide: f32, dt: f32) {
         for _ in 0..self.due(dt * 46.0) {
             let off = self.round() * wide * Vec3::new(1.0, 0.1, 1.0) * 0.6;
@@ -243,7 +254,9 @@ impl Fx {
     pub fn edge_ends(&mut self) {
         if let Some(e) = self.edges.last_mut() { e.2 = e.2.max(EDGE_STAYS * 0.999) }
     }
-    pub fn struck(&mut self, at: Vec3, normal: Vec3, soft: bool) {
+    /// `soft` is wood and cloth, `metal` rings and throws more sparks, and keeps no hole: it may drive off.
+    pub fn struck(&mut self, at: Vec3, normal: Vec3, soft: bool, metal: bool) {
+        if metal { self.sparks(at, normal, 14, [1.0, 0.82, 0.5], 6.0); self.flash(at + normal * 0.15, [1.0, 0.8, 0.5], 0.3, 0.05); return }
         if !soft { self.sparks(at, normal, 7, [1.0, 0.7, 0.35], 4.5); self.flash(at + normal * 0.15, [1.0, 0.7, 0.4], 0.18, 0.05) }
         self.hole(at, normal, if soft { 0.028 } else { 0.036 });
         self.pieces(at + normal * 0.05, normal * 1.6, 2, 0.22, &[if soft { Paint::Oak } else { Paint::Concrete }], false);
