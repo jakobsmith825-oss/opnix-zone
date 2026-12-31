@@ -200,7 +200,7 @@ pub enum Loot {
     /// A magazine for every gun one has.
     Ammo,
     Medkit,
-    /// Something worth so many XP.
+    /// Something worth so many XP, and money (see `cash`).
     Goods(u16),
     Bag(Rarity),
     /// Starts a van.
@@ -1127,6 +1127,12 @@ fn bag_of(find: Find, luck: f32, rng: &mut Rng) -> Rarity {
         _ => 1.0,
     } * luck;
     roll(&[0.60 / better, 0.27, 0.095 * better, 0.03 * better, 0.005 * better], rng)
+}
+
+/// The dollars something worth so much brings: a quarter more in each district further in. (About a
+/// hundred in a minute of searching.)
+pub fn cash(goods: u16, depth: u32) -> u32 {
+    (goods as f32 * 2.0 * (1.0 + 0.25 * depth.saturating_sub(1) as f32)).round() as u32
 }
 
 /// What is in something.

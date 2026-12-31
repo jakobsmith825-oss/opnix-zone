@@ -3,7 +3,7 @@
 
 use crate::{
     items::{Item as Thing, Part, Rarity, What, gun},
-    kit::{COST, Kit, MANY_SKILLS, Pick, RANKS, SIDE, SLOTS, STASH, Skill, TOP_LEVEL, need},
+    kit::{COST, Kit, MANY_SKILLS, Pick, RANKS, SIDE, SLOTS, STASH, Skill, TOP_LEVEL, need, price},
     round::{RECORDS, Round, Rules},
     walker::End,
 };
@@ -16,6 +16,7 @@ pub const LOADOUT: u8 = 3;
 pub const THINGS: u8 = 4;
 pub const SKILLS: u8 = 5;
 pub const THROW: u8 = 6;
+pub const SHOP: u8 = 7;
 
 // What the choices on these pages are called by.
 const RULES: u16 = 1;
@@ -36,6 +37,11 @@ const TOSS_YES: u16 = 400;
 const OPEN: u16 = 500;
 const LEARN: u16 = 600;
 const LEARN_YES: u16 = 700;
+/// By place on the counter.
+const BUY: u16 = 800;
+const BUY_YES: u16 = 900;
+
+const MONEY: Vec3 = Vec3::new(1.0, 0.80, 0.35);
 
 /// What cannot be taken back.
 const DANGER: Vec3 = Vec3::new(1.0, 0.38, 0.32);
@@ -149,7 +155,7 @@ pub fn brief(world: &World) -> Vec<Line> {
         gap(),
         line("SOME DISTRICTS BELONG TO THE DEAD. WHO IS BITTEN TO DEATH GETS UP AS ONE OF THEM. KNOCK A TURNED FRIEND DOWN AND GIVE THEM A CURE: THEY RETURN WITH ALL THEY HAD."),
         gap(),
-        line("IF YOU DIE YOU KEEP YOUR XP, BUT LOSE YOUR BAGS AND ALL THAT CAME OUT OF ONE AND WAS IN YOUR HANDS. EACH DISTRICT IS CLOSED AFTER 15 MINUTES."),
+        line("IF YOU DIE YOU KEEP YOUR XP, BUT LOSE YOUR BAGS, YOUR CASH AND ALL THAT CAME OUT OF ONE AND WAS IN YOUR HANDS. EACH DISTRICT IS CLOSED AFTER 15 MINUTES."),
         gap(),
         line("GUNS AND PARTS FROM BAGS LAST FOR A NUMBER OF EXTRACTS: COMMON 6, UNCOMMON 5, RARE 4, LEGENDARY 3, GOLD EXOTIC 2. DRIVING ON TO THE NEXT DISTRICT DOES NOT COUNT."),
     ]);
@@ -201,14 +207,28 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                 Item::new("WHAT YOU TAKE ALONG", Act::Go(Page::Game(LOADOUT))),
                 take_last(kit),
                 Item::new("STASH", Act::Go(Page::Game(THINGS))).value(format!("{} OF {STASH}", STASH - kit.room())),
+                Item::new("SHOP", Act::Go(Page::Game(SHOP))).value(format!("${}", kit.cash)),
                 Item::new("SKILLS", Act::Go(Page::Game(SKILLS))).value(if kit.points() > 0 { format!("{} POINTS", kit.points()) } else { String::new() }),
                 Item::new("RESET CHARACTER", Act::Own(RESET)).color(DANGER),
             ];
             v.side = standing(kit);
             v.side.push(pair("VAN KEYS", kit.keys.to_string()));
+            v.side.push(pair("CASH", format!("${}", kit.cash)).color(MONEY));
             v.side.push(gap());
             let looks = v.items.get(cursor).is_some_and(|i| i.act == Act::Own(LAST)) && kit.last.is_some();
             v.side.extend(if looks { last_time(kit) } else { wearing(kit) });
+        }
+        SHOP => {
+            (v.title, v.sub) = ("SHOP".into(), format!("YOU HAVE ${}. OTHER GUNS AFTER EACH TRIP", kit.cash));
+            let shop = kit.shop();
+            for (i, item) in shop.iter().enumerate() {
+                let sold = kit.sold[i];
+                v.items.push(Item::new(item.name(), Act::Own(BUY + i as u16)).value(if sold { "SOLD".into() } else { format!("${}", price(item)) }).color(item.rarity.color()).lock(sold || kit.cash < price(item)));
+            }
+            if let Some(item) = shop.get(cursor) {
+                v.side = about(kit, *item, None);
+            }
+            v.side.extend([gap(), line("MONEY IS FOUND WHERE YOU SEARCH: MOST IN REGISTERS, SAFES AND CASH MACHINES, AND MORE FURTHER IN. YOU KEEP IT ONLY IF YOU GET OUT.").size(14.0)]);
         }
         BAGS => {
             (v.title, v.clear) = ("STASH BAGS".into(), true);
@@ -336,7 +356,7 @@ fn result(world: &World) -> View<Act> {
     let out = last.end == End::Out;
     v.title = if out { "YOU GOT OUT" } else { "YOU DIED IN THERE" }.into();
     v.sub = match (&last.by, out) {
-        (_, true) if last.bags.is_empty() && !last.key => "WITH NOTHING BUT YOUR LIFE".into(),
+        (_, true) if last.bags.is_empty() && !last.key && last.cash == 0 => "WITH NOTHING BUT YOUR LIFE".into(),
         (_, true) if last.by_van => "WITH THE WINDOWS DOWN AND THE RADIO ON".into(),
         (_, true) => "YOU SMELL OF SEWER, AND OF FREEDOM".into(),
         (Some(by), _) => format!("BROUGHT DOWN BY {by}"),
@@ -345,6 +365,9 @@ fn result(world: &World) -> View<Act> {
     let mut side = vec![big("THIS TRIP", 22.0, accent()), pair("ALIVE FOR", clock_full(last.seconds)), pair("BROUGHT DOWN", if last.looters > 0 { format!("{}, {} OF THEM LOOTERS", last.kills, last.looters) } else { last.kills.to_string() })];
     side.extend([pair("DISTRICT REACHED", last.depth.to_string()), pair("JOBS DONE", last.jobs.to_string())]);
     side.push(pair(if out { "XP, WITH 40% FOR GETTING OUT" } else { "XP" }, format!("+{}", last.xp)));
+    if last.cash > 0 {
+        side.push(pair("CASH", if out { format!("+${}", last.cash) } else { format!("${} LOST", last.cash) }).color(MONEY));
+    }
     side.extend(ruined(kit, &last.outcome.worn, out));
     side.extend([gap(), big(format!("LEVEL {}", kit.level), 20.0, accent()), bar(if kit.level >= TOP_LEVEL { 1.0 } else { kit.xp as f32 / need(kit.level) as f32 }, accent())]);
     for (level, bag) in &last.outcome.levels {
@@ -408,7 +431,7 @@ pub fn act(world: &mut World, what: u16, by: i32) {
         RESPEC => sure = Some(("TAKE ALL SKILL POINTS BACK?".to_string(), "EVERY SKILL STARTS FROM NOTHING. GUNS YOU CAN NO LONGER CARRY STAY AT HOME".to_string(), RESPEC_YES)),
         RESPEC_YES => kit.respec(),
         RESET => {
-            let about = format!("LEVEL {}, SKILLS, {} THINGS IN THE STASH, {} STASH BAGS, VAN KEYS AND YOUR RECORDS ARE GONE FOR GOOD. SETTINGS STAY", kit.level, STASH - kit.room(), kit.bags.iter().sum::<u32>());
+            let about = format!("LEVEL {}, SKILLS, CASH, {} THINGS IN THE STASH, {} STASH BAGS, VAN KEYS AND YOUR RECORDS ARE GONE FOR GOOD. SETTINGS STAY", kit.level, STASH - kit.room(), kit.bags.iter().sum::<u32>());
             sure = Some(("START OVER WITH A NEW CHARACTER?".to_string(), about, RESET_YES));
         }
         RESET_YES => {
@@ -441,6 +464,15 @@ pub fn act(world: &mut World, what: u16, by: i32) {
         OPEN..LEARN => {
             if kit.open(Rarity::of((what - OPEN) as usize)).is_none() {
                 note = Some("NO ROOM IN THE STASH, OR NO SUCH BAG".to_string());
+            }
+        }
+        BUY..BUY_YES => match kit.may_buy((what - BUY) as usize) {
+            Ok(item) => sure = Some((format!("BUY {} FOR ${}?", item.name(), price(&item)), format!("{}. ${} ARE LEFT AFTER THAT", item.rarity.name(), kit.cash - price(&item)), what - BUY + BUY_YES)),
+            Err(why) => note = Some(why),
+        },
+        BUY_YES.. => {
+            if kit.buy((what - BUY_YES) as usize) {
+                note = Some("IT IS IN YOUR STASH".to_string());
             }
         }
         // (Points are few: nothing is spent by a slip of the finger.)
@@ -510,7 +542,7 @@ mod tests {
         kit.stash[0] = Some(Thing { left: 1, ..Thing::new(What::Gun(RIFLE), Rarity::Exotic) });
         kit.stash[1] = Some(Thing { left: 2, ..Thing::new(What::Part(Part::ALL[0]), Rarity::Rare) });
         assert!(kit.wear(0) && kit.wear(1));
-        let out = kit.settle(&crate::kit::Haul { alive: true, bags: vec![], xp: 0, brought_key: false, key: false });
+        let out = kit.settle(&crate::kit::Haul { alive: true, bags: vec![], xp: 0, brought_key: false, key: false, cash: 0 });
         assert!(out.worn.len() == 1 && kit.item(0).is_none() && kit.item(1).is_some());
         // (A title and one line for each of the two, and the gaps between.)
         assert_eq!(ruined(&kit, &out.worn, true).len(), 6);

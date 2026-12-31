@@ -255,6 +255,8 @@ pub struct Walker {
     /// What the player told the van in whose ring they stand.
     pub drive: Option<Drive>,
     pub cures: u8,
+    /// Dollars found on this trip: kept by getting out, and only so.
+    pub cash: u32,
     /// Which district this is.
     pub depth: u32,
     pub jobs: u32,
@@ -309,7 +311,7 @@ impl Walker {
         let middle = Vec2::splat(place.town_metres() * 0.5) - at;
         Self {
             id, at, vel: Vec2::ZERO, aim: middle.normalize_or(Vec2::Y) * 6.0, walked: 0.0, health: perks.health, breath: BREATH_SECONDS * perks.breath, winded: false, drawn: guns.iter().position(Option::is_some).unwrap_or(0),
-            guns, medkits: 2, bags: Vec::new(), picked: None, swaps: false, key: kit.takes_key(), brought_key: kit.takes_key(), had_key: false, marked: None, left: [None; 3], drive: None, cures: 0, depth: 1, jobs: 0, waiting: false, perks, busy: Busy::No, done: 0.0, needs: 1.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
+            guns, medkits: 2, bags: Vec::new(), picked: None, swaps: false, key: kit.takes_key(), brought_key: kit.takes_key(), had_key: false, marked: None, left: [None; 3], drive: None, cures: 0, cash: 0, depth: 1, jobs: 0, waiting: false, perks, busy: Busy::No, done: 0.0, needs: 1.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
             kills: 0, looters: 0, seconds: 0.0, from: (kit.level, kit.xp), told_level: kit.level, waits: 0.0, rng: Rng::new(id as u64 + 77),
         }
     }
@@ -347,7 +349,7 @@ impl Walker {
     }
     pub fn haul(&self) -> Haul {
         let alive = self.end == Some(End::Out);
-        Haul { alive, bags: if alive { self.bags.clone() } else { Vec::new() }, xp: self.xp(), brought_key: self.brought_key, key: self.key }
+        Haul { alive, bags: if alive { self.bags.clone() } else { Vec::new() }, xp: self.xp(), brought_key: self.brought_key, key: self.key, cash: if alive { self.cash } else { 0 } }
     }
     fn gain(&mut self, xp: f32) -> u32 {
         let xp = xp * self.perks.xp * worth(self.depth);
@@ -817,6 +819,7 @@ impl Walker {
                     Loot::Medkit => dids.push(Did::Lay(vec![Loot::Medkit])),
                     Loot::Goods(xp) => {
                         self.gain(*xp as f32);
+                        self.cash += crate::city::cash(*xp, self.depth);
                     }
                     Loot::Bag(rarity) if self.bags.len() < self.perks.bags && self.state == State::Up => self.bags.push(*rarity),
                     // One for another.

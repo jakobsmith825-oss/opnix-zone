@@ -147,6 +147,12 @@ fn words() -> oz_arcade::script::Words {
         w.resource_mut::<round::Round>().me.perks = perks;
     }));
     words.0.push(("homekeys", |w, n| w.resource_mut::<kit::Kit>().keys = n.first().map_or(1, |n| *n as u32)));
+    // `cash 500`: so much at home, and in the pocket.
+    words.0.push(("cash", |w, n| {
+        let dollars = n.first().map_or(500, |n| *n as u32);
+        w.resource_mut::<kit::Kit>().cash = dollars;
+        w.resource_mut::<round::Round>().me.cash = dollars;
+    }));
     // `worn 9 4 1`: has that gun on, that rare, for so many more extracts.
     words.0.push(("worn", |w, n| {
         let mut kit = w.resource_mut::<kit::Kit>();

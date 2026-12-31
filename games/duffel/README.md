@@ -43,6 +43,9 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 - **Rarity:** common (grey), uncommon (green), rare (blue), legendary (purple), gold exotic (gold).
   The rarer, the stronger, and the sooner it wears out: after 6, 5, 4, 3 and 2 times getting out with
   it. Going on to the next district does not count.
+- **Shop:** cash is found where you search, most of it in registers, safes and cash machines, and more
+  further in. You keep it only if you get out. Five guns are for sale, others after each trip, and they
+  are dear: most guns are meant to come out of bags.
 - **Van keys** wait here too. Take one along and any van is yours from the start; die with it and it is
   gone.
 - **Take last loadout** puts on again what you had on the last trip. What is gone is replaced by what
@@ -80,4 +83,4 @@ Raise `BUILD` in `lib.rs` for every build that is given to players: the main men
 `cargo test -p duffel` lets a bot make whole trips, and has a host and a guest share one city over a
 real socket. `TUNE=1` prints how the trips went. Script words for `OZ_SCRIPT`: `bot`, `seed n`,
 `arm gun rarity`, `call kind x y`, `quiet`, `shop n`, `exit n`, `bags ..`, `hurt n`, `level n`,
-`vankey`, `homekeys n`, `cures n`, `skill n rank`, `locked find`, `turns`, `mate`, `site`, `vault`, `lies rarity`, `iron`. `job.rs` has the jobs, `ride.rs` the cutscene.
+`vankey`, `homekeys n`, `cures n`, `skill n rank`, `locked find`, `turns`, `mate`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`. `job.rs` has the jobs, `ride.rs` the cutscene.

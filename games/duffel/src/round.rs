@@ -63,6 +63,8 @@ pub struct Last {
     pub key: bool,
     pub lost_key: bool,
     pub by_van: bool,
+    /// Dollars brought home, or lost.
+    pub cash: u32,
     pub outcome: Outcome,
 }
 
@@ -335,7 +337,7 @@ fn settle(r: &mut Round, end: End, room: &Room, kit: &mut Kit, profile: &mut Pro
     let (key, had) = (haul.alive && haul.key, r.me.had_key);
     let outcome = kit.settle(&haul);
     let by = r.me.by.filter(|_| end == End::Dead).map(|by| r.name_of(by, room));
-    r.last = Some(Last { end, by, seconds: r.me.seconds, xp: haul.xp, kills: r.me.kills, looters: r.me.looters, depth: r.me.depth, jobs: r.me.jobs, lost_bags: if end == End::Dead { r.me.bags.len() } else { 0 }, bags: haul.bags, outcome, key, lost_key: end == End::Dead && had, by_van: r.me.drive == Some(Drive::Home) });
+    r.last = Some(Last { end, by, seconds: r.me.seconds, xp: haul.xp, kills: r.me.kills, looters: r.me.looters, depth: r.me.depth, jobs: r.me.jobs, lost_bags: if end == End::Dead { r.me.bags.len() } else { 0 }, bags: haul.bags, cash: r.me.cash, outcome, key, lost_key: end == End::Dead && had, by_van: r.me.drive == Some(Drive::Home) });
     let more = |profile: &mut Profile, key: &str, n: i64| {
         let had = profile.get(key);
         profile.set(key, had + n);
@@ -449,7 +451,7 @@ mod tests {
             trips.into_iter().map(|t| t.join().unwrap()).collect()
         });
         if tune {
-            all.iter().for_each(|(end, w, opened)| eprintln!("{end:?} in district {}, {} jobs, after {:.0}s: {} XP, {} kills ({} looters), {} bags, {opened} opened, {} medkits", w.depth, w.jobs, w.seconds, w.xp(), w.kills, w.looters, w.bags.len(), w.medkits));
+            all.iter().for_each(|(end, w, opened)| eprintln!("{end:?} in district {}, {} jobs, after {:.0}s: {} XP, {} kills ({} looters), {} bags, {opened} opened, {} medkits, ${}", w.depth, w.jobs, w.seconds, w.xp(), w.kills, w.looters, w.bags.len(), w.medkits, w.cash));
         }
         assert!(all.iter().all(|(end, ..)| end.is_some()), "somebody never got out nor died");
         assert!(all.iter().map(|(_, w, _)| w.kills).sum::<u32>() > trips as u32, "nobody shoots straight");

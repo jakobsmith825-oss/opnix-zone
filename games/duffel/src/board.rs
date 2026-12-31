@@ -62,12 +62,12 @@ fn extra_ink(extra: Extra) -> Vec3 {
 }
 
 /// Words for what lies in one's hands now.
-fn found(loot: Loot) -> Option<(String, Vec3)> {
+fn found(loot: Loot, depth: u32) -> Option<(String, Vec3)> {
     Some(match loot {
         Loot::Nothing => ("EMPTY".into(), DIM),
         Loot::Ammo => ("AMMUNITION".into(), PALE),
         Loot::Medkit => ("MEDKIT".into(), GREEN),
-        Loot::Goods(xp) => (format!("VALUABLES  +{xp} XP"), GOLD),
+        Loot::Goods(worth) => (format!("CASH  +${}", crate::city::cash(worth, depth)), GOLD),
         Loot::Key => ("A VAN KEY! A VAN TAKES YOU ON, OR HOME".into(), NEXT_ONE),
         Loot::Cure => ("A CURE, FOR A FRIEND WHO TURNED".into(), CURE),
         Loot::Bag(r) => (format!("{} STASH BAG", r.name()), r.color()),
@@ -125,7 +125,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             Fx::Hurt { from, .. } => m.hurt.push((*from, HURT_SECONDS)),
             Fx::Xp(xp) => m.xp = (if m.xp.1 > 0.0 { m.xp.0 } else { 0 } + xp, 1.6),
             Fx::Found(loot) => {
-                if let Some((text, ink)) = found(*loot) {
+                if let Some((text, ink)) = found(*loot, r.me.depth) {
                     hud.toast(text, ink);
                 }
             }
@@ -339,6 +339,10 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     word(hud, At::BottomLeft, Vec2::new(30.0, -50.0), 15.0, if me.medkits > 0 { GREEN } else { DIM }, format!("{}  MEDKITS {}", prompt(HEAL), me.medkits));
     if me.cures > 0 || r.city.outbreak() {
         word(hud, At::BottomLeft, Vec2::new(170.0, -50.0), 15.0, if me.cures > 0 { CURE } else { DIM }, format!("CURES {}", me.cures));
+    }
+    if me.cash > 0 {
+        hud.plate(At::BottomLeft, Vec2::new(18.0, -146.0), Vec2::new(130.0, 28.0), Vec3::ZERO, 0.5, 8.0);
+        lean(hud, At::BottomLeft, Vec2::new(30.0, -142.0), 18.0, GOLD, 1.0, format!("${}", me.cash), true, 0.0);
     }
     if let Some(m) = me.marked.filter(|m| *m != Extra::Key) {
         let (x, wide) = if m == Extra::Medkit { (24.0, 134.0) } else { (163.0, 88.0) };
