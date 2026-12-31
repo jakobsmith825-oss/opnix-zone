@@ -10,6 +10,7 @@ mod dev;
 mod easel;
 mod encounters;
 mod film;
+mod finds;
 mod fx;
 mod hands;
 mod hud;

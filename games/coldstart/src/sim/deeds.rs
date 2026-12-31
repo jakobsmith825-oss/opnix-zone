@@ -153,7 +153,7 @@ impl Game {
         if let Some((id, seat)) = h.seat {
             return Some(Prompt { what: Thing::Car(id, seat), at: h.at, tap: "GET OUT".into(), hold: Some("CHANGE SEATS".into()) });
         }
-        if h.rides.is_some() { return Some(Prompt { what: Thing::Station(Station::Ride, h.at), at: h.at, tap: "GET OUT".into(), hold: None }) }
+        if h.rides.is_some() { return Some(Prompt { what: Thing::Station(Station::Ride, h.at), at: h.at, tap: if h.rides.is_some_and(|r| r.0 == super::finds::ROPE) { "LET GO" } else { "GET OUT" }.into(), hold: None }) }
         let (eye, dir) = (h.eye(), h.dir());
         let mut best: Option<(f32, Prompt)> = None;
         let mut offer = |at: Vec3, reach: f32, weight: f32, make: &dyn Fn() -> Option<(Thing, String, Option<String>)>| {
@@ -248,6 +248,7 @@ impl Game {
             Station::Piano => "PLAY THE PIANO", Station::Tap => "DRINK", Station::Window => "LOOK OUT", Station::Dummy => return None,
             Station::Slots => return Some((Thing::Station(s, at), format!("PULL IT. {} TOKENS", super::pit::PULL), None)),
             Station::Race | Station::Range | Station::Mast | Station::Magnet | Station::Wheel | Station::Dice | Station::Ride | Station::Firework => return Some((Thing::Station(s, at), self.pastime_words(s, at)?, None)),
+            Station::Touch(n) => return Some((Thing::Station(s, at), self.touch_words(n, at)?, None)),
             Station::Bell => match self.bout { None => "RING THE BELL", Some(_) => return None },
         };
         Some((Thing::Station(s, at), words.into(), None))
@@ -411,6 +412,7 @@ impl Game {
             }
             Station::Dummy => {}
             Station::Slots => self.pull(),
+            Station::Touch(_) => self.lays_hand_on(at),
             Station::Bell => self.ask(Ask::Ring),
             Station::Race | Station::Range | Station::Mast | Station::Magnet | Station::Wheel | Station::Dice | Station::Ride | Station::Firework => self.at_pastime(s, at),
         }

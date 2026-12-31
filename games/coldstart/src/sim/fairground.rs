@@ -55,6 +55,7 @@ impl Game {
     /// Sits in it, and says whether that was all there is to do this step.
     pub(super) fn rides_wheel(&mut self, wants_out: bool, dt: f32) -> bool {
         let Some((n, t)) = self.hero.rides else { return false };
+        if n == super::finds::ROPE { return self.rides_rope(wants_out, dt) }
         let at = cabin(usize::from(n), self.clock);
         if (wants_out && at.y - FLOOR < LOW) || self.hero.down.is_some() || at.distance(self.hero.at) > 40.0 {
             self.hero.rides = None;

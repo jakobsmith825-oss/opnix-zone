@@ -1,7 +1,7 @@
 //! Everybody and everything that moves or has been changed: asked for anew every frame, from what the
 //! rules say of them.
 
-use super::{Play, pastimes, easel::{Easel, key}, fx::Fx, props, scene::Shine, sky::Eye};
+use super::{Play, finds, pastimes, easel::{Easel, key}, fx::Fx, props, scene::Shine, sky::Eye};
 use crate::{
     data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, lore::Scene, recipes::Works, stuff::{Element, Rare, Stuff}},
     sim::{
@@ -63,6 +63,8 @@ pub struct Cast {
     pub(super) bodies: HashMap<u64, Body>,
     spin: HashMap<u32, f32>,
     doors: HashMap<(IVec2, u16), f32>,
+    /// What the things to come across have moved by.
+    finds: finds::Kept,
     /// Who was hit: which way it was thrown, and how much of it is still felt.
     flinch: HashMap<u32, (Vec3, f32)>,
     /// What lies about and has been seen.
@@ -566,6 +568,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
     }
     super::encounters::draw(game, easel, meshes, shines, fx.as_mut(), cast, eye.at, dt, now);
     pastimes::draw(game, easel, meshes, shines, fx.as_mut(), &mut cast.doors, eye.at, dt, now);
+    finds::draw(game, easel, meshes, shines, fx.as_mut(), &mut cast.finds, eye.at, dt, now);
 
     // ---- What is driven ----
     // Where one went through the ice there is a hole for a while.

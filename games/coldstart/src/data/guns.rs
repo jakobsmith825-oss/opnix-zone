@@ -3,6 +3,7 @@
 
 use super::{fits::{COATS, Fit, Worked}, names, stuff::{Element, Rare, Stuff}};
 use oz_core::{
+    synth::Voice,
     arsenal::{
         Action, AttachmentTable, BarrelShape, Caliber, FireMode, Foregrip, GripShape, GunClass, GunFrame, GunLayout, MagShape, ReceiverShape, ReloadStyle, Resolved, SLOT_COUNT, StockShape, WeaponDef, WeaponState, ammo_for, resolve, slot,
         standard_attachments,
@@ -167,47 +168,47 @@ impl GunKind {
         match self {
             Pistol => gun(
                 GunFrame { width: 0.065, height: 0.11, receiver: 0.24, barrel: 0.05, bore: 0.03, stock: StockShape::None, handguard: false, ..frame },
-                WeaponDef { class: GunClass::Pistol, caliber: Caliber::Pistol, action: Action::Semi, mag: 12, damage: 26.0, interval: 0.15, reload: 0.95, spread: 0.012, ads_spread: 0.4, range: 25.0, recoil: 0.65, ads_fov: 58.0, sound: 0, weight: 0.9, ..b },
+                WeaponDef { class: GunClass::Pistol, caliber: Caliber::Pistol, action: Action::Semi, mag: 12, damage: 26.0, interval: 0.15, reload: 0.95, spread: 0.012, ads_spread: 0.4, range: 25.0, recoil: 0.65, ads_fov: 58.0, sound: Voice::Pistol, weight: 0.9, ..b },
             ),
             Revolver => gun(
                 GunFrame { width: 0.06, height: 0.11, receiver: 0.22, barrel: 0.17, bore: 0.036, mag: MagShape::Cylinder, stock: StockShape::None, handguard: false, grip: GripShape::Raked, ..frame },
-                WeaponDef { class: GunClass::Pistol, caliber: Caliber::Magnum, action: Action::Semi, mag: 6, damage: 62.0, interval: 0.36, reload: 1.7, spread: 0.01, ads_spread: 0.3, range: 34.0, recoil: 1.9, ads_fov: 56.0, sound: 1, weight: 1.3, ..b },
+                WeaponDef { class: GunClass::Pistol, caliber: Caliber::Magnum, action: Action::Semi, mag: 6, damage: 62.0, interval: 0.36, reload: 1.7, spread: 0.01, ads_spread: 0.3, range: 34.0, recoil: 1.9, ads_fov: 56.0, sound: Voice::BoltAction, weight: 1.3, ..b },
             ),
             Smg => gun(
                 GunFrame { width: 0.075, height: 0.12, receiver: 0.3, barrel: 0.14, bore: 0.035, mag_len: 1.4, fore: Foregrip::Angled, ..frame },
-                WeaponDef { class: GunClass::Smg, caliber: Caliber::Pistol, action: Action::Auto, mag: 30, damage: 17.0, interval: 0.075, reload: 1.4, spread: 0.02, ads_spread: 0.45, range: 14.0, recoil: 0.32, ads_fov: 58.0, sound: 2, weight: 2.6, ..b },
+                WeaponDef { class: GunClass::Smg, caliber: Caliber::Pistol, action: Action::Auto, mag: 30, damage: 17.0, interval: 0.075, reload: 1.4, spread: 0.02, ads_spread: 0.45, range: 14.0, recoil: 0.32, ads_fov: 58.0, sound: Voice::Smg, weight: 2.6, ..b },
             ),
             Rifle => gun(
                 GunFrame { mag: MagShape::Curved, rails: true, ..frame },
-                WeaponDef { class: GunClass::Rifle, caliber: Caliber::Rifle, action: Action::Auto, mag: 28, damage: 27.0, interval: 0.105, reload: 1.7, spread: 0.014, ads_spread: 0.25, range: 48.0, recoil: 0.55, ads_fov: 52.0, sound: 3, weight: 3.5, ..b },
+                WeaponDef { class: GunClass::Rifle, caliber: Caliber::Rifle, action: Action::Auto, mag: 28, damage: 27.0, interval: 0.105, reload: 1.7, spread: 0.014, ads_spread: 0.25, range: 48.0, recoil: 0.55, ads_fov: 52.0, sound: Voice::Carbine, weight: 3.5, ..b },
             ),
             Burst => gun(
                 GunFrame { layout: GunLayout::Bullpup, barrel: 0.26, ..frame },
-                WeaponDef { class: GunClass::Rifle, caliber: Caliber::Rifle, action: Action::Burst(3), mag: 27, damage: 30.0, interval: 0.06, reload: 1.75, spread: 0.011, ads_spread: 0.25, range: 55.0, recoil: 0.5, ads_fov: 50.0, sound: 3, weight: 3.4, ..b },
+                WeaponDef { class: GunClass::Rifle, caliber: Caliber::Rifle, action: Action::Burst(3), mag: 27, damage: 30.0, interval: 0.06, reload: 1.75, spread: 0.011, ads_spread: 0.25, range: 55.0, recoil: 0.5, ads_fov: 50.0, sound: Voice::Carbine, weight: 3.4, ..b },
             ),
             Lever => gun(
                 GunFrame { receiver: 0.28, barrel: 0.46, bore: 0.034, mag: MagShape::Tube, stock: StockShape::Sloped, grip: GripShape::Lever, handguard: false, ..frame },
-                WeaponDef { class: GunClass::Rifle, caliber: Caliber::Magnum, action: Action::Semi, reload_style: ReloadStyle::Single, mag: 8, damage: 74.0, interval: 0.55, reload: 0.36, spread: 0.008, ads_spread: 0.15, range: 60.0, recoil: 1.3, ads_fov: 48.0, sound: 1, weight: 3.2, ..b },
+                WeaponDef { class: GunClass::Rifle, caliber: Caliber::Magnum, action: Action::Semi, reload_style: ReloadStyle::Single, mag: 8, damage: 74.0, interval: 0.55, reload: 0.36, spread: 0.008, ads_spread: 0.15, range: 60.0, recoil: 1.3, ads_fov: 48.0, sound: Voice::BoltAction, weight: 3.2, ..b },
             ),
             Shotgun => gun(
                 GunFrame { height: 0.12, receiver: 0.32, barrel: 0.44, bore: 0.05, mag: MagShape::Tube, handguard: false, grip: GripShape::Wrist, stock: StockShape::Sloped, ..frame },
-                WeaponDef { class: GunClass::Shotgun, caliber: Caliber::Shell, action: Action::Pump, reload_style: ReloadStyle::Single, mag: 6, damage: 17.0, interval: 0.72, reload: 0.42, pellets: 9, spread: 0.06, ads_spread: 0.65, range: 9.0, recoil: 1.6, ads_fov: 60.0, sound: 4, weight: 3.4, ..b },
+                WeaponDef { class: GunClass::Shotgun, caliber: Caliber::Shell, action: Action::Pump, reload_style: ReloadStyle::Single, mag: 6, damage: 17.0, interval: 0.72, reload: 0.42, pellets: 9, spread: 0.06, ads_spread: 0.65, range: 9.0, recoil: 1.6, ads_fov: 60.0, sound: Voice::PumpShotgun, weight: 3.4, ..b },
             ),
             Double => gun(
                 GunFrame { height: 0.11, receiver: 0.24, barrel: 0.46, bore: 0.05, mag: MagShape::Internal, handguard: false, grip: GripShape::Wrist, stock: StockShape::Sloped, barrel_shape: BarrelShape::Twin, ..frame },
-                WeaponDef { class: GunClass::Shotgun, caliber: Caliber::Shell, action: Action::Semi, mag: 2, damage: 22.0, interval: 0.22, reload: 1.5, pellets: 10, spread: 0.07, ads_spread: 0.7, range: 8.0, recoil: 2.2, ads_fov: 60.0, sound: 4, weight: 3.0, ..b },
+                WeaponDef { class: GunClass::Shotgun, caliber: Caliber::Shell, action: Action::Semi, mag: 2, damage: 22.0, interval: 0.22, reload: 1.5, pellets: 10, spread: 0.07, ads_spread: 0.7, range: 8.0, recoil: 2.2, ads_fov: 60.0, sound: Voice::PumpShotgun, weight: 3.0, ..b },
             ),
             Sniper => gun(
                 GunFrame { receiver: 0.36, barrel: 0.56, bore: 0.036, mag_len: 0.6, bipod: false, ..frame },
-                WeaponDef { class: GunClass::Sniper, caliber: Caliber::Magnum, action: Action::Bolt, mag: 5, damage: 150.0, interval: 1.15, reload: 2.3, spread: 0.03, ads_spread: 0.02, range: 130.0, recoil: 2.4, ads_fov: 24.0, sound: 5, weight: 5.2, defaults: { let mut d = [0; SLOT_COUNT]; d[slot::OPTIC] = 5; d }, ..b },
+                WeaponDef { class: GunClass::Sniper, caliber: Caliber::Magnum, action: Action::Bolt, mag: 5, damage: 150.0, interval: 1.15, reload: 2.3, spread: 0.03, ads_spread: 0.02, range: 130.0, recoil: 2.4, ads_fov: 24.0, sound: Voice::BoltAction, weight: 5.2, defaults: { let mut d = [0; SLOT_COUNT]; d[slot::OPTIC] = 5; d }, ..b },
             ),
             Lmg => gun(
                 GunFrame { width: 0.1, height: 0.15, receiver: 0.4, barrel: 0.42, bore: 0.044, mag: MagShape::Belt, ..frame },
-                WeaponDef { class: GunClass::Lmg, caliber: Caliber::Rifle, action: Action::Auto, reload_style: ReloadStyle::Belt, mag: 70, damage: 26.0, interval: 0.085, reload: 3.6, spread: 0.026, ads_spread: 0.35, range: 46.0, recoil: 0.5, ads_fov: 56.0, sound: 3, weight: 7.5, ..b },
+                WeaponDef { class: GunClass::Lmg, caliber: Caliber::Rifle, action: Action::Auto, reload_style: ReloadStyle::Belt, mag: 70, damage: 26.0, interval: 0.085, reload: 3.6, spread: 0.026, ads_spread: 0.35, range: 46.0, recoil: 0.5, ads_fov: 56.0, sound: Voice::HeavyMachineGun, weight: 7.5, ..b },
             ),
             Launcher => gun(
                 GunFrame { width: 0.1, height: 0.14, receiver: 0.3, barrel: 0.3, bore: 0.09, mag: MagShape::Cylinder, handguard: false, ..frame },
-                WeaponDef { class: GunClass::Launcher, caliber: Caliber::Rocket, action: Action::Semi, reload_style: ReloadStyle::Single, mag: 4, damage: 150.0, interval: 0.8, reload: 0.8, spread: 0.012, ads_spread: 0.4, range: 200.0, splash: 4.2, recoil: 2.0, mode: FireMode::Projectile { speed: 34.0, gravity: 9.0 }, ads_fov: 56.0, sound: 6, weight: 5.6, ..b },
+                WeaponDef { class: GunClass::Launcher, caliber: Caliber::Rocket, action: Action::Semi, reload_style: ReloadStyle::Single, mag: 4, damage: 150.0, interval: 0.8, reload: 0.8, spread: 0.012, ads_spread: 0.4, range: 200.0, splash: 4.2, recoil: 2.0, mode: FireMode::Projectile { speed: 34.0, gravity: 9.0 }, ads_fov: 56.0, sound: Voice::Launcher, weight: 5.6, ..b },
             ),
         }
     }
@@ -416,7 +417,7 @@ impl Gun {
     }
     /// It is looked through, and not over: a tube with glass at both ends.
     pub fn has_tube(&self) -> bool {
-        self.stats.scope > 0
+        self.stats.scope.magnifies()
     }
     /// Seconds from one pull to the next, a burst counted as its rounds.
     fn beat(&self) -> f32 {

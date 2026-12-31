@@ -8,6 +8,8 @@ use crate::sim::world::train;
 use oz_core::{model::{BlockModel, Paint}, rng::Rng};
 use oz_engine::{art::redraw, lod::AsItIs, pace::Worth};
 
+/// In so many pieces a beam of light is drawn.
+const BEAM_PIECES: u32 = 12;
 /// The most of each sort there are at once, at each level of detail.
 const MOST: [usize; 3] = [500, 1100, 2000];
 /// How many flakes of ash there are, at each level.
@@ -102,13 +104,16 @@ pub struct Fx {
     holes: Vec<(Vec3, Vec3, f32, f32)>,
     rng: Rng,
     owed: f32,
+    /// Lights far off and beams, asked for anew every frame.
+    stars: Vec<(Vec3, f32, [f32; 3])>,
+    beams: Vec<(Vec3, Vec3, f32, [f32; 3])>,
     /// Flashes of light: where, what colour, how bright, and seconds left of how many.
     pub flashes: Vec<(Vec3, [f32; 3], f32, f32, f32)>,
 }
 
 impl Default for Fx {
     fn default() -> Self {
-        Self { bits: Vec::new(), lines: Vec::new(), edges: Vec::new(), ash: Vec::new(), hoops: Vec::new(), pieces: Vec::new(), holes: Vec::new(), rng: Rng::new(77), owed: 0.0, flashes: Vec::new() }
+        Self { bits: Vec::new(), lines: Vec::new(), edges: Vec::new(), ash: Vec::new(), hoops: Vec::new(), pieces: Vec::new(), holes: Vec::new(), rng: Rng::new(77), owed: 0.0, stars: Vec::new(), beams: Vec::new(), flashes: Vec::new() }
     }
 }
 
@@ -223,6 +228,14 @@ impl Fx {
             Element::Frost => for _ in 0..self.due(dt * 14.0) { self.bits.push(Bit { at: mid + off, vel: Vec3::Y * 0.3, age: 0.0, long: 0.9, size: 0.03, grows: 0.0, falls: 0.4, rgb: [0.8, 1.6, 2.2], streak: 0.0, glows: true }) },
             Element::None => {}
         }
+    }
+    /// A light that no fog hides, so large, for this frame.
+    pub fn star(&mut self, at: Vec3, size: f32, rgb: [f32; 3]) {
+        self.stars.push((at, size, rgb));
+    }
+    /// A beam of light, so wide at its far end, for this frame.
+    pub fn beam(&mut self, a: Vec3, b: Vec3, wide: f32, rgb: [f32; 3]) {
+        self.beams.push((a, b, wide, rgb));
     }
     pub fn flash(&mut self, at: Vec3, rgb: [f32; 3], power: f32, long: f32) {
         if self.flashes.len() < 12 { self.flashes.push((at, rgb, power, long, long)) }
@@ -398,6 +411,20 @@ pub fn draw(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, 
                 let side = (l.b - l.a).cross(l.a - eye.at).normalize_or(right) * l.wide * k;
                 let c = [l.rgb[0] * k, l.rgb[1] * k, l.rgb[2] * k, 1.0];
                 quad([l.a - side * 0.3, l.a + side * 0.3, l.b + side, l.b - side], c);
+            }
+            for (at, size, c) in fx.stars.drain(..) {
+                let (r, u, c) = (right * size, up * size, [c[0], c[1], c[2], 1.0]);
+                quad([at - r, at - r * 0.5 - u * 0.87, at + r * 0.5 - u * 0.87, at + r], c);
+                quad([at + r, at + r * 0.5 + u * 0.87, at - r * 0.5 + u * 0.87, at - r], c);
+            }
+            for (a, b, wide, c) in fx.beams.drain(..) {
+                let side = (b - a).cross(a - eye.at).normalize_or(right) * wide;
+                // Fainter the further it goes, a piece at a time.
+                let to = |n: u32| { let t = n as f32 / BEAM_PIECES as f32; (a + (b - a) * t, side * (0.1 + 0.9 * t)) };
+                for n in 0..BEAM_PIECES {
+                    let ((p, s), (q, r), k) = (to(n), to(n + 1), (1.0 - n as f32 / BEAM_PIECES as f32).powf(1.4));
+                    quad([p - s, p + s, q + r, q - r], [c[0] * k, c[1] * k, c[2] * k, 1.0]);
+                }
             }
         } else {
             for (at, normal, size, age) in &fx.holes {
