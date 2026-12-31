@@ -3,7 +3,7 @@
 
 use coldstart::{
     data::{encounters::{Meeting, Where}, stuff::{Stuff, heap}},
-    sim::{Game, Input, body::Life, encounters::Act, game::{Ask, DAY_SECONDS, WorldSave}, pace::{Came, flavour}, world::chunk_of},
+    sim::{Game, Input, bag::Item, body::Life, encounters::Act, game::{Ask, DAY_SECONDS, WorldSave}, pace::{Came, flavour}, world::chunk_of},
 };
 use glam::{IVec2, Vec2, Vec3};
 use std::collections::HashSet;
@@ -67,7 +67,7 @@ fn plays(what: Meeting, fate: u8, begins: usize) -> bool {
             if let Some(h) = all.get(turn % all.len().max(1)) { g.ask(Ask::Meet { id, n: h.n, paid: h.asks }); turn += 1 }
             let eye = g.hero.eye();
             let up = match what { Meeting::BalloonMan => 2.9, Meeting::AirMail => -0.9, _ => 1.0 };
-            if matches!(what, Meeting::BalloonMan | Meeting::AirMail) || what == Meeting::TenPaces && e.act == Act::Turns { let gun = g.hero.life.guns.iter().flatten().next().expect("somebody has one").seed; g.ask(Ask::Fired { from: eye, to: e.at + Vec3::Y * up, gun }) }
+            if matches!(what, Meeting::BalloonMan | Meeting::AirMail) || what == Meeting::TenPaces && e.act == Act::Turns { let gun = g.hero.life.guns.iter().flatten().find_map(|i| if let Item::Gun { seed, .. } = i { Some(*seed) } else { None }).expect("somebody has one"); g.ask(Ask::Fired { from: eye, to: e.at + Vec3::Y * up, gun }) }
         }
         g.step(&Input::default());
         alone(&mut g);

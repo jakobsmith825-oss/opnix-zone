@@ -290,14 +290,11 @@ impl Game {
                 (e.n[0], e.n[1]) = (e.n[0] + 1, (e.age * 10.0) as i16);
                 self.sounds(Cue::Break, at);
                 self.meets_changed = true;
-                if e.n[0] == 1 { self.says(e, "YES! ONE MORE! CAREFUL!") } else { e.vel = Vec3::NEG_Y * SINKS; self.says(e, "THAT'S IT! STOP! DOWN I COME!"); self.goes_to(e, Act::Begun) }
+                if e.n[0] == 1 { self.says(e, "YES! ONE MORE! CAREFUL!") } else { e.vel = Vec3::NEG_Y * SINKS; self.lands(e); self.says(e, "THAT'S IT! STOP! DOWN I COME!"); self.goes_to(e, Act::Begun) }
             }
             (Deal::Shot(_, from, dir, far), Act::Begun) if e.n[0] == 2 && (e.age * 10.0) as i16 - e.n[1] >= APART && self.is_hit(from, dir, far, e.at + Vec3::Y * 2.9, WIDE) => { e.n[0] = 3; e.vel = Vec3::NEG_Y * FALLS; self.sounds(Cue::Break, e.at); self.says(e, "THAT WAS THREEEEE"); self.meets_changed = true }
             (Deal::Step(dt), Act::Begun) => {
-                let ground = self.places.support(e.at, 0.3, 0.5);
-                e.at += e.vel * dt;
-                if e.at.y > ground { return }
-                e.at.y = ground;
+                if !self.sinks_down(e, dt) { return }
                 let at = e.at;
                 if e.n[0] == 3 { self.sounds(Cue::Fall, at); self.spills(at, Stuff::Scrap, 8); self.spills(at, Stuff::Token, 20); self.closes(e, "OW. I SAID TWO. NO, NO. I'M ALL RIGHT. THAT ARM WAS ALREADY LIKE THAT."); return }
                 match e.fate {
@@ -308,6 +305,27 @@ impl Game {
             }
             _ => {}
         }
+    }
+
+    /// Where something that comes down from there is to land: where one can get at it, and not on a roof.
+    fn lands(&mut self, e: &mut Encounter) {
+        const ASIDE: f32 = 24.0;
+        let to = self.free_ground(e.at, ASIDE).unwrap_or(Vec3::new(e.at.x, self.places.support(e.at, 0.3, 0.5), e.at.z));
+        e.spots = vec![to];
+    }
+    /// A step of coming down, first over the place and then onto it. True once it is there.
+    fn sinks_down(&mut self, e: &mut Encounter, dt: f32) -> bool {
+        /// It is over the place (m aside) when it has as many metres to go yet as this times those.
+        const FIRST_ASIDE: f32 = 0.6;
+        let to = e.spot(0);
+        let seconds = ((e.at.y - to.y) / -e.vel.y.min(-1.0)).max(dt);
+        let aside = xz(to - e.at);
+        let by = (aside / (seconds * FIRST_ASIDE)).clamp_length_max(aside.length() / dt);
+        (e.vel.x, e.vel.z) = (by.x, by.y);
+        e.at += e.vel * dt;
+        if e.at.y > to.y { return false }
+        e.at = to;
+        true
     }
 
     /// The string between the mail and what carries it. Hit it, and what hangs there comes down.
@@ -326,17 +344,15 @@ impl Game {
             (Deal::Shot(who, from, dir, far), Act::Waits) if self.is_hit(from, dir, far, e.at - Vec3::Y * 0.9, WIDE) => {
                 e.who = Some(who);
                 e.vel = Vec3::ZERO;
+                self.lands(e);
                 self.sounds(Cue::Pluck, e.at);
                 self.says(e, "TWANG.");
                 self.goes_to(e, Act::Begun);
             }
             (Deal::Step(dt), Act::Begun) => {
-                let ground = self.places.support(e.at, 0.3, 0.5);
                 e.vel.y -= FALLS * dt;
-                e.at += e.vel * dt;
-                if e.at.y > ground { return }
-                e.at.y = ground;
-                let (at, who) = (e.at, e.who.unwrap_or(0));
+                if !self.sinks_down(e, dt) { return }
+                let (at, who) = (e.at, self.led_by(e));
                 self.sounds(Cue::WoodBreak, at);
                 match e.fate {
                     0 => { self.pays(at, 2, Rare::Fine, 90.0); self.closes(e, "TO: WHOEVER IS LEFT. FROM: NOBODY. WITH LOVE.") }

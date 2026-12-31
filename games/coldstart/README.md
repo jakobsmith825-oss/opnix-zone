@@ -117,6 +117,11 @@ that it is left alone for a while. A new meeting is an entry in `Meeting` and it
 plays each of them to every end, leaves each of them alone, and walks through several worlds with a watch in
 its hand. `COLDSTART_SHOW=meet:x,z,yaw,pitch,n,fate,seconds,used,metres` shows the n-th of them.
 
+`tests/edges.rs` does all of them wrong: walks off, falls down, sleeps, leaves the world, shoots, burns and
+runs over whoever waits, answers twice and by two at once. Whoever is new and stands there in person belongs
+into `stands_there` in `src/sim/encounters/struck.rs`, so that they mind being shot at; what is still open when
+one ends in the middle (a bid, a promise) into `breaks_off`, and why it ends into `gives_up`.
+
 `tests/loose.rs` plays too: it runs into everything in many worlds, and nobody may get stuck or end up
 inside a wall, and what is seen must be hard.
 

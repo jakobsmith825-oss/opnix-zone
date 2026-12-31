@@ -1128,7 +1128,7 @@ impl Game {
             }
             Ask::Batter { chunk, gate, harm } => self.batter(chunk, gate, harm, true),
             Ask::Damage { chunk, id, harm } => self.damage(chunk, id, harm),
-            Ask::Blasted { at, reach, element } => self.tell_others(who, Tell::Blast { at, reach, element }),
+            Ask::Blasted { at, reach, element } => { self.blast_strikes(who, at, reach); self.tell_others(who, Tell::Blast { at, reach, element }) }
             Ask::Blow(b) => self.struck(who, &b),
             Ask::Parried { foe } => self.parried(foe),
             Ask::Launch(s) => self.tell_others(who, Tell::Shot(s)),
@@ -1164,7 +1164,7 @@ impl Game {
             Ask::Service { car } => { if let Some(c) = self.cars.iter_mut().find(|c| c.id == car) { c.used = true; c.parts = [1.0; 4]; c.fuel = c.kind.facts().tank } self.show_car(car) }
             Ask::Answer { event } => self.answer(who, event),
             Ask::Meet { id, n, paid } => self.meets_used(who, id, n, paid),
-            Ask::Hire { at, name } => { let level = super::world::level_at(xz(at)).max(self.party_level()); self.befriend(name, crate::data::foes::Kind::Usher, level, at) }
+            Ask::Hire { at, name } => { let level = super::world::level_at(xz(at)).max(self.party_level()); self.befriend(name, crate::data::foes::Kind::Usher, level, at); if let Some(f) = self.foes.last_mut() { f.mind.leader = who } }
             Ask::Accept { mut quest } => {
                 if self.quests.len() >= super::story::MOST_QUESTS || self.quests.iter().any(|q| q.at == quest.at && q.what == quest.what) { return }
                 quest.id = self.new_id();
@@ -1260,7 +1260,7 @@ impl Game {
             Tell::Tale(n, beat) => self.tale(n, beat),
             Tell::Events(e) => self.events = e,
             Tell::Encounters(e) => self.encounters = e,
-            Tell::Shoved { at, reach, harm, push } => self.shoved(at, reach, harm, push),
+            Tell::Shoved { at, reach, harm, push } => self.feels_shove(at, reach, harm, push),
             Tell::Shot(s) => self.shots.push(s),
             Tell::Patch(p) => { self.patches.push(p); if p.what == Stuff::Firebomb { self.news.push(News::CueAt(Cue::Burn, p.at)) } }
             Tell::Blast { at, reach, element } => self.news.push(News::Blast { at, reach, element }),
