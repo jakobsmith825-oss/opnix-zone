@@ -3,7 +3,7 @@
 
 use super::{Play, chart::{self, View, ink}, signs::{self, Look as Of}, options::{Do, Options, Set, name_buttons}, pages::{distance, rare_ink}, sky::Eye, ui::Ui};
 use crate::{
-    sim::ember::{SUNRISE, fire},
+    sim::ember::SUNRISE,
     data::{cues::Cue, foes::Kind, lore::NOTES, nights::Night, stuff::{Element, Stuff}},
     sim::{Game, body::{Hand, flat}, director::Stage, foe::Mood, game::{EMOTES, News, Phase, SHOUTS}, loot::Loot, together::Known},
 };
@@ -645,7 +645,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     let carded = hud.held_up.is_some() || play.build.is_none() && g.prompt().is_some_and(|p| matches!(p.what, crate::sim::deeds::Thing::Drop(id) if g.drops.iter().any(|x| x.id == id && matches!(x.what, Loot::Item(_)))));
     // What it is all for, wherever one is: how far the fire is, and home with what one carries.
     if !carded {
-        let (step, left) = fire(g.embers);
+        let (step, left) = (g.fire_step(), g.embers_to_go());
         let has = g.carries();
         if has > 0 && !Game::in_sanctuary(hero.at) {
             beside(c, w - 10, under, &[(mix(AMBER, [255, 236, 180, 255], (now * 4.0).sin() * 0.5 + 0.5), if has == 1 { "CARRY THE EMBER HOME".into() } else { format!("CARRY {has} EMBERS HOME") }), (DIM, distance(hero.at.distance(crate::sim::ember::HEARTH)))]);

@@ -194,7 +194,7 @@ pub struct Player {
     /// The fight that goes on: whom with, how much was left of them, and since when that did not change.
     round: (u32, f32, f64),
     /// Whom to let be, for nothing came of it, and until when.
-    let_be: std::collections::HashMap<u32, f64>,
+    spared: HashMap<u32, f64>,
     /// Who is fought right now, of what level, with how much health, and how far off.
     foe_was: Option<(crate::data::foes::Kind, u8, f32, f32)>,
     /// Who is after it just now, for telling whom it fell to.
@@ -234,7 +234,7 @@ fn eyes_on(from: Vec3, to: Vec3) -> Vec2 {
 
 impl Player {
     pub fn new(plan: Plan, seed: u64) -> Self {
-        Self { plan, round: (0, 0.0, 0.0), let_be: std::collections::HashMap::new(), story: Vec::new(), paid: Vec::new(), deaths: 0, rng: Rng::new(seed ^ 0x9_1a7e), look: Vec2::ZERO, want: Vec2::ZERO, walk: Walk::default(), doing: None, since: 0.0, let_be: HashMap::new(), seen: HashMap::new(), page: None, boards: HashMap::new(), shopped: HashMap::new(), tapped: 9.0, ate: 9.0, threw: 9.0, at_whom: None, steps_to: Vec2::ZERO, side: 1.0, rests: 0.0, thinks: 0, foe_was: None, around: String::new(), blows: Vec::new(), clock: 0.0, ledger: Vec::new(), road: Vec::new(), along: 0, trip: None, backs: 0.0, slow: 0.0, crashes: 0, drove: 0.0, idles: 0.0, rung: None, tops: HashMap::new() }
+        Self { plan, round: (0, 0.0, 0.0), spared: HashMap::new(), story: Vec::new(), paid: Vec::new(), deaths: 0, rng: Rng::new(seed ^ 0x9_1a7e), look: Vec2::ZERO, want: Vec2::ZERO, walk: Walk::default(), doing: None, since: 0.0, let_be: HashMap::new(), seen: HashMap::new(), page: None, boards: HashMap::new(), shopped: HashMap::new(), tapped: 9.0, ate: 9.0, threw: 9.0, at_whom: None, steps_to: Vec2::ZERO, side: 1.0, rests: 0.0, thinks: 0, foe_was: None, around: String::new(), blows: Vec::new(), clock: 0.0, ledger: Vec::new(), road: Vec::new(), along: 0, trip: None, backs: 0.0, slow: 0.0, crashes: 0, drove: 0.0, idles: 0.0, rung: None, tops: HashMap::new() }
     }
 
     /// Asked for with `COLDSTART_BOT=story`.
@@ -383,7 +383,7 @@ impl Player {
         let strong = g.hero.life.health > g.hero.most() * 0.7;
         g.foes.iter().filter(|f| f.alive() && f.wild() && f.kind.facts().health > 0.0 && f.kind != crate::data::foes::Kind::Dummy).filter_map(|f| {
             let far = f.at.distance(at);
-            if far > MINDS || self.let_be.get(&f.id).is_some_and(|t| *t > self.clock) { return None }
+            if far > MINDS || self.spared.get(&f.id).is_some_and(|t| *t > self.clock) { return None }
             let mine = f.quest.is_some_and(|q| g.quests.iter().any(|k| k.id == q));
             // Those who mind nobody are let be, unless they are worth it and it is safe.
             let minded = f.hunts() || mine && far < 32.0 || f.mood == Mood::Look && far < 14.0 || strong && f.level <= level + 1 && far < 22.0;
@@ -405,7 +405,7 @@ impl Player {
         let f = g.foes.iter().find(|f| f.id == id).expect("just found");
         if self.round.0 != id || f.health < self.round.1 { self.round = (id, f.health, self.clock) }
         // Two on two sides of a wall can stand there for ever.
-        if self.clock - self.round.2 > NOTHING_COMES_OF_IT { self.let_be.insert(id, self.clock + LETS_BE); self.at_whom = None; return false }
+        if self.clock - self.round.2 > NOTHING_COMES_OF_IT { self.spared.insert(id, self.clock + LETS_BE); self.at_whom = None; return false }
         let facts = f.kind.facts();
         let d = f.at - h.at;
         let far = xz(d).length();

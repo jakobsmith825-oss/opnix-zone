@@ -21,6 +21,9 @@ const PUTS_IN: f32 = 5.5;
 pub const SUNRISE: u8 = 10;
 /// The most embers one can carry.
 pub const CARRIES: u16 = 3;
+/// What an ember is worth to the fire once the long walk is over. Alone, at one or two a day, the last steps
+/// would otherwise take longer than the whole story before them.
+const WORTH_AFTER_THE_WALK: u16 = 2;
 /// How much brighter the grey hours are for each step of the fire.
 const LIGHTER: f32 = 0.07;
 /// Health everybody here has more, and the share more they learn, for each step.
@@ -121,6 +124,14 @@ impl Game {
     pub fn fire_step(&self) -> u8 {
         fire(self.embers).0
     }
+    /// What the fire makes of one ember, by how far the story is.
+    fn worth(&self) -> u16 {
+        if self.chapter >= super::story::WALKED { WORTH_AFTER_THE_WALK } else { 1 }
+    }
+    /// How many embers the next step still takes.
+    pub fn embers_to_go(&self) -> u16 {
+        fire(self.embers).1.div_ceil(self.worth())
+    }
     pub fn hearth_health(&self) -> f32 {
         HEALTH_A_STEP * f32::from(self.fire_step())
     }
@@ -175,7 +186,7 @@ impl Game {
     /// They are put in. Everybody who is there has something of it.
     pub(super) fn kindle(&mut self, _who: Who, many: u16) {
         let was = self.fire_step();
-        self.embers = self.embers.saturating_add(many.min(CARRIES));
+        self.embers = self.embers.saturating_add(many.min(CARRIES) * self.worth());
         let now = self.fire_step();
         self.tell(Tell::Kindled { embers: self.embers, more: now > was });
         for _ in 0..u32::from(many.min(CARRIES)) * self.players() as u32 { self.throw(Loot::Heap(heap(Stuff::Token, 40)), HEARTH + Vec3::new(2.6, 1.0, 0.0), 2.0) }
@@ -188,7 +199,7 @@ impl Game {
 
     pub(super) fn kindled(&mut self, embers: u16, more: bool) {
         self.embers = embers;
-        let (step, left) = fire(embers);
+        let (step, left) = (self.fire_step(), self.embers_to_go());
         self.grow(90.0 + 40.0 * f32::from(self.hero.life.level));
         self.hero.life.health = (self.hero.life.health + 40.0).min(self.hero.most());
         self.news.push(News::Kindled { step, left, more, words: if more { STEPS[usize::from(step.max(1)) - 1] } else { "THE FIRE TAKES IT AND STANDS UP." } });
@@ -213,6 +224,17 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn after_the_walk_an_ember_counts_for_two() {
+        let mut g = Game::new(3, crate::sim::body::Life::new("TEST"));
+        for (chapter, worth) in [(0, 1), (super::super::story::WALKED, 2)] {
+            (g.chapter, g.embers) = (chapter, 10);
+            assert_eq!(g.embers_to_go(), 5_u16.div_ceil(worth));
+            g.kindle(g.me, 1);
+            assert_eq!(g.embers, 10 + worth);
+        }
+    }
 
     #[test]
     fn each_step_of_the_fire_takes_one_more_than_the_last() {

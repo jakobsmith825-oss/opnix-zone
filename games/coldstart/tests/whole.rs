@@ -94,7 +94,7 @@ const NEARLY: f32 = 45.0;
 fn keeps(g: &Game, kept: &mut Option<u8>) {
     let Ok(dir) = std::env::var("SAVES") else { return };
     if !g.steps.is_multiple_of(30) || *kept == Some(g.chapter) || g.hero.down.is_some() { return }
-    let nearly = if g.chapter == WALKED { fire(g.embers + g.carries()).1 == 0 && g.carries() > 0 && g.hero.at.distance(HEARTH) < NEARLY }
+    let nearly = if g.chapter == WALKED { fire(g.embers + 2 * g.carries()).1 == 0 && g.carries() > 0 && g.hero.at.distance(HEARTH) < NEARLY }
         else { g.quests.iter().any(|q| q.chapter.is_some() && q.at.distance(g.hero.at) < NEARLY) };
     if !nearly { return }
     *kept = Some(g.chapter);
