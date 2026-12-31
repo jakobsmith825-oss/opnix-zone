@@ -379,7 +379,14 @@ fn a_bid_comes_back_when_the_auction_is_left_or_shot_at() {
         let h = g.handles(&e).remove(0);
         assert!(g.hero.life.bag.pay(&[h.asks.expect("a bid")]));
         g.ask(Ask::Meet { id, n: h.n, paid: h.asks });
-        assert!(g.hero.life.bag.has(Stuff::Token) < had);
+        let left = g.hero.life.bag.has(Stuff::Token);
+        assert!(left < had);
+        // Nobody bids against themselves.
+        let e = g.encounters.iter().find(|e| e.id == id).cloned().expect("it is there");
+        let h = g.handles(&e).remove(0);
+        assert!(g.hero.life.bag.pay(&[h.asks.expect("a bid")]));
+        g.ask(Ask::Meet { id, n: h.n, paid: h.asks });
+        assert_eq!(g.hero.life.bag.has(Stuff::Token), left);
         let mut g = wrong.does(g, e.at);
         goes_on(&mut g, 0.2);
         assert_eq!(g.hero.life.bag.has(Stuff::Token), had, "{wrong:?}");

@@ -60,7 +60,8 @@ fn plays(what: Meeting, fate: u8, begins: usize) -> bool {
         assert!(e.at.is_finite() && e.spots.iter().all(|s| s.is_finite()), "{what:?}");
         let all = g.handles(&e);
         // Beside it, and where it is used if it can be.
-        let to = if all.is_empty() { e.at } else { all[turn % all.len()].at };
+        // The plates have nothing to press: from one to the other.
+        let to = if what == Meeting::TwoPlates { e.spots[n as usize / 90 % 2] - Vec3::X } else if all.is_empty() { e.at } else { all[turn % all.len()].at };
         let beside = Vec3::new(to.x + 1.0, g.places.support(to + Vec3::Y * 0.4, 0.3, 2.0), to.z);
         if what != Meeting::BehindYou && e.act != Act::Ends { g.hero.at = beside; g.hero.vel = Vec3::ZERO }
         if n % 45 == 44 {
