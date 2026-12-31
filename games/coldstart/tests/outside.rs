@@ -446,34 +446,3 @@ fn where_to_film() {
         println!("{land:?} {:.0},{:.0},{free:.2}", at.x, at.z);
     }
 }
-
-#[test]
-#[ignore = "a measurement"]
-fn how_far_a_look_goes() {
-    use coldstart::sim::path::{Looks, find_far};
-    for luck in 0..3 {
-        let mut p = Player::at(SEED, 200.0, in_land(SEED, [Land::Homes, Land::City, Land::Farms][luck as usize], false), 120 + luck);
-        goes_in(&mut p);
-        let h = p.hero();
-        let k = p.g.places.chunk(chunk_of(h));
-        let home = k.home(h + Vec3::Y).map(|h| h.1.clone()).expect("a house");
-        let below = Vec3::new(h.x, p.g.places.support(Vec3::new(h.x, home.min.y + 0.6, h.z), 0.3, 1.0), h.z);
-        // Every place on every floor of it: from out there and from below.
-        let floors = ((home.max.y - home.min.y) / 3.2).floor() as i32;
-        let out = Vec3::new(home.min.x - 4.0, p.g.places.ground(home.min.x - 4.0, h.z), h.z);
-        for (from, at) in [("below", h), ("out", out)] { for floor in 0..floors { for most in [700, 1500, 9000] {
-            let (mut all, mut got, mut t) = (0, 0, std::time::Duration::ZERO);
-            for x in 0..10 { for z in 0..10 {
-                let q = home.min + (home.max - home.min) * Vec3::new((x as f32 + 0.5) / 10.0, 0.0, (z as f32 + 0.5) / 10.0);
-                let q = Vec3::new(q.x, p.g.places.support(Vec3::new(q.x, home.min.y + 0.8 + 3.2 * floor as f32, q.z), 0.3, 0.8), q.z);
-                if q.y < home.min.y + 3.2 * floor as f32 || p.g.places.blocked(q + Vec3::Y * 0.3, 0.35, 1.4).is_some() { continue }
-                all += 1;
-                let now = std::time::Instant::now();
-                let w = find_far(&p.g.places, at, q, 0.35, 1.8, true, Looks { most, windows: true });
-                t += now.elapsed();
-                got += usize::from(w.through.is_some() || w.points.last().is_some_and(|e| e.distance(q) < 1.6));
-            } }
-            println!("floor {floor} from {from}, at most {most}: {got} of {all}, {:?} each", t / all.max(1));
-        } } }
-    }
-}

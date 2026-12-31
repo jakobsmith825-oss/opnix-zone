@@ -287,6 +287,22 @@ fn table(all: &[Played]) {
     for p in all.iter().filter(|p| !p.trouble.is_empty()) { println!("  ! {} {:?} {:?} hour {} luck {} {:?}: {}", HAPPENINGS[p.what].name, p.turn, p.land, p.hour, p.luck, p.end, p.trouble.join("; ")) }
 }
 
+/// Everything one can come upon, once, and among them everything it can turn out to be.
+#[test]
+fn every_happening_can_be_answered_and_ends() {
+    let mut seen = [0_usize; 256];
+    let jobs: Vec<_> = (0..HAPPENINGS.len()).map(|what| {
+        let t = turns(what).into_iter().min_by_key(|t| seen[*t as usize]).expect("a turn");
+        seen[t as usize] += 1;
+        let (l, h) = ((what * 3 + t as usize) % LANDS.len(), (what + t as usize) % 3);
+        (what, t, LANDS[l], h, 1 + (what * 31 + l * 7 + h) as u64, Manner::Stays)
+    }).collect();
+    let done = all(&jobs);
+    table(&done);
+    assert_eq!(done.len(), HAPPENINGS.len());
+    assert!(done.iter().all(|p| p.trouble.is_empty()), "see the list above");
+}
+
 #[test]
 #[ignore = "all of it: a list of what goes wrong"]
 fn everything_everywhere() {

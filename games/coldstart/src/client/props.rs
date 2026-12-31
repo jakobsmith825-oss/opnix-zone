@@ -340,7 +340,7 @@ pub fn event(p: Prop) -> BlockModel {
         Prop::Stranger => one(5, 2, reaches()),
         Prop::Pinned => one(2, 1, lies()).cube(P::Concrete, [0.1, 0.42, -0.1], [1.5, 0.3, 0.9]).rotated([6.0, 24.0, 9.0]).segment(P::Rust, [-0.6, 0.3, 0.2], [0.8, 0.7, -0.3], 0.08).segment(P::Rust, [-0.3, 0.2, -0.5], [0.5, 0.75, 0.5], 0.05),
         Prop::Camper => one(3, 3, sits()).cube(P::Walnut, [0.0, 0.24, 0.05], [0.7, 0.44, 0.4]).merged(&works(Works::Fire, true), [0.0, 0.0, -1.3]).segment(P::Canvas, [-1.6, 0.0, 1.2], [-0.8, 1.5, 1.2], 0.06).segment(P::Canvas, [0.0, 0.0, 1.2], [-0.8, 1.5, 1.2], 0.06).cube(P::Olive, [-1.2, 0.72, 2.0], [0.04, 1.65, 1.6]).rotated([0.0, 0.0, -28.0]).cube(P::Olive, [-0.4, 0.72, 2.0], [0.04, 1.65, 1.6]).rotated([0.0, 0.0, 28.0]),
-        Prop::Small => { let m = one(7, 1, Stance { up: Vec3::ZERO, ..kneels() }); let mut m = m.scaled(0.62); m = m.shard(P::Canvas, [0.25, 0.12, -0.2], [0.16, 0.2, 0.14]).shard(P::Canvas, [0.25, 0.27, -0.2], [0.13, 0.13, 0.13]); m }
+        Prop::Small => { let mut m = one(7, 1, kneels()).scaled(0.62); m = m.shard(P::Canvas, [0.25, 0.12, -0.2], [0.16, 0.2, 0.14]).shard(P::Canvas, [0.25, 0.27, -0.2], [0.13, 0.13, 0.13]); m }
         Prop::Body => one(4, 5, slumps()).cube(P::Canvas, [0.6, 0.12, -0.2], [0.34, 0.24, 0.24]),
         Prop::Phone => b().cube(P::Coral, [0.0, 1.2, 0.42], [0.9, 2.4, 0.06]).cube(P::Coral, [-0.44, 1.2, 0.0], [0.06, 2.4, 0.9]).cube(P::Coral, [0.44, 1.2, 0.0], [0.06, 2.4, 0.9]).cube(P::Coral, [0.0, 2.45, 0.0], [1.0, 0.16, 1.0]).cube(P::Glow, [0.0, 2.36, 0.0], [0.5, 0.03, 0.5]).cube(P::Dark, [0.0, 1.35, 0.32], [0.3, 0.44, 0.16]).segment(P::Dark, [-0.17, 1.5, 0.2], [-0.17, 1.24, 0.2], 0.06).cube(P::Cream, [0.0, 2.45, -0.51], [0.8, 0.11, 0.01]),
         Prop::Crate => b().cube(P::Olive, [0.0, 0.4, 0.0], [1.2, 0.8, 0.8]).cube(P::Iron, [-0.45, 0.4, 0.0], [0.08, 0.84, 0.84]).cube(P::Iron, [0.45, 0.4, 0.0], [0.08, 0.84, 0.84]).cube(P::Cream, [0.0, 0.45, -0.41], [0.4, 0.3, 0.01]).cube(P::Coral, [0.0, 0.45, -0.418], [0.3, 0.08, 0.01]).cube(P::Coral, [0.0, 0.45, -0.418], [0.08, 0.26, 0.01]),
@@ -432,5 +432,17 @@ mod fit_tests {
         let faces = |m: &BlockModel| m.parts.len() * 6 + m.hulls.iter().map(|h| crate::client::shapes::wrapped(&h.points).len()).sum::<usize>();
         for f in Fit::all() { let m = part(f); assert!(faces(&m) > 0 && (m.parts.len() != 1 || m.parts[0].size != nothing().parts[0].size), "{}", f.name()); }
         for n in 1..crate::data::fits::CHARMS.len() { let m = charm(n as u8); assert!(faces(&m) > 20 && m.hulls.iter().all(|h| crate::client::shapes::wrapped(&h.points).len() > 8), "{}", crate::data::fits::CHARMS[n].0); }
+    }
+
+    #[test]
+    fn what_stands_by_the_road_stands_on_it() {
+        /// Metres it may be in the ground or above it.
+        const IN: f32 = 0.35;
+        const ABOVE: f32 = 0.06;
+        for h in &crate::data::happenings::HAPPENINGS {
+            let m = event(h.prop);
+            let low = m.parts.iter().flat_map(oz_core::model::part_points).map(|p| p.y).fold(f32::MAX, f32::min);
+            assert!((-IN..ABOVE).contains(&low), "{}: its lowest point is at {low} m", h.name);
+        }
     }
 }

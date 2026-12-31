@@ -760,6 +760,17 @@ fn tells(p: &Played) {
     if !p.trouble.is_empty() || std::env::var("SHOWS").is_ok() { let j = &p.job; println!("  ! {:?};{};{:?};{:?};{};{};{} {:?} {:.0} s \"{}\": {}", j.what, j.fate, j.manner, j.land, j.hour, j.luck, j.why.map_or("-".into(), |w| format!("{w:?}")), p.end, p.seconds, p.last, p.trouble.join("; ")) }
 }
 
+/// Each of them once from beginning to end, as those do who go along with it.
+#[test]
+fn every_meeting_can_be_played_to_its_end() {
+    let mut had = std::collections::HashSet::new();
+    let some: Vec<Job> = jobs(1, None, Some(Manner::Plays)).into_iter().filter(|j| had.insert(j.what as u8)).collect();
+    let done = all(&some);
+    table(&done);
+    assert_eq!(done.len(), Meeting::MANY);
+    assert!(done.iter().all(|p| p.trouble.is_empty()), "see the list above");
+}
+
 #[test]
 #[ignore = "all of it: a list of what goes wrong"]
 fn everything() {
