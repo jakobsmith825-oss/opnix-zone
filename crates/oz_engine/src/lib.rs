@@ -6,6 +6,7 @@
 //!
 //! Making things to look at, all of them from code:
 //! * [`art`] - block models and hand-built meshes ([`art::MeshBuilder`]).
+//! * [`net`] - closed forms: turned, cut out, drawn, bent, painted, and cut into one another.
 //! * [`sculpt`] - soft bodies, cloth, blades and rope, shaped rather than put together.
 //! * [`rig`], [`skeleton`] - creatures in six pieces, given two dozen springy joints and poses.
 //! * [`surfaces`] - one material for every kind of ground, wall and metal.
@@ -34,6 +35,7 @@ pub mod files;
 pub mod frugal;
 pub mod lean;
 pub mod lod;
+pub mod net;
 pub mod pace;
 pub mod present;
 pub mod retro;

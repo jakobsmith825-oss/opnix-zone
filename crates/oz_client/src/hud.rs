@@ -29,6 +29,10 @@ const AMMO_PIPS: u8 = 30;
 const SLOTS: u8 = 8;
 const GEAR_PIPS: u8 = 4;
 const BLIPS: u8 = 40;
+/// Behind the line on coming back.
+const DOWN_PLATE: Color = Color::srgba(0.02, 0.04, 0.06, 0.85);
+/// How far out friends beyond the minimap are kept on it.
+const RIM: f32 = 0.93;
 pub(crate) const RADAR: f32 = 250.0;
 pub(crate) const RADAR_RANGE: f32 = 75.0;
 
@@ -432,7 +436,7 @@ fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<S
         });
 
         // Top centre: the day track (a sun that slides to dusk, then the hostile bar), the beacon, or the scores.
-        hud.spawn(at(Node { width: Val::Percent(100.0), top: Val::Px(16.0), justify_content: JustifyContent::Center, ..default() })).with_children(|top| {
+        hud.spawn((crate::compass::Below::hud(16.0), at(Node { width: Val::Percent(100.0), top: Val::Px(16.0), justify_content: JustifyContent::Center, ..default() }))).with_children(|top| {
             top.spawn(column(6.0, AlignItems::Center)).with_children(|stack| {
                 stack.spawn((Zone::Coop, row(8.0))).with_children(|phase| {
                     number(phase, Num::Day, 18.0, ui::TEXT);
@@ -512,7 +516,7 @@ fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<S
         });
         for (kind, top, size, color) in [(Num::Notice, 21.0, 21.0, ui::TEXT), (Num::Prompt, 62.0, 19.0, ui::ACCENT), (Num::Hint, 79.0, 13.0, ui::DIM)] {
             hud.spawn(centered(top)).with_children(|c| {
-                let hint = matches!(kind, Num::Hint);
+                let hint = matches!(kind, Num::Hint | Num::Prompt);
                 let mut line = c.spawn((kind, Text::new(""), TextFont { font_size: FontSize::Px(size), ..default() }, TextColor(color), TextLayout::justify(Justify::Center)));
                 if hint {
                     line.insert((BackgroundColor(Color::NONE), Node { padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)), ..default() }));
@@ -681,14 +685,20 @@ fn update_text(
     let killer = death.killer.and_then(|id| state.roster.iter().find(|r| r.id == id)).map(|r| r.name.clone());
     // Search and destroy, and a hunt with no lives left: dead is out.
     let one_life = (state.obj.kind == oz_sim::objective::kind::BOMB || rules.hunt && state.lives == 0) && state.phase == Phase::Live;
+    let back = if rules.battle && player.respawn < crate::war::menu::READY {
+        let (jump, map) = if controls.gamepad { (controls.pad(GamepadButton::South), controls.pad(GamepadButton::DPadUp)) } else { (key(Action::Jump), key(Action::Field)) };
+        format!("[{jump}] DEPLOY   [{map}] PICK A PLACE")
+    } else {
+        format!("BACK IN {:.0}", player.respawn.ceil())
+    };
     let prompt = if !health.alive() && rules.horde {
         if spectate.name.is_empty() { String::new() } else { format!("DOWN  -  WATCHING {}  -  [{fire_key}] NEXT", spectate.name) }
     } else if !health.alive() && one_life {
         if spectate.name.is_empty() { "ELIMINATED  -  OUT UNTIL THE NEXT ROUND".to_string() } else { format!("ELIMINATED  -  WATCHING {}  -  [{fire_key}] NEXT", spectate.name) }
     } else if !health.alive() {
         match killer {
-            Some(name) => format!("KILLED BY {name}  -  BACK IN {:.0}", player.respawn.ceil()),
-            None => format!("DOWN  -  BACK IN {:.0}", player.respawn.ceil()),
+            Some(name) => format!("KILLED BY {name}  -  {back}"),
+            None => format!("DOWN  -  {back}"),
         }
     } else if spectate.enabled {
         String::new()
@@ -751,9 +761,16 @@ fn update_text(
 
     for (kind, mut text, mut color, backdrop) in &mut texts {
         if let Some(mut backdrop) = backdrop {
-            let watching = spectate.enabled && !spectate.name.is_empty();
-            set(&mut backdrop.0, if watching { FRAME } else { Color::NONE });
-            set(&mut color.0, if watching { ui::TEXT } else { ui::DIM });
+            if matches!(kind, Num::Prompt) {
+                // While down it is all there is to go by, under a red screen.
+                let down = !health.alive() && !prompt.is_empty();
+                set(&mut backdrop.0, if down { DOWN_PLATE } else { Color::NONE });
+                set(&mut color.0, if down { ui::TEXT } else { ui::ACCENT });
+            } else {
+                let watching = spectate.enabled && !spectate.name.is_empty();
+                set(&mut backdrop.0, if watching { FRAME } else { Color::NONE });
+                set(&mut color.0, if watching { ui::TEXT } else { ui::DIM });
+            }
         }
         if matches!(kind, Num::Ammo) {
             // Amber when the magazine runs low, red when it is empty.
@@ -947,8 +964,17 @@ fn update_shapes(
         let color = ping.by.and_then(|id| state.roster.iter().find(|r| r.id == id)).map_or(AMBER, |r| palette[usize::from(r.team.min(1))]);
         contact(ping.at, color, radar.range, if ping.by.is_some() { 7.0 } else { 9.0 }, true, None);
     }
+    // Friends in a battle, wherever they are: out of range they wait at the rim.
+    let named = |player: &Player| rules.battle && crate::compass::is_friend(player, me);
+    for (other, player, _) in others.iter().filter(|(_, player, health)| health.alive() && named(player)) {
+        let away = other.translation.xz() - here;
+        let near = away.length() < radar.range * RIM;
+        let at = here + away.clamp_length_max(radar.range * RIM);
+        let color = if state.is_downed(player.id) { AMBER } else { crate::compass::friend_color(&settings) };
+        contact(Vec3::new(at.x, 0.0, at.y), color, radar.range, 9.0, true, near.then(|| other.rotation.to_euler(EulerRot::YXZ).0));
+    }
     for (other, player, other_health) in &others {
-        if other_health.alive() && player.id != me.id {
+        if other_health.alive() && player.id != me.id && !named(player) {
             let friend = player.team == me.team;
             let effect = perks[usize::from(player.id)];
             let (ghost, silent) = (matches!(effect, Some(PerkEffect::Ghost)), matches!(effect, Some(PerkEffect::Quiet)));

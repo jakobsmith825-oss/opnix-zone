@@ -27,7 +27,8 @@ python3 tools/playtest/flicker.py heat /tmp/town 400 460
 ```
 
 The first line films a bot and lists the frames where most pixels went away and came straight back; the
-second paints red where. Causes met so far: two faces in one plane, lights or shadows that change places
+second paints red where. Causes met so far: two faces in one plane (the most common by far, and never allowed:
+see "Never two faces in the same place" in [AGENTS.md](../AGENTS.md)), lights or shadows that change places
 in a short list, a level of detail without two different limits, things made anew each frame, things
 drawn at the last step of the rules and not between two, transparent things sorted by distance.
 Compare before and after with the same seed and the same detail.
