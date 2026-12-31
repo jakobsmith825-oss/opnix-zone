@@ -97,6 +97,22 @@ fn is_touched(g: &mut Game, c: IVec2, n: usize, f: &Found, stands: &[Vec3]) -> R
     Err(format!("the button never offers it: {:?}", g.prompt().map(|p| p.tap)))
 }
 
+/// Whether somebody who stands there gets out as a player would: by going and jumping one way or another.
+/// Over a bench one jumps, and along a wall one slides; [`walks_round`] only takes steps.
+fn gets_out(seed: u64, from: Vec3) -> bool {
+    const WAYS: u32 = 12;
+    const TICKS: u32 = 150;
+    const OUT: f32 = 4.0;
+    (0..WAYS).any(|way| {
+        let mut g = new_game(seed);
+        g.move_to(from);
+        (g.hero.at, g.hero.vel) = (from, Vec3::ZERO);
+        let yaw = way as f32 * std::f32::consts::TAU / WAYS as f32;
+        for n in 0..TICKS { g.foes.clear(); g.step(&Input { go: Vec2::Y, yaw, jump: n % 40 < 3, ..Input::default() }) }
+        g.hero.at.distance(from) > OUT
+    })
+}
+
 #[test]
 fn everything_to_come_across_is_got_to_and_left_again() {
     let mut bad = BTreeMap::<String, String>::new();
@@ -104,8 +120,9 @@ fn everything_to_come_across_is_got_to_and_left_again() {
         let mut g = new_game(seed);
         g.move_to(f.at);
         let here = format!("{:?} world {seed} at {:.0},{:.0}", f.what, f.at.x, f.at.z);
-        let Some((stands, stuck)) = walks_round(&g, &f) else { bad.insert(here, "nobody gets there".into()); continue };
-        if let Some(p) = stuck.first() { bad.insert(format!("{here} trap"), format!("{} spots with no way out: {:?}", stuck.len(), stuck.iter().take(4).map(|p| (Quat::from_rotation_y(-f.yaw) * (*p - f.at)).to_string()).collect::<Vec<_>>())); let _ = p; }
+        let Some((stands, mut stuck)) = walks_round(&g, &f) else { bad.insert(here, "nobody gets there".into()); continue };
+        stuck.retain(|p| !gets_out(seed, *p));
+        if !stuck.is_empty() { bad.insert(format!("{here} trap"), format!("{} spots with no way out: {:?}", stuck.len(), stuck.iter().take(4).map(|p| (Quat::from_rotation_y(-f.yaw) * (*p - f.at)).to_string()).collect::<Vec<_>>())); }
         let k = g.places.chunk(c);
         let mine = |p: Vec3| Vec2::new(p.x - f.at.x, p.z - f.at.z).length() < f.room;
         for p in k.holds.iter().map(|h| h.at).chain(k.pages.iter().map(|p| p.0)).filter(|p| mine(*p)) {
