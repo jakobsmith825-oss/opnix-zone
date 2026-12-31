@@ -129,6 +129,13 @@ fn b() -> BlockModel {
 pub const ANKLE: f32 = 0.40;
 pub const SOLE: f32 = 0.07;
 
+/// A skirt so long, in metres: a piece on each thigh and a short one over both, so that a leg takes its cloth along instead of
+/// going through it. The pieces differ a little, for no two of their sides may lie in one plane.
+fn skirt(n: &mut Body, cloth: Paint, long: f32) {
+    add(n, HIPS, b().cone(cloth, [0.0, -0.02, 0.0], [0.50, 0.30, 0.40]));
+    for (l, side, more) in [(LEG_L, 1.0_f32, 0.0), (LEG_R, -1.0, 0.02)] { add(n, l, b().cone(cloth, [0.03 * side, 0.10 - long * 0.5 - more, 0.0], [0.42 + more, long, 0.44 + 2.0 * more])) }
+}
+
 /// The common frame: hips, chest, head, arms and legs of plain blocks, old and patched.
 pub(super) fn frame(w: &Suit, size: f32) -> Body {
     let (d, t) = (w.broad, w.thick);
@@ -336,7 +343,7 @@ pub fn of(kind: Kind, look: u32) -> Body {
         Kind::Screamer => {
             let mut n = frame(&suit(P::Rose, P::Cream, P::Iron, P::Red, 0.86, 0.72), size);
             n.limbs[HEAD].model = b().cube(P::Iron, [0.0, 0.1, 0.02], [0.12, 0.16, 0.12]).cone(P::Mustard, [0.0, 0.16, -0.16], [0.46, 0.42, 0.46]).rotated([90.0, 0.0, 0.0]).cylinder(P::Dark, [0.0, 0.16, -0.36], [0.4, 0.02, 0.4]).rotated([90.0, 0.0, 0.0]).shard(P::Red, [0.0, 0.16, -0.34], [0.1, 0.1, 0.1]);
-            add(&mut n, HIPS, b().cone(P::Rose, [0.0, -0.18, 0.0], [0.62, 0.55, 0.5]));
+            skirt(&mut n, P::Rose, 0.46);
             n
         }
         Kind::Warden => {
@@ -363,7 +370,7 @@ pub fn of(kind: Kind, look: u32) -> Body {
         Kind::Mannequin => {
             let mut n = frame(&suit(P::Ivory, P::Ivory, P::Oak, P::Ivory, 0.86, 0.8), size);
             n.limbs[HEAD].model = b().shard(P::Ivory, [0.0, 0.14, 0.0], [0.22, 0.34, 0.26]).cylinder(P::Oak, [0.0, 0.0, 0.0], [0.08, 0.06, 0.08]);
-            if look.is_multiple_of(2) { add(&mut n, HIPS, b().cone(P::Linen, [0.0, -0.25, 0.0], [0.8, 0.8, 0.8])) }
+            if look.is_multiple_of(2) { skirt(&mut n, P::Linen, 0.50) }
             n
         }
         Kind::Lamphead => {
@@ -403,7 +410,7 @@ pub fn of(kind: Kind, look: u32) -> Body {
         Kind::Nurse => {
             let mut n = frame(&suit(P::Linen, P::Rose, P::Steel, P::Green, 0.86, 0.74), size);
             n.limbs[HEAD].model = b().shard(P::Porcelain, [0.0, 0.14, 0.0], [0.22, 0.3, 0.24]).cube(P::Green, [-0.05, 0.16, -0.105], [0.05, 0.02, 0.02]).cube(P::Green, [0.05, 0.16, -0.105], [0.05, 0.02, 0.02]).cube(P::Porcelain, [0.0, 0.30, 0.0], [0.27, 0.11, 0.2]).cube(P::Red, [0.0, 0.31, -0.105], [0.09, 0.03, 0.01]).cube(P::Red, [0.0, 0.31, -0.105], [0.03, 0.09, 0.01]);
-            add(&mut n, HIPS, b().cone(P::Linen, [0.0, -0.22, 0.0], [0.62, 0.66, 0.54]));
+            skirt(&mut n, P::Linen, 0.52);
             add(&mut n, CHEST, b().cylinder(P::Green, [-0.1, 0.24, 0.2], [0.12, 0.42, 0.12]).cylinder(P::Green, [0.1, 0.24, 0.2], [0.12, 0.42, 0.12]).cube(P::Steel, [0.0, 0.46, 0.2], [0.4, 0.05, 0.16]).cube(P::Carpet, [0.0, 0.3, -0.135], [0.12, 0.035, 0.01]).cube(P::Carpet, [0.0, 0.3, -0.135], [0.035, 0.12, 0.01]));
             add(&mut n, FORE_R, b().cylinder(P::Steel, [0.0, -0.36, 0.0], [0.05, 0.16, 0.05]).cylinder(P::Green, [0.0, -0.42, 0.0], [0.04, 0.1, 0.04]).segment(P::Steel, [0.0, -0.46, 0.0], [0.0, -0.66, 0.0], 0.012));
             n
