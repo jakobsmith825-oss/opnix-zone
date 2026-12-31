@@ -99,13 +99,13 @@ fn find(rng: &mut Rng, kind: Holds, house: House, level: u8, least: Rare, luck: 
         Locker => { give(rng, S::Light, 10.0, 24.0, 0.5); give(rng, S::Heavy, 6.0, 16.0, 0.4); give(rng, S::Shell, 3.0, 8.0, 0.4); give(rng, S::Patch, 1.0, 1.0, 0.35) }
         Crate => { give(rng, S::Wood, 3.0, 6.0, 0.6); give(rng, S::Scrap, 3.0, 8.0, 0.6); give(rng, S::Parts, 1.0, 2.0, 0.25); give(rng, S::Shell, 3.0, 8.0, 0.3); give(rng, S::Pipebomb, 1.0, 1.0, 0.12) }
         Register => { give(rng, S::Token, 14.0, 40.0, 1.0) }
-        Toolbox => { give(rng, S::Parts, 1.0, 3.0, 0.8); give(rng, S::Scrap, 3.0, 7.0, 0.7); give(rng, S::Wire, 1.0, 3.0, 0.6); give(rng, S::Fuel, 2.0, 6.0, 0.3) }
+        Toolbox => { give(rng, S::Parts, 1.0, 3.0, 0.8); give(rng, S::Scrap, 3.0, 7.0, 0.7); give(rng, S::Wire, 1.0, 3.0, 0.6); give(rng, S::Fuel, 5.0, 12.0, 0.4) }
         Cabinet => { give(rng, S::Patch, 1.0, 2.0, 0.85); give(rng, S::Chems, 1.0, 3.0, 0.6); give(rng, S::Surge, 1.0, 1.0, 0.2) }
         Safe => { give(rng, S::Token, 40.0, 110.0, 1.0); give(rng, S::Cell, 12.0, 30.0, 0.5) }
         Bin => { give(rng, S::Scrap, 1.0, 4.0, 0.7); give(rng, S::Cloth, 1.0, 2.0, 0.4); give(rng, S::Shroom, 1.0, 2.0, 0.3) }
-        Trunk => { give(rng, S::Fuel, 2.0, 7.0, 0.6); give(rng, S::Parts, 1.0, 2.0, 0.6); give(rng, S::Flare, 1.0, 2.0, 0.4); give(rng, S::Heavy, 6.0, 14.0, 0.3) }
+        Trunk => { give(rng, S::Fuel, 8.0, 18.0, 0.7); give(rng, S::Parts, 1.0, 2.0, 0.6); give(rng, S::Flare, 1.0, 2.0, 0.4); give(rng, S::Heavy, 6.0, 14.0, 0.3) }
         Bag => { give(rng, S::Cloth, 1.0, 4.0, 0.8); give(rng, S::Token, 3.0, 12.0, 0.5); give(rng, S::Tin, 1.0, 1.0, 0.4); give(rng, S::Patch, 1.0, 1.0, 0.2); give(rng, S::Light, 6.0, 14.0, 0.2) }
-        Pump => { give(rng, S::Fuel, 4.0, 10.0, 0.85) }
+        Pump => { give(rng, S::Fuel, 15.0, 25.0, 1.0) }
         Rack => { give(rng, S::Light, 14.0, 30.0, 0.6); give(rng, S::Heavy, 10.0, 24.0, 0.6); give(rng, S::Shell, 5.0, 12.0, 0.6); give(rng, S::Cell, 10.0, 24.0, 0.4) }
         Prize => { give(rng, S::Token, 60.0, 140.0, 1.0); give(rng, S::Surge, 1.0, 2.0, 0.8); give(rng, S::Rocket, 1.0, 3.0, 0.5); give(rng, S::Heavy, 14.0, 30.0, 0.8); give(rng, S::Pipebomb, 1.0, 2.0, 0.6) }
     }
@@ -408,7 +408,7 @@ impl Game {
         for i in 0..things { let t = thing(&mut rng, level, 2.0, if i == 0 { least } else { Rare::Plain }, None); self.throw(Loot::Item(t), at + Vec3::Y, 1.6) }
         let n = (rng.range(18.0, 40.0) * (1.0 + 0.1 * f32::from(level))) as u16;
         self.throw(Loot::Heap(heap(Stuff::Token, n)), at + Vec3::Y, 1.4);
-        let (what, n) = [(Stuff::Light, 24), (Stuff::Heavy, 16), (Stuff::Shell, 10), (Stuff::Fuel, 6), (Stuff::Patch, 2)][rng.below(5)];
+        let (what, n) = [(Stuff::Light, 24), (Stuff::Heavy, 16), (Stuff::Shell, 10), (Stuff::Fuel, 15), (Stuff::Patch, 2)][rng.below(5)];
         self.throw(Loot::Heap(heap(what, n)), at + Vec3::Y, 1.4);
     }
 }

@@ -17,6 +17,11 @@ use std::{collections::HashMap, sync::{Arc, mpsc::Sender}};
 const HEARS: f32 = 38.0;
 /// Seconds between two sounds of the same sort, so that ten at once are not ten times as loud.
 const APART: f32 = 0.035;
+/// Metres off from which the black is heard to come, how loud it is once it is there, and how low: it is
+/// the noise of a train, far slower.
+const RUMBLES_FROM: f32 = 2200.0;
+const RUMBLES: f32 = 0.55;
+const RUMBLES_AT: f32 = 0.34;
 /// Metres within which somebody else's engine is listened to, and the train.
 const ENGINE_CARRIES: f32 = 90.0;
 const TRAIN_CARRIES: f32 = 160.0;
@@ -265,6 +270,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
     let open = play.pages_open();
     let still = open && play.alone();
     let (mut piece, mut muffled, mut heart, mut heat): (&'static Piece, f32, f32, f32) = (&songs::TITLE, 0.0, 0.0, 0.0);
+    let mut rumble = 0.0;
     let mut beds = [(Bed::Wind, 0.22, 1.0), (Bed::Fire, 0.0, 1.0), (Bed::Engine, 0.0, 1.0)];
     // What goes by outside: how loud, from which side, and how fast.
     let (mut other, mut train) = ((0.0, 0.0, 1.0), (0.0, 0.0, 1.0));
@@ -344,6 +350,9 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
         let life = h.life.health / h.most();
         if life < 0.35 { heart = 0.3 + 0.6 * (1.0 - life / 0.35); muffled = 0.35 * (1.0 - life / 0.35) }
         if h.down.is_some() { (heart, muffled) = (0.9, 0.7) }
+        let off = crate::sim::black::off(g.clock, h.at);
+        let off = if g.phase().curfew() { RUMBLES_FROM * 0.5 } else { off.0.min(off.1) as f32 };
+        rumble = RUMBLES * (1.0 - off / RUMBLES_FROM).clamp(0.0, 1.0).powi(2) * if still { 0.0 } else { 1.0 };
         if still { heart = 0.0 }
         if open { muffled = muffled.max(0.35) }
         piece = song(g, land, great);
@@ -361,7 +370,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
     e.tell(Command::Intensity(e.heat));
     e.tell(Command::World { speed: if play.is_slow() { 0.45 } else { 1.0 }, muffled });
     let list = beds.into_iter().chain([(Bed::Heart, heart, 1.0 + (heart - 0.3).max(0.0) * 0.6)]).map(|(bed, gain, rate)| (bed, gain, 0.0, rate));
-    let list = list.chain([(Bed::Engine, other.0, other.1, other.2), (Bed::Train, train.0, train.1, train.2)]);
+    let list = list.chain([(Bed::Engine, other.0, other.1, other.2), (Bed::Train, train.0, train.1, train.2), (Bed::Train, rumble, 0.0, RUMBLES_AT)]);
     for (slot, (bed, gain, pan, rate)) in list.enumerate() {
         let sample = if gain > 0.0 { e.shelf.take(Sound::Bed(bed), 0) } else { None };
         e.tell(Command::Loop { slot, sample, gain, pan, rate });
