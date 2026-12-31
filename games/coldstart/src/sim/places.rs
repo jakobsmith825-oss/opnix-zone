@@ -234,6 +234,18 @@ impl Places {
         hit
     }
 
+    /// Whether nothing stands at chest height on a straight way along one of the axes: asked at a glance, before
+    /// it is walked step by step.
+    pub(super) fn looks_free(&self, from: Vec3, to: Vec3, wide: f32) -> bool {
+        const CHEST: (f32, f32) = (1.0, 1.6);
+        let r = Vec2::splat(wide);
+        let (p, q) = (Vec2::new(from.x, from.z), Vec2::new(to.x, to.z));
+        let (lo, hi) = (p.min(q) - r, p.max(q) + r);
+        let mut free = true;
+        self.near(lo, hi, |a, b, _| free &= !(a.x < hi.x && b.x > lo.x && a.z < hi.y && b.z > lo.y && a.y < from.y + CHEST.1 && b.y > from.y + CHEST.0));
+        free
+    }
+
     /// Whether a body gets so far from a place on foot, looking at no more than so many spots half a stride apart.
     pub fn gets_away(&self, from: Vec3, wide: f32, tall: f32, far: f32, most: usize) -> bool {
         const STRIDE: f32 = 0.4;
@@ -478,7 +490,10 @@ mod tests {
                     let is = |p: Vec3, near: f32| got.iter().any(|(x, y, z)| (Vec3::new(*x as f32, *y as f32, *z as f32) / 2.0 - p).length() < near);
                     for p in chunk.lairs.iter().filter(|p| p.cmpge(h.min).all() && p.cmple(h.max).all()) {
                         rooms += 1;
-                        reached += usize::from(is(*p, 1.5));
+                        // In half strides, and where those do not fit, as those who live there look for a way.
+                        let there = is(*p, 1.5) || super::super::path::find_within(&places, start, *p, WIDE, TALL, true, 20_000).points.last().is_some_and(|e| e.distance(*p) < 2.0);
+                        if !there { println!("no way in: seed {seed} {:?} {p}", h.sort) }
+                        reached += usize::from(there);
                     }
                     if let Some(t) = chunk.throne.filter(|t| h.tower && t.cmpge(h.min).all() && t.cmple(h.max).all()) {
                         seen_tower += 1;
@@ -490,7 +505,7 @@ mod tests {
         }
         println!("{rooms} rooms, {reached} reached, {seen_tower} towers, {seen:?}");
         assert!(seen_tower >= 5);
-        assert!(reached as f32 > rooms as f32 * 0.975, "{reached} of {rooms}");
+        assert!(reached as f32 > rooms as f32 * 0.995, "{reached} of {rooms}");
     }
 
     #[test]

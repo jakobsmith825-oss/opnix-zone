@@ -119,6 +119,8 @@ pub struct Foe {
     pub told: Option<(Vec3, f32)>,
 }
 
+/// Seconds until somebody who found no way looks for one again.
+const NO_WAY_WAITS: f32 = 1.8;
 /// Seconds one lies there before it is gone.
 const LIES: f32 = 9.0;
 /// Metres behind at which a friend stops looking for somebody, and at which it leaves a fight.
@@ -345,7 +347,7 @@ impl Game {
 
     fn prey(&self) -> Vec<Prey> {
         let h = &self.hero;
-        let mut all = vec![Prey { who: Target::Hero(self.me), side: Side::Friend, at: h.at, eye: h.eye(), vel: h.vel, wide: 0.3, seen: h.seen, noise: h.noise, look: h.dir(), down: h.down.is_some(), safe: Self::in_sanctuary(h.at) }];
+        let mut all = vec![Prey { who: Target::Hero(self.me), side: Side::Friend, at: h.at, eye: h.eye(), vel: h.vel, wide: 0.3, seen: h.seen, noise: h.noise, look: h.dir(), down: h.down.is_some(), safe: h.unseen > 0.0 || Self::in_sanctuary(h.at) }];
         for m in &self.mates {
             let p = &m.pose;
             all.push(Prey { who: Target::Hero(m.id), side: Side::Friend, at: m.at, eye: m.at + Vec3::Y * if m.down { 0.5 } else if p.crouch { super::body::EYE_LOW } else { super::body::EYE }, vel: p.vel, wide: 0.3, seen: p.seen, noise: p.noise, look: super::body::look(p.yaw, p.pitch), down: m.down, safe: Self::in_sanctuary(m.at) });
@@ -862,7 +864,9 @@ impl Game {
             // Something a long way off is gone toward first.
             let part = if flat_far > 26.0 { f.at + d * (24.0 / flat_far) } else { to };
             f.mind.way = find(&self.places, f.at, part, facts.wide, facts.tall, f.wild());
-            (f.mind.way_for, f.mind.way_age, f.mind.stuck) = (to, self.rng.unit() * 0.3, 0.0);
+            // Where there is no way, one is not looked for again at once: it costs as much as all else together.
+            let none = f.mind.way.points.len() < 2 && f.mind.way.through.is_none();
+            (f.mind.way_for, f.mind.way_age, f.mind.stuck) = (to, self.rng.unit() * 0.3 - if none { NO_WAY_WAITS } else { 0.0 }, 0.0);
         }
         while let Some(p) = f.mind.way.points.first() {
             if xz(*p - f.at).length() < 0.45 { f.mind.way.points.remove(0); } else { break }

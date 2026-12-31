@@ -50,6 +50,8 @@ impl CarKind {
         &FACTS[self as usize]
     }
 }
+/// Steps in which a train that has hit somebody's car does not hurt whoever sits in it again.
+const TRAIN_AGAIN: u64 = 180;
 
 /// Steps between two sounds of a horn that is held down: about as long as one lasts.
 const HONK_STEPS: u64 = 36;
@@ -430,7 +432,9 @@ impl Game {
                     if k > PUSHES && !theirs { if self.keeps { pushed.push(o.id) } else { shoves.push((o.id, o.vel)) } }
                     hard = hard.max(k);
                 }
-                hard = hard.max(self.by_train(c));
+                // It is hit once, and has a moment to get clear: every wagon after it is the same blow.
+                let struck = self.by_train(c);
+                if struck > 0.0 && self.steps >= self.train_struck { hard = hard.max(struck); self.train_struck = self.steps + TRAIN_AGAIN }
             }
             if ice { self.on_ice(c, mine, dt) } else { self.director.ice.remove(&c.id); }
             if mine {

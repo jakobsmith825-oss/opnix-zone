@@ -29,6 +29,14 @@ fn veteran() -> Life {
 #[derive(Default)]
 pub struct Script { frames: u32, typed: u32, done: bool, bot: Option<super::bot::Bot>, asked: bool }
 
+/// `COLDSTART_STANDS=x,y,z`: goes on from where `tests/whole.rs` wrote a life down (it prints this); a life
+/// that is opened otherwise wakes in its bed.
+fn resumes(play: &mut Play) {
+    let Ok(stands) = std::env::var("COLDSTART_STANDS") else { return };
+    let at: Vec<f32> = stands.split(',').filter_map(|p| p.parse().ok()).collect();
+    if let (Some(g), [x, y, z]) = (&mut play.game, at[..]) { g.need_land(Vec3::new(x, y, z)); g.move_to(Vec3::new(x, y, z)) }
+}
+
 pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mut s: Local<Script>, warmup: Res<oz_engine::warmup::Warmup>) {
     let Ok(scene) = std::env::var("COLDSTART_SHOW") else { return };
     let mut parts = scene.split(':');
@@ -45,7 +53,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         tours(&mut play, s.typed);
         if name == "event" { happens(&mut play, &mut d, s.typed, &more) }
         if !types(&mut d, s.typed) { return }
-        if !std::mem::replace(&mut s.asked, true) { s.bot = super::bot::Bot::called() }
+        if !std::mem::replace(&mut s.asked, true) { s.bot = super::bot::Bot::called(); play.player = crate::player::Player::called().map(Box::new); resumes(&mut play) }
         if let Some(b) = &mut s.bot { b.plays(&mut d, &play) }
         return;
     }

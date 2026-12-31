@@ -599,6 +599,8 @@ pub struct Game {
     /// From which step on each car, and the train, is heard to sound its horn again.
     pub(super) honked: HashMap<u32, u64>,
     pub(super) train_blew: u64,
+    /// From which step on a train hurts whoever drives again.
+    pub(super) train_struck: u64,
     /// What the reels show, for how long they have run, and what was won.
     pub reels: Option<([u8; 3], f32, u16)>,
     /// What they are at together, and the rings when it is a race.
@@ -883,6 +885,8 @@ impl Game {
             self.look_round();
         }
         self.listen(input);
+        // Whoever starts a fight is in one.
+        if input.fire || input.melee || input.throw { self.hero.unseen = 0.0 }
         self.emotes_step(input, STEP);
         self.body_step(input, STEP);
         self.arms_step(input, STEP);

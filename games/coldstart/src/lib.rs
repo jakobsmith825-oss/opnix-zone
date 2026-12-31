@@ -5,10 +5,12 @@
 //! * [`sim`] - the rules, without a screen: the world is made and lived in here.
 //! * [`net`] - friends, by a code.
 //! * [`sound`] - what everything sounds like.
+//! * [`player`] - somebody who plays it from beginning to end, to see that it can be done.
 //! * [`client`] - what is seen and pressed.
 
 pub mod client;
 pub mod data;
 pub mod net;
+pub mod player;
 pub mod sim;
 pub mod sound;

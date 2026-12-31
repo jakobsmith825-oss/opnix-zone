@@ -4,6 +4,7 @@
 use glam::{IVec2, Vec2, Vec3};
 use oz_core::noise::{fbm, smooth, value};
 use serde::{Deserialize, Serialize};
+use std::{cmp::Reverse, collections::{BinaryHeap, HashMap}};
 
 /// Metres along one side of a chunk.
 pub const CHUNK: f32 = 64.0;
@@ -231,6 +232,53 @@ pub mod train {
         let front = gone + ((at.z - gone) / APART).round() * APART;
         (0..WAGONS).map(move |i| (Vec3::new(x, MIDDLE, front - i as f32 * GAP), pace))
     }
+}
+
+/// What a metre across country costs, against one on a road.
+const ROUGH_GOING: f32 = 2.3;
+/// Crossings that are looked at before a way is taken for too long to find.
+const MOST_CROSSINGS: usize = 60_000;
+
+/// Along roads as far as there are any: over the crossings, the shortest first.
+pub fn way(world: &World, from: Vec2, to: Vec2) -> Vec<Vec2> {
+    let mut towns: HashMap<IVec2, bool> = HashMap::new();
+    let mut town = |c: IVec2| *towns.entry(c).or_insert_with(|| world.land(c).urban());
+    let near = |p: Vec2| (p / CHUNK).round().as_ivec2();
+    let (start, end) = (near(from), near(to));
+    let guess = |c: IVec2| ((end - c).as_vec2().length() * 10.0) as u32;
+    let mut best: HashMap<IVec2, (u32, IVec2)> = HashMap::from([(start, (0, start))]);
+    let mut next = BinaryHeap::from([Reverse((guess(start), 0, start.x, start.y))]);
+    while let Some(Reverse((_, cost, x, z))) = next.pop() {
+        let at = IVec2::new(x, z);
+        if at == end || best.len() > MOST_CROSSINGS { break }
+        if best.get(&at).is_some_and(|b| b.0 < cost) { continue }
+        for d in [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y] {
+            let low = at.min(at + d);
+            let road = if d.x == 0 { x.rem_euclid(HIGHWAY) == 0 || town(low) || town(low - IVec2::X) } else { z.rem_euclid(HIGHWAY) == 0 || town(low) || town(low - IVec2::Y) };
+            let to = cost + if road { 10 } else { (10.0 * ROUGH_GOING) as u32 };
+            if best.get(&(at + d)).is_none_or(|b| to < b.0) { best.insert(at + d, (to, at)); next.push(Reverse((to + guess(at + d), to, x + d.x, z + d.y))) }
+        }
+    }
+    if !best.contains_key(&end) { return vec![from, to] }
+    let mut stops = vec![end];
+    let mut at = end;
+    while at != start && let Some((_, back)) = best.get(&at) { at = *back; stops.push(at) }
+    stops.reverse();
+    let mut all = vec![from];
+    for w in stops.windows(2) {
+        let (a, b) = (w[0].as_vec2() * CHUNK, w[1].as_vec2() * CHUNK);
+        for i in 0..4 {
+            let p = a.lerp(b, i as f32 / 4.0);
+            let line = if w[0].x == w[1].x { w[0].x } else { w[0].y };
+            all.push(if line.rem_euclid(HIGHWAY) != 0 { p } else if w[0].x == w[1].x { p + Vec2::new(world.wander(line, true, p.y), 0.0) } else { p + Vec2::new(0.0, world.wander(line, false, p.x)) });
+        }
+    }
+    // The first and the last of it are cut where one is nearer already.
+    let cut = |all: &[Vec2], p: Vec2| all.iter().enumerate().skip(1).min_by(|a, b| a.1.distance(p).total_cmp(&b.1.distance(p))).map_or(0, |n| n.0);
+    let (a, b) = (cut(&all, from), cut(&all, to));
+    if a <= b && b > 0 { all = all[a..=b].to_vec() }
+    all.push(to);
+    all
 }
 
 #[cfg(test)]

@@ -465,7 +465,7 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
             let room = use_of(sort, n, i, area, rng);
             let extra = if safe == i && !lived_in { Some(if rng.chance(0.5) { Thing::Safe } else { Thing::Rack }) } else if lived_in && i == 0 { Some(Thing::Bench) } else if rng.chance(0.06) { Some(if rng.chance(0.5) { Thing::Guitar } else { Thing::Radio }) } else { None };
             let many = ((area / 4.2) as usize).clamp(2, 9);
-            let mut taken: Vec<(Vec2, f32)> = Vec::new();
+            let mut taken: Vec<Stood> = Vec::new();
             for (k, thing) in extra.into_iter().chain(things(room).iter().copied().cycle().take(many)).enumerate() {
                 if k > 1 && rng.chance(if lived_in { 0.0 } else { 0.22 }) {
                     continue;
@@ -597,9 +597,40 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
     usize::from(home)
 }
 
+/// Where a thing stands on a floor, and half of how large it is.
+struct Stood { at: Vec2, half: Vec2 }
+
+/// Metres from one spot to the next when a room is looked over, and how far from everything the middle of
+/// whoever walks there is: half of somebody, and a hand's width.
+const LOOKS_OVER: f32 = 0.2;
+const KEEPS_OFF: f32 = 0.36;
+
+/// Whether one gets from every way into a room to every other and to its middle, past all that stands in it.
+fn hangs_together((a, b): Rect, ways: &[Vec2], all: &[Stood]) -> bool {
+    let (wide, deep) = (((b.x - a.x) / LOOKS_OVER) as usize + 1, ((b.y - a.y) / LOOKS_OVER) as usize + 1);
+    let place = |n: usize| a + Vec2::new((n % wide) as f32, (n / wide) as f32) * LOOKS_OVER;
+    let free: Vec<bool> = (0..wide * deep).map(|n| {
+        let p = place(n);
+        p.cmpge(a + KEEPS_OFF).all() && p.cmple(b - KEEPS_OFF).all() && all.iter().all(|t| ((p - t.at).abs() - t.half).max_element() > KEEPS_OFF)
+    }).collect();
+    let nearest = |to: Vec2| (0..free.len()).filter(|n| free[*n]).map(|n| (place(n).distance(to), n)).min_by(|x, y| x.0.total_cmp(&y.0)).filter(|n| n.0 < 0.75);
+    let inside = |w: &&Vec2| w.cmpge(a - 0.3).all() && w.cmple(b + 0.3).all();
+    let mut wanted = Vec::new();
+    for w in ways.iter().filter(inside).copied().chain([(a + b) / 2.0]) { match nearest(w) { Some((_, n)) => wanted.push(n), None => return false } }
+    let (mut seen, mut left) = (vec![false; free.len()], vec![wanted[0]]);
+    seen[wanted[0]] = true;
+    while let Some(n) = left.pop() {
+        let (x, y) = (n % wide, n / wide);
+        for m in [(x > 0).then(|| n - 1), (x + 1 < wide).then(|| n + 1), (y > 0).then(|| n - wide), (y + 1 < deep).then(|| n + wide)].into_iter().flatten() {
+            if free[m] && !seen[m] { seen[m] = true; left.push(m) }
+        }
+    }
+    wanted.iter().all(|n| seen[*n])
+}
+
 /// Stands a thing against a wall of a room, where it is in nobody's way.
 #[allow(clippy::too_many_arguments)]
-fn stand(c: &mut Chunk, rng: &mut Rng, f: &Frame, layer: usize, thing: Thing, (a, b): Rect, y: f32, ways: &[Vec2], taken: &mut Vec<(Vec2, f32)>, sort: Sort) {
+fn stand(c: &mut Chunk, rng: &mut Rng, f: &Frame, layer: usize, thing: Thing, (a, b): Rect, y: f32, ways: &[Vec2], taken: &mut Vec<Stood>, sort: Sort) {
     let facts = thing.facts();
     let (w, d) = (facts.size.x, facts.size.z);
     for _ in 0..9 {
@@ -617,10 +648,12 @@ fn stand(c: &mut Chunk, rng: &mut Rng, f: &Frame, layer: usize, thing: Thing, (a
         // Nothing in front of a way through: somebody has to fit past.
         let clear = |p: &Vec2| ((*p - at).abs() - half).max(Vec2::ZERO).length() > 0.95;
         let reach = half.length();
-        if !ways.iter().all(clear) || taken.iter().any(|(p, r)| p.distance(at) < r + reach * 0.95 + 0.25) {
+        if !ways.iter().all(clear) || taken.iter().any(|t| t.at.distance(at) < t.half.length() + reach * 0.95 + 0.25) {
             continue;
         }
-        taken.push((at, reach));
+        // Nor may two of them together shut a room, or a part of it, off from the rest.
+        taken.push(Stood { at, half });
+        if !hangs_together((a, b), ways, taken) { taken.pop(); continue }
         let (q, toward) = (f.at(at), f.dir(face));
         let yaw = toward.x.atan2(toward.y);
         let model = thing.model(rng);

@@ -159,6 +159,8 @@ pub struct Life {
 
 /// Share of their health somebody has who was helped up, or left the world while they were down.
 pub(super) const GETS_UP_WITH: f32 = 0.35;
+/// Seconds after waking in bed in which nobody comes for them, as long as they start nothing.
+pub const WAKES_UNSEEN: f32 = 25.0;
 
 impl Life {
     pub fn new(name: &str) -> Self {
@@ -287,6 +289,8 @@ pub struct Hero {
     /// How long the use button has been held on what is in front.
     pub hold: f32,
     pub since_hurt: f32,
+    /// Seconds left in which nobody wild minds them: they have only just been put back together.
+    pub unseen: f32,
     pub thrown_wait: f32,
     /// Seconds of seeing nothing but white, and of weighing next to nothing.
     pub blind: f32,
@@ -308,7 +312,7 @@ impl Hero {
         let mut h = Self {
             life, at, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: true, crouch: false, run: false, now: Do::Stand, t: 0.0, asked: [9.0; 5], next: 0, idle: 9.0, answer: 0.0, block: None, light_for: 0.0, arms: Arms::default(), built: [None, None], blade, plate: None, core: None,
             guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, borne: Vec2::ZERO, rides: None, rope: [Vec3::ZERO; 2], emote: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, power_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
-            mending: 0.0, ills: [0.0; 5], hold: 0.0, since_hurt: 9.0, thrown_wait: 0.0, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false, quick: 1.0,
+            mending: 0.0, ills: [0.0; 5], hold: 0.0, since_hurt: 9.0, unseen: 0.0, thrown_wait: 0.0, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false, quick: 1.0,
         };
         h.dress();
         h.guard = h.guard_most();
@@ -704,6 +708,7 @@ impl Game {
         l.cheer = (l.cheer - dt).max(0.0);
         l.tune = (l.tune - dt).max(0.0);
         h.since_hurt += dt;
+        h.unseen = (h.unseen - dt).max(0.0);
         h.blind = (h.blind - dt).max(0.0);
         h.floats = (h.floats - dt).max(0.0);
         for i in &mut h.ills {
@@ -839,7 +844,9 @@ impl Game {
         let bed = self.bed();
         self.move_to(bed);
         self.face_the_room();
-        self.get_up(0.7);
+        // Whole, and with a moment to get away: otherwise the next death is only a minute off, and the one after it.
+        self.get_up(1.0);
+        self.hero.unseen = WAKES_UNSEEN;
         self.news.push(News::Died);
     }
 
