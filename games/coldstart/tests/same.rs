@@ -4,7 +4,7 @@
 //! hung in the air, those who stood inside each other, and those who came along uninvited.
 
 use coldstart::{
-    data::{foes::Kind, happenings::{HAPPENINGS, Turn}},
+    data::{foes::Kind, happenings::{HAPPENINGS, Turn}, stuff::{Stuff, heap}},
     laws::{Law, Past, Watch},
     sim::{
         Game, Input,
@@ -13,7 +13,7 @@ use coldstart::{
         chunk::CarKind,
         far::{Hosting, Up, Visiting, Word},
         foe::{Heel, Side},
-        game::{Ask, News, STEP, Tell, Who},
+        game::{Ask, EATS, MENDS, News, STEP, THROWS, Tell, Who},
         help::HELP_SECONDS,
     },
 };
@@ -131,6 +131,27 @@ fn getting_somebody_up_is_one_thing_that_all_of_them_see() {
         assert!(t.all().all(|g| g.helps.is_empty()));
         assert_eq!(t.one(who).hero.life.deaths, 0);
         t.goes(0.5);
+        t.right();
+    }
+}
+
+#[test]
+fn what_is_done_with_the_hands_is_seen_by_all_with_what_is_in_them() {
+    for by in [0, 1] {
+        let mut t = Table::new(5, 2);
+        for (what, doing) in [(Stuff::Pipebomb, THROWS), (Stuff::Tin, EATS), (Stuff::Patch, MENDS)] {
+            let g = t.one(by);
+            g.hero.life.bag.put(heap(what, 1));
+            g.hero.life.item = what;
+            g.hero.life.health = 50.0;
+            g.hero.pitch = 0.6;
+            for i in &mut t.inputs { i.pitch = 0.6 }
+            t.one(by).use_item();
+            let sees = |g: &Game| g.mates.iter().find(|m| m.id == by).is_some_and(|m| m.pose.doing == doing && Stuff::ALL[usize::from(m.pose.blow)] == what);
+            let mut seen = [0; 3];
+            for _ in 0..90 { t.step(); for g in t.all() { if sees(g) { seen[usize::from(g.me)] += 1 } } }
+            for who in (0..3).filter(|w| *w != by) { assert!(seen[usize::from(who)] > 25, "{who} saw {by} with {what:?} for {} steps", seen[usize::from(who)]) }
+        }
         t.right();
     }
 }

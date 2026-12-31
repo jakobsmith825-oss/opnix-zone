@@ -77,6 +77,7 @@ The listening side. `In` is what clients send, `Out` is what the host sends.
 * `pub fn flush(&mut self)` - Sends anything queued since the last poll right away.
 * `pub fn silent_for(&self, peer: PeerId) -> Option<Duration>` - How long since this peer last sent anything.
 * `pub fn silent(&self, limit: Duration) -> Vec<PeerId>` - Everyone not heard from for this long: crashed, asleep, or off the network. (Nobody is dropped for it by itself; that is for the game to say, with `kick`.)
+* `pub fn carried(&self) -> u64` - Bytes sent so far to all who are here, as the line counts them.
 * `pub fn round_trip(&self, peer: PeerId) -> Option<Duration>` - Smoothed round trip to a peer.
 * `pub fn kick(&mut self, peer: PeerId)`
 
@@ -112,6 +113,7 @@ of them until one answers.
 * `pub fn send_bulk(&mut self, message: &Out)` - Sends a bounded large message independently of normal gameplay messages.
 * `pub fn send_latest(&mut self, message: &Out)`
 * `pub fn flush(&mut self)`
+* `pub fn carried(&self) -> u64` - Bytes sent so far, as the line counts them.
 * `pub fn silent_for(&self) -> Duration` - How long since the host last sent anything.
 * `pub fn is_connected(&self) -> bool`
 * `pub fn has_candidates(&self) -> bool` - The host answered and the connection is up. Some address to try is known.
@@ -469,4 +471,28 @@ One side of a rendezvous; dropping it stops the board thread.
 * `pub fn found_host(&self) -> bool`
 * `pub fn take_joiners(&self) -> Vec<Vec<SocketAddr>>` - Host: joiners who announced themselves since the last call.
 * `pub fn trouble(&self) -> Option<String>` - What is wrong, if every board has a problem. One that works is all it takes.
+
+
+## `oz_net::small`
+
+Messages that say much in few bytes, for what is sent many times a second.
+
+Most of what is told of a thing is nothing: no name, no wound, no shield, a number that could be large and is three.
+Written plainly each nothing takes as much room as something. Here numbers take as many bytes as they need, and of
+eight bytes only those are sent that are not nought, with one before them that says which.
+
+A message with half the bytes also comes through more often: what is sent as the newest only is lost if any of the
+packets it was cut into is.
+
+```rust
+pub fn pack<T: Serialize>(what: &T) -> Option<Vec<u8>>
+```
+
+Writes something down in as few bytes as that goes without looking at it for long. Nothing, if it cannot be written.
+
+```rust
+pub fn unpack<T: DeserializeOwned>(from: &[u8]) -> Option<T>
+```
+
+Reads what [`pack`] wrote. Nothing, if that is not what it is.
 

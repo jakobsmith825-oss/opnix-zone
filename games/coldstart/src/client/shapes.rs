@@ -77,6 +77,7 @@ impl Built {
     }
 
     pub fn model(&mut self, model: &BlockModel) {
+        oz_core::cost::count("models made", 1);
         for (i, p) in model.parts.iter().enumerate() {
             // Two faces in one plane fight over it: each part stands a hair further out than the one before.
             let hair = (i % HAIRS) as f32 * (p.size.min_element() * 0.004).min(0.0002);
@@ -108,6 +109,9 @@ impl Built {
 }
 
 impl Built {
+    /// Both parts as they are drawn, where there is anything in them.
+    pub fn meshes(self) -> [Option<Mesh>; 2] { [self.lit, self.glow].map(|m| (!m.is_empty()).then(|| m.build())) }
+
     /// One that lies on the ground however that goes up and down, across it as well.
     fn draped(&mut self, r: &Ribbon, c: &Chunk) {
         /// Metres along one piece of it.

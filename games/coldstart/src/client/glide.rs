@@ -14,7 +14,7 @@ pub struct Glide { before: Vec3, after: Vec3 }
 impl Glide {
     pub fn to(&mut self, now: Vec3, steps: u32, between: f32) -> Vec3 {
         if steps > 0 {
-            self.before = if steps == 1 { self.after } else { self.after.lerp(now, 0.5) };
+            self.before = if steps == 1 { self.after } else { self.after.lerp(now, 1.0 - 1.0 / steps as f32) };
             self.after = now;
             if self.before.distance(now) > LEAPS { self.before = now }
         }
@@ -62,6 +62,40 @@ impl Rolling {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_goes_evenly_is_seen_to_whatever_the_clock_says() {
+        // A screen shows pictures at an even pace; the time measured between two of them is not even, and now and then
+        // one is missed. All that moves goes by the same clock: one's own feet, foes, cars, and the eye with them.
+        const PACE: f32 = 6.0;
+        for screen in [60.0_f32, 75.0, 90.0, 120.0, 144.0, 165.0, 240.0] {
+            let mut rng = oz_core::rng::Rng::new(screen as u64);
+            let (mut even, mut glide) = (super::super::Even::default(), Glide::default());
+            let (mut owed, mut at, mut last) = (0.0_f32, Vec3::ZERO, None::<f32>);
+            let (mut worst, mut far, mut slip) = (0.0_f32, 0.0_f32, 0.0_f32);
+            for n in 0..(20.0 * screen) as u32 {
+                // As late as a busy machine is: a tenth of a picture, or a millisecond, either way.
+                let off = rng.range(-1.0, 1.0) * (0.1 / screen).max(0.001);
+                slip = off - slip;
+                let dt = even.tick(1.0 / screen + slip);
+                slip = off;
+                owed += dt;
+                let steps = (owed / crate::sim::game::STEP) as u32;
+                owed -= steps as f32 * crate::sim::game::STEP;
+                at.x += PACE * crate::sim::game::STEP * steps as f32;
+                let seen = glide.to(at, steps, owed / crate::sim::game::STEP).x;
+                if let Some(l) = last && n > screen as u32 {
+                    // Against how far it goes in one picture.
+                    worst = worst.max(((seen - l) / (PACE / screen) - 1.0).abs());
+                    far += seen - l;
+                }
+                last = Some(seen);
+            }
+            println!("at {screen}: {:.1} % off at worst, {:.2} m/s", worst * 100.0, far / 19.0);
+            assert!(worst < 0.05, "at {screen} pictures a second a step on the screen is {} % off", worst * 100.0);
+            assert!((far / 19.0 - PACE).abs() < 0.05, "at {screen}: {} m/s", far / 19.0);
+        }
+    }
 
     #[test]
     fn a_car_is_drawn_evenly_whatever_the_screen_does() {

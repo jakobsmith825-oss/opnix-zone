@@ -5,7 +5,7 @@ use super::{
     arrive::Comes,
     body::{flat, toward, xz},
     game::{Blow, Game, Phase, Shot, ShotKind, Tell, Who, Whose},
-    path::{Way, find},
+    path::{Search, Way, looks_for},
     places::What,
 };
 use crate::data::{
@@ -136,6 +136,11 @@ pub struct Foe {
     pub rides: Option<(u32, u8)>,
 }
 
+/// How many places are looked at in one step by all who look for a way: a millisecond's worth at the most. After so
+/// many steps without going on with it somebody has given it up, and they begin anew when the goal has moved so far (m).
+const LOOKS_A_STEP: usize = 45;
+const SEEKS_ALONE: u64 = 8;
+const TURNS_ROUND: f32 = 6.0;
 /// Seconds until somebody who found no way looks for one again.
 const NO_WAY_WAITS: f32 = 1.8;
 /// How much room one that flies asks for from its feet up, in metres.
@@ -397,14 +402,16 @@ impl Game {
         self.director.wounded = self.foes.iter().filter(|f| f.wants_mending()).map(|f| (f.id, f.at)).collect();
         let mut foes = std::mem::take(&mut self.foes);
         let mut out = Out::default();
-        let mut paths = 1;
+        // Whoever was looking for a way and is no more leaves it to the others.
+        if self.seeking.as_ref().is_some_and(|s| self.steps > s.2 + SEEKS_ALONE) { self.seeking = None }
+        let mut looks = LOOKS_A_STEP;
         for f in &mut foes {
             let near = self.everybody().map(|p| xz(p - f.at).length()).fold(f32::MAX, f32::min);
             let dt = if near > NEAR {
                 if !(self.steps + u64::from(f.id)).is_multiple_of(4) { continue }
                 dt * 4.0
             } else { dt };
-            self.think(f, &prey, dt, &mut out, &mut paths);
+            self.think(f, &prey, dt, &mut out, &mut looks);
         }
         foes.append(&mut self.foes);
         self.foes = foes;
@@ -595,7 +602,7 @@ impl Game {
         hit.is_some_and(|h| { self.hits_foe(id, h, s.harm * 1.8); true })
     }
 
-    fn think(&mut self, f: &mut Foe, all: &[Prey], dt: f32, out: &mut Out, paths: &mut i32) {
+    fn think(&mut self, f: &mut Foe, all: &[Prey], dt: f32, out: &mut Out, looks: &mut usize) {
         let facts = f.kind.facts();
         f.t += dt;
         f.age += dt;
@@ -687,9 +694,9 @@ impl Game {
             Mood::Dead => {}
             Mood::Stagger => if f.t > 0.95 { (f.mood, f.t) = (Mood::Hunt, 0.0) },
             Mood::Idle | Mood::Walk => {
-                if f.side == Side::Friend { self.follow(f, all, &mut go, &mut face, paths); }
+                if f.side == Side::Friend { self.follow(f, all, &mut go, &mut face, looks); }
                 else if let Some(goal) = f.mind.goal {
-                    if self.goes(f, goal, &mut go, paths, dt) { if f.mind.calm {
+                    if self.goes(f, goal, &mut go, looks, dt) { if f.mind.calm {
                         // It goes on for as long as anybody looks after it.
                         if self.witnessed(f.at) { let on = f.facing() * GOES_ON; let p = xz(f.at) + on; f.mind.goal = Some(Vec3::new(p.x, self.places.ground(p.x, p.y), p.y)) } else { out.gone.push(f.id) }
                         return;
@@ -708,7 +715,7 @@ impl Game {
                 // Something was heard over there.
                 if f.mind.target.is_some() && seen { (f.mood, f.t) = (Mood::Hunt, 0.0); out.tells.push(Tell::Cue { cue: call(f.kind), at: f.at }) }
                 else if let Some(goal) = f.mind.goal {
-                    if f.t > 0.5 && self.goes(f, goal, &mut go, paths, dt) { f.mind.goal = None }
+                    if f.t > 0.5 && self.goes(f, goal, &mut go, looks, dt) { f.mind.goal = None }
                     go *= facts.walk.max(0.6) + (facts.run - facts.walk) * if f.mind.hunter { 0.55 } else { 0.3 };
                 } else {
                     f.mind.turns += dt;
@@ -716,7 +723,7 @@ impl Game {
                     if f.mind.hunter && f.t > 3.0 { self.hunts_on(f, all) } else if f.t > FORGETS { (f.mood, f.t) = (Mood::Idle, 0.0) }
                 }
             }
-            Mood::Hunt => self.chase(f, prey, seen, &mut go, &mut face, out, paths, dt),
+            Mood::Hunt => self.chase(f, prey, seen, &mut go, &mut face, out, looks, dt),
             Mood::Wind => {
                 let Some(a) = f.attack() else { f.mood = Mood::Hunt; return };
                 if let Some(p) = prey {
@@ -885,7 +892,7 @@ impl Game {
     }
 
     /// Goes to a place, one way or another. True once it is there.
-    fn goes(&mut self, f: &mut Foe, to: Vec3, go: &mut Vec2, paths: &mut i32, dt: f32) -> bool {
+    fn goes(&mut self, f: &mut Foe, to: Vec3, go: &mut Vec2, looks: &mut usize, dt: f32) -> bool {
         let d = to - f.at;
         let flat_far = xz(d).length();
         if flat_far < 0.9 && d.y.abs() < 1.6 { return true }
@@ -901,14 +908,20 @@ impl Game {
             return false;
         }
         let stale = f.mind.way_for.distance(to) > 2.5 || (f.mind.way.points.is_empty() && f.mind.way.through.is_none()) || f.mind.stuck > 0.8;
-        if stale && f.mind.way_age > 0.7 && *paths > 0 {
-            *paths -= 1;
+        // A way is looked for a little at a time, one after another: all at once it would hold up the picture.
+        let mine = self.seeking.as_ref().is_some_and(|s| s.0 == f.id);
+        if stale && f.mind.way_age > 0.7 && *looks > 0 && (mine || self.seeking.is_none()) {
             // Something a long way off is gone toward first.
             let part = if flat_far > 26.0 { f.at + d * (24.0 / flat_far) } else { to };
-            f.mind.way = find(&self.places, f.at, part, facts.wide, facts.tall, f.wild());
-            // Where there is no way, one is not looked for again at once: it costs as much as all else together.
-            let none = f.mind.way.points.len() < 2 && f.mind.way.through.is_none();
-            (f.mind.way_for, f.mind.way_age, f.mind.stuck) = (to, self.rng.unit() * 0.3 - if none { NO_WAY_WAITS } else { 0.0 }, 0.0);
+            let mut s = self.seeking.take().map(|s| s.1).filter(|s| s.to().distance(part) < TURNS_ROUND).unwrap_or_else(|| Search::new(f.at, part, facts.wide, facts.tall, f.wild(), looks_for(f.at, part)));
+            if s.go_on(&self.places, looks) {
+                f.mind.way = s.way();
+                // Where there is no way, one is not looked for again at once: it costs as much as all else together.
+                let none = f.mind.way.points.len() < 2 && f.mind.way.through.is_none();
+                (f.mind.way_for, f.mind.way_age, f.mind.stuck) = (to, self.rng.unit() * 0.3 - if none { NO_WAY_WAITS } else { 0.0 }, 0.0);
+                // It has gone on meanwhile: where it began to look is behind it.
+                if f.mind.way.points.len() > 1 { f.mind.way.points.remove(0); }
+            } else { self.seeking = Some((f.id, s, self.steps)) }
         }
         while let Some(p) = f.mind.way.points.first() {
             if xz(*p - f.at).length() < 0.45 { f.mind.way.points.remove(0); } else { break }
@@ -947,12 +960,12 @@ impl Game {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn chase(&mut self, f: &mut Foe, prey: Option<Prey>, seen: bool, go: &mut Vec2, face: &mut Option<f32>, out: &mut Out, paths: &mut i32, dt: f32) {
+    fn chase(&mut self, f: &mut Foe, prey: Option<Prey>, seen: bool, go: &mut Vec2, face: &mut Option<f32>, out: &mut Out, looks: &mut usize, dt: f32) {
         let facts = f.kind.facts();
         f.mind.swinging_at = None;
         let Some(p) = prey else {
             let goal = f.mind.goal;
-            if let Some(g) = goal && !self.goes(f, g, go, paths, dt) { *go *= facts.run * 0.7; return }
+            if let Some(g) = goal && !self.goes(f, g, go, looks, dt) { *go *= facts.run * 0.7; return }
             f.mind.goal = None;
             (f.mood, f.t) = (if f.side == Side::Friend { Mood::Idle } else { Mood::Look }, 0.0);
             return;
@@ -998,7 +1011,7 @@ impl Game {
             *go = if shoots { side * 0.7 - to * if far < keeps * 0.6 { 0.7 } else { 0.0 } } else if facts.build == Build::Beast { side } else { Vec2::ZERO } * facts.run * 0.5;
             *face = Some(toward(to));
         } else if let Some(goal) = f.mind.goal {
-            if self.goes(f, goal, go, paths, dt) && !seen { f.mind.goal = None; f.mind.lost = f.mind.lost.max(FORGETS - 3.0) }
+            if self.goes(f, goal, go, looks, dt) && !seen { f.mind.goal = None; f.mind.lost = f.mind.lost.max(FORGETS - 3.0) }
             *go *= facts.run;
             // Fast ones come in curves.
             if facts.run > 6.0 && seen && far > 4.0 { *go = Vec2::from_angle((f.t * 2.2 + f.id as f32).sin() * 0.55).rotate(*go) }
@@ -1159,14 +1172,14 @@ impl Game {
         all.iter().find(|p| p.who == Target::Hero(f.mind.leader)).or(all.first()).map_or(0.0, |p| p.at.distance(f.at))
     }
 
-    fn follow(&mut self, f: &mut Foe, all: &[Prey], go: &mut Vec2, face: &mut Option<f32>, paths: &mut i32) {
+    fn follow(&mut self, f: &mut Foe, all: &[Prey], go: &mut Vec2, face: &mut Option<f32>, looks: &mut usize) {
         if let Some(p) = all.iter().find(|p| p.who == Target::Hero(f.mind.leader)).or(all.first()) {
             let d = p.at - f.at;
             let far = d.length();
             f.health = (f.health + f.most * 0.02 / 60.0).min(f.most);
             if f.heel != Heel::Follows { if far > 0.5 && far < SEES_OFF { *face = Some(toward(xz(d))) } return }
             if far > KEEPS_BEHIND {
-                self.goes(f, p.at, go, paths, 1.0 / 60.0);
+                self.goes(f, p.at, go, looks, 1.0 / 60.0);
                 *go *= if far > 9.0 { f.kind.facts().run * 1.35 } else { f.kind.facts().walk * 2.4 };
             } else if far < STEPS_BACK {
                 // Out of the way, and to the side.

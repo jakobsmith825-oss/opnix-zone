@@ -26,7 +26,7 @@ use crate::data::{
     stuff::{Element, Heap, Stuff},
 };
 use glam::{IVec2, Vec2, Vec3};
-use oz_core::{model::Paint, rng::Rng};
+use oz_core::{cost, model::Paint, rng::Rng};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -357,8 +357,8 @@ pub struct Pose {
     pub lamp: bool,
     pub resting: bool,
     pub aim: f32,
-    /// 0: nothing, 1: a blow, 2: a dodge, 3: blocking, 4: reloading, [`THROWS`], [`SWALLOWS`], [`REELS`],
-    /// [`WORKS`], [`HELPS`], from [`EMOTES_FROM`] on one of the [`EMOTES`]; and seconds into it.
+    /// 0: nothing, 1: a blow, 2: a dodge, 3: blocking, 4: reloading, [`THROWS`], [`EATS`], [`MENDS`],
+    /// [`REELS`], [`WORKS`], from [`EMOTES_FROM`] on one of the [`EMOTES`]; and seconds into it.
     pub doing: u8,
     pub t: f32,
     /// Which blow; of what is thrown or swallowed, which [`Stuff`].
@@ -604,6 +604,8 @@ pub struct Game {
     /// What is to be told, and to whom: nobody in particular means everybody.
     pub told: Vec<(Option<Who>, Tell)>,
     pub director: Director,
+    /// Who is looking for a way just now, how far they have got, and in which step they last went on with it.
+    pub(super) seeking: Option<(u32, super::path::Search, u64)>,
     pub ids: u32,
     shot_ids: u32,
     pub steps: u64,
@@ -703,7 +705,7 @@ impl Game {
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
             me: 0, keeps: true, places, hero: Hero::new({ let mut life = life; life.put_right(); life }, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), helps: Vec::new(), helping: None, lines: super::far::Lines::default(), shared_to: 0, foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), encounters: Vec::new(), meets_changed: false, pace: super::pace::Pace::default(), owed: save.owed, quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
-            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, drank: 0, stove: None, trades: Vec::new(), touches: HashMap::new(), kept: save.kept, clues: super::secrets::Clues::default(), fiddle: None, fiddled: 0.0, train_struck: 0, lived: super::black::which(save.clock, Vec3::new(32.0, 0.0, 32.0)).max(0) as u32, strolls: std::collections::HashMap::new(), no_room: Vec::new(), brought: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, next_hand: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
+            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), seeking: None, ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, drank: 0, stove: None, trades: Vec::new(), touches: HashMap::new(), kept: save.kept, clues: super::secrets::Clues::default(), fiddle: None, fiddled: 0.0, train_struck: 0, lived: super::black::which(save.clock, Vec3::new(32.0, 0.0, 32.0)).max(0) as u32, strolls: std::collections::HashMap::new(), no_room: Vec::new(), brought: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, next_hand: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         // Before anything is held against the most there can be.
         g.hero.hearth = g.hearth_health();
@@ -937,7 +939,9 @@ impl Game {
         self.shares_news();
         self.line_step();
         self.pass_time();
+        let part = cost::part("  need land");
         self.need_land_near();
+        drop(part);
         if self.steps.is_multiple_of(6) {
             self.look_round();
         }
@@ -948,12 +952,11 @@ impl Game {
         // Whoever starts a fight is in one.
         if input.fire || input.melee || input.throw { self.hero.unseen = 0.0 }
         self.emotes_step(input, STEP);
-        self.body_step(input, STEP);
-        self.arms_step(input, STEP);
-        self.use_step(input, STEP);
-        self.drive_step(input, STEP);
-        self.horns_step();
-        self.shots_step(STEP);
+        { let _p = cost::part("  body"); self.body_step(input, STEP) }
+        { let _p = cost::part("  arms"); self.arms_step(input, STEP) }
+        { let _p = cost::part("  use"); self.use_step(input, STEP) }
+        { let _p = cost::part("  drive"); self.drive_step(input, STEP); self.horns_step() }
+        { let _p = cost::part("  shots"); self.shots_step(STEP) }
         self.drops_step(STEP);
         self.hero.noise = (self.hero.noise - 26.0 * STEP).max(0.0);
         self.pings.retain_mut(|p| { p.left -= STEP; p.left > 0.0 });
@@ -969,9 +972,9 @@ impl Game {
         self.secrets_step();
         if self.keeps {
             self.helps_step(STEP);
-            self.foes_step(STEP);
+            { let _p = cost::part("  foes"); self.foes_step(STEP) }
             self.works_step(STEP);
-            self.direct(STEP);
+            { let _p = cost::part("  direct"); self.direct(STEP) }
             self.quests_step();
             self.pit_step(STEP);
         } else {
@@ -1544,8 +1547,7 @@ impl Game {
             Do::Strike { n, heavy, .. } => (1, h.t, n + if heavy { 100 } else { 0 }),
             Do::Dodge { .. } => (2, h.t, 0),
             _ if h.block.is_some() => (3, 0.0, 0),
-            _ if self.helper(self.me).is_some() => (HELPS, self.helper(self.me).map_or(0.0, |h| h.k), 0),
-            _ if h.thrown_wait > 0.0 && h.used.is_some() => h.used.map_or((0, 0.0, 0), |(what, long)| (if what.facts().sort == crate::data::stuff::Sort::Thrown { THROWS } else { SWALLOWS }, long - h.thrown_wait, what as u8)),
+            _ if h.thrown_wait > 0.0 && h.used.is_some() => h.used.map_or((0, 0.0, 0), |(what, long)| (match what.facts().sort { crate::data::stuff::Sort::Thrown => THROWS, crate::data::stuff::Sort::Aid => MENDS, _ => EATS }, long - h.thrown_wait, what as u8)),
             Do::Stagger { .. } => (REELS, h.t, 0),
             _ if self.task.is_some() || self.fiddle.is_some() => (WORKS, self.steps as f32 % 600.0 * STEP, 0),
             _ => h.arms.reload.map_or((0, 0.0, 0), |t| (4, t, 0)),
@@ -1576,13 +1578,13 @@ pub const FIVES: u8 = 3;
 /// Not one of them, but what somebody does in a cabin of the big wheel.
 pub const RIDES: u8 = 8;
 /// What else a [`Pose`] can be doing, besides nothing, a blow, a dodge, blocking and reloading: throwing and
-/// swallowing something, reeling from a hit, working at something with both hands, and getting somebody up,
-/// where the time is how far they are, from 0 to 1.
+/// eating something, mending oneself, reeling from a hit, and working at something with both hands. Who gets
+/// somebody up is in [`Game::helps`].
 pub const THROWS: u8 = 5;
-pub const SWALLOWS: u8 = 6;
-pub const REELS: u8 = 7;
-pub const WORKS: u8 = 8;
-pub const HELPS: u8 = 9;
+pub const EATS: u8 = 6;
+pub const MENDS: u8 = 7;
+pub const REELS: u8 = 8;
+pub const WORKS: u8 = 9;
 /// From here on a [`Pose`]'s `doing` is one of the [`EMOTES`].
 pub const EMOTES_FROM: u8 = 10;
 /// Seconds each of them takes. Dancing and sitting go on until one has had enough.
