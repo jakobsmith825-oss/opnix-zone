@@ -34,6 +34,8 @@ const SWAY_MOST: f32 = 0.06;
 #[derive(Resource, Default)]
 pub struct Feel {
     pub recoil: f32,
+    /// How far the gun is drawn in from a wall.
+    tuck: f32,
     side: f32,
     bob: f32,
     stride: f32,
@@ -260,6 +262,8 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     // Coming up: quick at first, a little past the mark, and settled.
     let drawn = { let u = (1.0 - h.arms.drawn / (SWAP * 1.4)).clamp(0.0, 1.0); u * u * (2.4 * u - 1.4) };
     let tuck = { let far = game.places.ray(eye.at, eye.dir(), 0.9).map_or(0.9, |s| s.far); ((0.8 - far) / 0.6).clamp(0.0, 1.0) * idle };
+    f.tuck += (tuck - f.tuck) * (1.0 - (-12.0 * dt).exp());
+    let tuck = f.tuck;
     // Reloading: down and over, magazine out, magazine in, and up again.
     let whole = gun.stats.reload / game.reload_haste().max(0.1);
     let load = h.arms.reload.map(|t| (t / whole.max(0.1)).clamp(0.0, 1.0));

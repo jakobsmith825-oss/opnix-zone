@@ -121,6 +121,9 @@ pub struct Foe {
 
 /// Seconds one lies there before it is gone.
 const LIES: f32 = 9.0;
+/// Metres behind at which a friend stops looking for somebody, and at which it leaves a fight.
+const FOLLOWS_ON: f32 = 12.0;
+const LETS_GO: f32 = 26.0;
 /// Seconds a friend sits it out.
 const FRIEND_SITS: f32 = 22.0;
 /// Seconds a lunge lasts, unless it goes further than this fast in metres a second; and a beam.
@@ -636,6 +639,11 @@ impl Game {
             if f.hunts() && f.mood != Mood::Act { (f.mood, f.t) = (Mood::Look, 0.0) }
         }
         let seen = f.mind.lost < 0.6;
+        // Whoever goes with somebody does not go looking when those have gone on.
+        let behind = Self::behind(f, all);
+        if matches!(f.mood, Mood::Look | Mood::Hunt) && behind > if seen && prey.is_some() { LETS_GO } else { FOLLOWS_ON } {
+            (f.mood, f.t, f.mind.target, f.mind.goal) = (Mood::Idle, 0.0, None, None);
+        }
         let mut go = Vec2::ZERO;
         let mut face: Option<f32> = None;
         // Those who only come while nobody looks.
@@ -1097,6 +1105,12 @@ impl Game {
         let Some(Target::Foe(id)) = f.mind.target else { return };
         let _ = (round, reach);
         out.hits.push((f.id, id, a.harm * Foe::strength(f.level) * if f.side == Side::Friend { 2.6 } else { 1.6 }));
+    }
+
+    /// How far it is from whom it goes with, if it goes with anybody.
+    fn behind(f: &Foe, all: &[Prey]) -> f32 {
+        if f.side != Side::Friend { return 0.0 }
+        all.iter().find(|p| p.who == Target::Hero(f.mind.leader)).or(all.first()).map_or(0.0, |p| p.at.distance(f.at))
     }
 
     fn follow(&mut self, f: &mut Foe, all: &[Prey], go: &mut Vec2, face: &mut Option<f32>, paths: &mut i32) {

@@ -144,6 +144,18 @@ fn away(from: Vec3, half: Vec3, scales: Vec3) -> f32 {
     ((from - from.clamp(-half, half)) * scales).length()
 }
 
+/// How much further off than it comes a thing goes again.
+const STAYS: f32 = 1.1;
+/// How much more or less of a difference than its own a version is kept for.
+const KEPT_FOR: f32 = 0.15;
+
+/// Which version of a thing to show where a difference of `seen` metres can be seen, of those up to
+/// `most`. The one it has is kept until another is clearly better, or it would go to and fro.
+fn version(now: usize, seen: f32, most: usize) -> usize {
+    let at = |k: f32| CELLS.iter().take(most).filter(|c| seen * k > **c).count();
+    now.clamp(at(1.0 - KEPT_FOR), at(1.0 + KEPT_FOR))
+}
+
 /// Each thing as fine as it needs to be from here.
 #[allow(clippy::type_complexity)]
 pub fn choose(
@@ -169,8 +181,10 @@ pub fn choose(
             }
             continue;
         }
-        let small = (half * scales).length() < near * pixel * 0.7;
-        let gone = near > end || small || reach.is_some_and(|r| near > r.0 * eye.reach);
+        // What is seen stays a little longer than it would come: nothing blinks at the edge.
+        let slack = if *layers == RenderLayers::none() { 1.0 } else { STAYS };
+        let small = (half * scales).length() < near * pixel * 0.7 / slack;
+        let gone = near > end * slack || small || reach.is_some_and(|r| near > r.0 * eye.reach * slack);
         let want = if gone { RenderLayers::none() } else { RenderLayers::layer(0) };
         if *layers != want {
             *layers = want;
@@ -179,7 +193,7 @@ pub fn choose(
             // What is in the hand has the eye inside its box, and is still not nearer than this.
             let far = if skinned { (near - 0.4).max(0.0) } else { near.max(0.22) };
             let far = far / closely.map_or(1.0, |c| c.0);
-            let level = CELLS.iter().take(f.all.len() - 1).filter(|c| far * pixel * 2.2 > **c * scale).count().min(most.map_or(usize::MAX, |m| m.0));
+            let level = version(f.now, far * pixel * 2.2 / scale, (f.all.len() - 1).min(most.map_or(usize::MAX, |m| m.0)));
             if level != f.now {
                 f.now = level;
                 mesh.0 = f.all[level].clone();
@@ -335,7 +349,14 @@ pub fn coarser(mesh: &Mesh, cell: f32) -> Option<Mesh> {
     let mut seen: HashSet<[u32; 3]> = HashSet::default();
     let place: Vec<Vec3> = heaps.iter().map(|h| {
         let own = h.at / h.many;
-        if flat { meet.get(&(Vec3::from(at[h.like]) / cell).floor().as_ivec3().to_array()).map_or(own, |m| m.0 / m.1) } else { own }
+        if !flat { return own }
+        let mut p = meet.get(&(Vec3::from(at[h.like]) / cell).floor().as_ivec3().to_array()).map_or(own, |m| m.0 / m.1);
+        // A face stays in its own plane, or what is laid on a wall sinks into it and fights with it.
+        let n = h.n.normalize_or_zero().abs();
+        for i in 0..3 {
+            if n[i] > 0.95 { p[i] = own[i] }
+        }
+        p
     }).collect();
     for t in index.as_chunks::<3>().0 {
         let [a, b, c] = [to[t[0] as usize], to[t[1] as usize], to[t[2] as usize]];
@@ -391,6 +412,37 @@ mod tests {
         assert!(parts.len() > 2 && parts.iter().all(|p| many(p) <= 4));
         assert_eq!(parts.iter().map(many).sum::<usize>(), 12);
         assert_eq!(split(&loose, 4, 100.0).len(), 1);
+    }
+
+    #[test]
+    fn a_thing_at_the_edge_does_not_go_to_and_fro() {
+        // A head that bobs a little about where the first version gives way.
+        let mut now = 0;
+        let mut changes = 0;
+        for i in 0..200 {
+            let next = version(now, CELLS[0] * (1.0 + 0.08 * (i as f32 * 0.9).sin()), 3);
+            changes += usize::from(next != now);
+            now = next;
+        }
+        assert!(changes <= 1, "{changes}");
+        assert_eq!((version(0, 1.0, 5), version(5, 0.0, 5), version(0, 1.0, 3)), (5, 0, 3));
+    }
+
+    #[test]
+    fn what_is_laid_on_a_wall_stays_on_it() {
+        // A sign a centimetre thick, and beside it a ball that gives a coarser version something to save.
+        let mut sign = Cuboid::new(0.4, 0.3, 0.01).mesh().build().translated_by(Vec3::new(0.01, 0.02, 0.013));
+        sign.merge(&Sphere::new(0.2).mesh().uv(96, 64).translated_by(Vec3::X * 5.0)).expect("two of a kind");
+        let mut tried = 0;
+        for cell in CELLS {
+            let Some(m) = coarser(&sign, cell) else { continue };
+            let front = m.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|p| p.as_float3()).map_or(0.0, |p| p.iter().filter(|p| p[0] < 1.0).map(|p| p[2]).fold(f32::MIN, f32::max));
+            // Coarse enough, it is gone altogether.
+            if front == f32::MIN { continue }
+            tried += 1;
+            assert!((front - 0.018).abs() < 1e-5, "{cell}: {front}");
+        }
+        assert!(tried > 0);
     }
 
     #[test]

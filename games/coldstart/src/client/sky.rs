@@ -76,6 +76,10 @@ const DAWNS: f32 = 0.35;
 const HURRIED: f32 = 5.0;
 /// How much of it there is at most until the last step is taken: that one has to be seen.
 const BEFORE_IT: f32 = 0.5;
+/// Sorted by this and not by where their middle happens to be: the sky first, smoke, then sparks.
+const SKY_FIRST: f32 = -1000.0;
+/// Metres ahead of the eye that the lamp is, where there is room.
+pub const LAMP_AHEAD: f32 = 0.62;
 /// Metres to the dome.
 const DOME: f32 = 300.0;
 
@@ -90,15 +94,16 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
         Bloom { intensity: 0.24, low_frequency_boost: 0.5, high_pass_frequency: 0.8, prefilter: BloomPrefilter { threshold: 1.1, threshold_softness: 0.4 }, composite_mode: BloomCompositeMode::Additive, ..Bloom::NATURAL },
         Retro { levels: 255.0, strength: 0.0, grain: 0.018, ..default() }, DistanceFog { color: Color::BLACK, falloff: FogFalloff::Linear { start: 4.0, end: 120.0 }, ..default() }, Transform::default(),
     )).with_children(|eye| {
-        eye.spawn((HeadLamp, SpotLight { intensity: 0.0, range: 46.0, radius: 0.0, inner_angle: 0.05, outer_angle: 0.62, color: Color::srgb(1.0, 0.9, 0.72), shadow_maps_enabled: false, shadow_depth_bias: 0.05, ..default() }, Transform::from_xyz(0.10, 0.12, -0.62)));
+        // Ahead of the hands, or they would burn out. Its size does the same for a wall one stands before.
+        eye.spawn((HeadLamp, SpotLight { intensity: 0.0, range: 46.0, radius: 0.3, inner_angle: 0.05, outer_angle: 0.62, color: Color::srgb(1.0, 0.9, 0.72), shadow_maps_enabled: false, shadow_depth_bias: 0.05, ..default() }, Transform::from_xyz(0.10, 0.12, -LAMP_AHEAD)));
     });
     let sky = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, fog_enabled: false, cull_mode: None, ..default() });
     commands.spawn((Dome, Mesh3d(meshes.add(dome())), MeshMaterial3d(sky), AsItIs, NotShadowCaster, Transform::default()));
-    let curtain = materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Add, ..default() });
+    let curtain = materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Add, depth_bias: SKY_FIRST, ..default() });
     commands.spawn((Dome, Sun, Curtains, Mesh3d(meshes.add(curtains())), MeshMaterial3d(curtain), AsItIs, NotShadowCaster, Transform::default()));
-    let morning_light = materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Add, ..default() });
+    let morning_light = materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Add, depth_bias: SKY_FIRST, ..default() });
     commands.spawn((Dome, Sun, Morning, Mesh3d(meshes.add(morning())), MeshMaterial3d(morning_light), AsItIs, NotShadowCaster, Transform::default()));
-    let red = materials.add(StandardMaterial { base_color: Color::linear_rgb(1.9, 3.9, 0.8), unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Add, ..default() });
+    let red = materials.add(StandardMaterial { base_color: Color::linear_rgb(1.9, 3.9, 0.8), unlit: true, fog_enabled: false, cull_mode: None, alpha_mode: AlphaMode::Add, depth_bias: SKY_FIRST, ..default() });
     commands.spawn((Dome, Sun, Disc, Mesh3d(meshes.add(ember())), MeshMaterial3d(red), AsItIs, NotShadowCaster, Transform::default()));
 }
 
@@ -237,7 +242,7 @@ fn curtains() -> Mesh {
 pub fn see(
     play: Res<Play>, worth: Res<Worth>, mut eye: ResMut<Eye>, mut ambient: ResMut<GlobalAmbientLight>,
     mut cameras: Query<(&mut Transform, &mut Projection, &mut DistanceFog, &mut Camera), With<WorldEye>>,
-    mut ember: Query<&mut DirectionalLight, With<Ember>>, mut lamp: Query<&mut SpotLight, With<HeadLamp>>, mut dome: Query<&mut Transform, (With<Dome>, Without<WorldEye>)>,
+    mut ember: Query<&mut DirectionalLight, With<Ember>>, mut lamp: Query<(&mut SpotLight, &mut Transform), (With<HeadLamp>, Without<WorldEye>, Without<Dome>)>, mut dome: Query<&mut Transform, (With<Dome>, Without<WorldEye>)>,
     (mut dawn, mut seen, mut held): (Local<f32>, Local<bool>, Local<(bool, bool)>), morning: Query<&MeshMaterial3d<StandardMaterial>, With<Morning>>, disc: Query<&MeshMaterial3d<StandardMaterial>, With<Disc>>, curtains: Query<&MeshMaterial3d<StandardMaterial>, With<Curtains>>, time: Res<Time>, skies: Query<&MeshMaterial3d<StandardMaterial>, (With<Dome>, Without<Sun>)>, mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     eye.turn = Quat::from_euler(EulerRot::YXZ, eye.yaw, eye.pitch, eye.roll);
@@ -268,7 +273,8 @@ pub fn see(
             p.fov = eye.fov.to_radians();
         }
         fog.color = Color::LinearRgba(base);
-        fog.falloff = FogFalloff::Linear { start: 3.0, end: far };
+        // Never further than there is land, or its edge is seen coming.
+        fog.falloff = FogFalloff::Linear { start: 3.0, end: far.min(super::scene::DRAWS[worth.level.min(2)] - 8.0) };
         fog.directional_light_color = Color::srgba(1.0, 0.3, 0.12, 0.35 * grey);
         fog.directional_light_exponent = 14.0;
         camera.clear_color = ClearColorConfig::Custom(Color::LinearRgba(base));
@@ -282,9 +288,10 @@ pub fn see(
         light.color = Color::srgb(1.0, 0.50 + 0.30 * dawn, 0.26 + 0.34 * dawn);
         light.shadow_maps_enabled = worth.moon_shadows() && grey > 0.05;
     }
-    if let Ok(mut l) = lamp.single_mut() {
+    if let Ok((mut l, mut at)) = lamp.single_mut() {
+        at.translation.z = -play.lamp_ahead;
         l.intensity = 1_500_000.0 * play.head_lamp;
-        l.shadow_maps_enabled = worth.lamp_shadows() && play.head_lamp > 0.05;
+        l.shadow_maps_enabled = worth.lamp_shadows() && play.head_lamp > 0.002;
     }
     if let Some(mut m) = curtains.single().ok().and_then(|m| materials.get_mut(&m.0)) {
         // It breathes, slowly.

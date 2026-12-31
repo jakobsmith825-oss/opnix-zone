@@ -487,7 +487,9 @@ fn palisade(c: &mut Chunk, rng: &mut Rng, base: f32, edge: f32) {
         while s < CHUNK - edge - 0.1 {
             let gate = side < 2 && (s + step / 2.0 - CHUNK / 2.0).abs() < 4.2;
             if !gate {
-                let (a, b) = match side { 0 => (Vec2::new(s, edge), Vec2::new(s + step, edge + 0.25)), 1 => (Vec2::new(s, CHUNK - edge - 0.25), Vec2::new(s + step, CHUNK - edge)), 2 => (Vec2::new(edge, s), Vec2::new(edge + 0.25, s + step)), _ => (Vec2::new(CHUNK - edge - 0.25, s), Vec2::new(CHUNK - edge, s + step)) };
+                // The corners belong to two of the sides: twice there, a corner flickers.
+                let (z0, z1) = (s.max(edge + 0.25), (s + step).min(CHUNK - edge - 0.25));
+                let (a, b) = match side { 0 => (Vec2::new(s, edge), Vec2::new(s + step, edge + 0.25)), 1 => (Vec2::new(s, CHUNK - edge - 0.25), Vec2::new(s + step, CHUNK - edge)), 2 => (Vec2::new(edge, z0), Vec2::new(edge + 0.25, z1)), _ => (Vec2::new(CHUNK - edge - 0.25, z0), Vec2::new(CHUNK - edge, z1)) };
                 let paint = *rng.pick(&[Paint::Rust, Paint::Metal, Paint::Teal, Paint::Wood, Paint::Mustard, Paint::Iron]).unwrap_or(&Paint::Rust);
                 let tall = rng.range(2.5, 3.4);
                 c.block(0, paint, Vec3::new(a.x, base - 0.4, a.y), Vec3::new(b.x, base + tall, b.y));

@@ -8,6 +8,7 @@ mod games;
 mod late;
 mod people;
 mod small;
+mod struck;
 mod wonders;
 
 pub use games::{STROKE, Swap, bell_of, liar_says, swaps};
@@ -49,6 +50,12 @@ const PASSED: f32 = 130.0;
 /// Seconds one waits for anybody, and the longest anything of it may take.
 const WAITS_FOR: f32 = 260.0;
 const ACT_MOST: f32 = 150.0;
+/// Seconds after which it is over however often it has begun anew.
+const AGE_MOST: f32 = WAITS_FOR + 2.0 * ACT_MOST;
+/// Metres one of them keeps from whatever else goes on.
+const APART: f32 = 16.0;
+/// Steps between two looks at whether it still is the hour for one that waits.
+const HOUR_EVERY: u64 = 60;
 /// Seconds what is left of it stands there afterwards, at least, and at most when nobody looks away.
 const LINGERS: f32 = 5.0;
 const LINGERS_MOST: f32 = 40.0;
@@ -72,6 +79,35 @@ const PAST_NEAR: f32 = 7.0;
 const OVERHEAD: f32 = 11.0;
 /// Places tried before there is none.
 const TRIES: usize = 24;
+
+/// Seconds of getting nowhere after which one of them on foot looks for a way round, and between two looks;
+/// at how many places it looks; how near a corner is passed, and how far a goal may move (m) before the way
+/// to it is another.
+const STROLL_STUCK: f32 = 0.35;
+const STROLL_THINKS: f32 = 1.2;
+const STROLL_LOOKS: usize = 1500;
+const STROLL_NEAR: f32 = 0.5;
+const STROLL_MOVED: f32 = 3.0;
+/// Metres it walks without getting nearer before it is content with where it is.
+const STROLL_IN_VAIN: f32 = 60.0;
+
+/// The way one of them on foot has in mind. Only the machine that keeps the world has any.
+#[derive(Clone, Debug)]
+pub(super) struct Stroll {
+    way: Vec<Vec3>,
+    to: Vec3,
+    age: f32,
+    stuck: f32,
+    /// Where it wants to be, how near it has been (m), and how far it has walked since.
+    aim: Vec3,
+    best: f32,
+    since: f32,
+}
+impl Default for Stroll {
+    fn default() -> Self {
+        Self { way: Vec::new(), to: Vec3::ZERO, age: STROLL_THINKS, stuck: 0.0, aim: Vec3::MAX, best: f32::MAX, since: 0.0 }
+    }
+}
 
 /// How far one of them has got. What each of these means is said where its rules are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +149,18 @@ pub struct Encounter {
 }
 
 impl Encounter {
+    /// How far what cannot be walked through reaches (m) to the sides, and to the front and the back.
+    pub fn hard(&self) -> Option<(f32, f32)> {
+        Some(match self.what {
+            Meeting::NightBus => (1.45, 4.6),
+            Meeting::MovingVan => (1.25, 2.8),
+            Meeting::WalkingHouse => (1.9, 1.9),
+            Meeting::Giant => (1.5, 3.6),
+            Meeting::Searchlight => (0.9, 0.9),
+            Meeting::TwoPlates if self.act != Act::Over => (0.9, 0.9),
+            _ => return None,
+        })
+    }
     pub fn facts(&self) -> &'static Facts {
         self.what.facts()
     }
@@ -191,12 +239,20 @@ impl Game {
             .collect()
     }
     /// Whoever is nearest, and how far off.
-    fn nearest(&self, at: Vec3) -> (One, f32) {
+    pub(super) fn nearest(&self, at: Vec3) -> (One, f32) {
         let all = self.ones();
         let far = |o: &One| xz(o.at - at).length() + if o.down { PASSED } else { 0.0 };
         let mut best = all[0];
         for o in &all[1..] { if far(o) < far(&best) { best = *o } }
         (best, far(&best))
+    }
+    /// How far off the nearest of them is, whether they stand or lie.
+    fn anybody(&self, at: Vec3) -> f32 {
+        self.ones().iter().map(|o| xz(o.at - at).length()).fold(f32::MAX, f32::min)
+    }
+    /// Whom it has to do with, if they are still about: whoever is nearest when they have left.
+    fn led_by(&self, e: &Encounter) -> Who {
+        e.who.filter(|w| self.ones().iter().any(|o| o.who == *w)).unwrap_or_else(|| self.nearest(e.at).0.who)
     }
     fn says_at(&mut self, at: Vec3, words: impl Into<String>) {
         self.tell(Tell::Speech { at, words: words.into() });
@@ -253,14 +309,28 @@ impl Game {
     fn no_person(&mut self, at: Vec3) -> Kind {
         crate::data::happenings::not_people(level_at(xz(at)).max(1), self.rng.unit())
     }
-    /// On foot toward a place. True once it is there.
+    /// On foot toward a place, round what stands in the way. True once it is there.
     fn walks_to(&mut self, e: &mut Encounter, to: Vec3, pace: f32, dt: f32) -> bool {
         const THERE: f32 = 0.8;
-        let d = xz(to - e.at);
-        if d.length() < THERE { e.vel = Vec3::ZERO; return true }
+        if xz(to - e.at).length() < THERE { e.vel = Vec3::ZERO; self.strolls.remove(&e.id); return true }
+        let mut s = self.strolls.remove(&e.id).unwrap_or_default();
+        s.age += dt;
+        let left = xz(to - e.at).length();
+        if s.aim.distance(to) > STROLL_MOVED { (s.aim, s.best, s.since) = (to, left, 0.0) }
+        if left < s.best - 1.0 { (s.best, s.since) = (left, 0.0) } else { s.since += pace * dt }
+        // There is no way there, or none that it finds: then it was going here.
+        if s.since > STROLL_IN_VAIN { e.vel = Vec3::ZERO; return true }
+        // Whoever gets nowhere looks for a way, and keeps to it for as long as it leads there.
+        if s.to.distance(to) > STROLL_MOVED { s.way.clear() }
+        if s.stuck > STROLL_STUCK && s.age > STROLL_THINKS {
+            let looks = super::path::Looks { most: STROLL_LOOKS, windows: false };
+            s = Stroll { way: super::path::find_far(&self.places, e.at, to, 0.32, 1.7, false, looks).points, to, age: 0.0, stuck: 0.0, ..s };
+        }
+        while s.way.first().is_some_and(|p| xz(*p - e.at).length() < STROLL_NEAR) { s.way.remove(0); }
+        let next = s.way.first().copied().unwrap_or(to);
         // Round whatever is in the way, and always to the same side.
         let side = if e.id.is_multiple_of(2) { 1.0 } else { -1.0 };
-        let straight = d.normalize_or_zero();
+        let straight = xz(next - e.at).normalize_or_zero();
         let mut best = (e.at, straight, -1.0_f32);
         for turn in [0.0, 0.6, 1.2, 1.9, -0.6, -1.2] {
             let way = Vec2::from_angle(turn * side).rotate(straight);
@@ -274,6 +344,9 @@ impl Game {
         e.vel = Vec3::new(best.1.x, 0.0, best.1.y) * pace;
         // Told at once when it turns, for the others go on straight.
         if was.distance(e.vel) > 1.5 { self.meets_changed = true }
+        let nearer = xz(next - e.at).length() - xz(next - best.0).length();
+        s.stuck = if nearer < pace * dt * 0.3 { s.stuck + dt } else { (s.stuck - dt).max(0.0) };
+        self.strolls.insert(e.id, s);
         e.at = Vec3::new(best.0.x, self.places.support(best.0 + Vec3::Y * 0.4, 0.25, 0.7), best.0.z);
         e.yaw = toward(best.1);
         false
@@ -290,13 +363,13 @@ impl Game {
         None
     }
     fn stands_free(&self, p: Vec3, wide: f32) -> bool {
-        self.places.at(p).is_some_and(|k| k.home(p + Vec3::Y * 0.5).is_none() && k.people.len() <= 3) && !Self::in_sanctuary(p) && self.places.blocked(p + Vec3::Y * 0.4, wide, 1.6).is_none()
+        self.places.at(p).is_some_and(|k| k.home(p + Vec3::Y * 0.5).is_none() && k.people.len() <= 3) && !Self::in_sanctuary(p) && !self.is_taken(p, APART) && self.places.blocked(p + Vec3::Y * 0.4, wide, 1.6).is_none()
     }
     /// Free ground a good way off, in any direction.
     fn far_ground(&mut self, at: Vec3, near: f32, far: f32) -> Vec3 {
         for _ in 0..TRIES {
             let (a, r) = (self.rng.range(0.0, TAU), self.rng.range(near, far));
-            if let Some(p) = self.free_ground(round(at, a, r), 4.0) { return p }
+            if let Some(p) = self.free_ground(round(at, a, r), 4.0) && self.can_walk(at, p) { return p }
         }
         at
     }
@@ -357,7 +430,7 @@ impl Game {
                     let way = Vec2::from_angle(turn).rotate(-base);
                     let p = xz(at) + way * self.rng.range(12.0, 20.0 + n as f32);
                     let p = Vec3::new(p.x, self.places.ground(p.x, p.y), p.y);
-                    if self.stands_free(p, 0.4) && !self.witnessed(p) { self.begin_encounter(what, p, None); return true }
+                    if self.stands_free(p, 0.4) && !self.witnessed(p) && self.can_walk(p, at) { self.begin_encounter(what, p, None); return true }
                 }
                 false
             }
@@ -376,7 +449,7 @@ impl Game {
                     if !self.stands_free(p, 0.6) || self.witnessed(p) { continue }
                     // Room for all of it, and hardly any slope.
                     let round_it = (0..6).map(|i| round(p, i as f32 * TAU / 6.0, clear)).all(|q| { let y = self.places.ground(q.x, q.z); (y - p.y).abs() < 0.5 + clear * 0.25 && self.stands_free(Vec3::new(q.x, y, q.z), 0.35) });
-                    if clear > 0.9 && !round_it { continue }
+                    if clear > 0.9 && !round_it || !self.can_walk(p, at) { continue }
                     self.begin_encounter(what, p, None);
                     return true;
                 }
@@ -399,6 +472,16 @@ impl Game {
             far += EVERY;
         }
         far
+    }
+
+    /// Begins a certain one near whoever plays here, where it would begin by itself, and with this fate if
+    /// it is to have a certain one. Which it is, if there was room for it.
+    pub fn comes_ones_way(&mut self, what: Meeting, fate: Option<u8>) -> Option<u32> {
+        let (at, vel) = (self.hero.at, self.hero.vel);
+        if !self.meet_near(what, at, vel) { return None }
+        let e = self.encounters.last_mut()?;
+        if let Some(f) = fate { e.fate = f % e.facts().fates.max(1) }
+        Some(e.id)
     }
 
     /// Begins one of them at a place: on its way to another, and with this fate, if it is to have a certain one.
@@ -450,7 +533,7 @@ impl Game {
             Meeting::Liars => e.spots = beside(self, &[(-3.2, 0.7), (0.0, 0.0), (3.2, 0.7)]),
             Meeting::Sleepers => e.spots = ring(self, 7, 3.0),
             Meeting::Chairs => e.spots = ring(self, games::CHAIR_ROUNDS as usize + 1, 1.9),
-            Meeting::BalloonMan | Meeting::AirMail => e.at.y += OVERHEAD,
+            Meeting::BalloonMan | Meeting::AirMail => e.at.y = (e.at.y + OVERHEAD).max(self.places.support(e.at, 2.0, 60.0) + 4.0),
             _ => {}
         }
     }
@@ -473,18 +556,20 @@ impl Game {
         if !self.keeps { self.encounters = all; return }
         all.retain_mut(|e| {
             self.deals(e, Deal::Step(dt));
-            let (_, near) = self.nearest(e.at);
+            let near = self.anybody(e.at);
             if e.act == Act::Waits && e.what.facts().place != Where::Over && !e.what.facts().small && near < 48.0 && (e.t / CALLS_EVERY).floor() > ((e.t - dt) / CALLS_EVERY).floor() && e.t < CALLS_EVERY * 4.0 {
                 let c = e.facts().calls;
                 let words = c[(e.t / CALLS_EVERY) as usize % c.len()];
                 self.says(e, words);
             }
-            if e.act != Act::Over && (e.age > WAITS_FOR && e.act == Act::Waits || e.t > ACT_MOST && e.act != Act::Waits) { self.goes_to(e, Act::Over) }
+            if e.act != Act::Over && (e.age > WAITS_FOR && e.act == Act::Waits || e.t > ACT_MOST && e.act != Act::Waits || e.age > AGE_MOST) { self.gives_up(e) }
             let looked_at = self.witnessed(e.at);
+            // Its hour is over: it goes when nobody looks.
+            if e.act == Act::Waits && self.steps.is_multiple_of(HOUR_EVERY) && !looked_at && matches!(e.facts().when, When::Light | When::Dark) && !self.in_season(e.facts().when) { self.goes_to(e, Act::Over) }
             let gone = near > PASSED || e.over() && (e.t > LINGERS && !looked_at || e.t > LINGERS_MOST);
-            // What flew by goes on until nobody sees it.
-            if e.over() && e.vel != Vec3::ZERO { e.at += e.vel * dt }
-            if gone { self.meets_changed = true; let again = self.unmet(e); self.owed.extend(again) }
+            // What flew by goes on until nobody sees it, and so does whoever runs.
+            if e.over() && e.vel != Vec3::ZERO { if e.what.facts().place == Where::Over { e.at += e.vel * dt } else { let v = e.vel; self.walks_to(e, e.at + v, xz(v).length(), dt); } }
+            if gone { self.strolls.remove(&e.id); self.meets_changed = true; if !e.over() { self.breaks_off(e) } }
             !gone
         });
         all.append(&mut self.encounters);
@@ -493,21 +578,42 @@ impl Game {
         if (std::mem::take(&mut self.meets_changed) || moves) && !self.mates.is_empty() { let all = self.encounters.clone(); self.told.push((None, Tell::Encounters(all))) }
     }
 
+    /// What is still open when it ends in the middle: a promise is kept for another day, a bid comes back,
+    /// and whoever was fought with goes.
+    fn breaks_off(&mut self, e: &mut Encounter) {
+        if let Some(o) = self.unmet(e) { self.is_owed(o) }
+        match e.what {
+            Meeting::Auction => self.bid_back(e),
+            Meeting::Rival => for f in self.foes.iter_mut().filter(|f| e.foes.contains(&f.id)) { (f.mind.flees, f.mood, f.mind.target) = (true, Mood::Walk, None) },
+            _ => {}
+        }
+    }
+    /// It has gone on long enough. Whoever is near is told why it ends.
+    fn gives_up(&mut self, e: &mut Encounter) {
+        self.breaks_off(e);
+        let waited = e.act == Act::Waits;
+        let words = match e.what {
+            _ if e.facts().small || e.facts().place == Where::Over => "",
+            Meeting::LampAhead => "THE LIGHT GOES OUT. NOBODY FOLLOWED IT.",
+            Meeting::LanternWalk if !waited => "SHE GOES ON ALONE. THE FLAME GOES WITH HER.",
+            Meeting::TwoPlates => "BOTH PLATES COME UP. IT STAYS SHUT.",
+            Meeting::Wedding if !waited => "HE SITS DOWN IN THE ROAD. SHE WILL HAVE TO COME HERSELF.",
+            Meeting::Searchlight => "THE LAMP BURNS OUT BY ITSELF.",
+            Meeting::Funeral => "THEY SET IT DOWN HERE. IT IS AS GOOD A PLACE AS ANY.",
+            Meeting::Rival if !waited => "THIS TAKES TOO LONG! ANOTHER DAY!",
+            Meeting::Giant => "IT HAS STOPPED GROANING.",
+            _ if waited => "NOBODY CAME. IT HAS WAITED LONG ENOUGH.",
+            _ => "NOTHING MORE COMES OF IT.",
+        };
+        self.closes(e, words);
+    }
+
     /// Nobody walks through a house because it has legs.
     fn keeps_out_of(&mut self, all: &[Encounter]) {
         const HIGH: f32 = 3.0;
         if self.hero.seat.is_some() || self.hero.down.is_some() { return }
         for e in all {
-            // How far it reaches to the sides, and to the front and the back.
-            let (wide, long) = match e.what {
-                Meeting::NightBus => (1.45, 4.6),
-                Meeting::MovingVan => (1.25, 2.8),
-                Meeting::WalkingHouse => (1.9, 1.9),
-                Meeting::Giant => (1.5, 3.6),
-                Meeting::Searchlight => (0.9, 0.9),
-                Meeting::TwoPlates if e.act != Act::Over => (0.9, 0.9),
-                _ => continue,
-            };
+            let Some((wide, long)) = e.hard() else { continue };
             let at = self.hero.at;
             if (at.y - e.at.y).abs() > HIGH { continue }
             let f = super::body::flat(e.yaw);
@@ -547,6 +653,7 @@ impl Game {
         for e in all.iter_mut().filter(|e| !e.over() && e.at.distance(from) < SHOT_FAR) { self.deals(e, Deal::Shot(who, from, dir, far)) }
         all.append(&mut self.encounters);
         self.encounters = all;
+        self.shot_strikes(who, from, to);
     }
 
     /// Everybody within so many metres is pushed and hurt: each machine answers for its own hero.
@@ -641,7 +748,7 @@ impl Game {
             (Meeting::Sleepers, Waits) => vec![h(0, e.at, "TAKE THE BAG")],
             (Meeting::Chairs, Waits) => vec![h(9, e.at, "JOIN THE GAME")],
             (Meeting::Chairs, Turns) => (0..e.spots.len()).filter(|n| e.n[1] & (1 << n) == 0).map(|n| h(n as u8, e.spots[n], "SIT!")).collect(),
-            (Meeting::Searchlight, Waits | Begun) => vec![h(0, e.at, "PULL THE PLUG"), h(1, e.spot(0), "TAKE WHAT IS IN IT")],
+            (Meeting::Searchlight, Waits | Begun) => [h(1, e.spot(0), "TAKE WHAT IS IN IT")].into_iter().chain((e.n[1] == 0).then(|| h(0, e.at, "PULL THE PLUG"))).collect(),
             (Meeting::Shelter, Waits) => vec![h(0, e.at, "COME ALONG")],
             (Meeting::Liars, Waits) => (0..3).map(|n| h(n as u8, e.spot(n), "DIG HERE")).collect(),
             (Meeting::UnderIce, Begun) => vec![h(0, e.at, "BREAK THE ICE")],

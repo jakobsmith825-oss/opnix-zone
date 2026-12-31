@@ -147,6 +147,8 @@ impl Game {
     }
 
     pub(super) fn offer_near(&mut self, at: Vec3) -> Option<Quest> {
+        // Nobody is told of a thing they have no room for.
+        if self.quests.len() >= MOST_QUESTS { return None }
         let mut rng = self.rng.fork();
         self.errand(&mut rng, at)
     }
@@ -336,10 +338,17 @@ impl Game {
     }
 
     pub(super) fn hand_in(&mut self, who: Who, id: u32) {
-        let Some(q) = self.quests.iter().find(|q| q.id == id) else { return };
+        /// How many of them are remembered.
+        const LAST: usize = 8;
+        let Some(q) = self.quests.iter().find(|q| q.id == id) else {
+            // Two brought it at once, and each has paid.
+            if let Some((_, h)) = self.director.fetched.iter().find(|f| f.0 == id).copied() { self.tell_one(who, Tell::Refund(vec![h])) }
+            return;
+        };
         if let Errand::Fetch(h) = q.what {
             // What was handed over has been paid by whoever brought it; only the world is told.
-            let _ = h;
+            if self.director.fetched.len() >= LAST { self.director.fetched.remove(0); }
+            self.director.fetched.push((id, h));
             self.finish(id, who);
         }
     }

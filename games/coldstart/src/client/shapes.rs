@@ -16,6 +16,8 @@ pub struct Built {
 
 /// Sides of what is round.
 const ROUND: usize = 9;
+/// How many parts in a row stand each a hair further out than the last.
+const HAIRS: usize = 12;
 
 fn quad(m: &mut MeshBuilder, [a, b, c, d]: [Vec3; 4], paint: Paint, tints: [f32; 2]) {
     let n = (b - a).cross(c - a).normalize_or_zero();
@@ -72,6 +74,9 @@ impl Built {
 
     pub fn model(&mut self, model: &BlockModel) {
         for (i, p) in model.parts.iter().enumerate() {
+            // Two faces in one plane fight over it: each part stands a hair further out than the one before.
+            let hair = (i % HAIRS) as f32 * (p.size.min_element() * 0.004).min(0.0002);
+            let p = &Part { size: p.size + Vec3::splat(hair * 2.0), ..*p };
             // No two boards are the same age.
             self.part(p, 0.88 + 0.22 * hash3(i as i32, (p.pos.x * 10.0) as i32, (p.pos.z * 10.0) as i32));
         }

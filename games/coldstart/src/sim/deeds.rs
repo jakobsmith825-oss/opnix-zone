@@ -139,6 +139,9 @@ pub enum Slot {
     Bag(usize),
 }
 
+/// Metres from the eye to what somebody one meets has to offer.
+const MEETS_FROM: f32 = 3.2;
+
 /// What is said to whoever can carry no more things.
 pub const BAG_FULL: &str = "YOUR BAG IS FULL. SELL OR STORE SOMETHING.";
 
@@ -192,8 +195,15 @@ impl Game {
         for e in self.events.iter().filter(|e| e.waits()) {
             offer(e.at + Vec3::Y * 1.0, 3.2, 0.9, &|| { let f = e.facts(); let more = f.asks.map_or(String::new(), |h| format!(" ({} {})", h.many, h.what.name())); Some((Thing::Event(e.id), format!("{}{more}", f.verb), None)) });
         }
+        // Of several that lie side by side it is the one that is looked at, and not the one that is nearer.
+        let mut looked_at: Vec<(u32, super::encounters::Handle)> = Vec::new();
+        let off = |at: Vec3| 1.0 - dir.dot((at - eye).normalize_or(dir));
         for (id, h) in self.meet_prompts() {
-            offer(h.at, 3.2, 1.0, &|| Some((Thing::Meet(id, h.n), h.verb.clone(), None)));
+            if h.at.distance(eye) > MEETS_FROM { continue }
+            match looked_at.iter_mut().find(|o| o.0 == id) { Some(o) => if off(h.at) < off(o.1.at) { o.1 = h }, None => looked_at.push((id, h)) }
+        }
+        for (id, h) in looked_at {
+            offer(h.at, MEETS_FROM, 1.0, &|| Some((Thing::Meet(id, h.n), h.verb.clone(), None)));
         }
         for f in self.foes.iter().filter(|f| f.side == Side::Friend && f.alive()) {
             offer(f.at + Vec3::Y * 0.9, 2.2, -0.5, &|| Some((Thing::Friend(f.id), format!("{} {}", if f.kind == Kind::Hound { "PAT" } else { "TALK TO" }, f.name.as_deref().unwrap_or("YOUR FRIEND")), None)));
