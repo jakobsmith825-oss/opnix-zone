@@ -549,6 +549,8 @@ pub struct Game {
     pub best_round: u16,
     /// Something has just left the hands of the hero for good: worth writing down.
     pub gave: bool,
+    /// What lies there and is to be put on as soon as one has it.
+    pub(super) wish: super::swaps::Wish,
     pub(super) pit_ember: u32,
     pub(super) pit_hurries: f32,
     /// From which step on each car, and the train, is heard to sound its horn again.
@@ -603,7 +605,7 @@ impl Game {
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
             me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
-            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
+            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         // Before anything is held against the most there can be.
         g.hero.hearth = g.hearth_health();

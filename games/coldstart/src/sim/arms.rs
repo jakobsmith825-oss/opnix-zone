@@ -135,7 +135,13 @@ impl Game {
         if to == now || !has(to) || matches!(h.now, Do::Strike { landed: false, .. }) {
             return;
         }
-        h.life.hand = if to == 2 { Hand::Blade } else { Hand::Gun(to) };
+        self.draw(if to == 2 { Hand::Blade } else { Hand::Gun(to) });
+    }
+
+    /// Takes that in hand, and whatever the other was doing is over.
+    pub(super) fn draw(&mut self, to: Hand) {
+        let h = &mut self.hero;
+        h.life.hand = to;
         h.arms = super::body::Arms { drawn: 0.0, cool: SWAP, since: 9.0, aim: 0.0, aims: false, ..h.arms };
         (h.arms.reload, h.arms.burst, h.arms.jammed) = (None, 0, false);
         self.cue(Cue::Swap);

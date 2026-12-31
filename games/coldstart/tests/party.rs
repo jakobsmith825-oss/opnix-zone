@@ -36,10 +36,12 @@ impl Pair {
         std::thread::sleep(Duration::from_millis(3));
     }
     fn until(&mut self, what: &str, mut done: impl FnMut(&Game, &Game) -> bool) {
-        let since = Instant::now();
+        // The line goes by the clock and the game by its steps: on a busy machine these take longer.
+        let (since, mut turns) = (Instant::now(), 0);
         while !done(&self.host, self.guest.as_ref().expect("in")) {
-            assert!(since.elapsed() < Duration::from_secs(12), "never: {what} (host {:?}, guest {:?}, as the host sees them {:?})", self.host.hero.at, self.guest.as_ref().map(|g| g.hero.at), self.host.mates.first().map(|m| m.at));
+            assert!(since.elapsed() < Duration::from_secs(12) || turns < 1500, "never: {what} (host {:?}, guest {:?}, as the host sees them {:?})", self.host.hero.at, self.guest.as_ref().map(|g| g.hero.at), self.host.mates.first().map(|m| m.at));
             self.turn();
+            turns += 1;
         }
     }
     fn guest(&mut self) -> &mut Game { self.guest.as_mut().expect("in") }

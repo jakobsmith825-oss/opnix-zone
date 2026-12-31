@@ -178,7 +178,7 @@ impl Game {
             offer(f.at + Vec3::Y * 0.9, 2.2, -0.5, &|| Some((Thing::Friend(f.id), format!("TALK TO {}", f.name.as_deref().unwrap_or("YOUR FRIEND")), None)));
         }
         for d in self.drops.iter().filter(|d| d.age > 0.3 && d.age < 1.0e6) {
-            if let Loot::Item(i) = d.what { offer(d.at, REACH + 0.4, 0.6, &|| Some((Thing::Drop(d.id), format!("TAKE {}", i.name()), None))) }
+            if let Loot::Item(i) = d.what { offer(d.at, REACH + 0.4, 0.6, &|| Some((Thing::Drop(d.id), format!("TAKE {}", i.name()), self.place_of(&i).and_then(|s| self.worn(s)).map(|o| format!("SWAP IT FOR {}", o.name()))))) }
         }
         for c in &self.cars {
             if c.at.distance(eye) > 7.0 { continue }
@@ -313,6 +313,7 @@ impl Game {
                 0.55
             }
             Thing::Placed(chunk, id) => { self.ask(Ask::TakeDown { chunk, id }); self.cue(Cue::WoodBreak); 0.0 }
+            Thing::Drop(id) => { self.swap_for(id); 0.0 }
             _ => 0.0,
         }
     }

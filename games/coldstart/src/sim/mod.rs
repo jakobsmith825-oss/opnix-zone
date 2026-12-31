@@ -25,6 +25,7 @@ pub mod places;
 pub mod shown;
 pub mod smith;
 pub mod story;
+mod swaps;
 pub mod tableaux;
 pub mod together;
 pub mod trade;

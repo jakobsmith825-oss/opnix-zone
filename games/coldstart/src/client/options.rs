@@ -38,7 +38,7 @@ impl Action for Do {
     fn title(self) -> &'static str {
         [
             "WALK FORWARD", "WALK BACK", "STEP LEFT", "STEP RIGHT", "RUN", "CROUCH", "JUMP", "DODGE", "FIRE OR STRIKE", "AIM OR BLOCK", "QUICK BLADE, HEAVY STRIKE, HORN", "USE THE THING READY",
-            "USE, OPEN, TAKE", "RELOAD", "NEXT WEAPON", "FIRST GUN", "SECOND GUN", "BLADE", "NEXT THING", "LAMP", "BUILD", "POINT IT OUT (HOLD: SHOUT)", "SHOUT", "PACK (HOLD: MAP)", "MAP", "PAUSE",
+            "USE, OPEN, TAKE", "RELOAD", "NEXT WEAPON (HOLD: CHOOSE)", "FIRST GUN", "SECOND GUN", "BLADE", "NEXT THING (HOLD: CHOOSE)", "LAMP", "BUILD", "POINT IT OUT (HOLD: SHOUT)", "SHOUT", "PACK (HOLD: MAP)", "MAP", "PAUSE",
         ][self as usize]
     }
     fn defaults(self) -> [Option<Bind>; 2] {

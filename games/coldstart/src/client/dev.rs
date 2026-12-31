@@ -262,6 +262,9 @@ fn types(d: &mut Devices, frame: u32) -> bool {
         if way.is_some() { if n == 0 { d.nav.step = way } return false }
         match word { "WAIT" => return false, "LOOK" => { d.mouse.x += LOOKS; return false } "BACK" => { d.mouse.x -= LOOKS; return false } _ => {} }
         for part in word.split('+') {
+            // Looking about while something is held.
+            if part == "LOOK" { d.mouse.x += LOOKS; continue }
+            if part == "BACK" { d.mouse.x -= LOOKS; continue }
             let Some(bind) = oz_input::hands::Bind::parse(part) else { warn!("No such button: {part}"); continue };
             // Held, it is not pressed anew each frame.
             if n + 1 == long && !binds(i + 1).contains(&part) { d.release(bind) } else if n == 0 && !(i > 0 && binds(i - 1).contains(&part)) { d.press(bind) } else { d.hold(bind) }
@@ -274,6 +277,11 @@ fn types(d: &mut Devices, frame: u32) -> bool {
 /// What has to stay as it is until the picture is taken.
 fn hold(name: &str, play: &mut Play) {
     play.black = 0.0;
+    // `quick` and `quick2`: the wheel of weapons and that of things, as they are while their button is held.
+    if let Some(n) = name.strip_prefix("quick") {
+        play.still = true;
+        if let Some(g) = &play.game { let by = if n.is_empty() { super::options::Do::Swap } else { super::options::Do::ItemNext }; let mut q = super::quick::Quick::new(g, by, (g.hero.life.hand, g.hero.life.item)); q.turn(1); for _ in 0..3 { q.turn(1) } play.quick = Some(q) }
+    }
     // The wheel of gestures, as it is while its button is held.
     if name == "wheel" { (play.shout, play.gestures, play.still) = (Some(Vec2::new(0.7, 0.05)), true, true); if let Some(g) = &mut play.game { g.hero.emote = None } }
     if let Some(g) = &mut play.game && matches!(name, "fight" | "juice" | "night" | "friends") { g.hero.life.health = g.hero.life.health.max(60.0) }
