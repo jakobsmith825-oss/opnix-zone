@@ -569,6 +569,20 @@ pub fn team_for_newcomer(players: impl Iterator<Item = (u8, bool)>) -> u8 {
     if humans[1] < humans[0] { 1 } else { 0 }
 }
 
+/// People who come to a battle together stay on one side up to this many; more go to the other.
+pub const PARTY: usize = 8;
+
+/// Picks a side of a battle for somebody new: where most of the others are, until that is a full
+/// party. (Bots are the rest of both sides, so it is no less even for it.)
+pub fn team_with_friends(people: impl Iterator<Item = u8>) -> u8 {
+    let mut on = [0usize; 2];
+    for team in people {
+        on[usize::from(team.min(1))] += 1;
+    }
+    let most = u8::from(on[1] > on[0]);
+    if on[usize::from(most)] < PARTY { most } else { u8::from(on[1] < on[0]) }
+}
+
 /// Authority: keeps each team at `team_size` by adding or removing bots.
 #[allow(clippy::too_many_arguments)]
 pub fn fill_teams(
@@ -693,12 +707,12 @@ pub fn run_versus(
                     fx.write(FxEvent::tell(order.player, "THE HOST PICKS THE GAME HERE. SEND IT TO THEM INSTEAD."));
                     continue;
                 }
-                let was_squad = one_squad(&modes, state.next_mode);
+                let was = Dealing::of(&modes, state.next_mode);
                 mode_settings.remember(&selected);
                 let Some(title) = bring(what, &modes, &mut state, &mut selected, humans_now(&players)) else { continue };
                 // (A co-op pick in between has rules that know nothing of this lobby.)
                 selected.lobby_all_modes = rules.lobby_all_modes;
-                deal_teams(false, was_squad, &map, &mut players);
+                deal_teams(Dealing::Even, was, &map, &mut players);
                 if !planning {
                     relaunch.0 = Some(selected.clone());
                 }
@@ -789,7 +803,7 @@ pub fn run_versus(
                 let choices = lobby_modes(&modes);
                 if !choices.is_empty() {
                     let was_coop = coop_mode(&modes, state.next_mode).is_some();
-                    let was_squad = one_squad(&modes, state.next_mode);
+                    let was = Dealing::of(&modes, state.next_mode);
                     mode_settings.remember(&selected);
                     let at = choices.iter().position(|m| *m == state.next_mode).unwrap_or(0);
                     state.next_mode = choices[(at as i32 + step as i32).rem_euclid(choices.len() as i32) as usize];
@@ -815,8 +829,9 @@ pub fn run_versus(
                         selected.team_size = state.team_size;
                     }
                     // The teams follow the mode at once: a co-op pick or a terrorist hunt puts
-                    // every human on the squad, back to versus deals them out to both teams again.
-                    deal_teams(one_squad(&modes, state.next_mode), was_squad, &map, &mut players);
+                    // every human on the squad, back to versus deals them out to both teams again,
+                    // and a battle keeps them together.
+                    deal_teams(Dealing::of(&modes, state.next_mode), was, &map, &mut players);
                     state.change_in = SETTLE;
                 }
             }
@@ -1112,16 +1127,47 @@ pub fn run_versus(
     }
 }
 
-/// The teams follow the mode at once: a co-op pick or a terrorist hunt puts every human on the
-/// squad, back to versus deals them out to both teams again.
-fn deal_teams(squad: bool, was_squad: bool, map: &Map, players: &mut Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput, Option<&Bot>)>) {
-    if squad == was_squad {
+/// How a mode shares its people out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Dealing {
+    /// All on one side.
+    Squad,
+    /// Side by side in [`PARTY`]s.
+    Parties,
+    /// One here, one there.
+    Even,
+}
+
+impl Dealing {
+    fn of(modes: &Modes, mode: u8) -> Self {
+        if one_squad(modes, mode) {
+            Self::Squad
+        } else if battle_mode(modes, mode) {
+            Self::Parties
+        } else {
+            Self::Even
+        }
+    }
+
+    fn team(self, index: usize) -> u8 {
+        match self {
+            Self::Squad => 0,
+            Self::Parties => (index / PARTY % 2) as u8,
+            Self::Even => (index % 2) as u8,
+        }
+    }
+}
+
+/// The teams follow the mode at once (see [`Dealing`]). Who has changed sides keeps that for as
+/// long as the way of dealing stays.
+fn deal_teams(now: Dealing, was: Dealing, map: &Map, players: &mut Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput, Option<&Bot>)>) {
+    if now == was {
         return;
     }
     let mut humans: Vec<_> = players.iter_mut().filter(|(.., bot)| bot.is_none()).collect();
     humans.sort_by_key(|(p, ..)| p.id);
     for (index, (player, _, transform, ..)) in humans.iter_mut().enumerate() {
-        let team = if squad { 0 } else { (index % 2) as u8 };
+        let team = now.team(index);
         if player.team != team {
             player.team = team;
             transform.translation = crate::player::spawn_point(map, player.id, Some(team));
@@ -1294,6 +1340,22 @@ mod tests {
         assert_eq!(team_for_newcomer([(0, false), (1, false)].into_iter()), 0);
         // Bots do not count: they make room.
         assert_eq!(team_for_newcomer([(0, false), (1, true), (1, true)].into_iter()), 1);
+    }
+
+    #[test]
+    fn friends_come_to_a_battle_on_one_side() {
+        assert_eq!(team_with_friends([0].into_iter()), 0);
+        assert_eq!(team_with_friends([1].into_iter()), 1, "where the host is");
+        assert_eq!(team_with_friends([1, 1, 0].into_iter()), 1);
+        let mut people = vec![0u8];
+        while people.len() < PARTY * 2 {
+            people.push(team_with_friends(people.iter().copied()));
+        }
+        assert!(people[..PARTY].iter().all(|t| *t == 0) && people[PARTY..].iter().all(|t| *t == 1), "{people:?}");
+        let dealt = |how: Dealing| (0..=PARTY).map(|i| how.team(i)).collect::<Vec<_>>();
+        assert_eq!(dealt(Dealing::Parties)[PARTY - 1..], [0, 1]);
+        assert_eq!(dealt(Dealing::Even)[..3], [0, 1, 0]);
+        assert!(dealt(Dealing::Squad).iter().all(|t| *t == 0));
     }
 
     #[test]

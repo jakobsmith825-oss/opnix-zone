@@ -164,6 +164,7 @@ pub enum Setting {
     MinimapSize,
     MinimapZoom,
     MinimapHeading,
+    Compass,
     ReducedDebris,
     Undergrowth,
     Crosshair,
@@ -324,6 +325,7 @@ impl Setting {
             Setting::MarkerPalette => "BLUE / GOLD IS EASIER TO TELL APART FOR COLOR-BLIND PLAYERS.",
             Setting::Crosshair => "COLOR OF THE CROSSHAIR.",
             Setting::MinimapSize | Setting::MinimapZoom => "THE MAP IN THE CORNER.",
+            Setting::Compass => "ON A BATTLEFIELD: WHERE YOU LOOK, YOUR FRIENDS BY NAME AND WHAT THEY CALL OUT.",
             Setting::MinimapHeading => "THE MAP TURNS WITH YOU, OR KEEPS NORTH UP.",
             Setting::ViewArms => "SHOWS YOUR HANDS AND ARMS HOLDING THE GUN, OR JUST THE GUN.",
             Setting::ShowControls => "THE KEYS, LISTED AT THE START OF A MATCH. F2 HIDES THEM IN PLAY.",
@@ -767,7 +769,7 @@ pub fn flat_button(parent: &mut ChildSpawnerCommands, order: &mut Order, act: Ac
 
 /// A place on a map, centred on (`left`, `top`): a small box with a word in it. With an action it
 /// is a button for the mouse (the same choice is in a list for everyone else).
-pub fn map_button(parent: &mut ChildSpawnerCommands, left: Val, top: Val, word: &str, color: Color, chosen: bool, act: Option<Act>) {
+pub fn map_button(parent: &mut ChildSpawnerCommands, left: Val, top: Val, word: &str, color: Color, chosen: bool, act: Option<Act>) -> Entity {
     let wide = 16.0 + 9.0 * word.len().saturating_sub(1) as f32;
     let mut e = parent.spawn((
         Node {
@@ -789,6 +791,7 @@ pub fn map_button(parent: &mut ChildSpawnerCommands, left: Val, top: Val, word: 
     if let Some(act) = act {
         e.insert((Button, Clickable { act, left: None, order: NO_FOCUS }));
     }
+    e.id()
 }
 
 /// The one button a screen is really for: larger, and lit even when the cursor is elsewhere.

@@ -39,6 +39,7 @@ pub mod bushes;
 pub mod career;
 pub mod chat;
 pub mod clipboard;
+pub mod compass;
 mod comms;
 pub mod cover;
 pub mod debuglog;
@@ -164,6 +165,7 @@ impl Plugin for ClientPlugin {
             chat::ChatPlugin,
             comms::CommsPlugin,
             tags::TagsPlugin,
+            compass::CompassPlugin,
             juice::JuicePlugin,
             wreck::WreckPlugin,
             ambient::AmbientPlugin,

@@ -973,7 +973,7 @@ pub struct TeamSignals { /* private fields */ }
 pub fn send_signals(
     time: Res<Time>,
     state: Res<MatchState>,
-    map: Res<Map>,
+    (map, rules): (Res<Map>, Res<Rules>),
     statics: Res<Statics>,
     players: Query<(&Player, &Transform, &PlayerInput, &Health)>,
     solids: crate::around::Solids,
@@ -3744,7 +3744,7 @@ Clients spawn the same components the host has (`Enemy`, `Structure`,
 ...), so the presentation layer does not know or care which side it is on.
 
 ```rust
-pub const PROTOCOL: u32 = 46;
+pub const PROTOCOL: u32 = 47;
 ```
 
 ```rust
@@ -7301,6 +7301,19 @@ pub fn team_for_newcomer(players: impl Iterator<Item = (u8, bool)>) -> u8
 Picks a team for a newly joining human: whichever has fewer humans.
 
 ```rust
+pub const PARTY: usize = 8;
+```
+
+People who come to a battle together stay on one side up to this many; more go to the other.
+
+```rust
+pub fn team_with_friends(people: impl Iterator<Item = u8>) -> u8
+```
+
+Picks a side of a battle for somebody new: where most of the others are, until that is a full
+party. (Bots are the rest of both sides, so it is no less even for it.)
+
+```rust
 pub fn fill_teams(
     rules: Res<Rules>,
     content: Res<Content>,
@@ -7526,6 +7539,38 @@ pub const RAM: u8 = 254;
 The "team" of a tank shouldering its way through something: anybody's works give way to it.
 
 ```rust
+pub struct Mate {
+    pub id: u8,
+    pub team: u8,
+    pub at: Vec3,
+}
+```
+
+Somebody who can be deployed beside: a person (not a bot) who is up.
+
+```rust
+pub struct Landing {
+    pub at: Vec3,
+    /// Straight into this vehicle's seat, beside a friend who is in it.
+    pub aboard: Option<(u16, usize)>,
+    /// The friend they came back with.
+    pub with: Option<u8>,
+}
+```
+
+Where somebody comes back.
+
+```rust
+pub fn friends(
+    state: &MatchState,
+    team: u8,
+    me: u8,
+) -> impl Iterator<Item = &crate::state::RosterEntry>
+```
+
+The people (not bots) on `team`, without `me`.
+
+```rust
 pub enum Kit {
     Ammo,
     Medkit,
@@ -7611,6 +7656,19 @@ pub fn deploy_spot(
 Where a deployment choice puts a player down, if it can be used right now.
 
 ```rust
+pub fn deploy_beside(
+    friend: Mate,
+    map: &GameMap,
+    statics: &StaticWorld,
+    state: &MatchState,
+    enemies: &[Vec3],
+) -> Option<Landing>
+```
+
+Beside a friend (or in a free seat of what they are in), if that can be done right now: nobody
+of the other side on top of them, and firm ground to stand on.
+
+```rust
 pub fn deploy_choices(state: &MatchState, team: u8) -> Vec<u16>
 ```
 
@@ -7624,10 +7682,12 @@ pub fn respawn_at(
     team: u8,
     id: u8,
     enemies: &[Vec3],
-) -> Vec3
+    mates: &[Mate],
+) -> Landing
 ```
 
-Where someone comes back: where they asked to, else as near the fighting as is safe.
+Where someone comes back: where they asked to, else as near the fighting as is safe. Who asked
+for a friend that cannot be reached comes back with another one, else as near them as can be.
 
 ```rust
 pub fn battle(rules: Option<Res<Rules>>) -> bool
@@ -8281,6 +8341,18 @@ Garrison (work id) and carrier (vehicle id).
 ```rust
 pub const CARRIER: u16 = 20_000;
 ```
+
+```rust
+pub const FRIEND: u16 = 30_000;
+```
+
+Beside a friend: `FRIEND + ` their player id.
+
+```rust
+pub fn friend(choice: u16) -> Option<u8>
+```
+
+Whose side (literally) a choice is, if it is a friend's.
 
 
 ## `oz_sim::weapons`

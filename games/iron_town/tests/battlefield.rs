@@ -11,7 +11,7 @@ use oz_sim::{
     prelude::*,
     session::player_bundle,
     war::{
-        self, KITS, Kit, WORKS, WarOrder, WarState, WorkKind,
+        self, KITS, Kit, WORKS, WarOrder, WarState, WorkKind, deploy,
         vehicle::{EMPTY, Gun, Kind, Vehicle, VehicleBody, viewpoint},
     },
 };
@@ -1209,6 +1209,80 @@ fn launchers_answer_armour_and_aircraft() {
         assert_eq!(f.v(id).hp <= 0.0, !flares, "a {kind:?} is still up after {n}");
         f.step(9.0);
     }
+}
+
+/// People who come to a battle together start side by side, not inside each other.
+#[test]
+fn friends_start_on_spots_of_their_own() {
+    let f = Field::new();
+    let spots: Vec<Vec3> = (0..8).map(|id| oz_sim::player::spawn_point(&f.map, id, Some(0))).collect();
+    for (i, a) in spots.iter().enumerate() {
+        assert!(spots[..i].iter().all(|b| a.distance(*b) > 1.0), "{i} starts on somebody else: {spots:?}");
+    }
+}
+
+/// Deploying with a friend: beside them, never into enemies' hands, into the seat next to
+/// theirs, and as near as is safe when they cannot be reached.
+#[test]
+fn deploying_with_a_friend() {
+    use oz_sim::war::{Mate, deploy_beside, respawn_at};
+    let mut f = Field::new();
+    let team = f.team(ME);
+    let point = f.state().obj.points[2].at;
+    let statics = f.app.world().resource::<Statics>().clone();
+    let with = |f: &mut Field, enemies: &[Vec3], mates: &[Mate]| respawn_at(&f.map, &statics, f.state(), team, ME, enemies, mates);
+    let choose = |f: &mut Field, c: u16| f.change(|w| { w.deploy.retain(|(p, _)| *p != ME); w.deploy.push((ME, c)); });
+    // Somewhere out in the open, near a point nobody holds.
+    let mate = (0..40)
+        .map(|k| point + Vec3::new((k % 8) as f32 * 4.0 - 14.0, 0.0, (k / 8) as f32 * 4.0 + 20.0))
+        .map(|p| Mate { id: FRIEND, team, at: f.map.ground(p.x, p.z) })
+        .find(|m| deploy_beside(*m, &f.map, &statics, f.state(), &[]).is_some())
+        .expect("no open ground near the point");
+    choose(&mut f, deploy::FRIEND + FRIEND as u16);
+    let landing = with(&mut f, &[], &[mate]);
+    assert_eq!(landing.with, Some(FRIEND));
+    assert!(landing.at.distance(mate.at) < 5.0, "{landing:?} is not beside {mate:?}");
+    // Not onto somebody else's friend, nor where an enemy stands.
+    assert_eq!(with(&mut f, &[], &[Mate { team: 1 - team, ..mate }]).with, None);
+    let pressed = with(&mut f, &[mate.at + Vec3::X * 6.0], &[mate]);
+    assert_eq!(pressed.with, None);
+    assert!(pressed.at.distance(mate.at) > 16.0);
+    // Another friend will do.
+    let other = Mate { id: FRIEND + 1, ..mate };
+    assert_eq!(with(&mut f, &[], &[other]).with, Some(FRIEND + 1));
+    // Nobody up: the headquarters, in good order.
+    assert_eq!(with(&mut f, &[], &[]).with, None);
+    // Without asking for it, nobody is put beside anyone.
+    choose(&mut f, deploy::AUTO);
+    assert_eq!(with(&mut f, &[], &[mate]).with, None);
+
+    // The real thing, through a death; first on foot, then into the seat beside them.
+    choose(&mut f, deploy::FRIEND + FRIEND as u16);
+    f.with_mut::<Transform>(FRIEND, |t| t.translation = mate.at);
+    f.step(0.3);
+    let back = |f: &mut Field| {
+        f.with_mut::<Health>(ME, |h| h.hp = 0.0);
+        f.step(0.5);
+        assert!(!f.alive(ME));
+        for _ in 0..40 {
+            f.step(0.5);
+            if f.alive(ME) {
+                break;
+            }
+        }
+        assert!(f.alive(ME), "never came back");
+    };
+    back(&mut f);
+    let (me, friend) = (f.at(ME), f.at(FRIEND));
+    assert!(me.distance(friend) < 6.0, "{me} is not beside {friend}");
+    let car = f.war().vehicles.iter().find(|v| v.team == team && v.hp > 0.0 && v.kind.mobile() && v.spec().seats.len() > 1).expect("no car").id;
+    f.change(|w| w.vehicles.iter_mut().find(|v| v.id == car).unwrap().seats[0] = FRIEND);
+    f.step(0.2);
+    // (In their own base one comes back at the headquarters; so it is out in the field.)
+    f.change(|w| w.vehicles.iter_mut().find(|v| v.id == car).unwrap().pos = mate.at + Vec3::Y * 0.5);
+    f.step(0.5);
+    back(&mut f);
+    assert_eq!(f.war().seat(ME).map(|(v, _)| v.id), Some(car), "not in the friend's vehicle");
 }
 
 /// A battle between bots alone: they drive, shoot from vehicles, dig in and trade ground; nobody

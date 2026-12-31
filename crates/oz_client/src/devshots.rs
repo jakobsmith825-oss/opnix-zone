@@ -32,7 +32,8 @@
 //!   is badly hurt after ten seconds; `burn`: another burns out; `pop`: a tank ahead of you is hit,
 //!   then blows up; `field`: your vehicle starts out in the open; `die`: you do; `drop`: you fall
 //!   from high up; `byTank`, `byScout1`, `bySentry`, `bySky`: an enemy gets that 45 m ahead and
-//!   you can take one hit, for the kill cam (`OPNIX_CREW` looks at you under your parachute too).
+//!   you can take one hit, for the kill cam (`OPNIX_CREW` looks at you under your parachute too);
+//!   `friends`: four people (not bots) on your side, for the compass and the rest; `points`: your side holds them all.
 //! * `OPNIX_FILM=dir`: (offline host, Battlefield) films somebody getting into and out of every
 //!   seat of every vehicle, and from seat to seat, as `dir/<vehicle><seat>/<frame>.ppm` at 30 frames a
 //!   second (however long each takes to draw), then quits. (`OPNIX_FILM_ONLY=Tank0,Jeep0-2`)
@@ -227,6 +228,28 @@ fn war_test(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut m
                     let id = state.war.next_id();
                     state.war.works.push(Work { id, kind: def.kind, team: me.team, owner: me.id, at: map.ground(p.x, p.z), turn: (input.yaw.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * 256.0) as i32 as u8, hp: 255, built: 250 });
                     state.war.exact.push((id, def.hp, 0.98));
+                }
+            }
+            "points" => state.obj.points.iter_mut().for_each(|p| p.owner = me.team),
+            // People on your side: near, far, to one side and behind; one of them calls something out.
+            "friends" => {
+                let (go, side) = (ahead(input.yaw), Quat::from_rotation_y(input.yaw) * Vec3::X);
+                let names = [("MAYA", go * 14.0 + side * 3.0), ("KIT", go * 90.0 - side * 25.0), ("RAVEN", side * 60.0 + go * 8.0), ("OTTO", go * -140.0 - side * 30.0)];
+                for (i, (name, off)) in names.into_iter().enumerate().filter(|_| at_time(1.0)) {
+                    let (id, team, p) = (i as u8 + 1, me.team, at.translation + off);
+                    let spot = map.ground(p.x, p.z);
+                    commands.queue(move |world: &mut World| {
+                        let bundle = oz_sim::session::player_bundle(world.resource::<Content>(), world.resource::<Rules>(), world.resource::<Map>(), id, name.into(), team);
+                        let net = world.resource_mut::<oz_sim::net::NetIds>().next();
+                        let friend = world.spawn((bundle, net)).id();
+                        if let Some(mut place) = world.get_mut::<Transform>(friend) {
+                            place.translation = spot;
+                        }
+                    });
+                }
+                if at_time(4.0) || at_time(13.0) {
+                    let p = at.translation + go * 180.0 + side * 60.0;
+                    fx.write(FxEvent::TeamSignal { team: me.team, by: 2, signal: oz_sim::comms::Signal::EnemySpotted, at: map.ground(p.x, p.z) });
                 }
             }
             "wreck" if at_time(10.0) => {

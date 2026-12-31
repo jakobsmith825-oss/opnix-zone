@@ -69,6 +69,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::career`](oz_client.md#oz_clientcareer): Career: levels, unlocks and rank, kept on this machine.
 * [`oz_client::chat`](oz_client.md#oz_clientchat): Text chat: press T, type, Enter to send, Esc to cancel. Messages travel as commands to the host, which relays them to everyone; the last few lines show in the lower left and fade after a while.
 * [`oz_client::clipboard`](oz_client.md#oz_clientclipboard): The system clipboard (copy the lobby code, paste it into JOIN). Never fatal: with no clipboard to talk to (a headless box, a sandbox) copying reports failure and pasting finds nothing.
+* [`oz_client::compass`](oz_client.md#oz_clientcompass): The compass along the top of a battlefield: which way you look, in words and degrees to call out, with the points, what teammates have marked, and your friends by name.
 * [`oz_client::cover`](oz_client.md#oz_clientcover): Snap-to-cover, in the style of the third-person cover shooters.
 * [`oz_client::debuglog`](oz_client.md#oz_clientdebuglog): A debug log the player can send back when something goes wrong.
 * [`oz_client::devshots`](oz_client.md#oz_clientdevshots): Developer test hooks driven by environment variables. None of this runs unless asked for.
@@ -116,7 +117,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::surfaces`](oz_client.md#oz_clientsurfaces): Textured surfaces: every [`oz_core::texture::Surface`] baked into two texture arrays (colour detail and normals, with mipmaps) and drawn by one material.
 * [`oz_client::theater`](oz_client.md#oz_clienttheater): Isolated, disk-backed presentation of an authoritative match archive.
 * [`oz_client::tactical`](oz_client.md#oz_clienttactical): Tactical HUD and hand state.
-* [`oz_client::tags`](oz_client.md#oz_clienttags): Name tags: teammates' names float over their heads, and an enemy's name shows when your crosshair is on them and nothing is in the way.
+* [`oz_client::tags`](oz_client.md#oz_clienttags): Name tags: teammates' names float over their heads, and an enemy's name shows when your crosshair is on them and nothing is in the way. In a battle your friends (people, not bots) show in their own colour however far off they are, through everything.
 * [`oz_client::ui`](oz_client.md#oz_clientui): A tiny widget kit: panels, labels and buttons that work the same with a mouse, a keyboard or a gamepad.
 * [`oz_client::custom_hud`](oz_client.md#oz_clientcustom_hud): Custom games while they are played: who is ahead, what the round is doing, what you carry, markers over flags, hills, the core, race gates and the titan, and those things themselves in the world. The rules behind it all are `oz_sim::custom`.
 * [`oz_client::custom_ui`](oz_client.md#oz_clientcustom_ui): Custom games in the menus: picking a game (ready-made or saved) and the rules editor. Both read `oz_sim::custom::OPTIONS`, so a new rule shows up here by itself. They are opened from the lobby; the host changes the rules, guests read them.

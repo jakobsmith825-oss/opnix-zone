@@ -240,6 +240,22 @@ On the client `forge/mod.rs` is what the hands do, `draw.rs` keeps the world's m
 with the map, `menus.rs` has the screens and `files.rs` the saved maps and rules. Maps come from
 strangers: `ForgeMap::sane` makes any of them safe before it is used.
 
+### Friends and the compass in Battlefield
+
+A friend is a person on your side: an id under `bots::FIRST_BOT_ID`, on your team
+(`compass::is_friend` for the client, `war::friends` for the roster). There is no list of
+friends; whoever is in the game came through its lobby. `versus::team_with_friends` puts
+somebody new where most people are, until that is a `PARTY` of eight; `Dealing::Parties` does the
+same when the lobby switches to Battlefield.
+
+`war::deploy::FRIEND + id` is a deployment choice like the others. `war::respawn_at` tries that
+friend (`deploy_beside`), then any other, then the open choices from the one nearest to them.
+
+`oz_client::compass` lists `Mark`s, the most important first, and `arrange` gives each its place:
+names have two rows and never write over each other, and one without room is left out. Anything
+else at the top centre of the screen carries `compass::Below`, and moves down while there is a
+compass. `OPNIX_WAR=friends` makes four friends for pictures.
+
 ### Vehicles outside Battlefield
 
 `oz_sim::war::parking::Motors` lists where vehicles stand in the match at hand, whatever the
