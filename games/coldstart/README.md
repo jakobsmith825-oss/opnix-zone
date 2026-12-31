@@ -95,6 +95,10 @@ danger, shelter or a car.
 
 On a pad the button that uses things also reloads, when there is nothing near to use or while you aim.
 
+A press that comes a little early is kept, out of a swap or a reload too. A new magazine counts from when it is heard to
+go in; a gun that is loaded round by round fires with what is in it as soon as one asks. With a pad a stick turns slower
+over what one aims at (AIM HELP ON A PAD); nothing ever turns the view by itself.
+
 Every key and button can be changed under **Settings**, and so can shaking, flashes, sway, slow
 moments, rumble and the three volumes. Settings and lives are kept in the user's config folder
 under `opnix-zone/coldstart`, or in `COLDSTART_HOME`.
@@ -127,7 +131,9 @@ time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n
 `play:x,z,yaw,pitch,n` what is played: 1 a race, 2 the range, 3 a mast, 4 a vault, 5 a gesture, 6 dice, 7 something buried, 8 the wheel;
 `tale:x,z,yaw,pitch,n` a scene of the long story). `OPNIX_FRAMES=60,90,120` takes several,
 `COLDSTART_KEYS=DOWN,PAD_SOUTH,RIGHT` goes through a page as a hand would (try it with `smith`, `trade` or
-`gear`), `aimed:x,z,yaw,pitch,sight,charm,paint,0 or 1` puts a rifle in hand, `COLDSTART_DETAIL=0` to `2` sets the detail, `COLDSTART_EDGES=1` smooths edges, and `OPNIX_BENCH=60` times it instead.
+`gear`), `aimed:x,z,yaw,pitch,sight,charm,paint,0 or 1` puts a rifle in hand, `guns:x,z,yaw,pitch,maker,aimed,do,moments,frames` shows
+every kind of gun after the other in one's own hands, at so many moments of a reload (`do` 1, or 2 when it was empty) or
+a shot (3), `COLDSTART_DETAIL=0` to `2` sets the detail, `COLDSTART_EDGES=1` smooths edges, and `OPNIX_BENCH=60` times it instead.
 
 `COLDSTART_GAUGE=drive,60` opens no window: it drives for a minute by itself and says what each picture took of the
 processor, on the thread that makes them, and what of it took how much (`stand`, `run`, `fight`, `drive`, `woods`; `,host`,

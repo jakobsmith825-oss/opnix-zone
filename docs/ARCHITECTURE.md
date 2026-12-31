@@ -314,6 +314,11 @@ and look pitch in its `pitch` byte, so everyone sees what everyone is doing.
 * **Models** are `BlockModel`s: lists of painted primitives with optional
   animation tags. `oz_client::art` bakes each into at most four meshes.
   Guns are assembled from their frame and fitted parts by `arsenal::assemble`.
+  How they are held, aimed, loaded, worked and thrown about is in `oz_core::handling`, for every
+  shooter: where the grip, the fore end, the magazine and the bolt of any gun are (`Holds`), where
+  each hand is at any moment of a reload or a shot (`works`, `left_hand`, `right_hand`), and what a
+  shot does to the gun (`Kick`) and to the aim (`Climb`). The sounds of a reload come at `MAG_OUT`,
+  `MAG_IN` and `RACKED` of it, so what is heard is what is seen.
 * **Maps** come from `oz_core::worldgen` (`Layout::Archipelago`, `Layout::Town`).
   A new generator only has to fill in the `World` struct.
 * **Sounds** come from `oz_core::synth`, rendered to WAV in memory on

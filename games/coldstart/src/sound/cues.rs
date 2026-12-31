@@ -2,6 +2,7 @@
 //! happens in it, and what is heard far off. Everything out here is metal, wood, glass and wind.
 
 pub use crate::data::cues::Cue;
+use oz_core::synth::{self, Sfx, Space, Voice};
 use oz_sound::{shelf, tone::*};
 
 /// What goes on for as long as one is there.
@@ -19,6 +20,10 @@ pub enum Sound {
     Far(Far),
     /// A shot or a blade finds one of them, and the same on the head.
     Hit(bool),
+    /// What a place gives back of a shot: of a small gun's, a rifle's and a big one's (0 to 2).
+    Tail(u8, Space),
+    /// A round goes past one's ear.
+    Crack,
     /// An empty case on the ground.
     Casing,
     /// One of several in a row; it goes up with the count.
@@ -30,6 +35,7 @@ impl shelf::Cue for Sound {
         use Cue::*;
         match self {
             Self::Hit(_) | Self::Casing => 4,
+            Self::Tail(..) | Self::Crack => 2,
             Self::Far(_) => 2,
             Self::Cue(StepHard | StepSoft | StepWood | StepMetal | StepSnow) => 5,
             Self::Cue(Pistol | Revolver | Smg | Rifle | Shotgun | Heavy | Hush | Zap | Whoosh | Clang | Thud | Groan | Growl | FoeStep | WoodHit | Hammer | Hurt | Pluck) => 3,
@@ -67,22 +73,33 @@ fn bell(t: &mut Tape, at: f32, note: f32, half: f32, gain: f32) {
     t.ring(at, hertz(note), &[(1.0, 1.0, half), (2.0, 0.45, half * 0.6), (3.01, 0.22, half * 0.35), (5.4, 0.10, half * 0.12)], gain);
 }
 
-/// What a gun sounds like: how sharp, how deep, how long it rolls away over the roofs.
-fn shot(seed: u32, crack: f32, deep: f32, body: f32, tail: f32) -> Vec<i16> {
-    let mut t = Tape::new(0.5 + tail, seed);
-    let j = t.dice.range(0.93, 1.07);
-    t.air(0.0, 0.05, (8000.0 * j, 2600.0), 0.5, 0.0001, 0.005, crack * 1.5)
-        .thump(0.0, (210.0 * j, deep), 0.012, body, 1.3)
-        .thump(0.004, (96.0 * j, deep * 0.72), 0.03, body * 1.5, 0.9)
-        .air(0.002, 0.25, (1700.0 * j, 340.0), 0.6, 0.0006, 0.028 + body * 0.2, 0.9)
-        .drive(3.0)
-        .air(0.03, tail + 0.3, (900.0, 150.0), 0.5, 0.02, tail * 0.24, 0.20)
-        .room(0.5 + tail * 0.5, 0.16);
-    // The action, after.
-    let at = t.dice.range(0.055, 0.075);
-    click(&mut t, at, 2300.0 * j, 0.10);
-    t.done(0.96)
+/// A sound of IRON TOWN's, as it is heard there, no louder than `peak`: guns are the same everywhere.
+fn shared(sfx: Sfx, take: u32, space: Space, peak: f32) -> Vec<i16> {
+    let clip = synth::render_in(sfx, take, space);
+    let (from, across) = (f64::from(clip.rate), usize::from(clip.channels.max(1)));
+    let mono: Vec<f32> = clip.samples.chunks(across).map(|c| c.iter().sum::<f32>() / c.len() as f32).collect();
+    let most = mono.iter().fold(1e-4_f32, |m, x| m.max(x.abs()));
+    let step = from / f64::from(RATE);
+    let many = (mono.len() as f64 / step) as usize;
+    // The last moment is faded, whatever was going on.
+    let ends = (RATE as usize / 100).min(many);
+    (0..many).map(|n| {
+        let at = n as f64 * step;
+        let (i, k) = (at as usize, at.fract() as f32);
+        let (a, b) = (mono[i.min(mono.len() - 1)], mono[(i + 1).min(mono.len() - 1)]);
+        let out = ((many - n) as f32 / ends.max(1) as f32).min(1.0);
+        ((a + (b - a) * k) / most * peak * out * 32_767.0) as i16
+    }).collect()
 }
+/// The same, so many times as fast and as high: a smaller gun that fires the same round.
+fn faster(s: &[i16], by: f32) -> Vec<i16> {
+    (0..(s.len() as f32 / by) as usize).map(|n| s[((n as f32 * by) as usize).min(s.len() - 1)]).collect()
+}
+/// How loud a shot, what comes back of it, and what hands do to a gun are drawn.
+const SHOT_PEAK: f32 = 0.92;
+const TAIL_PEAK: f32 = 0.70;
+const WORKS_PEAK: f32 = 0.60;
+
 
 fn throat(t: &mut Tape, at: f32, long: f32, pitch: &[(f32, f32)], mouths: &[(f32, Mouth)], size: f32, rough: f32, gain: f32) {
     let shake = (t.dice.range(5.0, 11.0), 0.02 + rough * 0.04);
@@ -103,7 +120,7 @@ fn draw(sound: Sound, take: u32) -> Vec<i16> {
     } ^ take.wrapping_mul(7919);
     let mut d = Dice::new(seed);
     match sound {
-        Sound::Cue(c) => cue(c, seed, &mut d),
+        Sound::Cue(c) => cue(c, take, seed, &mut d),
         Sound::Bed(b) => bed(b, seed),
         Sound::Far(f) => far(f, seed, &mut d),
         Sound::Hit(head) => {
@@ -113,6 +130,8 @@ fn draw(sound: Sound, take: u32) -> Vec<i16> {
             t.grains(0.0, 0.12, 12, (2600.0, 7600.0), (0.001, 0.004), 0.4).drive(1.8);
             t.done(0.85)
         }
+        Sound::Tail(size, space) => shared(Sfx::Tail(size), take, space, TAIL_PEAK),
+        Sound::Crack => shared(Sfx::Crack, take, Space::Open, 0.7),
         Sound::Casing => {
             let mut t = Tape::new(0.5, seed);
             let hz = d.range(3300.0, 4600.0);
@@ -130,17 +149,17 @@ fn draw(sound: Sound, take: u32) -> Vec<i16> {
 }
 
 #[allow(clippy::too_many_lines)]
-fn cue(c: Cue, seed: u32, d: &mut Dice) -> Vec<i16> {
+fn cue(c: Cue, take: u32, seed: u32, d: &mut Dice) -> Vec<i16> {
     let tape = |secs| Tape::new(secs, seed);
     match c {
-        Cue::Pistol => shot(seed, 0.9, 62.0, 0.045, 0.5),
-        Cue::Revolver => shot(seed, 1.1, 50.0, 0.075, 0.9),
-        Cue::Smg => shot(seed, 0.8, 76.0, 0.030, 0.3),
-        Cue::Rifle => shot(seed, 1.0, 56.0, 0.050, 0.7),
-        Cue::Long => shot(seed, 1.3, 42.0, 0.085, 1.5),
-        Cue::Shotgun => shot(seed, 0.8, 40.0, 0.105, 1.0),
-        Cue::Heavy => shot(seed, 1.0, 46.0, 0.062, 0.6),
-        Cue::Launcher => { let mut t = tape(1.0); t.thump(0.0, (150.0, 44.0), 0.03, 0.12, 1.2).whoosh(0.0, 0.7, (500.0, 1800.0, 600.0), 0.8, 0.2, 0.9).drive(1.8); t.done(0.9) }
+        Cue::Pistol => shared(Sfx::Shot(Voice::Pistol), take, Space::Open, SHOT_PEAK),
+        Cue::Revolver => faster(&shared(Sfx::Shot(Voice::BoltAction), take, Space::Open, SHOT_PEAK), 1.2),
+        Cue::Smg => shared(Sfx::Shot(Voice::Smg), take, Space::Open, SHOT_PEAK),
+        Cue::Rifle => shared(Sfx::Shot(Voice::Carbine), take, Space::Open, SHOT_PEAK),
+        Cue::Long => shared(Sfx::Shot(Voice::BoltAction), take, Space::Open, SHOT_PEAK),
+        Cue::Shotgun => shared(Sfx::Shot(Voice::PumpShotgun), take, Space::Open, SHOT_PEAK),
+        Cue::Heavy => shared(Sfx::Shot(Voice::HeavyMachineGun), take, Space::Open, SHOT_PEAK),
+        Cue::Launcher => shared(Sfx::Shot(Voice::Launcher), take, Space::Open, SHOT_PEAK),
         Cue::Zap => {
             let mut t = tape(0.7);
             let from = d.range(1500.0, 1900.0);
@@ -148,12 +167,12 @@ fn cue(c: Cue, seed: u32, d: &mut Dice) -> Vec<i16> {
             t.air(0.0, 0.08, (9000.0, 3000.0), 0.6, 0.0002, 0.012, 0.8).thump(0.0, (190.0, 60.0), 0.02, 0.05, 0.9).room(0.5, 0.2);
             t.done(0.85)
         }
-        Cue::Hush => { let mut t = tape(0.4); t.air(0.0, 0.12, (2100.0, 600.0), 0.7, 0.001, 0.016, 0.9).thump(0.0, (160.0, 80.0), 0.01, 0.025, 0.7); click(&mut t, 0.035, 2500.0, 0.5); t.done(0.5) }
-        Cue::Dry => { let mut t = tape(0.15); click(&mut t, 0.0, 1900.0, 0.8); click(&mut t, 0.03, 2600.0, 0.3); t.done(0.5) }
-        Cue::MagOut => { let mut t = tape(0.4); click(&mut t, 0.0, 1500.0, 0.7); t.air(0.03, 0.16, (1600.0, 2600.0), 1.0, 0.02, 0.05, 0.4); click(&mut t, 0.17, 900.0, 0.4); t.done(0.5) }
-        Cue::MagIn => { let mut t = tape(0.4); t.air(0.0, 0.10, (2400.0, 1500.0), 1.0, 0.03, 0.04, 0.35).thump(0.10, (260.0, 120.0), 0.01, 0.02, 0.8); click(&mut t, 0.10, 1300.0, 0.9); t.done(0.6) }
-        Cue::Rack => { let mut t = tape(0.45); click(&mut t, 0.0, 1700.0, 0.7); t.air(0.01, 0.10, (1700.0, 3000.0), 1.2, 0.02, 0.05, 0.5); click(&mut t, 0.13, 1250.0, 1.0); t.thump(0.13, (300.0, 140.0), 0.008, 0.016, 0.6); t.done(0.65) }
-        Cue::Shell => { let mut t = tape(0.3); t.air(0.0, 0.07, (1300.0, 2100.0), 1.0, 0.015, 0.02, 0.5); click(&mut t, 0.07, 1050.0, 0.9); t.done(0.5) }
+        Cue::Hush => shared(Sfx::ShotQuiet(Voice::Pistol), take, Space::Open, 0.5),
+        Cue::Dry => shared(Sfx::DryFire, take, Space::Open, 0.5),
+        Cue::MagOut => shared(Sfx::MagOut, take, Space::Open, WORKS_PEAK),
+        Cue::MagIn => shared(Sfx::MagIn, take, Space::Open, WORKS_PEAK),
+        Cue::Rack => shared(Sfx::Bolt, take, Space::Open, WORKS_PEAK),
+        Cue::Shell => shared(Sfx::ShellInsert, take, Space::Open, WORKS_PEAK),
         Cue::Swap | Cue::Aim => { let mut t = tape(0.4); t.whoosh(0.0, 0.22, (400.0, 1500.0, 700.0), 0.8, 0.4, 0.6); click(&mut t, 0.16, 1400.0, 0.4); t.done(if c == Cue::Aim { 0.2 } else { 0.4 }) }
         Cue::Jam => { let mut t = tape(0.4); click(&mut t, 0.0, 800.0, 1.0); t.grains(0.02, 0.10, 14, (900.0, 3000.0), (0.002, 0.006), 0.7); click(&mut t, 0.14, 620.0, 0.7); t.done(0.6) }
         Cue::Whoosh => { let mut t = tape(0.4); t.whoosh(0.0, 0.26, (420.0, d.range(1700.0, 2300.0), 600.0), 1.1, 0.4, 1.0); t.done(0.5) }
@@ -365,7 +384,8 @@ mod tests {
         ].map(Sound::Cue).into();
         all.extend([Bed::Wind, Bed::Trees, Bed::Snow, Bed::Room, Bed::Fire, Bed::Rain, Bed::Engine, Bed::Heart, Bed::Train].map(Sound::Bed));
         all.extend([Far::Creak, Far::Metal, Far::Howl, Far::Owl, Far::Static, Far::Shots, Far::Rumble, Far::Drip, Far::Settle].map(Sound::Far));
-        all.extend([Sound::Hit(false), Sound::Hit(true), Sound::Casing, Sound::Chain]);
+        all.extend([Sound::Hit(false), Sound::Hit(true), Sound::Casing, Sound::Chain, Sound::Crack]);
+        all.extend((0..3).flat_map(|size| [Space::Open, Space::Street, Space::Room].map(|place| Sound::Tail(size, place))));
         for sound in all {
             let s = draw(sound, 0);
             let most = s.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0);
@@ -374,5 +394,27 @@ mod tests {
             assert!(s.len() < RATE as usize * 10, "{sound:?} goes on");
             if !matches!(sound, Sound::Bed(_)) { assert!(s.last().is_none_or(|x| x.unsigned_abs() < 500), "{sound:?} ends with a click") }
         }
+    }
+
+    /// Seconds a shot may stay at its loudest.
+    const FLAT_MOST: f32 = 0.001;
+
+    #[test]
+    fn a_shot_begins_at_once_and_a_big_gun_is_deeper_than_a_small_one() {
+        for gun in [Cue::Pistol, Cue::Revolver, Cue::Smg, Cue::Rifle, Cue::Long, Cue::Shotgun, Cue::Heavy, Cue::Launcher] {
+            for take in 0..3 {
+                let s = draw(Sound::Cue(gun), take);
+                let first = s.iter().position(|x| x.unsigned_abs() > 9000).unwrap_or(s.len());
+                assert!(first < RATE as usize / 40, "{gun:?} {take} comes {} s late", first as f32 / RATE as f32);
+                // What is loudest is rounded off softly where it is made; it is never cut flat for longer than one hears.
+                let most = s.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0);
+                let flat = s.split(|x| x.unsigned_abs() < most - 1).map(<[i16]>::len).max().unwrap_or(0) as f32 / RATE as f32;
+                println!("{gun:?} {take}: flat for {:.2} ms", flat * 1000.0);
+                assert!(flat < FLAT_MOST, "{gun:?} {take} is cut flat for {flat} s");
+            }
+        }
+        // How often it crosses nought: less often is deeper.
+        let high = |c: Cue| { let s = draw(Sound::Cue(c), 0); s.windows(2).take(RATE as usize / 5).filter(|w| (w[0] < 0) != (w[1] < 0)).count() };
+        assert!(high(Cue::Shotgun) < high(Cue::Pistol), "{} and {}", high(Cue::Shotgun), high(Cue::Pistol));
     }
 }
