@@ -5,6 +5,7 @@ pub mod arms;
 pub mod arrive;
 pub mod bag;
 pub mod ball;
+pub mod black;
 pub mod body;
 pub mod build;
 pub mod car;

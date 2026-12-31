@@ -1117,7 +1117,7 @@ impl Game {
                 out.tells.push(Tell::Cue { cue: Cue::Scream, at: f.at });
                 out.noises.push((prey.map_or(f.at, |p| p.at), 70.0));
                 let at = f.at;
-                if self.foes.len() < super::director::MOST_FOES { self.director.owed.push((at, 2 + usize::from(self.phase() == Phase::Curfew) * 2)) }
+                if self.foes.len() < super::director::MOST_FOES { self.director.owed.push((at, 2 + usize::from(self.phase_at(at) == Phase::Curfew) * 2)) }
                 over(f);
                 f.mind.wait = 9.0;
             }

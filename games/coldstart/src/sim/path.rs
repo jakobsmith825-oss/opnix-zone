@@ -360,7 +360,8 @@ mod tests {
         let mut places = Places::new(3);
         let home = Vec3::new(32.0, 0.0, 32.0);
         for x in -1..=1 { for z in -1..=1 { places.chunk(super::super::world::chunk_of(home) + glam::IVec2::new(x, z)); } }
-        let frames: Vec<_> = places.made.values().flat_map(|k| &k.gates).filter(|g| !g.door && g.mid.y < 2.5).map(|g| g.mid - Vec3::Y * (g.half.y - 0.01)).collect();
+        // (Only where the pane is gone: nobody sits in a whole one.)
+        let frames: Vec<_> = places.made.values().flat_map(|k| k.gates.iter().enumerate().filter(|(n, _)| !places.shut(k.at, *n as u16).shut()).map(|g| g.1)).filter(|g| !g.door && g.mid.y < 2.5).map(|g| g.mid - Vec3::Y * (g.half.y - 0.01)).collect();
         let out = frames.iter().filter(|f| find(&places, **f, **f + Vec3::new(9.0, -1.0, 9.0), 0.3, 1.78, true).points.len() > 1).count();
         assert!(frames.len() > 20 && out * 100 > frames.len() * 95, "{out} of {}", frames.len());
     }

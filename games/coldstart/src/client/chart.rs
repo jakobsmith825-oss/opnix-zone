@@ -4,7 +4,7 @@
 
 use crate::{
     data::bodies::INKS,
-    sim::{Game, body::flat, build::Sort, chunk::{Chunk, Scenery}, make::make, world::{CHUNK, HIGHWAY, Land, ROAD_HALF, World, chunk_of, corner_of}},
+    sim::{Game, black, body::flat, build::Sort, chunk::{Chunk, Scenery}, game::{DAY_SECONDS, GREY_SECONDS}, make::make, world::{CHUNK, HIGHWAY, Land, ROAD_HALF, World, chunk_of, corner_of}},
 };
 use bevy::prelude::*;
 use oz_core::noise::{fbm, value};
@@ -22,6 +22,8 @@ const FINE_FROM: f32 = 22.0;
 /// How many are kept from near, and how many may be on their way.
 const MOST_FINE: usize = 700;
 const MOST_ASKED: usize = 24;
+/// Pixels the front of the black is wide on the map.
+const BLACK_EDGE: f32 = 2.0;
 /// Metres over which the known fades into the unknown.
 const FADES: f32 = 22.0;
 /// Metres off the way at which another is looked for, and seconds between two looks.
@@ -312,6 +314,7 @@ impl Atlas {
         }).collect();
         let (origin, right, down) = (v.from((x0, y0)), v.from((x0 + 1, y0)) - v.from((x0, y0)), v.from((x0, y0 + 1)) - v.from((x0, y0)));
         let r2 = (w as f32 / 2.0).powi(2);
+        let at_middle = black::since(g.clock, Vec3::ZERO) as f32;
         for j in 0..h {
             // How far to either side the round one goes in this row.
             let half = if v.round { (r2 - (j as f32 + 0.5 - h as f32 / 2.0).powi(2)).max(0.0).sqrt() } else { w as f32 / 2.0 };
@@ -327,6 +330,12 @@ impl Atlas {
                     // Broken up into dots, as ink runs out.
                     let grain = ((i * 7 + j * 13) % 5) as f32 / 5.0;
                     if to < 1.0 { ink[3] = ((to * 1.5 - grain * 0.5).clamp(0.0, 1.0) * 255.0) as u8 }
+                }
+                // The black lies over it where it is now, with a red edge in front.
+                let since = (at_middle - p.y * CHUNK / black::PACE as f32).rem_euclid(DAY_SECONDS as f32);
+                if since >= GREY_SECONDS as f32 {
+                    let edge = (since - GREY_SECONDS as f32) * (black::PACE as f32) * v.scale < BLACK_EDGE;
+                    for (c, to) in ink.iter_mut().zip(if edge { [196_u16, 40, 30] } else { [6, 4, 9] }) { *c = ((u16::from(*c) * if edge { 1 } else { 2 } + to * 6) / if edge { 7 } else { 8 }) as u8 }
                 }
                 c.dot(x0 + i, y0 + j, ink);
             }

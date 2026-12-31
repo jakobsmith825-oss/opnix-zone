@@ -35,7 +35,7 @@ pub const STEP: f32 = 1.0 / 60.0;
 /// those in which there is none.
 pub const GREY_SECONDS: f64 = 780.0;
 pub const SIREN_SECONDS: f64 = 60.0;
-pub const CURFEW_SECONDS: f64 = 360.0;
+pub const CURFEW_SECONDS: f64 = 300.0;
 pub const DAY_SECONDS: f64 = GREY_SECONDS + CURFEW_SECONDS;
 /// How much faster the clock goes while everybody sleeps.
 const SLEEP_TIMES: f64 = 22.0;
@@ -71,7 +71,7 @@ impl Phase {
         self == Phase::Curfew
     }
     pub fn name(self) -> &'static str {
-        ["GREY HOURS", "THE SIREN", "CURFEW"][self as usize]
+        ["CLEAR", "THE BLACK COMES", "THE BLACK"][self as usize]
     }
 }
 
@@ -622,6 +622,8 @@ pub struct Game {
     pub(super) train_blew: u64,
     /// From which step on a train hurts whoever drives again.
     pub(super) train_struck: u64,
+    /// The last black somebody has lived through.
+    lived: u32,
     /// What the reels show, for how long they have run, and what was won.
     pub reels: Option<([u8; 3], f32, u16)>,
     /// What they are at together, and the rings when it is a race.
@@ -683,7 +685,7 @@ impl Game {
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
             me: 0, keeps: true, places, hero: Hero::new({ let mut life = life; life.put_right(); life }, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), encounters: Vec::new(), meets_changed: false, pace: super::pace::Pace::default(), owed: save.owed, quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
-            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), seeking: None, ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, drank: 0, stove: None, trades: Vec::new(), touches: HashMap::new(), kept: save.kept, clues: super::secrets::Clues::default(), fiddle: None, fiddled: 0.0, train_struck: 0, strolls: std::collections::HashMap::new(), no_room: Vec::new(), brought: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, next_hand: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
+            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), seeking: None, ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, drank: 0, stove: None, trades: Vec::new(), touches: HashMap::new(), kept: save.kept, clues: super::secrets::Clues::default(), fiddle: None, fiddled: 0.0, train_struck: 0, lived: super::black::which(save.clock, Vec3::new(32.0, 0.0, 32.0)).max(0) as u32, strolls: std::collections::HashMap::new(), no_room: Vec::new(), brought: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, next_hand: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         // Before anything is held against the most there can be.
         g.hero.hearth = g.hearth_health();
@@ -758,13 +760,21 @@ impl Game {
     pub fn day(&self) -> u32 {
         (self.clock / DAY_SECONDS) as u32
     }
-    /// Seconds into the day.
+    /// Seconds since the black went by, where the hero is.
     pub fn hour(&self) -> f64 {
-        self.clock.rem_euclid(DAY_SECONDS)
+        super::black::since(self.clock, self.hero.at)
     }
+    /// What it is like where the hero is.
     pub fn phase(&self) -> Phase {
-        let h = self.hour();
-        if h >= GREY_SECONDS { Phase::Curfew } else if h >= GREY_SECONDS - SIREN_SECONDS { Phase::Siren } else { Phase::Grey }
+        self.phase_at(self.hero.at)
+    }
+    /// What it is like there.
+    pub fn phase_at(&self, at: Vec3) -> Phase {
+        super::black::phase(self.clock, at)
+    }
+    /// The how manieth black comes next there, or is there.
+    pub fn which(&self, at: Vec3) -> u32 {
+        super::black::which(self.clock, at).max(0) as u32
     }
     /// Seconds until the part of the day after this one that matters: the curfew, or the grey.
     pub fn until(&self) -> f64 {
@@ -772,10 +782,7 @@ impl Game {
     }
     /// How much light there is out there, from 0 to 1.
     pub fn grey(&self) -> f32 {
-        let h = self.hour();
-        let rise = oz_core::noise::smooth((h / 40.0) as f32);
-        let fall = oz_core::noise::smooth(((GREY_SECONDS + 12.0 - h) / 130.0) as f32);
-        rise.min(fall) * self.hearth_light()
+        super::black::light(self.clock, self.hero.at) * self.hearth_light()
     }
 
     // ---- Who is where ----
@@ -953,13 +960,15 @@ impl Game {
     }
 
     fn pass_time(&mut self) {
-        let was = (self.day(), self.phase());
+        let was = (self.which(self.hero.at), self.phase());
         let everybody = self.hero.resting && self.mates.iter().all(|m| m.pose.resting);
         let hunted = self.foes.iter().any(|f| f.wild() && f.alive() && f.hunts() && self.everybody().any(|p| p.distance(f.at) < 14.0));
         self.sleeping = everybody && !hunted && (self.phase().curfew() || self.hour() > GREY_SECONDS - 240.0);
         self.clock += f64::from(STEP) * if self.sleeping { SLEEP_TIMES } else { 1.0 };
-        let now = (self.day(), self.phase());
-        if now.0 != was.0 {
+        let now = (self.which(self.hero.at), self.phase());
+        // It has gone by. Whoever drives in and out of it has lived through it once.
+        if now.0 > was.0 && now.0 > self.lived {
+            self.lived = now.0;
             self.hero.life.nights += 1;
             self.hero.wind_left = true;
             self.news.push(News::Dawn(now.0));

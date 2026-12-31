@@ -32,6 +32,7 @@ mod sound;
 mod touch;
 mod turntable;
 mod ui;
+mod wall;
 
 use crate::{
     net::{Door, Knock, Near, Visit},
@@ -390,12 +391,12 @@ fn app(unseen: bool) -> App {
     app.insert_resource(Worth::at(2)).init_resource::<scene::Stage>().init_resource::<Eye>().init_resource::<easel::Easel>().init_resource::<actors::Cast>().init_resource::<fx::Fx>().init_resource::<hands::Feel>().init_resource::<hud::Hud>().init_resource::<Gait>().init_resource::<Paper>();
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
-    app.add_systems(Startup, (sky::set_up, scene::set_up, scene::set_up_headlights, fx::set_up).chain());
+    app.add_systems(Startup, (sky::set_up, wall::set_up, scene::set_up, scene::set_up_headlights, fx::set_up).chain());
     app.add_systems(PreUpdate, (dev::drive, film::drive).after(GatherInput)).add_plugins(film::FilmPlugin);
     app.add_systems(Update, (
         (scene::age, weigh, look, timed("step", step), timed("stand", stand), happened).chain(),
         (timed("land", scene::build), timed("act", actors::act), timed("ghost", ghost), timed("hands", hands::take_up), turntable::turn, timed("fx", fx::draw), timed("fx", fx::scatter), film_lamps, timed("hang", easel::hang)).chain(),
-        (timed("sky", sky::see), sky::rest, timed("shine", scene::shine), scene::headlights, bright).chain(), timed("paper", paper), (timed("lod", oz_engine::lod::make), timed("lod", oz_engine::lod::choose), timed("give", oz_engine::lod::give)).chain(), (window, leave).chain(),
+        (timed("sky", sky::see), sky::rest, wall::stands, timed("shine", scene::shine), scene::headlights, bright).chain(), timed("paper", paper), (timed("lod", oz_engine::lod::make), timed("lod", oz_engine::lod::choose), timed("give", oz_engine::lod::give)).chain(), (window, leave).chain(),
     ).chain());
     // What the engine does by itself, after all of that.
     app.add_systems(PostUpdate, began.before(bevy::transform::TransformSystems::Propagate)).add_systems(Last, ended);
@@ -486,6 +487,10 @@ struct Flick {
     page: bool,
 }
 
+/// How much longer or shorter than the others, as a share of them, a picture was that something held up, and by how many
+/// seconds the clock may be wrong between two that nothing did.
+const HELD_UP: f32 = 0.4;
+const CLOCK_ERRS: f32 = 0.0025;
 /// Evens out the clock. A screen shows pictures at an even pace, but the time between two of them is
 /// measured a little long or a little short; walking by it would shiver.
 #[derive(Default)]
@@ -494,7 +499,8 @@ impl Even {
     fn tick(&mut self, dt: f32) -> f32 {
         self.mean = if self.mean == 0.0 { dt } else { self.mean + (dt - self.mean) * 0.06 };
         // Something held the picture up: that is real, and is not spread about.
-        if (dt - self.mean).abs() > self.mean * 0.4 { return (dt + std::mem::take(&mut self.owed)).max(0.0) }
+        // (On a quick screen the clock's own error is a large part of a picture, and still only an error.)
+        if (dt - self.mean).abs() > (self.mean * HELD_UP).max(CLOCK_ERRS.min(self.mean * 0.9)) { return (dt + std::mem::take(&mut self.owed)).max(0.0) }
         self.owed += dt - self.mean;
         let back = self.owed * 0.08;
         self.owed -= back;

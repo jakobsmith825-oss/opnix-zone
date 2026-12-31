@@ -307,7 +307,8 @@ fn paint(materials: &mut Assets<StandardMaterial>, of: &MeshMaterial3d<StandardM
     if let Some(mut m) = materials.get_mut(&of.0) { m.base_color = color }
 }
 /// A layer of the sky that nothing is seen of is not drawn: each covers every pixel there is.
-pub fn rest(materials: Res<Assets<StandardMaterial>>, mut all: Query<(&MeshMaterial3d<StandardMaterial>, &mut Visibility), With<Dome>>) {
+#[allow(clippy::type_complexity)]
+pub fn rest(materials: Res<Assets<StandardMaterial>>, mut all: Query<(&MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<Dome>, Without<super::wall::Part>)>) {
     for (m, mut seen) in &mut all {
         let Some(m) = materials.get(&m.0) else { continue };
         let c = m.base_color.to_linear();
@@ -331,6 +332,8 @@ pub fn see(
     let how = play.omen.1 * omen.tint;
     let foggy = if play.omen.0 == crate::data::nights::Night::Fog { play.omen.1 } else { 0.0 };
     let base = { let (a, b) = (haze(grey), omen.haze); LinearRgba::rgb(a.red + (b[0] - a.red) * how, a.green + (b[1] - a.green) * how, a.blue + (b[2] - a.blue) * how) };
+    let left = play.game.as_ref().filter(|_| play.on).map_or(1.0, super::wall::dims);
+    let base = LinearRgba::rgb(base.red * left, base.green * left, base.blue * left);
     // How far the morning is. It is let in slowly: whoever just fed the fire can watch it come.
     let goal = play.game.as_ref().map_or(0.0, |g| match g.fire_step() { crate::sim::ember::SUNRISE => 1.0, step => (f32::from(step) / f32::from(crate::sim::ember::SUNRISE)).powf(1.2) * BEFORE_IT }) * grey.min(1.0) * (1.0 - how * 0.7);
     // Kindled in the night, it comes at once, and stays until the day does.
@@ -366,9 +369,9 @@ pub fn see(
     ambient.color = Color::srgb(0.62, 0.68, 1.0);
     // The sky's own colour lies on everything a little.
     if how > 0.0 { let most = omen.haze.iter().copied().fold(0.001, f32::max); let t = |i: usize, c: f32| c + (omen.haze[i] / most - c) * how * 0.6; ambient.color = Color::srgb(t(0, 0.62), t(1, 0.68), t(2, 1.0)) }
-    ambient.brightness = (34.0 + 230.0 * grey) * (1.0 + (omen.glow - 1.0) * play.omen.1) + play.night_eyes * 30.0 + 260.0 * dawn;
+    ambient.brightness = (34.0 + 230.0 * grey * left.sqrt()) * (1.0 + (omen.glow - 1.0) * play.omen.1) + play.night_eyes * 30.0 + 260.0 * dawn;
     if let Ok(mut light) = ember.single_mut() {
-        light.illuminance = 2600.0 * grey * (1.0 + 3.4 * dawn);
+        light.illuminance = 2600.0 * grey * left * (1.0 + 3.4 * dawn);
         light.color = Color::srgb(1.0, 0.50 + 0.30 * dawn, 0.26 + 0.34 * dawn);
         light.shadow_maps_enabled = worth.moon_shadows() && grey > 0.05;
     }

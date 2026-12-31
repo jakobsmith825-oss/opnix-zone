@@ -106,12 +106,12 @@ fn a_picture_of_a_drive_takes_no_more_work_than_it_did() {
     holds("KB a picture gives to the graphics card", sums(&given), KB_A_PICTURE);
 }
 
-/// On the whole, and at worst.
+/// On the whole, and at worst: about twice what it was, and for ways what `LOOKS_A_STEP` allows.
 type Most = (u64, u64);
 const MEMORY_A_STEP: Most = (60, 600);
-const BOXES_A_STEP: Most = (1_000_000, 10_000_000);
-const SPOTS_A_STEP: Most = (45, 45);
+const BOXES_A_STEP: Most = (2_500, 12_000);
+const SPOTS_A_STEP: Most = (10, 45);
 const MEMORY_A_PIECE: Most = (5_000, 40_000);
 const MEMORY_A_PICTURE: Most = (1_300, 11_000);
-const MODELS_A_PICTURE: Most = (1_000, 1_000);
-const KB_A_PICTURE: Most = (100_000, 100_000);
+const MODELS_A_PICTURE: Most = (2, 100);
+const KB_A_PICTURE: Most = (200, 2_000);

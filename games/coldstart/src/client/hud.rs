@@ -104,8 +104,8 @@ const LESSONS: [&str; 24] = [
     "{reload} RELOADS.",
     "{lamp} IS YOUR LAMP. IT SHOWS YOU THINGS, AND THEM YOU.",
     "{throw} USES WHAT IS READY; {item_next} CHANGES WHAT THAT IS. HOLD IT TO CHOOSE.",
-    "THE SIREN. ONE MINUTE. FOUR WALLS, A ROOF, AND BOARDS ON THE WINDOWS: HOLD {use} AT A DOOR OR A WINDOW.",
-    "CURFEW. EVERY LAMP CAN BE SEEN FROM OUTSIDE. PUT THEM OUT, KEEP LOW, KEEP QUIET. OR FIGHT.",
+    "THE BLACK IS A MINUTE AWAY. GET INSIDE AND BOARD THE DOORS AND WINDOWS, OR GET IN A CAR AND DRIVE SOUTH.",
+    "THE BLACK. EVERY LAMP CAN BE SEEN FROM OUTSIDE. PUT THEM OUT, KEEP LOW, KEEP QUIET. OR FIGHT.",
     "{build} BUILDS: A FIRE, A BENCH, A COT, WALLS. WHAT YOU PUT UP STAYS.",
     "YOU ARE GETTING COLD. A FIRE, A ROOF, A HOT MEAL.",
     "YOU ARE RUNNING DOWN. EAT SOMETHING, OR A BATTERY WILL DO.",
@@ -209,8 +209,8 @@ impl Hud {
                 News::Tale { title, words, radio } => self.tales.push((title, words, *radio, 0.0)),
                 // Some give thanks and nothing else: then there is no sum to read, and no name of an errand.
                 News::Paid { tokens, words } => self.banner = Some((if words.is_empty() { "THANK YOU".into() } else { words.clone() }, if *tokens > 0 { format!("{tokens} TOKENS") } else { "YOU LEARNED SOMETHING.".into() }, 0.0, AMBER)),
-                News::Dawn(d) => { self.banner = Some((format!("DAY {}", d + 1), if g.fire_step() == SUNRISE { "THE MORNING. IT CAME." } else { "THE GREY. YOU ARE STILL HERE." }.into(), 0.0, PALE)); self.dawned = 0.0 }
-                News::Siren => { let n = g.tonight(); self.banner = Some((if n == Night::Usual { "THE SIREN" } else { n.facts().name }.into(), n.facts().warning.into(), 0.0, night_ink(n))) }
+                News::Dawn(_) => { self.banner = Some(("IT HAS GONE BY".to_owned(), if g.fire_step() == SUNRISE { "THE MORNING. IT CAME." } else { "YOU ARE STILL HERE." }.into(), 0.0, PALE)); self.dawned = 0.0 }
+                News::Siren => { let n = g.tonight(); self.banner = Some((if n == Night::Usual { "THE BLACK COMES" } else { n.facts().name }.into(), n.facts().warning.into(), 0.0, night_ink(n))) }
                 News::Curfew => { let n = g.tonight(); self.banner = Some((n.facts().name.into(), n.facts().begins.into(), 0.0, night_ink(n))) }
                 News::Today => self.today = TODAY_SHOWS,
                 News::Goal { side, score, over } => self.banner = Some((if *over { "THAT IS THE GAME".into() } else { "GOAL".into() }, format!("{} : {}", score[0], score[1]), 0.0, if *side == 0 { [96, 214, 214, 255] } else { [240, 120, 92, 255] })),
@@ -537,8 +537,9 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     if let Some((_, s)) = ahead { c.centred(mx, 35, 1, s.ink, &format!("{}  {}", s.name, distance(s.at.distance(hero.at)))) }
     let phase = g.phase();
     let left = g.until();
-    let clock = format!("DAY {}   {} {}:{:02}", g.day() + 1, if phase.curfew() { g.tonight().facts().name } else { phase.name() }, (left / 60.0) as i32, (left % 60.0) as i32);
-    let alarm = phase != Phase::Grey || left < 90.0;
+    let time = format!("{}:{:02}", (left / 60.0) as i32, (left % 60.0) as i32);
+    let clock = if phase.curfew() { format!("{}   GONE IN {time}", g.tonight().facts().name) } else if left < crate::sim::black::SOON { format!("{}   {} N   {time}", g.tonight().facts().name, distance(crate::sim::black::off(g.clock, hero.at).0 as f32)) } else { format!("CLEAR {time}") };
+    let alarm = left < 90.0 || phase != Phase::Grey;
     c.centred(mx, 25, 1, if alarm { mix(night_ink(g.tonight()), PALE, (now * 3.0).sin() * 0.5 + 0.5) } else { fade(DIM, 0.9) }, &clock);
 
     drop(part);
@@ -832,7 +833,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     } else if hero.resting {
         let asleep = g.mates.iter().filter(|m| m.pose.resting).count() + 1;
         c.centred(mx, my - 10, 2, PALE, if g.sleeping { "ASLEEP" } else { "LYING DOWN" });
-        if !g.sleeping { c.centred(mx, my + 14, 1, DIM, &if asleep < g.players() { format!("{asleep} OF {} LIE DOWN. THE NIGHT PASSES WHEN ALL DO.", g.players()) } else if g.phase() == Phase::Grey { "TOO EARLY TO SLEEP. THE FIRE IS NICE, THOUGH.".into() } else { "NOT WITH THEM SO NEAR".into() }) }
+        if !g.sleeping { c.centred(mx, my + 14, 1, DIM, &if asleep < g.players() { format!("{asleep} OF {} LIE DOWN. IT PASSES QUICKLY WHEN ALL DO.", g.players()) } else if g.phase() == Phase::Grey { "TOO EARLY TO SLEEP. THE FIRE IS NICE, THOUGH.".into() } else { "NOT WITH THEM SO NEAR".into() }) }
         c.centred(mx, my + 30, 1, DIM, &name_buttons("{use} GET UP", o, d));
     } else if play.build.is_none() && let Some(p) = g.prompt().filter(|_| g.my_car().is_none_or(|c| c.pace().abs() < 2.0) && !super::use_loads(d, o, g)) {
         let use_name = o.binds.prompt(d, Do::Use);

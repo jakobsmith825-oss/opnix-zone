@@ -127,6 +127,48 @@ at 640 x 360). A page that `covers` the world has the world behind it drawn only
   shut house that was up to 16 ms in a step. Whoever found none now waits 1.8 s. Looking more closely at narrow
   stairs is only cheap because `Places::looks_free` asks once for the whole metre before anybody walks it.
 
+## The thread that makes the pictures: Cold Start
+
+Somebody with a good graphics card called it laggy, and rightly: the card had nothing to do with it. `COLDSTART_GAUGE`
+plays without a window at the pace of a clock and says what each picture took on the main thread, part by part, and what was
+in the worst ones (`oz_core::cost`, `oz_engine::cost::timed`). It reads the processor time of the thread, so another
+program that is busy does not count. `tools/bench.sh OUT coldstart` asks for the usual ones.
+
+Milliseconds of the main thread for a picture (mean / one in a hundred / worst), and pictures over 8 ms:
+
+@@TABLE@@
+
+What did it, the largest first:
+
+* **A shape is made once, not to ask something about it.** `touch::draw` built the whole model of everything one can touch
+  near by, each picture, to find out that most of them have nothing over them: 4 to 7 ms. Now that is asked by itself.
+* **What takes long is done a little at a time.** One search for a way looks at up to 1500 places, about 40
+  microseconds each: 10 to 26 ms at once. `path::Search` can be left and gone on with; a step looks at 45 in all
+  (`LOOKS_A_STEP`), whoever asked. A foe goes on as before until its way is there.
+* **Look up once what one asks several times.** `Places::walk` asked for what stands near by at each quarter of a metre.
+* **Land is given to the graphics card bit by bit.** A new piece of land is some hundred meshes, up to 16 MB in one picture.
+  They are made on another thread with all their coarser versions, and `oz_engine::lod::Waits` hands them over, the
+  nearest first, at most a megabyte a picture. One piece of land a picture is hung up, and the one one drives toward
+  comes first. While the screen is black nobody waits: all of it goes at once.
+* **Bevy copies a mesh that may still be asked for.** `RenderAssetUsages::RENDER_WORLD` alone moves it instead; its box
+  has to be known before then (`Aabb` and `NoAutoAabb`).
+* **Writing a save is for another thread** (`saves::Writer`); only putting it together is done at once.
+* **A material that is written is sent again**, even if nothing changed in it. The sky wrote five a picture. And a sky
+  layer nobody sees still covers every pixel: it is hidden now.
+* **The sheet of words is sent in pieces**, those rows that changed: the compass on top and the numbers at the foot
+  used to take everything between them along (`present::Picture`).
+
+**The clock is wrong, not the picture.** The time between two pictures is measured up to a millisecond off. On a 240 Hz
+screen that is a quarter of a picture, and everything that moves would shiver by that much. `Even` in Cold Start's client
+evens it out and still lets a real hitch through; `glide` draws what moves between two steps of the rules. A test goes through 60 to
+240 Hz with a clock like that and wants each picture within 5 % of an even walk.
+
+**Watching how a machine keeps up has to stop while something loads** (`Worth::rest`), or a long loading screen is taken
+for a slow machine and the best look is gone before anybody saw it.
+
+**A test for speed that a busy machine does not fail** counts work: how often memory is asked for, how many hard things
+are asked whether they are in the way, how many models are made (`cost::count`). See `games/coldstart/tests/budget.rs`.
+
 ## Ideas not tried yet
 
 * Gapworks: a quarter of the frame is triangles (380,000, drawn five times). `oz_engine::lod` for its
