@@ -24,8 +24,10 @@ authoritative simulation, the client, and any future tooling.
 * [`economy`] - shared stock and costs.
 * [`forge`] - maps players build: the prop catalogue and the map format.
 * [`synth`] - procedural sound effects.
+* [`named`] - names for what was a bare number, still one byte in saves.
 * [`ttf`] - fonts drawn in code.
 * [`launcher`] - how a game knows the launcher started it.
+* [`legible`] - whether writing can be read on what is behind it.
 * [`lighting`] - light behaviours, sky rigs, flares and the light budget.
 
 
@@ -375,8 +377,8 @@ pub struct WeaponDef {
     pub ads_fov: f32,
     /// Ore units per second when aimed at a deposit. 0 = cannot mine.
     pub mining: f32,
-    /// Index into the shot sound bank.
-    pub sound: u8,
+    /// What it sounds like.
+    pub sound: Voice,
     /// Shape for modular guns. `None` uses `model` as-is (tools, oddities).
     pub frame: Option<GunFrame>,
     /// Parts fitted when the weapon is first acquired (e.g. a sniper's scope).
@@ -455,8 +457,7 @@ pub struct StatMods {
     pub quiet: bool,
     /// Visible muzzle flash size as a percentage of the bare muzzle.
     pub muzzle_flash: u8,
-    /// 1 = magnified sight overlay, 2 = full crosshair scope.
-    pub scope: u8,
+    pub scope: Glass,
     /// First entry is the optic's default power.
     pub zoom_steps: &'static [ZoomStep],
     pub bracing: Bracing,
@@ -613,7 +614,7 @@ pub struct Resolved {
     pub weight: f32,
     pub quiet: bool,
     pub muzzle_flash: u8,
-    pub scope: u8,
+    pub scope: Glass,
     pub zoom_steps: &'static [ZoomStep],
     pub pierce: bool,
     pub burn: f32,
@@ -1928,6 +1929,67 @@ pub const STINGER: usize = 27;
 ```
 
 
+## `oz_core::legible`
+
+Whether writing can be read on what is behind it. A game's colors are tested with this, so a
+pretty gray that nobody can read is found by `cargo test` and not on somebody's sofa.
+
+```
+use oz_core::{glam::Vec3, legible::{WRITING, contrast}};
+assert!(contrast(Vec3::ONE, Vec3::ZERO) > 20.0);
+assert!(contrast(Vec3::splat(0.5), Vec3::splat(0.4)) < WRITING);
+```
+
+```rust
+pub const WRITING: f32 = 4.5;
+```
+
+The least contrast for writing one has to read. (The measure and the numbers are those of the
+Web Content Accessibility Guidelines, level AA.)
+
+```rust
+pub const LARGE: f32 = 3.0;
+```
+
+Enough for large letters, icons, bars and the edge of what is chosen.
+
+```rust
+pub const LARGE_PIXELS: f32 = 24.0;
+```
+
+From here on letters count as large, in pixels of a window 720 high.
+
+```rust
+pub const LEAST_PIXELS: f32 = 13.0;
+```
+
+Nothing is written smaller, in the same pixels: from a sofa it is only gray.
+
+```rust
+pub fn brightness(color: Vec3) -> f32
+```
+
+How bright it seems, 0..1, for a color as it is written in code (sRGB, 0..1).
+
+```rust
+pub fn contrast(one: Vec3, other: Vec3) -> f32
+```
+
+How far two colors are apart: 1 for the same, 21 for black and white.
+
+```rust
+pub fn over(panel: Vec3, alpha: f32, behind: Vec3) -> Vec3
+```
+
+What is seen of a panel that lets `1 - alpha` of what is behind it through.
+
+```rust
+pub fn contrast_on_glass(writing: Vec3, panel: Vec3, alpha: f32) -> f32
+```
+
+The worst contrast of writing on a see-through panel, whatever the world behind it does.
+
+
 ## `oz_core::lighting`
 
 Lighting: how every light in the game looks and behaves, apart from any renderer.
@@ -2414,6 +2476,21 @@ pub fn convex_hull(points: &[Vec3]) -> Vec<[Vec3; 3]>
 Outward-facing triangles of the convex hull of `points` (empty if they are flat).
 
 
+## `oz_core::named`
+
+Names in place of numbers: [`named_bytes!`](crate::named_bytes) makes an enum that is still a
+single byte in saves and on the wire, so a bare `u8` can be given names without a new version.
+
+```rust
+pub fn forgiving<'de, D: Deserializer<'de>, T: TryFrom<u8> + Default>(
+    from: D,
+) -> Result<T, D::Error>
+```
+
+For a settings file: a number nobody knows becomes the usual choice, where otherwise the whole
+file would be refused. `#[serde(deserialize_with = "oz_core::named::forgiving")]`
+
+
 ## `oz_core::noise`
 
 Smooth chance: value noise over a plane ([`value`], [`fbm`]) and through space ([`value3`]),
@@ -2721,18 +2798,6 @@ feet and things), [`voices`], [`signals`] (what the game says), [`places`] (loop
 [`Sfx::level`] gives it, which is where the mix is made.
 
 ```rust
-pub fn size(kind: u8) -> u8
-```
-
-How big the answer to a gun is, 0..=3 (see [`tail`]).
-
-```rust
-pub fn powder(kind: u8) -> bool
-```
-
-Does it go off at all (or hum, or whoosh)?
-
-```rust
 pub fn loudness(samples: &[f32], rate: u32, channels: usize) -> f32
 ```
 
@@ -2745,10 +2810,10 @@ pub const SAMPLE_RATE: u32 = 44_100;
 
 ```rust
 pub enum Sfx {
-    /// Weapon report; the index comes from `WeaponDef::sound`.
-    Shot(u8),
+    /// Weapon report, as `WeaponDef::sound` has it.
+    Shot(Voice),
     /// The same with a suppressor on.
-    ShotQuiet(u8),
+    ShotQuiet(Voice),
     /// What the surroundings give back of a shot or a blast: a small gun's, a rifle's, a big
     /// gun's, an explosion's (0..=3).
     Tail(u8),
@@ -2940,12 +3005,6 @@ pub enum Sfx {
 * `pub fn spaces(self) -> &'static [Space]` - The places it is made for: where it is heard changes how it sounds.
 * `pub fn carry(self) -> f32` - How far it carries: metres to where it is down to about half. Feet stay close, guns are heard across the valley.
 * `pub fn level(self) -> f32` - How loud it is made ([`loudness`], dB). This is the mix: everything else only turns it down.
-
-```rust
-pub const GUNS: u8 = 20;
-```
-
-How many kinds of gunfire there are (see [`guns`]).
 
 ```rust
 pub enum Space {

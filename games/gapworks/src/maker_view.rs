@@ -204,7 +204,7 @@ pub fn panels(put: &mut Put, l: &mut Look, hand: Option<PadFamily>) {
                     let pic = l.icons.piece(l.images, k);
                     p.button(Act::Make(Make::Take(if m.hand == Some(k) { None } else { Some(k) })), Node { flex_direction: FlexDirection::Column, width: px(86.0), height: px(92.0), flex_shrink: 0.0, ..default() }, if m.hand == Some(k) { YELLOW } else { DIM }, |p| {
                         p.node(Node { width: px(62.0), height: px(62.0), ..default() }, ImageNode::new(pic), |_| {});
-                        p.text(k.spec().name, 13.0, INK);
+                        p.text(k.spec().name, 15.0, INK);
                     });
                 }
             });
@@ -255,7 +255,7 @@ fn one(p: &mut Pen, piece: &Piece) {
     if !matches!(piece.kind, Kind::Fan | Kind::Check | Kind::Coin | Kind::Door) {
         p.text("Surface", 15.0, SOFT);
         p.node(wrap(3.0), (), |p| for g in Ground::ALL {
-            p.button(Act::Make(Make::Ground(g)), Node { padding: pad(7.0, 4.0), ..default() }, lit(piece.ground == g), |p| { p.text(g.name().split(' ').next().unwrap_or(""), 13.0, INK); });
+            p.button(Act::Make(Make::Ground(g)), Node { padding: pad(7.0, 4.0), ..default() }, lit(piece.ground == g), |p| { p.text(g.name().split(' ').next().unwrap_or(""), 15.0, INK); });
         });
         p.node(wrap(4.0), (), |p| for c in COLOURS {
             p.button(Act::Make(Make::Colour(c)), Node { width: px(29.0), height: px(26.0), border: UiRect::all(px(3.0)), ..default() }, scene::hex(c).into(), |_| {}).insert(BorderColor::all(if piece.colour == c { INK } else { NONE }));

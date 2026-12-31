@@ -10,6 +10,16 @@ pub const SLOTS: usize = 3;
 pub const MOST_RIVALS: u8 = 7;
 pub const MOST_LAPS: u8 = 9;
 
+/// The places of [`Settings::quality`] and [`Settings::smoothing`] in their lists.
+pub const QUALITY_LOW: u8 = 0;
+pub mod edges {
+    pub const OFF: u8 = 0;
+    /// Afterwards, over the finished picture.
+    pub const FAST: u8 = 1;
+    /// Each edge drawn finer.
+    pub const BEST: u8 = 2;
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -19,6 +29,7 @@ pub struct Settings {
     pub bloom: bool,
     pub contact_shadows: bool,
     pub miniature: f32,
+    /// See [`edges`].
     pub smoothing: u8,
     pub brightness: f32,
     pub fov: f32,
