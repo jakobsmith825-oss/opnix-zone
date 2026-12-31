@@ -45,14 +45,14 @@ fn shape(part: Part) -> Mesh {
         let a = (s - 0.5) * std::f32::consts::PI * 0.985;
         let y = (v * 1.06 - 0.06) * a.cos();
         // Its top billows, large and small, and smoke hangs before it.
-        let top = 0.52 + 0.55 * fbm(61, s * 7.0, 0.0, 3) + 0.22 * (fbm(63, s * 30.0, v * 7.0, 4) - 0.5);
+        let top = 0.62 + 0.34 * fbm(61, s * 7.0, 0.0, 3) + 0.16 * fbm(63, s * 30.0, v * 7.0, 4);
         let thick = 1.0 - smooth(((v - top + 0.10) / 0.16).clamp(0.0, 1.0));
-        let rolls = fbm(67, s * 22.0 + 0.8 * fbm(68, s * 9.0, v * 4.0, 2), v * 9.0, 4);
+        let rolls = 0.5 + 0.5 * fbm(67, s * 22.0 + 0.8 * fbm(68, s * 9.0, v * 4.0, 2), v * 9.0, 4);
         let ink = match part {
             Part::Dark => { let k = 0.0012 + 0.020 * (rolls - 0.35).max(0.0) * (0.4 + 0.6 * v); [k * 1.25, k, k * 1.2, thick] }
             Part::Glow => {
-                let t = ((rolls - 0.42).max(0.0) * 3.2).powi(2) * (1.0 - v / 0.75).max(0.0).powf(1.3) * thick;
-                [t, t * 0.13, t * 0.05, 1.0]
+                let t = ((rolls - 0.53).max(0.0) * 2.6).powi(2) * (1.0 - v / 0.6).max(0.0).powf(1.3) * thick;
+                [t, t * 0.075, t * 0.03, 1.0]
             }
         };
         let far = if part == Part::Glow { 0.99 } else { 1.0 };
@@ -82,8 +82,8 @@ fn glows(now: f32) -> f32 {
 /// before it is dark.
 pub fn dims(g: &crate::sim::Game) -> f32 {
     /// Metres from which it begins to, and how much it takes in the end.
-    const DIMS_FROM: f32 = 1500.0;
-    const DIMS: f32 = 0.82;
+    const DIMS_FROM: f32 = 2800.0;
+    const DIMS: f32 = 0.88;
     let (comes, went) = black::off(g.clock, g.hero.at);
     1.0 - DIMS * smooth((1.0 - comes.min(went) as f32 / DIMS_FROM).clamp(0.0, 1.0))
 }
