@@ -295,23 +295,22 @@ fn a_car_somebody_else_moves_goes_on_between_two_tellings() {
     let id = p.car(FAR + Vec3::new(8.0, 0.3, 0.0));
     p.host.ask(Ask::Sit { car: id, seat: 0 });
     p.turns(SHOWN);
-    for c in &mut p.host.cars { if c.id == id { c.vel = Vec2::new(10.0, 0.0) } }
-    p.turns(SHOWN);
     // As even as where it is driven: every step it takes there is seen here, a little later, and none is left out.
-    let (mut there, mut last) = (Vec::new(), car(p.guest(1), id).expect("it").at);
-    let mut moved = 0;
-    for _ in 0..60 {
-        for c in &mut p.host.cars { if c.id == id { c.vel = Vec2::new(10.0, 0.0) } }
+    let (mut there, mut seen) = (vec![car(&p.host, id).expect("it").at], vec![car(p.guest(1), id).expect("it").at]);
+    for n in 0..120 {
+        let way = if n < 60 { 10.0 } else { -10.0 };
+        for c in &mut p.host.cars { if c.id == id { c.vel = Vec2::new(0.0, way) } }
         p.turn();
         there.push(car(&p.host, id).expect("it").at);
-        let at = car(p.guest(1), id).expect("it").at;
-        let by = at.distance(last);
-        assert!(by < 20.0 * STEP, "{by} in one step");
-        moved += usize::from(by > 2.0 * STEP);
-        last = at;
+        seen.push(car(p.guest(1), id).expect("it").at);
     }
-    assert!(moved > 40, "it stood still in {} of 60 steps", 60 - moved);
-    assert!(there.iter().any(|t| t.distance(last) < 0.2), "it is where it never was: {last}");
+    for _ in 0..SHOWN { p.turn(); seen.push(car(p.guest(1), id).expect("it").at) }
+    let went = |all: &[Vec3]| all.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+    let most = |all: &[Vec3]| all.windows(2).map(|w| w[0].distance(w[1])).fold(0.0, f32::max);
+    assert!(went(&there) > 8.0, "it went nowhere: {}", went(&there));
+    assert!((went(&seen) - went(&there)).abs() < 2.0, "{} seen of {}", went(&seen), went(&there));
+    assert!(most(&seen) < most(&there) * 1.6, "{} in one step, where it is driven {}", most(&seen), most(&there));
+    let last = *seen.last().expect("some");
     // With nothing heard for a while it does not go on for ever.
     let g = p.guest(1);
     let from = last;

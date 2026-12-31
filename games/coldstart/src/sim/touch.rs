@@ -713,7 +713,7 @@ impl Game {
             }
             if self.keeps {
                 // Whoever sat there has gone.
-                if row.does == Does::Sits && s.on && s.by != self.me && !self.mates.iter().any(|m| m.id == s.by && m.at.distance(t.foot) < LAG) { (s.on, s.left) = (false, 0.5) }
+                if row.does == Does::Sits && s.on && s.by != self.me && !self.mates.iter().any(|m| m.id == s.by && (m.at.distance(t.foot) < LAG || self.lines.newest_of(m.id).is_some_and(|at| at.distance(t.foot) < LAG))) { (s.on, s.left) = (false, 0.5) }
                 // It goes off by itself; and is put back only when nobody looks.
                 if s.left <= 0.0 && s.on && !s.broken && !matches!(row.does, Does::Rolls) && s.turn == 0 { over.push(spot) }
                 else if s.left <= 0.0 { if (s.broken || s.off != Vec3::ZERO) && self.everybody().any(|p| p.distance(t.foot + s.off) < WATCHED) { s.left = 4.0 } else { over.push(spot) } }
