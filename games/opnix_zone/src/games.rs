@@ -102,6 +102,17 @@ pub const GAMES: &[Game] = &[
         call: || clip(&starbreak::heard::SOUNDS[starbreak::heard::S::PULSE as usize]),
     },
     Game {
+        id: "duffel",
+        title: "DUFFEL",
+        blurb: "Five cities between you and the kingpin. Fill your bags, find a key, or crawl home.",
+        players: "SOLO, OR ROOMS OF 4 ONLINE",
+        accent: [1.0, 0.72, 0.25],
+        play: duffel::run,
+        serve: None,
+        scene: duffel,
+        call: || clip(&duffel::heard::SOUNDS[duffel::heard::S::GOLD as usize]),
+    },
+    Game {
         id: "ripcord",
         title: "RIPCORD",
         blurb: "A town that settles everything with spinning tops. Win parts from its people, build your own, make a name.",
@@ -255,6 +266,14 @@ fn reflex(props: &mut Props, root: Entity) {
     props.commands.entity(ring).insert(Motion::Turn(Vec3::Y, 0.8));
     props.lamp(root, Vec3::new(0.0, 2.6, 2.4), Vec3::new(1.0, 0.80, 0.50), 160_000.0);
     props.lamp(root, Vec3::new(0.0, 1.9, -1.8), Vec3::new(1.0, 0.55, 0.20), 70_000.0);
+}
+
+/// Somebody with full bags beside a van that will not get far.
+fn duffel(props: &mut Props, root: Entity) {
+    props.model(root, &BlockModel::new().cylinder(Paint::Dark, [0.0, 0.05, 0.0], [5.9, 0.1, 5.9]), Transform::IDENTITY);
+    props.drawn(root, duffel::scene::portrait, Transform::from_xyz(0.0, 0.1, 0.0).with_scale(Vec3::splat(0.85)));
+    props.lamp(root, Vec3::new(1.6, 3.0, 2.2), Vec3::new(1.0, 0.72, 0.42), 220_000.0);
+    props.lamp(root, Vec3::new(-2.0, 2.2, 1.6), Vec3::new(0.40, 0.60, 1.0), 110_000.0);
 }
 
 /// Two roofs with too much air between them, and someone late in the middle of it.

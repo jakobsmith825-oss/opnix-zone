@@ -110,6 +110,7 @@ pub const SMG: u8 = 1;
 pub const SHOTGUN: u8 = 2;
 pub const RIFLE: u8 = 3;
 pub const MARKSMAN: u8 = 4;
+pub const LMG: u8 = 8;
 
 pub fn gun(n: u8) -> &'static Gun {
     &GUNS[(n as usize).min(GUNS.len() - 1)]

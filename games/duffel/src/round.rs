@@ -9,6 +9,7 @@ use crate::{
     kit::{Kit, Outcome},
     pages::RESULT,
     place::Place,
+    ride::RIDE_SECONDS,
     shots::{Landed, Shot, Who, fly},
     walker::{Autopilot, End, Fx, Hands, Pose, State, Walker},
 };
@@ -23,6 +24,8 @@ pub const HEAL: Do = Do::first(5);
 pub const NEXT: Do = Do::first(6);
 pub const DRAW: [Do; 3] = [Do::first(7), Do::first(8), Do::first(9)];
 pub const MAP: Do = Do::first(10);
+pub const LAY: Do = Do::first(11);
+pub const PICK: Do = Do::first(12);
 
 /// How much of the city is seen from top to bottom, in metres.
 pub const VIEW_METRES: f32 = 17.0;
@@ -50,6 +53,9 @@ pub struct Last {
     pub xp: u32,
     pub kills: u32,
     pub looters: u32,
+    /// How many districts were seen, and jobs done.
+    pub depth: u32,
+    pub jobs: u32,
     pub bags: Vec<crate::items::Rarity>,
     pub lost_bags: usize,
     pub outcome: Outcome,
@@ -75,6 +81,12 @@ pub struct Round {
     /// Always the same city, for scripts.
     pub seed: Option<u64>,
     pub map: bool,
+    /// Seconds since the van drove off, while it does; and in the frame before.
+    pub rode: f32,
+    pub rode_before: f32,
+    /// Since one arrived in this district.
+    pub here: f32,
+    pub on_road: bool,
     /// What the camera behind the title looks at.
     pub title: Vec2,
     /// Seconds since this player's end, and since everybody's.
@@ -94,8 +106,8 @@ impl Round {
     pub fn new(kit: &Kit) -> Self {
         let place = Place::new(TITLE_SEED);
         Self {
-            no: 0, city: City::new(&place, 1, false, TITLE_SEED), newest: None, known: false, me: Walker::new(&place, kit, 0, 0), place, others: Vec::new(), shots: Vec::new(), fx: Vec::new(), news: Vec::new(), landed: Vec::new(),
-            bot: None, seed: None, map: false, title: Vec2::ZERO, after: 0.0, over: 0.0, last: None,
+            no: 0, city: City::new(&place, 1, false, TITLE_SEED, 1), newest: None, known: false, me: Walker::new(&place, kit, 0, 0), place, others: Vec::new(), shots: Vec::new(), fx: Vec::new(), news: Vec::new(), landed: Vec::new(),
+            bot: None, seed: None, map: false, rode: 0.0, rode_before: 0.0, here: 0.0, on_road: false, title: Vec2::ZERO, after: 0.0, over: 0.0, last: None,
         }
     }
     /// Whom one looks at: oneself, or after that a friend who is still in there.
@@ -105,11 +117,21 @@ impl Round {
         }
         (self.me.at, None)
     }
-    fn enter(&mut self, kit: &Kit, me: u8, seed: u64, free: bool, players: usize) {
-        self.place = Place::new(seed);
-        self.city = City::new(&self.place, players, free, seed);
-        self.me = Walker::new(&self.place, kit, me, if free { me as usize } else { 0 });
+    /// The first district of a trip, or the next one with all one has on.
+    fn enter(&mut self, kit: &Kit, me: u8, (seed, depth): (u64, u32), free: bool, players: usize) {
+        // (Against each other, everybody begins somewhere else: no road for one of them alone.)
+        self.place = Place::of(seed, depth > 1 && !free);
+        self.city = City::new(&self.place, players, free, seed, depth);
+        let start = if free { me as usize } else { 0 };
+        if self.known {
+            self.me.arrive(&self.place, depth, start);
+            self.fx.push(Fx::Onward(depth));
+        } else {
+            self.me = Walker::new(&self.place, kit, me, start);
+            self.me.depth = depth;
+        }
         self.shots.clear();
+        (self.map, self.here) = (false, 0.0);
         self.known = true;
     }
     pub fn name_of(&self, who: Who, room: &Room) -> String {
@@ -120,11 +142,16 @@ impl Round {
     }
 }
 
+/// Where the van goes from here.
+pub fn next_seed(seed: u64, depth: u32) -> u64 {
+    seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(17) ^ depth as u64
+}
+
 /// What is in hand this frame, as the player wants it.
 fn hands(play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Place, city: &City, dt: f32) -> Hands {
     let step = Vec2::new(play.step.x, -play.step.y);
     let mut hands = Hands {
-        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT),
+        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK),
         draw: DRAW.iter().position(|d| play.hit(*d)), aim: Vec2::ZERO, point: None,
     };
     if !menu.device.is_pad() {
@@ -173,7 +200,7 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
         r.others.clear();
         r.known = false;
         if room.hosting() {
-            r.enter(&kit, room.me, r.seed.unwrap_or(seed), rules.free, room.here().count());
+            r.enter(&kit, room.me, (r.seed.unwrap_or(seed), 1), rules.free, room.here().count());
         }
     }
     // (After a hitch nobody is suddenly somewhere else.)
@@ -182,7 +209,7 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
         && let Some((_, newest)) = room.learn::<City>()
     {
         if !r.known || newest.seed != r.city.seed {
-            r.enter(&kit, room.me, newest.seed, newest.free, 1);
+            r.enter(&kit, room.me, (newest.seed, newest.depth), newest.free, 1);
         }
         newest.catch_up(&mut r.place);
         r.newest = Some(newest);
@@ -216,10 +243,24 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
         for news in r.city.step(&mut r.place, &players, dids, dt) {
             room.tell(&news);
         }
+        // The van takes everybody to the next district.
+        if r.city.drives() {
+            let next = (next_seed(r.city.seed, r.city.depth), r.city.depth + 1);
+            r.enter(&kit, room.me, next, r.city.free, players.len());
+            room.pose(&r.me.pose());
+            players.retain(|(id, _)| *id == room.me);
+        }
         room.publish(|| r.city.told(&players));
     } else if let Some(newest) = &r.newest {
         r.city.follow(newest, dt);
     }
+
+    r.rode_before = r.rode;
+    r.rode = if r.city.ride > 0.0 { RIDE_SECONDS - r.city.ride } else { 0.0 };
+    // (Through the gate, it begins anew.)
+    let on_road = r.place.on_road(r.me.at);
+    r.here = if r.city.ride > 0.0 || r.on_road && !on_road { 0.0 } else { r.here + dt };
+    r.on_road = on_road;
 
     // What came of it all.
     r.news = room.news();
@@ -285,7 +326,7 @@ fn settle(r: &mut Round, end: End, room: &Room, kit: &mut Kit, profile: &mut Pro
     let haul = r.me.haul();
     let outcome = kit.settle(&haul);
     let by = r.me.by.filter(|_| end == End::Dead).map(|by| r.name_of(by, room));
-    r.last = Some(Last { end, by, seconds: r.me.seconds, xp: haul.xp, kills: r.me.kills, looters: r.me.looters, lost_bags: if end == End::Dead { r.me.bags.len() } else { 0 }, bags: haul.bags, outcome });
+    r.last = Some(Last { end, by, seconds: r.me.seconds, xp: haul.xp, kills: r.me.kills, looters: r.me.looters, depth: r.me.depth, jobs: r.me.jobs, lost_bags: if end == End::Dead { r.me.bags.len() } else { 0 }, bags: haul.bags, outcome });
     let more = |profile: &mut Profile, key: &str, n: i64| {
         let had = profile.get(key);
         profile.set(key, had + n);
@@ -293,6 +334,8 @@ fn settle(r: &mut Round, end: End, room: &Room, kit: &mut Kit, profile: &mut Pro
     more(profile, "trips", 1);
     more(profile, "homes", (end == End::Out) as i64);
     more(profile, "kills", r.me.kills as i64);
+    more(profile, "jobs", r.me.jobs as i64);
+    profile.most("deepest", r.me.depth as i64);
     profile.most("longest", r.me.seconds as i64);
     kit.save(profile);
 }
@@ -335,12 +378,29 @@ mod tests {
         pair.host.resource_mut::<Room>().tell(&hit);
         pair.until(200, frame, |p| p.guest.resource::<Round>().me.state == State::Down);
         pair.until(900, frame, |p| p.guest.resource::<Round>().me.state == State::Up);
-        // Both take the van, and the round is over.
+        // The guest has a key: the van waits for both, and then both are in the next district.
+        let first = pair.host.resource::<Round>().place.seed;
+        let van = pair.host.resource::<Round>().place.exits[1].at;
+        for w in [&mut pair.host, &mut pair.guest] {
+            let mut r = w.resource_mut::<Round>();
+            (r.bot, r.me.health) = (None, 1e6);
+        }
+        pair.guest.resource_mut::<Round>().me.at = van;
+        pair.guest.resource_mut::<Round>().me.key = true;
+        pair.until(400, frame, |p| p.guest.resource::<Round>().me.waiting);
+        pair.host.resource_mut::<Round>().me.at = van;
+        pair.until(1500, frame, |p| p.host.resource::<Round>().city.depth == 2 && p.guest.resource::<Round>().city.depth == 2);
+        for w in [&pair.host, &pair.guest] {
+            let r = w.resource::<Round>();
+            assert!(r.place.seed == next_seed(first, 1) && r.me.depth == 2 && !r.me.key && r.me.end.is_none() && r.me.at.distance(r.place.starts[0]) < 4.0);
+        }
+        // Both take the sewer, and the round is over.
         for w in [&mut pair.host, &mut pair.guest] {
             let mut r = w.resource_mut::<Round>();
             r.me.health = 1e6;
-            r.me.at = r.place.exits[1].at;
+            r.me.at = r.place.exits[0].at;
             r.me.bags = vec![crate::items::Rarity::Rare; r.me.perks.bags];
+            r.me.depth = 2;
         }
         pair.until(900, frame, |p| p.host.resource::<Round>().last.is_some() && p.guest.resource::<Round>().last.is_some() && !p.guest.resource::<Room>().playing());
         for w in [&pair.host, &pair.guest] {
@@ -359,7 +419,7 @@ mod tests {
             trips.into_iter().map(|t| t.join().unwrap()).collect()
         });
         if tune {
-            all.iter().for_each(|(end, w, opened)| eprintln!("{end:?} after {:.0}s: {} XP, {} kills ({} looters), {} bags, {opened} opened, {} medkits", w.seconds, w.xp(), w.kills, w.looters, w.bags.len(), w.medkits));
+            all.iter().for_each(|(end, w, opened)| eprintln!("{end:?} in district {}, {} jobs, after {:.0}s: {} XP, {} kills ({} looters), {} bags, {opened} opened, {} medkits", w.depth, w.jobs, w.seconds, w.xp(), w.kills, w.looters, w.bags.len(), w.medkits));
         }
         assert!(all.iter().all(|(end, ..)| end.is_some()), "somebody never got out nor died");
         assert!(all.iter().map(|(_, w, _)| w.kills).sum::<u32>() > trips as u32, "nobody shoots straight");
@@ -368,7 +428,7 @@ mod tests {
 
     fn trip(seed: u64) -> (Option<End>, Walker, usize) {
         let mut place = Place::new(seed);
-        let mut city = City::new(&place, 1, false, seed);
+        let mut city = City::new(&place, 1, false, seed, 1);
         let mut me = Walker::new(&place, &Kit::default(), 0, 0);
         let mut bot = Autopilot::default();
         let mut heard: Vec<(u8, Did)> = Vec::new();
@@ -382,6 +442,13 @@ mod tests {
                 heard.extend(me.hear(n, &[], true).1.into_iter().map(|d| (0, d)));
             }
             assert!(me.at.is_finite() && city.bodies.iter().all(|b| b.at.is_finite()) && city.bodies.len() < 220);
+            if city.drives() {
+                let (seed, depth) = (next_seed(city.seed, city.depth), city.depth + 1);
+                place = Place::of(seed, true);
+                city = City::new(&place, 1, false, seed, depth);
+                me.arrive(&place, depth, 0);
+                bot = Autopilot::default();
+            }
             if me.end.is_some() {
                 break;
             }
@@ -389,11 +456,77 @@ mod tests {
         (me.end, me, city.opened.len())
     }
 
+    /// The poorest bag goes for a better one, and the player can choose another.
+    #[test]
+    fn a_bag_can_be_put_down_and_swapped() {
+        use crate::{city::{Drop, Loot}, items::Rarity::*};
+        let mut place = Place::new(3);
+        let mut city = City::new(&place, 1, false, 3, 1);
+        let mut me = Walker::new(&place, &Kit::default(), 0, 0);
+        city.bodies.clear();
+        me.bags = vec![Rare, Common];
+        city.drops.push(Drop { id: 900, at: me.at, loot: Loot::Bag(Legendary) });
+        let mut heard = Vec::new();
+        let mut go = |me: &mut Walker, city: &mut City, hands: Hands| {
+            let (_, dids) = me.step(&place, city, &[], &hands, 0.1);
+            heard.extend(dids.into_iter().map(|d| (0, d)));
+            city.bodies.clear();
+            for n in city.step(&mut place, &[(0, me.pose())], std::mem::take(&mut heard), 0.1) {
+                heard.extend(me.hear(&n, &[], true).1.into_iter().map(|d| (0, d)));
+            }
+        };
+        go(&mut me, &mut city, Hands { touch: true, holds: true, ..default() });
+        (0..12).for_each(|_| go(&mut me, &mut city, Hands { holds: true, ..default() }));
+        assert_eq!(me.bags, [Rare, Legendary]);
+        assert!(city.drops.len() == 1 && city.drops[0].loot == Loot::Bag(Common));
+        go(&mut me, &mut city, Hands { pick: true, ..default() });
+        go(&mut me, &mut city, Hands { lay: true, ..default() });
+        assert!(me.bags == [Rare] && city.drops.iter().any(|d| d.loot == Loot::Bag(Legendary)));
+    }
+
+    /// Jobs pay with a key, the vault with good bags, and both let one know.
+    #[test]
+    fn work_pays() {
+        use crate::{city::Loot, items::Rarity, job::Task, place::Find};
+        for seed in 0..6 {
+            let mut place = Place::new(seed);
+            let mut city = City::new(&place, 1, false, seed, 1);
+            let me = Walker::new(&place, &Kit::default(), 0, 0);
+            let who = [(0, me.pose())];
+            if city.job.task == Task::Boss {
+                let boss = city.bodies.iter_mut().find(|b| b.id == city.job.boss).unwrap();
+                boss.health = 0.01;
+                let at = boss.at;
+                city.job.boss = boss.id;
+                let arm = crate::items::Arm::plain(crate::items::RIFLE);
+                let from = place.stand_near(at, 1.5, &mut oz_core::rng::Rng::new(1)).unwrap();
+                let to = at - from;
+                city.bodies.retain(|b| b.id == city.job.boss);
+                let fire = crate::shots::Fire { at: from, yaw: to.x.atan2(to.y), reach: 5.0, arm, spread: 0.0, seed: 1 };
+                city.step(&mut place, &who, vec![(0, Did::Fire(fire))], 0.05);
+                (0..5).for_each(|_| { city.step(&mut place, &who, Vec::new(), 0.05); });
+            } else {
+                while let Some(site) = city.job.next_site() {
+                    city.step(&mut place, &who, vec![(0, Did::Job(site as u8))], 0.05);
+                }
+            }
+            assert!(city.job.paid, "seed {seed}: {:?}", city.job.task);
+            assert!(city.drops.iter().any(|d| d.loot == Loot::Key) && city.drops.iter().any(|d| matches!(d.loot, Loot::Bag(r) if r >= Rarity::Rare)));
+            let news = city.step(&mut place, &who, vec![(0, Did::Breach)], 0.05);
+            assert!(!place.vault_is_shut() && news.iter().any(|n| matches!(n, News::Alarm)));
+            let boxes: Vec<_> = (0..place.spots.len()).filter(|i| place.spots[*i].find == Find::Strongbox).collect();
+            for i in boxes {
+                let news = city.step(&mut place, &who, vec![(0, Did::Open(i as u16))], 0.05);
+                assert!(news.iter().any(|n| matches!(n, News::Opened { loot: Loot::Bag(r), .. } if *r >= Rarity::Rare)));
+            }
+        }
+    }
+
     /// What the host has to work out in a frame, at the worst of it.
     #[test]
     fn a_full_city_is_moved_quickly() {
         let mut place = Place::new(9);
-        let mut city = City::new(&place, 4, false, 9);
+        let mut city = City::new(&place, 4, false, 9, 3);
         let me = Walker::new(&place, &Kit::default(), 0, 0);
         let mut pose = me.pose();
         let mut worst = Vec::new();

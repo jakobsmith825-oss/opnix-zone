@@ -31,6 +31,7 @@ const TOSS_YES: u16 = 400;
 /// By rarity, and by skill.
 const OPEN: u16 = 500;
 const LEARN: u16 = 600;
+const LEARN_YES: u16 = 700;
 
 fn accent() -> Vec3 {
     crate::GAME.accent
@@ -102,11 +103,15 @@ pub fn brief(world: &World) -> Vec<Line> {
     lines.extend([
         gap(),
         big("THE CITY", 20.0, accent()),
-        line("GO IN, SEARCH SHOPS AND ALLEYS FOR STASH BAGS, AND LEAVE WITH A VAN. THE LONGER YOU LIVE, THE MORE XP. EVERY LEVEL IS A BAG MORE."),
+        line(format!("THE GOAL: FIVE DISTRICTS IN, THE KINGPIN RUNS IT ALL. GET THERE AND TAKE THEM OUT. DEEPEST SO FAR: DISTRICT {}.", world.resource::<Profile>().get("deepest").max(1))),
         gap(),
-        line("GANGS HOLD THE STREETS, AND RIVAL LOOTERS WANT WHAT YOU WANT. SHOOT ONE, AND THEIR BAGS ARE YOURS."),
+        line("EACH DISTRICT HAS A JOB. IT PAYS WITH A GOOD STASH BAG AND A VAN KEY. A KEY MAY ALSO TURN UP WHILE YOU SEARCH."),
         gap(),
-        line("IF YOU DIE YOU KEEP YOUR XP, BUT LOSE YOUR BAGS AND ALL THAT CAME OUT OF ONE AND WAS IN YOUR HANDS. AFTER 15 MINUTES THE ARMY CLOSES THE CITY."),
+        line("A VAN GOES TOWARDS THE NEXT DISTRICT: WORSE GANGS, BETTER LOOT, AND A ROAD TO FIGHT THROUGH. A SEWER TAKES YOU HOME WITH WHAT YOU HAVE."),
+        gap(),
+        line("THE GUARDED VAULT ALWAYS HOLDS RARE BAGS OR BETTER. CUT ITS DOOR OPEN, OR BLOW IT OPEN."),
+        gap(),
+        line("IF YOU DIE YOU KEEP YOUR XP, BUT LOSE YOUR BAGS AND ALL THAT CAME OUT OF ONE AND WAS IN YOUR HANDS. EACH DISTRICT IS CLOSED AFTER 15 MINUTES."),
     ]);
     if world.resource::<Room>().online() {
         lines.extend([gap(), line(if world.resource::<Rules>().free { "EVERYONE FOR THEMSELVES: YOU START APART, AND YOU CAN SHOOT EACH OTHER." } else { "TOGETHER: WHO GOES DOWN CAN BE HELPED UP AGAIN BY A FRIEND." })]);
@@ -277,11 +282,12 @@ fn result(world: &World) -> View<Act> {
     v.title = if out { "YOU GOT OUT" } else { "YOU DIED IN THERE" }.into();
     v.sub = match (&last.by, out) {
         (_, true) if last.bags.is_empty() => "WITH NOTHING BUT YOUR LIFE".into(),
-        (_, true) => "THE VAN SMELLS OF OLD BREAD AND FREEDOM".into(),
+        (_, true) => "YOU SMELL OF SEWER, AND OF FREEDOM".into(),
         (Some(by), _) => format!("BROUGHT DOWN BY {by}"),
         _ => "THE CITY WAS CLOSED WITH YOU IN IT".into(),
     };
     let mut side = vec![big("THIS TRIP", 22.0, accent()), pair("ALIVE FOR", clock_full(last.seconds)), pair("BROUGHT DOWN", if last.looters > 0 { format!("{}, {} OF THEM LOOTERS", last.kills, last.looters) } else { last.kills.to_string() })];
+    side.extend([pair("DISTRICT REACHED", last.depth.to_string()), pair("JOBS DONE", last.jobs.to_string())]);
     side.push(pair(if out { "XP, WITH 40% FOR GETTING OUT" } else { "XP" }, format!("+{}", last.xp)));
     side.extend([gap(), big(format!("LEVEL {}", kit.level), 20.0, accent()), bar(if kit.level >= TOP_LEVEL { 1.0 } else { kit.xp as f32 / need(kit.level) as f32 }, accent())]);
     for (level, bag) in &last.outcome.levels {
@@ -318,7 +324,7 @@ pub fn act(world: &mut World, what: u16, by: i32) {
     let mut sure = None;
     let mut kit = world.resource_mut::<Kit>();
     match what {
-        RESPEC => sure = Some(("TAKE ALL SKILL POINTS BACK?".to_string(), "EVERY SKILL STARTS FROM NOTHING. GUNS YOU CAN NO LONGER CARRY STAY AT HOME", RESPEC_YES)),
+        RESPEC => sure = Some(("TAKE ALL SKILL POINTS BACK?".to_string(), "EVERY SKILL STARTS FROM NOTHING. GUNS YOU CAN NO LONGER CARRY STAY AT HOME".to_string(), RESPEC_YES)),
         RESPEC_YES => kit.respec(),
         TURN..WEAR => {
             let (slot, part) = (((what - TURN) / EACH) as usize, (what - TURN) % EACH);
@@ -329,22 +335,35 @@ pub fn act(world: &mut World, what: u16, by: i32) {
         }
         WEAR..TOSS => {
             if !kit.wear((what - WEAR) as usize) {
-                note = Some("NO PLACE FOR IT YET. ENCUMBRANCE HELPS");
+                note = Some("NO PLACE FOR IT YET. ENCUMBRANCE HELPS".to_string());
             }
         }
         TOSS..TOSS_YES => {
             if let Some(item) = kit.item((what - TOSS) as usize) {
-                sure = Some((format!("THROW AWAY {}?", item.name()), "IT DOES NOT COME BACK", what - TOSS + TOSS_YES));
+                sure = Some((format!("THROW AWAY {}?", item.name()), "IT DOES NOT COME BACK".to_string(), what - TOSS + TOSS_YES));
             }
         }
         TOSS_YES..OPEN => kit.throw_away((what - TOSS_YES) as usize % STASH),
         OPEN..LEARN => {
             if kit.open(Rarity::of((what - OPEN) as usize)).is_none() {
-                note = Some("NO ROOM IN THE STASH, OR NO SUCH BAG");
+                note = Some("NO ROOM IN THE STASH, OR NO SUCH BAG".to_string());
+            }
+        }
+        // (Points are few: nothing is spent by a slip of the finger.)
+        LEARN..LEARN_YES => {
+            if let Some(skill) = Skill::ALL.get((what - LEARN) as usize) {
+                match kit.may_learn(*skill) {
+                    Ok(cost) => {
+                        let rank = kit.skills[*skill as usize] + 1;
+                        let about = format!("{}. {} OF {} POINTS ARE LEFT AFTER THAT", skill.about(rank), kit.points() - cost, kit.points());
+                        sure = Some((format!("SPEND {cost} {} ON {} {rank}?", if cost == 1 { "POINT" } else { "POINTS" }, skill.name()), about, what - LEARN + LEARN_YES));
+                    }
+                    Err(why) => note = Some(why),
+                }
             }
         }
         _ => {
-            if let Some(skill) = Skill::ALL.get((what - LEARN) as usize) {
+            if let Some(skill) = Skill::ALL.get((what - LEARN_YES) as usize) {
                 kit.learn(*skill);
             }
         }
@@ -365,4 +384,23 @@ pub fn pack(world: &World) -> Vec<u8> {
 }
 pub fn unpack(world: &mut World, bytes: &[u8]) {
     world.resource_mut::<Rules>().free = bytes.first() == Some(&1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Choosing a skill only asks; only a yes spends.
+    #[test]
+    fn points_are_only_spent_after_a_yes() {
+        let mut w = World::new();
+        w.insert_resource(Kit { level: 5, ..default() });
+        w.insert_resource(Profile::default());
+        w.init_resource::<Shell>();
+        let skill = Skill::Stamina;
+        act(&mut w, LEARN + skill as u16, 0);
+        assert!(w.resource::<Kit>().points() == 5 && w.resource::<Shell>().page() == Some(Page::Sure));
+        act(&mut w, LEARN_YES + skill as u16, 0);
+        assert!(w.resource::<Kit>().points() == 4 && w.resource::<Kit>().skills[skill as usize] == 1);
+    }
 }

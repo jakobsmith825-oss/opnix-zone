@@ -19,6 +19,11 @@ const ROAD: i32 = 16;
 const ALLEY: i32 = 7;
 /// The barricade around it all.
 const RIM: i32 = 3;
+/// The road from where the van gave up to the city's gate: how long, and how far to each side.
+const APPROACH: i32 = 156;
+const VERGE: i32 = 23;
+/// Tiles from its start to each line of barricades held by whoever has the city.
+const LINES: [i32; 3] = [56, 92, 126];
 pub const WALL_HIGH: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +37,8 @@ pub enum Tile {
     Wall,
     /// Stops people until somebody shoots it.
     Glass,
+    /// The steel door of the vault: stops everything until it is cut or blown open.
+    Door,
     /// Furniture one can shoot over.
     Low,
     /// What stops bullets too: cars, shelves, crates.
@@ -40,13 +47,13 @@ pub enum Tile {
 
 impl Tile {
     pub fn stops_feet(self) -> bool {
-        matches!(self, Tile::Wall | Tile::Glass | Tile::Low | Tile::Cover)
+        matches!(self, Tile::Wall | Tile::Glass | Tile::Low | Tile::Cover | Tile::Door)
     }
     pub fn stops_shots(self) -> bool {
-        matches!(self, Tile::Wall | Tile::Cover)
+        matches!(self, Tile::Wall | Tile::Cover | Tile::Door)
     }
     pub fn stops_eyes(self) -> bool {
-        self == Tile::Wall
+        matches!(self, Tile::Wall | Tile::Door)
     }
 }
 
@@ -71,6 +78,8 @@ pub enum Trade {
     Storage,
     /// Nobody gets in here: only something tall to walk around.
     Tower,
+    /// The one building that is guarded, and worth it.
+    Vault,
 }
 
 impl Trade {
@@ -98,6 +107,7 @@ impl Trade {
             Trade::Flat => &["APARTMENTS", "MAPLE HOUSE"],
             Trade::Storage => &["U-STACK STORAGE", "DEPOT 9"],
             Trade::Tower => &[""],
+            Trade::Vault => &["THE RESERVE", "BLACKWELL DEPOSIT", "FORT NICKEL"],
         }
     }
     /// Its light: every shop has another.
@@ -115,6 +125,7 @@ impl Trade {
             Trade::Laundry => Vec3::new(0.62, 0.92, 1.0),
             Trade::Arcade => Vec3::new(0.78, 0.36, 1.0),
             Trade::Tower => Vec3::new(0.5, 0.6, 0.8),
+            Trade::Vault => Vec3::new(0.72, 0.86, 1.0),
         }
     }
 }
@@ -154,6 +165,8 @@ pub enum Kind {
     Kiosk,
     BusStop,
     Fountain,
+    /// What all the guards are there for.
+    Strongbox,
 }
 
 impl Kind {
@@ -177,11 +190,12 @@ impl Kind {
             Kind::Kiosk => (5, 4),
             Kind::BusStop => (7, 2),
             Kind::Fountain => (9, 9),
+            Kind::Strongbox => (3, 2),
         }
     }
     fn tile(self) -> Tile {
         match self {
-            Kind::Shelf | Kind::Books | Kind::Fridge | Kind::Cabinet | Kind::Crate | Kind::Safe | Kind::Car | Kind::Van | Kind::Dumpster | Kind::Container | Kind::Tree | Kind::Kiosk | Kind::Washer => Tile::Cover,
+            Kind::Shelf | Kind::Books | Kind::Fridge | Kind::Cabinet | Kind::Crate | Kind::Safe | Kind::Car | Kind::Van | Kind::Dumpster | Kind::Container | Kind::Tree | Kind::Kiosk | Kind::Washer | Kind::Strongbox => Tile::Cover,
             _ => Tile::Low,
         }
     }
@@ -192,6 +206,7 @@ impl Kind {
             Kind::Fridge | Kind::Shelf => Some(Find::Shelf),
             Kind::GunCase | Kind::Workbench => Some(Find::GunCase),
             Kind::Safe => Some(Find::Safe),
+            Kind::Strongbox => Some(Find::Strongbox),
             Kind::Crate => Some(Find::Crate),
             Kind::Dumpster => Some(Find::Dumpster),
             Kind::Desk | Kind::Bed => Some(Find::Drawer),
@@ -211,14 +226,16 @@ pub enum Find {
     Safe,
     /// A stash bag somebody left behind.
     Bag,
+    /// Behind the steel door: always a good one.
+    Strongbox,
 }
 
 impl Find {
     pub fn name(self) -> &'static str {
-        ["REGISTER", "SHELVES", "DRAWERS", "DUMPSTER", "CRATE", "GUN CASE", "SAFE", "STASH BAG"][self as usize]
+        ["REGISTER", "SHELVES", "DRAWERS", "DUMPSTER", "CRATE", "GUN CASE", "SAFE", "STASH BAG", "STRONGBOX"][self as usize]
     }
     pub fn seconds(self) -> f32 {
-        [1.4, 1.6, 1.4, 2.0, 2.2, 2.6, 5.0, 0.6][self as usize]
+        [1.4, 1.6, 1.4, 2.0, 2.2, 2.6, 5.0, 0.6, 3.0][self as usize]
     }
 }
 
@@ -239,7 +256,7 @@ pub struct Spot {
     pub at: Vec2,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Lot {
     pub x0: i32,
     pub y0: i32,
@@ -321,16 +338,49 @@ impl Frame {
     }
 }
 
-/// A way out of the city: a van waits there.
+/// Where a way out leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// To the next district, for whoever has a key.
+    Van,
+    /// Home.
+    Sewer,
+}
+
+/// A way out of the city.
 #[derive(Clone, Copy, Debug)]
 pub struct Exit {
     pub at: Vec2,
     pub name: &'static str,
+    pub way: Way,
+}
+
+/// The road into the city, from the van that broke down.
+#[derive(Clone, Debug)]
+pub struct Approach {
+    pub lot: Lot,
+    /// The middle of the city's gate.
+    pub gate: Vec2,
+    pub start: Vec2,
+    /// Behind each line of barricades.
+    pub lines: Vec<Vec2>,
+}
+
+/// The building with the steel door.
+#[derive(Clone, Debug, Default)]
+pub struct Vault {
+    pub lot: Lot,
+    /// The tiles of the door, its middle, and whether it is as wide as X or as Z.
+    pub door: Vec<usize>,
+    pub door_at: Vec2,
+    pub along_x: bool,
+    /// Where guards stand.
+    pub posts: Vec<Vec2>,
 }
 
 /// How close to the middle of a way out one has to stand.
 pub const EXIT_METRES: f32 = 4.0;
-const EXITS: [&str; 4] = ["EAST GATE VAN", "BAKERY VAN", "UNION VAN", "NIGHT VAN"];
+const EXITS: [(&str, Way); 5] = [("NORTH SEWER", Way::Sewer), ("BAKERY VAN", Way::Van), ("OLD SEWER", Way::Sewer), ("NIGHT VAN", Way::Van), ("RIVER SEWER", Way::Sewer)];
 
 pub struct Place {
     pub seed: u64,
@@ -352,13 +402,22 @@ pub struct Place {
     /// Blocks as they were cut, for the map.
     pub blocks: Vec<Lot>,
     pub greens: Vec<Lot>,
+    pub vault: Vault,
+    /// Tiles along one side of the city itself: `side` has the road before it too.
+    pub town: i32,
+    pub approach: Option<Approach>,
 }
 
 /// How wide somebody is, from the middle.
 pub const BODY: f32 = 0.38;
 
 impl Place {
+    /// A city one is in from the start.
     pub fn new(seed: u64) -> Self {
+        Self::of(seed, false)
+    }
+    /// With `road`, one has to fight one's way into it first.
+    pub fn of(seed: u64, road: bool) -> Self {
         let mut rng = Rng::new(seed ^ 0xd0ff);
         let mut cut = || -> Vec<(i32, i32)> {
             let mut at = RIM + ROAD + WALK;
@@ -372,14 +431,15 @@ impl Place {
                 .collect()
         };
         let (xs, ys) = (cut(), cut());
-        let side = xs[BLOCKS - 1].1.max(ys[BLOCKS - 1].1) + WALK + ROAD + RIM;
+        let town = xs[BLOCKS - 1].1.max(ys[BLOCKS - 1].1) + WALK + ROAD + RIM;
+        let side = town + if road { APPROACH } else { 0 };
         let mut p = Self {
-            seed, side, tiles: vec![Tile::Road; (side * side) as usize], free: Vec::new(), buildings: Vec::new(), props: Vec::new(), spots: Vec::new(), exits: Vec::new(), starts: Vec::new(), crossings: Vec::new(),
-            panes: Vec::new(), blocks: Vec::new(), greens: Vec::new(),
+            seed, side, town, approach: None, tiles: vec![Tile::Road; (side * side) as usize], free: Vec::new(), buildings: Vec::new(), props: Vec::new(), spots: Vec::new(), exits: Vec::new(), starts: Vec::new(), crossings: Vec::new(),
+            panes: Vec::new(), blocks: Vec::new(), greens: Vec::new(), vault: default(),
         };
-        for i in 0..side {
+        for i in 0..town {
             for k in 0..RIM {
-                for (x, y) in [(i, k), (i, side - 1 - k), (k, i), (side - 1 - k, i)] {
+                for (x, y) in [(i, k), (i, town - 1 - k), (k, i), (town - 1 - k, i)] {
                     p.set(x, y, Tile::Wall);
                 }
             }
@@ -403,15 +463,20 @@ impl Place {
                 3..=4 => p.square(lot, &mut rng),
                 5..=6 => p.car_park(lot, &mut rng),
                 7..=9 => p.yard(lot, &mut rng),
+                10 => p.fortress(lot, &mut rng),
                 _ => p.houses(lot, &mut trades, &mut rng),
             }
             p.pavement(lot, &mut rng);
+        }
+        if road {
+            p.road_in(lx[1 + rng.below(BLOCKS - 1)], &mut rng);
         }
         p.ways_out(&mut rng);
         p.parked(&lx, &ly, &mut rng);
         p.free = (0..side * side).map(|i| p.fits(i % side, i / side)).collect();
         p.lost_bags(&mut rng);
         p.keep_what_can_be_reached();
+        p.close_the_vault();
         p.panes = (0..p.tiles.len()).filter(|i| p.tiles[*i] == Tile::Glass).collect();
         p
     }
@@ -508,16 +573,31 @@ impl Place {
     }
     /// One pane falls out of its frame.
     pub fn shatter(&mut self, index: usize) -> bool {
+        if self.tiles.get(index) == Some(&Tile::Door) {
+            // (The door goes as a whole.)
+            for i in self.vault.door.clone() {
+                self.tiles[i] = Tile::Floor;
+            }
+            self.vault.door.clone().into_iter().for_each(|i| self.fit_around(i));
+            return true;
+        }
         if self.tiles.get(index) != Some(&Tile::Glass) {
             return false;
         }
         self.tiles[index] = Tile::Floor;
+        self.fit_around(index);
+        true
+    }
+    pub fn vault_is_shut(&self) -> bool {
+        self.vault.door.first().is_some_and(|i| self.tiles[*i] == Tile::Door)
+    }
+    /// Who fits there and next to it now.
+    fn fit_around(&mut self, index: usize) {
         let (x, y) = (index as i32 % self.side, index as i32 / self.side);
         for (x, y) in (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (x + dx, y + dy))) {
             let free = self.fits(x, y);
             self.free[(y * self.side + x) as usize] = free;
         }
-        true
     }
 
     // ---- Making it ----------------------------------------------------------------------------
@@ -645,6 +725,97 @@ impl Place {
         for (u, v) in [(3, 3), (w - 4, 3), (3, d - 4), (w - 4, d - 4), (w / 2 + 6, d / 2 + 2)] {
             self.stand(f, Kind::StreetLamp, u, v, 0, rng);
         }
+    }
+
+    /// A yard behind a wall with two gates, and in the middle of it the one building that is guarded:
+    /// a hall full of cover, a steel door, and behind that what it is all for.
+    fn fortress(&mut self, lot: Lot, rng: &mut Rng) {
+        const YARD: i32 = 13;
+        const GATE: i32 = 8;
+        /// From the back wall to the inner one.
+        const STRONGROOM: i32 = 13;
+        self.fill(lot, Tile::Alley);
+        let side = rng.below(4);
+        let f = Frame { lot, side };
+        let (w, d) = (f.wide(), f.deep());
+        for u in 0..w {
+            let gate = (u - w / 2).abs() < GATE / 2;
+            for v in [1, d - 2] {
+                if !gate {
+                    self.lay(f, u, v, Tile::Wall);
+                }
+            }
+        }
+        for v in 1..d - 1 {
+            self.lay(f, 0, v, Tile::Wall);
+            self.lay(f, w - 1, v, Tile::Wall);
+        }
+        for (u, v) in [(4, 5), (w - 5, 5), (4, d - 6), (w - 5, d - 6), (w / 2 - 7, 5), (w / 2 + 7, d - 6)] {
+            self.stand(f, Kind::StreetLamp, u, v, 0, rng);
+        }
+        for (u, v, kind) in [(w / 2 - 14, 5, Kind::Crate), (w / 2 + 11, 6, Kind::Crate), (4, d / 2 - 6, Kind::Crate), (w - 8, d / 2 + 4, Kind::Crate), (5, d / 2 + 8, Kind::Car), (w - 10, d / 2 - 14, Kind::Car)] {
+            self.stand(f, kind, u, v, 0, rng);
+        }
+        let posts = [(w / 2 - 6, 8), (w / 2 + 6, 8), (6, d / 2), (w - 7, d / 2), (w / 2, d - 8)].map(|(u, v)| f.middle(u, v, 1, 1));
+
+        let inner = Lot { x0: lot.x0 + YARD, y0: lot.y0 + YARD, x1: lot.x1 - YARD, y1: lot.y1 - YARD };
+        let f = Frame { lot: inner, side };
+        let (w, d) = (f.wide(), f.deep());
+        self.fill(inner, Tile::Floor);
+        for k in 0..2 {
+            for u in 0..w {
+                self.lay(f, u, k, Tile::Wall);
+                self.lay(f, u, d - 1 - k, Tile::Wall);
+            }
+            for v in 0..d {
+                self.lay(f, k, v, Tile::Wall);
+                self.lay(f, w - 1 - k, v, Tile::Wall);
+            }
+        }
+        let part = d - STRONGROOM;
+        let door = w / 2 - 2;
+        for k in 0..2 {
+            for u in 0..w {
+                self.lay(f, u, part + k, Tile::Wall);
+            }
+            for u in door..door + 4 {
+                self.lay(f, u, k, Tile::Floor);
+                self.lay(f, u, part + k, Tile::Floor);
+            }
+        }
+        // The hall: desks to crouch behind, and crates.
+        for v in (6..part - 5).step_by(6) {
+            for u in (5..w - 8).step_by(8) {
+                let way_in = (u + 2 - w / 2).abs() < 5;
+                if !way_in || (v / 6) % 2 == 0 {
+                    self.stand(f, if rng.chance(0.4) { Kind::Crate } else { Kind::Desk }, u, v, 0, rng);
+                }
+            }
+        }
+        for u in [w / 2 - 6, w / 2 - 1, w / 2 + 4] {
+            self.stand(f, Kind::Strongbox, u, d - 4, 0, rng);
+        }
+        for (u, turn) in [(2, 3), (w - 4, 1)] {
+            self.stand(f, Kind::GunCase, u, part + 5, turn, rng);
+        }
+        let mut door_tiles = Vec::new();
+        for (u, k) in (door..door + 4).flat_map(|u| [(u, 0), (u, 1)]) {
+            let (x, y) = f.tile(u, part + k);
+            door_tiles.push((y * self.side + x) as usize);
+        }
+        let mut posts = posts.to_vec();
+        posts.extend([(w / 2, 5), (5, part / 2 + 3), (w - 6, part / 2 + 3), (w / 2 - 5, part - 4), (w / 2 + 5, part - 4)].map(|(u, v)| f.middle(u, v, 1, 1)));
+        self.vault = Vault { lot: inner, door: door_tiles, door_at: f.middle(door, part, 4, 2), along_x: side.is_multiple_of(2), posts };
+        let sign = Trade::Vault.signs()[rng.below(Trade::Vault.signs().len())];
+        let lamps = vec![f.middle(w / 2, part + 6, 1, 1), f.middle(w / 4, part / 2, 1, 1), f.middle(3 * w / 4, part / 2, 1, 1)];
+        self.buildings.push(Building { lot: inner, trade: Trade::Vault, sign, front: f.out(), door: f.middle(door, 0, 4, 1), high: WALL_HIGH, dice: rng.below(1 << 20) as u32, lamps });
+    }
+    /// (Only now: until here it stood open, to see what can be reached behind it.)
+    fn close_the_vault(&mut self) {
+        for i in self.vault.door.clone() {
+            self.tiles[i] = Tile::Door;
+        }
+        self.vault.door.clone().into_iter().for_each(|i| self.fit_around(i));
     }
 
     /// Two rows of lots back to back, with an alley between them.
@@ -779,7 +950,7 @@ impl Place {
             Trade::Arcade => (&[Kind::Cabinet], &[Kind::Cabinet], true),
             Trade::Office => (&[Kind::Desk], &[Kind::Plant, Kind::Shelf], false),
             Trade::Flat => (&[Kind::Bed, Kind::Sofa, Kind::Table], &[Kind::Fridge, Kind::Shelf], false),
-            Trade::Storage | Trade::Tower => (&[Kind::Crate], &[Kind::Shelf], false),
+            Trade::Storage | Trade::Tower | Trade::Vault => (&[Kind::Crate], &[Kind::Shelf], false),
         };
         let mut last = part;
         if counter {
@@ -867,12 +1038,58 @@ impl Place {
         }
     }
 
+    /// To the south of the city, so that one goes up the screen: a road between two walls, with three
+    /// lines of barricades across it.
+    fn road_in(&mut self, lane: i32, rng: &mut Rng) {
+        let (town, side) = (self.town, self.side);
+        self.fill(Lot { x0: 0, y0: town, x1: side, y1: side }, Tile::Wall);
+        self.fill(Lot { x0: town, y0: 0, x1: side, y1: town }, Tile::Wall);
+        let lot = Lot { x0: lane - VERGE, y0: town, x1: lane + VERGE, y1: side - RIM };
+        self.fill(lot, Tile::Grass);
+        self.fill(Lot { x0: lane - ROAD / 2, y0: town - RIM, x1: lane + ROAD / 2, y1: side - RIM }, Tile::Road);
+        let whole = Self::whole(Lot { x0: 0, y0: 0, x1: side, y1: side });
+        let first = side - RIM - 14;
+        self.stand(whole, Kind::Van, lane + 1, first - 5, 0, rng);
+        let mut lines = Vec::new();
+        for (n, line) in LINES.into_iter().enumerate() {
+            let y = first - line;
+            // One gap, never twice in the same place: whoever wants through has to cross the road.
+            let gap = [-10, 9, -3][n] + rng.below(3) as i32;
+            let mut x = -VERGE + 1;
+            while x < VERGE - 4 {
+                if (x + 2 - gap).abs() > 5 {
+                    self.stand(whole, if rng.chance(0.25) { Kind::Desk } else { Kind::Crate }, lane + x, y, 0, rng);
+                }
+                x += 5;
+            }
+            for (x, y) in [(-VERGE + 3, y - 6), (VERGE - 4, y - 6)] {
+                self.stand(whole, Kind::StreetLamp, lane + x, y, 0, rng);
+            }
+            // Something to get behind on the way there.
+            let wreck = if gap > 0 { -8 } else { 4 };
+            self.stand(whole, Kind::Car, lane + wreck, y + 15, 0, rng);
+            self.stand(whole, Kind::Crate, lane - wreck * 2, y + 18, 0, rng);
+            lines.push(Vec2::new(lane as f32, (y - 8) as f32) * TILE);
+        }
+        self.approach = Some(Approach { lot, gate: Vec2::new(lane as f32, town as f32) * TILE, start: Vec2::new(lane as f32 - 2.0, first as f32) * TILE, lines });
+    }
+    /// Whether that is part of the map at all, and not the dark beside the road.
+    pub fn is_drawn(&self, x: i32, y: i32) -> bool {
+        x < self.town && y < self.town || self.approach.as_ref().is_some_and(|a| x >= a.lot.x0 - RIM && x < a.lot.x1 + RIM && y >= self.town)
+    }
+    pub fn on_road(&self, at: Vec2) -> bool {
+        self.approach.as_ref().is_some_and(|a| at.y > a.gate.y - 1.0)
+    }
+    pub fn town_metres(&self) -> f32 {
+        self.town as f32 * TILE
+    }
+
     /// One begins at the edge, and the ways out are far from there and from each other.
     fn ways_out(&mut self, rng: &mut Rng) {
         let n = BLOCKS + 1;
         let mut rim: Vec<Vec2> = (0..n * n).filter(|i| i / n == 0 || i / n == n - 1 || i % n == 0 || i % n == n - 1).map(|i| self.crossings[i]).collect();
         shuffle(&mut rim, rng);
-        self.starts = vec![rim[0]];
+        self.starts = vec![self.approach.as_ref().map_or(rim[0], |a| a.start)];
         let far = |to: &[Vec2], p: Vec2| to.iter().map(|t| t.distance(p)).fold(f32::INFINITY, f32::min);
         // The others begin as far from all before them as can be.
         while self.starts.len() < 4 {
@@ -880,14 +1097,18 @@ impl Place {
             self.starts.push(next);
         }
         let mut taken = self.starts.clone();
+        taken.extend(self.approach.as_ref().map(|a| a.gate));
         let mut open = self.crossings.clone();
         shuffle(&mut open, rng);
-        for name in EXITS {
+        for (name, way) in EXITS {
             // (Not all the way in the last corner: any that is far enough.)
-            const FAR_METRES: f32 = 75.0;
+            const FAR_METRES: f32 = 70.0;
             let at = open.iter().copied().find(|p| far(&taken, *p) > FAR_METRES).or_else(|| open.iter().copied().max_by(|a, b| far(&taken, *a).total_cmp(&far(&taken, *b)))).unwrap_or_default();
             taken.push(at);
-            self.exits.push(Exit { at, name });
+            self.exits.push(Exit { at, name, way });
+            if way == Way::Sewer {
+                continue;
+            }
             let (x, y) = ((at.x / TILE) as i32, (at.y / TILE) as i32);
             self.stand(Self::whole(Lot { x0: 0, y0: 0, x1: self.side, y1: self.side }), Kind::Van, x - 8, y - 5, 0, rng);
         }
@@ -900,7 +1121,7 @@ impl Place {
         for _ in 0..4000 {
             let i = rng.below(self.tiles.len());
             let at = self.middle_of(i);
-            let hidden = matches!(self.tiles[i], Tile::Floor | Tile::Alley);
+            let hidden = matches!(self.tiles[i], Tile::Floor | Tile::Alley) && !self.vault.lot.holds(at);
             if left > 0 && hidden && self.free[i] && self.spots.iter().all(|s| s.find != Find::Bag || s.at.distance(at) > 25.0) && self.starts.iter().all(|s| s.distance(at) > 40.0) {
                 self.spots.push(Spot { find: Find::Bag, at });
                 left -= 1;
@@ -1032,7 +1253,8 @@ mod tests {
             let count = |f: Find| p.spots.iter().filter(|s| s.find == f).count();
             assert!(p.spots.len() > 200 && count(Find::Bag) >= 15 && count(Find::Safe) >= 8 && count(Find::Register) > 25, "seed {seed}: {} spots, {} bags, {} safes, {} registers", p.spots.len(), count(Find::Bag), count(Find::Safe), count(Find::Register));
             // One can get to every way out, and into nearly every house.
-            assert!(p.exits.len() == 4 && p.starts.iter().all(|s| p.fits_at(*s)) && p.exits.iter().all(|e| p.fits_at(e.at)));
+            assert!(p.exits.len() == 5 && p.starts.iter().all(|s| p.fits_at(*s)) && p.exits.iter().all(|e| p.fits_at(e.at)));
+            assert!(p.vault_is_shut() && count(Find::Strongbox) == 3 && !p.fits_at(p.vault.door_at) && p.vault.posts.len() == 10, "seed {seed}: {} strongboxes", count(Find::Strongbox));
             for b in p.buildings.iter().filter(|b| b.trade != Trade::Tower) {
                 assert!(p.fits_at(b.door), "seed {seed}: the door of {} is blocked", b.sign);
             }
@@ -1063,6 +1285,39 @@ mod tests {
             arrived += (at.distance(spot) < REACH_METRES + 0.5) as u32;
         }
         assert!(arrived > 50, "only {arrived} arrived");
+    }
+
+    /// Shut, nobody comes near what is in it; open, everybody does.
+    #[test]
+    fn the_vault_opens_as_a_whole() {
+        for seed in 0..6 {
+            let mut p = Place::new(seed);
+            let mut finder = Finder::default();
+            let boxes: Vec<Vec2> = p.spots.iter().filter(|s| s.find == Find::Strongbox).map(|s| s.at).collect();
+            let from = p.buildings.iter().find(|b| b.trade == Trade::Vault).unwrap().door;
+            let gets = |p: &Place, finder: &mut Finder, to: Vec2| finder.way(p, from, to).last().is_some_and(|at| at.distance(to) < REACH_METRES && p.sees(*at, p.vault.lot.middle().lerp(to, 0.99)) || at.distance(to) < 1.2);
+            assert!(boxes.iter().all(|b| !gets(&p, &mut finder, *b)), "seed {seed}: in through the wall");
+            let door = p.vault.door[3];
+            assert!(p.shatter(door) && !p.vault_is_shut() && !p.shatter(door));
+            assert!(boxes.iter().all(|b| gets(&p, &mut finder, *b)), "seed {seed}: still shut");
+        }
+    }
+
+    /// From the van one can walk to the gate, past every line, and into the city.
+    #[test]
+    fn the_road_leads_into_the_city() {
+        for seed in 0..8 {
+            let p = Place::of(seed, true);
+            let a = p.approach.clone().unwrap();
+            assert!(p.starts[0] == a.start && p.fits_at(a.start) && p.on_road(a.start) && a.lines.len() == 3, "seed {seed}");
+            let inside = a.gate - Vec2::Y * 3.0;
+            let way = Finder::default().way(&p, a.start, inside);
+            assert!(!p.on_road(inside) && way.last().is_some_and(|at| at.distance(inside) < 2.0), "seed {seed}");
+            // (What cannot be walked to from the start does not count as free.)
+            assert!(p.exits.iter().all(|e| !p.on_road(e.at) && p.fits_at(e.at)) && p.spots.len() > 100);
+            // (The same city as without it, but for where one begins: nothing of it is cut off.)
+            assert!(p.town == Place::new(seed).side);
+        }
     }
 
     #[test]

@@ -5,7 +5,9 @@ use crate::{
     city::{City, Did, LOCKDOWN_SECONDS, Loot, News, muzzle},
     items::{Arm, PISTOL, Rarity, SMG, gun},
     kit::{Haul, Kit, Perks, SIDE, SLOTS},
-    place::{EXIT_METRES, Finder, Place, REACH_METRES},
+    job::{PAY, WORK_SECONDS},
+    place::{EXIT_METRES, Find, Finder, Place, REACH_METRES, Way},
+    ride::{RIDE_SECONDS, SKIP_AFTER_SECONDS},
     shots::{Fire, Who},
 };
 use oz_arcade::prelude::*;
@@ -22,11 +24,19 @@ const HEALS_PER_SECOND: f32 = 6.0;
 const MEDKIT: f32 = 65.0;
 const MEDKIT_SECONDS: f32 = 2.4;
 pub const MOST_MEDKITS: u8 = 4;
-/// How long one waits for the van, with the whole street listening.
-pub const LEAVE_SECONDS: f32 = 9.0;
-/// Down, but not dead: so long a friend has.
+/// How long one waits for the van, with the whole street listening; and to get down a manhole, which
+/// is over sooner and not heard as far.
+const VAN: (f32, f32) = (9.0, 55.0);
+const SEWER: (f32, f32) = (6.0, 24.0);
+/// XP for reaching the next district, before its share on top.
+const ONWARD_XP: f32 = 150.0;
+/// To cut the vault open.
+const DRILL_SECONDS: f32 = 8.0;
+const DOOR_METRES: f32 = 2.2;
+const SWAP_SECONDS: f32 = 0.7;
 /// How much of a hit by gangs and looters counts.
 const MERCY: f32 = 0.75;
+/// Down, but not dead: so long a friend has.
 pub const BLEEDS_SECONDS: f32 = 35.0;
 const RAISE_SECONDS: f32 = 3.0;
 const TAKE_SECONDS: f32 = 0.35;
@@ -56,6 +66,10 @@ pub enum Busy {
     Heal,
     Reload,
     Leave,
+    /// This site of the job.
+    Job(u8),
+    /// The steel door.
+    Drill,
 }
 
 /// What others see of a player.
@@ -72,6 +86,8 @@ pub struct Pose {
     pub bags: u8,
     /// How much more often they find a bag.
     pub luck: f32,
+    /// Has a van key.
+    pub key: bool,
 }
 
 impl Blend for Pose {
@@ -105,6 +121,9 @@ pub struct Hands {
     pub heal: bool,
     pub draw: Option<usize>,
     pub next: bool,
+    /// Puts the chosen bag down; chooses another.
+    pub lay: bool,
+    pub pick: bool,
 }
 
 /// What happened to this player, for eyes and ears.
@@ -130,6 +149,14 @@ pub enum Fx {
     /// A gun from a bag fell apart.
     Worn(usize),
     Calls,
+    /// Put a bag down, or in exchange for another.
+    Laid(Rarity),
+    Picks,
+    Drills,
+    /// The job is done.
+    Done,
+    /// In the next district.
+    Onward(u32),
     Out,
     Dead,
     Step(bool),
@@ -172,10 +199,21 @@ pub struct Walker {
     pub drawn: usize,
     pub medkits: u8,
     pub bags: Vec<Rarity>,
+    /// Which of them goes next, if the player said so.
+    picked: Option<usize>,
+    swaps: bool,
+    pub key: bool,
+    /// Which district this is.
+    pub depth: u32,
+    pub jobs: u32,
+    /// Stands with the key at the van, and friends are not there yet.
+    pub waiting: bool,
     pub perks: Perks,
     pub busy: Busy,
     /// 0..1 of what one is busy with.
     pub done: f32,
+    /// How many seconds all of it takes.
+    pub needs: f32,
     pub state: State,
     pub end: Option<End>,
     /// Who brought one down.
@@ -199,6 +237,14 @@ pub struct Walker {
     rng: Rng,
 }
 
+/// How much more all is worth in this district.
+pub fn worth(depth: u32) -> f32 {
+    1.0 + 0.25 * (depth.max(1) - 1) as f32
+}
+fn begin(place: &Place, id: u8, start: usize) -> Vec2 {
+    place.slide(place.starts[start % place.starts.len()] + [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE][id as usize % 4] * 1.4)
+}
+
 impl Walker {
     pub fn new(place: &Place, kit: &Kit, id: u8, start: usize) -> Self {
         let perks = kit.perks();
@@ -207,11 +253,11 @@ impl Walker {
             guns[0] = Some(Held::new(Arm::plain(SMG), None));
         }
         // (Side by side, not in one another.)
-        let at = place.slide(place.starts[start % place.starts.len()] + [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE][id as usize % 4] * 1.4);
-        let middle = Vec2::splat(place.metres() * 0.5) - at;
+        let at = begin(place, id, start);
+        let middle = Vec2::splat(place.town_metres() * 0.5) - at;
         Self {
             id, at, vel: Vec2::ZERO, aim: middle.normalize_or(Vec2::Y) * 6.0, walked: 0.0, health: perks.health, breath: BREATH_SECONDS * perks.breath, winded: false, drawn: guns.iter().position(Option::is_some).unwrap_or(0),
-            guns, medkits: 2, bags: Vec::new(), perks, busy: Busy::No, done: 0.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
+            guns, medkits: 2, bags: Vec::new(), picked: None, swaps: false, key: false, depth: 1, jobs: 0, waiting: false, perks, busy: Busy::No, done: 0.0, needs: 1.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
             kills: 0, looters: 0, seconds: 0.0, from: (kit.level, kit.xp), told_level: kit.level, waits: 0.0, rng: Rng::new(id as u64 + 77),
         }
     }
@@ -225,7 +271,7 @@ impl Walker {
         self.held().map_or(Arm::plain(PISTOL), |h| h.arm)
     }
     pub fn pose(&self) -> Pose {
-        Pose { at: self.at, yaw: self.yaw(), walked: self.walked, arm: self.arm(), state: self.state, busy: self.busy, health: self.health / self.perks.health, bags: self.bags.len() as u8, luck: self.perks.luck }
+        Pose { at: self.at, yaw: self.yaw(), walked: self.walked, arm: self.arm(), state: self.state, busy: self.busy, health: self.health / self.perks.health, bags: self.bags.len() as u8, luck: self.perks.luck, key: self.key }
     }
     pub fn full_breath(&self) -> f32 {
         BREATH_SECONDS * self.perks.breath
@@ -251,8 +297,34 @@ impl Walker {
         let alive = self.end == Some(End::Out);
         Haul { alive, seconds: self.seconds, bags: if alive { self.bags.clone() } else { Vec::new() }, xp: self.xp() }
     }
-    fn gain(&mut self, xp: f32) {
-        self.xp += xp * self.perks.xp;
+    fn gain(&mut self, xp: f32) -> u32 {
+        let xp = xp * self.perks.xp * worth(self.depth);
+        self.xp += xp;
+        xp as u32
+    }
+    /// The bag that goes when one has to: what the player chose, or else the poorest.
+    pub fn chosen(&self) -> usize {
+        self.picked.filter(|i| *i < self.bags.len()).or_else(|| (0..self.bags.len()).min_by_key(|i| self.bags[*i])).unwrap_or(0)
+    }
+    /// Out of the van, in the next district: with all one had, and rested.
+    pub fn arrive(&mut self, place: &Place, depth: u32, start: usize) {
+        (self.at, self.vel, self.depth) = (begin(place, self.id, start), Vec2::ZERO, depth);
+        self.aim = (Vec2::splat(place.town_metres() * 0.5) - self.at).normalize_or(Vec2::Y) * 6.0;
+        (self.busy, self.done, self.waiting) = (Busy::No, 0.0, false);
+        if self.state == State::Gone {
+            return;
+        }
+        (self.state, self.health, self.breath) = (State::Up, self.perks.health, self.full_breath());
+        self.medkits = (self.medkits + 1).min(MOST_MEDKITS);
+        self.feed();
+        self.gain(ONWARD_XP);
+    }
+    /// A magazine for every gun, but never more than twice what one set out with.
+    fn feed(&mut self) {
+        self.guns.iter_mut().flatten().for_each(|h| {
+            let mag = h.arm.stats().mag;
+            h.spare = (h.spare + mag.max(2)).min(mag * gun(h.arm.gun).spare_mags * 2);
+        });
     }
 
     /// What E would do here.
@@ -262,6 +334,12 @@ impl Walker {
             return Busy::Raise(*id);
         }
         let near = |at: Vec2| at.distance(self.at);
+        if let Some((site, _)) = city.job.open().find(|(_, at)| near(*at) < REACH_METRES + 0.3) {
+            return Busy::Job(site as u8);
+        }
+        if place.vault_is_shut() && near(place.vault.door_at) < DOOR_METRES {
+            return Busy::Drill;
+        }
         let drop = city.drops.iter().filter(|d| matches!(d.loot, Loot::Bag(_)) && near(d.at) < REACH_METRES).min_by(|a, b| near(a.at).total_cmp(&near(b.at)));
         if let Some(d) = drop {
             return Busy::Take(d.id);
@@ -273,9 +351,21 @@ impl Walker {
         place.exits.iter().position(|e| e.at.distance(self.at) < EXIT_METRES)
     }
 
+    /// Whether a way out takes this player now: vans want a key.
+    pub fn leads(&self, way: Way) -> bool {
+        way == Way::Sewer || self.key
+    }
+
     pub fn step(&mut self, place: &Place, city: &City, others: &[(u8, Pose)], hands: &Hands, dt: f32) -> (Vec<Fx>, Vec<Did>) {
         let (mut fx, mut dids) = (Vec::new(), Vec::new());
         if self.state == State::Gone {
+            return (fx, dids);
+        }
+        // (Still in the van, or on the road.)
+        if city.ride > 0.0 {
+            if (hands.touch || hands.fire) && city.ride < RIDE_SECONDS - SKIP_AFTER_SECONDS {
+                dids.push(Did::Skip);
+            }
             return (fx, dids);
         }
         self.seconds += dt;
@@ -345,23 +435,34 @@ impl Walker {
     #[expect(clippy::too_many_arguments, reason = "hands reach everywhere")]
     fn act(&mut self, place: &Place, city: &City, others: &[(u8, Pose)], hands: &Hands, dt: f32, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
         // What lies on the ground and weighs nothing is just picked up.
-        if self.waits < 0.0 && let Some(d) = city.drops.iter().find(|d| d.at.distance(self.at) < 1.2 && match d.loot { Loot::Ammo => true, Loot::Medkit => self.medkits < MOST_MEDKITS, _ => false }) {
+        if self.waits < 0.0 && let Some(d) = city.drops.iter().find(|d| d.at.distance(self.at) < 1.2 && match d.loot { Loot::Ammo => true, Loot::Medkit => self.medkits < MOST_MEDKITS, Loot::Key => !self.key, _ => false }) {
             self.waits = 0.4;
             dids.push(Did::Take(d.id));
         }
-        // The van.
-        let leaves = self.at_exit(place).is_some();
-        if leaves && matches!(self.busy, Busy::No) {
+        if hands.pick && self.bags.len() > 1 {
+            self.picked = Some((self.chosen() + 1) % self.bags.len());
+            fx.push(Fx::Picks);
+        }
+        if hands.lay && !self.bags.is_empty() {
+            let rarity = self.bags.remove(self.chosen());
+            self.picked = None;
+            dids.push(Did::Lay(vec![Loot::Bag(rarity)]));
+            fx.push(Fx::Laid(rarity));
+        }
+        // The van, or the manhole.
+        let exit = self.at_exit(place).map(|i| place.exits[i]).filter(|e| self.leads(e.way));
+        self.waiting = false;
+        if let Some(e) = exit && self.busy == Busy::No {
             (self.busy, self.done) = (Busy::Leave, 0.0);
             fx.push(Fx::Calls);
-            dids.push(Did::Calls);
+            dids.push(Did::Calls(if e.way == Way::Van { VAN.1 } else { SEWER.1 }));
         }
         let here = self.at_hand(place, city, others);
-        if hands.touch && here != Busy::No && !matches!(self.busy, Busy::Search(_) | Busy::Take(_) | Busy::Raise(_)) {
-            if matches!(here, Busy::Take(_)) && self.bags.len() >= self.perks.bags {
-                fx.push(Fx::Full);
-            } else {
-                (self.busy, self.done) = (here, 0.0);
+        if hands.touch && here != Busy::No && !matches!(self.busy, Busy::Search(_) | Busy::Take(_) | Busy::Raise(_) | Busy::Job(_) | Busy::Drill) {
+            (self.busy, self.done) = (here, 0.0);
+            if here == Busy::Drill {
+                fx.push(Fx::Drills);
+                dids.push(Did::Drills);
             }
         }
         if hands.heal && self.medkits > 0 && self.health < self.perks.health && matches!(self.busy, Busy::No | Busy::Reload | Busy::Leave) {
@@ -376,12 +477,18 @@ impl Walker {
                 }
                 place.spots[spot as usize].find.seconds() / self.perks.search
             }
-            Busy::Take(_) | Busy::Raise(_) => {
+            Busy::Take(_) | Busy::Raise(_) | Busy::Job(_) | Busy::Drill => {
                 if !hands.holds || here != self.busy {
                     self.busy = Busy::No;
                     return;
                 }
-                if matches!(here, Busy::Raise(_)) { RAISE_SECONDS } else { TAKE_SECONDS }
+                match here {
+                    Busy::Raise(_) => RAISE_SECONDS,
+                    Busy::Job(_) => WORK_SECONDS,
+                    Busy::Drill => DRILL_SECONDS,
+                    _ if self.bags.len() >= self.perks.bags => SWAP_SECONDS,
+                    _ => TAKE_SECONDS,
+                }
             }
             Busy::Heal => {
                 if hands.fire {
@@ -392,20 +499,32 @@ impl Walker {
             }
             Busy::Reload => self.arm().stats().reload_seconds * self.perks.reload,
             Busy::Leave => {
-                if !leaves {
+                let Some(e) = exit else {
                     self.busy = Busy::No;
                     return;
+                };
+                // (The van goes on with everybody, and does not leave friends standing.)
+                let away = |p: &Pose| p.state == State::Up && p.at.distance(e.at) > EXIT_METRES;
+                if e.way == Way::Van && !city.free && others.iter().any(|(_, p)| away(p)) {
+                    (self.done, self.waiting) = (0.0, true);
+                    return;
                 }
-                LEAVE_SECONDS
+                if e.way == Way::Van { VAN.0 } else { SEWER.0 }
             }
         };
+        self.needs = seconds;
         self.done += dt / seconds.max(0.05);
         if self.done < 1.0 {
             return;
         }
         match std::mem::replace(&mut self.busy, Busy::No) {
             Busy::Search(spot) => dids.push(Did::Open(spot)),
-            Busy::Take(drop) => dids.push(Did::Take(drop)),
+            Busy::Take(drop) => {
+                self.swaps = self.bags.len() >= self.perks.bags;
+                dids.push(Did::Take(drop));
+            }
+            Busy::Job(site) => dids.push(Did::Job(site)),
+            Busy::Drill => dids.push(Did::Breach),
             Busy::Raise(friend) => {
                 dids.push(Did::Raise(friend));
                 self.gain(40.0);
@@ -421,6 +540,10 @@ impl Walker {
                     (h.mag, h.spare) = (h.mag + more, h.spare - more);
                 }
                 fx.push(Fx::Loaded);
+            }
+            Busy::Leave if exit.is_some_and(|e| e.way == Way::Van) => {
+                self.key = false;
+                dids.push(Did::Drive(self.depth));
             }
             Busy::Leave => {
                 (self.state, self.end) = (State::Gone, Some(End::Out));
@@ -497,7 +620,8 @@ impl Walker {
 
     fn die(&mut self, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
         (self.state, self.end, self.busy) = (State::Gone, Some(End::Dead), Busy::No);
-        dids.push(Did::Lay(self.bags.iter().map(|bag| Loot::Bag(*bag)).collect()));
+        dids.push(Did::Lay(self.bags.iter().map(|bag| Loot::Bag(*bag)).chain(self.key.then_some(Loot::Key)).collect()));
+        self.key = false;
         fx.push(Fx::Dead);
     }
 
@@ -512,7 +636,7 @@ impl Walker {
                 self.health -= amount;
                 self.since_hurt = 0.0;
                 fx.push(Fx::Hurt { amount: *amount, from: *at });
-                if matches!(self.busy, Busy::Search(_) | Busy::Raise(_)) {
+                if matches!(self.busy, Busy::Search(_) | Busy::Raise(_) | Busy::Job(_)) {
                     self.busy = Busy::No;
                 }
                 if self.health <= 0.0 {
@@ -534,9 +658,14 @@ impl Walker {
                 if xp > 0 {
                     self.kills += 1;
                     self.looters += (*kind == Some(crate::city::Kind::Looter)) as u32;
-                    self.gain(xp as f32);
+                    let xp = self.gain(xp as f32);
                     fx.push(Fx::Xp(xp));
                 }
+            }
+            News::Done(_) if self.state != State::Gone => {
+                self.jobs += 1;
+                let xp = self.gain(PAY);
+                fx.extend([Fx::Done, Fx::Xp(xp)]);
             }
             News::Raised(id) if *id == self.id && self.state == State::Down => {
                 (self.state, self.health, self.since_hurt) = (State::Up, self.perks.health * 0.4, 0.0);
@@ -545,15 +674,23 @@ impl Walker {
             News::Opened { by: Some(by), loot, .. } | News::Took { by, loot, .. } if *by == self.id => {
                 match loot {
                     Loot::Nothing => {}
-                    Loot::Ammo => self.guns.iter_mut().flatten().for_each(|h| {
-                        let mag = h.arm.stats().mag;
-                        // (Never more than twice what one set out with.)
-                        h.spare = (h.spare + mag.max(2)).min(mag * gun(h.arm.gun).spare_mags * 2);
-                    }),
+                    Loot::Ammo => self.feed(),
+                    Loot::Key if self.key || self.state != State::Up => dids.push(Did::Lay(vec![Loot::Key])),
+                    Loot::Key => self.key = true,
                     Loot::Medkit if self.medkits < MOST_MEDKITS => self.medkits += 1,
                     Loot::Medkit => dids.push(Did::Lay(vec![Loot::Medkit])),
-                    Loot::Goods(xp) => self.gain(*xp as f32),
+                    Loot::Goods(xp) => {
+                        self.gain(*xp as f32);
+                    }
                     Loot::Bag(rarity) if self.bags.len() < self.perks.bags && self.state == State::Up => self.bags.push(*rarity),
+                    // One for another.
+                    Loot::Bag(rarity) if self.swaps && matches!(news, News::Took { .. }) && self.state == State::Up => {
+                        let i = self.chosen();
+                        let old = std::mem::replace(&mut self.bags[i], *rarity);
+                        (self.swaps, self.picked) = (false, None);
+                        dids.push(Did::Lay(vec![Loot::Bag(old)]));
+                        fx.push(Fx::Laid(old));
+                    }
                     Loot::Bag(rarity) => {
                         dids.push(Did::Lay(vec![Loot::Bag(*rarity)]));
                         fx.push(Fx::Full);
@@ -601,11 +738,15 @@ impl Autopilot {
         let goal = if let Some(at) = friend {
             Some(at)
         } else if full {
-            place.exits.iter().map(|e| e.at).min_by(|a, b| a.distance(me.at).total_cmp(&b.distance(me.at)))
+            // (On, as long as it goes well.)
+            let on = me.key && me.depth < 3;
+            place.exits.iter().filter(|e| (e.way == Way::Van) == on).map(|e| e.at).min_by(|a, b| a.distance(me.at).total_cmp(&b.distance(me.at)))
+        } else if let Some(at) = city.job.marks().first().filter(|_| city.seed.is_multiple_of(2) && me.seconds > 25.0) {
+            Some(*at)
         } else {
             if self.spot.is_none_or(|s| city.is_open(s) || self.bored.contains(&s)) {
                 let far = |s: &usize| place.spots[*s].at.distance(me.at) * if place.spots[*s].find == crate::place::Find::Bag { 0.5 } else { 1.0 };
-                self.spot = (0..place.spots.len()).filter(|s| !city.is_open(*s) && !self.bored.contains(s)).min_by(|a, b| far(a).total_cmp(&far(b)));
+                self.spot = (0..place.spots.len()).filter(|s| place.spots[*s].find != Find::Strongbox && !city.is_open(*s) && !self.bored.contains(s)).min_by(|a, b| far(a).total_cmp(&far(b)));
                 self.again = 0.0;
             }
             self.spot.map(|s| place.spots[s].at)
@@ -623,7 +764,8 @@ impl Autopilot {
         while self.way.first().is_some_and(|p| p.distance(me.at) < 0.4) {
             self.way.remove(0);
         }
-        let there = me.at_hand(place, city, others) != Busy::No && (goal.distance(me.at) < REACH_METRES || self.way.is_empty());
+        let here = me.at_hand(place, city, others);
+        let there = here != Busy::No && !(full && matches!(here, Busy::Take(_))) && (goal.distance(me.at) < REACH_METRES || self.way.is_empty());
         let leaves = me.busy == Busy::Leave;
         if let Some(next) = self.way.first().filter(|_| !(there && foe.is_none()) && !leaves) {
             hands.step = (*next - me.at).normalize_or_zero();

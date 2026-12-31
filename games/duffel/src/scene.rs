@@ -8,9 +8,10 @@ use crate::{
     art::{self, GUN_HIGH, KERB, LAMP, up},
     city::{Body, Kind as Who_, Loot, Mood, News},
     items::{Arm, Load, Rarity, What, gun},
+    job::Task,
     kit::Kit,
     pages::BAGS,
-    place::{EXIT_METRES, Find, Kind, Place, Tile, Trade},
+    place::{EXIT_METRES, Find, Kind, Place, Tile, Trade, Way},
     round::{Round, VIEW_METRES},
     shots::{Hit, Shot, Who, ahead},
     walker::{Busy, Fx, Pose, State},
@@ -41,7 +42,10 @@ const RISE_SECONDS: f32 = 1.1;
 
 const FIRE: Vec3 = Vec3::new(1.0, 0.50, 0.14);
 const BLOOD: Vec3 = Vec3::new(0.16, 0.012, 0.01);
-const WAY_OUT: Vec3 = Vec3::new(0.25, 1.0, 0.55);
+/// Home, on to the next district, and the job: each has its color everywhere.
+pub const WAY_OUT: Vec3 = Vec3::new(0.25, 1.0, 0.55);
+pub const NEXT_ONE: Vec3 = Vec3::new(0.30, 0.62, 1.0);
+pub const WORK: Vec3 = Vec3::new(1.0, 0.50, 0.14);
 
 /// A light that is only there for a moment.
 struct Flash {
@@ -87,7 +91,7 @@ fn air() -> Air {
 
 /// What somebody wears.
 #[derive(Clone, Copy)]
-struct Dress {
+pub struct Dress {
     jacket: Vec3,
     trousers: Vec3,
     skin: Vec3,
@@ -111,6 +115,9 @@ fn dress(b: &Body) -> Dress {
     let dark = Vec3::new(0.055, 0.055, 0.07);
     match b.kind {
         Who_::Folk => Dress { jacket: COATS[b.gang as usize % 9], trousers: COATS[(b.gang as usize / 9 + 4) % 9] * 0.45, skin, hair, hat: b.gang.is_multiple_of(5).then_some(("cap", COATS[n % 9])), scarf: None, vest: false, size: 0.97 },
+        Who_::Guard => Dress { jacket: Vec3::new(0.06, 0.10, 0.22), trousers: Vec3::new(0.04, 0.05, 0.08), skin, hair, hat: Some(("helmet", Vec3::new(0.10, 0.14, 0.24))), scarf: None, vest: true, size: 1.05 },
+        // (White from head to foot: nobody else dares.)
+        Who_::Boss => Dress { jacket: Vec3::splat(0.72), trousers: Vec3::splat(0.55), skin, hair, hat: Some(("cap", GANGS[b.gang as usize % 3])), scarf: Some(GANGS[b.gang as usize % 3]), vest: false, size: 1.3 },
         Who_::Looter => Dress { jacket: Vec3::new(0.40, 0.42, 0.40), trousers: Vec3::new(0.11, 0.13, 0.10), skin, hair, hat: Some(("cap", Vec3::new(0.10, 0.12, 0.09))), scarf: Some(Vec3::new(0.04, 0.05, 0.05)), vest: true, size: 1.0 },
         kind => {
             let gang = GANGS[b.gang as usize % 3];
@@ -128,12 +135,12 @@ fn dress(b: &Body) -> Dress {
 }
 
 /// A player, in the color they chose.
-fn player(color: Vec3, id: u8) -> Dress {
+pub fn player(color: Vec3, id: u8) -> Dress {
     Dress { jacket: color * 0.75, trousers: Vec3::new(0.07, 0.08, 0.10), skin: SKINS[id as usize % 4], hair: HAIRS[id as usize % 5], hat: Some(("cap", color)), scarf: None, vest: true, size: 1.0 }
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Stance {
+pub enum Stance {
     Stands,
     /// Bent over something.
     Bent,
@@ -142,14 +149,14 @@ enum Stance {
     Lies,
 }
 
-struct Figure {
-    at: Vec2,
-    yaw: f32,
-    walked: f32,
-    stance: Stance,
-    arm: Option<Arm>,
-    bags: usize,
-    time: f32,
+pub struct Figure {
+    pub at: Vec2,
+    pub yaw: f32,
+    pub walked: f32,
+    pub stance: Stance,
+    pub arm: Option<Arm>,
+    pub bags: usize,
+    pub time: f32,
 }
 
 fn high(place: &Place, at: Vec2) -> f32 {
@@ -163,8 +170,8 @@ fn along(from: Vec3, to: Vec3) -> Transform {
 }
 
 /// Puts somebody there, and says where the tip of their gun is.
-fn person(easel: &mut Easel, place: &Place, d: &Dress, f: &Figure) {
-    let mut base = Transform::from_translation(up(f.at, high(place, f.at))).with_rotation(Quat::from_rotation_y(f.yaw)).with_scale(Vec3::splat(d.size * TALLER));
+pub fn person(easel: &mut Easel, ground: f32, d: &Dress, f: &Figure) {
+    let mut base = Transform::from_translation(up(f.at, ground)).with_rotation(Quat::from_rotation_y(f.yaw)).with_scale(Vec3::splat(d.size * TALLER));
     if f.stance == Stance::Lies {
         base.translation.y += 0.17;
         base = base * Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2)).with_translation(Vec3::new(0.0, 0.0, 0.9));
@@ -259,6 +266,12 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         return;
     }
     s.bench = (kit.openings.0, 99.0);
+
+    if room.playing() && r.city.ride > 0.0 {
+        s.focus = None;
+        crate::ride::draw(r, &room, easel, sparks, now, dt);
+        return;
+    }
 
     // ---- Where one looks from -----------------------------------------------------------------
     let on = room.playing();
@@ -362,24 +375,77 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
             Loot::Bag(rarity) => bag(easel, at, d.id as f32, rarity.color() * 0.45 + 0.02, Some(rarity), pulse),
             Loot::Ammo => easel.put("ammo", Transform::from_translation(at).with_rotation(Quat::from_rotation_y(d.id as f32)), Paint::Own),
             Loot::Medkit => easel.put("medkit", Transform::from_translation(at).with_rotation(Quat::from_rotation_y(d.id as f32)), Paint::Own),
+            Loot::Key => {
+                easel.put("key", Transform::from_translation(at + Vec3::Y * (0.75 + 0.12 * pulse)).with_rotation(Quat::from_rotation_y(now * 1.6) * Quat::from_rotation_x(0.6)).with_scale(Vec3::splat(1.8)), Paint::Own);
+                easel.put_light("zone", Transform::from_translation(at + Vec3::Y * 0.05).with_scale(Vec3::new(0.7, 1.6, 0.7)), Paint::Light(NEXT_ONE * (1.0 + pulse)));
+                easel.lamp(at + Vec3::Y * 1.3, NEXT_ONE, 260.0, 5.0);
+            }
             _ => {}
+        }
+    }
+    // The job.
+    for (i, at) in r.city.job.open().filter(|(_, at)| near(focus, *at, 2.0)) {
+        let shape = match (r.city.job.task, i) {
+            (Task::Radios, _) => "radio",
+            (_, 0) => "case",
+            _ => "locker",
+        };
+        let ground = up(at, high(place, at));
+        easel.put(shape, Transform::from_translation(ground), Paint::Own);
+        easel.put_light("zone", Transform::from_translation(ground + Vec3::Y * 0.06).with_scale(Vec3::new(1.2, 1.8, 1.2)), Paint::Light(WORK * (0.8 + pulse)));
+        easel.lamp(ground + Vec3::Y * 1.9, WORK, 220.0 + 140.0 * pulse, 6.0);
+    }
+    // The steel door.
+    if place.vault_is_shut() && near(focus, place.vault.door_at, 3.0) {
+        let door = up(place.vault.door_at, 0.0);
+        easel.put("door", Transform::from_translation(door).with_rotation(Quat::from_rotation_y(if place.vault.along_x { 0.0 } else { FRAC_PI_2 })), Paint::Own);
+        easel.lamp(door + Vec3::Y * 2.2 + up(-me.aim.normalize_or_zero() * 1.2, 0.0), Vec3::new(1.0, 0.18, 0.10), 160.0, 5.0);
+        let drills = |p: &Pose| p.busy == Busy::Drill;
+        if on && (drills(&me.pose()) || r.others.iter().any(|(_, p)| drills(p))) {
+            let side = if me.at.distance(place.vault.door_at) < 4.0 { (me.at - place.vault.door_at).normalize_or_zero() } else { Vec2::Y };
+            let at = door + up(side * 0.6, 1.1);
+            sparks.spray(at, up(side, 0.5), Vec3::new(1.0, 0.7, 0.3) * 2.0, 3, 5.0, 0.8);
+            easel.lamp(at, Vec3::new(1.0, 0.75, 0.4), 500.0 * sparks.rng.range(0.5, 1.0), 7.0);
+        }
+    }
+
+    // The van that brought one here, and the gate it did not reach.
+    if let Some(a) = &place.approach {
+        let van = a.start + Vec2::new(2.75, 0.25);
+        let hood = up(van - Vec2::Y * 2.2, 1.4);
+        easel.put("van", Transform::from_translation(up(van, 0.0)).with_rotation(Quat::from_rotation_y(std::f32::consts::PI)), Paint::Own);
+        if near(focus, a.start, 4.0) && sparks.rng.chance(dt * 16.0) {
+            sparks.puff(hood, Vec3::splat(0.11), 1, 0.7);
+        }
+        if near(focus, a.gate, 6.0) {
+            easel.lamp(up(a.gate, 3.6), GANGS[crate::city::ruler(place.seed) as usize], 520.0, 13.0);
         }
     }
 
     // ---- The ways out ------------------------------------------------------------------------
     for e in place.exits.iter().filter(|e| near(focus, e.at, 9.0)) {
-        let van = e.at + Vec2::new(-2.75, 0.25);
-        easel.put("van", Transform::from_translation(up(van, 0.0)), Paint::Own);
         let calls = playing && me.busy == Busy::Leave && e.at.distance(me.at) < EXIT_METRES;
-        let glow = if calls { 1.4 + pulse } else { 0.7 + 0.3 * pulse };
-        easel.put_light("zone", Transform::from_translation(up(e.at, 0.05)).with_scale(Vec3::new(EXIT_METRES, 2.0, EXIT_METRES)), Paint::Light(WAY_OUT * glow));
-        easel.lamp(up(e.at, 1.6), WAY_OUT, 300.0 * glow, 9.0);
-        easel.lamp(up(van + Vec2::Y * 4.0, 0.9), Vec3::new(1.0, 0.95, 0.8), 350.0, 9.0);
+        let color = if e.way == Way::Van { NEXT_ONE } else { WAY_OUT };
+        // (A van nobody has a key for is hardly lit.)
+        let shut = playing && !me.leads(e.way);
+        let glow = if calls { 1.4 + pulse } else if shut { 0.30 } else { 0.7 + 0.3 * pulse };
+        easel.put_light("zone", Transform::from_translation(up(e.at, 0.05)).with_scale(Vec3::new(EXIT_METRES, 2.0, EXIT_METRES)), Paint::Light(color * glow));
+        easel.lamp(up(e.at, 1.6), color, 300.0 * glow, 9.0);
+        if e.way == Way::Van {
+            let van = e.at + Vec2::new(-2.75, 0.25);
+            easel.put("van", Transform::from_translation(up(van, 0.0)), Paint::Own);
+            easel.lamp(up(van + Vec2::Y * 4.0, 0.9), Vec3::new(1.0, 0.95, 0.8), 350.0, 9.0);
+        } else {
+            easel.put("manhole", Transform::from_translation(up(e.at, 0.0)), Paint::Own);
+            if sparks.rng.chance(dt * 6.0) {
+                sparks.puff(up(e.at, 0.2), Vec3::new(0.08, 0.11, 0.09), 1, 0.6);
+            }
+        }
         // A flare, and its smoke.
         let flare = up(e.at + Vec2::new(2.6, -2.2), 0.1);
-        easel.put_light("ball", Transform::from_translation(flare).with_scale(Vec3::splat(0.07)), Paint::Light(WAY_OUT * 6.0));
+        easel.put_light("ball", Transform::from_translation(flare).with_scale(Vec3::splat(0.07)), Paint::Light(color * 6.0));
         if sparks.rng.chance(dt * if calls { 26.0 } else { 9.0 }) {
-            sparks.puff(flare + Vec3::Y * 0.3, WAY_OUT * 0.16, 1, 0.6);
+            sparks.puff(flare + Vec3::Y * 0.3, color * 0.16, 1, 0.6);
         }
     }
 
@@ -401,7 +467,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
             _ => Stance::Stands,
         };
         let arm = (b.kind != Who_::Folk).then_some(b.arm);
-        person(easel, place, &dress(b), &Figure { at: b.at, yaw: b.yaw, walked: b.walked, stance, arm, bags: b.bags as usize, time: now });
+        person(easel, high(place, b.at), &dress(b), &Figure { at: b.at, yaw: b.yaw, walked: b.walked, stance, arm, bags: b.bags as usize, time: now });
         easel.sheer = 0.0;
         // Whoever is after somebody is easy to tell from whoever is not.
         if matches!(b.mood, Mood::Fights) && *k > 0.5 {
@@ -420,10 +486,10 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         }
         let stance = match (p.state, p.busy) {
             (State::Down, _) => Stance::Lies,
-            (_, Busy::Search(_) | Busy::Take(_) | Busy::Raise(_) | Busy::Heal) => Stance::Bent,
+            (_, Busy::Search(_) | Busy::Take(_) | Busy::Raise(_) | Busy::Heal | Busy::Job(_) | Busy::Drill) => Stance::Bent,
             _ => Stance::Stands,
         };
-        person(easel, place, &player(color, *id), &Figure { at: p.at, yaw: p.yaw, walked: p.walked, stance, arm: Some(p.arm), bags: p.bags as usize, time: now });
+        person(easel, high(place, p.at), &player(color, *id), &Figure { at: p.at, yaw: p.yaw, walked: p.walked, stance, arm: Some(p.arm), bags: p.bags as usize, time: now });
         // A ring under everyone's feet, to be found again in a crowd.
         easel.put_light("zone", Transform::from_translation(up(p.at, high(place, p.at) + 0.08)).with_scale(Vec3::new(0.70, 1.6, 0.70)), Paint::Light(color * if *id == room.me { 1.6 } else { 0.9 }));
         easel.lamp(up(p.at + ahead(p.yaw) * 1.2, 2.2), Vec3::new(1.0, 0.92, 0.82), 240.0, 8.0);
@@ -507,6 +573,10 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
             Fx::Level(_) => {
                 sparks.hoop(up(me.at, 0.2), Vec3::Y, Vec3::new(1.0, 0.8, 0.3) * 1.5, 3.0, 0.8);
                 sparks.burst(up(me.at, 1.2), Vec3::new(1.0, 0.8, 0.3), 26, 5.0);
+            }
+            Fx::Done => {
+                sparks.hoop(up(me.at, 0.2), Vec3::Y, WORK * 1.5, 4.0, 0.9);
+                sparks.burst(up(me.at, 1.2), WORK, 30, 6.0);
             }
             Fx::Healed | Fx::Raised => sparks.hoop(up(me.at, 0.3), Vec3::Y, Vec3::new(0.3, 1.0, 0.5), 1.6, 0.5),
             _ => {}
@@ -641,8 +711,20 @@ pub fn map_color(place: &Place, x: i32, y: i32) -> [u8; 4] {
         Tile::Square => [122, 110, 96, 255],
         Tile::Floor => [148, 132, 110, 255],
         Tile::Wall => [24, 25, 32, 255],
+        Tile::Door => [220, 60, 40, 255],
         Tile::Glass => [120, 170, 200, 255],
         Tile::Low | Tile::Cover => [84, 80, 80, 255],
     }
 }
 
+
+/// For the shelf of all games: somebody with full bags, the van, and what it was all for.
+pub fn portrait(easel: &mut Easel) {
+    crate::art::shapes(easel);
+    easel.put("van", Transform::from_xyz(-1.5, 0.0, -1.2).with_rotation(Quat::from_rotation_y(0.5)), Paint::Own);
+    let arm = Arm { rarity: Rarity::Legendary, ..Arm::plain(crate::items::RIFLE) };
+    person(easel, 0.0, &player(Vec3::new(1.0, 0.72, 0.25), 0), &Figure { at: Vec2::new(0.9, 0.9), yaw: 0.35, walked: 0.4, stance: Stance::Stands, arm: Some(arm), bags: 2, time: 0.0 });
+    for (at, rarity) in [(Vec3::new(2.3, 0.0, 0.3), Rarity::Rare), (Vec3::new(-0.6, 0.0, 1.9), Rarity::Exotic)] {
+        bag(easel, at, at.x, rarity.color() * 0.45 + 0.02, Some(rarity), 0.8);
+    }
+}

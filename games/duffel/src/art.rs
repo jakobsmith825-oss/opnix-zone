@@ -13,6 +13,8 @@ use oz_core::rng::Rng;
 use std::f32::consts::PI;
 
 const WOOD: Vec3 = Vec3::new(0.30, 0.17, 0.09);
+/// The walls of the vault.
+const FORT: Vec3 = Vec3::new(0.17, 0.20, 0.25);
 const DARK: Vec3 = Vec3::new(0.045, 0.045, 0.055);
 const STEEL: Vec3 = Vec3::new(0.32, 0.34, 0.37);
 const PAPER: Vec3 = Vec3::new(0.62, 0.60, 0.55);
@@ -95,6 +97,7 @@ fn floor_of(trade: Trade) -> (Surface, Vec3) {
         Trade::Flat => (Surface::Planks, v(0.38, 0.26, 0.17)),
         Trade::Office => (Surface::Fabric, v(0.20, 0.24, 0.28)),
         Trade::Guns => (Surface::Planks, v(0.24, 0.19, 0.14)),
+        Trade::Vault => (Surface::Marble, v(0.26, 0.29, 0.34)),
         Trade::Garage | Trade::Storage | Trade::Tower => (Surface::Concrete, v(0.27, 0.27, 0.27)),
     }
 }
@@ -140,8 +143,9 @@ pub fn city(easel: &mut Easel, place: &Place) {
                 if b.trade == Trade::Tower {
                     continue;
                 }
-                let tint = BRICKS[b.dice as usize % BRICKS.len()];
-                let kinds = [Surface::Brick, Surface::Plaster, Surface::Concrete, Surface::Brick];
+                let vault = b.trade == Trade::Vault;
+                let tint = if vault { FORT } else { BRICKS[b.dice as usize % BRICKS.len()] };
+                let kinds = if vault { [Surface::Panel; 4] } else { [Surface::Brick, Surface::Plaster, Surface::Concrete, Surface::Brick] };
                 for (x, y, w, h) in merged(place, x0, y0, |x, y| whose(x, y) == i as u16 && place.tile(x, y) == Tile::Wall) {
                     let (c, size) = metre(x, y, w, h);
                     s.of(kinds[b.dice as usize / 8 % 4]).block(up(c, WALL_HIGH * 0.5), up(size, WALL_HIGH), tint);
@@ -155,7 +159,7 @@ pub fn city(easel: &mut Easel, place: &Place) {
                 }
             }
             // The barricade around it all.
-            for (x, y, w, h) in merged(place, x0, y0, |x, y| whose(x, y) == u16::MAX && place.tile(x, y) == Tile::Wall) {
+            for (x, y, w, h) in merged(place, x0, y0, |x, y| whose(x, y) == u16::MAX && place.tile(x, y) == Tile::Wall && place.is_drawn(x, y)) {
                 let (c, size) = metre(x, y, w, h);
                 s.of(Surface::Concrete).block(up(c, 1.1), up(size, 2.2), v(0.25, 0.25, 0.26));
                 s.of(Surface::Chipped).block(up(c, 2.25), up(size * 0.96, 0.1), v(0.55, 0.38, 0.03));
@@ -216,7 +220,24 @@ pub fn city(easel: &mut Easel, place: &Place) {
 fn beyond(easel: &mut Easel, place: &Place, rng: &mut Rng) {
     const STREET_METRES: f32 = 5.0;
     const DEEP_METRES: f32 = 16.0;
-    let all = place.metres();
+    let all = place.town_metres();
+    if let Some(a) = &place.approach {
+        let long = place.metres() - all;
+        let mut s = Sculpt::new();
+        s.of(Surface::Turf).block(v(a.gate.x, -0.28, a.gate.y + long * 0.5 + 12.0), v(90.0, 0.4, long + 24.0), v(0.055, 0.075, 0.045));
+        for _ in 0..70 {
+            let side = if rng.chance(0.5) { 1.0 } else { -1.0 };
+            let r = rng.range(0.8, 2.0);
+            s.ball(v(a.gate.x + side * rng.range(16.0, 30.0), r * 0.4, a.gate.y + rng.range(26.0, long + 8.0)), v(r, r * 0.8, r), v(0.05, 0.10, 0.045));
+        }
+        // Over the gate: whose it is.
+        s.metal(Surface::Chipped);
+        for x in [-4.6, 4.6] {
+            s.block(v(a.gate.x + x, 2.4, a.gate.y - 0.7), v(0.5, 4.8, 0.5), STEEL);
+        }
+        s.plain().glow(2.2).block(v(a.gate.x, 4.7, a.gate.y - 0.7), v(9.4, 0.35, 0.4), crate::scene::GANGS[crate::city::ruler(place.seed) as usize]).plain();
+        easel.build(s);
+    }
     for (out, side) in [(Vec2::NEG_Y, Vec2::X), (Vec2::Y, Vec2::X), (Vec2::NEG_X, Vec2::Y), (Vec2::X, Vec2::Y)] {
         let edge = Vec2::splat(all * 0.5) + out * all * 0.5;
         let mut s = Sculpt::new();
@@ -226,6 +247,11 @@ fn beyond(easel: &mut Easel, place: &Place, rng: &mut Rng) {
         while u < all * 0.5 + 14.0 {
             let wide = rng.range(10.0, 17.0);
             let high = if out == Vec2::Y { rng.range(1.6, 2.6) } else { rng.range(4.5, 9.0) };
+            // (The road in goes through here.)
+            if out == Vec2::Y && place.approach.as_ref().is_some_and(|a| (edge.x + u + wide * 0.5 - a.gate.x).abs() < wide * 0.5 + 14.0) {
+                u += wide;
+                continue;
+            }
             let c = edge + out * (STREET_METRES + DEEP_METRES * 0.5) + side * (u + wide * 0.5);
             let tint = BRICKS[rng.below(BRICKS.len())] * 0.7;
             let mut s = Sculpt::new();
@@ -256,6 +282,16 @@ fn front(s: &mut Sculpt, b: &Building, rng: &mut Rng) {
     let yaw = b.front.x.atan2(b.front.y);
     s.at = Transform::from_translation(up(b.door, 0.0)).with_rotation(Quat::from_rotation_y(yaw));
     // (+Z is out into the street.)
+    if b.trade == Trade::Vault {
+        // No awning, no offers: a sign, and red lamps.
+        s.of(Surface::Panel).block(v(0.0, 2.75, 0.30), v(6.0, 0.8, 0.35), DARK).glow(3.0).block(v(0.0, 3.20, 0.34), v(6.0, 0.05, 0.12), light);
+        for x in [-2.6, 2.6] {
+            s.glow(4.0).block(v(x, 2.1, 0.22), v(0.14, 0.5, 0.1), v(1.0, 0.10, 0.05)).plain().of(Surface::Concrete).block(v(x, 0.45, 1.6), v(0.5, 0.9, 0.5), v(0.5, 0.36, 0.05));
+        }
+        s.plain();
+        s.at = Transform::IDENTITY;
+        return;
+    }
     s.of(Surface::Fabric);
     let stripes = !b.dice.is_multiple_of(3);
     for i in 0..8 {
@@ -280,7 +316,7 @@ pub fn roof(b: &Building) -> Sculpt {
     let mut s = Sculpt::new();
     let mut rng = Rng::new(b.dice as u64);
     let size = b.lot.size();
-    let tint = BRICKS[b.dice as usize % BRICKS.len()];
+    let tint = if b.trade == Trade::Vault { FORT } else { BRICKS[b.dice as usize % BRICKS.len()] };
     let top = b.high + 0.08;
     if b.trade == Trade::Tower {
         s.of(Surface::Panel).block(v(0.0, b.high * 0.5, 0.0), up(size, b.high), tint * 0.8);
@@ -492,6 +528,10 @@ fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
                 s.block_at(Transform::from_xyz(0.1, 1.55, 0.0).with_rotation(Quat::from_rotation_y(0.4)), v(0.8, 0.6, 0.8), tint * 1.2);
             }
         }
+        Kind::Strongbox => {
+            s.metal(Surface::Panel).block(v(0.0, 0.7, 0.0), v(1.45, 1.4, 0.95), v(0.34, 0.27, 0.12)).ring(v(0.0, 0.8, 0.50), Vec3::Z, 0.24, 0.04, v(0.8, 0.62, 0.2)).plain();
+            s.glow(3.0).block(v(0.0, 1.42, 0.3), v(1.2, 0.03, 0.06), v(1.0, 0.72, 0.2)).block(v(0.0, 1.42, -0.3), v(1.2, 0.03, 0.06), v(1.0, 0.72, 0.2)).plain();
+        }
         Kind::Safe => {
             s.metal(Surface::Grime).block(v(0.0, 0.6, 0.0), v(0.95, 1.2, 0.9), v(0.10, 0.11, 0.13)).ring(v(0.0, 0.7, 0.48), Vec3::Z, 0.16, 0.03, v(0.6, 0.45, 0.15)).glow(2.0).block(v(0.3, 1.0, 0.46), v(0.08, 0.04, 0.02), v(1.0, 0.2, 0.1)).plain();
         }
@@ -646,6 +686,68 @@ pub fn shapes(easel: &mut Easel) {
         }
         s.glow(3.0).block(v(0.0, 2.13, -0.4), v(0.9, 0.06, 0.16), v(0.2, 1.0, 0.5)).plain();
     });
+    // A steel door two metres wide, along X.
+    add("door", &|s| {
+        s.metal(Surface::Panel).block(v(0.0, 1.45, 0.0), v(2.0, 2.9, 0.7), v(0.42, 0.44, 0.47)).ring(v(0.0, 1.5, 0.38), Vec3::Z, 0.42, 0.06, v(0.75, 0.6, 0.2)).ring(v(0.0, 1.5, -0.38), Vec3::Z, 0.42, 0.06, v(0.75, 0.6, 0.2));
+        s.of(Surface::Chipped).block(v(0.0, 2.92, 0.0), v(2.0, 0.05, 0.72), v(0.55, 0.40, 0.04)).glow(4.0).block(v(0.0, 2.97, 0.0), v(0.5, 0.05, 0.16), v(1.0, 0.10, 0.05)).plain();
+    });
+    add("radio", &|s| {
+        s.of(Surface::Planks).block(v(0.0, 0.35, 0.0), v(0.9, 0.7, 0.6), WOOD).metal(Surface::Panel).block(v(0.0, 0.95, 0.0), v(0.8, 0.5, 0.4), v(0.12, 0.15, 0.12)).rod(v(0.3, 1.2, 0.0), v(0.45, 2.3, 0.0), 0.015, 0.008, STEEL);
+        s.glow(3.0).block(v(-0.18, 1.02, 0.21), v(0.3, 0.14, 0.02), v(1.0, 0.6, 0.2)).block(v(0.0, 1.21, 0.0), v(0.5, 0.02, 0.08), v(1.0, 0.25, 0.1)).plain();
+    });
+    add("case", &|s| {
+        s.of(Surface::Planks).block(v(0.0, 0.3, 0.0), v(1.0, 0.6, 0.8), WOOD * 0.8);
+        s.metal(Surface::Panel).block(v(0.0, 0.76, 0.0), v(0.8, 0.28, 0.5), STEEL).plain().block(v(0.0, 0.95, 0.0), v(0.26, 0.06, 0.05), DARK).glow(2.5).block(v(0.0, 0.91, 0.17), v(0.5, 0.015, 0.05), v(1.0, 0.55, 0.15)).plain();
+    });
+    add("locker", &|s| {
+        s.of(Surface::Chipped).block(v(0.0, 0.65, 0.0), v(1.1, 1.3, 0.7), v(0.10, 0.17, 0.22)).glow(2.5).block(v(0.0, 1.31, 0.0), v(0.7, 0.02, 0.08), v(1.0, 0.55, 0.15)).block(v(0.0, 1.31, 0.0), v(0.08, 0.02, 0.4), v(1.0, 0.55, 0.15)).plain();
+    });
+    add("key", &|s| {
+        s.metal(Surface::Plain).ring(v(-0.16, 0.0, 0.0), Vec3::Y, 0.13, 0.035, v(0.9, 0.72, 0.25)).rod(v(-0.03, 0.0, 0.0), v(0.36, 0.0, 0.0), 0.028, 0.028, v(0.9, 0.72, 0.25)).block(v(0.30, 0.0, 0.07), v(0.05, 0.04, 0.12), v(0.9, 0.72, 0.25)).block(v(0.20, 0.0, 0.06), v(0.05, 0.04, 0.09), v(0.9, 0.72, 0.25)).plain();
+    });
+    // An open manhole, its lid beside it.
+    add("manhole", &|s| {
+        s.of(Surface::Concrete).rod(v(0.0, 0.0, 0.0), v(0.0, 0.05, 0.0), 0.95, 0.95, v(0.20, 0.20, 0.21)).plain().rod(v(0.0, 0.04, 0.0), v(0.0, 0.065, 0.0), 0.68, 0.68, Vec3::splat(0.004));
+        s.metal(Surface::Grime).rod(v(1.45, 0.03, 0.4), v(1.45, 0.10, 0.4), 0.70, 0.70, v(0.13, 0.13, 0.14));
+        for x in [-0.22, 0.22] {
+            s.rod(v(x, 0.0, -0.55), v(x, 0.75, -0.62), 0.035, 0.035, v(0.6, 0.45, 0.06));
+        }
+        s.rod(v(-0.22, 0.74, -0.62), v(0.22, 0.74, -0.62), 0.035, 0.035, v(0.6, 0.45, 0.06)).plain();
+    });
+    // Forty metres of the road between two districts, along Z.
+    add("road", &|s| {
+        s.of(Surface::Turf).block(v(0.0, -0.30, 0.0), v(240.0, 0.4, 40.0), v(0.07, 0.085, 0.05));
+        s.wet(Surface::Asphalt).block(v(0.0, -0.2, 0.0), v(9.0, 0.4, 40.0), v(0.09, 0.09, 0.10)).plain();
+        for i in 0..8 {
+            s.block(v(0.0, 0.006, i as f32 * 5.0 - 18.0), v(0.14, 0.012, 2.4), v(0.42, 0.41, 0.36));
+        }
+        for z in [-20.0, 0.0] {
+            s.of(Surface::Planks).rod(v(7.5, 0.0, z), v(7.5, 7.0, z), 0.13, 0.10, WOOD * 0.6).block(v(7.5, 6.4, z), v(2.2, 0.12, 0.12), WOOD * 0.6).plain();
+            for x in [6.6, 8.4] {
+                s.rod(v(x, 6.5, z), v(x, 6.1, z + 10.0), 0.015, 0.015, DARK).rod(v(x, 6.1, z + 10.0), v(x, 6.5, z + 20.0), 0.015, 0.015, DARK);
+            }
+        }
+        for (x, z, r) in [(-9.0, 5.0, 1.1), (12.0, -9.0, 1.5), (-14.0, -13.0, 1.7), (16.0, 12.0, 1.2), (-19.0, 14.0, 2.0)] {
+            s.of(Surface::Turf).ball(v(x, r * 0.5, z), v(r, r * 0.8, r), v(0.05, 0.09, 0.045));
+        }
+    });
+    // The next district, from outside.
+    add("skyline", &|s| {
+        let mut rng = Rng::new(5);
+        for i in 0..34 {
+            let x = (i as f32 - 16.5) * 7.5 + rng.range(-2.0, 2.0);
+            let (wide, high, z) = (rng.range(6.0, 10.0), rng.range(9.0, 26.0) * (1.25 - (x / 150.0).abs()), rng.range(0.0, 26.0));
+            if x.abs() < 6.0 {
+                continue;
+            }
+            s.plain().block(v(x, high * 0.5, z), v(wide, high, 9.0), v(0.035, 0.04, 0.06));
+            for _ in 0..(high * wide * 0.10) as usize {
+                let (a, b) = (rng.range(-0.42, 0.42) * wide, rng.range(0.08, 0.94) * high);
+                s.glow(rng.range(1.0, 2.4)).block(v(x + a, b, z - 4.52), v(0.7, 0.8, 0.04), if rng.chance(0.7) { v(1.0, 0.66, 0.30) } else { v(0.45, 0.70, 1.0) });
+            }
+        }
+        s.plain();
+    });
     add("bench", &|s| {
         s.of(Surface::Planks).block(v(0.0, -0.12, 0.0), v(3.4, 0.24, 1.9), WOOD * 0.8);
         s.of(Surface::Concrete).block(v(0.0, -1.0, 0.0), v(24.0, 0.2, 24.0), v(0.10, 0.10, 0.11));
@@ -739,7 +841,7 @@ pub fn two_hands(n: u8) -> bool {
 /// The color of the hint over something to look through.
 pub fn hint(find: Find) -> Vec3 {
     match find {
-        Find::Safe | Find::Bag => v(1.0, 0.75, 0.25),
+        Find::Safe | Find::Bag | Find::Strongbox => v(1.0, 0.75, 0.25),
         Find::GunCase | Find::Crate => v(0.55, 0.85, 1.0),
         _ => v(0.85, 0.88, 0.92),
     }

@@ -2,7 +2,9 @@
 
 use crate::{
     city::{Loot, Mood, News},
+    place::Way,
     items::{Load, Rarity, gun},
+    ride::{self, Cue},
     round::Round,
     scene::Scene,
     shots::{Fire, Hit, Who},
@@ -71,6 +73,10 @@ sounds! {
     // Somebody who only wanted a coffee.
     SCREAM: 0.8, 0.45, 1.0, |m| m.each(0.0, |t, n| { let p = TAU * (720.0 * t + 300.0 * t * t - 520.0 * t * t * t) + 0.9 * (TAU * 7.0 * t).sin(); (p.sin() + 0.5 * (2.0 * p).sin() + 0.25 * (3.0 * p).sin() + n * 0.25) * 0.24 * (t * 30.0).min(1.0) * (1.0 - t / 0.78).max(0.0) });
     GRUNT: 0.4, 0.3, 0.6, |m| m.each(0.0, |t, n| { let p = TAU * (150.0 * t - 90.0 * t * t); ((p.sin() + 0.7 * (2.0 * p).sin() + 0.4 * (3.0 * p).sin() + n * 0.5) * 1.4).tanh() * 0.36 * (t * 50.0).min(1.0) * (-t * 9.0).exp() });
+    // Steel on steel, and the engine of a van that has had enough.
+    DRILL: 1.0, 0.3, 0.5, |m| { m.each(0.0, |t, n| { let p = TAU * (310.0 + 30.0 * (TAU * 9.0 * t).sin()) * t; ((p.sin() + 0.6 * (2.7 * p).sin() + n * 0.8) * 1.6).tanh() * 0.26 * (t * 20.0).min(1.0) * ((1.0 - t) * 12.0).min(1.0) }); };
+    COUGH: 0.7, 0.35, 0.7, |m| for at in [0.0, 0.16, 0.38] { m.sweep(at, |t| 0.7 * (-t * 17.0).exp(), |t| 420.0 - 500.0 * t, 0.7); m.strike(at, 0.5, &[(68.0, 1.0, 18.0), (131.0, 0.5, 22.0)]); };
+    CLONK: 0.6, 0.35, 0.7, |m| { m.strike(0.0, 0.6, &[(120.0, 0.9, 16.0), (310.0, 0.5, 20.0), (840.0, 0.25, 30.0)]); m.sweep(0.02, |t| 0.3 * (-t * 14.0).exp(), |_| 900.0, 0.6); };
     MOVE: 0.06, 0.2, 0.3, |m| m.strike(0.0, 0.18, &[(900.0, 0.7, 70.0), (1800.0, 0.2, 90.0)]);
     ACCEPT: 0.25, 0.3, 0.5, |m| { m.strike(0.0, 0.3, &[(520.0, 0.7, 40.0), (1480.0, 0.3, 60.0)]); m.bell(0.03, semis(-5.0), 0.14, 14.0); };
     BACK: 0.2, 0.3, 0.4, |m| m.strike(0.0, 0.3, &[(330.0, 0.7, 40.0), (820.0, 0.3, 60.0)]);
@@ -157,6 +163,21 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
         speaker.hum(TOWN, 0.25, 1.0);
         return;
     }
+    if r.city.ride > 0.0 {
+        (speaker.song, speaker.drive) = (1, 0.5);
+        speaker.hum(ENGINE, ride::engine(r.rode) * 0.9, 1.0 + 0.9 * ride::engine(r.rode));
+        for cue in ride::cues(r.rode_before, r.rode) {
+            let (sound, volume, rumble) = match cue {
+                Cue::Go => (S::HORN, 0.5, 0.4),
+                Cue::Cough => (S::COUGH, 0.9, 0.6),
+                Cue::Bang => (S::BOOM, 0.6, 0.9),
+                Cue::Door => (S::CLONK, 0.8, 0.2),
+            };
+            speaker.play_as(sound as usize, volume, 1.0);
+            shakes.0.push((rumble, 0.2));
+        }
+        return;
+    }
     let ground = |p: Vec2| Vec3::new(p.x, 1.0, p.y);
     let fought = r.city.bodies.iter().any(|b| b.mood == Mood::Fights && b.at.distance(me.at) < 26.0);
     let leaves = me.busy == Busy::Leave;
@@ -164,7 +185,7 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
     speaker.song = if m.hot > 0.0 || r.city.time > crate::city::LOCKDOWN_SECONDS - 180.0 { 2 } else { 1 };
     speaker.drive = if m.hot > 0.0 { 1.0 } else { 0.3 };
     speaker.hum(TOWN, 0.55, 1.0);
-    let van = r.place.exits.iter().map(|e| e.at.distance(me.at)).fold(f32::MAX, f32::min);
+    let van = r.place.exits.iter().filter(|e| e.way == Way::Van).map(|e| e.at.distance(me.at)).fold(f32::MAX, f32::min);
     speaker.hum(ENGINE, (1.0 - van / 22.0).max(0.0).powi(2) * 0.5, if leaves { 1.0 + me.done * 0.6 } else { 1.0 });
     let health = me.health / me.perks.health;
     speaker.hum(HEART, if me.state == State::Gone { 0.0 } else { ((0.35 - health) * 3.0).clamp(0.0, 1.0) }, 1.1 + (0.35 - health).max(0.0));
@@ -189,6 +210,8 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             News::Shatter(tile) => speaker.at(S::GLASS as usize, ground(r.place.middle_of(*tile as usize)), 0.6, 0.9 + (tile % 7) as f32 * 0.04),
             News::Died { who, at, kind: Some(kind), .. } if *who != Who::Player(room.me) => speaker.at(if *kind == crate::city::Kind::Folk { S::SCREAM } else { S::GRUNT } as usize, ground(*at), 0.8, 0.85 + (at.x.fract() * 0.3).abs()),
             News::Hunt => speaker.play_as(S::ALARM as usize, 0.7, 1.0),
+            News::Alarm => speaker.at(S::ALARM as usize, ground(r.place.vault.door_at), 1.2, 1.5),
+            News::Step => speaker.play_as(S::FINE as usize, 0.7, 1.0),
             News::Gone(at) => speaker.at(S::AWAY as usize, ground(*at), 0.8, 1.0),
             _ => {}
         }
@@ -232,17 +255,28 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::Found(Loot::Ammo) => (S::AMMO, 0.8, 1.0),
             Fx::Found(Loot::Medkit) => (S::RUSTLE, 0.9, 1.2),
             Fx::Found(Loot::Goods(_)) => (S::COINS, 0.7, 1.0),
+            Fx::Found(Loot::Key) => (S::GOLD, 0.8, 1.2),
+            Fx::Laid(_) => (S::RUSTLE, 0.9, 0.8),
+            Fx::Picks => (S::MOVE, 0.8, 1.0),
+            Fx::Drills => (S::CLONK, 0.8, 1.0),
+            Fx::Done => (S::LEVEL, 1.0, 1.1),
+            Fx::Onward(_) => (S::AWAY, 0.9, 1.0),
             Fx::Found(Loot::Nothing) => (S::RUSTLE, 0.5, 0.8),
             Fx::Full | Fx::Worn(_) => (S::DENY, 1.0, 1.0),
             Fx::Healed | Fx::Raised => (S::HEALED, 0.8, 1.0),
             Fx::Level(_) => (S::LEVEL, 0.9, 1.0),
+            Fx::Calls if me.at_exit(&r.place).is_some_and(|i| r.place.exits[i].way == Way::Sewer) => (S::CLONK, 0.8, 1.0),
             Fx::Calls => (S::HORN, 0.8, 1.0),
-            Fx::Out => (S::AWAY, 1.0, 1.0),
+            Fx::Out => (S::CLONK, 1.0, 0.8),
             Fx::Dead | Fx::Falls => (S::DEAD, 1.0, 1.0),
             Fx::Step(runs) => (S::STEP, if *runs { 0.42 } else { 0.22 }, 0.92 + (me.walked * 0.37).fract() * 0.16),
             Fx::Xp(_) | Fx::Fire(_) => continue,
         };
         speaker.play_as(sound as usize, volume, pitch);
+    }
+    if me.busy == Busy::Drill && (me.done * me.needs).fract() < dt {
+        speaker.play_as(S::DRILL as usize, 0.8, 0.95 + me.done * 0.25);
+        shakes.0.push((0.3, 0.5));
     }
     // Hands in a drawer.
     if matches!(me.busy, Busy::Search(_)) && (me.done * 6.0).fract() < dt * 3.0 {
