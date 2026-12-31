@@ -97,6 +97,32 @@ impl Built {
     }
 }
 
+impl Built {
+    /// One that lies on the ground however that goes up and down, across it as well.
+    fn draped(&mut self, r: &Ribbon, c: &Chunk) {
+        /// Metres along one piece of it.
+        const PIECE: f32 = 1.0;
+        let corner = c.corner();
+        let flat = |i: usize| (r.points[(i + 1).min(r.points.len() - 1)] - r.points[i.max(1) - 1]).with_y(0.0).normalize_or_zero();
+        for i in 0..r.points.len() - 1 {
+            let (p, q) = (r.points[i], r.points[i + 1]);
+            let many = (p.distance(q) / PIECE).ceil().max(1.0) as usize;
+            // Its edge at so much of the way, so far to one side.
+            let at = |k: usize, side: f32| {
+                let t = k as f32 / many as f32;
+                let d = flat(i).lerp(flat(i + 1), t);
+                let v = p.lerp(q, t) + Vec3::new(-d.z, 0.0, d.x) * side * r.half;
+                Vec3::new(v.x, c.height(v.x, v.z) + r.lift, v.z) - corner
+            };
+            for k in 0..many {
+                let tint = |v: Vec3| 0.82 + 0.34 * (0.5 + 0.5 * fbm(5, (v.x + corner.x) / 7.0, (v.z + corner.z) / 7.0, 2));
+                let (t0, t1) = (tint(at(k, 0.0)), tint(at(k + 1, 0.0)));
+                for (from, to) in [(-1.0, 0.0), (0.0, 1.0)] { quad(self.of(r.paint), [at(k, from), at(k, to), at(k + 1, to), at(k + 1, from)], r.paint, [t0, t1]) }
+            }
+        }
+    }
+}
+
 /// The skin of a solid that is wrapped round these points, however small it is.
 pub fn wrapped(points: &[Vec3]) -> Vec<[Vec3; 3]> {
     // What is as large as a bean is wrapped as if it were as large as a crate: tiny faces get lost else.
@@ -139,7 +165,7 @@ pub fn ground(c: &Chunk) -> Built {
         }
     }
     for r in &c.ribbons {
-        b.ribbon(r, corner);
+        if r.line || r.half < 1.0 { b.ribbon(r, corner) } else { b.draped(r, c) }
     }
     b
 }

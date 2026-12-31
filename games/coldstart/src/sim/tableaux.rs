@@ -1,7 +1,7 @@
 //! Places that tell something without a word, or with very few: a queue before a shut door, a cake with
 //! one candle lit, four deck chairs turned to where the sun was. Every land has its own.
 
-use super::{chunk::{Chunk, Hold, Holds, Lamp, Layer, Station}, world::{CHUNK, Land, REGION, World, middle_of}};
+use super::{build::Sort, chunk::{Chunk, Hold, Holds, Lamp, Layer, Station}, make::{KERB, KERB_TALL, Ways}, world::{CHUNK, Land, REGION, ROAD_HALF, World, middle_of}};
 use crate::data::{bodies::{self, Stance}, foes::Kind, stuff::Rare};
 use glam::{IVec2, Quat, Vec2, Vec3};
 use oz_core::{model::{Anim, BlockModel, Paint as P, Part, Shape}, rng::Rng, strokes};
@@ -41,6 +41,14 @@ pub fn letters(words: &str, paint: P, high: f32, thick: f32) -> BlockModel {
 
 fn b() -> BlockModel { BlockModel::new() }
 
+/// How high what one stands on out of doors is: the ground, or the pavement on it.
+fn footing(c: &Chunk, x: f32, z: f32) -> f32 {
+    let w = c.corner();
+    let kerb = ROAD_HALF + 0.2..KERB;
+    let edge = x.min(z).min(CHUNK - x).min(CHUNK - z);
+    c.height(w.x + x, w.z + z) + if c.land.urban() && kerb.contains(&edge) { KERB_TALL } else { 0.0 }
+}
+
 /// A place in a chunk to put one in: everything is given from its middle, -z being ahead.
 struct Set<'a> {
     c: &'a mut Chunk,
@@ -58,8 +66,7 @@ impl Set<'_> {
     fn lay(&self, p: Vec3) -> Vec3 {
         let q = self.to(p);
         if self.layer == usize::MAX { return q }
-        let w = self.c.corner();
-        if self.c.layers[self.layer].reach < 30.0 { q } else { Vec3::new(q.x, self.c.height(q.x + w.x, q.z + w.z).max(q.y - p.y - 0.7) + p.y, q.z) }
+        if self.c.layers[self.layer].reach < 30.0 { q } else { Vec3::new(q.x, footing(self.c, q.x, q.z).max(q.y - p.y - 0.7) + p.y, q.z) }
     }
     fn put(&mut self, m: &BlockModel, p: [f32; 3], yaw: f32) {
         let at = self.lay(Vec3::from(p));
@@ -102,7 +109,7 @@ impl Set<'_> {
     }
     fn page(&mut self, p: [f32; 3]) {
         let at = self.lay(Vec3::from(p)) + self.c.corner();
-        let n = self.rng.below(1 << 15) as u16;
+        let n = page_anywhere(self.rng);
         self.c.pages.push((at, n));
     }
     fn does(&mut self, s: Station, p: [f32; 3]) {
@@ -157,7 +164,11 @@ impl Out {
     /// It belongs in a street, out in the country, or anywhere.
     fn fits(self, l: Land) -> bool {
         use Out::*;
-        match self { Queue | BusStop | Protest | Booth | Phone => l.urban(), Wedding | Piano | Boat | Bulbs | OneApart | Sunset => !l.urban(), Swing | Laundry => l != Land::City, _ => true }
+        match self { Queue | BusStop | Protest | Booth | Phone | Roadblock | Crash | ChalkSun => l.urban(), Wedding | Piano | Boat | Bulbs | OneApart | Sunset => !l.urban(), Swing | Laundry => l != Land::City, _ => true }
+    }
+    /// Where in a town it is: a car that ran into something is on the street, and those who wait for a bus beside it.
+    fn spot(self) -> Spot {
+        match self { Out::Roadblock | Out::Crash => Spot::Street, Out::BusStop => Spot::Pavement, _ => Spot::Yard }
     }
     /// The room it needs round its middle.
     fn room(self) -> f32 {
@@ -165,6 +176,10 @@ impl Out {
         match self { Queue | School | Wedding | ThisWay | Roadblock => 3.6, Phone | Dog | Chess | Piano | Boat | Dancers => 2.0, _ => 2.8 }
     }
 }
+
+/// Which part of a chunk a scene is in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Spot { Street, Pavement, Yard }
 
 fn outside(s: &mut Set, what: Out) {
     use bodies::{dances, holds, kneels, lies, looks_up, reaches, sits, slumps, stands};
@@ -174,7 +189,7 @@ fn outside(s: &mut Set, what: Out) {
             s.hard([0.0, 0.0, -3.0], [1.3, 0.2], 2.6);
             for i in 0..5 { let x = 0.5 + s.rng.range(-0.12, 0.12); if i == 3 { s.child(&stands(), [x, 0.0, -2.2 + i as f32 * 0.95], 0.1) } else { s.husk(&if i == 4 { looks_up() } else { stands() }, [x, 0.0, -2.2 + i as f32 * 0.95], s.yaw * 0.0 + 0.06) } }
             s.suitcase([1.05, 0.0, 1.5], 0.3);
-            s.hold([1.05, 0.5, 1.5], Holds::Trunk, Rare::Plain);
+            s.hold([1.05, 0.5, 1.5], Holds::Bag, Rare::Plain);
             s.lamp([0.5, 2.2, -2.5], [1.0, 0.2, 0.14], 0.45, 8.0, true);
         }
         Out::BusStop => {
@@ -206,8 +221,11 @@ fn outside(s: &mut Set, what: Out) {
             s.put(&b().cylinder(P::Rose, [0.0, 0.07, 0.0], [0.42, 0.14, 0.42]).cylinder(P::Cream, [0.0, 0.17, 0.0], [0.3, 0.07, 0.3]), [0.0, 0.77, 0.0], 0.0);
             s.candle([0.0, 0.97, 0.0]);
             for i in 0..6 { let a = i as f32; s.put(&b().cone([P::Coral, P::Teal, P::Mustard][i % 3], [0.0, 0.0, 0.0], [0.12, 0.2, 0.12]), [(a * 0.35) - 0.88, 0.86, if i % 2 == 0 { 0.3 } else { -0.3 }], 0.0) }
-            for i in 0..9 { let x = i as f32 * 0.4 - 1.6; s.put(&b().cone([P::Coral, P::Mustard, P::Teal, P::Cream][i % 4], [0.0, 0.0, 0.0], [0.2, 0.24, 0.02]).rotated([180.0, 0.0, 0.0]), [x, 2.3 - 0.25 * (1.0 - (x / 1.6).powi(2)), -1.3], 0.0) }
-            s.put(&b().cube(P::Wood, [-1.75, 1.2, 0.0], [0.06, 2.4, 0.06]).cube(P::Wood, [1.75, 1.2, 0.0], [0.06, 2.4, 0.06]).segment(P::Linen, [-1.75, 2.38, 0.0], [1.75, 2.38, 0.0], 0.02), [0.0, 0.0, -1.3], 0.0);
+            // Flags on a string that hangs through.
+            let hangs = |x: f32| 2.36 - 0.25 * (1.0 - (x / 1.75_f32).powi(2));
+            for i in 0..9 { let x = i as f32 * 0.4 - 1.6; s.put(&b().cone([P::Coral, P::Mustard, P::Teal, P::Cream][i % 4], [0.0, 0.0, 0.0], [0.2, 0.24, 0.02]).rotated([180.0, 0.0, 0.0]), [x, hangs(x) - 0.11, -1.3], 0.0) }
+            s.put(&b().cube(P::Wood, [-1.75, 1.2, 0.0], [0.06, 2.4, 0.06]).cube(P::Wood, [1.75, 1.2, 0.0], [0.06, 2.4, 0.06]), [0.0, 0.0, -1.3], 0.0);
+            for i in 0..7 { let (x, to) = (i as f32 * 0.5 - 1.75, i as f32 * 0.5 - 1.25); s.put(&b().segment(P::Linen, [x, hangs(x), 0.0], [to, hangs(to), 0.0], 0.02), [0.0, 0.0, -1.3], 0.0) }
             s.lamp([0.0, 1.3, 0.0], [1.0, 0.62, 0.26], 0.6, 8.0, true);
             s.page([0.7, 0.8, 0.1]);
         }
@@ -236,7 +254,7 @@ fn outside(s: &mut Set, what: Out) {
             for i in 0..7 { let x = i as f32 * 0.62 - 1.9; s.put(&b().shard(P::Canvas, [0.0, 0.14, 0.0], [0.75, 0.32, 0.42]).shard(P::Canvas, [0.3, 0.4, 0.0], [0.72, 0.3, 0.4]), [x, 0.0, -1.0], 0.0) }
             s.hard([0.0, 0.0, -1.0], [2.2, 0.25], 0.65);
             s.put(&b().cube(P::Mustard, [0.0, 0.95, 0.0], [3.4, 0.16, 0.08]).cube(P::Dark, [-0.9, 0.95, 0.0], [0.35, 0.165, 0.09]).cube(P::Dark, [0.3, 0.95, 0.0], [0.35, 0.165, 0.09]).cube(P::Dark, [1.4, 0.95, 0.0], [0.35, 0.165, 0.09]).cube(P::Concrete, [-1.7, 0.5, 0.0], [0.3, 1.0, 0.3]), [2.4, 0.0, 0.8], 0.5);
-            s.put(&b().cube(P::Cream, [0.0, 1.5, 0.0], [2.1, 0.9, 0.05]).cube(P::Iron, [-0.8, 0.6, -0.04], [0.06, 1.2, 0.06]).cube(P::Iron, [0.8, 0.6, -0.04], [0.06, 1.2, 0.06]).merged(&letters("CURFEW", P::Coral, 0.26, 0.045), [0.0, 1.7, 0.03]).merged(&letters("GO HOME. IF ANY.", P::Dark, 0.12, 0.02), [0.0, 1.32, 0.03]), [-1.2, 0.0, 0.4], 0.0);
+            s.put(&b().cube(P::Cream, [0.0, 1.5, 0.0], [2.1, 0.9, 0.05]).cube(P::Iron, [-0.8, 0.6, -0.04], [0.06, 1.2, 0.06]).cube(P::Iron, [0.8, 0.6, -0.04], [0.06, 1.2, 0.06]).cube(P::Red, [0.0, 2.02, 0.0], [0.2, 0.14, 0.12]).merged(&letters("CURFEW", P::Coral, 0.26, 0.045), [0.0, 1.7, 0.03]).merged(&letters("GO HOME. IF ANY.", P::Dark, 0.12, 0.02), [0.0, 1.32, 0.03]), [-1.2, 0.0, 0.4], 0.0);
             let w = bodies::of(Kind::Warden, 0);
             let mut dark = w;
             for l in &mut dark.limbs { for p in &mut l.model.parts { if p.paint.unlit() { p.paint = P::Dark } } }
@@ -254,7 +272,7 @@ fn outside(s: &mut Set, what: Out) {
             s.put(&bear(), [p.x + 0.4, 0.0, p.y + 0.3], 2.0);
             s.suitcase([1.8, -0.12, 1.4], 1.0);
             s.suitcase([2.4, -0.1, -0.4], 2.4);
-            s.hold([1.8, 0.4, 1.4], Holds::Trunk, Rare::Plain);
+            s.hold([1.8, 0.4, 1.4], Holds::Bag, Rare::Plain);
             s.lamp([-0.6, 0.8, -3.0], [1.0, 0.75, 0.4], 0.5, 9.0, true);
         }
         Out::OneApart => {
@@ -266,7 +284,7 @@ fn outside(s: &mut Set, what: Out) {
             s.put(&chair(P::Oak), [-0.3, 0.0, -3.1], 0.1);
             s.one(&sits().set(bodies::man::HEAD, -0.5, 0.0, 0.0), [-0.3, 0.0, -3.1], 0.1);
             s.does(Station::Guitar, [1.4, 0.6, 0.3]);
-            s.put(&b().cube(P::Oak, [0.0, 0.34, 0.0], [0.36, 0.4, 0.1]).cube(P::Oak, [0.0, 0.6, 0.0], [0.27, 0.24, 0.1]).cube(P::Walnut, [0.0, 0.94, 0.0], [0.06, 0.6, 0.04]), [1.4, 0.0, 0.3], 1.0);
+            s.put(&b().cube(P::Iron, [0.0, 0.08, 0.0], [0.24, 0.16, 0.26]).cube(P::Oak, [0.0, 0.34, 0.0], [0.36, 0.4, 0.1]).cube(P::Oak, [0.0, 0.6, 0.0], [0.27, 0.24, 0.1]).cube(P::Walnut, [0.0, 0.94, 0.0], [0.06, 0.6, 0.04]), [1.4, 0.0, 0.3], 1.0);
             s.page([-0.8, 0.05, -2.9]);
             s.lamp([0.0, 0.4, 0.0], [1.0, 0.36, 0.12], 0.25, 6.0, true);
         }
@@ -326,7 +344,7 @@ fn outside(s: &mut Set, what: Out) {
             s.hard([0.0, 0.0, 0.45], [0.5, 0.05], 2.4);
             s.one(&slumps(), [0.75, 0.0, 0.1], 0.5);
             s.lamp([0.0, 2.1, -0.2], [1.0, 0.72, 0.45], 0.7, 9.0, true);
-            s.page([0.0, 1.0, 0.1]);
+            s.page([0.0, 0.03, 0.05]);
         }
         Out::Dog => {
             s.put(&b().shard(P::Mud, [0.0, 0.05, 0.0], [1.0, 0.4, 0.8]).segment(P::Wood, [0.0, 0.0, -0.6], [0.0, 0.8, -0.6], 0.06).segment(P::Wood, [-0.25, 0.55, -0.6], [0.25, 0.55, -0.6], 0.06).merged(&letters("GOOD BOY", P::Cream, 0.09, 0.016), [0.0, 0.72, -0.55]).shard(P::Coral, [0.3, 0.26, 0.1], [0.12, 0.12, 0.12]), [0.0, 0.0, 0.0], 0.0);
@@ -356,12 +374,12 @@ fn outside(s: &mut Set, what: Out) {
             for i in 0..4 { let p = s.paint(); let (x, z) = (s.rng.range(-0.8, 0.8), i as f32 * 1.35 - 1.2); let t = s.rng.range(-0.4, 0.4); s.put(&pram(p), [x, 0.0, z], PI + t); if i % 2 == 0 { s.husk(&stands().set(bodies::man::ARM_L, 0.8, 0.0, 0.0).set(bodies::man::ARM_R, 0.8, 0.0, 0.0), [x, 0.0, z + 0.85], 0.0) } }
             s.suitcase([1.5, 0.0, 0.2], 0.6);
             s.suitcase([1.8, 0.0, 1.6], 1.9);
-            s.hold([1.8, 0.5, 1.6], Holds::Trunk, Rare::Plain);
+            s.hold([1.8, 0.5, 1.6], Holds::Bag, Rare::Plain);
         }
         Out::Bulbs => {
-            s.put(&b().segment(P::Wood, [0.0, 0.0, 0.0], [0.1, 1.9, 0.0], 0.34).segment(P::Wood, [0.1, 1.8, 0.0], [1.1, 3.2, 0.3], 0.16).segment(P::Wood, [0.1, 1.7, 0.0], [-0.9, 3.0, -0.3], 0.18).segment(P::Wood, [0.1, 1.9, 0.0], [0.2, 3.6, -0.7], 0.14).segment(P::Wood, [0.1, 1.9, 0.0], [-0.1, 3.4, 0.9], 0.14), [0.0, 0.0, 0.0], 0.0);
+            s.put(&b().segment(P::Wood, [0.0, 0.0, 0.0], [0.1, 1.9, 0.0], 0.34).segment(P::Wood, [0.1, 1.8, 0.0], [1.1, 3.2, 0.3], 0.16).segment(P::Wood, [0.1, 1.7, 0.0], [-0.9, 3.0, -0.3], 0.18).segment(P::Wood, [0.1, 1.9, 0.0], [0.2, 3.6, -0.7], 0.14).segment(P::Wood, [0.1, 1.9, 0.0], [-0.1, 3.4, 0.9], 0.14).segment(P::Wood, [0.1, 1.8, 0.0], [0.1, 3.5, 0.0], 0.12), [0.0, 0.0, 0.0], 0.0);
             s.hard([0.0, 0.0, 0.0], [0.2, 0.2], 3.0);
-            for i in 0..18 { let a = i as f32 * 2.4; let r = 0.4 + 0.9 * (i as f32 / 18.0); let y = 2.9 - (i % 5) as f32 * 0.28; s.put(&b().segment(P::Dark, [0.0, 0.0, 0.0], [0.0, 0.5, 0.0], 0.012).shard([P::Glow, P::Glow, P::Rose, P::Aether][i % 4], [0.0, -0.04, 0.0], [0.09, 0.13, 0.09]), [a.cos() * r, y, a.sin() * r], 0.0) }
+            for i in 0..18 { let a = i as f32 * 2.4; let r = 0.4 + 0.9 * (i as f32 / 18.0); let y = 2.9 - (i % 5) as f32 * 0.28; s.put(&b().segment(P::Dark, [0.0, 0.0, 0.0], [0.1 - a.cos() * r, 3.4 - y, -a.sin() * r], 0.012).shard([P::Glow, P::Glow, P::Rose, P::Aether][i % 4], [0.0, -0.04, 0.0], [0.09, 0.13, 0.09]), [a.cos() * r, y, a.sin() * r], 0.0) }
             s.sign("STILL HERE", [1.5, 0.0, 0.6], 0.3, P::Oak, P::Cream);
             s.put(&b().cube(P::Coral, [0.0, 0.3, 0.0], [0.8, 0.55, 0.5]).cube(P::Iron, [0.0, 0.6, 0.0], [0.84, 0.05, 0.54]).segment(P::Dark, [0.0, 0.4, 0.3], [1.2, 0.02, 0.5], 0.03), [-1.5, 0.0, -0.4], 0.2);
             s.lamp([0.0, 2.6, 0.4], [1.0, 0.7, 0.36], 0.9, 14.0, false);
@@ -398,7 +416,8 @@ fn outside(s: &mut Set, what: Out) {
             s.one(&dances(), [0.0, 0.0, -0.26], PI);
             s.put(&b().cube(P::Walnut, [0.0, 0.4, 0.0], [0.6, 0.8, 0.45]).cylinder(P::Dark, [0.0, 0.82, 0.0], [0.38, 0.03, 0.38]).cone(P::Gold, [0.1, 1.2, 0.1], [0.5, 0.5, 0.5]).rotated([150.0, 0.0, 20.0]), [1.5, 0.0, -0.6], 0.5);
             for i in 0..8 { let a = i as f32 / 8.0 * TAU; s.candle([a.cos() * 1.5, 0.0, a.sin() * 1.5]) }
-            s.lamp([0.0, 1.0, 0.0], [1.0, 0.6, 0.3], 0.5, 8.0, true);
+            // By its candles, not in those who dance.
+            s.lamp([1.0, 0.6, 1.0], [1.0, 0.6, 0.3], 0.5, 8.0, true);
         }
     }
     let _ = lies;
@@ -432,7 +451,8 @@ fn indoors(s: &mut Set, what: In) {
         In::Crib => {
             let mut m = b().cube(P::Cream, [0.0, 0.35, 0.0], [0.6, 0.06, 1.0]).cube(P::Haze, [0.0, 0.42, 0.0], [0.54, 0.08, 0.94]);
             for i in 0..7 { let z = i as f32 * 0.16 - 0.48; m = m.cube(P::Cream, [-0.3, 0.55, z], [0.025, 0.5, 0.025]).cube(P::Cream, [0.3, 0.55, z], [0.025, 0.5, 0.025]) }
-            s.put(&m.cube(P::Cream, [-0.3, 0.82, 0.0], [0.04, 0.04, 1.02]).cube(P::Cream, [0.3, 0.82, 0.0], [0.04, 0.04, 1.02]).segment(P::Iron, [0.0, 0.8, 0.5], [0.0, 1.5, 0.45], 0.02).segment(P::Iron, [0.0, 1.5, 0.45], [0.0, 1.5, 0.0], 0.02).shard(P::Mustard, [0.0, 1.25, 0.0], [0.13, 0.13, 0.13]).segment(P::Linen, [0.0, 1.5, 0.0], [0.0, 1.3, 0.0], 0.006).shard(P::Aether, [0.15, 1.3, 0.1], [0.05, 0.05, 0.05]).shard(P::Aether, [-0.14, 1.34, -0.1], [0.05, 0.05, 0.05]), [0.0, 0.0, 0.0], 0.0);
+            for (x, z) in [(-0.3, -0.5), (0.3, -0.5), (-0.3, 0.5), (0.3, 0.5)] { m = m.cube(P::Cream, [x, 0.41, z], [0.05, 0.82, 0.05]) }
+            s.put(&m.cube(P::Cream, [0.0, 0.82, 0.5], [0.6, 0.04, 0.04]).cube(P::Cream, [-0.3, 0.82, 0.0], [0.04, 0.04, 1.02]).cube(P::Cream, [0.3, 0.82, 0.0], [0.04, 0.04, 1.02]).segment(P::Iron, [0.0, 0.8, 0.5], [0.0, 1.5, 0.45], 0.02).segment(P::Iron, [0.0, 1.5, 0.45], [0.0, 1.5, 0.0], 0.02).shard(P::Mustard, [0.0, 1.25, 0.0], [0.13, 0.13, 0.13]).segment(P::Linen, [0.0, 1.5, 0.0], [0.0, 1.3, 0.0], 0.006).shard(P::Aether, [0.15, 1.3, 0.1], [0.05, 0.05, 0.05]).shard(P::Aether, [-0.14, 1.34, -0.1], [0.05, 0.05, 0.05]), [0.0, 0.0, 0.0], 0.0);
             s.hard([0.0, 0.0, 0.0], [0.33, 0.52], 0.85);
             s.one(&bodies::holds(), [0.75, 0.0, 0.0], FRAC_PI_2);
             s.put(&bear(), [0.0, 0.46, 0.2], 0.0);
@@ -503,6 +523,31 @@ fn indoors(s: &mut Set, what: In) {
     }
 }
 
+/// Which page lies in a house of a kind: letters at home, memos in an office. Any other is one of those
+/// that could lie anywhere.
+pub(super) fn page_in(sort: Sort, rng: &mut Rng) -> u16 {
+    let own: &[u16] = match sort {
+        Sort::House | Sort::Flats | Sort::Cabin | Sort::Home => &[4, 15, 36, 37, 41, 47, 0, 1, 2, 3],
+        Sort::Clinic => &[5, 6, 7, 8, 9, 10, 46],
+        Sort::Offices => &[23, 24, 25, 28, 29, 30],
+        Sort::Hotel => &[22, 38, 39],
+        Sort::Barn => &[18, 19],
+        Sort::Garage | Sort::Warehouse => &[42, 25, 26, 27, 43],
+        Sort::Shop | Sort::Diner => &[31, 37, 21, 11, 12],
+    };
+    if rng.chance(0.6) { own[rng.below(own.len())] } else { page_anywhere(rng) }
+}
+
+/// One that does not say itself where it was found.
+pub(super) fn page_anywhere(rng: &mut Rng) -> u16 {
+    /// The letter on a fridge, the guest book, the farmer's almanacs, what is written on walls, the black box.
+    const ELSEWHERE: [u16; 8] = [4, 14, 18, 19, 22, 32, 33, 45];
+    loop {
+        let n = rng.below(crate::data::lore::NOTES.len()) as u16;
+        if !ELSEWHERE.contains(&n) { return n }
+    }
+}
+
 const ROOMS: [In; 12] = [In::Camp, In::TwoPlates, In::Crib, In::Boxes, In::HoldingOn, In::TrainSet, In::Machine, In::Watching, In::String_, In::Candles, In::Mirror, In::Blocks];
 
 /// What people have written on walls, and what others wrote under it.
@@ -514,7 +559,9 @@ const WALLS: [&str; 26] = [
 pub(super) fn free(c: &Chunk, at: Vec2, room: f32) -> bool {
     let w = c.corner();
     let p = at + Vec2::new(w.x, w.z);
-    c.solids.iter().all(|s| s.min.x > p.x + room || s.max.x < p.x - room || s.min.z > p.y + room || s.max.z < p.y - room) && c.holds.iter().all(|h| Vec2::new(h.at.x, h.at.z).distance(p) > room + 0.6)
+    // A kerb is stepped over.
+    let low = c.height(p.x, p.y) + 0.2;
+    c.solids.iter().all(|s| s.max.y < low || s.min.x > p.x + room || s.max.x < p.x - room || s.min.z > p.y + room || s.max.z < p.y - room) && c.holds.iter().all(|h| Vec2::new(h.at.x, h.at.z).distance(p) > room + 0.6)
 }
 
 /// Puts what there is to be come across into a chunk that is finished otherwise.
@@ -527,35 +574,49 @@ pub fn tell(world: &World, c: &mut Chunk, rng: &mut Rng) {
     signpost(world, c, rng);
 }
 
+/// What is so wide there would reach onto the pavement of a town.
+fn in_street(p: Vec2, r: f32) -> bool {
+    p.min(Vec2::splat(CHUNK) - p).min_element() < KERB + r
+}
+
 /// Somewhere level in a chunk that is finished, off the road and out of the houses, with so much room.
 pub(super) fn room_for(world: &World, c: &Chunk, rng: &mut Rng, r: f32) -> Option<Vec2> {
-    let w = c.corner();
+    let (w, ways) = (c.corner(), Ways::of(world, c));
     (0..30).find_map(|_| {
         let p = Vec2::new(rng.range(4.5, CHUNK - 4.5), rng.range(4.5, CHUNK - 4.5));
         let h = |d: Vec2| c.height(w.x + p.x + d.x, w.z + p.y + d.y);
         let (a, b) = [h(Vec2::ZERO), h(Vec2::X * r), h(Vec2::NEG_X * r), h(Vec2::Y * r), h(Vec2::NEG_Y * r)].into_iter().fold((f32::MAX, f32::MIN), |(a, b), h| (a.min(h), b.max(h)));
-        let road = world.roads_near(p + Vec2::new(w.x, w.z)).iter().any(|d| *d < 3.4 + r) || c.land.urban() && !(8.0..CHUNK - 8.0).contains(&p.x.min(p.y)) || (world.rail(c.at) && (p.x - 32.0).abs() < 4.0 + r);
+        let road = ways.off(world, c, p) < r || c.land.urban() && in_street(p, r);
         let indoors = c.homes.iter().any(|h| p.x + w.x > h.min.x - 0.6 && p.x + w.x < h.max.x + 0.6 && p.y + w.z > h.min.z - 0.6 && p.y + w.z < h.max.z + 0.6);
         (b - a <= 0.4 && a > -2.2 && !road && free(c, p, r) && !indoors).then_some(p)
     })
 }
 
 fn somewhere(world: &World, c: &mut Chunk, rng: &mut Rng) {
-    let all: Vec<Out> = Out::ALL.into_iter().filter(|o| o.fits(c.land)).collect();
+    // Nobody sits in a boat where there was never any water.
+    let water = c.land == Land::Marsh || c.ground.contains(&P::Haze);
+    let all: Vec<Out> = Out::ALL.into_iter().filter(|o| o.fits(c.land) && (*o != Out::Boat || water)).collect();
     let Some(what) = rng.pick(&all).copied() else { return };
-    let w = c.corner();
+    let (w, ways) = (c.corner(), Ways::of(world, c));
     for _ in 0..30 {
-        let p = Vec2::new(rng.range(4.5, CHUNK - 4.5), rng.range(4.5, CHUNK - 4.5));
+        // Along the street in front of the chunk, or anywhere in it. `ahead` is toward the street.
+        let (mut p, mut ahead) = (Vec2::new(rng.range(4.5, CHUNK - 4.5), rng.range(4.5, CHUNK - 4.5)), rng.below(4) as f32 * FRAC_PI_2);
+        let deep = match what.spot() { Spot::Street => 2.4, Spot::Pavement => 6.55, Spot::Yard => 0.0 };
+        if what.spot() != Spot::Yard {
+            let along = rng.range(13.0, CHUNK - 13.0);
+            (p, ahead) = if rng.chance(0.5) { (Vec2::new(along, deep), 0.0) } else { (Vec2::new(deep, along), FRAC_PI_2) };
+        }
         let h = |d: Vec2| c.height(w.x + p.x + d.x, w.z + p.y + d.y);
         let r = what.room();
         let (a, b) = [h(Vec2::ZERO), h(Vec2::X * r), h(Vec2::NEG_X * r), h(Vec2::Y * r), h(Vec2::NEG_Y * r)].into_iter().fold((f32::MAX, f32::MIN), |(a, b), h| (a.min(h), b.max(h)));
-        let road = world.roads_near(p + Vec2::new(w.x, w.z)).iter().any(|d| *d < 3.4 + r) || (world.rail(c.at) && (p.x - 32.0).abs() < 4.0 + r);
+        let road = match what.spot() { Spot::Yard => ways.off(world, c, p) < r - 0.6 || c.land.urban() && in_street(p, r), _ => world.rail(c.at) && (p.x - CHUNK / 2.0).abs() < 4.0 + r };
         if b - a > 0.55 || a < -2.2 || road || !free(c, p, r) || c.homes.iter().any(|h| p.x + w.x > h.min.x - 0.6 && p.x + w.x < h.max.x + 0.6 && p.y + w.z > h.min.z - 0.6 && p.y + w.z < h.max.z + 0.6) { continue }
         c.layers.push(Layer { model: BlockModel::new(), reach: REACH_OUT, middle: Vec3::new(p.x, a, p.y) });
         let layer = c.layers.len() - 1;
         // Whoever watches for the sun looks to where it was.
         let yaw = if what == Out::Sunset { 0.68 } else { (rng.below(4) as f32) * FRAC_PI_2 + if matches!(what, Out::Queue | Out::Shrine | Out::Booth | Out::BusStop | Out::Crash | Out::Piano) { 0.0 } else { rng.range(-0.5, 0.5) } };
-        let ground = c.height(w.x + p.x, w.z + p.y);
+        let yaw = match what { Out::BusStop => ahead, Out::Roadblock => ahead + FRAC_PI_2, Out::Crash => ahead + FRAC_PI_2 + rng.range(-0.3, 0.3), _ => yaw };
+        let ground = footing(c, p.x, p.y);
         outside(&mut Set { c, rng, layer, at: Vec3::new(p.x, ground, p.y), yaw }, what);
         // It is worth coming closer.
         c.open.retain(|o| Vec2::new(o.x - w.x, o.z - w.z).distance(p) > r + 1.0);
@@ -563,20 +624,29 @@ fn somewhere(world: &World, c: &mut Chunk, rng: &mut Rng) {
     }
 }
 
+/// Metres round the middle of a room that are free where something is to be come across.
+const SCENE_ROOM: f32 = 1.65;
+
 fn rooms(c: &mut Chunk, rng: &mut Rng) {
     let w = c.corner();
     for h in 0..c.homes.len() {
         if !rng.chance(INSIDE) { continue }
         let home = c.homes[h].clone();
+        let mut put = 0;
         let spots: Vec<Vec3> = c.lairs.iter().copied().filter(|l| l.cmpge(home.min).all() && l.cmple(home.max).all()).collect();
-        for _ in 0..if home.tower { 3 } else { 1 } {
+        for _ in 0..if home.tower { 6 } else { 3 } {
             let Some(at) = rng.pick(&spots).copied() else { break };
+            if put >= if home.tower { 3 } else { 1 } { break }
             let clear = |r: f32| c.solids.iter().all(|s| s.max.y < at.y + 0.1 || s.min.y > at.y + 1.6 || s.min.x > at.x + r || s.max.x < at.x - r || s.min.z > at.z + r || s.max.z < at.z - r);
-            if !clear(1.05) || c.throne.is_some_and(|t| t.distance(at) < 4.0) || c.gates.iter().any(|g| g.mid.distance(at + Vec3::Y) < 2.4) { continue }
+            if !clear(SCENE_ROOM) || c.throne.is_some_and(|t| t.distance(at) < 4.0) || c.gates.iter().any(|g| g.mid.distance(at + Vec3::Y) < 2.4) { continue }
             let what = ROOMS[rng.below(ROOMS.len())];
             c.layers.push(Layer { model: BlockModel::new(), reach: REACH_IN, middle: at - w });
             let layer = c.layers.len() - 1;
             let yaw = rng.below(4) as f32 * FRAC_PI_2;
+            // What lay there before would lie in the middle of it.
+            c.mess.retain(|m| m.distance(at) > SCENE_ROOM + 0.5);
+            c.pages.retain(|p| p.0.distance(at) > SCENE_ROOM + 0.3);
+            put += 1;
             indoors(&mut Set { c, rng, layer, at: at - w, yaw }, what);
             c.lairs.retain(|l| l.distance(at) > 1.6);
         }
@@ -594,7 +664,10 @@ fn walls(c: &mut Chunk, rng: &mut Rng) {
         let long = words.len() as f32 * 0.3;
         let side = rng.below(4);
         let (mid, out, wide) = match side { 0 => (Vec2::new((lo.x + hi.x) / 2.0, lo.z), Vec2::NEG_Y, hi.x - lo.x), 1 => (Vec2::new((lo.x + hi.x) / 2.0, hi.z), Vec2::Y, hi.x - lo.x), 2 => (Vec2::new(lo.x, (lo.z + hi.z) / 2.0), Vec2::NEG_X, hi.z - lo.z), _ => (Vec2::new(hi.x, (lo.z + hi.z) / 2.0), Vec2::X, hi.z - lo.z) };
-        if wide < long + 1.0 { continue }
+        // Over the door of what sold something hangs its sign.
+        let front = c.gates.iter().find(|g| g.door && usize::from(g.home) == h).map(|g| g.out);
+        let sells = matches!(home.sort, Sort::Shop | Sort::Diner | Sort::Hotel | Sort::Garage | Sort::Clinic);
+        if wide < long + 1.0 || sells && front.is_some_and(|f| Vec2::new(f.x, f.z).dot(out) > 0.5) { continue }
         let at = mid + out * 0.03;
         let y = lo.y + 0.3 + 2.72;
         let paint = *rng.pick(&[P::Cream, P::Coral, P::Mustard, P::Teal]).unwrap_or(&P::Cream);
@@ -612,17 +685,17 @@ fn signpost(world: &World, c: &mut Chunk, rng: &mut Rng) {
     let far = middle_of(to).distance(here);
     if far > 460.0 || !rng.chance(0.4) { return }
     let w = c.corner();
+    let words = if to == IVec2::ZERO { "KINDLING".to_string() } else { super::make::settlement_name(world, to) };
+    let wide = words.len() as f32 * 0.17 + 0.9;
     for _ in 0..24 {
         let p = Vec2::new(rng.range(2.0, 62.0), rng.range(2.0, 62.0));
         let road = world.roads_near(p + Vec2::new(w.x, w.z)).iter().fold(f32::MAX, |a, d| a.min(*d));
-        if !(4.6..7.4).contains(&road) || !free(c, p, 0.7) { continue }
-        let words = if to == IVec2::ZERO { "KINDLING".to_string() } else { super::make::settlement_name(world, to) };
+        if !(ROAD_HALF + 0.4..7.6).contains(&road) || !free(c, p, 0.4 + wide / 2.0) { continue }
         let d = middle_of(to) - (p + Vec2::new(w.x, w.z));
         // The board lies along the way there, so that its arrow points at it.
         let m = d.normalize_or(Vec2::X);
         let yaw = (-m.y).atan2(m.x);
-        let wide = words.len() as f32 * 0.17 + 0.9;
-        let text = format!("{} M", (far / 10.0).round() as i32 * 10);
+        let text = format!("{} M", (d.length() / 10.0).round() as i32 * 10);
         let mut post = b().cube(P::Iron, [0.0, 1.35, 0.0], [0.09, 2.7, 0.09]).cube(P::Olive, [0.3, 2.35, 0.0], [wide, 0.42, 0.06]).cone(P::Olive, [0.3 + wide / 2.0 + 0.14, 2.35, 0.0], [0.42, 0.3, 0.06]).rotated([0.0, 0.0, -90.0]).cube(P::Cream, [0.3, 1.95, 0.0], [1.0, 0.28, 0.05]);
         for (z, turn) in [(0.045, 0.0_f32), (-0.045, 180.0)] {
             let q = Quat::from_rotation_y(turn.to_radians());

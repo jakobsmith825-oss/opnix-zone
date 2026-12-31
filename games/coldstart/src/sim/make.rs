@@ -11,8 +11,8 @@ use oz_core::{model::{BlockModel, Paint, Shape}, noise::{fbm, smooth}, rng::Rng}
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// How far the pavement reaches from the middle of the street.
-const KERB: f32 = 8.0;
-const KERB_TALL: f32 = 0.12;
+pub(super) const KERB: f32 = 8.0;
+pub(super) const KERB_TALL: f32 = 0.12;
 
 /// Makes the chunk at `at`. The same one every time.
 pub fn make(world: &World, at: IVec2) -> Chunk {
@@ -21,8 +21,8 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
     let mut c = Chunk::new(at, land, level_at(middle_of(at)));
     let corners = world.corners(at);
     let place = lonely(world, at, land, &mut rng);
-    heights(world, &mut c, &corners, place.is_some() || land == Land::Settlement);
-    roads(world, &mut c);
+    heights(world, &mut c, &corners, if place.is_some() && by_road(at) { Pad::Road } else if place.is_some() || land == Land::Settlement { Pad::Land } else { Pad::None });
+    roads(world, &mut c, place.is_some());
     match land {
         Land::Kindling => kindling(&mut c, &mut rng),
         Land::Settlement => settlement(world, &mut c, &mut rng),
@@ -41,6 +41,13 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
         pastimes(world, &mut c, &mut Rng::new(chunk_seed(world.seed ^ 0x9a57, at)));
     }
     harden(&mut c);
+    // Whatever was put there after them, nobody parks in it.
+    if land != Land::Kindling {
+        for car in std::mem::take(&mut c.cars) {
+            let half = car.kind.facts().half;
+            if parks(&c, car.at - c.corner(), car.yaw, Vec2::new(half.x, half.z)) { c.cars.push(car) }
+        }
+    }
     c.sort();
     // Nobody is found standing inside of something.
     let stand = |c: &Chunk, p: &Vec3| !c.near(Vec2::new(p.x - 0.4, p.z - 0.4), Vec2::new(p.x + 0.4, p.z + 0.4)).any(|s| s.min.y < p.y + 1.6 && s.max.y > p.y + 0.4 && s.min.x < p.x + 0.4 && s.max.x > p.x - 0.4 && s.min.z < p.z + 0.4 && s.max.z > p.z - 0.4);
@@ -97,15 +104,38 @@ fn harden(c: &mut Chunk) {
 #[rustfmt::skip]
 enum Alone { Cabin, Camp, Farm, Fuel, Motel, Mast, Graves, Crash, Lodge, Ring, Vault, Range }
 
+/// How many of the chunks along a road have something beside it.
+const BY_ROAD: f32 = 0.265;
+/// Metres a road may wind into a chunk that has something built beside it.
+const ROAD_LEAVES: f32 = 9.0;
+
+fn beside(v: i32) -> bool {
+    v.rem_euclid(HIGHWAY) == 0 || v.rem_euclid(HIGHWAY) == HIGHWAY - 1
+}
+/// One highway goes along a side of it, and only one.
+fn by_road(at: IVec2) -> bool {
+    beside(at.x) != beside(at.y)
+}
+/// How far that highway winds into the chunk, off its straight.
+fn road_comes_in(world: &World, at: IVec2) -> f32 {
+    const LOOKS: i32 = 8;
+    let across_x = beside(at.x);
+    let (v, along) = if across_x { (at.x, at.y) } else { (at.y, at.x) };
+    let near = v.rem_euclid(HIGHWAY) == 0;
+    (0..=LOOKS).map(|i| {
+        let off = world.wander(if near { v } else { v + 1 }, across_x, (along as f32 + i as f32 / LOOKS as f32) * CHUNK);
+        if near { off } else { -off }
+    }).fold(f32::MIN, f32::max)
+}
+
 fn lonely(world: &World, at: IVec2, land: Land, rng: &mut Rng) -> Option<Alone> {
     if land.urban() || land == Land::Settlement || world.rail(at) || world.corners(at).height_free() {
         return None;
     }
-    let beside = |v: i32| v.rem_euclid(HIGHWAY) == 0 || v.rem_euclid(HIGHWAY) == HIGHWAY - 1;
-    let road = beside(at.x) != beside(at.y);
     let chance = rng.unit();
-    if road {
-        return match chance { c if c < 0.10 => Some(Alone::Fuel), c if c < 0.17 => Some(Alone::Motel), c if c < 0.23 => Some(Alone::Crash), c if c < 0.265 => Some(Alone::Range), _ => None };
+    if by_road(at) {
+        if chance < BY_ROAD && road_comes_in(world, at) > ROAD_LEAVES { return None }
+        return match chance { c if c < 0.10 => Some(Alone::Fuel), c if c < 0.17 => Some(Alone::Motel), c if c < 0.23 => Some(Alone::Crash), c if c < BY_ROAD => Some(Alone::Range), _ => None };
     }
     if beside(at.x) || beside(at.y) {
         return None;
@@ -142,16 +172,20 @@ fn dress(land: Land, noise: f32) -> Paint {
 /// The least height (m) anything is built at: the lakes are frozen at -2.6.
 const SHORE: f32 = -1.6;
 
-fn heights(world: &World, c: &mut Chunk, corners: &Corners, pad: bool) {
+/// Whether the middle of a chunk is levelled, and to what: to the land there, or to the road it lies by.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pad { None, Land, Road }
+
+fn heights(world: &World, c: &mut Chunk, corners: &Corners, pad: Pad) {
     let corner = c.corner();
     let middle = middle_of(c.at);
     // Nobody builds on a frozen lake: there it is an island.
-    let level = if pad { world.height(corners, c.at, middle).max(SHORE) } else { 0.0 };
+    let level = if pad == Pad::Land { world.height(corners, c.at, middle).max(SHORE) } else { 0.0 };
     for k in 0..SIDE {
         for i in 0..SIDE {
             let p = Vec2::new(corner.x + i as f32 * CELL, corner.z + k as f32 * CELL);
             let mut h = world.height(corners, c.at, p);
-            if pad {
+            if pad != Pad::None {
                 let off = (p - middle).abs().max_element();
                 h = level + (h - level) * smooth((off - 20.0) / 11.5);
             }
@@ -174,7 +208,7 @@ fn heights(world: &World, c: &mut Chunk, corners: &Corners, pad: bool) {
 
 /// The streets along the edges, highways, trails and rails: each is laid by the chunk whose near
 /// edge it runs along.
-fn roads(world: &World, c: &mut Chunk) {
+fn roads(world: &World, c: &mut Chunk, place: bool) {
     let corner = c.corner();
     let paved = Paint::Dark;
     for across_x in [true, false] {
@@ -191,14 +225,33 @@ fn roads(world: &World, c: &mut Chunk) {
             c.ribbons.push(Ribbon { points, half: ROAD_HALF, paint: paved, lift: if across_x { 0.03 } else { 0.045 }, line: true });
         }
         // Trails, half way between the highways.
-        if line.rem_euclid(HIGHWAY) == HIGHWAY / 2 && !c.land.urban() && c.land != Land::Settlement && !world.rail(c.at) {
-            let points: Vec<Vec3> = (0..=16).map(|s| {
-                let along = start + s as f32 * 4.0;
-                let off = 32.0 + trail(world, line, across_x, along);
-                let (x, z) = if across_x { (corner.x + off, along) } else { (along, corner.z + off) };
-                Vec3::new(x, c.height(x, z), z)
-            }).collect();
-            c.ribbons.push(Ribbon { points, half: 1.3, paint: Paint::Sand, lift: 0.07, line: false });
+        // The rails lie where one along them would go.
+        if line.rem_euclid(HIGHWAY) == HIGHWAY / 2 && !c.land.urban() && !(across_x && world.rail(c.at)) {
+            let point = |along: f32, off: f32| if across_x { Vec2::new(off, along) } else { Vec2::new(along, off) };
+            let off = |s: f32| CHUNK / 2.0 + trail(world, line, across_x, start + s);
+            if c.land == Land::Settlement {
+                // To one of its two gates, along the outside of its wall when it comes from the side.
+                const GATE: f32 = 11.5;
+                const OUTSIDE: f32 = 6.0;
+                for far in [false, true] {
+                    let turned = |v: f32| if far { CHUNK - v } else { v };
+                    let mid = CHUNK / 2.0;
+                    let way = if across_x { vec![point(turned(0.0), off(turned(0.0))), Vec2::new(mid, turned(GATE))] } else { vec![point(turned(0.0), off(turned(0.0))), Vec2::new(turned(OUTSIDE), off(turned(0.0))), Vec2::new(turned(OUTSIDE), turned(OUTSIDE)), Vec2::new(mid, turned(OUTSIDE)), Vec2::new(mid, turned(GATE))] };
+                    strip(c, &way);
+                }
+                continue;
+            }
+            // It leads to what stands here, and on from there; and ends at the edge of whatever is paved.
+            let paved = Ways::of(world, c);
+            let mut way: Vec<Vec2> = Vec::new();
+            for s in 0..=(CHUNK / CELL) as usize {
+                let s = s as f32 * CELL;
+                let p = point(s, off(s));
+                if paved.off(world, c, p) > -0.6 && !(place && (p - CHUNK / 2.0).abs().max_element() < YARD) { way.push(p); continue }
+                strip(c, &way);
+                way.clear();
+            }
+            strip(c, &way);
         }
     }
     if world.rail(c.at) {
@@ -211,6 +264,43 @@ fn roads(world: &World, c: &mut Chunk) {
         for s in 0..32 {
             c.seen(0, Paint::Walnut, Vec3::new(30.6, 0.06, s as f32 * 2.0 + 0.8), Vec3::new(33.4, 0.15, s as f32 * 2.0 + 1.15));
         }
+    }
+}
+
+/// Metres from the middle of a place out in the country to where trails end at it.
+const YARD: f32 = 19.0;
+
+/// A trail along these places of a chunk, on the ground.
+fn strip(c: &mut Chunk, way: &[Vec2]) {
+    if way.len() < 2 { return }
+    let w = c.corner();
+    let points = way.iter().map(|p| { let (x, z) = (w.x + p.x, w.z + p.y); Vec3::new(x, c.height(x, z), z) }).collect();
+    c.ribbons.push(Ribbon { points, half: 1.3, paint: Paint::Sand, lift: 0.07, line: false });
+}
+
+/// Everything in a chunk that is driven, walked or ridden along, its neighbours' streets as well.
+pub(super) struct Ways {
+    lines: Vec<(Vec2, Vec2, f32)>,
+}
+
+impl Ways {
+    pub(super) fn of(world: &World, c: &Chunk) -> Self {
+        let w = Vec2::new(c.corner().x, c.corner().z);
+        let mut lines: Vec<_> = c.ribbons.iter().flat_map(|r| r.points.windows(2).map(move |p| (Vec2::new(p[0].x, p[0].z) - w, Vec2::new(p[1].x, p[1].z) - w, r.half))).collect();
+        // The chunk beyond lays the street along a far edge.
+        for (d, a) in [(IVec2::X, Vec2::new(CHUNK, 0.0)), (IVec2::Y, Vec2::new(0.0, CHUNK))] {
+            if c.land.urban() || world.land(c.at + d).urban() { lines.push((a, Vec2::splat(CHUNK), ROAD_HALF)) }
+        }
+        Self { lines }
+    }
+    /// Metres from the edge of the nearest of them to a place in the chunk: less than nothing on one.
+    pub(super) fn off(&self, world: &World, c: &Chunk, p: Vec2) -> f32 {
+        let highway = world.roads_near(Vec2::new(c.corner().x, c.corner().z) + p).into_iter().fold(f32::MAX, f32::min) - ROAD_HALF;
+        self.lines.iter().map(|(a, b, half)| {
+            let d = *b - *a;
+            let t = ((p - *a).dot(d) / d.length_squared().max(0.01)).clamp(0.0, 1.0);
+            (*a + d * t).distance(p) - half
+        }).fold(highway, f32::min)
     }
 }
 
@@ -234,9 +324,24 @@ fn lamp_post(c: &mut Chunk, at: Vec3, toward: Vec2, on: bool, warm: bool) {
 /// Metres to either side of the rails that are free: half a wagon, and half of the longest car across it.
 const RAILS_CLEAR: f32 = 6.0;
 
+/// Whether there is room for a car of that half size: nothing stands in it, and no other car.
+fn parks(c: &Chunk, at: Vec3, yaw: f32, half: Vec2) -> bool {
+    const LOOKS: i32 = 4;
+    const LOW: f32 = 0.4;
+    const HIGH: f32 = 1.6;
+    /// Metres that stay free all round.
+    const ROUND: f32 = 0.25;
+    let (w, turn) = (c.corner(), glam::Quat::from_rotation_y(yaw));
+    let spots: Vec<Vec3> = (-LOOKS..=LOOKS).flat_map(|i| (-LOOKS..=LOOKS).map(move |k| Vec3::new(i as f32, 0.0, k as f32) / LOOKS as f32)).map(|p| w + at + turn * (p * Vec3::new(half.x, 0.0, half.y))).collect();
+    let stands = |lo: Vec3, hi: Vec3| spots.iter().any(|p| p.x > lo.x - ROUND && p.x < hi.x + ROUND && p.z > lo.z - ROUND && p.z < hi.z + ROUND && lo.y < p.y + HIGH && hi.y > p.y + LOW);
+    let cars = c.cars.iter().any(|o| { let (h, back) = (o.kind.facts().half + ROUND, glam::Quat::from_rotation_y(-o.yaw)); spots.iter().any(|p| { let q = (back * (*p - o.at)).abs(); q.x < h.x && q.z < h.z }) });
+    !cars && !c.solids.iter().any(|s| stands(s.min, s.max))
+}
+
 /// A car nobody will ever drive again.
 fn wreck(c: &mut Chunk, rng: &mut Rng, at: Vec3, yaw: f32) {
     let paint = *rng.pick(&[Paint::Rust, Paint::Burnt, Paint::Teal, Paint::Mustard, Paint::Slate, Paint::Bone]).unwrap_or(&Paint::Rust);
+    if !parks(c, at, yaw, Vec2::new(0.9, 2.1)) { return }
     let m = BlockModel::new().cube(paint, [0.0, 0.62, 0.0], [1.8, 0.55, 4.2]).cube(paint, [0.0, 1.12, -0.2], [1.6, 0.55, 2.1]).cube(Paint::Dark, [0.0, 1.12, -0.2], [1.63, 0.38, 1.8]).cube(Paint::Dark, [0.0, 1.12, -0.2], [1.3, 0.38, 2.14]).cube(Paint::Rust, [0.0, 0.42, 2.12], [1.8, 0.2, 0.1]).cube(Paint::Rust, [0.3, 0.92, 1.4], [1.0, 0.06, 1.2])
         .cylinder(Paint::Rubber, [-0.85, 0.28, 1.35], [0.2, 0.2, 0.2]).cube(Paint::Iron, [-0.8, 0.2, 1.3], [0.2, 0.4, 0.4]).cube(Paint::Rubber, [0.82, 0.3, 1.3], [0.22, 0.6, 0.6]).cube(Paint::Rubber, [-0.82, 0.3, -1.3], [0.22, 0.6, 0.6]).cube(Paint::Iron, [0.8, 0.2, -1.3], [0.2, 0.4, 0.4]);
     c.put(0, &m, at, yaw);
@@ -248,8 +353,11 @@ fn wreck(c: &mut Chunk, rng: &mut Rng, at: Vec3, yaw: f32) {
 
 fn car(c: &mut Chunk, rng: &mut Rng, at: Vec3, yaw: f32) {
     let kind = *rng.pick(&[CarKind::Hatch, CarKind::Hatch, CarKind::Pickup, CarKind::Van, CarKind::Bike, CarKind::Truck]).unwrap_or(&CarKind::Hatch);
+    let state = rng.range(0.1, 0.6);
+    let half = kind.facts().half;
+    if !parks(c, at, yaw, Vec2::new(half.x, half.z)) { return }
     let at = c.corner() + at;
-    c.cars.push(CarSpot { at, yaw, kind, state: rng.range(0.1, 0.6) });
+    c.cars.push(CarSpot { at, yaw, kind, state });
 }
 
 fn fence(c: &mut Chunk, a: Vec2, b: Vec2, base: f32, paint: Paint, tall: f32) {
@@ -310,9 +418,9 @@ fn town(world: &World, c: &mut Chunk, rng: &mut Rng) {
         let max = Vec2::new(if col == 0 { 29.0 } else { CHUNK - KERB - 0.5 }, if row == 0 { 30.5 } else { CHUNK - KERB - 0.5 });
         let front = if row == 0 { 0 } else { 2 };
         if c.land == Land::City {
-            city_lot(world, c, rng, min, max, front, lot == taken);
+            city_lot(world, c, rng, (min, max), front, lot, lot == taken);
         } else {
-            homes_lot(c, rng, min, max, front);
+            homes_lot(c, rng, min, max, front, lot);
         }
     }
 }
@@ -325,14 +433,19 @@ fn pavement(c: &mut Chunk) {
     }
 }
 
-fn city_lot(world: &World, c: &mut Chunk, rng: &mut Rng, min: Vec2, max: Vec2, front: u8, tall: bool) {
+/// Counts the lots of a town so that no two within a street of each other have the same number.
+fn nth_lot(c: &Chunk, lot: usize) -> i32 {
+    (c.at.x + 3 * c.at.y) * 4 + lot as i32
+}
+
+fn city_lot(world: &World, c: &mut Chunk, rng: &mut Rng, (min, max): (Vec2, Vec2), front: u8, lot: usize, tall: bool) {
     let w = c.corner();
     let from_center = (c.at - world.downtown).as_vec2().length();
     let chance = rng.unit();
     if tall && (from_center < 2.3 || rng.chance(0.4)) {
         let floors = 5 + rng.below(5) as u8 + if from_center < 1.5 { 2 } else { 0 };
         let sort = if rng.chance(0.55) { Sort::Offices } else { Sort::Hotel };
-        let name = names::tower(rng);
+        let name = names::tower(rng, sort == Sort::Hotel);
         raise(c, Plan { min: min + 0.6, max: max - 0.6, base: 0.0, floors, sort, front, name }, rng);
         return;
     }
@@ -358,7 +471,8 @@ fn city_lot(world: &World, c: &mut Chunk, rng: &mut Rng, min: Vec2, max: Vec2, f
         c.open.push(w + Vec3::new(mid.x + 3.0, 0.0, mid.y));
     } else {
         let (sort, floors) = match rng.unit() { x if x < 0.38 => (Sort::Shop, 1 + rng.below(3) as u8), x if x < 0.5 => (Sort::Diner, 1), x if x < 0.6 => (Sort::Clinic, 2), x if x < 0.68 => (Sort::Garage, 1), _ => (Sort::Flats, 3 + rng.below(3) as u8) };
-        let name = match sort { Sort::Shop => names::business(rng, 0), Sort::Diner => names::business(rng, 1), Sort::Clinic => names::business(rng, 2), Sort::Garage => names::business(rng, 3), _ => "FLATS".into() };
+        let nth = nth_lot(c, lot);
+        let name = match sort { Sort::Shop => names::business(nth, 0), Sort::Diner => names::business(nth, 1), Sort::Clinic => names::business(nth, 2), Sort::Garage => names::business(nth, 3), _ => "FLATS".into() };
         let shrink = Vec2::new(rng.range(0.8, 3.0), rng.range(0.6, 5.0));
         raise(c, Plan { min: min + 0.4, max: max - shrink, base: 0.0, floors, sort, front, name }, rng);
         if rng.chance(0.5) {
@@ -372,7 +486,8 @@ fn city_lot(world: &World, c: &mut Chunk, rng: &mut Rng, min: Vec2, max: Vec2, f
     }
 }
 
-fn homes_lot(c: &mut Chunk, rng: &mut Rng, min: Vec2, max: Vec2, front: u8) {
+fn homes_lot(c: &mut Chunk, rng: &mut Rng, min: Vec2, max: Vec2, front: u8, lot: usize) {
+    let nth = nth_lot(c, lot);
     let chance = rng.unit();
     if chance < 0.12 {
         for _ in 0..5 {
@@ -385,7 +500,7 @@ fn homes_lot(c: &mut Chunk, rng: &mut Rng, min: Vec2, max: Vec2, front: u8) {
     let size = Vec2::new(rng.range(10.0, 13.0), rng.range(10.5, 13.5));
     let slack = max - min - size;
     let at = min + Vec2::new(slack.x * rng.range(0.2, 0.8), if front == 0 { 3.5 } else { slack.y - 3.5 });
-    let name = match sort { Sort::Shop => names::business(rng, 0), Sort::Diner => names::business(rng, 1), Sort::Garage => names::business(rng, 3), Sort::Flats => "FLATS".into(), _ => "HOUSE".into() };
+    let name = match sort { Sort::Shop => names::business(nth, 0), Sort::Diner => names::business(nth, 1), Sort::Garage => names::business(nth, 3), Sort::Flats => "FLATS".into(), _ => "HOUSE".into() };
     raise(c, Plan { min: at, max: at + size, base: 0.0, floors, sort, front, name }, rng);
     if sort == Sort::House {
         let paint = if rng.chance(0.5) { Paint::Cream } else { Paint::Wood };
@@ -427,7 +542,7 @@ fn works(c: &mut Chunk, rng: &mut Rng, rail: bool) {
         car(c, rng, Vec3::new(53.5, 0.0, 44.0), 0.0);
     }
     // A chimney, for finding the way by.
-    c.put(0, &BlockModel::new().cylinder(Paint::Brick, [0.0, 9.0, 0.0], [2.2, 18.0, 2.2]).cylinder(Paint::Cream, [0.0, 16.0, 0.0], [2.24, 1.0, 2.24]).cube(Paint::Red, [0.0, 18.2, 0.0], [0.24, 0.24, 0.24]), Vec3::new(52.0, 0.0, 34.0), 0.0);
+    c.put(0, &BlockModel::new().cylinder(Paint::Brick, [0.0, 9.0, 0.0], [2.2, 18.0, 2.2]).cylinder(Paint::Cream, [0.0, 16.0, 0.0], [2.24, 1.0, 2.24]).cube(Paint::Red, [0.0, 18.1, 0.0], [0.24, 0.24, 0.24]), Vec3::new(52.0, 0.0, 34.0), 0.0);
     c.solid(w + Vec3::new(51.1, 0.0, 33.1), w + Vec3::new(52.9, 18.0, 34.9), 0);
     c.lamps.push(Lamp { at: w + Vec3::new(52.0, 18.4, 34.0), rgb: [1.0, 0.12, 0.08], power: 0.5, reach: 18.0, flickers: true });
 }
@@ -481,9 +596,10 @@ fn palisade(c: &mut Chunk, rng: &mut Rng, base: f32, edge: f32) {
         }
         c.lamps.push(Lamp { at: w + Vec3::new(CHUNK / 2.0, base + 4.6, z), rgb: [1.0, 0.72, 0.4], power: 0.9, reach: 17.0, flickers: false });
         // Lights on a string.
+        let hangs = |i: usize| { let t = i as f32 / 9.0; Vec3::new(CHUNK / 2.0 - 4.4 + 8.8 * t, base + 4.4 - (t * PI).sin() * 0.7, z) };
+        for i in 0..9 { c.put(0, &BlockModel::new().segment(Paint::Dark, hangs(i).into(), hangs(i + 1).into(), 0.025), Vec3::ZERO, 0.0) }
         for i in 1..9 {
-            let t = i as f32 / 9.0;
-            let p = Vec3::new(CHUNK / 2.0 - 4.4 + 8.8 * t, base + 4.4 - (t * PI).sin() * 0.7, z);
+            let p = hangs(i);
             c.seen(0, [Paint::Glow, Paint::Red, Paint::Aether][i % 3], p - 0.06, p + 0.06);
         }
     }
@@ -508,6 +624,7 @@ fn kindling(c: &mut Chunk, rng: &mut Rng) {
         c.solid(p - half, p + half + Vec3::Y * 1.05, 0);
         let back = Vec2::new(yaw.sin(), yaw.cos()) * -1.1;
         person(c, rng, Vec3::new(at.x + back.x, 0.04, at.y + back.y), yaw, job);
+        super::fairground::bulb(c, p + Vec3::Y * 2.2, 0.35);
         c.lamps.push(Lamp { at: p + Vec3::Y * 2.2, rgb: [1.0, 0.72, 0.38], power: 0.7, reach: 9.0, flickers: false });
     }
     // The yard: a lift for cars, a bench, dummies to hit.
@@ -537,7 +654,7 @@ fn kindling(c: &mut Chunk, rng: &mut Rng) {
     }
     c.stations.push((Station::Guitar, w + Vec3::new(29.0, 0.6, 28.6)));
     slots(c, Vec3::new(41.0, 0.04, 26.0), 0.9);
-    c.put(0, &BlockModel::new().cube(Paint::Oak, [0.0, 0.34, 0.0], [0.36, 0.4, 0.1]).cube(Paint::Oak, [0.0, 0.6, 0.0], [0.27, 0.24, 0.1]).cylinder(Paint::Dark, [0.0, 0.44, 0.05], [0.12, 0.02, 0.12]).cube(Paint::Walnut, [0.0, 0.94, 0.0], [0.06, 0.6, 0.04]), Vec3::new(29.0, 0.04, 28.6), 2.2);
+    c.put(0, &BlockModel::new().cube(Paint::Iron, [0.0, 0.08, 0.0], [0.24, 0.16, 0.26]).cube(Paint::Oak, [0.0, 0.34, 0.0], [0.36, 0.4, 0.1]).cube(Paint::Oak, [0.0, 0.6, 0.0], [0.27, 0.24, 0.1]).cylinder(Paint::Dark, [0.0, 0.44, 0.05], [0.12, 0.02, 0.12]).cube(Paint::Walnut, [0.0, 0.94, 0.0], [0.06, 0.6, 0.04]), Vec3::new(29.0, 0.04, 28.6), 2.2);
     for (x, z) in [(20.0, 6.2), (44.0, 57.8), (6.2, 44.0), (57.8, 20.0)] {
         lamp_post(c, Vec3::new(x, KERB_TALL, z), Vec2::new((x - 32.0_f32).signum() * f32::from(!(10.0..54.0).contains(&x)), (z - 32.0_f32).signum() * f32::from(!(10.0..54.0).contains(&z))), true, true);
     }
@@ -599,14 +716,16 @@ fn pit(c: &mut Chunk) {
     let bell = Vec3::new(mid - ring - 1.4, 0.05, mid - 5.6);
     c.put(0, &BlockModel::new().cube(Paint::Oak, [-0.5, 1.2, 0.0], [0.14, 2.4, 0.14]).cube(Paint::Oak, [0.5, 1.2, 0.0], [0.14, 2.4, 0.14]).cube(Paint::Oak, [0.0, 2.4, 0.0], [1.3, 0.14, 0.2]).cone(Paint::Gold, [0.0, 1.95, 0.0], [0.6, 0.7, 0.6]).shard(Paint::Gold, [0.0, 1.62, 0.0], [0.16, 0.16, 0.16]).segment(Paint::Linen, [0.0, 1.6, 0.0], [0.0, 1.0, 0.0], 0.03), bell, FRAC_PI_2);
     c.stations.push((Station::Bell, w + bell + Vec3::Y * 1.4));
-    c.lamps.push(Lamp { at: w + bell + Vec3::new(-0.6, 2.7, 0.0), rgb: [1.0, 0.7, 0.35], power: 0.7, reach: 9.0, flickers: false });
+    c.put(0, &BlockModel::new().segment(Paint::Iron, [0.0, 2.4, 0.0], [-0.6, 2.7, 0.0], 0.05), bell, 0.0);
+    super::fairground::bulb(c, w + bell + Vec3::new(-0.6, 2.4, 0.0), 0.3);
+    c.lamps.push(Lamp { at: w + bell + Vec3::new(-0.6, 2.4, 0.0), rgb: [1.0, 0.7, 0.35], power: 0.7, reach: 9.0, flickers: false });
     slots(c, Vec3::new(mid - ring - 3.4, 0.05, mid + 5.8), FRAC_PI_2);
     // What the wall says, from the street.
     c.put(0, &BlockModel::new().cube(Paint::Dark, [0.0, 4.6, 0.0], [5.6, 1.5, 0.2]).cube(Paint::Red, [0.0, 5.4, -0.02], [5.8, 0.12, 0.26]).cube(Paint::Red, [0.0, 3.8, -0.02], [5.8, 0.12, 0.26]).cube(Paint::Iron, [-2.9, 2.6, 0.0], [0.2, 5.2, 0.2]).cube(Paint::Iron, [2.9, 2.6, 0.0], [0.2, 5.2, 0.2])
         // P I T, in lamps.
         .cube(Paint::Glow, [1.7, 4.6, -0.13], [0.16, 1.0, 0.06]).cube(Paint::Glow, [1.4, 5.02, -0.13], [0.6, 0.16, 0.06]).cube(Paint::Glow, [1.4, 4.62, -0.13], [0.6, 0.16, 0.06]).cube(Paint::Glow, [1.12, 4.82, -0.13], [0.16, 0.5, 0.06])
         .cube(Paint::Glow, [0.0, 4.6, -0.13], [0.16, 1.0, 0.06]).cube(Paint::Glow, [-1.5, 5.02, -0.13], [0.9, 0.16, 0.06]).cube(Paint::Glow, [-1.5, 4.55, -0.13], [0.16, 0.9, 0.06]), Vec3::new(mid - ring - 4.6, 0.05, mid), FRAC_PI_2);
-    c.lamps.push(Lamp { at: w + Vec3::new(mid - ring - 6.4, 4.2, mid), rgb: [1.0, 0.35, 0.2], power: 0.9, reach: 14.0, flickers: true });
+    c.lamps.push(Lamp { at: w + Vec3::new(mid - ring - 5.6, 4.6, mid), rgb: [1.0, 0.35, 0.2], power: 0.9, reach: 14.0, flickers: true });
 }
 
 /// A machine that takes tokens and mostly keeps them.
@@ -663,13 +782,16 @@ fn wild(world: &World, c: &mut Chunk, rng: &mut Rng, place: bool) {
         _ => (34, &[(Scenery::Shard, 5.0), (Scenery::Snag, 1.2), (Scenery::Rock, 1.5)]),
     };
     let all: f32 = kinds.iter().map(|k| k.1).sum();
-    let roads: Vec<(Vec2, Vec2, f32)> = c.ribbons.iter().flat_map(|r| r.points.windows(2).map(|p| (Vec2::new(p[0].x, p[0].z), Vec2::new(p[1].x, p[1].z), r.half)).collect::<Vec<_>>()).collect();
+    let ways = Ways::of(world, c);
+    // Metres that stay free beside a way, and beside a highway.
+    let (verge, shoulder) = (1.4, 3.0);
+    let mut stems: Vec<(Vec2, bool)> = Vec::new();
     for _ in 0..many {
         let p = Vec2::new(rng.range(0.5, CHUNK - 0.5), rng.range(0.5, CHUNK - 0.5));
         let at = Vec2::new(w.x, w.z) + p;
         let mut left = rng.unit() * all;
         let what = kinds.iter().find(|k| { left -= k.1; left <= 0.0 }).map_or(Scenery::Grass, |k| k.0);
-        let near_road = world.roads_near(at).iter().any(|d| *d < 8.0) || roads.iter().any(|(a, b, half)| { let d = *b - *a; let t = ((at - *a).dot(d) / d.length_squared().max(0.01)).clamp(0.0, 1.0); (*a + d * t).distance(at) < half + 1.4 });
+        let near_road = world.roads_near(at).iter().any(|d| *d < ROAD_HALF + shoulder) || ways.off(world, c, p) < verge;
         // Woods have clearings in them.
         let thick = fbm(world.seed ^ 50, at.x / 38.0, at.y / 38.0, 2);
         let small = matches!(what, Scenery::Grass | Scenery::Bush | Scenery::Reed | Scenery::Crop);
@@ -679,6 +801,10 @@ fn wild(world: &World, c: &mut Chunk, rng: &mut Rng, place: bool) {
         if near_road || rail || cleared || ice || (!small && thick < -0.25) {
             continue;
         }
+        // Nothing grows out of something else.
+        let apart = |other_small: bool| if small && other_small { 0.0 } else if small || other_small { 0.9 } else if what == Scenery::Boulder { 3.2 } else { 1.9 };
+        if stems.iter().any(|(o, s)| o.distance(p) < apart(*s)) { continue }
+        stems.push((p, small));
         tree(c, rng, what, p.x, p.y);
         if c.land == Land::Glass && what == Scenery::Shard && rng.chance(0.25) {
             let h = c.height(at.x, at.y);
@@ -692,10 +818,10 @@ fn wild(world: &World, c: &mut Chunk, rng: &mut Rng, place: bool) {
     // Something somebody dropped. There is always something.
     if rng.chance(0.3) {
         let p = Vec2::new(rng.range(6.0, 58.0), rng.range(6.0, 58.0));
-        if world.roads_near(Vec2::new(w.x, w.z) + p).iter().all(|d| *d > 8.0) && !(world.rail(c.at) && (p.x - 32.0).abs() < 5.0) {
+        if ways.off(world, c, p) > verge && super::tableaux::free(c, p, 0.4) {
             let y = c.height(w.x + p.x, w.z + p.y);
             c.put(0, &BlockModel::new().cube(Paint::Olive, [0.0, 0.2, 0.0], [0.5, 0.4, 0.34]).cube(Paint::Walnut, [0.0, 0.26, 0.18], [0.3, 0.2, 0.06]), Vec3::new(p.x, y, p.y), rng.range(0.0, TAU));
-            c.holds.push(Hold { at: Vec3::new(w.x + p.x, y + 0.5, w.z + p.y), kind: Holds::Bin, locked: false, least: Rare::Plain });
+            c.holds.push(Hold { at: Vec3::new(w.x + p.x, y + 0.5, w.z + p.y), kind: Holds::Bag, locked: false, least: Rare::Plain });
         }
     }
     let highway = c.at.x.rem_euclid(HIGHWAY) == 0;
@@ -772,13 +898,22 @@ fn alone(c: &mut Chunk, rng: &mut Rng, place: Alone) {
             }
             c.put(0, &Thingless::crate_model(), Vec3::new(mid - 3.0, base, mid - 2.5), 0.4);
             c.holds.push(Hold { at: w + Vec3::new(mid - 3.0, base + 0.7, mid - 2.5), kind: Holds::Crate, locked: false, least: Rare::Plain });
-            c.pages.push((w + Vec3::new(mid + 2.4, base + 0.45, mid + 1.0), rng.below(1 << 15) as u16));
+            c.pages.push((w + Vec3::new(mid + 2.4, base + 0.05, mid + 1.0), super::tableaux::page_anywhere(rng)));
         }
         Alone::Farm => {
             raise(c, Plan { min: Vec2::new(17.0, 16.0), max: Vec2::new(29.0, 27.0), base, floors: 2, sort: Sort::House, front: 2, name: "FARMHOUSE".into() }, rng);
             raise(c, Plan { min: Vec2::new(36.0, 20.0), max: Vec2::new(47.0, 36.0), base, floors: 1, sort: Sort::Barn, front: 3, name: "BARN".into() }, rng);
-            fence(c, Vec2::new(14.0, 40.0), Vec2::new(32.0, 40.0), base, Paint::Wood, 1.1);
-            fence(c, Vec2::new(14.0, 40.0), Vec2::new(14.0, 50.0), base, Paint::Wood, 1.1);
+            // The field, all round it a fence with a way in, and what still comes up in rows.
+            for (a, b) in [((14.0, 40.0), (21.0, 40.0)), ((24.0, 40.0), (33.0, 40.0)), ((14.0, 40.0), (14.0, 51.0)), ((33.0, 40.0), (33.0, 51.0)), ((14.0, 51.0), (33.0, 51.0))] {
+                fence(c, Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), base, Paint::Wood, 1.1);
+            }
+            let scarecrow = Vec2::new(24.0, 45.0);
+            for row in 0..6 {
+                for i in 0..11 {
+                    let p = Vec2::new(15.4 + i as f32 * 1.6, 41.6 + row as f32 * 1.6);
+                    if p.distance(scarecrow) > 1.4 && rng.chance(0.75) { tree(c, rng, Scenery::Crop, p.x, p.y) }
+                }
+            }
             // It has moved again.
             c.put(0, &BlockModel::new().cube(Paint::Wood, [0.0, 1.0, 0.0], [0.1, 2.0, 0.1]).cube(Paint::Wood, [0.0, 1.5, 0.0], [1.5, 0.09, 0.09]).cube(Paint::Rose, [0.0, 1.35, 0.0], [0.6, 0.7, 0.3]).cube(Paint::Canvas, [0.0, 1.95, 0.0], [0.34, 0.36, 0.34]).cube(Paint::Walnut, [0.0, 2.18, 0.0], [0.7, 0.05, 0.7]), Vec3::new(24.0, base, 45.0), rng.range(0.0, TAU));
             c.put(0, &BlockModel::new().cube(Paint::Iron, [-0.6, 3.5, -0.6], [0.12, 7.0, 0.12]).cube(Paint::Iron, [0.6, 3.5, -0.6], [0.12, 7.0, 0.12]).cube(Paint::Iron, [0.6, 3.5, 0.6], [0.12, 7.0, 0.12]).cube(Paint::Iron, [-0.6, 3.5, 0.6], [0.12, 7.0, 0.12]).cube(Paint::Metal, [0.0, 7.2, 0.8], [0.3, 3.0, 0.06]).cube(Paint::Metal, [0.0, 7.2, 0.8], [3.0, 0.3, 0.06]), Vec3::new(47.0, base, 47.0), 0.4);
@@ -790,14 +925,17 @@ fn alone(c: &mut Chunk, rng: &mut Rng, place: Alone) {
             for x in [26.0, 40.0] {
                 c.block(0, Paint::Iron, Vec3::new(x - 0.2, base, 24.8), Vec3::new(x + 0.2, base + 4.2, 25.2));
             }
-            c.seen(0, Paint::Cream, Vec3::new(22.5, base + 4.2, 21.0), Vec3::new(43.5, base + 4.7, 29.0));
+            c.block(0, Paint::Cream, Vec3::new(22.5, base + 4.2, 21.0), Vec3::new(43.5, base + 4.7, 29.0));
             c.seen(0, Paint::Coral, Vec3::new(22.4, base + 4.35, 20.9), Vec3::new(43.6, base + 4.55, 29.1));
             c.seen(0, Paint::Slate, Vec3::new(20.0, base - 0.1, 19.0), Vec3::new(45.0, base + 0.04, 33.0));
             for x in [30.0, 36.0] {
                 c.block(0, Paint::Red, Vec3::new(x - 0.3, base, 24.6), Vec3::new(x + 0.3, base + 1.5, 25.4));
                 c.seen(0, Paint::Aether, Vec3::new(x - 0.2, base + 1.1, 24.55), Vec3::new(x + 0.2, base + 1.35, 25.45));
-                c.stations.push((Station::Tap, w + Vec3::new(x, base + 1.0, 24.4)));
+                c.holds.push(Hold { at: w + Vec3::new(x, base + 1.0, 24.5), kind: Holds::Pump, locked: false, least: Rare::Plain });
             }
+            // Water comes out of the wall, not out of the pumps.
+            c.put(0, &BlockModel::new().cylinder(Paint::Copper, [0.0, 0.5, 0.0], [0.07, 1.0, 0.07]).segment(Paint::Copper, [0.0, 0.96, 0.0], [-0.22, 0.9, 0.0], 0.06).cylinder(Paint::Red, [0.0, 1.04, 0.0], [0.16, 0.04, 0.16]).cube(Paint::Metal, [-0.24, 0.14, 0.0], [0.4, 0.28, 0.4]), Vec3::new(29.8, base, 38.5), 0.0);
+            c.stations.push((Station::Tap, w + Vec3::new(29.6, base + 0.9, 38.5)));
             c.lamps.push(Lamp { at: w + Vec3::new(33.0, base + 3.9, 25.0), rgb: [0.7, 0.95, 1.0], power: 1.0, reach: 16.0, flickers: true });
             c.seen(0, Paint::Aether, Vec3::new(31.5, base + 4.14, 24.8), Vec3::new(34.5, base + 4.2, 25.2));
             if rng.chance(0.6) { car(c, rng, Vec3::new(33.0, base + 0.04, 22.0), FRAC_PI_2) }
@@ -825,6 +963,8 @@ fn alone(c: &mut Chunk, rng: &mut Rng, place: Alone) {
                 let p = ring[n] + (ring[(n + 1) % 4] - ring[n]) * f;
                 let y = base + 0.34 * (s + 1) as f32;
                 c.block(0, Paint::Metal, Vec3::new(mid + p.x - 0.62, y - 0.1, mid + p.y - 0.62), Vec3::new(mid + p.x + 0.62, y, mid + p.y + 0.62));
+                // Each stands on the one below.
+                c.seen(0, Paint::Iron, Vec3::new(mid + p.x - 0.05, y - 0.36, mid + p.y - 0.05), Vec3::new(mid + p.x + 0.05, y - 0.1, mid + p.y + 0.05));
             }
             let y = base + 0.34 * steps as f32;
             c.block(0, Paint::Iron, Vec3::new(mid - 2.0, y - 0.12, mid - 2.0), Vec3::new(mid + 2.0, y, mid + 2.0));
@@ -842,7 +982,8 @@ fn alone(c: &mut Chunk, rng: &mut Rng, place: Alone) {
             super::fairground::vault(c, Vec3::new(mid, base, mid - 2.0));
             for (x, z) in [(mid - 9.5, mid + 6.0), (mid + 8.0, mid + 9.0)] { tree(c, rng, Scenery::DeadTree, x, z) }
             for (x, yaw) in [(mid - 4.2, 0.3), (mid + 4.6, -0.5)] { c.put(0, &Thingless::crate_model(), Vec3::new(x, base, mid + 3.4), yaw) }
-            c.pages.push((w + Vec3::new(mid + 2.0, base + 0.05, mid + 1.6), rng.below(1 << 15) as u16));
+            // What was written on it.
+            c.pages.push((w + Vec3::new(mid + 2.0, base + 0.05, mid + 1.6), [14, 32, 33][rng.below(3)]));
         }
         Alone::Range => {
             super::fairground::range(c, Vec3::new(mid, base, mid + 9.0));
@@ -865,7 +1006,7 @@ fn alone(c: &mut Chunk, rng: &mut Rng, place: Alone) {
                 let (x, z) = (rng.range(14.0, 50.0), rng.range(42.0, 50.0));
                 tree(c, rng, Scenery::DeadTree, x, z);
             }
-            c.pages.push((w + Vec3::new(mid, base + 0.05, 41.0), rng.below(1 << 15) as u16));
+            c.pages.push((w + Vec3::new(mid, base + 0.05, 41.0), super::tableaux::page_anywhere(rng)));
         }
         Alone::Crash => {
             // Flight 41, or most of it.
@@ -878,14 +1019,18 @@ fn alone(c: &mut Chunk, rng: &mut Rng, place: Alone) {
             for _ in 0..4 {
                 let q = Vec3::new(mid + rng.range(-9.0, 9.0), base, mid + if rng.chance(0.5) { 7.4 } else { -7.4 } + rng.range(-1.0, 1.0));
                 c.put(0, &BlockModel::new().cube(*rng.pick(&[Paint::Rose, Paint::Petrol, Paint::Mustard]).unwrap_or(&Paint::Rose), [0.0, 0.3, 0.0], [0.9, 0.55, 0.35]), q, rng.range(0.0, TAU));
-                c.holds.push(Hold { at: w + q + Vec3::Y * 0.6, kind: Holds::Trunk, locked: false, least: Rare::Plain });
+                c.holds.push(Hold { at: w + q + Vec3::Y * 0.6, kind: Holds::Bag, locked: false, least: Rare::Plain });
             }
-            c.lamps.push(Lamp { at: p + Vec3::Y * 4.4, rgb: [1.0, 0.45, 0.15], power: 0.6, reach: 13.0, flickers: true });
+            // Something under its wing still glows.
+            let engine = glam::Quat::from_rotation_y(yaw) * Vec3::new(5.2, 0.75, 2.0);
+            c.put(0, &BlockModel::new().cylinder(Paint::Gunmetal, [0.0, 0.0, 0.0], [1.3, 2.2, 1.3]).rotated([90.0, 0.0, 0.0]).cylinder(Paint::Burnt, [0.0, 0.0, 1.06], [1.1, 0.12, 1.1]).rotated([90.0, 0.0, 0.0]).cylinder(Paint::Glow, [0.0, 0.0, 1.11], [0.6, 0.08, 0.6]).rotated([90.0, 0.0, 0.0]), Vec3::new(mid, base, mid) + engine, yaw);
+            c.turned(p + engine - Vec3::Y * 0.7, Vec2::new(0.6, 1.05), 1.35, yaw);
+            c.lamps.push(Lamp { at: p + engine + glam::Quat::from_rotation_y(yaw) * Vec3::Z * 1.7, rgb: [1.0, 0.45, 0.15], power: 0.6, reach: 13.0, flickers: true });
             c.pages.push((w + Vec3::new(mid + 4.0, base + 0.05, mid + 8.8), 45));
         }
         Alone::Lodge => {
             // A hotel where nobody would have built one.
-            let name = names::tower(rng);
+            let name = names::tower(rng, true);
             raise(c, Plan { min: Vec2::new(21.0, 20.0), max: Vec2::new(43.0, 42.0), base, floors: 6 + rng.below(3) as u8, sort: Sort::Hotel, front: rng.below(4) as u8, name }, rng);
         }
         Alone::Ring => {

@@ -31,11 +31,11 @@ pub struct Gate {
 /// What things are kept in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[rustfmt::skip]
-pub enum Holds { Fridge, Cupboard, Drawers, Wardrobe, Shelf, Locker, Crate, Register, Toolbox, Cabinet, Safe, Bin, Trunk, Rack, Prize }
+pub enum Holds { Fridge, Cupboard, Drawers, Wardrobe, Shelf, Locker, Crate, Register, Toolbox, Cabinet, Safe, Bin, Trunk, Rack, Prize, Bag, Pump }
 
 impl Holds {
     pub fn name(self) -> &'static str {
-        ["FRIDGE", "CUPBOARD", "DRAWERS", "WARDROBE", "SHELF", "LOCKER", "CRATE", "TILL", "TOOLBOX", "MEDICINE CABINET", "SAFE", "BIN", "BOOT", "GUN RACK", "THE GOOD CHEST"][self as usize]
+        ["FRIDGE", "CUPBOARD", "DRAWERS", "WARDROBE", "SHELF", "LOCKER", "CRATE", "TILL", "TOOLBOX", "MEDICINE CABINET", "SAFE", "BIN", "BOOT", "GUN RACK", "THE GOOD CHEST", "BAG", "PUMP"][self as usize]
     }
 }
 
