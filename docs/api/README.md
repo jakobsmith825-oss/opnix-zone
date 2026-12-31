@@ -235,6 +235,7 @@ scripts and co-op, without a screen. The design is in `docs/LATHE.md`.
 * [`oz_lathe::doc`](oz_lathe.md#oz_lathedoc): What a documented thing is. Nothing a maker of games can use exists without its line of explanation: the macros that declare properties, signals and functions ask for one.
 * [`oz_lathe::edit`](oz_lathe.md#oz_latheedit): Changes to a project, as messages. Making one gives the ones that take it back, which is undo; sending them to friends is building together.
 * [`oz_lathe::eye`](oz_lathe.md#oz_latheeye): What each player sees the world from: follows whoever a camera follows, softly, and never from inside a wall.
+* [`oz_lathe::guide`](oz_lathe.md#oz_latheguide): The part of the manual that is told rather than listed: how to begin, what each workspace is for, and how things are done that nearly every game needs. Its examples are run by a test, so what stands here works.
 * [`oz_lathe::kinds`](oz_lathe.md#oz_lathekinds): Every kind of node there is. **A new kind is one entry here**, and code in [`crate::stage`] or in the drawing that does something with it: the inspector, the files, the scripts, the network and the manual read the entry.
 * [`oz_lathe::land`](oz_lathe.md#oz_latheland): The shape of the land, the same for whoever draws it and whoever walks on it.
 * [`oz_lathe::act`](oz_lathe.md#oz_latheact): How a model stands at a moment of a game: the movement it makes, others played over it on some of its limbs, and limbs that are held by scripts.

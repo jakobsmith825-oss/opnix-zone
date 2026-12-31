@@ -151,7 +151,7 @@ impl Project {
         main.add(1, Node::new(Kind::Solid, "Ground").put(0.0, -0.5, 0.0).with("size", [40.0, 1.0, 40.0]).with("color", "#5a9a44").with("surface", "ground"));
         main.add(1, Node::new(Kind::Start, "Start").put(0.0, 0.1, 6.0).with("scene", "hero"));
         p.scenes.insert("main".into(), main);
-        for s in ["jump", "land", "coin", "hit", "boom", "win", "lose", "step"] {
+        for s in crate::assets::PRESETS {
             p.sounds.insert(s.into(), Sound::preset(s, 0));
         }
         p.songs.insert("theme".into(), Song::default());

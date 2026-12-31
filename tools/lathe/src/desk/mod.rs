@@ -971,13 +971,8 @@ impl Desk {
     fn rail(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 3.0;
         let mut show = |ui: &mut egui::Ui, i: usize, (space, name, about): &(Space, &str, &str)| {
-            let icon = match space {
-                Space::Scene => Icon::Shelf(Shelf::Scenes),
-                Space::Bench(s) => Icon::Shelf(*s),
-                Space::Game => Icon::Game,
-                Space::Help => Icon::Help,
-            };
-            if parts::rail(ui, self.space == *space, icon, name).tip(format!("{about} ({})", keys::written((M::COMMAND, [K::F2, K::F3, K::F4, K::F5, K::F6, K::F7, K::F8, K::F9, K::F1][i])))).clicked() {
+            let icon = seek::space_icon(*space);
+            if parts::rail(ui, self.space == *space, icon, name).tip(format!("{about} ({})", if *space == Space::Help { "F1".into() } else { keys::written((M::COMMAND, [K::F2, K::F3, K::F4, K::F5, K::F6, K::F7, K::F8, K::F9][i])) })).clicked() {
                 self.space = *space;
                 self.hear.push(Hear::Click(0));
             }
@@ -991,6 +986,8 @@ impl Desk {
     fn bar(&mut self, ui: &mut egui::Ui) {
         /// How wide the field is that opens the box which finds everything.
         const FIND: f32 = 190.0;
+        /// Room for whether it is saved: what stands behind it stays where it is.
+        const SAVED: f32 = 46.0;
         ui.horizontal(|ui| {
             let r = theme::press(ui, None, "LATHE", Press::Quiet);
             let r = {
@@ -1003,7 +1000,15 @@ impl Desk {
             parts::rule(ui);
             ui.label(RichText::new(self.project.about.title.clone()).font(theme::heavy(14.0)).color(theme::INK));
             let saved = self.unsaved.is_none();
-            ui.label(RichText::new(if saved { "Saved" } else { "Saving..." }).size(12.0).color(if saved { theme::FAINT } else { DIM }));
+            ui.add_sized([SAVED, parts::TALL], egui::Label::new(RichText::new(if saved { "Saved" } else { "Saving..." }).size(12.0).color(if saved { theme::FAINT } else { DIM })));
+            parts::rule(ui);
+            let (behind, before) = self.tabs.ways();
+            if ui.add_enabled_ui(behind, |ui| theme::press(ui, Icon::Left, "", Press::Quiet)).inner.tip("Back to where you were (Alt+Left)").clicked() {
+                self.walk_back(false);
+            }
+            if ui.add_enabled_ui(before, |ui| theme::press(ui, Icon::Right, "", Press::Quiet)).inner.tip("Ahead again (Alt+Right)").clicked() {
+                self.walk_back(true);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 if self.session.is_some() {
@@ -1055,6 +1060,7 @@ impl Desk {
                         self.seek();
                     }
                 }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| self.crumbs(ui));
             });
         });
     }
@@ -1149,7 +1155,7 @@ const SPACES: &[(Space, &str, &str)] = &[
     (Space::Bench(Shelf::Sounds), "Sound", "Make noises"),
     (Space::Bench(Shelf::Songs), "Song", "Write music"),
     (Space::Game, "Game", "Its name, buttons, levels and players"),
-    (Space::Help, "Help", "Everything there is, explained (F1)"),
+    (Space::Help, "Help", "Everything there is, explained"),
 ];
 fn empty(ui: &mut egui::Ui, icon: Icon, title: &str) {
     parts::nothing(ui, icon, title, "Choose one on the left, or make a new one there.");

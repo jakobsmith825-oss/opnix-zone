@@ -2,7 +2,7 @@
 //! kind's own entry in `oz_lathe::kinds`; there is no second list here.
 
 use super::parts::{self, Number, Slide, Pick, Tip};
-use super::{Desk, Space, icons::{self, Icon}, theme, tree::Carried};
+use super::{Desk, icons::{self, Icon}, theme, tree::Carried};
 use bevy_egui::egui::{self, RichText, vec2};
 use glam::Vec3;
 use oz_lathe::{
@@ -243,7 +243,7 @@ impl Desk {
             ui.label(theme::dim("Click something in the view or in the tree. Here you see everything there is to change about it."));
             ui.add_space(10.0);
             ui.label(theme::dim("New here? Try this:"));
-            for t in ["Press Play (F5), look around, then Stop (F8).", "Pull a tree somewhere else with its arrows.", "Drag a model or a scene from the shelves into the view.", "Ctrl+A adds a node. Ctrl+/ shows all keys.", "A script says what happens: right-click a node, then New script for it."] {
+            for t in ["Press Play (F5), look around, then Stop (F8).", "Pull a tree somewhere else with its arrows.", "Drag a model or a scene from the shelves into the view.", "Ctrl+A adds a node. F1 explains what is chosen, Ctrl+Shift+P finds anything.", "A script says what happens: right-click a node, then New script for it."] {
                 ui.horizontal_top(|ui| {
                     ui.label(RichText::new("-").color(HOT));
                     ui.add(egui::Label::new(RichText::new(t).size(12.0)).wrap());
@@ -255,9 +255,8 @@ impl Desk {
         ui.horizontal(|ui| {
             theme::kind_sign(ui, n.kind);
             theme::head(ui, f.name);
-            if theme::sign(ui, Icon::Help, "Everything about this kind of node").clicked() {
-                self.help.open(f.name);
-                self.space = Space::Help;
+            if theme::sign(ui, Icon::Help, "Everything about this kind of node (F1)").clicked() {
+                self.explain(f.name);
             }
             let many = self.chosen.len();
             if many > 1 {

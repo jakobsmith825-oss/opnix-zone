@@ -59,6 +59,7 @@ crates/oz_lathe   no Bevy
   api       every function a script can call;  script - the engine that runs them
   net       what goes between host and guests
   debug     stops in the middle of a line, steps, and what everything is there
+  guide     what the manual tells: first steps, workspaces, how things are done
   book      the manual, made from all of the above
 tools/lathe       the program
   draw      a stage or a scene, drawn with oz_arcade's easel
@@ -188,13 +189,21 @@ sheet, the search and the tips are made. The ones one uses most:
 | Keys | |
 |---|---|
 | F5, F6, F8 | plays the game, plays this scene, stops |
-| Ctrl+Shift+P | finds anything: scenes, scripts, nodes, what can be done, the manual |
+| Ctrl+Shift+P | finds anything: scenes, scripts, nodes, what can be done, the manual; Godot's names too. Tab looks at one sort only |
+| F1 | the page about what is chosen; once more leads back |
+| Alt+Left, Alt+Right | back to where you were, ahead again; also the arrows at the top |
 | Ctrl+A, F2, Ctrl+D, Del | adds, names, doubles and removes a node |
 | Ctrl+Up, Ctrl+Down | up and down in the tree |
 | Q W E R, M, F | choose, move, turn, size; measure; show what is chosen |
 | Ctrl+F2 to Ctrl+F9 | the workspaces |
 | Ctrl+Tab, Ctrl+Shift+W | the next open scene, close it |
 
+* The **line at the top** says where one is, from the scene down to the chosen node; each part of it
+  can be clicked, and the first opens another scene, script or model.
+* The **manual** is under Help. Its chapters are in `oz_lathe::guide`: a new one needs a name, a line
+  about it, and the words somebody would look for. Words between backticks become links, and a test
+  runs every example and fails when a link leads nowhere. *Give it to* puts an example on the chosen
+  node, *Add it to the scene* on a new one.
 * Scenes that are open stand as **tabs** over the view, and are there again the next time.
 * The **right button** in the view shows all that lies there, one behind the other, and what can be
   done with it. Escape, or the right button, puts back what is being pulled.

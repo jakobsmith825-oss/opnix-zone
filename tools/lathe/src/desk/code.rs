@@ -4,7 +4,7 @@
 //! [`super::debug`].
 
 use super::parts::{self, Tip};
-use super::{Desk, Space, debug::{STOP, TELL}, help, icons::{self, Icon}, text::{self, Mark, Piece, Sort, Unknown}, theme::{self, Press}};
+use super::{Desk, debug::{STOP, TELL}, help, icons::{self, Icon}, text::{self, Mark, Piece, Sort, Unknown}, theme::{self, Press}};
 use bevy_egui::egui::{self, Align2, Color32, Event, Key as K, Modifiers as M, Rect, RichText, Shape, Stroke, TextBuffer, pos2, text::{CCursor, CCursorRange, LayoutJob, TextFormat}, text_edit::TextEditState, vec2};
 use oz_lathe::{
     book::{self, What},
@@ -254,7 +254,8 @@ fn color_of(sort: Sort) -> Color32 {
     }
 }
 
-fn colored(text: &str, size: f32) -> LayoutJob {
+/// A script in the colors of its words.
+pub(super) fn colored(text: &str, size: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     let format = |color| TextFormat { font_id: theme::code(size), color, line_height: Some(high(size)), ..Default::default() };
     for (r, sort) in text::pieces(text) {
@@ -481,8 +482,7 @@ impl Desk {
         // A script or a scene in quotes can be opened too.
         match found {
             _ if !book::find(word).is_empty() && !words.contains(&format!("function {last}")) => {
-                self.help.open(word);
-                self.space = Space::Help;
+                self.explain(word);
             }
             Some((script, line)) => self.go_to(&script, line),
             None => self.say("That is made nowhere", true),
@@ -1010,8 +1010,7 @@ impl Desk {
             Deed::Stop => self.toggle_stop(name, line),
             Deed::StopIf => self.set_stop(name, line),
             Deed::Help => {
-                self.help.open(word_at(words, mark.1));
-                self.space = Space::Help;
+                self.explain(word_at(words, mark.1));
             }
             Deed::Bigger => self.code.size = (self.code.size + 1.0).min(LARGE),
             Deed::Smaller => self.code.size = (self.code.size - 1.0).max(SMALL),

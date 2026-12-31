@@ -2,6 +2,7 @@
 
 # LATHE: the manual
 
+* [Guide](guide.md): first steps, the workspaces, and how things are done
 * [Nodes](nodes.md): every kind, its properties and what it signals
 * [Scripts](scripts.md): every function
 * [Workshop](workshop.md): models, sprites, sounds, songs and tiles

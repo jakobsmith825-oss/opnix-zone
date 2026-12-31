@@ -972,3 +972,57 @@ fn a_script_knows_what_the_mouse_points_at() {
     // Whatever comes over the wire is made harmless.
     assert_eq!(aim(Some((Vec3::splat(f32::NAN), Vec3::ZERO))), "nothing");
 }
+
+/// Does all that can be done to the node Own.
+const TRY: &str = r#"
+after(0.5, function()
+    local own, who = world.find("Own"), players()[1]
+    if own and own.press then own:press(who) end
+    for _, name in { "enter", "touch", "hurt" } do
+        local f = own and own.alive and own[name]
+        if f then f(own, if name == "hurt" then 60 else who.node) end
+        wait(0.1)
+    end
+end)
+"#;
+
+#[test]
+fn every_example_of_the_guide_runs() {
+    use oz_lathe::guide;
+    for c in guide::CHAPTERS.iter().filter(|c| !c.code.is_empty()) {
+        let mut e = with(|p, m| {
+            p.scripts.insert("own".into(), c.code.into());
+            p.scripts.insert("try".into(), TRY.into());
+            for what in ["enemy", "tower"] {
+                p.scenes.insert(what.into(), Scene::new(Node::new(Kind::Walker, what).with("moves", "script")));
+            }
+            // (The buttons it says it needs.)
+            for name in ["fire", "build", "dig"].into_iter().filter(|n| c.code.contains(&format!("\"{n}\""))) {
+                if !p.about.actions.iter().any(|a| a.id == name) {
+                    p.about.actions.push(oz_lathe::project::Action { id: name.into(), ..p.about.actions[0].clone() });
+                }
+            }
+            m.add(1, Node { script: "own".into(), ..Node::new(c.on, "Own") });
+            m.add(1, Node { script: "try".into(), ..Node::new(Kind::Group, "Try") });
+        });
+        run(&mut e, 60);
+        // Every button at once, now and then.
+        for i in 0..240 {
+            let (held, mouse) = (if i % 20 < 10 { !0 } else { 0 }, Some((Vec3::new(2.0, 9.0, 2.0), Vec3::NEG_Y)));
+            e.stage_mut().people[0].hands = Hands { held, mouse, ..Hands::default() };
+            e.step();
+        }
+        assert_eq!(e.said(), vec![], "{}", c.title);
+    }
+}
+
+#[test]
+fn a_property_can_be_read_though_a_function_has_its_name() {
+    let mut e = with(|p, m| {
+        p.scripts.insert("own".into(), "goes = tostring(self.on)\nself.on = not self.on\nnow = tostring(self.on)\nself:on(\"arrive\", function() end)\nfar = self:far(vec(3, 0, 4))\nwrong = select(2, pcall(function() self:nothing() end))".into());
+        m.add(1, Node { script: "own".into(), ..Node::new(Kind::Mover, "Lift") });
+    });
+    run(&mut e, 3);
+    assert_eq!((var(&e, "Lift", "goes"), var(&e, "Lift", "now"), var(&e, "Lift", "far")), ("true".into(), "false".into(), "5".into()));
+    assert!(var(&e, "Lift", "wrong").contains("no function 'nothing'"), "{}", var(&e, "Lift", "wrong"));
+}

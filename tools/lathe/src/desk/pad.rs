@@ -12,7 +12,7 @@ use theme::HOT;
 pub struct Pad {
     at: Option<Pos2>,
     /// The letters are up, and which is lit.
-    typing: bool,
+    pub typing: bool,
     key: (usize, usize),
     upper: bool,
     wants: bool,
@@ -98,6 +98,9 @@ pub(super) fn steer(mut desk: NonSendMut<Desk>, mut inputs: Query<&mut EguiInput
             press(out, K::Backspace);
         } else if hit(G::North) {
             say(" ");
+        } else if d.seek.is_some() && (hit(G::LeftTrigger) || hit(G::RightTrigger)) {
+            // (In the box that finds everything: another sort of thing.)
+            d.seek_turn(if hit(G::RightTrigger) { 1 } else { -1 });
         } else if hit(G::LeftTrigger) {
             press(out, K::ArrowLeft);
         } else if hit(G::RightTrigger) {
@@ -148,7 +151,9 @@ pub(super) fn steer(mut desk: NonSendMut<Desk>, mut inputs: Query<&mut EguiInput
         out.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(-r.x, r.y) * 900.0 * dt, modifiers: M::NONE, phase: egui::TouchPhase::Move });
     }
     let turn = hit(G::RightTrigger) as i32 - hit(G::LeftTrigger) as i32;
-    if turn != 0 && d.folder.is_some() {
+    if turn != 0 && d.seek.is_some() {
+        d.seek_turn(turn);
+    } else if turn != 0 && d.folder.is_some() {
         let i = SPACES.iter().position(|s| s.0 == d.space).unwrap_or(0) as i32;
         d.space = SPACES[(i + turn).rem_euclid(SPACES.len() as i32) as usize].0;
     }

@@ -523,7 +523,9 @@ fn set_any(lua: &Lua, cx: &Cx, id: Id, name: &str, value: L) -> mlua::Result<()>
 /// Reads anything of a node, as `node.name` does.
 fn get_any(lua: &Lua, cx: &Cx, id: Id, name: &str) -> mlua::Result<L> {
     let kind = cx.stage.borrow().lives.get(&id).map(|l| l.node.kind);
-    {
+    // `lift.on` is whether it goes, `lift:on("arrive", f)` listens to it: the colon says which.
+    let called = debug::asked_by_colon();
+    if called || kind.is_none_or(|k| k.prop(name).is_none()) {
         let methods = cx.methods.borrow();
         if let Some(f) = methods["Node"].get(name).or_else(|| methods.get(kind?.facts().name)?.get(name)) {
             return Ok(L::Function(f.clone()));
@@ -831,6 +833,7 @@ impl Heart {
                 }
             }
         }
+        debug::tell_colons(lua, Handle(0))?;
         let meta = lua.create_table()?;
         // (`self.at.y` in one go is looked up as if it were the name of a library, and then a
         // vector does not know its own numbers. So they are told here once more.)

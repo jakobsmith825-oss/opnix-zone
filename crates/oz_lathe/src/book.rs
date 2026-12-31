@@ -2,7 +2,7 @@
 //! properties and signals, every function, and what a script can hold. Hovering, F1, the HELP
 //! tab, completion while typing and `docs/lathe` are all views of [`entries`].
 
-use crate::{api, assets, doc::{Prop, Shelf, Sort}, kinds::{Group, Kind}, script, value::Value};
+use crate::{api, assets, doc::{Prop, Shelf, Sort}, kinds::{Group, Kind}, guide, script, value::Value};
 use std::{fmt::Write, sync::OnceLock};
 
 /// What an entry is about.
@@ -135,6 +135,26 @@ pub fn find(word: &str) -> Vec<&'static Entry> {
     if own.is_empty() { all.collect() } else { own }
 }
 
+/// The page something is explained on, and its name on that page if it is only a part of it. Pages
+/// are the chapters of the [`guide`], every kind of node, every home of functions, and
+/// "Everywhere" for what stands alone. A kind is found by its name in Godot as well.
+pub fn place(word: &str) -> Option<(String, Option<String>)> {
+    if let Some(c) = guide::chapter(word) {
+        return Some((c.title.into(), None));
+    }
+    if word == EVERYWHERE || Kind::named(word).is_some() || entries().iter().any(|e| e.home == word) {
+        return Some((word.into(), None));
+    }
+    if let Some(e) = find(word).first() {
+        return Some((if e.home.is_empty() { EVERYWHERE.into() } else { e.home.clone() }, Some(e.name.clone())));
+    }
+    let godot = |k: &&Kind| k.facts().godot.split([' ', '/', ',']).any(|w| w.eq_ignore_ascii_case(word) && w.len() > 3);
+    Kind::ALL.iter().find(godot).map(|k| (k.facts().name.into(), None))
+}
+
+/// The page of what stands alone.
+pub const EVERYWHERE: &str = "Everywhere";
+
 /// The names of the homes that are written with a dot.
 pub fn libraries() -> Vec<&'static str> {
     let mut out: Vec<&str> = entries().iter().filter(|e| matches!(e.what, What::Function | What::Luau) && e.line.starts_with(&format!("{}.", e.home)) && !e.home.is_empty()).map(|e| e.home.as_str()).collect();
@@ -174,12 +194,50 @@ fn anchor(name: &str) -> String {
     name.to_lowercase().replace(' ', "-")
 }
 
+/// The guide as a file.
+fn told(made: &str) -> String {
+    let mut s = format!("{made}# Guide\n\nThe same as under Help in LATHE; there every word leads on.\n");
+    for part in guide::Part::ALL {
+        let _ = writeln!(s, "\n**{}**\n", part.title());
+        for c in guide::CHAPTERS.iter().filter(|c| c.part == part) {
+            let _ = writeln!(s, "* [{}](#{}) - {}", c.title, anchor(&c.title.replace(',', "")), c.brief);
+        }
+    }
+    for c in guide::CHAPTERS {
+        let _ = writeln!(s, "\n## {}\n\n*{}.*\n", c.title, c.brief);
+        let mut list = false;
+        for l in c.text.lines() {
+            let point = l.starts_with("- ");
+            if point && !list {
+                s.push('\n');
+            }
+            list = point;
+            match l.strip_prefix("# ") {
+                Some(h) => { let _ = writeln!(s, "\n### {h}\n"); }
+                None if point => { let _ = writeln!(s, "{l}"); }
+                None => { let _ = writeln!(s, "{l}\n"); }
+            }
+        }
+        if c.title == guide::GODOT {
+            s.push_str("\n| In Godot | Here |\n|---|---|\n");
+            let kinds = Kind::ALL.iter().map(|k| (k.facts().godot, k.facts().name)).filter(|k| !k.0.is_empty());
+            for (godot, ours) in kinds.chain(guide::GODOT_WORDS.iter().copied()) {
+                let _ = writeln!(s, "| {godot} | `{ours}` |");
+            }
+        }
+        if !c.code.is_empty() {
+            let _ = writeln!(s, "\nOn a `{}`:\n\n```lua\n{}```", c.on.facts().name, c.code);
+        }
+    }
+    s
+}
+
 /// The written manual: files and what is in them.
 pub fn pages() -> Vec<(&'static str, String)> {
     const MADE: &str = "<!-- Made by `cargo run -p lathe -- docs` from the code. Change the code, not this. -->\n\n";
     let mut out = Vec::new();
 
-    let mut s = format!("{MADE}# LATHE: the manual\n\n* [Nodes](nodes.md): every kind, its properties and what it signals\n* [Scripts](scripts.md): every function\n* [Workshop](workshop.md): models, sprites, sounds, songs and tiles\n* [`lathe.d.luau`](lathe.d.luau): the same as types, for editors that know Luau\n\n## Kinds of nodes\n\n");
+    let mut s = format!("{MADE}# LATHE: the manual\n\n* [Guide](guide.md): first steps, the workspaces, and how things are done\n* [Nodes](nodes.md): every kind, its properties and what it signals\n* [Scripts](scripts.md): every function\n* [Workshop](workshop.md): models, sprites, sounds, songs and tiles\n* [`lathe.d.luau`](lathe.d.luau): the same as types, for editors that know Luau\n\n## Kinds of nodes\n\n");
     for g in Group::ALL {
         let _ = writeln!(s, "**{}**\n", g.title());
         for k in Kind::ALL.iter().filter(|k| k.facts().group == g) {
@@ -189,6 +247,7 @@ pub fn pages() -> Vec<(&'static str, String)> {
         s.push('\n');
     }
     out.push(("README.md", s));
+    out.push(("guide.md", told(MADE)));
 
     let mut s = format!("{MADE}# Nodes\n\nA scene is a tree of these. Scripts read and change every property by its name: `lamp.power = 400`.\n\n## What every node has\n\n| | Holds | |\n|---|---|---|\n");
     for e in entries().iter().filter(|e| e.what == What::Field && e.home == "Node") {

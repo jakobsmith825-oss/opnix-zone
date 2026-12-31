@@ -5,7 +5,7 @@ use super::parts::{self, Tip};
 use super::{Desk, SPACES, Space, gizmo::Orbit, icons::{self, Icon}, theme::{self, DIM, HOT, INK, SOFT}};
 use bevy_egui::egui::{self, Sense, vec2};
 use glam::Vec3;
-use oz_lathe::{doc::Shelf, scene::Id};
+use oz_lathe::{doc::Shelf, guide, scene::Id};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 const TRAIL: usize = 60;
 
 /// One place: the workspace, and what is open in it.
-type Where = (Space, String);
+pub type Where = (Space, String);
 
 /// How the view of a scene was left.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -39,6 +39,17 @@ pub struct Tabs {
     at: usize,
     /// The panels at the sides are away.
     pub wide: bool,
+}
+
+impl Tabs {
+    /// Whether there is a place to go back to, and one to go ahead to.
+    pub fn ways(&self) -> (bool, bool) {
+        (self.at > 0, self.at + 1 < self.trail.len())
+    }
+    /// The places one was at, the newest first.
+    pub fn last(&self) -> impl Iterator<Item = &Where> {
+        self.trail.iter().rev()
+    }
 }
 
 /// What is kept of it in the game's folder.
@@ -90,11 +101,12 @@ impl Desk {
         self.tabs.closed.push(name.into());
     }
 
-    fn place_now(&self) -> Where {
+    pub(super) fn place_now(&self) -> Where {
         let what = match self.space {
             Space::Scene => self.scene.clone(),
             Space::Bench(s) => self.opened(s).unwrap_or_default(),
-            _ => String::new(),
+            Space::Help => self.help.page.clone(),
+            Space::Game => String::new(),
         };
         (self.space, what)
     }
@@ -129,10 +141,102 @@ impl Desk {
             Space::Bench(s) if self.project.names(s).contains(&what) => {
                 self.open.insert(s, what);
             }
+            Space::Help => self.help.open(&what),
             _ => {}
         }
         // (If it is gone, here is as good a place to go on from.)
         self.tabs.trail[at] = self.place_now();
+    }
+    /// The way to what is open: the workspace, the thing, and every node down to the chosen one.
+    /// Each leads to where it says. What finds no room is left out in the middle.
+    pub(super) fn crumbs(&mut self, ui: &mut egui::Ui) {
+        /// What stands between two.
+        const GAP: f32 = 16.0;
+        /// Longer names are cut.
+        const LONG: usize = 24;
+        #[derive(Clone)]
+        enum To {
+            Shelf(Shelf),
+            Node(Id),
+            Top,
+            Page(&'static str),
+            Here,
+        }
+        let mut all: Vec<(String, To)> = match self.space {
+            Space::Scene => vec![("Scenes".into(), To::Shelf(Shelf::Scenes)), (theme::nice(&self.scene), To::Top)],
+            Space::Bench(s) => {
+                let mut v = vec![(theme::nice(s.folder()), To::Shelf(s))];
+                v.extend(self.opened(s).map(|n| (theme::nice(n), To::Here)));
+                v
+            }
+            Space::Game => vec![("Game".into(), To::Here)],
+            Space::Help => vec![("Help".into(), To::Page(guide::FIRST)), (super::help::title(&self.help.page), To::Here)],
+        };
+        if self.space == Space::Scene && let (Some(s), Some(n)) = (self.sheet(), self.node()) {
+            let mut line = Vec::new();
+            let mut at = Some(n);
+            // (The top is the scene itself.)
+            while let Some(n) = at.filter(|n| n.parent != 0 && line.len() < s.nodes.len()) {
+                line.push((n.name.clone(), To::Node(n.id)));
+                at = s.node(n.parent);
+            }
+            all.extend(line.into_iter().rev());
+        }
+        let last = all.len() - 1;
+        let mut shown: Vec<_> = all.into_iter().enumerate().map(|(i, (word, to))| {
+            let word = if word.chars().count() > LONG { word.chars().take(LONG - 1).chain(['…']).collect() } else { word };
+            let g = ui.painter().layout_no_wrap(word, egui::FontId::proportional(14.0), egui::Color32::PLACEHOLDER);
+            (g, to, i == last)
+        }).collect();
+        let room = ui.available_width() - 8.0;
+        let wide = |v: &[(std::sync::Arc<egui::Galley>, To, bool)]| v.iter().map(|c| c.0.size().x + GAP).sum::<f32>();
+        let mut left_out = false;
+        while shown.len() > 1 && wide(&shown) + if left_out { GAP * 2.0 } else { 0.0 } > room {
+            // (First what is in the middle, then the front; where one is stays.)
+            shown.remove(if shown.len() > 2 { 1 } else { 0 });
+            left_out = true;
+        }
+        if wide(&shown) > room + GAP {
+            return;
+        }
+        let mut go = None;
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let many = shown.len();
+        for (i, (g, to, here)) in shown.into_iter().enumerate() {
+            if i > 0 || left_out && many == 1 {
+                let (rect, _) = ui.allocate_exact_size(vec2(GAP, parts::TALL), Sense::hover());
+                icons::draw(ui.painter(), Icon::Right, rect.center(), 9.0, theme::FAINT);
+                if left_out && i == 1 || many == 1 {
+                    let (rect, _) = ui.allocate_exact_size(vec2(GAP * 2.0, parts::TALL), Sense::hover());
+                    ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, "…", egui::FontId::proportional(14.0), theme::FAINT);
+                    icons::draw(ui.painter(), Icon::Right, rect.right_center() - vec2(GAP * 0.5, 0.0), 9.0, theme::FAINT);
+                }
+            }
+            let leads = !matches!(to, To::Here);
+            let (rect, r) = ui.allocate_exact_size(vec2(g.size().x, parts::TALL), if leads { Sense::click() } else { Sense::hover() });
+            let over = leads && r.hovered();
+            ui.painter().galley(rect.left_center() - vec2(0.0, g.size().y * 0.5), g.clone(), if over { HOT } else if here { theme::INK } else { DIM });
+            if over {
+                ui.painter().hline(rect.x_range(), rect.center().y + g.size().y * 0.5, egui::Stroke::new(1.0, HOT));
+            }
+            let tip = match &to {
+                To::Shelf(s) => format!("Shows all {}, to open another", s.folder()),
+                To::Top => "Chooses the scene's top".into(),
+                To::Node(_) => "Chooses it".into(),
+                To::Page(_) => "The first page".into(),
+                To::Here => continue,
+            };
+            if r.tip(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                go = Some(to);
+            }
+        }
+        match go {
+            Some(To::Shelf(s)) => self.seek_shelf(s),
+            Some(To::Node(id)) => self.choose(id, false),
+            Some(To::Top) => if let Some(id) = self.sheet().and_then(|s| s.top()).map(|t| t.id) { self.choose(id, false) },
+            Some(To::Page(p)) => self.help.open(p),
+            _ => {}
+        }
     }
     pub(super) fn open_closed(&mut self) {
         if let Some(s) = self.tabs.closed.pop() {

@@ -4,7 +4,7 @@
 
 use super::parts;
 use super::{Desk, Space, gizmo::Tool, icons::Icon, theme, view::Brush};
-use bevy_egui::egui::{self, Align2, Event, FontId, Key as K, Modifiers as M, vec2};
+use bevy_egui::egui::{self, Event, FontId, Key as K, Modifiers as M, vec2};
 use glam::Vec3;
 use oz_lathe::{doc::Shelf, kinds::Kind};
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -116,7 +116,7 @@ pub const ACTS: &[Act] = &[
     act(Home::Any, "Make a program of it (export)", &[], Icon::Folder, |d| d.ship()),
     act(Home::Any, "Numbers: how fast it runs", &[], Icon::Halt, |d| d.cost.on = !d.cost.on),
     act(Home::Desk, "Find anything", &[(CTRL, K::K), (CTRL, K::P)], Icon::Find, |d| d.seek()),
-    act(Home::Desk, "Help", &[(NO, K::F1)], Icon::Help, |d| d.space = Space::Help),
+    act(Home::Desk, "What is this? Explains what is chosen", &[(NO, K::F1)], Icon::Help, |d| d.help_here()),
     act(Home::Desk, "Undo", &[(CTRL, K::Z)], Icon::Undo, |d| d.undo(false)),
     act(Home::Desk, "Redo", &[(CS, K::Z), (CTRL, K::Y)], Icon::Redo, |d| d.undo(true)),
     act(Home::Desk, "Back to where I was", &[(ALT, K::ArrowLeft)], Icon::Left, |d| d.walk_back(false)),
@@ -231,6 +231,13 @@ pub fn written((m, k): (M, K)) -> String {
 }
 
 impl Act {
+    /// Its first two keys, as words.
+    fn all_keys(&self) -> String {
+        let mut all: Vec<String> = self.keys.iter().map(|k| written(*k)).collect();
+        all.dedup();
+        all.truncate(2);
+        all.join(", ")
+    }
     /// Its first key, as words.
     pub fn key(&self) -> String {
         self.keys.first().map_or(String::new(), |k| written(*k))
@@ -281,12 +288,15 @@ impl Desk {
             None => groups.push((title.to_string(), vec![(key, what)])),
         };
         for a in ACTS.iter().filter(|a| !a.keys.is_empty()) {
-            put(a.home.title(), a.key(), a.what.into());
+            put(a.home.title(), a.all_keys(), a.what.into());
         }
         for (title, all) in READ {
             all.iter().for_each(|(k, w)| put(title, (*k).into(), (*w).into()));
         }
         super::code::told().for_each(|(k, w)| put("Scripts", k, w));
+        // (What can be done in two sorts of places stands there once, with its first keys.)
+        let mut had = std::collections::HashSet::new();
+        groups.iter_mut().for_each(|g| g.1.retain(|(_, w)| had.insert((w.clone(), if w == "Find anything" { String::new() } else { g.0.clone() }))));
         let low = find.to_lowercase();
         groups.iter_mut().for_each(|g| g.1.retain(|(k, w)| low.is_empty() || w.to_lowercase().contains(&low) || k.to_lowercase().contains(&low)));
         groups.retain(|g| !g.1.is_empty());
@@ -321,10 +331,12 @@ impl Desk {
                         ui.add_space(6.0);
                         ui.label(egui::RichText::new(title).font(theme::heavy(14.0)).color(theme::HOT));
                         for (key, what) in all {
-                            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), egui::Sense::hover());
-                            let p = ui.painter().with_clip_rect(rect);
-                            p.text(rect.left_center(), Align2::LEFT_CENTER, key, FontId::proportional(12.0), theme::SOFT);
-                            p.text(rect.left_center() + vec2(KEYS, 0.0), Align2::LEFT_CENTER, what, FontId::proportional(12.5), theme::INK);
+                            // (What is long goes on in the next line.)
+                            let put = |text: &str, size: f32, color, wide: f32| ui.painter().layout(text.into(), FontId::proportional(size), color, wide);
+                            let (key, what) = (put(key, 12.0, theme::SOFT, KEYS - 10.0), put(what, 13.0, theme::INK, ui.available_width() - KEYS - 4.0));
+                            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), key.size().y.max(what.size().y) + 4.0), egui::Sense::hover());
+                            ui.painter().galley(rect.min + vec2(0.0, 2.5), key, theme::SOFT);
+                            ui.painter().galley(rect.min + vec2(KEYS, 2.0), what, theme::INK);
                         }
                     }
                 });

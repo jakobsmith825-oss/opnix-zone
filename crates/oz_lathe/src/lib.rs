@@ -11,7 +11,7 @@
 //! * [`api`], [`script`] - what scripts can call, and the engine that runs them.
 //! * [`debug`] - stopping a game in the middle of a line, and looking around in it.
 //! * [`net`] - what goes between the host and guests.
-//! * [`book`] - the manual, made from all of the above.
+//! * [`guide`], [`book`] - the manual: what is told, and what is listed, made from all of the above.
 
 pub mod api;
 pub mod assets;
@@ -20,6 +20,7 @@ pub mod debug;
 pub mod doc;
 pub mod edit;
 pub mod eye;
+pub mod guide;
 pub mod kinds;
 pub mod land;
 pub mod act;

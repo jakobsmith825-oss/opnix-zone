@@ -370,6 +370,58 @@ pub(crate) fn compiler() -> mlua::chunk::Compiler {
 
 // ---- While it runs -------------------------------------------------------------------------------
 
+thread_local! {
+    /// What is looked up right now is called with a colon.
+    static COLON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether what is looked up is called with a colon. Asked once for each time.
+pub(crate) fn asked_by_colon() -> bool {
+    COLON.take()
+}
+
+/// `node:name(...)`: looks the name up as `node.name` would, but says that it is called.
+unsafe extern "C-unwind" fn by_colon(state: *mut lua_State) -> std::ffi::c_int {
+    // SAFETY: only Luau calls this, with the node and what it is told on the stack. Nothing here
+    // has to be cleaned up if one of these ends in an error.
+    unsafe {
+        let name = ffi::lua_namecallatom(state, std::ptr::null_mut());
+        if name.is_null() {
+            ffi::luaL_error(state, c"only a name can stand after a colon".as_ptr());
+        }
+        COLON.set(true);
+        ffi::lua_getfield(state, 1, name);
+        if ffi::lua_isnil(state, -1) != 0 {
+            ffi::luaL_error(state, c"a node like this has no function '%s' (a nil value)".as_ptr(), name);
+        }
+        ffi::lua_insert(state, 1);
+        // (What goes wrong in there is raised here once more: only so can the debugger stop at it.)
+        if ffi::lua_pcall(state, ffi::lua_gettop(state) - 1, ffi::LUA_MULTRET, 0) != ffi::LUA_OK {
+            ffi::lua_error(state);
+        }
+        ffi::lua_gettop(state)
+    }
+}
+
+/// Lets everything that is like this one tell apart what is called and what is only read.
+pub(crate) fn tell_colons(lua: &Lua, like: impl mlua::UserData + 'static) -> mlua::Result<()> {
+    let like = lua.create_userdata(like)?;
+    // SAFETY: the metatable is that of our own type, and is only given one more entry.
+    unsafe {
+        lua.exec_raw::<()>(like, |state| {
+            if ffi::lua_getmetatable(state, -1) != 0 {
+                let was = ffi::lua_getreadonly(state, -1);
+                ffi::lua_setreadonly(state, -1, 0);
+                ffi::lua_pushstring(state, c"__namecall".as_ptr());
+                ffi::lua_pushcclosured(state, by_colon, c"colon".as_ptr(), 0);
+                ffi::lua_rawset(state, -3);
+                ffi::lua_setreadonly(state, -1, was);
+            }
+            ffi::lua_settop(state, 0);
+        })
+    }
+}
+
 /// The engine a state belongs to.
 unsafe fn cx_of(state: *mut lua_State) -> Option<(Lua, Rc<Cx>)> {
     // SAFETY: asked from a callback of the engine itself, which is alive then.

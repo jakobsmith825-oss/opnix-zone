@@ -723,6 +723,12 @@ pub fn rule(ui: &mut Ui) -> Response {
     r
 }
 
+/// A line across the page.
+pub fn rule_across(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, EDGE));
+}
+
 /// Words that lead somewhere.
 pub fn link(ui: &mut Ui, text: impl AsRef<str>, color: Color32, font: FontId) -> Response {
     let g = ui.painter().layout(text.as_ref().to_string(), font, color, ui.available_width());

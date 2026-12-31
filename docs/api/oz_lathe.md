@@ -17,7 +17,7 @@ scripts and co-op, without a screen. The design is in `docs/LATHE.md`.
 * [`api`], [`script`] - what scripts can call, and the engine that runs them.
 * [`debug`] - stopping a game in the middle of a line, and looking around in it.
 * [`net`] - what goes between the host and guests.
-* [`book`] - the manual, made from all of the above.
+* [`guide`], [`book`] - the manual: what is told, and what is listed, made from all of the above.
 
 
 ## `oz_lathe::api`
@@ -433,6 +433,20 @@ pub fn find(word: &str) -> Vec<&'static Entry>
 Everything called that, the most general first. `world.ray` asks for one of a home.
 
 ```rust
+pub fn place(word: &str) -> Option<(String, Option<String>)>
+```
+
+The page something is explained on, and its name on that page if it is only a part of it. Pages
+are the chapters of the [`guide`], every kind of node, every home of functions, and
+"Everywhere" for what stands alone. A kind is found by its name in Godot as well.
+
+```rust
+pub const EVERYWHERE: &str = "Everywhere";
+```
+
+The page of what stands alone.
+
+```rust
 pub fn libraries() -> Vec<&'static str>
 ```
 
@@ -809,6 +823,93 @@ pub struct Eye {
 One player's eye, which remembers where it was.
 
 * `pub fn see(&mut self, stage: &Stage, person: u8, yaw: f32, pitch: f32, k: f32, dt: f32) -> View` - What somebody sees now, with their hands turned this way. `k` is how far between the last step and this one it is shown.
+
+
+## `oz_lathe::guide`
+
+The part of the manual that is told rather than listed: how to begin, what each workspace is
+for, and how things are done that nearly every game needs. Its examples are run by a test, so
+what stands here works.
+
+In the text a line that begins with `# ` is a heading and one with `- ` a point. A word between
+backticks that is a node, a function or a chapter leads there.
+
+```rust
+pub enum Part {
+    /// For whoever is new.
+    Begin,
+    /// One for each workspace of the desk.
+    Places,
+    /// How something is done that games need.
+    How,
+}
+```
+
+Where a chapter stands in the list.
+
+* `pub const ALL: [Self; 3]` - All, in order.
+* `pub fn title(self) -> &'static str` - What stands above them.
+
+```rust
+pub struct Chapter {
+    /// Its name.
+    pub title: &'static str,
+    /// Where it stands.
+    pub part: Part,
+    /// What it is about, in one line.
+    pub brief: &'static str,
+    /// Other words somebody may look for.
+    pub also: &'static str,
+    /// The workspace it is about, by the name on its button; or empty.
+    pub place: &'static str,
+    /// What it says.
+    pub text: &'static str,
+    /// A script to take along; or empty.
+    pub code: &'static str,
+    /// The kind of node that script is for.
+    pub on: Kind,
+}
+```
+
+One page.
+
+* `pub fn alone(&self) -> bool` - Its script does something on a node of its own, and not only on what is there already: the player, the sky, a button in a menu.
+
+```rust
+pub const FIRST: &str = "First steps";
+```
+
+The first page.
+
+```rust
+pub const GODOT: &str = "Coming from Godot";
+```
+
+Where the names of Godot stand beside ours; the list is made from the kinds of nodes.
+
+```rust
+pub fn chapter(title: &str) -> Option<&'static Chapter>
+```
+
+The chapter of that name.
+
+```rust
+pub const GODOT_WORDS: &[(&str, &str)];
+```
+
+What the words of Godot's scripts are called here.
+
+```rust
+pub fn about(page: &str) -> impl Iterator<Item = &'static Chapter> + '_
+```
+
+The chapters that speak of a page of the manual: a kind of node, or a home of functions.
+
+```rust
+pub const CHAPTERS: &[Chapter];
+```
+
+All of them, in the order they are read.
 
 
 ## `oz_lathe::kinds`
