@@ -826,7 +826,9 @@ impl Game {
             super::body::push_from(c, &mut to, tall, wide - LEANS_IN);
             if to != at && self.places.blocked(to, wide, tall).is_none() { at = to }
         }
-        let floor = self.places.support(at, wide * 0.8, 0.5);
+        let mut floor = self.places.support(at, wide * 0.8, 0.5);
+        // Up on an edge where only the hip would hold it: it stays below, or it would climb and fall for ever.
+        if at.y > was.y + 0.05 && at.y > floor + 0.55 { at = was; floor = self.places.support(at, wide * 0.8, 0.5) }
         if at.y > floor + 0.55 {
             f.mind.fall += FALLS * dt;
             at.y = (at.y - f.mind.fall * dt).max(floor);

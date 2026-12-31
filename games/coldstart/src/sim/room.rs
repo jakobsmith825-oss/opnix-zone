@@ -13,7 +13,7 @@ use std::f32::consts::TAU;
 
 /// Metres round a place that are looked at for a free spot, how far those are apart, and in how many directions.
 const LOOKS: f32 = 6.0;
-const LOOKS_EVERY: f32 = 0.35;
+const LOOKS_EVERY: f32 = 0.5;
 const WAYS: usize = 12;
 /// Metres the ground may be higher or lower there.
 const RISE: f32 = 1.2;
@@ -27,6 +27,8 @@ const GIVES_WAY: f32 = 0.12;
 /// Metres a step from which on it counts that one cannot give way, and seconds until something is done about it.
 const PRESSED: f32 = 0.05;
 const PRESSED_FOR: f32 = 0.6;
+/// Metres somebody who is squeezed steps away at the most.
+const STEPS_OUT: f32 = 3.0;
 /// No wall is asked for more room than this (m): great ones are drawn wider than they walk.
 const BODY_WIDE: f32 = 0.45;
 const BODY_TALL: f32 = 1.95;
@@ -44,9 +46,10 @@ const OUT_OF_WALLS: f32 = 3.0;
 /// Metres that are left free beside it.
 const CLEAR: f32 = 0.05;
 
-/// Metres somebody who comes to another stands from them, and metres two who play go apart in a step at the most.
+/// Metres somebody who comes to another stands from them, and metres two who play go apart in a step at the
+/// most: more than one walks, or two who want to the same place would stand in each other.
 const BESIDE: f32 = 0.9;
-const STEPS_ASIDE: f32 = 0.03;
+const STEPS_ASIDE: f32 = 0.09;
 
 impl Foe {
     /// It takes up room where others stand.
@@ -73,13 +76,15 @@ impl Game {
     pub fn has_place(&self, kind: Kind, at: Vec3) -> bool {
         let f = kind.facts();
         let (wide, tall) = (f.wide.min(BODY_WIDE), f.tall.min(BODY_TALL));
-        if self.places.blocked(at + Vec3::Y * 0.05, wide, tall - 0.05).is_some() { return false }
-        if f.build == Build::Tripod { return true }
+        let free = || self.places.blocked(at + Vec3::Y * 0.05, wide, tall - 0.05).is_none();
+        if f.build == Build::Tripod { return free() }
         let near = |p: Vec3, r: f32, up: f32| xz(p - at).length() < r && at.y < p.y + up && p.y < at.y + f.tall;
         !self.foes.iter().any(|o| o.is_solid() && near(o.at, (o.kind.facts().wide + f.wide) * SHOULDERS, o.kind.facts().tall))
             && !self.everybody().any(|p| near(p, f.wide + FROM_PLAYERS, 1.8))
             && !self.places.at(at).is_some_and(|k| k.people.iter().any(|p| near(p.at, f.wide + FOLK_WIDE, 1.8)))
             && !self.cars.iter().any(|c| { let mut to = at; push_from(c, &mut to, tall, wide).is_some() || to != at })
+            // What takes longest comes last.
+            && free()
     }
 
     /// Puts the hero beside whoever stands there, and not into them, a wall or the next room.
@@ -110,9 +115,12 @@ impl Game {
 
     /// The place nearest to this one where one of a kind has room; this one, when there is none.
     pub(super) fn place_near(&self, kind: Kind, at: Vec3) -> Vec3 {
+        self.place_within(kind, at, LOOKS)
+    }
+    fn place_within(&self, kind: Kind, at: Vec3, far: f32) -> Vec3 {
         if self.has_place(kind, at) { return at }
         let aloft = kind.aloft() > 0.0;
-        for ring in 1..=(LOOKS / LOOKS_EVERY) as usize {
+        for ring in 1..=(far / LOOKS_EVERY) as usize {
             for way in 0..WAYS {
                 let (s, k) = ((way as f32 + 0.5 * (ring % 2) as f32) * TAU / WAYS as f32).sin_cos();
                 let p = at + Vec3::new(s, 0.0, k) * ring as f32 * LOOKS_EVERY;
@@ -162,7 +170,12 @@ impl Game {
             if by.length_squared() < 1e-8 { f.mind.pressed = 0.0; continue }
             let facts = f.kind.facts();
             let by = by.clamp_length_max(GIVES_WAY);
-            let goes = |by: Vec2| self.places.walk(f.at, by, facts.wide.min(BODY_WIDE), facts.tall.min(BODY_TALL), if f.kind.aloft() > 0.0 { 0.3 } else { 0.5 }).0;
+            let (wide, tall) = (facts.wide.min(BODY_WIDE), facts.tall.min(BODY_TALL));
+            // Mostly there is nothing in the way, and then nothing has to be worked out: a crowd does this in every step.
+            let goes = |by: Vec2| {
+                let to = f.at + Vec3::new(by.x, 0.0, by.y);
+                if self.places.blocked(to + Vec3::Y * CLEAR, wide, tall - CLEAR).is_none() { to } else { self.places.walk(f.at, by, wide, tall, if f.kind.aloft() > 0.0 { 0.3 } else { 0.5 }).0 }
+            };
             let to = goes(by);
             // Against a wall: along it, one way or the other.
             let along = if xz(to - f.at).length() < by.length() * 0.3 { [by.perp(), -by.perp()].into_iter().map(goes).max_by(|a, b| a.distance(f.at).total_cmp(&b.distance(f.at))) } else { None };
@@ -174,10 +187,27 @@ impl Game {
         // In a doorway neither can give way: then one of them steps out to where there is room.
         for id in squeezed.into_iter().take(1) {
             let Some(n) = self.foes.iter().position(|f| f.id == id) else { continue };
-            let to = self.place_near(self.foes[n].kind, self.foes[n].at);
+            let to = self.place_within(self.foes[n].kind, self.foes[n].at, STEPS_OUT);
             (self.foes[n].at, self.foes[n].mind.pressed) = (to, 0.0);
         }
         self.out_of_cars(None);
+    }
+
+    /// The nearest place that is neither in a wall nor in a car, on this side of the wall if there is one.
+    fn free_of_all(&self, at: Vec3, wide: f32, tall: f32) -> Option<Vec3> {
+        let mut second = None;
+        for ring in 0..=(OUT_OF_WALLS / LOOKS_EVERY) as usize {
+            for way in 0..if ring == 0 { 1 } else { WAYS } {
+                let o = Vec2::from_angle(way as f32 * TAU / WAYS as f32) * ring as f32 * LOOKS_EVERY;
+                let p = at + Vec3::new(o.x, 0.4, o.y);
+                let p = Vec3::new(p.x, self.places.support(p, wide, 0.6), p.z);
+                let in_car = |c: &Car| { let mut to = p; push_from(c, &mut to, tall, wide); to != p };
+                if (p.y - at.y).abs() > RISE || self.places.blocked(p + Vec3::Y * CLEAR, wide, tall - CLEAR).is_some() || self.cars.iter().any(in_car) { continue }
+                if self.places.sees(at + Vec3::Y, p + Vec3::Y) { return Some(p) }
+                second = second.or(Some(p));
+            }
+        }
+        second
     }
 
     /// Nobody stays in a wall, however they came there: pushed by a car, out of its door, or from a stair.
@@ -187,8 +217,8 @@ impl Game {
             let facts = f.kind.facts();
             if !(self.steps + u64::from(f.id)).is_multiple_of(WALLS_EVERY) || !f.is_solid() || f.climbs() || facts.wide >= GREAT_WIDE { continue }
             let (wide, tall) = (facts.wide.min(BODY_WIDE), facts.tall.min(BODY_TALL));
-            if self.places.blocked(f.at + Vec3::Y * facts.tall * 0.35, facts.wide * DEEP_IN, facts.tall * 0.3).is_none() { continue }
-            if let Some(to) = self.places.free_near(f.at, wide, tall, OUT_OF_WALLS) { self.foes[n].at = to }
+            if self.places.blocked(f.at + Vec3::Y * tall * 0.35, facts.wide * DEEP_IN, tall * 0.3).is_none() { continue }
+            if let Some(to) = self.free_of_all(f.at, wide, tall) { self.foes[n].at = to }
         }
     }
 
@@ -219,7 +249,7 @@ impl Game {
             for c in self.cars.iter().filter(|c| only.is_none_or(|o| o == c.id) && (c.at - at).length_squared() < CAR_NEAR * CAR_NEAR) { push_from(c, &mut to, tall, wide); }
             if to == at { continue }
             // Between a car and a wall there is no room: on another side of it then.
-            if self.places.blocked(to + Vec3::Y * 0.05, wide, tall - 0.05).is_some() { to = self.beside_cars(at, wide, tall).unwrap_or(to) }
+            if self.places.blocked(to + Vec3::Y * 0.05, wide, tall - 0.05).is_some() { to = self.beside_cars(at, wide, tall).or_else(|| self.free_of_all(at, facts.wide.min(BODY_WIDE), tall)).unwrap_or(to) }
             self.foes[n].at = to;
         }
     }

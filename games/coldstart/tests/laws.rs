@@ -12,7 +12,7 @@ use coldstart::{
     sim::{
         Game, Input,
         body::Life,
-        foe::{Mood, Side},
+        foe::{Heel, Mood, Side},
         car::Car,
         chunk::CarKind,
         far::{Hosting, Up, Visiting, Word},
@@ -200,6 +200,11 @@ fn play(seed: u64, minutes: f32) -> (Vec<Broken>, Saw) {
                 _ => {
                     // All into one car, whoever is up and near.
                     if let Some(id) = host.cars.iter().filter(|c| c.at.distance(near) < 14.0 && c.kind.facts().seats.len() > 2).map(|c| c.id).next() {
+                        // A friend who was asked along gets in as well, if there is a seat left.
+                        if let Some(p) = host.places.free_near(near + Vec3::Z * 1.5, 0.6, 1.9, 6.0) {
+                            let f = host.comes_in(Kind::Usher, 1, p);
+                            (f.side, f.name, f.heel) = (Side::Friend, Some("NINES".into()), Heel::Follows);
+                        }
                         host.ask(Ask::Sit { car: id, seat: 0 });
                         for (n, w) in guests.iter_mut().enumerate() { if w.g.hero.down.is_none() && w.g.hero.seat.is_none() && w.g.hero.at.distance(near) < 14.0 { w.g.ask(Ask::Sit { car: id, seat: n as u8 + 1 }) } }
                     }
@@ -230,13 +235,13 @@ fn keeps_the_law(seeds: std::ops::Range<u64>, minutes: f32) {
     let mut sum = Saw::default();
     for (seed, (broken, saw)) in done {
         println!("seed {seed}: {saw:?}");
-        (sum.helped, sum.along) = (sum.helped + saw.helped, sum.along + saw.along);
+        (sum.helped, sum.along, sum.raised) = (sum.helped + saw.helped, sum.along + saw.along, sum.raised + saw.raised);
         (sum.rides, sum.together, sum.downs, sum.killed, sum.dark) = (sum.rides + saw.rides, sum.together + saw.together, sum.downs + saw.downs, sum.killed + saw.killed, sum.dark + saw.dark);
         all.extend(broken.into_iter().map(|b| (seed, b)));
     }
     tells(&all);
     // One game alone may be a quiet one.
-    assert!(std::env::var("LAWS_SEED").is_ok() || sum.rides > 0 && sum.together > 0 && sum.helped > 0 && sum.along > 0 && sum.downs > 0 && sum.killed > 20 && sum.dark > 0, "too little happened for it to mean anything: {sum:?}");
+    assert!(std::env::var("LAWS_SEED").is_ok() || sum.rides > 0 && sum.together > 0 && sum.helped > 0 && sum.along > 0 && sum.downs > 0 && sum.raised > 0 && sum.killed > 20 && sum.dark > 0, "too little happened for it to mean anything: {sum:?}");
     assert!(all.is_empty(), "{} times a law was broken, see above", all.len());
 }
 

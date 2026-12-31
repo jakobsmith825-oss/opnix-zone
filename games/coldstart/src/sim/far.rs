@@ -417,6 +417,9 @@ impl Game {
         }
         // The car one drives oneself is a moment ahead of whoever comes for it: they are at its side, not in it.
         if mine.is_some() { self.out_of_cars(mine) }
+        // So is the one they have just let go of, until it is where the others have it.
+        let own: Vec<u32> = lines.off.keys().copied().chain(lines.drove.map(|d| d.0)).collect();
+        for id in own { self.out_of_cars(Some(id)) }
         // It rolls on until somebody says where to.
         if let Some((id, until)) = lines.drove && mine != Some(id) {
             if until < now { lines.drove = None } else if let Some(c) = self.cars.iter_mut().find(|c| c.id == id) { c.at += Vec3::new(c.vel.x, 0.0, c.vel.y) * STEP }

@@ -204,7 +204,7 @@ impl Watch {
         let me = (h.seat.is_none() && h.down.is_none() && !h.resting && h.perch.is_none() && g.fiddle.is_none() && g.helper(g.me).is_none()).then_some((g.me, h.at));
         let up: Vec<(u8, Vec3)> = g.mates.iter().filter(|m| m.pose.seat.is_none() && !m.down && !m.pose.resting && m.pose.doing < EMOTES_FROM && g.helper(m.id).is_none()).map(|m| (m.id, m.at)).chain(me).collect();
         for (n, a) in up.iter().enumerate() { for b in &up[n + 1..] {
-            if a.1.with_y(0.0).distance(b.1.with_y(0.0)) < WIDE * 2.0 * CORE && (a.1.y - b.1.y).abs() < TALL * CORE { self.is(Law::NobodyIsInsideAnother, 1 << 41 | u64::from(a.0) << 8 | u64::from(b.0), a.1, step, dt, || format!("PLAYERS {} AND {} ARE IN ONE PLACE", a.0, b.0)) }
+            if a.1.with_y(0.0).distance(b.1.with_y(0.0)) < WIDE * 2.0 * CORE && (a.1.y - b.1.y).abs() < TALL * CORE { self.is(Law::NobodyIsInsideAnother, 1 << 41 | u64::from(a.0) << 8 | u64::from(b.0), a.1, step, dt, || format!("PLAYERS {} AND {} ARE IN ONE PLACE, {:.2} AND {:.2}, SEEN BY {}, WHO IS AT {:?}, THEY DO {:?}", a.0, b.0, a.1, b.1, g.me, h.now, g.mates.iter().map(|m| (m.id, m.pose.doing, m.pose.vel)).collect::<Vec<_>>())) }
         } }
         for (n, f) in g.foes.iter().enumerate() {
             if !f.at.is_finite() || !f.health.is_finite() { self.is(Law::NumbersAreNumbers, u64::from(f.id), h.at, step, dt, || says(f)); continue }
@@ -228,7 +228,7 @@ impl Watch {
                 let apart = f.at.with_y(0.0).distance(o.at.with_y(0.0));
                 if apart < (facts.wide + of.wide) * CORE && f.at.y + f.lift() < o.at.y + o.lift() + of.tall && o.at.y + o.lift() < f.at.y + f.lift() + facts.tall { self.is(Law::NobodyIsInsideAnother, pair(f.id, o.id), f.at, step, dt, || format!("{} AND {}, {apart:.2} M APART", says(f), says(o))) }
             }
-            if facts.wide < 0.8 { for c in &g.cars { if in_car(c, f.at, facts.tall) && f.kind.aloft() == 0.0 { self.is(Law::NobodyIsInsideACar, pair(f.id, c.id) | 1 << 63, f.at, step, dt, || format!("{} IN A {:?}", says(f), c.kind)) } } }
+            if facts.wide < 0.8 { for c in &g.cars { if in_car(c, f.at, facts.tall) && f.kind.aloft() == 0.0 { self.is(Law::NobodyIsInsideACar, pair(f.id, c.id) | 1 << 63, f.at, step, dt, || format!("{} IN A {:?} WITH {:?} AT {:.1} M/S, {:.2} FROM ITS MIDDLE, SEEN BY {}, COMES {:?} FOR {:.1} S", says(f), c.kind, c.seats, c.vel.length(), f.at - c.at, g.me, f.comes, f.age)) } } }
             if !f.wild() && f.at.distance(h.at) < AT_ONES_HEELS && f.quest.is_none() && h.vel.length() > 1.0 { self.is(Law::NobodyFollowsForEver, id, f.at, step, dt, || says(f)) }
             else if let Some(e) = self.since.get_mut(&(Law::NobodyFollowsForEver, id)) { e.1 = f.at.distance(h.at) < AT_ONES_HEELS * 2.0 }
             if let Some(last) = self.last.get(&f.id) {
@@ -253,9 +253,11 @@ impl Watch {
         let near = |a: Vec3, b: Vec3, by: f32| a.distance(b) < by;
         self.been = (me, if self.been.0.distance(me) > ARRIVES { 0.0 } else { self.been.1 + dt });
         let settled = self.been.1 > ARRIVED;
-        let same = |a: &Pose, b: &Pose| near(a.at, b.at, if a.seat.is_some() { BETWEEN_WHEELS } else { BETWEEN }) && (a.seat.is_some() || turned(a.yaw, b.yaw) < BETWEEN_TURNS)
+        let same = |a: &Pose, b: &Pose| near(a.at, b.at, if a.seat.is_some() { BETWEEN_WHEELS } else { BETWEEN }) && (a.seat.is_some() || a.yaw.is_nan() || turned(a.yaw, b.yaw) < BETWEEN_TURNS)
             && (a.doing, a.seat, a.down.is_some(), a.resting, a.crouch, a.lamp, a.gun.is_some(), a.blade.is_some()) == (b.doing, b.seat, b.down.is_some(), b.resting, b.crouch, b.lamp, b.gun.is_some(), b.blade.is_some());
-        let apart = |a: &Pose, b: Option<&Pose>| b.map_or("NOT THERE THEN".into(), |b| format!("{:.2} M OFF, DOES {} NOT {}, SITS {:?} NOT {:?}, LIES {} NOT {}", a.at.distance(b.at), a.doing, b.doing, a.seat, b.seat, a.down.is_some(), b.down.is_some()));
+        // Whoever whirls round faster than can be told is somewhere between two ways of looking.
+        let whirls = |then: &mut dyn Iterator<Item = &Moment>, id: Who| { let yaws: Vec<f32> = then.filter_map(|t| t.people.get(&id)).map(|p| p.yaw).collect(); yaws.iter().any(|y| turned(*y, yaws[0]) > BETWEEN_TURNS) };
+        let apart = |a: &Pose, b: Option<&Pose>| b.map_or("NOT THERE THEN".into(), |b| format!("{:.2} M OFF, DOES {} NOT {}, SITS {:?} NOT {:?}, LIES {} NOT {}, TURNED {:.2}, CROUCHES {} NOT {}, LAMP {} NOT {}, GUN {} NOT {}", a.at.distance(b.at), a.doing, b.doing, a.seat, b.seat, a.down.is_some(), b.down.is_some(), turned(a.yaw, b.yaw), a.crouch, b.crouch, a.lamp, b.lamp, a.gun.is_some(), b.gun.is_some()));
         if let Some(shown) = g.lines.shown() {
             let then = kept.round(shown);
             let last = then.clone().last();
@@ -266,6 +268,7 @@ impl Watch {
                     let p = Pose { at: m.at, ..m.pose };
                     // Whoever rides is in that seat of the car as it is shown here, and nowhere else; the car is held against its own moment below.
                     let sits = m.pose.seat.and_then(|(id, n)| g.cars.iter().find(|c| c.id == id).map(|c| c.sits_at(n)));
+                    let p = if whirls(&mut then.clone(), m.id) { Pose { yaw: f32::NAN, ..p } } else { p };
                     let same = |p: &Pose, o: &Pose| match sits { Some(at) => near(p.at, at, IN_THE_SEAT) && same(&Pose { at: o.at, ..*p }, o), None => same(p, o) };
                     if wheel.is_some() && m.pose.seat.map(|s| s.0) == wheel { continue }
                     if !then.clone().any(|t| t.people.get(&m.id).is_some_and(|o| same(&p, o))) { self.is(ONE, tag(31, u64::from(m.id)), m.at, step, dt, || format!("{name} SEES {} {}", m.name, apart(&p, last.and_then(|t| t.people.get(&m.id))))) }
@@ -290,6 +293,7 @@ impl Watch {
         if let (Some(shown), Some(m)) = (k.lines.shown_of(g.me), k.mates.iter().find(|m| m.id == g.me)) {
             let p = Pose { at: m.at, ..m.pose };
             let then = own.round(shown);
+            let p = if whirls(&mut then.clone(), g.me) { Pose { yaw: f32::NAN, ..p } } else { p };
             // In their seat of the car as the keeper has it: that their own machine has the car a little further back is no fault.
             let sits = p.seat.and_then(|(id, n)| k.cars.iter().find(|c| c.id == id).map(|c| c.sits_at(n)));
             let wheel = k.hero.seat.filter(|s| s.1 == 0).map(|s| s.0);
