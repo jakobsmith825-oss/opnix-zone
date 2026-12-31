@@ -3,15 +3,15 @@
 
 use crate::{
     art::{GUN_HIGH, hint, up},
-    city::{GANG_NAMES, LOCKDOWN_SECONDS, Loot, Mood, News, ruler},
+    city::{GANG_NAMES, LOCKDOWN_SECONDS, Loot, Mood, News, STUNNED_SECONDS, ruler},
     items::{Rarity, gun},
-    kit::SLOTS,
+    kit::{SLOTS, Skill},
     job::{KINGPIN_AT, Task, is_kingpin},
     place::{EXIT_METRES, Way},
     ride,
-    round::{DRAW, HEAL, LAY, MAP, NEXT, PICK, Round, TOUCH},
-    scene::{NEXT_ONE, WORK, map_color},
-    walker::{BLEEDS_SECONDS, Busy, End, Fx, State},
+    round::{DRAW, HEAL, HOME, LAY, MAP, NEXT, PICK, Round, TOUCH},
+    scene::{CURE, NEXT_ONE, WORK, map_color},
+    walker::{BLEEDS_SECONDS, Busy, Drive, End, Extra, Fx, State},
 };
 use oz_arcade::{controls::Menu, hud::Pixels, prelude::*};
 use std::f32::consts::TAU;
@@ -21,8 +21,6 @@ const DIM: Vec3 = Vec3::new(0.60, 0.63, 0.68);
 const RED: Vec3 = Vec3::new(1.0, 0.30, 0.22);
 const GREEN: Vec3 = Vec3::new(0.35, 1.0, 0.60);
 const GOLD: Vec3 = Vec3::new(1.0, 0.78, 0.30);
-/// When the gun in hand is about to fall apart.
-const WORN_SECONDS: f32 = 60.0;
 const HINT_SECONDS: f32 = 14.0;
 /// How long a hit is marked, and a hurt.
 const MARK_SECONDS: f32 = 0.16;
@@ -59,6 +57,10 @@ fn loud(hud: &mut Hud, at: At, off: Vec2, size: f32, ink: Vec3, text: impl Into<
     lean(hud, at, off, size, ink, 1.0, text, true, side);
 }
 
+fn extra_ink(extra: Extra) -> Vec3 {
+    [GREEN, CURE, NEXT_ONE][extra as usize]
+}
+
 /// Words for what lies in one's hands now.
 fn found(loot: Loot) -> Option<(String, Vec3)> {
     Some(match loot {
@@ -66,7 +68,8 @@ fn found(loot: Loot) -> Option<(String, Vec3)> {
         Loot::Ammo => ("AMMUNITION".into(), PALE),
         Loot::Medkit => ("MEDKIT".into(), GREEN),
         Loot::Goods(xp) => (format!("VALUABLES  +{xp} XP"), GOLD),
-        Loot::Key => ("A VAN KEY! VANS GO TO THE NEXT DISTRICT".into(), NEXT_ONE),
+        Loot::Key => ("A VAN KEY! A VAN TAKES YOU ON, OR HOME".into(), NEXT_ONE),
+        Loot::Cure => ("A CURE, FOR A FRIEND WHO TURNED".into(), CURE),
         Loot::Bag(r) => (format!("{} STASH BAG", r.name()), r.color()),
     })
 }
@@ -104,6 +107,9 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         match news {
             News::Alarm => hud.toast("THE VAULT IS OPEN, AND EVERYBODY KNOWS", RED),
             News::Step => hud.toast(r.city.job.words(r.city.depth), WORK),
+            News::Horde => hud.toast("A HORDE HAS YOUR SCENT", RED),
+            News::Turned(id) if *id != room.me => hud.toast(format!("{} HAS TURNED. CURE THEM", room.name(*id)), RED),
+            News::Cured(id, _) if *id != room.me => hud.toast(format!("{} IS CURED", room.name(*id)), CURE),
             News::Hunt => hud.toast("A GANG IS LOOKING FOR YOU", RED),
             News::Raised(id) if *id != room.me => hud.toast(format!("{} IS UP AGAIN", room.name(*id)), GREEN),
             News::Died { who: crate::shots::Who::Player(id), by, .. } if *id != room.me => {
@@ -124,10 +130,17 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
                 }
             }
             Fx::Full => hud.toast(format!("NO ROOM. HOLD {} TO SWAP IT FOR ANOTHER", prompt(TOUCH)), RED),
+            Fx::Locked => {
+                if let Some(lock) = me.locked_out(&r.place, &r.city).and_then(|i| r.place.spots[i].find.lock()) {
+                    hud.toast(format!("LOCKED. LEARN {} IN THE HIDEOUT", Skill::against(lock).name()), RED);
+                }
+            }
+            Fx::LaidExtra(extra) => hud.toast(format!("PUT DOWN: {}", extra.name()), extra_ink(*extra)),
+            Fx::Turned => hud.toast("THEY GOT YOU. YOU ARE ONE OF THEM NOW", RED),
+            Fx::Cured => hud.toast("CURED. YOU ARE YOURSELF AGAIN", CURE),
             Fx::Laid(rarity) => hud.toast(format!("PUT DOWN: {} STASH BAG", rarity.name()), rarity.color()),
             Fx::Done => hud.toast("JOB DONE. TAKE THE KEY AND THE BAG", WORK),
             Fx::Level(level) => hud.toast(format!("LEVEL {level}: A STASH BAG WAITS AT HOME"), GOLD),
-            Fx::Worn(_) => hud.toast("YOUR GUN FELL APART. BACK TO A PLAIN ONE", RED),
             Fx::Raised => hud.toast("UP AGAIN", GREEN),
             Fx::Falls => hud.toast("YOU ARE DOWN. A FRIEND CAN HELP YOU UP", RED),
             _ => {}
@@ -151,12 +164,15 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     // ---- People -----------------------------------------------------------------------------------
     if settings.on("show_names") {
         for (id, p) in r.others.iter().filter(|(_, p)| p.state != State::Gone && (!r.city.free || r.place.sees(me.at, p.at))) {
-            let down = p.state == State::Down;
+            let turned = p.state == State::Turned;
+            let down = p.state == State::Down || turned;
             let (q, seen) = hud.toward(&easel.eye, easel.fov, up(p.at, 2.1));
             let ink = if down { RED } else { room.color(*id) };
             if seen {
-                word(hud, At::Share(q), Vec2::new(0.0, -26.0), 15.0, ink, if down { format!("{}: DOWN", room.name(*id)) } else { room.name(*id) });
-                hud.bar(At::Share(q), Vec2::new(-26.0, -4.0), Vec2::new(52.0, 4.0), p.health, ink);
+                word(hud, At::Share(q), Vec2::new(0.0, -26.0), 15.0, ink, if turned { format!("{}: TURNED", room.name(*id)) } else if down { format!("{}: DOWN", room.name(*id)) } else { room.name(*id) });
+                // (Of who turned: what is left of the thing that has them.)
+                let health = if turned { r.city.turned(*id).map_or(0.0, |b| b.health) } else { p.health };
+                hud.bar(At::Share(q), Vec2::new(-26.0, -4.0), Vec2::new(52.0, 4.0), health, ink);
             } else if !r.city.free {
                 hud.diamond(At::Share(q), Vec2::ZERO, 9.0, ink, 0.9);
                 word(hud, At::Share(q), Vec2::new(0.0, 12.0), 13.0, ink, format!("{} {:.0} M", room.name(*id), p.at.distance(me.at)));
@@ -178,7 +194,12 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             continue;
         }
         if let Some(q) = find(hud, up(spot.at, 1.5)) {
-            hud.diamond(At::Share(q), Vec2::ZERO, 5.0, hint(spot.find), 0.75 * (1.0 - (spot.at.distance(me.at) - 5.0).max(0.0) / 3.5));
+            // (Red, and with a bar across: not for you yet.)
+            let shut = !me.perks.opens(spot.find.lock());
+            if shut {
+                hud.tick(At::Share(q), Vec2::ZERO, Vec2::new(14.0, 2.5), RED, 0.8, 0.0);
+            }
+            hud.diamond(At::Share(q), Vec2::ZERO, 5.0, if shut { RED } else { hint(spot.find) }, 0.75 * (1.0 - (spot.at.distance(me.at) - 5.0).max(0.0) / 3.5));
         }
     }
     let (words, at) = match here {
@@ -188,6 +209,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             (if me.bags.len() >= me.perks.bags { format!("SWAP {} FOR {name}", me.bags.get(me.chosen()).map_or("", |b| b.name())) } else { format!("TAKE {name} STASH BAG") }, Some(d.at))
         }),
         Busy::Job(i) => (r.city.job.deed().into(), Some(r.city.job.sites[i as usize % 3])),
+        Busy::Cure(id) => (format!("CURE {}", room.name(id)), r.city.turned(id).map(|b| b.at)),
         Busy::Drill => ("CUT THE VAULT OPEN".into(), Some(r.place.vault.door_at)),
         Busy::Raise(id) => (format!("HELP {} UP", room.name(id)), r.others.iter().find(|(o, _)| *o == id).map(|(_, p)| p.at)),
         _ => (String::new(), None),
@@ -197,6 +219,14 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         lean(hud, At::Share(q), Vec2::new(0.0, -41.0), 17.0, GOLD, 1.0, prompt(TOUCH), true, 0.5);
         lean(hud, At::Share(q), Vec2::new(0.0, -11.0), 15.0, PALE, 1.0, words, false, 0.5);
     }
+    // What stays shut says what it wants.
+    if me.state == State::Up && here == Busy::No && let Some(i) = me.locked_out(&r.place, &r.city) {
+        let spot = r.place.spots[i];
+        if let Some(q) = find(hud, up(spot.at, 1.7)) && let Some(lock) = spot.find.lock() {
+            lean(hud, At::Share(q), Vec2::new(0.0, -34.0), 15.0, RED, 1.0, format!("{}: LOCKED", spot.find.name()), true, 0.5);
+            lean(hud, At::Share(q), Vec2::new(0.0, -13.0), 14.0, PALE, 0.95, format!("NEEDS THE SKILL {}", Skill::against(lock).name()), false, 0.5);
+        }
+    }
     // How far one is with it.
     if me.state == State::Up && me.busy != Busy::No && let Some(q) = find(hud, up(me.at, 2.2)) {
         let (what, ink) = match me.busy {
@@ -205,7 +235,9 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             Busy::Reload => ("RELOADING", PALE),
             Busy::Raise(_) => ("HELPING", GREEN),
             Busy::Leave if me.waiting => ("WAITING FOR YOUR FRIENDS", NEXT_ONE),
-            Busy::Leave => ("LEAVING", GREEN),
+            Busy::Cure(_) => ("CURING", CURE),
+            Busy::Leave if me.drive == Some(Drive::Onward) => ("DRIVING ON", NEXT_ONE),
+            Busy::Leave => ("GOING HOME", GREEN),
             Busy::Job(_) => ("WORKING", WORK),
             Busy::Drill => ("CUTTING", WORK),
             _ => ("", GOLD),
@@ -215,13 +247,36 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     }
     let exit = me.at_exit(&r.place).map(|i| r.place.exits[i]);
     if me.busy == Busy::Leave && !me.waiting {
-        loud(hud, At::Top, Vec2::new(0.0, 96.0), 40.0, GREEN, format!("{:.0}", (me.needs * (1.0 - me.done)).ceil()));
-        word(hud, At::Top, Vec2::new(0.0, 146.0), 16.0, PALE, if exit.is_some_and(|e| e.way == Way::Van) { "ON TO THE NEXT DISTRICT. THE WHOLE STREET HEARD THAT" } else { "DOWN THE SEWER AND HOME, WITH ALL YOU HAVE" });
+        let ink = if me.drive == Some(Drive::Onward) { NEXT_ONE } else { GREEN };
+        loud(hud, At::Top, Vec2::new(0.0, 96.0), 40.0, ink, format!("{:.0}", (me.needs * (1.0 - me.done)).ceil()));
+        word(hud, At::Top, Vec2::new(0.0, 146.0), 16.0, PALE, match me.drive {
+            Some(Drive::Onward) => "ON TO THE NEXT DISTRICT. THE WHOLE STREET HEARD THAT",
+            Some(Drive::Home) => "HOME BY VAN, WITH ALL YOU HAVE. THE WHOLE STREET HEARD THAT",
+            None => "DOWN THE SEWER AND HOME, WITH ALL YOU HAVE",
+        });
+    }
+    // The van asks.
+    if me.state == State::Up && exit.is_some_and(|e| e.way == Way::Van && me.leads(e.way)) {
+        // (Low, where no other message comes.)
+        let (at, top, faint) = if me.drive.is_some() { (At::Top, 176.0, 0.7) } else { (At::Bottom, -236.0, 1.0) };
+        if me.drive.is_none() {
+            hud.plate(at, Vec2::new(-250.0, top - 10.0), Vec2::new(500.0, 98.0), Vec3::ZERO, 0.72, 8.0);
+            lean(hud, at, Vec2::new(0.0, top), 20.0, PALE, 1.0, "WHERE TO?", true, 0.5);
+        }
+        for (x, button, ink, name, about, way) in [(-125.0, TOUCH, NEXT_ONE, "NEXT DISTRICT", "USES UP THE KEY", Drive::Onward), (125.0, HOME, GREEN, "GO HOME", "ENDS THE TRIP, KEEPS THE KEY", Drive::Home)] {
+            if me.drive != Some(way) {
+                let row = if me.drive.is_some() { 0.0 } else { 30.0 };
+                lean(hud, at, Vec2::new(if me.drive.is_some() { 0.0 } else { x }, top + row), 18.0, ink, faint, format!("{}   {name}", prompt(button)), true, 0.5);
+                if me.drive.is_none() {
+                    lean(hud, at, Vec2::new(x, top + 56.0), 13.0, PALE, 0.9, about, false, 0.5);
+                }
+            }
+        }
     }
 
     if exit.is_some_and(|e| !me.leads(e.way)) {
-        lean(hud, At::Top, Vec2::new(0.0, 104.0), 20.0, NEXT_ONE, 1.0, "THIS VAN NEEDS A KEY", true, 0.5);
-        lean(hud, At::Top, Vec2::new(0.0, 132.0), 14.0, PALE, 0.95, "DO THE JOB, OR SEARCH UNTIL ONE TURNS UP. SEWERS TAKE YOU HOME", false, 0.5);
+        lean(hud, At::Bottom, Vec2::new(0.0, -200.0), 20.0, NEXT_ONE, 1.0, "THIS VAN NEEDS A KEY", true, 0.5);
+        lean(hud, At::Bottom, Vec2::new(0.0, -172.0), 14.0, PALE, 0.95, "DO THE JOB, OR SEARCH UNTIL ONE TURNS UP. SEWERS TAKE YOU HOME", false, 0.5);
     }
 
     // ---- The ways out ------------------------------------------------------------------------------
@@ -269,7 +324,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     hud.plate(At::TopLeft, Vec2::new(18.0, 88.0), Vec2::new(330.0, 76.0), Vec3::ZERO, 0.5, 8.0);
     lean(hud, At::TopLeft, Vec2::new(30.0, 94.0), 15.0, PALE, 1.0, if is_kingpin(depth) { format!("DISTRICT {depth}: THE KINGPIN'S") } else { format!("DISTRICT {depth}   KINGPIN AT {}", (depth / KINGPIN_AT + 1) * KINGPIN_AT) }, true, 0.0);
     lean(hud, At::TopLeft, Vec2::new(30.0, 117.0), 14.0, if job.paid { DIM } else { WORK }, 1.0, if r.on_road { "FIGHT YOUR WAY INTO THE CITY".into() } else { job.words(depth) }, false, 0.0);
-    let keys = if me.key { "VAN KEY: YOU HAVE IT. FIND A VAN" } else if key { "VAN KEY: A FRIEND HAS IT" } else { "VAN KEY: DO THE JOB, OR SEARCH" };
+    let keys = if me.key { "VAN KEY: YOU HAVE IT. ON BY VAN, OR HOME" } else if key { "VAN KEY: A FRIEND HAS IT" } else { "VAN KEY: DO THE JOB, OR SEARCH" };
     lean(hud, At::TopLeft, Vec2::new(30.0, 139.0), 14.0, if key { NEXT_ONE } else { DIM }, 1.0, keys, false, 0.0);
     if m.xp.1 > 0.0 {
         lean(hud, At::TopLeft, Vec2::new(30.0, 172.0), 18.0, GOLD, m.xp.1.min(1.0), format!("+{} XP", m.xp.0), true, 0.0);
@@ -282,6 +337,13 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     hud.bar(At::BottomLeft, Vec2::new(94.0, -94.0), Vec2::new(180.0, 12.0), health, if sick { RED } else { Vec3::new(0.85, 0.25, 0.22).lerp(GREEN, health) });
     hud.bar(At::BottomLeft, Vec2::new(94.0, -74.0), Vec2::new(180.0, 5.0), me.breath / me.full_breath(), Vec3::new(0.45, 0.75, 1.0));
     word(hud, At::BottomLeft, Vec2::new(30.0, -50.0), 15.0, if me.medkits > 0 { GREEN } else { DIM }, format!("{}  MEDKITS {}", prompt(HEAL), me.medkits));
+    if me.cures > 0 || r.city.outbreak() {
+        word(hud, At::BottomLeft, Vec2::new(170.0, -50.0), 15.0, if me.cures > 0 { CURE } else { DIM }, format!("CURES {}", me.cures));
+    }
+    if let Some(m) = me.marked.filter(|m| *m != Extra::Key) {
+        let (x, wide) = if m == Extra::Medkit { (24.0, 134.0) } else { (163.0, 88.0) };
+        hud.rim(At::BottomLeft, Vec2::new(x, -53.0), Vec2::new(wide, 26.0), Vec3::ONE, 0.9, 7.0, 2.0);
+    }
     // What one carries home: the reason for all of it.
     let wide = me.perks.bags as f32 * 46.0;
     hud.plate(At::Bottom, Vec2::new(-wide * 0.5 - 10.0, -66.0), Vec2::new(wide + 20.0, 48.0), Vec3::ZERO, 0.5, 8.0);
@@ -290,7 +352,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         match me.bags.get(i) {
             Some(rarity) => {
                 // (The one that goes when a better one comes.)
-                if i == me.chosen() && (me.bags.len() > 1 || me.bags.len() >= me.perks.bags) {
+                if i == me.chosen() && me.marked.is_none() && (me.bags.len() > 1 || me.bags.len() >= me.perks.bags) {
                     hud.rim(At::Bottom, at + Vec2::new(-2.0, -4.0), Vec2::new(42.0, 36.0), Vec3::ONE, 0.9, 8.0, 2.0);
                 }
                 hud.plate(At::Bottom, at + Vec2::new(2.0, 6.0), Vec2::new(34.0, 21.0), rarity.color(), 0.95, 9.0);
@@ -299,6 +361,20 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             }
             None => hud.rim(At::Bottom, at + Vec2::new(2.0, 6.0), Vec2::new(34.0, 21.0), DIM, 0.4, 9.0, 2.0),
         }
+    }
+
+    // Beside the bags, a pocket of its own for the van key.
+    let pocket = Vec2::new(wide * 0.5 + 20.0, -66.0);
+    hud.plate(At::Bottom, pocket, Vec2::new(54.0, 48.0), Vec3::ZERO, 0.5, 8.0);
+    let ink = if me.key { NEXT_ONE } else { DIM };
+    let faint = if me.key { 1.0 } else { 0.35 };
+    hud.rim(At::Bottom, pocket + Vec2::new(7.0, 16.0), Vec2::new(16.0, 16.0), ink, faint, 8.0, 3.5);
+    hud.plate(At::Bottom, pocket + Vec2::new(23.0, 22.5), Vec2::new(23.0, 3.5), ink, faint, 1.0);
+    for x in [34.0, 41.0] {
+        hud.plate(At::Bottom, pocket + Vec2::new(x, 25.0), Vec2::new(3.5, 7.0), ink, faint, 1.0);
+    }
+    if me.marked == Some(Extra::Key) {
+        hud.rim(At::Bottom, pocket + Vec2::new(3.0, 6.0), Vec2::new(48.0, 36.0), Vec3::ONE, 0.9, 8.0, 2.0);
     }
 
     // Guns.
@@ -314,8 +390,8 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         lean(hud, At::BottomRight, Vec2::new(-90.0, top + 30.0), 36.0, if low { RED } else { PALE }, 1.0, h.mag.to_string(), true, 1.0);
         lean(hud, At::BottomRight, Vec2::new(-82.0, top + 48.0), 18.0, DIM, 1.0, format!("/ {}", h.spare), false, 0.0);
         if let Some(left) = h.left {
-            let soon = left < WORN_SECONDS;
-            lean(hud, At::BottomRight, Vec2::new(-274.0, top + 48.0), 15.0, if soon { RED } else { DIM }, 1.0, format!("HOLDS {}", clock(left)), false, 0.0);
+            let soon = left <= 1;
+            lean(hud, At::BottomRight, Vec2::new(-274.0, top + 52.0), 12.0, if soon { RED } else { DIM }, 1.0, if soon { "LAST EXTRACT".into() } else { format!("{left} EXTRACTS") }, false, 0.0);
         }
         if many > 1 {
             for (n, slot) in (0..SLOTS).filter(|s| me.guns[*s].is_some()).enumerate() {
@@ -327,7 +403,10 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     }
 
     // ---- The crosshair ------------------------------------------------------------------------------
-    if me.state == State::Down {
+    if me.state == State::Turned {
+        loud(hud, At::Middle, Vec2::new(0.0, 90.0), 30.0, CURE, "YOU HAVE TURNED");
+        word(hud, At::Middle, Vec2::new(0.0, 130.0), 16.0, PALE, "IT HUNTS YOUR FRIENDS. A CURE BRINGS YOU BACK, WITH ALL YOU HAD");
+    } else if me.state == State::Down {
         loud(hud, At::Middle, Vec2::new(0.0, 90.0), 30.0, RED, "YOU ARE DOWN");
         hud.bar(At::Middle, Vec2::new(-110.0, 136.0), Vec2::new(220.0, 8.0), me.bleeds / BLEEDS_SECONDS, RED);
     } else if !shell.busy() && let Some(q) = find(hud, up(me.at + me.aim, GUN_HIGH)) {
@@ -361,10 +440,15 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     }
 
     // ---- What to do -----------------------------------------------------------------------------------
-    if settings.on("show_tips") && !r.map {
+    if settings.on("show_tips") && !r.map && me.state == State::Up {
         let swaps = format!("{}: DROP THE MARKED BAG   {}: CHOOSE ANOTHER", prompt(LAY), prompt(PICK));
         if me.seconds < HINT_SECONDS || r.on_road && r.here < HINT_SECONDS {
             lean(hud, At::Bottom, Vec2::new(0.0, -128.0), 17.0, PALE, 0.95, if r.on_road { "THE VAN IS DONE FOR. GET THROUGH THE THREE BARRICADES".into() } else { format!("DO THE JOB FOR A VAN KEY, OR FILL YOUR BAGS AND LEAVE BY SEWER.  {}: MAP", prompt(MAP)) }, false, 0.5);
+        } else if let Some(extra) = me.marked {
+            lean(hud, At::Bottom, Vec2::new(0.0, -98.0), 14.0, extra_ink(extra), 0.95, format!("{}: PUT DOWN A {}   {}: CHOOSE ANOTHER", prompt(LAY), extra.name(), prompt(PICK)), false, 0.5);
+        } else if let Some(id) = r.city.bodies.iter().filter(|b| b.at.distance(me.at) < 14.0).find_map(|b| b.player) {
+            let words = if me.cures > 0 { format!("KNOCK {} DOWN, THEN HOLD {} TO CURE THEM. THEY LIE FOR {STUNNED_SECONDS:.0} SECONDS", room.name(id), prompt(TOUCH)) } else { format!("{} NEEDS A CURE. SEARCH FOR ONE: PHARMACIES ARE BEST", room.name(id)) };
+            lean(hud, At::Bottom, Vec2::new(0.0, -98.0), 15.0, CURE, 0.95, words, false, 0.5);
         } else if me.bags.len() >= me.perks.bags {
             lean(hud, At::Bottom, Vec2::new(0.0, -98.0), 14.0, PALE, 0.9, swaps, false, 0.5);
         }
@@ -375,6 +459,9 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         let k = ((ARRIVAL_SECONDS - r.here) / 0.6).min(1.0);
         lean(hud, At::Middle, Vec2::new(0.0, -210.0), 52.0, GOLD, k, if r.on_road { format!("THE ROAD TO DISTRICT {depth}") } else { format!("DISTRICT {depth}") }, true, 0.5);
         let held = format!("{} HOLD IT. WORSE GANGS, BETTER LOOT", GANG_NAMES[ruler(r.city.seed) as usize]);
+        if r.city.outbreak() {
+            lean(hud, At::Middle, Vec2::new(0.0, -108.0), 24.0, CURE, k, "OUTBREAK: THE DEAD WALK HERE. LOOK FOR CURES", true, 0.5);
+        }
         lean(hud, At::Middle, Vec2::new(0.0, -140.0), 18.0, PALE, k, if is_kingpin(depth) { "ALL THIS BELONGS TO THE KINGPIN" } else if depth > 1 { &held } else { "THE KINGPIN IS FOUR DISTRICTS FURTHER IN" }, false, 0.5);
     }
     if r.map {
@@ -416,5 +503,5 @@ fn map(r: &Round, room: &Room, hud: &mut Hud) {
     let me = on(r.me.at);
     hud.disc(At::Middle, me, 10.0, Vec3::ONE, 1.0, 2.0);
     hud.disc(At::Middle, me, 5.0, room.color(room.me), 1.0, 0.0);
-    lean(hud, At::Middle, Vec2::new(0.0, half - 22.0), 13.0, PALE, 0.9, "WHITE RING: YOU   GREEN: HOME   BLUE: NEXT DISTRICT, WITH A KEY   ORANGE: THE JOB", false, 0.5);
+    lean(hud, At::Middle, Vec2::new(0.0, half - 22.0), 13.0, PALE, 0.9, "WHITE RING: YOU   GREEN: HOME   BLUE: VAN, WITH A KEY: ON OR HOME   ORANGE: THE JOB", false, 0.5);
 }

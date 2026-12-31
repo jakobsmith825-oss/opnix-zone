@@ -45,6 +45,7 @@ const BLOOD: Vec3 = Vec3::new(0.16, 0.012, 0.01);
 /// Home, on to the next district, and the job: each has its color everywhere.
 pub const WAY_OUT: Vec3 = Vec3::new(0.25, 1.0, 0.55);
 pub const NEXT_ONE: Vec3 = Vec3::new(0.30, 0.62, 1.0);
+pub const CURE: Vec3 = Vec3::new(0.25, 1.0, 0.85);
 pub const WORK: Vec3 = Vec3::new(1.0, 0.50, 0.14);
 
 /// A light that is only there for a moment.
@@ -85,6 +86,11 @@ fn evening(d: Vec3) -> Vec3 {
     c.lerp(Vec3::new(0.6, 0.28, 0.34), cloud * 0.4) + Vec3::new(1.0, 0.5, 0.25) * k.powf(20.0) * 0.6
 }
 
+/// Over the dead hangs something green.
+fn sick_air() -> Air {
+    let sky = |d: Vec3| evening(d) * Vec3::new(0.55, 0.80, 0.50);
+    Air { name: "outbreak".into(), sky: Arc::new(sky), sun: Vec3::new(0.78, 0.92, 0.46), lux: 3_600.0, fill: 9.0, fog: Vec3::new(0.075, 0.115, 0.060), fog_far: 130.0, ..air() }
+}
 fn air() -> Air {
     Air { name: "dusk".into(), sky: Arc::new(evening), sun_from: SUN, sun: Vec3::new(1.0, 0.62, 0.42), lux: 5_500.0, fill: 11.0, fog: Vec3::new(0.10, 0.08, 0.15), fog_far: 210.0, shadow_far: 60.0 }
 }
@@ -101,6 +107,8 @@ pub struct Dress {
     scarf: Option<Vec3>,
     vest: bool,
     size: f32,
+    /// What burns in the eyes of the dead.
+    eyes: Option<Vec3>,
 }
 
 const SKINS: [Vec3; 4] = [Vec3::new(0.55, 0.36, 0.26), Vec3::new(0.34, 0.20, 0.13), Vec3::new(0.14, 0.075, 0.05), Vec3::new(0.62, 0.44, 0.34)];
@@ -114,11 +122,17 @@ fn dress(b: &Body) -> Dress {
     let (skin, hair) = (SKINS[n % 4], HAIRS[n / 4 % 5]);
     let dark = Vec3::new(0.055, 0.055, 0.07);
     match b.kind {
-        Who_::Folk => Dress { jacket: COATS[b.gang as usize % 9], trousers: COATS[(b.gang as usize / 9 + 4) % 9] * 0.45, skin, hair, hat: b.gang.is_multiple_of(5).then_some(("cap", COATS[n % 9])), scarf: None, vest: false, size: 0.97 },
-        Who_::Guard => Dress { jacket: Vec3::new(0.06, 0.10, 0.22), trousers: Vec3::new(0.04, 0.05, 0.08), skin, hair, hat: Some(("helmet", Vec3::new(0.10, 0.14, 0.24))), scarf: None, vest: true, size: 1.05 },
+        Who_::Folk => Dress { jacket: COATS[b.gang as usize % 9], trousers: COATS[(b.gang as usize / 9 + 4) % 9] * 0.45, skin, hair, hat: b.gang.is_multiple_of(5).then_some(("cap", COATS[n % 9])), scarf: None, vest: false, size: 0.97, eyes: None },
+        Who_::Guard => Dress { jacket: Vec3::new(0.06, 0.10, 0.22), trousers: Vec3::new(0.04, 0.05, 0.08), skin, hair, hat: Some(("helmet", Vec3::new(0.10, 0.14, 0.24))), scarf: None, vest: true, size: 1.05, eyes: None },
         // (White from head to foot: nobody else dares.)
-        Who_::Boss => Dress { jacket: Vec3::splat(0.72), trousers: Vec3::splat(0.55), skin, hair, hat: Some(("cap", GANGS[b.gang as usize % 3])), scarf: Some(GANGS[b.gang as usize % 3]), vest: false, size: 1.3 },
-        Who_::Looter => Dress { jacket: Vec3::new(0.40, 0.42, 0.40), trousers: Vec3::new(0.11, 0.13, 0.10), skin, hair, hat: Some(("cap", Vec3::new(0.10, 0.12, 0.09))), scarf: Some(Vec3::new(0.04, 0.05, 0.05)), vest: true, size: 1.0 },
+        Who_::Boss => Dress { jacket: Vec3::splat(0.72), trousers: Vec3::splat(0.55), skin, hair, hat: Some(("cap", GANGS[b.gang as usize % 3])), scarf: Some(GANGS[b.gang as usize % 3]), vest: false, size: 1.3, eyes: None },
+        Who_::Looter => Dress { jacket: Vec3::new(0.40, 0.42, 0.40), trousers: Vec3::new(0.11, 0.13, 0.10), skin, hair, hat: Some(("cap", Vec3::new(0.10, 0.12, 0.09))), scarf: Some(Vec3::new(0.04, 0.05, 0.05)), vest: true, size: 1.0, eyes: None },
+        // (In what they wore that day.)
+        kind if kind.is_dead() => {
+            let rot = [Vec3::new(0.20, 0.30, 0.14), Vec3::new(0.26, 0.31, 0.20), Vec3::new(0.15, 0.22, 0.13)][n % 3];
+            let runs = kind == Who_::Runner;
+            Dress { jacket: if runs { rot * 0.9 } else { COATS[n % 9] * 0.32 }, trousers: COATS[(n / 3 + 4) % 9] * 0.18, skin: rot, hair: HAIRS[n / 4 % 5] * 0.6, hat: None, scarf: None, vest: false, size: if runs { 0.93 } else { 1.03 }, eyes: Some(if runs { Vec3::new(1.0, 0.30, 0.05) } else { Vec3::new(0.65, 1.0, 0.15) }) }
+        }
         kind => {
             let gang = GANGS[b.gang as usize % 3];
             Dress {
@@ -128,7 +142,7 @@ fn dress(b: &Body) -> Dress {
                     Who_::Gunner => Some(("cap", gang)),
                     _ => None,
                 },
-                scarf: Some(gang), vest: kind != Who_::Thug, size: if kind == Who_::Bruiser { 1.24 } else { 1.0 },
+                scarf: Some(gang), vest: kind != Who_::Thug, size: if kind == Who_::Bruiser { 1.24 } else { 1.0 }, eyes: None,
             }
         }
     }
@@ -136,7 +150,7 @@ fn dress(b: &Body) -> Dress {
 
 /// A player, in the color they chose.
 pub fn player(color: Vec3, id: u8) -> Dress {
-    Dress { jacket: color * 0.75, trousers: Vec3::new(0.07, 0.08, 0.10), skin: SKINS[id as usize % 4], hair: HAIRS[id as usize % 5], hat: Some(("cap", color)), scarf: None, vest: true, size: 1.0 }
+    Dress { jacket: color * 0.75, trousers: Vec3::new(0.07, 0.08, 0.10), skin: SKINS[id as usize % 4], hair: HAIRS[id as usize % 5], hat: Some(("cap", color)), scarf: None, vest: true, size: 1.0, eyes: None }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -146,6 +160,8 @@ pub enum Stance {
     Bent,
     /// Hands over the head.
     Scared,
+    /// Both arms out, for whoever is in front.
+    Reaches,
     Lies,
 }
 
@@ -209,6 +225,10 @@ pub fn person(easel: &mut Easel, ground: f32, d: &Dress, f: &Figure) {
             let s = (f.time * 11.0).sin() * 0.09;
             [Vec3::new(-0.16, 1.15 + s, 0.42), Vec3::new(0.16, 1.15 - s, 0.42)]
         }
+        (Stance::Reaches, _) => {
+            let s = (f.time * 3.1 + f.walked).sin() * 0.07;
+            [Vec3::new(-0.20, 1.30 + s, 0.66), Vec3::new(0.18, 1.22 - s, 0.72)]
+        }
         (Stance::Lies, _) => [Vec3::new(-0.62, 1.0, 0.05), Vec3::new(0.58, 1.30, 0.05)],
         (_, Some(arm)) if art::two_hands(arm.gun) => [Vec3::new(-0.02, GUN_HIGH - 0.02, 0.62), Vec3::new(0.12, GUN_HIGH - 0.08, 0.30)],
         (_, Some(_)) => [Vec3::new(0.03, GUN_HIGH - 0.06, 0.50), Vec3::new(0.09, GUN_HIGH - 0.05, 0.52)],
@@ -221,6 +241,11 @@ pub fn person(easel: &mut Easel, ground: f32, d: &Dress, f: &Figure) {
     if let Some(arm) = f.arm.filter(|_| f.stance == Stance::Stands) {
         let grip = if art::two_hands(arm.gun) { Vec3::new(0.10, GUN_HIGH, 0.30) } else { Vec3::new(0.06, GUN_HIGH, 0.55) };
         put(&format!("gun{}", arm.gun), upper * Transform::from_translation(grip), arm.rarity.color());
+    }
+    if let Some(color) = d.eyes.filter(|_| f.stance != Stance::Lies) {
+        for x in [-0.055, 0.055] {
+            easel.put_light("ball", base * upper * Transform::from_xyz(x, 1.62, 0.145).with_scale(Vec3::splat(0.034)), Paint::Light(color * 5.0));
+        }
     }
 }
 
@@ -255,6 +280,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
             easel.shape(format!("roof{i}"), art::roof(b));
         }
         s.built = Some((place.seed, place.buildings.len()));
+        easel.air = Some(if r.city.outbreak() { sick_air() } else { air() });
         (s.lifted, s.focus) = (vec![0.0; place.buildings.len()], None);
         s.seen.clear();
         s.flashes.clear();
@@ -343,6 +369,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
                     sparks.add(oz_arcade::sparks::Spark { at: up(p.at, 1.3), vel, color: Vec3::new(0.30, 0.5, 0.65) * 0.6, size: 0.05, life: 0.9, fall: 6.0, tail: 0.04, ..default() });
                 }
             }
+            Kind::CashMachine => easel.lamp(up(p.at + ahead(p.yaw) * 0.9, 1.5), Vec3::new(0.25, 0.95, 0.85), 130.0, 4.0),
             Kind::Kiosk => easel.lamp(up(p.at + ahead(p.yaw) * 1.2, 2.0), LAMP, 200.0, 6.0),
             _ => {}
         }
@@ -375,6 +402,10 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
             Loot::Bag(rarity) => bag(easel, at, d.id as f32, rarity.color() * 0.45 + 0.02, Some(rarity), pulse),
             Loot::Ammo => easel.put("ammo", Transform::from_translation(at).with_rotation(Quat::from_rotation_y(d.id as f32)), Paint::Own),
             Loot::Medkit => easel.put("medkit", Transform::from_translation(at).with_rotation(Quat::from_rotation_y(d.id as f32)), Paint::Own),
+            Loot::Cure => {
+                easel.put("cure", Transform::from_translation(at).with_rotation(Quat::from_rotation_y(d.id as f32)).with_scale(Vec3::splat(1.25)), Paint::Own);
+                easel.lamp(at + Vec3::Y * 0.9, CURE, 120.0 + 70.0 * pulse, 4.0);
+            }
             Loot::Key => {
                 easel.put("key", Transform::from_translation(at + Vec3::Y * (0.75 + 0.12 * pulse)).with_rotation(Quat::from_rotation_y(now * 1.6) * Quat::from_rotation_x(0.6)).with_scale(Vec3::splat(1.8)), Paint::Own);
                 easel.put_light("zone", Transform::from_translation(at + Vec3::Y * 0.05).with_scale(Vec3::new(0.7, 1.6, 0.7)), Paint::Light(NEXT_ONE * (1.0 + pulse)));
@@ -462,12 +493,21 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         easel.sheer = 1.0 - *k;
         let stance = match b.mood {
             Mood::Dead => Stance::Lies,
+            _ if b.kind.is_dead() => Stance::Reaches,
             Mood::Searches => Stance::Bent,
             Mood::Flees => Stance::Scared,
             _ => Stance::Stands,
         };
-        let arm = (b.kind != Who_::Folk).then_some(b.arm);
-        person(easel, high(place, b.at), &dress(b), &Figure { at: b.at, yaw: b.yaw, walked: b.walked, stance, arm, bags: b.bags as usize, time: now });
+        let arm = (b.kind != Who_::Folk && !b.kind.is_dead()).then_some(b.arm);
+        // (A friend is still to be known by their color.)
+        let mut worn = dress(b);
+        if let Some(id) = b.player {
+            worn = Dress { skin: worn.skin, eyes: worn.eyes, ..player(room.color(id), id) };
+            let ring = if b.mood == Mood::Dead { CURE * (1.0 + pulse) } else { room.color(id) * 0.9 };
+            easel.put_light("zone", Transform::from_translation(up(b.at, high(place, b.at) + 0.10)).with_scale(Vec3::new(0.95, 1.6, 0.95)), Paint::Light(ring));
+            easel.lamp(up(b.at, 2.2), ring, 200.0, 6.0);
+        }
+        person(easel, high(place, b.at), &worn, &Figure { at: b.at, yaw: b.yaw, walked: b.walked, stance, arm, bags: b.bags as usize, time: now });
         easel.sheer = 0.0;
         // Whoever is after somebody is easy to tell from whoever is not.
         if matches!(b.mood, Mood::Fights) && *k > 0.5 {
@@ -478,7 +518,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     if on {
         others.push((room.me, me.pose()));
     }
-    for (id, p) in others.iter().filter(|(_, p)| p.state != State::Gone) {
+    for (id, p) in others.iter().filter(|(_, p)| !matches!(p.state, State::Gone | State::Turned)) {
         let color = room.color(*id);
         let hidden = r.city.free && eyes.is_some_and(|from| !place.sees(from, p.at)) && Some(*id) != friend && *id != room.me;
         if hidden {
@@ -486,7 +526,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         }
         let stance = match (p.state, p.busy) {
             (State::Down, _) => Stance::Lies,
-            (_, Busy::Search(_) | Busy::Take(_) | Busy::Raise(_) | Busy::Heal | Busy::Job(_) | Busy::Drill) => Stance::Bent,
+            (_, Busy::Search(_) | Busy::Take(_) | Busy::Raise(_) | Busy::Heal | Busy::Job(_) | Busy::Drill | Busy::Cure(_)) => Stance::Bent,
             _ => Stance::Stands,
         };
         person(easel, high(place, p.at), &player(color, *id), &Figure { at: p.at, yaw: p.yaw, walked: p.walked, stance, arm: Some(p.arm), bags: p.bags as usize, time: now });
@@ -538,6 +578,14 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
                 }
             }
             News::Died { at, .. } if near(focus, *at, 0.0) => sparks.puff(up(*at, 0.8), BLOOD, 5, 0.35),
+            News::Bite(at) if near(focus, *at, 0.0) => {
+                sparks.puff(up(*at, 1.2), BLOOD, 3, 0.2);
+                sparks.spray(up(*at, 1.2), Vec3::Y, BLOOD * 3.0, 6, 3.0, 0.9);
+            }
+            News::Cured(_, at) => {
+                sparks.hoop(up(*at, 0.3), Vec3::Y, CURE * 1.5, 2.6, 0.8);
+                sparks.burst(up(*at, 1.2), CURE, 24, 5.0);
+            }
             News::Opened { spot, loot: Loot::Bag(rarity), .. } => {
                 let at = place.spots[*spot as usize].at;
                 sparks.hoop(up(at, 0.5), Vec3::Y, rarity.color() * 1.5, 1.6, 0.5);
@@ -578,7 +626,8 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
                 sparks.hoop(up(me.at, 0.2), Vec3::Y, WORK * 1.5, 4.0, 0.9);
                 sparks.burst(up(me.at, 1.2), WORK, 30, 6.0);
             }
-            Fx::Healed | Fx::Raised => sparks.hoop(up(me.at, 0.3), Vec3::Y, Vec3::new(0.3, 1.0, 0.5), 1.6, 0.5),
+            Fx::Turned => hud.flash(Vec3::new(0.35, 0.9, 0.10), 0.35),
+            Fx::Healed | Fx::Raised | Fx::Cured => sparks.hoop(up(me.at, 0.3), Vec3::Y, Vec3::new(0.3, 1.0, 0.5), 1.6, 0.5),
             _ => {}
         }
     }

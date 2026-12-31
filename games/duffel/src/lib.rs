@@ -35,21 +35,21 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 3;
+pub const BUILD: u32 = 4;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
     id: "duffel",
     tagline: "GO IN. FILL THE BAG. GET OUT",
     port: 27_683,
-    version: 2,
+    version: 3,
     endless: false,
     most: 4,
     accent: Vec3::new(1.0, 0.72, 0.25),
     deeds: &[
         Deed { id: "fire", title: "FIRE", about: "WHERE THE CROSSHAIR IS. THE WIDER IT STANDS OPEN, THE MORE SHOTS STRAY", keys: [Some(Bind::Mouse(MouseButton::Left)), None], pad: Some(G::RightTrigger2) },
         Deed { id: "focus", title: "AIM", about: "SLOWER, BUT SHOTS STRAY HALF AS MUCH AND YOU SEE FARTHER", keys: [Some(Bind::Mouse(MouseButton::Right)), None], pad: Some(G::LeftTrigger2) },
-        Deed { id: "touch", title: "SEARCH", about: "HOLD IT: LOOK THROUGH THINGS, DO THE JOB, CUT THE VAULT OPEN, TAKE OR SWAP STASH BAGS, HELP A FRIEND UP", keys: [key(KeyCode::KeyE), None], pad: Some(G::South) },
+        Deed { id: "touch", title: "SEARCH", about: "HOLD IT: LOOK THROUGH THINGS, DO THE JOB, CUT THE VAULT OPEN, TAKE OR SWAP STASH BAGS, HELP OR CURE A FRIEND. AT A VAN: ON TO THE NEXT DISTRICT", keys: [key(KeyCode::KeyE), None], pad: Some(G::South) },
         Deed { id: "run", title: "RUN", about: "UNTIL YOU ARE OUT OF BREATH. IT CAN BE HEARD", keys: [key(KeyCode::ShiftLeft), None], pad: Some(G::LeftThumb) },
         Deed { id: "reload", title: "RELOAD", about: "BY ITSELF TOO, WHEN THE MAGAZINE IS EMPTY", keys: [key(KeyCode::KeyR), None], pad: Some(G::West) },
         Deed { id: "heal", title: "MEDKIT", about: "TAKES A MOMENT. DO NOT FIRE WHILE YOU DO IT", keys: [key(KeyCode::KeyQ), None], pad: Some(G::East) },
@@ -58,8 +58,9 @@ pub static GAME: Game = Game {
         Deed { id: "slot2", title: "SECOND PRIMARY", about: "", keys: [key(KeyCode::Digit2), None], pad: None },
         Deed { id: "slot3", title: "SIDEARM", about: "", keys: [key(KeyCode::Digit3), None], pad: None },
         Deed { id: "map", title: "MAP", about: "THE WHOLE CITY, AND WHERE THE VANS WAIT", keys: [key(KeyCode::KeyM), None], pad: Some(G::DPadDown) },
-        Deed { id: "lay", title: "DROP A BAG", about: "THE ONE THAT IS MARKED: THE POOREST, OR THE ONE YOU CHOSE", keys: [key(KeyCode::KeyG), None], pad: Some(G::DPadLeft) },
-        Deed { id: "pick", title: "CHOOSE A BAG", about: "WHICH ONE YOU DROP, OR SWAP FOR ONE ON THE GROUND", keys: [key(KeyCode::KeyX), None], pad: Some(G::DPadRight) },
+        Deed { id: "lay", title: "DROP", about: "WHAT IS MARKED: A STASH BAG, A MEDKIT, A CURE OR THE VAN KEY. FRIENDS CAN PICK IT UP", keys: [key(KeyCode::KeyG), None], pad: Some(G::DPadLeft) },
+        Deed { id: "pick", title: "CHOOSE WHAT TO DROP", about: "ONE BAG AFTER THE OTHER, THEN MEDKITS, CURES AND THE VAN KEY. THE MARKED BAG IS ALSO THE ONE YOU SWAP", keys: [key(KeyCode::KeyX), None], pad: Some(G::DPadRight) },
+        Deed { id: "home", title: "VAN: DRIVE HOME", about: "AT A VAN, WITH A KEY: ENDS THE TRIP, AND YOU KEEP ALL YOU HAVE", keys: [key(KeyCode::KeyH), None], pad: Some(G::DPadUp) },
     ],
     options: &[],
     songs: heard::SONGS,
@@ -99,14 +100,14 @@ fn words() -> oz_arcade::script::Words {
     words.0.push(("arm", |w, n| {
         let me = &mut w.resource_mut::<round::Round>().me;
         let arm = items::Arm { gun: n.first().map_or(0, |n| *n as u8).min(items::GUNS.len() as u8 - 1), rarity: items::Rarity::of(n.get(1).map_or(0, |n| *n as usize)), parts: [None; 4] };
-        me.guns[me.drawn] = Some(walker::Held::new(arm, Some(arm.rarity.lasts() as f32)));
+        me.guns[me.drawn] = Some(walker::Held::new(arm, Some(arm.rarity.lasts())));
     }));
     // `call 1 6 0`: one of that kind, so many metres to the right and down. `quiet`: nobody else.
     words.0.push(("call", |w, n| {
-        let kinds = [city::Kind::Folk, city::Kind::Thug, city::Kind::Bruiser, city::Kind::Gunner, city::Kind::Looter, city::Kind::Guard, city::Kind::Boss];
+        let kinds = [city::Kind::Folk, city::Kind::Thug, city::Kind::Bruiser, city::Kind::Gunner, city::Kind::Looter, city::Kind::Guard, city::Kind::Boss, city::Kind::Zombie, city::Kind::Runner];
         let r = &mut *w.resource_mut::<round::Round>();
         let at = r.me.at + Vec2::new(n.get(1).copied().unwrap_or(6.0), n.get(2).copied().unwrap_or(0.0));
-        r.city.call(kinds[n.first().map_or(1, |n| *n as usize).min(6)], at);
+        r.city.call(kinds[n.first().map_or(1, |n| *n as usize).min(8)], at);
     }));
     words.0.push(("quiet", |w, _| w.resource_mut::<round::Round>().city.bodies.clear()));
     // `exit 0`: to that way out. `shop 3`: into the first shop of that trade, by its number.
@@ -136,6 +137,46 @@ fn words() -> oz_arcade::script::Words {
         }
     }));
     words.0.push(("iron", |w, _| w.resource_mut::<round::Round>().me.health = 1e6));
+    // `cures 2`: has so many. `skill 10 3`: that one, that good, from now on. `homekeys 2`: so many at home.
+    words.0.push(("cures", |w, n| w.resource_mut::<round::Round>().me.cures = n.first().map_or(1, |n| *n as u8)));
+    words.0.push(("skill", |w, n| {
+        let mut kit = w.resource_mut::<kit::Kit>();
+        let which = n.first().map_or(9, |n| *n as usize).min(kit::MANY_SKILLS - 1);
+        kit.skills[which] = n.get(1).map_or(1, |n| *n as u8).min(kit::RANKS);
+        let perks = kit.perks();
+        w.resource_mut::<round::Round>().me.perks = perks;
+    }));
+    words.0.push(("homekeys", |w, n| w.resource_mut::<kit::Kit>().keys = n.first().map_or(1, |n| *n as u32)));
+    // `worn 9 4 1`: has that gun on, that rare, for so many more extracts.
+    words.0.push(("worn", |w, n| {
+        let mut kit = w.resource_mut::<kit::Kit>();
+        let n = |i: usize, or: usize| n.get(i).map_or(or, |n| *n as usize);
+        let thing = |what, rarity, left| Some(items::Item { left, ..items::Item::new(what, rarity) });
+        kit.stash[0] = thing(items::What::Gun(n(0, 0).min(items::GUNS.len() - 1) as u8), items::Rarity::of(n(1, 3)), n(2, 1) as i32);
+        kit.stash[1] = thing(items::What::Part(items::Part::ALL[0]), items::Rarity::Rare, 1);
+        kit.stash[2] = thing(items::What::Part(items::Part::ALL[1]), items::Rarity::Uncommon, 2);
+        (0..3).for_each(|i| { kit.wear(i); });
+    }));
+    // `turns`: bitten to death, with a friend there. `mate 1.2`: next to the first of the others.
+    words.0.push(("turns", |w, _| {
+        w.resource_mut::<round::Round>().me.state = walker::State::Turned;
+        w.resource_mut::<Room>().say(&city::Did::Turns);
+    }));
+    words.0.push(("mate", |w, n| {
+        let r = &mut *w.resource_mut::<round::Round>();
+        if let Some((_, p)) = r.others.first() {
+            r.me.at = r.place.stand_near(p.at, n.first().copied().unwrap_or(1.2), &mut oz_core::rng::Rng::new(3)).unwrap_or(p.at);
+        }
+    }));
+    // `locked 6`: to the first thing of that kind, by its number.
+    words.0.push(("locked", |w, n| {
+        let r = &mut *w.resource_mut::<round::Round>();
+        let find = n.first().map_or(6, |n| *n as usize);
+        let spot = r.place.spots.iter().filter(|s| s.find as usize == find).find_map(|s| r.place.stand_near(s.at, 1.6, &mut oz_core::rng::Rng::new(2)).filter(|at| r.place.sees(*at, s.at) || s.at.distance(*at) < 1.7));
+        if let Some(at) = spot {
+            r.me.at = at;
+        }
+    }));
     words.0.push(("vankey", |w, _| w.resource_mut::<round::Round>().me.key = true));
     words.0.push(("lies", |w, n| {
         let r = &mut *w.resource_mut::<round::Round>();

@@ -11,7 +11,7 @@ use crate::{
     place::Place,
     ride::RIDE_SECONDS,
     shots::{Landed, Shot, Who, fly},
-    walker::{Autopilot, End, Fx, Hands, Pose, State, Walker},
+    walker::{Autopilot, Drive, End, Fx, Hands, Pose, State, Walker},
 };
 use oz_arcade::{controls::Menu, prelude::*};
 
@@ -26,6 +26,7 @@ pub const DRAW: [Do; 3] = [Do::first(7), Do::first(8), Do::first(9)];
 pub const MAP: Do = Do::first(10);
 pub const LAY: Do = Do::first(11);
 pub const PICK: Do = Do::first(12);
+pub const HOME: Do = Do::first(13);
 
 /// How much of the city is seen from top to bottom, in metres.
 pub const VIEW_METRES: f32 = 17.0;
@@ -58,6 +59,10 @@ pub struct Last {
     pub jobs: u32,
     pub bags: Vec<crate::items::Rarity>,
     pub lost_bags: usize,
+    /// A van key came home, or was lost; and it was a van that brought one there.
+    pub key: bool,
+    pub lost_key: bool,
+    pub by_van: bool,
     pub outcome: Outcome,
 }
 
@@ -154,7 +159,7 @@ pub const RECORDS: [&str; 6] = ["trips", "homes", "kills", "jobs", "deepest", "l
 fn hands(play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Place, city: &City, dt: f32) -> Hands {
     let step = Vec2::new(play.step.x, -play.step.y);
     let mut hands = Hands {
-        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK),
+        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK), home: play.hit(HOME),
         draw: DRAW.iter().position(|d| play.hit(*d)), aim: Vec2::ZERO, point: None,
     };
     if !menu.device.is_pad() {
@@ -327,9 +332,10 @@ pub fn idle(mut round: ResMut<Round>, time: Res<Time>, mut ghost: Local<Option<P
 /// Home, or not: what one had along is counted, and kept.
 fn settle(r: &mut Round, end: End, room: &Room, kit: &mut Kit, profile: &mut Profile) {
     let haul = r.me.haul();
+    let (key, had) = (haul.alive && haul.key, r.me.had_key);
     let outcome = kit.settle(&haul);
     let by = r.me.by.filter(|_| end == End::Dead).map(|by| r.name_of(by, room));
-    r.last = Some(Last { end, by, seconds: r.me.seconds, xp: haul.xp, kills: r.me.kills, looters: r.me.looters, depth: r.me.depth, jobs: r.me.jobs, lost_bags: if end == End::Dead { r.me.bags.len() } else { 0 }, bags: haul.bags, outcome });
+    r.last = Some(Last { end, by, seconds: r.me.seconds, xp: haul.xp, kills: r.me.kills, looters: r.me.looters, depth: r.me.depth, jobs: r.me.jobs, lost_bags: if end == End::Dead { r.me.bags.len() } else { 0 }, bags: haul.bags, outcome, key, lost_key: end == End::Dead && had, by_van: r.me.drive == Some(Drive::Home) });
     let more = |profile: &mut Profile, key: &str, n: i64| {
         let had = profile.get(key);
         profile.set(key, had + n);
@@ -377,10 +383,30 @@ mod tests {
         let at = pair.host.resource::<Round>().me.at;
         pair.guest.resource_mut::<Round>().me.at = at;
         pair.guest.resource_mut::<Round>().me.health = 1.0;
-        let hit = News::Hurt { who: Who::Player(pair.guest.resource::<Room>().me), amount: 5.0, by: Who::Body(1), at };
+        let hit = News::Hurt { who: Who::Player(pair.guest.resource::<Room>().me), amount: 5.0, by: Who::Body(1), at, bite: false };
         pair.host.resource_mut::<Room>().tell(&hit);
         pair.until(200, frame, |p| p.guest.resource::<Round>().me.state == State::Down);
         pair.until(900, frame, |p| p.guest.resource::<Round>().me.state == State::Up);
+        // Bitten to death, a guest walks with the dead; a cure brings them back with all they had.
+        {
+            let mut r = pair.guest.resource_mut::<Round>();
+            (r.bot, r.me.health, r.me.key) = (None, 1.0, true);
+            r.me.bags = vec![crate::items::Rarity::Exotic];
+        }
+        pair.host.resource_mut::<Round>().bot = None;
+        pair.host.resource_mut::<Round>().me.health = 1e6;
+        let guest = pair.guest.resource::<Room>().me;
+        let at = pair.guest.resource::<Round>().me.at;
+        let bite = News::Hurt { who: Who::Player(guest), amount: 50.0, by: Who::Body(1), at, bite: true };
+        pair.host.resource_mut::<Room>().tell(&bite);
+        pair.until(300, frame, |p| p.guest.resource::<Round>().me.state == State::Turned && p.host.resource::<Round>().city.turned(guest).is_some() && p.guest.resource::<Round>().city.turned(guest).is_some());
+        (0..40).for_each(|_| pair.until(5, frame, |_| true));
+        assert!(pair.host.resource::<Round>().city.turned(guest).is_some(), "the turned body is gone");
+        pair.host.resource_mut::<Room>().say(&Did::Cures(guest));
+        pair.until(300, frame, |p| p.guest.resource::<Round>().me.state == State::Up);
+        let back = pair.guest.resource::<Round>();
+        assert!(back.me.bags == [crate::items::Rarity::Exotic] && back.me.key && back.me.end.is_none());
+        pair.until(100, frame, |p| p.host.resource::<Round>().city.turned(guest).is_none());
         // The guest has a key: the van waits for both, and then both are in the next district.
         let first = pair.host.resource::<Round>().place.seed;
         let van = pair.host.resource::<Round>().place.exits[1].at;
@@ -390,6 +416,7 @@ mod tests {
         }
         pair.guest.resource_mut::<Round>().me.at = van;
         pair.guest.resource_mut::<Round>().me.key = true;
+        pair.guest.resource_mut::<Round>().me.drive = Some(Drive::Onward);
         pair.until(400, frame, |p| p.guest.resource::<Round>().me.waiting);
         pair.host.resource_mut::<Round>().me.at = van;
         pair.until(1500, frame, |p| p.host.resource::<Round>().city.depth == 2 && p.guest.resource::<Round>().city.depth == 2);
@@ -485,6 +512,160 @@ mod tests {
         go(&mut me, &mut city, Hands { pick: true, ..default() });
         go(&mut me, &mut city, Hands { lay: true, ..default() });
         assert!(me.bags == [Rare] && city.drops.iter().any(|d| d.loot == Loot::Bag(Legendary)));
+    }
+
+    /// One player, one city, a tenth of a second at a time.
+    struct Alone {
+        place: Place,
+        city: City,
+        me: Walker,
+        heard: Vec<(u8, Did)>,
+        /// Whether anybody else is there.
+        quiet: bool,
+    }
+    impl Alone {
+        fn new(seed: u64, kit: &Kit) -> Self {
+            let place = Place::new(seed);
+            Self { city: City::new(&place, 1, false, seed, 1), me: Walker::new(&place, kit, 0, 0), place, heard: Vec::new(), quiet: true }
+        }
+        fn go(&mut self, hands: Hands) -> Vec<Fx> {
+            let (mut fx, dids) = self.me.step(&self.place, &self.city, &[], &hands, 0.1);
+            self.heard.extend(dids.into_iter().map(|d| (0, d)));
+            if self.quiet {
+                self.city.bodies.clear();
+            }
+            for n in self.city.step(&mut self.place, &[(0, self.me.pose())], std::mem::take(&mut self.heard), 0.1) {
+                let (more, dids) = self.me.hear(&n, &[], true);
+                fx.extend(more);
+                self.heard.extend(dids.into_iter().map(|d| (0, d)));
+            }
+            fx
+        }
+        fn wait(&mut self, seconds: f32) {
+            (0..(seconds * 10.0) as u32).for_each(|_| { self.go(Hands::default()); });
+        }
+    }
+
+    /// A van does nothing until it is told where to; home keeps the key, onward uses it.
+    #[test]
+    fn a_van_goes_where_it_is_told() {
+        let kit = Kit { keys: 1, ..default() };
+        for home in [true, false] {
+            let mut a = Alone::new(3, &kit);
+            a.me.at = a.place.exits[1].at;
+            a.wait(12.0);
+            assert!(a.me.key && a.me.end.is_none() && !a.city.drives());
+            // (First the one, and then the other: the last word counts.)
+            a.go(Hands { home: !home, touch: home, ..default() });
+            a.wait(2.0);
+            a.go(Hands { home, touch: !home, ..default() });
+            a.wait(8.0);
+            assert!(a.me.end.is_none() && !a.city.drives(), "the clock did not begin anew");
+            a.wait(2.0);
+            assert_eq!((a.me.end, a.city.drives(), a.me.key), (home.then_some(End::Out), !home, home));
+            let mut after = kit.clone();
+            after.settle(&a.me.haul());
+            assert_eq!(after.keys, home as u32);
+        }
+        // A sewer takes one home at once, and the key too.
+        let mut a = Alone::new(3, &kit);
+        a.me.at = a.place.exits[0].at;
+        a.wait(7.0);
+        assert!(a.me.end == Some(End::Out) && a.me.haul().key);
+    }
+
+    /// Medkits, cures and the key can be put down like bags, and do not jump back into the pocket.
+    #[test]
+    fn everything_can_be_put_down() {
+        use crate::walker::Extra;
+        let mut a = Alone::new(3, &Kit { keys: 1, ..default() });
+        a.me.bags = vec![crate::items::Rarity::Rare];
+        (a.me.cures, a.me.medkits) = (1, 2);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            a.go(Hands { pick: true, ..default() });
+            seen.push(a.me.marked);
+        }
+        assert_eq!(seen, [Some(Extra::Medkit), Some(Extra::Cure), Some(Extra::Key), None]);
+        for _ in 0..4 {
+            a.go(Hands { pick: true, ..default() });
+            a.go(Hands { lay: true, ..default() });
+        }
+        // (A medkit, the cure, the other medkit, the key: after the last of a kind it begins anew.)
+        a.wait(2.0);
+        assert_eq!((a.me.medkits, a.me.cures, a.me.key, a.me.bags.len(), a.city.drops.len()), (0, 0, false, 1, 4));
+        let was = a.me.at;
+        a.me.at = a.place.exits[0].at;
+        a.wait(0.2);
+        a.me.at = was;
+        a.wait(3.0);
+        assert_eq!((a.me.medkits, a.me.cures, a.me.key), (2, 1, true));
+    }
+
+    /// A safe stays shut for who has not learnt it, whatever their machine says.
+    #[test]
+    fn locks_want_a_skill() {
+        use crate::{kit::Skill, place::Find, walker::Busy};
+        let safe = |a: &Alone| (0..a.place.spots.len()).find(|i| a.place.spots[*i].find == Find::Safe).unwrap();
+        let mut kit = Kit { level: 5, ..default() };
+        for learnt in [false, true] {
+            if learnt {
+                assert!(kit.learn(Skill::Safecracking));
+            }
+            let mut a = Alone::new(3, &kit);
+            let i = safe(&a);
+            a.place.spots.swap(0, i);
+            a.place.spots.truncate(1);
+            a.me.at = a.place.spots[0].at;
+            assert_eq!(a.me.at_hand(&a.place, &a.city, &[]) == Busy::Search(0), learnt);
+            assert_eq!(a.me.locked_out(&a.place, &a.city).is_none(), learnt);
+            a.heard.push((0, Did::Open(0)));
+            a.go(Hands::default());
+            assert_eq!(a.city.is_open(0), learnt);
+        }
+    }
+
+    /// Some districts belong to the dead: they come, they bite, and who they bite gets up again.
+    #[test]
+    fn the_dead_walk_in_some_districts() {
+        use crate::city::{Kind, Mood, is_outbreak};
+        let many = (0..300).filter(|s| is_outbreak(*s, 1)).count();
+        assert!((70..130).contains(&many) && !(0..300).any(|s| is_outbreak(s, 5)), "{many} of 300");
+        assert!(!is_outbreak(TITLE_SEED, 1));
+        let seed = (0..).find(|s| is_outbreak(*s, 1)).unwrap();
+        let mut a = Alone::new(seed, &Kit::default());
+        let count = |c: &City, dead: bool| c.bodies.iter().filter(|b| b.kind.is_dead() == dead && matches!(b.kind, Kind::Zombie | Kind::Runner | Kind::Thug | Kind::Gunner | Kind::Bruiser)).count();
+        assert!(count(&a.city, true) > 30 && count(&a.city, false) > 15, "{} dead, {} in gangs", count(&a.city, true), count(&a.city, false));
+        a.quiet = false;
+        a.city.bodies.clear();
+        a.city.call(Kind::Zombie, a.me.at + Vec2::new(2.0, 0.0));
+        a.me.cures = 1;
+        let mut cured = false;
+        for _ in 0..1200 {
+            cured |= a.go(Hands::default()).contains(&Fx::Cured);
+            if a.me.end.is_some() {
+                break;
+            }
+        }
+        assert!(cured && a.me.end == Some(End::Dead), "cured {cured}, {:?} with {} health", a.me.end, a.me.health);
+        // A passer-by.
+        let mut a = Alone::new(seed, &Kit::default());
+        a.quiet = false;
+        a.city.bodies.clear();
+        a.me.at = a.place.exits[4].at;
+        a.me.health = 1e6;
+        a.city.call(Kind::Folk, a.me.at + Vec2::new(1.0, 0.0));
+        let id = a.city.bodies[0].id;
+        a.city.bodies[0].health = 0.1;
+        for _ in 0..900 {
+            if a.city.bodies.iter().all(|b| b.id == id || b.kind != Kind::Runner || b.mood == Mood::Dead)
+                && let Some(at) = a.city.bodies.iter().find(|b| b.id == id && b.mood != Mood::Dead).map(|b| b.at)
+            {
+                a.city.call(Kind::Runner, at + Vec2::X);
+            }
+            a.go(Hands::default());
+        }
+        assert!(a.city.bodies.iter().any(|b| b.id == id && b.kind == Kind::Zombie), "nobody got up");
     }
 
     /// Jobs pay with a key, the vault with good bags, and both let one know.

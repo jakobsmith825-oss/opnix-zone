@@ -26,10 +26,9 @@ impl Rarity {
     pub fn color(self) -> Vec3 {
         [Vec3::new(0.62, 0.65, 0.70), Vec3::new(0.25, 0.85, 0.35), Vec3::new(0.22, 0.52, 1.0), Vec3::new(0.70, 0.30, 1.0), Vec3::new(1.0, 0.72, 0.12)][self as usize]
     }
-    /// How long something of it holds, in seconds spent in the city.
+    /// How many times one gets out of the city with something of it; after the last it is worn out.
     pub fn lasts(self) -> i32 {
-        const MINUTE: i32 = 60;
-        [60 * MINUTE, 40 * MINUTE, 25 * MINUTE, 15 * MINUTE, 8 * MINUTE][self as usize]
+        [6, 5, 4, 3, 2][self as usize]
     }
     /// How much more damage a gun of it does.
     fn force(self) -> f32 {
@@ -165,7 +164,7 @@ pub enum What {
 pub struct Item {
     pub what: What,
     pub rarity: Rarity,
-    /// Seconds in the city until it falls apart.
+    /// How many more times one gets out with it.
     pub left: i32,
 }
 
@@ -196,7 +195,9 @@ impl Item {
             n if (100..104).contains(&n) => What::Part(Part::ALL[n - 100]),
             _ => return None,
         };
-        Some(Self { what, rarity: Rarity::of((n >> 12 & 0xf) as usize), left: (n >> 16) as i32 }).filter(|i| i.left > 0)
+        let rarity = Rarity::of((n >> 12 & 0xf) as usize);
+        // (Older saves counted seconds: those are as good as new.)
+        Some(Self { what, rarity, left: (n >> 16).min(rarity.lasts() as i64) as i32 }).filter(|i| i.left > 0)
     }
 }
 
@@ -294,8 +295,9 @@ mod tests {
     fn everything_survives_the_save() {
         for rarity in Rarity::ALL {
             for what in (0..GUNS.len() as u8).map(What::Gun).chain(Part::ALL.map(What::Part)) {
-                let item = Item { left: 77, ..Item::new(what, rarity) };
+                let item = Item { left: 1, ..Item::new(what, rarity) };
                 assert_eq!(Item::unpack(item.pack()), Some(item));
+                assert_eq!(Item::unpack(Item { left: 2000, ..item }.pack()), Some(Item::new(what, rarity)));
             }
         }
         for bad in [0, -5, 1 << 40, i64::MAX, 1 | 55 << 1 | 9 << 16] {

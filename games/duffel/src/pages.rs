@@ -3,7 +3,7 @@
 
 use crate::{
     items::{Item as Thing, Part, Rarity, What, gun},
-    kit::{COST, Kit, Pick, RANKS, SIDE, SLOTS, STASH, Skill, TOP_LEVEL, need},
+    kit::{COST, Kit, MANY_SKILLS, Pick, RANKS, SIDE, SLOTS, STASH, Skill, TOP_LEVEL, need},
     round::{RECORDS, Round, Rules},
     walker::End,
 };
@@ -23,6 +23,8 @@ const RESPEC: u16 = 2;
 const RESPEC_YES: u16 = 3;
 const RESET: u16 = 4;
 const RESET_YES: u16 = 5;
+const KEY: u16 = 6;
+const LAST: u16 = 7;
 /// By slot: the gun, and then each part.
 const TURN: u16 = 100;
 const EACH: u16 = 5;
@@ -41,9 +43,9 @@ const DANGER: Vec3 = Vec3::new(1.0, 0.38, 0.32);
 fn accent() -> Vec3 {
     crate::GAME.accent
 }
-fn clock(seconds: i32) -> String {
-    let s = seconds.max(0);
-    if s >= 600 { format!("{} MIN", s / 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+/// How many more times one gets out with something.
+fn extracts(left: i32) -> String {
+    if left == 1 { "1 EXTRACT".into() } else { format!("{left} EXTRACTS") }
 }
 fn slot_name(slot: usize) -> &'static str {
     ["PRIMARY", "SECOND PRIMARY", "SIDEARM"][slot]
@@ -66,16 +68,19 @@ fn wearing(kit: &Kit) -> Vec<Line> {
     let mut lines = vec![big("YOU TAKE ALONG", 20.0, accent())];
     for slot in ORDER {
         let text = match kit.arm(slot) {
-            Some(arm) => pair(gun(arm.gun).name, kit.left(slot).map_or("NEVER WEARS OUT".into(), clock)).color(arm.rarity.color()),
+            Some(arm) => pair(gun(arm.gun).name, kit.left(slot).map_or("NEVER WEARS OUT".into(), extracts)).color(arm.rarity.color()),
             None if kit.opens(slot) => pair(slot_name(slot), "EMPTY"),
             None => continue,
         };
         lines.push(text);
         for part in Part::ALL {
             if let Some(item) = kit.arm(slot).and(kit.parts[slot][part as usize]).and_then(|p| kit.item(p)) {
-                lines.push(pair(format!("  {}", item.name()), clock(item.left)).color(item.rarity.color()).size(14.0));
+                lines.push(pair(format!("  {}", item.name()), extracts(item.left)).color(item.rarity.color()).size(14.0));
             }
         }
+    }
+    if kit.takes_key() {
+        lines.push(pair("VAN KEY", "IN YOUR POCKET").color(crate::scene::NEXT_ONE));
     }
     lines.push(pair("ROOM FOR STASH BAGS", kit.perks().bags.to_string()));
     lines
@@ -90,6 +95,30 @@ pub fn setup(world: &World) -> Vec<Item<Act>> {
 
 pub fn own(world: &World) -> Vec<Item<Act>> {
     vec![Item::new("HIDEOUT", Act::Go(Page::Game(HIDEOUT))).value(waiting(world.resource::<Kit>()))]
+}
+
+fn take_last(kit: &Kit) -> Item<Act> {
+    Item::new("TAKE LAST LOADOUT", Act::Own(LAST)).value(if kit.last.is_none() { "NO TRIP YET" } else { "" }).lock(kit.last.is_none())
+}
+
+/// What one had along on the last trip.
+fn last_time(kit: &Kit) -> Vec<Line> {
+    let mut lines = vec![big("LAST TIME YOU HAD", 20.0, accent())];
+    let Some(last) = &kit.last else {
+        lines.push(line("NOTHING YET. GO ON A TRIP FIRST."));
+        return lines;
+    };
+    for slot in ORDER {
+        let Some(had) = last.slots[slot] else { continue };
+        let rarity = had.from_bag.map_or(Rarity::Common, |f| f.0);
+        lines.push(line(gun(had.gun).name).color(rarity.color()));
+        lines.extend(Part::ALL.iter().filter_map(|p| had.parts[*p as usize].map(|(rarity, _)| line(format!("  {}", p.title())).color(rarity.color()).size(14.0))));
+    }
+    if last.key {
+        lines.push(line("VAN KEY").color(crate::scene::NEXT_ONE));
+    }
+    lines.extend([gap(), line("WHAT IS GONE IS REPLACED BY WHAT COMES CLOSEST, OR BY A PLAIN GUN.").size(14.0)]);
+    lines
 }
 
 /// What there is to do at home.
@@ -112,11 +141,17 @@ pub fn brief(world: &World) -> Vec<Line> {
         gap(),
         line("EACH DISTRICT HAS A JOB. IT PAYS WITH A GOOD STASH BAG AND A VAN KEY. A KEY MAY ALSO TURN UP WHILE YOU SEARCH."),
         gap(),
-        line("A VAN GOES TOWARDS THE NEXT DISTRICT: WORSE GANGS, BETTER LOOT, AND A ROAD TO FIGHT THROUGH. A SEWER TAKES YOU HOME WITH WHAT YOU HAVE."),
+        line("WITH A KEY, A VAN TAKES YOU TO THE NEXT DISTRICT OR HOME, AS YOU LIKE. FURTHER IN: WORSE GANGS, BETTER LOOT, AND A ROAD TO FIGHT THROUGH. A SEWER ONLY LEADS HOME, AND WANTS NO KEY."),
         gap(),
         line("THE GUARDED VAULT ALWAYS HOLDS RARE BAGS OR BETTER. CUT ITS DOOR OPEN, OR BLOW IT OPEN."),
         gap(),
+        line("GUN CASES, SAFES AND CASH MACHINES ARE LOCKED: EACH NEEDS ITS OWN SKILL, AND IS WORTH IT."),
+        gap(),
+        line("SOME DISTRICTS BELONG TO THE DEAD. WHO IS BITTEN TO DEATH GETS UP AS ONE OF THEM. KNOCK A TURNED FRIEND DOWN AND GIVE THEM A CURE: THEY RETURN WITH ALL THEY HAD."),
+        gap(),
         line("IF YOU DIE YOU KEEP YOUR XP, BUT LOSE YOUR BAGS AND ALL THAT CAME OUT OF ONE AND WAS IN YOUR HANDS. EACH DISTRICT IS CLOSED AFTER 15 MINUTES."),
+        gap(),
+        line("GUNS AND PARTS FROM BAGS LAST FOR A NUMBER OF EXTRACTS: COMMON 6, UNCOMMON 5, RARE 4, LEGENDARY 3, GOLD EXOTIC 2. DRIVING ON TO THE NEXT DISTRICT DOES NOT COUNT."),
     ]);
     if world.resource::<Room>().online() {
         lines.extend([gap(), line(if world.resource::<Rules>().free { "EVERYONE FOR THEMSELVES: YOU START APART, AND YOU CAN SHOOT EACH OTHER." } else { "TOGETHER: WHO GOES DOWN CAN BE HELPED UP AGAIN BY A FRIEND." })]);
@@ -126,7 +161,7 @@ pub fn brief(world: &World) -> Vec<Line> {
 
 /// All about one thing out of a bag.
 fn about(kit: &Kit, thing: Thing, slot: Option<usize>) -> Vec<Line> {
-    let mut lines = vec![big(thing.name(), 24.0, thing.rarity.color()), line(thing.rarity.name()).color(thing.rarity.color()), pair("HOLDS FOR", clock(thing.left)), bar(thing.left as f32 / thing.rarity.lasts() as f32, thing.rarity.color())];
+    let mut lines = vec![big(thing.name(), 24.0, thing.rarity.color()), line(thing.rarity.name()).color(thing.rarity.color()), pair("LASTS FOR", extracts(thing.left)), bar(thing.left as f32 / thing.rarity.lasts() as f32, thing.rarity.color())];
     match thing.what {
         What::Part(part) => lines.push(line(part.about())),
         What::Gun(n) => lines.extend(numbers(&slot.and_then(|s| kit.arm(s)).unwrap_or(crate::items::Arm { rarity: thing.rarity, ..crate::items::Arm::plain(n) }))),
@@ -134,7 +169,7 @@ fn about(kit: &Kit, thing: Thing, slot: Option<usize>) -> Vec<Line> {
     if let Some(slot) = slot {
         lines.push(pair("WORN", slot_name(slot)));
     }
-    lines.extend([gap(), line("TIME IN THE CITY WEARS IT OUT. THE RARER, THE SOONER.").size(14.0)]);
+    lines.extend([gap(), line("EACH TIME YOU GET OUT WITH IT TAKES ONE OFF. AT NONE IT IS GONE. THE RARER, THE FEWER. DIE WITH IT AND IT IS GONE AT ONCE.").size(14.0)]);
     lines
 }
 
@@ -163,14 +198,17 @@ pub fn page(world: &World, which: u8) -> View<Act> {
             let bags: u32 = kit.bags.iter().sum();
             v.items = vec![
                 Item::new("STASH BAGS", Act::Go(Page::Game(BAGS))).value(if bags > 0 { format!("{bags} TO OPEN") } else { String::new() }),
-                Item::new("GUNS YOU TAKE ALONG", Act::Go(Page::Game(LOADOUT))),
+                Item::new("WHAT YOU TAKE ALONG", Act::Go(Page::Game(LOADOUT))),
+                take_last(kit),
                 Item::new("STASH", Act::Go(Page::Game(THINGS))).value(format!("{} OF {STASH}", STASH - kit.room())),
                 Item::new("SKILLS", Act::Go(Page::Game(SKILLS))).value(if kit.points() > 0 { format!("{} POINTS", kit.points()) } else { String::new() }),
                 Item::new("RESET CHARACTER", Act::Own(RESET)).color(DANGER),
             ];
             v.side = standing(kit);
+            v.side.push(pair("VAN KEYS", kit.keys.to_string()));
             v.side.push(gap());
-            v.side.extend(wearing(kit));
+            let looks = v.items.get(cursor).is_some_and(|i| i.act == Act::Own(LAST)) && kit.last.is_some();
+            v.side.extend(if looks { last_time(kit) } else { wearing(kit) });
         }
         BAGS => {
             (v.title, v.clear) = ("STASH BAGS".into(), true);
@@ -179,15 +217,15 @@ pub fn page(world: &World, which: u8) -> View<Act> {
             if !kit.fresh.is_empty() {
                 v.side = vec![big("INSIDE", 22.0, accent())];
                 for item in &kit.fresh {
-                    v.side.push(pair(item.name(), clock(item.left)).color(item.rarity.color()).size(19.0));
+                    v.side.push(pair(item.name(), extracts(item.left)).color(item.rarity.color()).size(19.0));
                     v.side.push(line(item.rarity.name()).color(item.rarity.color()).size(13.0));
                 }
-                v.items.push(Item::new("GUNS YOU TAKE ALONG", Act::Go(Page::Game(LOADOUT))));
+                v.items.push(Item::new("WHAT YOU TAKE ALONG", Act::Go(Page::Game(LOADOUT))));
             }
             v.low = true;
         }
         LOADOUT => {
-            (v.title, v.sub) = ("GUNS YOU TAKE ALONG".into(), "LEFT AND RIGHT CHOOSE WHAT IS IN EACH PLACE".into());
+            (v.title, v.sub) = ("WHAT YOU TAKE ALONG".into(), "LEFT AND RIGHT CHOOSE WHAT IS IN EACH PLACE".into());
             for slot in ORDER {
                 if !kit.opens(slot) {
                     v.items.push(Item::new(slot_name(slot), Act::None).value(if slot == SIDE { "NEEDS ENCUMBRANCE 1" } else { "NEEDS ENCUMBRANCE 5" }).lock(true));
@@ -208,8 +246,15 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                     v.items.push(i);
                 }
             }
+            let keys = if kit.keys == 0 { "YOU HAVE NONE" } else if kit.key_stays { "STAYS HERE" } else { "TAKE ONE ALONG" };
+            v.items.push(Item::new(format!("VAN KEY   {} HERE", kit.keys), Act::Own(KEY)).turns(keys).color(crate::scene::NEXT_ONE).lock(kit.keys == 0));
+            v.items.push(take_last(kit));
             // What is under the cursor.
-            if let Some(Act::Own(n)) = v.items.get(cursor).map(|i| i.act) {
+            if v.items.get(cursor).is_some_and(|i| i.act == Act::Own(KEY)) {
+                v.side = vec![big("VAN KEY", 24.0, crate::scene::NEXT_ONE), pair("AT HOME", kit.keys.to_string()), line("WITH A KEY IN YOUR POCKET ANY VAN TAKES YOU ON OR HOME, FROM THE FIRST MINUTE."), gap(), line("IT IS USED UP WHEN YOU DRIVE TO THE NEXT DISTRICT. GET OUT WITH IT AND IT COMES BACK HERE. DIE WITH IT AND IT IS GONE.")];
+            } else if v.items.get(cursor).is_some_and(|i| i.act == Act::Own(LAST)) {
+                v.side = last_time(kit);
+            } else if let Some(Act::Own(n)) = v.items.get(cursor).map(|i| i.act).filter(|a| matches!(a, Act::Own(TURN..WEAR))) {
                 let (slot, part) = ((n - TURN) / EACH, (n - TURN) % EACH);
                 let slot = slot as usize;
                 let place = if part == 0 { if let Some(Pick::Stash(p)) = kit.slots[slot] { Some(p) } else { None } } else { kit.parts[slot][part as usize - 1] };
@@ -235,7 +280,7 @@ pub fn page(world: &World, which: u8) -> View<Act> {
             for p in &places {
                 let Some(item) = kit.item(*p) else { continue };
                 let worn = kit.worn_at(*p);
-                v.items.push(Item::new(item.name(), Act::Own(if throws { TOSS } else { WEAR } + *p as u16)).value(format!("{}{}", if worn.is_some() { "WORN   " } else { "" }, clock(item.left))).color(item.rarity.color()).mark(worn.is_some()));
+                v.items.push(Item::new(item.name(), Act::Own(if throws { TOSS } else { WEAR } + *p as u16)).value(format!("{}{}", if worn.is_some() { "WORN   " } else { "" }, extracts(item.left))).color(item.rarity.color()).mark(worn.is_some()));
             }
             if let Some(p) = places.get(cursor) {
                 v.side = kit.item(*p).map(|i| about(kit, i, kit.worn_at(*p))).unwrap_or_default();
@@ -255,7 +300,7 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                 let dots: String = (0..RANKS).map(|i| if i < rank { '#' } else { '-' }).collect();
                 v.items.push(Item::new(format!("{}: {}", skill.branch(), skill.name()), Act::Own(LEARN + skill as u16)).value(format!("{dots}  {rank}")).mark(rank > 0).lock(kit.may_learn(skill).is_err()));
             }
-            v.items.push(Item::new("RESPEC: TAKE ALL POINTS BACK", Act::Own(RESPEC)).lock(kit.skills == [0; 9]));
+            v.items.push(Item::new("RESPEC: TAKE ALL POINTS BACK", Act::Own(RESPEC)).lock(kit.skills == [0; MANY_SKILLS]));
             v.side = match Skill::ALL.get(cursor) {
                 Some(skill) => {
                     let rank = kit.skills[*skill as usize];
@@ -287,7 +332,8 @@ fn result(world: &World) -> View<Act> {
     let out = last.end == End::Out;
     v.title = if out { "YOU GOT OUT" } else { "YOU DIED IN THERE" }.into();
     v.sub = match (&last.by, out) {
-        (_, true) if last.bags.is_empty() => "WITH NOTHING BUT YOUR LIFE".into(),
+        (_, true) if last.bags.is_empty() && !last.key => "WITH NOTHING BUT YOUR LIFE".into(),
+        (_, true) if last.by_van => "WITH THE WINDOWS DOWN AND THE RADIO ON".into(),
         (_, true) => "YOU SMELL OF SEWER, AND OF FREEDOM".into(),
         (Some(by), _) => format!("BROUGHT DOWN BY {by}"),
         _ => "THE CITY WAS CLOSED WITH YOU IN IT".into(),
@@ -295,21 +341,28 @@ fn result(world: &World) -> View<Act> {
     let mut side = vec![big("THIS TRIP", 22.0, accent()), pair("ALIVE FOR", clock_full(last.seconds)), pair("BROUGHT DOWN", if last.looters > 0 { format!("{}, {} OF THEM LOOTERS", last.kills, last.looters) } else { last.kills.to_string() })];
     side.extend([pair("DISTRICT REACHED", last.depth.to_string()), pair("JOBS DONE", last.jobs.to_string())]);
     side.push(pair(if out { "XP, WITH 40% FOR GETTING OUT" } else { "XP" }, format!("+{}", last.xp)));
+    side.extend(ruined(kit, &last.outcome.worn, out));
     side.extend([gap(), big(format!("LEVEL {}", kit.level), 20.0, accent()), bar(if kit.level >= TOP_LEVEL { 1.0 } else { kit.xp as f32 / need(kit.level) as f32 }, accent())]);
     for (level, bag) in &last.outcome.levels {
         side.push(pair(format!("LEVEL {level}"), format!("{} STASH BAG", bag.name())).color(bag.color()));
     }
-    if !last.bags.is_empty() {
+    if !last.bags.is_empty() || last.key {
         side.extend([gap(), big("BROUGHT HOME", 20.0, accent())]);
         side.extend(last.bags.iter().map(|b| line(format!("{} STASH BAG", b.name())).color(b.color())));
     }
-    let gone: Vec<_> = last.outcome.lost.iter().map(|i| (i, "LOST")).chain(last.outcome.worn.iter().map(|i| (i, "FELL APART"))).collect();
-    if !gone.is_empty() || last.lost_bags > 0 {
+    if last.key {
+        side.push(line("VAN KEY").color(crate::scene::NEXT_ONE));
+    }
+    let gone = &last.outcome.lost;
+    if !gone.is_empty() || last.lost_bags > 0 || last.lost_key {
         side.extend([gap(), big("GONE", 20.0, Vec3::new(1.0, 0.45, 0.3))]);
         if last.lost_bags > 0 {
             side.push(pair(if last.lost_bags == 1 { "1 STASH BAG".into() } else { format!("{} STASH BAGS", last.lost_bags) }, "LOST"));
         }
-        side.extend(gone.iter().map(|(i, how)| pair(i.name(), *how).color(i.rarity.color())));
+        if last.lost_key {
+            side.push(pair("VAN KEY", "LOST"));
+        }
+        side.extend(gone.iter().map(|i| pair(i.name(), "LOST").color(i.rarity.color())));
     }
     v.side = side;
     v
@@ -317,6 +370,24 @@ fn result(world: &World) -> View<Act> {
 
 fn clock_full(seconds: f32) -> String {
     format!("{}:{:02}", seconds as u32 / 60, seconds as u32 % 60)
+}
+
+/// After getting out: what that was the last time for, and what the next time will be.
+fn ruined(kit: &Kit, worn: &[Thing], out: bool) -> Vec<Line> {
+    let mut lines = Vec::new();
+    if !out {
+        return lines;
+    }
+    if !worn.is_empty() {
+        lines.extend([gap(), big("RUINED, NO LONGER USABLE", 20.0, DANGER)]);
+        lines.extend(worn.iter().map(|i| pair(i.name(), i.rarity.name()).color(i.rarity.color())));
+    }
+    let last: Vec<Thing> = (0..STASH).filter(|p| kit.worn_at(*p).is_some()).filter_map(|p| kit.item(p)).filter(|i| i.left == 1).collect();
+    if !last.is_empty() {
+        lines.extend([gap(), big("ONE EXTRACT LEFT", 18.0, Vec3::new(1.0, 0.75, 0.30))]);
+        lines.extend(last.iter().map(|i| pair(i.name(), i.rarity.name()).color(i.rarity.color()).size(14.0)));
+    }
+    lines
 }
 
 /// A choice was made on one of these pages.
@@ -333,13 +404,18 @@ pub fn act(world: &mut World, what: u16, by: i32) {
         RESPEC => sure = Some(("TAKE ALL SKILL POINTS BACK?".to_string(), "EVERY SKILL STARTS FROM NOTHING. GUNS YOU CAN NO LONGER CARRY STAY AT HOME".to_string(), RESPEC_YES)),
         RESPEC_YES => kit.respec(),
         RESET => {
-            let about = format!("LEVEL {}, SKILLS, {} THINGS IN THE STASH, {} STASH BAGS AND YOUR RECORDS ARE GONE FOR GOOD. SETTINGS STAY", kit.level, STASH - kit.room(), kit.bags.iter().sum::<u32>());
+            let about = format!("LEVEL {}, SKILLS, {} THINGS IN THE STASH, {} STASH BAGS, VAN KEYS AND YOUR RECORDS ARE GONE FOR GOOD. SETTINGS STAY", kit.level, STASH - kit.room(), kit.bags.iter().sum::<u32>());
             sure = Some(("START OVER WITH A NEW CHARACTER?".to_string(), about, RESET_YES));
         }
         RESET_YES => {
             *kit = Kit::default();
             note = Some("A NEW CHARACTER, AND TWO STASH BAGS TO BEGIN WITH".to_string());
         }
+        LAST => {
+            let missing = kit.wear_last();
+            note = Some(if missing.is_empty() { "ALL OF IT IS ON AGAIN".to_string() } else { format!("NOT AS IT WAS: {}", missing.join(", ")) });
+        }
+        KEY => kit.key_stays = kit.keys > 0 && !kit.key_stays,
         TURN..WEAR => {
             let (slot, part) = (((what - TURN) / EACH) as usize, (what - TURN) % EACH);
             if slot < SLOTS {
@@ -422,11 +498,26 @@ mod tests {
         assert!(w.resource::<Kit>().points() == 4 && w.resource::<Kit>().skills[skill as usize] == 1);
     }
 
+    /// What fell to pieces is said once, by name; so is what will the next time.
+    #[test]
+    fn what_is_ruined_is_shown() {
+        use crate::items::RIFLE;
+        let mut kit = Kit::default();
+        kit.stash[0] = Some(Thing { left: 1, ..Thing::new(What::Gun(RIFLE), Rarity::Exotic) });
+        kit.stash[1] = Some(Thing { left: 2, ..Thing::new(What::Part(Part::ALL[0]), Rarity::Rare) });
+        assert!(kit.wear(0) && kit.wear(1));
+        let out = kit.settle(&crate::kit::Haul { alive: true, bags: vec![], xp: 0, brought_key: false, key: false });
+        assert!(out.worn.len() == 1 && kit.item(0).is_none() && kit.item(1).is_some());
+        // (A title and one line for each of the two, and the gaps between.)
+        assert_eq!(ruined(&kit, &out.worn, true).len(), 6);
+        assert!(ruined(&kit, &out.worn, false).is_empty());
+    }
+
     /// Nothing is lost by asking; after a yes everything is new, in the save too.
     #[test]
     fn a_character_is_only_reset_after_a_yes() {
         let mut w = World::new();
-        let mut kit = Kit { level: 9, xp: 50, bags: [3, 2, 1, 1, 0], ..default() };
+        let mut kit = Kit { level: 9, xp: 50, bags: [3, 2, 1, 1, 0], keys: 2, ..default() };
         assert!(kit.open(Rarity::Rare).is_some() && kit.learn(Skill::Stamina));
         let mut profile = Profile::default();
         kit.save(&mut profile);
@@ -440,7 +531,7 @@ mod tests {
         let fresh = Kit::default();
         let saved = Kit::load(w.resource::<Profile>());
         for kit in [w.resource::<Kit>(), &saved] {
-            assert!((kit.level, kit.xp, kit.skills, kit.bags, kit.slots) == (1, 0, fresh.skills, fresh.bags, fresh.slots) && kit.room() == STASH && kit.fresh.is_empty());
+            assert!(kit.keys == 0 && (kit.level, kit.xp, kit.skills, kit.bags, kit.slots) == (1, 0, fresh.skills, fresh.bags, fresh.slots) && kit.room() == STASH && kit.fresh.is_empty());
         }
         assert!(RECORDS.iter().all(|record| w.resource::<Profile>().get(record) == 0));
     }

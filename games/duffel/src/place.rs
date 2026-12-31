@@ -167,6 +167,7 @@ pub enum Kind {
     Fountain,
     /// What all the guards are there for.
     Strongbox,
+    CashMachine,
 }
 
 impl Kind {
@@ -174,7 +175,7 @@ impl Kind {
         match self {
             Kind::Register | Kind::Tree | Kind::StreetLamp | Kind::Bin | Kind::Hydrant | Kind::Plant => (1, 1),
             Kind::Counter | Kind::Rack | Kind::Workbench | Kind::GunCase => (4, 2),
-            Kind::Table | Kind::Washer | Kind::Cabinet | Kind::Safe => (2, 2),
+            Kind::Table | Kind::Washer | Kind::Cabinet | Kind::Safe | Kind::CashMachine => (2, 2),
             Kind::Booth => (4, 3),
             Kind::Shelf | Kind::Books => (6, 2),
             Kind::Fridge => (4, 2),
@@ -195,7 +196,7 @@ impl Kind {
     }
     fn tile(self) -> Tile {
         match self {
-            Kind::Shelf | Kind::Books | Kind::Fridge | Kind::Cabinet | Kind::Crate | Kind::Safe | Kind::Car | Kind::Van | Kind::Dumpster | Kind::Container | Kind::Tree | Kind::Kiosk | Kind::Washer | Kind::Strongbox => Tile::Cover,
+            Kind::Shelf | Kind::Books | Kind::Fridge | Kind::Cabinet | Kind::Crate | Kind::Safe | Kind::Car | Kind::Van | Kind::Dumpster | Kind::Container | Kind::Tree | Kind::Kiosk | Kind::Washer | Kind::Strongbox | Kind::CashMachine => Tile::Cover,
             _ => Tile::Low,
         }
     }
@@ -204,7 +205,9 @@ impl Kind {
         match self {
             Kind::Register => Some(Find::Register),
             Kind::Fridge | Kind::Shelf => Some(Find::Shelf),
-            Kind::GunCase | Kind::Workbench => Some(Find::GunCase),
+            Kind::GunCase => Some(Find::GunCase),
+            Kind::Workbench => Some(Find::Workbench),
+            Kind::CashMachine => Some(Find::CashMachine),
             Kind::Safe => Some(Find::Safe),
             Kind::Strongbox => Some(Find::Strongbox),
             Kind::Crate => Some(Find::Crate),
@@ -228,14 +231,35 @@ pub enum Find {
     Bag,
     /// Behind the steel door: always a good one.
     Strongbox,
+    Workbench,
+    CashMachine,
+}
+
+/// What only somebody who learnt it can open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lock {
+    Case,
+    Safe,
+    Machine,
+}
+impl Lock {
+    pub const ALL: [Lock; 3] = [Lock::Case, Lock::Safe, Lock::Machine];
 }
 
 impl Find {
     pub fn name(self) -> &'static str {
-        ["REGISTER", "SHELVES", "DRAWERS", "DUMPSTER", "CRATE", "GUN CASE", "SAFE", "STASH BAG", "STRONGBOX"][self as usize]
+        ["REGISTER", "SHELVES", "DRAWERS", "DUMPSTER", "CRATE", "GUN CASE", "SAFE", "STASH BAG", "STRONGBOX", "WORKBENCH", "CASH MACHINE"][self as usize]
     }
     pub fn seconds(self) -> f32 {
-        [1.4, 1.6, 1.4, 2.0, 2.2, 2.6, 5.0, 0.6, 3.0][self as usize]
+        [1.4, 1.6, 1.4, 2.0, 2.2, 2.6, 5.0, 0.6, 3.0, 2.6, 4.5][self as usize]
+    }
+    pub fn lock(self) -> Option<Lock> {
+        match self {
+            Find::GunCase => Some(Lock::Case),
+            Find::Safe => Some(Lock::Safe),
+            Find::CashMachine => Some(Lock::Machine),
+            _ => None,
+        }
     }
 }
 
@@ -249,7 +273,7 @@ pub struct Prop {
     pub dice: u32,
 }
 
-/// Something to look through.
+/// Something to look through, which may be locked.
 #[derive(Clone, Copy, Debug)]
 pub struct Spot {
     pub find: Find,
@@ -942,7 +966,7 @@ impl Place {
             Trade::Guns => (&[Kind::Display], &[Kind::GunCase], true),
             Trade::Clothes => (&[Kind::Rack, Kind::Rack, Kind::Table], &[Kind::Shelf, Kind::Plant], true),
             Trade::Electronics => (&[Kind::Display], &[Kind::Shelf], true),
-            Trade::Bank => (&[Kind::Desk, Kind::Sofa], &[Kind::Plant], true),
+            Trade::Bank => (&[Kind::Desk, Kind::Sofa], &[Kind::Plant, Kind::CashMachine], true),
             Trade::Garage => (&[Kind::Car], &[Kind::Workbench, Kind::Crate], false),
             Trade::Bar => (&[Kind::PoolTable, Kind::Table], &[Kind::Booth], true),
             Trade::Laundry => (&[Kind::Washer, Kind::Bench], &[Kind::Washer], false),
@@ -1014,6 +1038,8 @@ impl Place {
                     _ => Kind::Tree,
                 };
                 let kind = if bus && i == 4 { Kind::BusStop } else { kind };
+                // (Money at every other corner, for those who can talk to machines.)
+                let kind = if i == 2 && rng.chance(0.4) { Kind::CashMachine } else { kind };
                 self.stand(f, kind, u, 1, 0, rng);
             }
         }
@@ -1251,7 +1277,7 @@ mod tests {
             let kinds: std::collections::HashSet<_> = p.buildings.iter().map(|b| format!("{:?}", b.trade)).collect();
             assert!(kinds.len() >= 16, "seed {seed}: only {kinds:?}");
             let count = |f: Find| p.spots.iter().filter(|s| s.find == f).count();
-            assert!(p.spots.len() > 200 && count(Find::Bag) >= 15 && count(Find::Safe) >= 8 && count(Find::Register) > 25, "seed {seed}: {} spots, {} bags, {} safes, {} registers", p.spots.len(), count(Find::Bag), count(Find::Safe), count(Find::Register));
+            assert!(p.spots.len() > 200 && count(Find::Bag) >= 15 && count(Find::Safe) >= 8 && count(Find::Register) > 25 && count(Find::GunCase) >= 3 && count(Find::CashMachine) >= 6, "seed {seed}: {} spots, {} bags, {} safes, {} registers", p.spots.len(), count(Find::Bag), count(Find::Safe), count(Find::Register));
             // One can get to every way out, and into nearly every house.
             assert!(p.exits.len() == 5 && p.starts.iter().all(|s| p.fits_at(*s)) && p.exits.iter().all(|e| p.fits_at(e.at)));
             assert!(p.vault_is_shut() && count(Find::Strongbox) == 3 && !p.fits_at(p.vault.door_at) && p.vault.posts.len() == 10, "seed {seed}: {} strongboxes", count(Find::Strongbox));

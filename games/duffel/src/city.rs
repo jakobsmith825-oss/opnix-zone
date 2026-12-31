@@ -9,7 +9,8 @@ use crate::{
     items::{Arm, Class, GUNS, LMG, Load, MARKSMAN, PISTOL, RIFLE, Rarity, SHOTGUN, SMG, gun, roll},
     ride::RIDE_SECONDS,
     job::{Job, Task, is_kingpin},
-    place::{Find, Finder, Place, REACH_METRES, Tile},
+    kit::craft,
+    place::{Find, Finder, Place, REACH_METRES, Tile, Trade},
     shots::{Fire, Hit, MUZZLE_METRES, Mark, Shot, Who, ahead, fly},
     walker::{Pose, State},
 };
@@ -38,6 +39,24 @@ const CASE_HUNT_SECONDS: f32 = 45.0;
 /// How many things players look through until the van key is in one of them.
 const KEY_AFTER: (u8, usize) = (10, 14);
 const GUARD_HEARS_METRES: f32 = 18.0;
+/// Where the dead walk: of so many districts one is like that; of so many haunts, those are theirs.
+const OUTBREAK_ONE_IN: u64 = 3;
+const HAUNTS_OF_THE_DEAD: (usize, usize) = (3, 5);
+const FOLK_LEFT: usize = 12;
+/// They have no gang, but they are of one mind.
+const DEAD_GANG: u8 = 8;
+/// From middle to middle.
+const BITE_METRES: f32 = 1.25;
+const BITE_EVERY_SECONDS: f32 = 0.95;
+const FOLK_SEE_THE_DEAD_METRES: f32 = 7.0;
+/// Whoever was bitten to death gets up again after that long; a player who turned and was knocked
+/// down lies there for longer, and that is when to cure them.
+const RISES_SECONDS: f32 = 3.0;
+pub const STUNNED_SECONDS: f32 = 9.0;
+/// Whose turned body nobody is in any more, for that long, is gone.
+const EMPTY_SECONDS: f32 = 3.0;
+/// The first cure is in the so-manieth thing one searches, and then there is one at least so often.
+const CURE_AFTER: (u8, u8) = (4, 8);
 const MOST_BODIES: usize = 170;
 /// How long somebody dead is still to be seen.
 const LIES_SECONDS: f32 = 30.0;
@@ -56,12 +75,22 @@ pub enum Kind {
     Guard,
     /// What the job is about.
     Boss,
+    Zombie,
+    /// Thin, and fast.
+    Runner,
+    /// Was a player, and can be one again.
+    Turned,
 }
 
 /// The gangs, by their colors: one of them holds the next district.
 pub const GANG_NAMES: [&str; 3] = ["THE CINDERS", "THE HORNETS", "THE NIGHTSHADES"];
 pub fn ruler(seed: u64) -> u8 {
     (seed.rotate_left(23) % GANG_NAMES.len() as u64) as u8
+}
+
+/// Whether the dead walk in this district. (Everybody works it out alike; the kingpin's is his own.)
+pub fn is_outbreak(seed: u64, depth: u32) -> bool {
+    !is_kingpin(depth) && (seed.wrapping_mul(0xd6e8_feb8_6659_fd93) >> 32).is_multiple_of(OUTBREAK_ONE_IN)
 }
 
 /// How each district is worse, and better, than the one before.
@@ -77,21 +106,28 @@ pub fn rich(depth: u32) -> f32 {
 
 impl Kind {
     pub fn name(self) -> &'static str {
-        ["CITIZEN", "THUG", "BRUISER", "GUNNER", "RIVAL LOOTER", "GUARD", "GANG BOSS"][self as usize]
+        ["CITIZEN", "THUG", "BRUISER", "GUNNER", "RIVAL LOOTER", "GUARD", "GANG BOSS", "ZOMBIE", "RUNNER", "TURNED FRIEND"][self as usize]
     }
     fn health(self) -> f32 {
-        [40.0, 60.0, 170.0, 80.0, 110.0, 120.0, 620.0][self as usize]
+        [40.0, 60.0, 170.0, 80.0, 110.0, 120.0, 620.0, 75.0, 45.0, 170.0][self as usize]
     }
     /// What it is worth to whoever brings it down.
     pub fn xp(self) -> u32 {
-        [0, 20, 45, 30, 70, 40, 150][self as usize]
+        [0, 20, 45, 30, 70, 40, 150, 12, 15, 0][self as usize]
     }
     fn pace(self) -> f32 {
-        [1.3, 3.9, 3.0, 3.6, 4.6, 3.7, 3.4][self as usize]
+        [1.3, 3.9, 3.0, 3.6, 4.6, 3.7, 3.4, 2.7, 4.9, 3.6][self as usize]
+    }
+    /// Has teeth, and no gun.
+    pub fn is_dead(self) -> bool {
+        matches!(self, Kind::Zombie | Kind::Runner | Kind::Turned)
+    }
+    fn bite(self) -> f32 {
+        if self == Kind::Runner { 17.0 } else { 26.0 }
     }
     /// Seconds from seeing somebody to the first shot, and how badly it aims at first, in radians.
     fn nerve(self) -> (f32, f32) {
-        [(9.0, 1.0), (0.75, 0.17), (0.7, 0.10), (0.65, 0.12), (0.5, 0.085), (0.75, 0.12), (0.7, 0.12)][self as usize]
+        [(9.0, 1.0), (0.75, 0.17), (0.7, 0.10), (0.65, 0.12), (0.5, 0.085), (0.75, 0.12), (0.7, 0.12), (0.35, 0.0), (0.2, 0.0), (0.4, 0.0)][self as usize]
     }
 }
 
@@ -122,6 +158,8 @@ pub struct Body {
     pub arm: Arm,
     /// How many stash bags it carries.
     pub bags: u8,
+    /// Which player this was.
+    pub player: Option<u8>,
     #[serde(skip)]
     mind: Mind,
 }
@@ -150,6 +188,10 @@ struct Mind {
     haul: Vec<Rarity>,
     lies: f32,
     since_hurt: f32,
+    /// Teeth did it: this one gets up again.
+    rises: bool,
+    /// How long no player was in it.
+    empty: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -163,6 +205,8 @@ pub enum Loot {
     Bag(Rarity),
     /// Starts a van.
     Key,
+    /// Brings a turned friend back.
+    Cure,
 }
 
 /// Something on the ground.
@@ -196,13 +240,17 @@ pub enum Did {
     /// Has seen enough of the ride.
     Skip,
     Falls(Option<Who>),
+    /// Was bitten to death, and gets up as one of them.
+    Turns,
+    /// Brings that player back.
+    Cures(u8),
 }
 
 /// What everyone is told.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum News {
     Fire(Who, Fire),
-    Hurt { who: Who, amount: f32, by: Who, at: Vec2 },
+    Hurt { who: Who, amount: f32, by: Who, at: Vec2, bite: bool },
     Died { who: Who, by: Option<Who>, at: Vec2, kind: Option<Kind> },
     Shatter(u32),
     Opened { spot: u16, by: Option<u8>, loot: Loot },
@@ -211,6 +259,13 @@ pub enum News {
     /// A looter got away.
     Gone(Vec2),
     Hunt,
+    /// The same, but these are dead.
+    Horde,
+    /// This player is one of them now; and is themselves again, there.
+    Turned(u8),
+    Cured(u8, Vec2),
+    /// Somebody was bitten.
+    Bite(Vec2),
     /// Something of the job is done; all of it, there.
     Step,
     Done(Vec2),
@@ -250,6 +305,10 @@ struct Host {
     asked: u8,
     /// Things players have to look through until there is a key in one; none left: it was found.
     key_after: Option<u8>,
+    /// The same for the next cure.
+    cure_after: u8,
+    /// Who bit whom in this step, and how badly.
+    bites: Vec<(Who, Who, f32)>,
     /// The van drives.
     drives: bool,
 }
@@ -261,6 +320,8 @@ impl City {
         let job = Job::new(place, depth, starts, &mut rng);
         let mut city = Self { seed, depth, job, ride: if depth > 1 { RIDE_SECONDS } else { 0.0 }, time: 0.0, free, bodies: Vec::new(), opened: Vec::new(), drops: Vec::new(), broken: Vec::new(), host: default() };
         city.host.key_after = Some(KEY_AFTER.0 + rng.below(KEY_AFTER.1) as u8);
+        city.host.cure_after = CURE_AFTER.0;
+        let outbreak = city.outbreak();
         (city.host.hunt_in, city.host.looter_in) = (HUNT_FIRST_SECONDS, LOOTER_EVERY_SECONDS);
         // Gangs hang around where something is to be had, but not where one sets out.
         let mut haunts: Vec<Vec2> = Vec::new();
@@ -271,6 +332,14 @@ impl City {
             }
         }
         for (i, haunt) in haunts.into_iter().enumerate() {
+            if outbreak && i % HAUNTS_OF_THE_DEAD.1 < HAUNTS_OF_THE_DEAD.0 {
+                for _ in 0..3 + rng.below(3) + (depth as usize / 2).min(2) {
+                    if let Some(at) = place.stand_near(haunt, 8.0, &mut rng) {
+                        city.add(corpse(depth, &mut rng), DEAD_GANG, at, &mut rng);
+                    }
+                }
+                continue;
+            }
             for _ in 0..2 + rng.below(3) + (depth as usize / 3).min(2) {
                 let kind = gangster(0.0, depth, &mut rng);
                 if let Some(at) = place.stand_near(haunt, 7.0, &mut rng) {
@@ -324,6 +393,15 @@ impl City {
         city
     }
 
+    /// Whether the dead walk here.
+    pub fn outbreak(&self) -> bool {
+        is_outbreak(self.seed, self.depth)
+    }
+    /// The body of a player who turned.
+    pub fn turned(&self, player: u8) -> Option<&Body> {
+        self.bodies.iter().find(|b| b.player == Some(player))
+    }
+
     fn add(&mut self, kind: Kind, gang: u8, at: Vec2, rng: &mut Rng) -> &mut Body {
         self.host.next = self.host.next.wrapping_add(1);
         let arm = arm_of(kind, self.depth, rng);
@@ -331,7 +409,7 @@ impl City {
         let gang = if kind == Kind::Folk || kind == Kind::Looter { rng.below(200) as u8 } else { gang };
         // (Some looters have found something already.)
         let haul: Vec<Rarity> = if kind == Kind::Looter { (0..1 + rng.below(2)).map(|_| bag_of(Find::Crate, rich(self.depth), rng)).collect() } else { Vec::new() };
-        self.bodies.push(Body { id: self.host.next, kind, gang, at, yaw: rng.range(-3.1, 3.1), walked: 0.0, health: 1.0, mood: Mood::Calm, arm, bags: haul.len() as u8, mind: Mind { haul, ..mind } });
+        self.bodies.push(Body { id: self.host.next, kind, gang, at, yaw: rng.range(-3.1, 3.1), walked: 0.0, health: 1.0, mood: Mood::Calm, arm, bags: haul.len() as u8, player: None, mind: Mind { haul, ..mind } });
         let last = self.bodies.len() - 1;
         &mut self.bodies[last]
     }
@@ -365,9 +443,20 @@ impl City {
                     news.push(News::Fire(Who::Player(id), fire));
                 }
                 Did::Open(spot) => {
-                    if !self.opened.contains(&spot) && let Some(s) = place.spots.get(spot as usize) {
+                    if !self.opened.contains(&spot) && let Some(s) = place.spots.get(spot as usize)
+                        && s.find.lock().is_none_or(|l| p.locks[l as usize] > 0)
+                    {
                         self.opened.push(spot);
-                        let mut loot = find(s.find, p.luck, self.depth, &mut rng);
+                        let luck = p.luck * s.find.lock().map_or(1.0, |l| craft(p.locks[l as usize]));
+                        let mut loot = find(s.find, luck, self.depth, &mut rng);
+                        // (What a lock was in front of is not swapped for medicine.)
+                        if self.outbreak() && s.find.lock().is_none() && !matches!(s.find, Find::Bag | Find::Strongbox) {
+                            host.cure_after = host.cure_after.saturating_sub(1);
+                            let pharmacy = place.buildings.iter().any(|b| b.trade == Trade::Pharmacy && b.lot.holds(s.at));
+                            if host.cure_after == 0 || rng.chance(if pharmacy { 0.30 } else { 0.03 }) {
+                                (loot, host.cure_after) = (Loot::Cure, CURE_AFTER.1);
+                            }
+                        }
                         if !matches!(s.find, Find::Bag | Find::Strongbox) && let Some(left) = &mut host.key_after {
                             *left -= 1;
                             if *left == 0 {
@@ -410,6 +499,18 @@ impl City {
                 }
                 Did::Skip => {}
                 Did::Drive(from) => host.drives |= from == self.depth,
+                Did::Turns => {
+                    if self.turned(id).is_none() {
+                        let b = self.add(Kind::Turned, DEAD_GANG, p.at, &mut rng);
+                        (b.player, b.yaw) = (Some(id), p.yaw);
+                        news.push(News::Turned(id));
+                    }
+                }
+                Did::Cures(who) => {
+                    if let Some(i) = self.bodies.iter().position(|b| b.player == Some(who)) {
+                        news.push(News::Cured(who, self.bodies.swap_remove(i).at));
+                    }
+                }
                 Did::Falls(by) => news.push(News::Died { who: Who::Player(id), by, at: p.at, kind: None }),
             }
         }
@@ -452,15 +553,30 @@ impl City {
     fn people(&mut self, place: &Place, players: &[(u8, Pose)], host: &mut Host, rng: &mut Rng, news: &mut Vec<News>, dt: f32) {
         let near = |at: Vec2| players.iter().filter(|(_, p)| p.state != State::Gone).map(|(_, p)| p.at.distance(at)).fold(f32::INFINITY, f32::min);
         self.bodies.retain_mut(|b| {
+            if let Some(player) = b.player {
+                let there = players.iter().any(|(id, p)| *id == player && p.state == State::Turned);
+                b.mind.empty = if there { 0.0 } else { b.mind.empty + dt };
+                if b.mind.empty > EMPTY_SECONDS {
+                    return false;
+                }
+            }
             if b.mood == Mood::Dead {
                 b.mind.lies += dt;
+                let wakes = if b.player.is_some() { b.mind.lies > STUNNED_SECONDS } else { b.mind.rises && b.mind.lies > RISES_SECONDS };
+                if wakes {
+                    if b.player.is_none() {
+                        (b.kind, b.gang) = (Kind::Zombie, DEAD_GANG);
+                    }
+                    (b.mood, b.health) = (Mood::Calm, if b.player.is_some() { 0.6 } else { 1.0 });
+                    b.mind = Mind { home: b.at, unseen: 99.0, since_hurt: 99.0, empty: b.mind.empty, ..default() };
+                }
                 return b.mind.lies < LIES_SECONDS;
             }
             b.kind != Kind::Folk || near(b.at) < FOLK_METRES.1 + 14.0
         });
         let Some((_, anyone)) = (!players.is_empty()).then(|| players[rng.below(players.len())]) else { return };
         host.folk_in -= dt;
-        if host.folk_in < 0.0 && self.bodies.iter().filter(|b| b.kind == Kind::Folk).count() < FOLK {
+        if host.folk_in < 0.0 && self.bodies.iter().filter(|b| b.kind == Kind::Folk).count() < if self.outbreak() { FOLK_LEFT } else { FOLK } {
             host.folk_in = 0.15;
             let at = anyone.at + Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU)) * rng.range(FOLK_METRES.0, FOLK_METRES.1);
             // (The first ones may stand anywhere: nobody has looked yet.)
@@ -487,6 +603,16 @@ impl City {
             let from = (0..60).map(|_| anyone.at + Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU)) * rng.range(40.0, 56.0)).find(|at| place.fits_at(*at) && near(*at) > 38.0 && !place.sees(*at, anyone.at));
             if let Some(from) = from.filter(|_| anyone.state == State::Up) {
                 host.hunts += 1;
+                // (Where the dead walk, they are the first to come, and then every other time.)
+                if self.outbreak() && !chased && host.hunts % 2 == 1 {
+                    for _ in 0..(7 + host.hunts as usize + self.depth as usize).min(14) {
+                        let Some(at) = place.stand_near(from, 5.0, rng) else { continue };
+                        let b = self.add(corpse(self.depth, rng), DEAD_GANG, at, rng);
+                        (b.mood, b.mind.foe_at, b.mind.unseen, b.mind.plans) = (Mood::Wary, anyone.at, 1.0, 0.0);
+                    }
+                    news.push(News::Horde);
+                    return;
+                }
                 let gang = if self.depth > 1 { ruler(self.seed) } else { rng.below(3) as u8 };
                 for _ in 0..(3 + host.hunts as usize / 2 + self.depth as usize / 2).min(9) {
                     let Some(at) = place.stand_near(from, 4.0, rng) else { continue };
@@ -538,7 +664,8 @@ impl City {
                 match b.kind {
                     Kind::Folk => (b.mood, m.foe_at, m.unseen, m.plans) = (Mood::Flees, *at, 0.0, if b.mood == Mood::Flees { m.plans } else { 0.0 }),
                     // (Gangs shoot all day: only somebody else's shots are news.)
-                    _ if b.mood == Mood::Calm || b.mood == Mood::Searches => {
+                    // (The dead go after the newest noise there is.)
+                    _ if b.mood == Mood::Calm || b.mood == Mood::Searches || b.kind.is_dead() && b.mood == Mood::Wary => {
                         let ours = all.iter().any(|s| s.who == *who && s.kind.is_some_and(|k| k != Kind::Looter) && b.kind != Kind::Looter && s.gang == b.gang);
                         // Looters keep out of what is not their business.
                         if !ours && (b.kind != Kind::Looter || far < 14.0) {
@@ -550,6 +677,9 @@ impl City {
             }
 
             // Eyes.
+            if b.kind == Kind::Folk && b.mood != Mood::Flees && let Some(s) = all.iter().find(|s| s.gang == DEAD_GANG && s.kind.is_some_and(Kind::is_dead) && s.at.distance(b.at) < FOLK_SEE_THE_DEAD_METRES) {
+                (b.mood, m.foe_at, m.unseen, m.plans) = (Mood::Flees, s.at, 0.0, 0.0);
+            }
             if m.looks < 0.0 && b.kind != Kind::Folk {
                 m.looks = 0.18;
                 let facing = ahead(b.yaw);
@@ -559,7 +689,7 @@ impl City {
                     .filter(|s| s.who != Who::Body(b.id))
                     .filter(|s| match s.kind {
                         None => true,
-                        Some(Kind::Folk) => false,
+                        Some(Kind::Folk) => b.kind.is_dead(),
                         Some(Kind::Looter) => b.kind != Kind::Looter || s.at.distance(b.at) < 9.0,
                         Some(_) => b.kind == Kind::Looter || s.gang != b.gang,
                     })
@@ -581,6 +711,10 @@ impl City {
                     }
                     (m.foe_at, m.unseen, b.mood, m.spot) = (s.at, 0.0, Mood::Fights, None);
                     m.seen += 0.18;
+                    // (Straight at them, wherever nothing is in the way.)
+                    if b.kind.is_dead() && s.at.distance(b.at) < 9.0 && place.ray(b.at, s.at, Tile::stops_feet).is_none() {
+                        (m.way, m.plans) = (vec![s.at], 0.5);
+                    }
                 } else if m.unseen > 0.5 && b.mood == Mood::Fights {
                     (b.mood, m.foe, m.seen, m.plans) = (Mood::Wary, None, 0.0, 0.0);
                 }
@@ -588,7 +722,7 @@ impl City {
 
             // Where to.
             let g = gun(b.arm.gun);
-            let reach = b.arm.stats().range_metres.min(21.0);
+            let reach = if b.kind.is_dead() { BITE_METRES } else { b.arm.stats().range_metres.min(21.0) };
             if m.plans < 0.0 {
                 let mut go = |to: Vec2, m: &mut Mind| {
                     if host.asked < 3 {
@@ -604,7 +738,7 @@ impl City {
                     Mood::Fights => {
                         let far = m.foe_at.distance(b.at);
                         m.plans = rng.range(0.9, 1.9);
-                        if far > reach * 0.75 || !place.clear_shot(b.at, m.foe_at) {
+                        if b.kind.is_dead() || far > reach * 0.75 || !place.clear_shot(b.at, m.foe_at) {
                             go(m.foe_at, m);
                         } else {
                             // To the side, or back if it is too close; and never where it cannot shoot.
@@ -649,7 +783,7 @@ impl City {
                             } else if m.spot.is_some_and(|s| place.spots[s].at.distance(b.at) < REACH_METRES + 0.6) {
                                 (b.mood, m.searching) = (Mood::Searches, 0.0);
                             } else {
-                                let free = |i: &usize| !self.opened.contains(&(*i as u16)) && !taken.contains(i) && place.spots[*i].find != Find::Strongbox && place.spots[*i].at.distance(b.at) < 45.0;
+                                let free = |i: &usize| place.spots[*i].find.lock().is_none() && !self.opened.contains(&(*i as u16)) && !taken.contains(i) && place.spots[*i].find != Find::Strongbox && place.spots[*i].at.distance(b.at) < 45.0;
                                 let some: Vec<usize> = (0..place.spots.len()).filter(free).collect();
                                 m.spot = (!some.is_empty()).then(|| some[rng.below(some.len())]);
                                 let to = m.spot.map_or(place.crossings[rng.below(place.crossings.len())], |s| place.spots[s].at);
@@ -690,6 +824,7 @@ impl City {
             // Feet.
             let pace = match b.mood {
                 Mood::Calm if b.kind == Kind::Looter => 4.0,
+                Mood::Calm if b.kind.is_dead() => 0.8,
                 Mood::Calm => 1.3,
                 Mood::Flees => 5.2,
                 Mood::Wary => b.kind.pace(),
@@ -716,7 +851,17 @@ impl City {
                 b.yaw = turned(b.yaw, look, dt * 9.0);
             }
 
-            // Fingers.
+            // Teeth, or fingers.
+            if b.kind.is_dead() {
+                if b.mood == Mood::Fights && m.trigger < 0.0 && m.unseen < 0.4 && let Some(foe) = m.foe
+                    && let Some(s) = all.iter().find(|s| s.who == foe) && s.at.distance(b.at) < BITE_METRES && place.clear_shot(b.at, s.at)
+                {
+                    m.trigger = BITE_EVERY_SECONDS * rng.range(0.85, 1.3);
+                    host.bites.push((Who::Body(b.id), foe, b.kind.bite()));
+                    news.push(News::Bite(s.at));
+                }
+                continue;
+            }
             if b.mood == Mood::Fights && m.trigger < 0.0 && m.unseen < 0.4 {
                 let to = m.foe_at - b.at;
                 let far = to.length();
@@ -799,11 +944,22 @@ impl City {
             }
         }
         for (who, by, amount, at) in hurts.into_values() {
+            self.wound(place, players, &marks, (who, by, amount, at, false), rng, news);
+        }
+        for (by, who, amount) in std::mem::take(&mut host.bites) {
+            let at = marks.iter().find(|m| m.who == by).map_or(Vec2::ZERO, |m| m.at);
+            self.wound(place, players, &marks, (who, by, amount, at, true), rng, news);
+        }
+    }
+
+    /// Somebody was hit, or bitten.
+    fn wound(&mut self, place: &Place, players: &[(u8, Pose)], marks: &[Mark], (who, by, amount, at, bite): (Who, Who, f32, Vec2, bool), rng: &mut Rng, news: &mut Vec<News>) {
+        {
             // (Those with a computer for a hand hit softer.)
             let amount = amount * if matches!(by, Who::Body(_)) { 0.62 * sting(self.depth) } else { 1.0 };
-            news.push(News::Hurt { who, amount, by, at });
-            let Who::Body(id) = who else { continue };
-            let Some(b) = self.bodies.iter_mut().find(|b| b.id == id && b.mood != Mood::Dead) else { continue };
+            news.push(News::Hurt { who, amount, by, at, bite });
+            let Who::Body(id) = who else { return };
+            let Some(b) = self.bodies.iter_mut().find(|b| b.id == id && b.mood != Mood::Dead) else { return };
             let kingpin = if b.kind == Kind::Boss && is_kingpin(self.depth) { 1.8 } else { 1.0 };
             let tough = if b.kind == Kind::Folk { 1.0 } else { tough(self.depth) * kingpin };
             b.health -= amount / (b.kind.health() * tough);
@@ -811,9 +967,16 @@ impl City {
             if b.health <= 0.0 {
                 let (at, kind, boss, haul) = (b.at, b.kind, b.id == self.job.boss && b.kind == Kind::Boss, std::mem::take(&mut b.mind.haul));
                 (b.mood, b.health, b.bags) = (Mood::Dead, 0.0, 0);
+                (b.mind.lies, b.mind.rises) = (0.0, bite && kind != Kind::Boss);
                 news.push(News::Died { who, by: Some(by), at, kind: Some(kind) });
                 let mut loot: Vec<Loot> = haul.into_iter().map(Loot::Bag).collect();
-                if kind != Kind::Folk {
+                if kind.is_dead() {
+                    for (share, what) in [(0.18, Loot::Ammo), (0.04, Loot::Medkit), (0.04, Loot::Cure)] {
+                        if kind != Kind::Turned && rng.chance(share) {
+                            loot.push(what);
+                        }
+                    }
+                } else if kind != Kind::Folk {
                     if rng.chance(0.45) {
                         loot.push(Loot::Ammo);
                     }
@@ -901,7 +1064,7 @@ impl City {
     /// For scripts and tests.
     pub fn call(&mut self, kind: Kind, at: Vec2) {
         let mut rng = Rng::new(at.x.to_bits() as u64);
-        self.add(kind, 1, at, &mut rng);
+        self.add(kind, if kind.is_dead() { DEAD_GANG } else { 1 }, at, &mut rng);
     }
 }
 
@@ -925,6 +1088,10 @@ fn gangster(time: f32, depth: u32, rng: &mut Rng) -> Kind {
     }
 }
 
+fn corpse(depth: u32, rng: &mut Rng) -> Kind {
+    if rng.chance((0.16 + 0.06 * depth as f32).min(0.45)) { Kind::Runner } else { Kind::Zombie }
+}
+
 /// Who guards the vault is no friend of any gang.
 const VAULT_GANG: u8 = 7;
 
@@ -936,7 +1103,7 @@ fn arm_of(kind: Kind, depth: u32, rng: &mut Rng) -> Arm {
     match kind {
         Kind::Guard => Arm { rarity: rarity.max(Rarity::Uncommon), ..Arm::plain(if rng.chance(0.3) { SHOTGUN } else { RIFLE }) },
         Kind::Boss => Arm { rarity: Rarity::Rare, ..Arm::plain(LMG) },
-        Kind::Folk => Arm::plain(PISTOL),
+        Kind::Folk | Kind::Zombie | Kind::Runner | Kind::Turned => Arm::plain(PISTOL),
         Kind::Thug => plain(if rng.chance(0.45) { SMG } else { PISTOL }),
         Kind::Bruiser => plain(SHOTGUN),
         Kind::Gunner => plain(if rng.chance(0.2) { MARKSMAN } else { RIFLE }),
@@ -954,8 +1121,9 @@ fn bag_of(find: Find, luck: f32, rng: &mut Rng) -> Rarity {
         return roll(&[0.0, 0.0, 0.62 / luck, 0.30, 0.08 * luck], rng);
     }
     let better = match find {
-        Find::Safe => 3.0,
-        Find::GunCase => 1.6,
+        Find::Safe => 3.4,
+        Find::GunCase | Find::CashMachine => 2.4,
+        Find::Workbench => 1.6,
         _ => 1.0,
     } * luck;
     roll(&[0.60 / better, 0.27, 0.095 * better, 0.03 * better, 0.005 * better], rng)
@@ -970,8 +1138,11 @@ pub fn find(what: Find, luck: f32, depth: u32, rng: &mut Rng) -> Loot {
         Find::Drawer => [0.07, 0.25, 0.2, 0.36],
         Find::Dumpster => [0.06, 0.22, 0.12, 0.25],
         Find::Crate => [0.12, 0.40, 0.12, 0.2],
-        Find::GunCase => [0.16, 0.74, 0.0, 0.1],
-        Find::Safe => [0.62, 0.0, 0.0, 0.38],
+        Find::Workbench => [0.16, 0.74, 0.0, 0.1],
+        // Locked: that has to be worth a skill point.
+        Find::GunCase => [0.55, 0.35, 0.0, 0.1],
+        Find::Safe => [0.80, 0.0, 0.0, 0.2],
+        Find::CashMachine => [0.30, 0.0, 0.0, 0.7],
         Find::Bag | Find::Strongbox => [1.0, 0.0, 0.0, 0.0],
     };
     let bag = (bag * luck).min(1.0);
@@ -984,7 +1155,8 @@ pub fn find(what: Find, luck: f32, depth: u32, rng: &mut Rng) -> Loot {
         Loot::Medkit
     } else if x < bag + ammo + med + goods {
         Loot::Goods(match what {
-            Find::Safe => 60,
+            Find::Safe => 80,
+            Find::CashMachine => 110,
             Find::Register => 15,
             _ => 10,
         } + 5 * rng.below(4) as u16)

@@ -535,6 +535,10 @@ fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
         Kind::Safe => {
             s.metal(Surface::Grime).block(v(0.0, 0.6, 0.0), v(0.95, 1.2, 0.9), v(0.10, 0.11, 0.13)).ring(v(0.0, 0.7, 0.48), Vec3::Z, 0.16, 0.03, v(0.6, 0.45, 0.15)).glow(2.0).block(v(0.3, 1.0, 0.46), v(0.08, 0.04, 0.02), v(1.0, 0.2, 0.1)).plain();
         }
+        Kind::CashMachine => {
+            s.of(Surface::Panel).block(v(0.0, 0.85, -0.1), v(0.92, 1.7, 0.7), v(0.10, 0.20, 0.34)).block(v(0.0, 0.95, 0.3), v(0.8, 0.10, 0.25), STEEL);
+            s.glow(2.6).block(v(0.0, 1.30, 0.26), v(0.60, 0.42, 0.02), v(0.15, 0.85, 0.75)).block(v(0.0, 1.71, -0.1), v(0.80, 0.03, 0.5), v(0.15, 0.85, 0.75)).block(v(0.22, 1.01, 0.32), v(0.2, 0.02, 0.06), v(0.3, 1.0, 0.4)).plain();
+        }
         Kind::Workbench => {
             s.of(Surface::Planks).block(v(0.0, 0.85, 0.0), v(2.0, 0.1, 0.9), WOOD).of(Surface::Panel).block(v(-0.6, 0.45, 0.0), v(0.7, 0.75, 0.8), v(0.35, 0.05, 0.04));
             for _ in 0..5 {
@@ -705,6 +709,13 @@ pub fn shapes(easel: &mut Easel) {
     add("key", &|s| {
         s.metal(Surface::Plain).ring(v(-0.16, 0.0, 0.0), Vec3::Y, 0.13, 0.035, v(0.9, 0.72, 0.25)).rod(v(-0.03, 0.0, 0.0), v(0.36, 0.0, 0.0), 0.028, 0.028, v(0.9, 0.72, 0.25)).block(v(0.30, 0.0, 0.07), v(0.05, 0.04, 0.12), v(0.9, 0.72, 0.25)).block(v(0.20, 0.0, 0.06), v(0.05, 0.04, 0.09), v(0.9, 0.72, 0.25)).plain();
     });
+    // Three glasses of something, to be had by whoever turns.
+    add("cure", &|s| {
+        s.of(Surface::Panel).block(v(0.0, 0.07, 0.0), v(0.46, 0.14, 0.28), v(0.75, 0.78, 0.76)).plain();
+        for x in [-0.14, 0.0, 0.14] {
+            s.glow(2.6).rod(v(x, 0.12, 0.0), v(x, 0.40, 0.0), 0.05, 0.05, v(0.25, 1.0, 0.85)).plain().rod(v(x, 0.40, 0.0), v(x, 0.46, 0.0), 0.035, 0.035, STEEL);
+        }
+    });
     // An open manhole, its lid beside it.
     add("manhole", &|s| {
         s.of(Surface::Concrete).rod(v(0.0, 0.0, 0.0), v(0.0, 0.05, 0.0), 0.95, 0.95, v(0.20, 0.20, 0.21)).plain().rod(v(0.0, 0.04, 0.0), v(0.0, 0.065, 0.0), 0.68, 0.68, Vec3::splat(0.004));
@@ -842,7 +853,8 @@ pub fn two_hands(n: u8) -> bool {
 pub fn hint(find: Find) -> Vec3 {
     match find {
         Find::Safe | Find::Bag | Find::Strongbox => v(1.0, 0.75, 0.25),
-        Find::GunCase | Find::Crate => v(0.55, 0.85, 1.0),
+        Find::CashMachine => v(0.30, 1.0, 0.90),
+        Find::GunCase | Find::Workbench | Find::Crate => v(0.55, 0.85, 1.0),
         _ => v(0.85, 0.88, 0.92),
     }
 }

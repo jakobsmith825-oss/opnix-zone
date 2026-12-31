@@ -1,7 +1,8 @@
 //! What stays when one comes home: the stash, what one takes along next time, level and skills.
 //! All of it is kept in the [`Profile`].
 
-use crate::items::{Arm, Class, GUNS, Item, Part, Rarity, SMG, What, gun, open};
+use crate::items::{Arm, Class, GUNS, Item, PISTOL, Part, Rarity, SMG, What, gun, open};
+use crate::place::Lock;
 use oz_arcade::prelude::*;
 use oz_core::rng::Rng;
 
@@ -17,7 +18,13 @@ pub const COST: [u32; RANKS as usize] = [1, 1, 2, 2, 3];
 /// The skill before it in its branch has to be this good first.
 const LEADS_ON: u8 = 2;
 
-/// Three branches of three, one leading to the next.
+pub const MANY_SKILLS: usize = 12;
+/// A van key at home is one of so many at most.
+const MOST_KEYS: u32 = 99;
+const RARITIES: usize = Rarity::ALL.len();
+
+/// Four branches of three. In the first three one leads to the next; each kind of lock is learnt by
+/// itself. (New ones go to the end: saves know them by their number.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skill {
     Encumbrance,
@@ -29,20 +36,32 @@ pub enum Skill {
     SteadyAim,
     FastHands,
     LightFeet,
+    Lockpicking,
+    Safecracking,
+    Hacking,
 }
 
 impl Skill {
-    pub const ALL: [Skill; 9] = [Skill::Encumbrance, Skill::Scavenger, Skill::Streetwise, Skill::Stamina, Skill::Vitality, Skill::Recovery, Skill::SteadyAim, Skill::FastHands, Skill::LightFeet];
+    pub const ALL: [Skill; MANY_SKILLS] = [Skill::Encumbrance, Skill::Scavenger, Skill::Streetwise, Skill::Stamina, Skill::Vitality, Skill::Recovery, Skill::SteadyAim, Skill::FastHands, Skill::LightFeet, Skill::Lockpicking, Skill::Safecracking, Skill::Hacking];
 
     pub fn name(self) -> &'static str {
-        ["ENCUMBRANCE", "SCAVENGER", "STREETWISE", "STAMINA", "VITALITY", "RECOVERY", "STEADY AIM", "FAST HANDS", "LIGHT FEET"][self as usize]
+        ["ENCUMBRANCE", "SCAVENGER", "STREETWISE", "STAMINA", "VITALITY", "RECOVERY", "STEADY AIM", "FAST HANDS", "LIGHT FEET", "LOCKPICKING", "SAFECRACKING", "HACKING"][self as usize]
     }
     pub fn branch(self) -> &'static str {
-        ["PACK", "BODY", "HANDS"][self as usize / 3]
+        ["PACK", "BODY", "HANDS", "LOCKS"][self as usize / 3]
+    }
+    /// What opens this lock.
+    pub fn against(lock: Lock) -> Self {
+        [Skill::Lockpicking, Skill::Safecracking, Skill::Hacking][lock as usize]
     }
     /// What it is at this rank, in words.
     pub fn about(self, rank: u8) -> String {
         let r = rank as usize;
+        let opens = |what: &str| match rank {
+            0 => format!("{what} STAY SHUT"),
+            1 => format!("OPENS {what}"),
+            _ => format!("OPENS {what} {}% FASTER, WITH {}% BETTER LOOT", 20 * (r - 1), 15 * (r - 1)),
+        };
         match self {
             Skill::Encumbrance => {
                 let guns = match rank {
@@ -60,12 +79,15 @@ impl Skill {
             Skill::SteadyAim => format!("SHOTS STRAY {}% LESS", 9 * r),
             Skill::FastHands => format!("RELOAD {}% FASTER", 8 * r),
             Skill::LightFeet => format!("HEARD FROM {}% LESS FAR, {}% FASTER", 12 * r, 2 * r),
+            Skill::Lockpicking => opens("GUN CASES"),
+            Skill::Safecracking => opens("SAFES"),
+            Skill::Hacking => opens("CASH MACHINES"),
         }
     }
     /// What has to come first.
     pub fn after(self) -> Option<Skill> {
         let n = self as usize;
-        (!n.is_multiple_of(3)).then(|| Self::ALL[n - 1])
+        (!n.is_multiple_of(3) && n < Skill::Lockpicking as usize).then(|| Self::ALL[n - 1])
     }
 }
 
@@ -90,10 +112,12 @@ pub struct Perks {
     pub reload: f32,
     pub loud: f32,
     pub pace: f32,
+    /// By [`Lock`]: how good one is at it; 0 is not at all.
+    pub locks: [u8; 3],
 }
 
 impl Perks {
-    pub fn of(skills: &[u8; 9]) -> Self {
+    pub fn of(skills: &[u8; MANY_SKILLS]) -> Self {
         let r = |s: Skill| skills[s as usize].min(RANKS) as f32;
         let pack = skills[Skill::Encumbrance as usize].min(RANKS);
         Self {
@@ -111,8 +135,22 @@ impl Perks {
             reload: 1.0 - 0.08 * r(Skill::FastHands),
             loud: 1.0 - 0.12 * r(Skill::LightFeet),
             pace: 1.0 + 0.02 * r(Skill::LightFeet),
+            locks: Lock::ALL.map(|lock| skills[Skill::against(lock) as usize].min(RANKS)),
         }
     }
+    /// Whether one gets into it at all.
+    pub fn opens(&self, lock: Option<Lock>) -> bool {
+        lock.is_none_or(|l| self.locks[l as usize] > 0)
+    }
+    /// How much sooner one has looked through it.
+    pub fn quick(&self, lock: Option<Lock>) -> f32 {
+        self.search * lock.map_or(1.0, |l| 1.0 + 0.20 * self.locks[l as usize].saturating_sub(1) as f32)
+    }
+}
+
+/// How much better what one finds behind a lock is, for who is this good at it.
+pub fn craft(rank: u8) -> f32 {
+    1.0 + 0.15 * rank.saturating_sub(1) as f32
 }
 
 /// What is in a slot: one of the plain guns everybody has, or something from the stash by its place.
@@ -122,17 +160,35 @@ pub enum Pick {
     Stash(usize),
 }
 
+/// What one had along on the last trip, to be put on again.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Loadout {
+    pub slots: [Option<Had>; SLOTS],
+    pub key: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Had {
+    pub gun: u8,
+    /// None: a plain one. Or else how rare, and where in the stash it was.
+    pub from_bag: Option<(Rarity, usize)>,
+    pub parts: [Option<(Rarity, usize)>; 4],
+}
+
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct Kit {
     pub xp: u32,
     pub level: u32,
-    pub skills: [u8; 9],
+    pub skills: [u8; MANY_SKILLS],
     pub stash: Vec<Option<Item>>,
     pub slots: [Option<Pick>; SLOTS],
     /// By slot and part: places in the stash.
     pub parts: [[Option<usize>; 4]; SLOTS],
     /// Unopened bags at home, by rarity.
     pub bags: [u32; 5],
+    /// Van keys at home, and whether one of them stays there.
+    pub keys: u32,
+    pub key_stays: bool,
+    pub last: Option<Loadout>,
     /// What the last bag held, to be looked at.
     pub fresh: Vec<Item>,
     /// How many were opened since the game began, and of which kind the last was.
@@ -152,7 +208,7 @@ impl PartialEq for Rng2 {
 impl Default for Kit {
     fn default() -> Self {
         // (Two bags to begin with: the first thing one does is to open one.)
-        Self { xp: 0, level: 1, skills: [0; 9], stash: vec![None; STASH], slots: [Some(Pick::Plain(SMG)), None, None], parts: default(), bags: [2, 0, 0, 0, 0], fresh: Vec::new(), openings: (0, 0), rng: Rng2(Rng::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64))) }
+        Self { xp: 0, level: 1, skills: [0; MANY_SKILLS], stash: vec![None; STASH], slots: [Some(Pick::Plain(SMG)), None, None], parts: default(), bags: [2, 0, 0, 0, 0], keys: 0, key_stays: false, last: None, fresh: Vec::new(), openings: (0, 0), rng: Rng2(Rng::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64))) }
     }
 }
 
@@ -174,10 +230,11 @@ pub fn reward(level: u32) -> Rarity {
 /// How a trip into the city ended for the things one had along.
 pub struct Haul {
     pub alive: bool,
-    /// Seconds each slot was carried.
-    pub seconds: f32,
     pub bags: Vec<Rarity>,
     pub xp: u32,
+    /// Came with a van key; has one in the end.
+    pub brought_key: bool,
+    pub key: bool,
 }
 
 /// What came of it, for the page after.
@@ -190,6 +247,10 @@ pub struct Outcome {
 }
 
 impl Kit {
+    /// Whether a van key goes along on the next trip.
+    pub fn takes_key(&self) -> bool {
+        self.keys > 0 && !self.key_stays
+    }
     pub fn perks(&self) -> Perks {
         Perks::of(&self.skills)
     }
@@ -222,7 +283,7 @@ impl Kit {
         };
         Some(Arm { gun, rarity, parts: std::array::from_fn(|i| self.parts[slot][i].and_then(|place| self.item(place)).map(|item| item.rarity)) })
     }
-    /// Until something in this slot falls apart. None: never.
+    /// How many more times one gets out with what is in this slot. None: always.
     pub fn left(&self, slot: usize) -> Option<i32> {
         match self.slots[slot]? {
             Pick::Plain(_) => None,
@@ -286,6 +347,58 @@ impl Kit {
             self.parts[slot].iter_mut().filter(|part| **part == Some(place)).for_each(|part| *part = None);
         }
     }
+    /// What one has on now.
+    fn loadout(&self) -> Loadout {
+        let from = |place: usize| self.item(place).map(|item| (item.rarity, place));
+        let slots = std::array::from_fn(|slot| {
+            let arm = self.arm(slot)?;
+            let from_bag = if let Some(Pick::Stash(place)) = self.slots[slot] { from(place) } else { None };
+            Some(Had { gun: arm.gun, from_bag, parts: self.parts[slot].map(|p| p.and_then(from)) })
+        });
+        Loadout { slots, key: self.takes_key() }
+    }
+    /// Puts on again what one had along the last time. What is gone is replaced by what comes closest:
+    /// the same thing in another rarity, or a plain gun. Tells what could not be had again as it was.
+    pub fn wear_last(&mut self) -> Vec<&'static str> {
+        let Some(last) = self.last else { return Vec::new() };
+        let mut missing = Vec::new();
+        (self.slots, self.parts) = default();
+        // The same one if it is still there, or else one as rare, or nearly.
+        let closest = |kit: &Self, what: What, (rarity, was): (Rarity, usize)| {
+            let far = |place: &usize| kit.item(*place).map(|i| ((i.rarity as i32 - rarity as i32).abs(), *place != was, i.left));
+            (0..STASH).filter(|p| kit.item(*p).is_some_and(|i| i.what == what) && kit.worn_at(*p).is_none()).min_by_key(far)
+        };
+        for (slot, had) in last.slots.iter().enumerate() {
+            let Some(had) = had.filter(|_| self.opens(slot)) else {
+                missing.extend(had.map(|h| gun(h.gun).name));
+                continue;
+            };
+            let found = had.from_bag.and_then(|from| closest(self, What::Gun(had.gun), from));
+            let same = |rarity: Rarity| found.and_then(|p| self.item(p)).is_some_and(|i| i.rarity == rarity);
+            if had.from_bag.is_some_and(|(rarity, _)| !same(rarity)) {
+                missing.push(gun(had.gun).name);
+            }
+            let plain = |n: u8| self.plain(Self::class(slot)).any(|p| p == n).then_some(Pick::Plain(n));
+            self.slots[slot] = found.map(Pick::Stash).or(plain(had.gun)).or(plain(if slot == SIDE { PISTOL } else { SMG }));
+            for part in Part::ALL {
+                let Some(from) = had.parts[part as usize].filter(|_| self.slots[slot].is_some()) else { continue };
+                let found = closest(self, What::Part(part), from);
+                if found.and_then(|p| self.item(p)).is_none_or(|i| i.rarity != from.0) {
+                    missing.push(part.title());
+                }
+                self.parts[slot][part as usize] = found;
+            }
+        }
+        // (Never without anything in hand.)
+        self.slots[0] = self.slots[0].or(Some(Pick::Plain(SMG)));
+        if last.key {
+            self.key_stays = false;
+            if self.keys == 0 {
+                missing.push("VAN KEY");
+            }
+        }
+        missing
+    }
     pub fn throw_away(&mut self, place: usize) {
         self.take_off(place);
         self.stash[place] = None;
@@ -334,7 +447,7 @@ impl Kit {
     }
     /// All points back, to be spent anew.
     pub fn respec(&mut self) {
-        self.skills = [0; 9];
+        self.skills = [0; MANY_SKILLS];
     }
 
     pub fn gain(&mut self, xp: u32) -> Vec<(u32, Rarity)> {
@@ -351,6 +464,7 @@ impl Kit {
     }
     /// Home again, or not.
     pub fn settle(&mut self, haul: &Haul) -> Outcome {
+        self.last = Some(self.loadout());
         let mut out = Outcome { levels: self.gain(haul.xp), ..default() };
         for place in 0..STASH {
             let Some(slot) = self.worn_at(place) else { continue };
@@ -358,7 +472,7 @@ impl Kit {
                 continue;
             }
             let Some(item) = &mut self.stash[place] else { continue };
-            item.left -= haul.seconds as i32;
+            item.left -= haul.alive as i32;
             let item = *item;
             if !haul.alive {
                 out.lost.push(item);
@@ -372,6 +486,8 @@ impl Kit {
         if haul.alive {
             haul.bags.iter().for_each(|bag| self.bags[*bag as usize] += 1);
         }
+        // (The one that was taken along is no longer here, unless it came back.)
+        self.keys = (self.keys.saturating_sub(haul.brought_key as u32) + (haul.alive && haul.key) as u32).min(MOST_KEYS);
         out
     }
 
@@ -386,9 +502,20 @@ impl Kit {
             skills: std::array::from_fn(|i| n(format!("skill{i}")).clamp(0, RANKS as i64) as u8),
             stash: (0..STASH).map(|i| Item::unpack(n(format!("item{i}")))).collect(),
             bags: std::array::from_fn(|i| n(format!("bags{i}")).clamp(0, 9999) as u32),
+            keys: n("keys".into()).clamp(0, MOST_KEYS as i64) as u32,
+            key_stays: n("key_stays".into()) == 1,
             ..default()
         };
         let place = |n: i64| usize::try_from(n - 1).ok().filter(|p| *p < STASH);
+        // (Rarity and place in one number; 0 is none.)
+        let from = |n: i64| (n > 0).then(|| (Rarity::of((n - 1) as usize % RARITIES), ((n - 1) as usize / RARITIES).min(STASH - 1)));
+        kit.last = (n("last".into()) == 1).then(|| Loadout {
+            slots: std::array::from_fn(|slot| {
+                let gun = u8::try_from(n(format!("last{slot}_gun")) - 1).ok().filter(|g| (*g as usize) < GUNS.len())?;
+                Some(Had { gun, from_bag: from(n(format!("last{slot}_from"))), parts: std::array::from_fn(|i| from(n(format!("last{slot}_part{i}")))) })
+            }),
+            key: n("last_key".into()) == 1,
+        });
         for slot in 0..SLOTS {
             kit.slots[slot] = match n(format!("slot{slot}")) {
                 n if n < 0 => Some(Pick::Plain((-n - 1).min(GUNS.len() as i64 - 1) as u8)),
@@ -419,6 +546,17 @@ impl Kit {
         self.skills.iter().enumerate().for_each(|(i, r)| profile.set(&format!("skill{i}"), *r as i64));
         self.stash.iter().enumerate().for_each(|(i, item)| profile.set(&format!("item{i}"), item.map_or(0, |item| item.pack())));
         self.bags.iter().enumerate().for_each(|(i, n)| profile.set(&format!("bags{i}"), *n as i64));
+        profile.set("keys", self.keys as i64);
+        profile.set("key_stays", self.key_stays as i64);
+        let from = |f: Option<(Rarity, usize)>| f.map_or(0, |(rarity, place)| (place * RARITIES + rarity as usize) as i64 + 1);
+        profile.set("last", self.last.is_some() as i64);
+        profile.set("last_key", self.last.is_some_and(|l| l.key) as i64);
+        for slot in 0..SLOTS {
+            let had = self.last.and_then(|l| l.slots[slot]);
+            profile.set(&format!("last{slot}_gun"), had.map_or(0, |h| h.gun as i64 + 1));
+            profile.set(&format!("last{slot}_from"), from(had.and_then(|h| h.from_bag)));
+            (0..4).for_each(|i| profile.set(&format!("last{slot}_part{i}"), from(had.and_then(|h| h.parts[i]))));
+        }
         for slot in 0..SLOTS {
             let n = match self.slots[slot] {
                 None => 0,
@@ -447,10 +585,13 @@ mod tests {
     #[test]
     fn a_kit_survives_the_save() {
         let mut kit = full();
+        (kit.keys, kit.key_stays) = (3, true);
         (0..RANKS).for_each(|_| assert!(kit.learn(Skill::Encumbrance)));
+        assert!(kit.learn(Skill::Hacking));
         for place in 0..STASH {
             kit.wear(place);
         }
+        kit.last = Some(kit.loadout());
         kit.fresh.clear();
         kit.openings = default();
         let mut profile = Profile::default();
@@ -485,16 +626,64 @@ mod tests {
     #[test]
     fn whoever_dies_loses_what_they_wore_and_plain_guns_stay() {
         let mut kit = full();
-        let place = (0..STASH).find(|p| matches!(kit.item(*p), Some(Item { what: What::Gun(n), .. }) if gun(n).class == Class::Primary)).unwrap();
+        let place = (0..STASH).find(|p| matches!(kit.item(*p), Some(Item { what: What::Gun(n), left: 2.., .. }) if gun(n).class == Class::Primary)).unwrap();
         assert!(kit.wear(place) && kit.slots[0] == Some(Pick::Stash(place)));
         let left = kit.item(place).unwrap().left;
         let mut home = kit.clone();
-        let out = home.settle(&Haul { alive: true, seconds: 60.0, bags: vec![Rarity::Rare], xp: 0 });
-        assert!(out == Outcome::default() && home.item(place).unwrap().left == left - 60 && home.bags[2] == 1);
-        let out = home.settle(&Haul { alive: true, seconds: 1e5, bags: vec![], xp: 0 });
+        let out = home.settle(&Haul { alive: true, bags: vec![Rarity::Rare], xp: 0, brought_key: false, key: false });
+        assert!(out == Outcome::default() && home.item(place).unwrap().left == left - 1 && home.bags[2] == 1);
+        // (Only getting out counts, and the last time is the last.)
+        let out = (1..left).map(|_| home.settle(&Haul { alive: true, bags: vec![], xp: 0, brought_key: false, key: false })).last().unwrap_or(out);
         assert!(out.worn.len() == 1 && home.item(place).is_none() && home.slots[0] == Some(Pick::Plain(SMG)));
-        let out = kit.settle(&Haul { alive: false, seconds: 60.0, bags: vec![Rarity::Rare], xp: 5000 });
+        let out = kit.settle(&Haul { alive: false, bags: vec![Rarity::Rare], xp: 5000, brought_key: false, key: false });
         assert!(out.lost.len() == 1 && kit.bags[2] == 0 && kit.arm(0).is_some() && !out.levels.is_empty());
         assert_eq!(kit.bags.iter().sum::<u32>() as usize, out.levels.len());
+    }
+
+    /// Whatever one had on comes back on, and what is gone is said, and replaced.
+    #[test]
+    fn the_last_loadout_is_put_on_again() {
+        let mut kit = Kit { keys: 2, ..full() };
+        (0..RANKS).for_each(|_| assert!(kit.learn(Skill::Encumbrance)));
+        assert!(kit.last.is_none() && kit.wear_last().is_empty());
+        (0..STASH).for_each(|place| { kit.wear(place); });
+        let had = (kit.slots, kit.parts);
+        assert!(had.1.iter().flatten().flatten().count() > 3);
+        kit.stash.iter_mut().flatten().for_each(|item| item.left = 2);
+        let home = Haul { alive: true, bags: vec![], xp: 0, brought_key: true, key: true };
+        kit.settle(&home);
+        (kit.slots, kit.parts, kit.key_stays) = ([Some(Pick::Plain(SMG)), None, None], default(), true);
+        assert!(kit.wear_last().is_empty() && (kit.slots, kit.parts) == had && kit.takes_key());
+        // Dead: all of it is gone, and nothing that is put on is in two places or not there.
+        kit.keys = 1;
+        kit.settle(&Haul { alive: false, ..home });
+        let missing = kit.wear_last();
+        assert!(!missing.is_empty() && missing.contains(&"VAN KEY") && kit.arm(0).is_some());
+        let worn: Vec<usize> = kit.slots.iter().filter_map(|s| if let Some(Pick::Stash(p)) = s { Some(*p) } else { None }).chain(kit.parts.iter().flatten().flatten().copied()).collect();
+        let once: std::collections::HashSet<_> = worn.iter().collect();
+        assert!(once.len() == worn.len() && worn.iter().all(|p| kit.item(*p).is_some()));
+        assert!((0..SLOTS).all(|slot| kit.choices(slot).contains(&kit.slots[slot])));
+    }
+
+    /// A key goes along, comes home again, or is gone.
+    #[test]
+    fn a_van_key_is_kept_or_lost() {
+        let haul = |alive, brought_key, key| Haul { alive, bags: vec![], xp: 0, brought_key, key };
+        let mut kit = Kit { keys: 1, ..default() };
+        assert!(kit.takes_key());
+        for (h, left) in [(haul(true, true, true), 1), (haul(true, false, true), 2), (haul(true, true, false), 1), (haul(false, true, true), 0), (haul(false, false, true), 0)] {
+            kit.settle(&h);
+            assert_eq!(kit.keys, left);
+        }
+        assert!(!kit.takes_key());
+    }
+
+    #[test]
+    fn a_lock_opens_for_whoever_learnt_it() {
+        let mut kit = Kit { level: 3, ..default() };
+        assert!(kit.perks().opens(None) && Lock::ALL.iter().all(|l| !kit.perks().opens(Some(*l))));
+        assert!(kit.learn(Skill::Safecracking) && kit.learn(Skill::Safecracking));
+        let perks = kit.perks();
+        assert!(perks.opens(Some(Lock::Safe)) && !perks.opens(Some(Lock::Case)) && perks.quick(Some(Lock::Safe)) > perks.quick(None));
     }
 }

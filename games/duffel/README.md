@@ -11,15 +11,25 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 - **Search** safes, shelves, crates and dumpsters: hold `E` (pad: south).
 - **Gangs** hold the streets and look for whoever makes noise. **Rival looters** want the same bags;
   what they carry falls when they do. Passers-by only want to get away.
+- **Locked:** gun cases, safes and cash machines open only for who learnt LOCKPICKING, SAFECRACKING or
+  HACKING. They hold more than what stands open. Rival looters leave them alone.
 - **The job:** each district has one: take out a gang boss, switch off three radios, or carry a case
   to a dead drop. It pays every player a rare bag or better, and a van key.
 - **Sewers** (green) take you home with all you have, in six seconds.
-- **Vans** (blue) need a van key: from the job, or from somewhere you search. They go to the next
-  district, where gangs are tougher and loot is better. The van breaks down before it gets there: the
+- **Vans** (blue) need a van key: from the job, or from somewhere you search. At a van you choose:
+  `E` to the next district, where gangs are tougher and loot is better, or `H` home (pad: south,
+  d-pad up). Driving on uses up the key; going home, by van or by sewer, brings it home with you. The van breaks down before it gets there: the
   road in is held by the gang that has the city, and you fight your way through three barricades.
-  (Everyone for themselves: no road, all begin at different edges.) Friends go together.
+  (Everyone for themselves: no road, all begin at different edges.) Friends go
+  on together, but a van home takes only who chose it.
+- **Outbreak:** about one district in three belongs to the dead, and to the gangs that fight them for
+  it. Noise draws them. Who is bitten to death gets up as one of them. A player who is, while a friend
+  still stands, turns: their body hunts the others with all they carry still on it. Knock it down
+  and hold `E` with a **cure** (search for them, pharmacies are best), and they are back with
+  everything. With nobody else there, a cure you carry saves you once.
 - **The vault** (gold on the map) is walled in and full of guards. Behind its steel door are three
   strongboxes that always hold a rare bag or better. Hold `E` for eight seconds, or use explosives.
+- **Drop things:** `X` marks a bag, a medkit, a cure or the van key, `G` puts it down for a friend.
 - **Swap bags:** with no room left, hold `E` at a bag to swap it for the marked one, your poorest.
 - After 15 minutes a district is closed.
 - You earn XP for staying alive, for searching and for winning fights, and more if you get out. Each
@@ -31,8 +41,13 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 
 - **Stash bags** can only be opened here. They hold guns and parts (sight, grip, magazine, muzzle).
 - **Rarity:** common (grey), uncommon (green), rare (blue), legendary (purple), gold exotic (gold).
-  The rarer, the stronger, and the sooner it wears out: 60, 40, 25, 15 and 8 minutes in the city.
-- **Skills:** nine, with five ranks each. ENCUMBRANCE is more bags, a sidearm, and at the top a second
+  The rarer, the stronger, and the sooner it wears out: after 6, 5, 4, 3 and 2 times getting out with
+  it. Going on to the next district does not count.
+- **Van keys** wait here too. Take one along and any van is yours from the start; die with it and it is
+  gone.
+- **Take last loadout** puts on again what you had on the last trip. What is gone is replaced by what
+  comes closest, or by a plain gun.
+- **Skills:** twelve, with five ranks each. ENCUMBRANCE is more bags, a sidearm, and at the top a second
   primary. There are not enough points for all; RESPEC gives them back.
   The game asks before it spends any.
 - **Reset character** starts over at level 1, without stash, skills or records. It asks first.
@@ -47,7 +62,8 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 | Run | Shift | press left stick |
 | Reload, medkit | R, Q | west, east |
 | Next gun, or one of them | F, 1 2 3 | north |
-| Drop the marked bag, mark another | G, X | d-pad left, right |
+| Drop what is marked, mark another | G, X | d-pad left, right |
+| At a van: go on, go home | E, H | south, d-pad up |
 | Map | M | d-pad down |
 
 All of them can be changed under SETTINGS.
@@ -64,4 +80,4 @@ Raise `BUILD` in `lib.rs` for every build that is given to players: the main men
 `cargo test -p duffel` lets a bot make whole trips, and has a host and a guest share one city over a
 real socket. `TUNE=1` prints how the trips went. Script words for `OZ_SCRIPT`: `bot`, `seed n`,
 `arm gun rarity`, `call kind x y`, `quiet`, `shop n`, `exit n`, `bags ..`, `hurt n`, `level n`,
-`vankey`, `site`, `vault`, `lies rarity`, `iron`. `job.rs` has the jobs, `ride.rs` the cutscene.
+`vankey`, `homekeys n`, `cures n`, `skill n rank`, `locked find`, `turns`, `mate`, `site`, `vault`, `lies rarity`, `iron`. `job.rs` has the jobs, `ride.rs` the cutscene.

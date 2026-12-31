@@ -72,6 +72,12 @@ sounds! {
     DEAD: 2.6, 0.7, 2.2, |m| { m.strike(0.0, 0.9, &[(55.0, 1.0, 1.8), (58.3, 0.7, 2.0), (82.4, 0.4, 2.6)]); m.sweep(0.0, |t| 0.4 * (-t * 3.0).exp(), |t| 1300.0 * (-t * 2.0).exp() + 80.0, 0.6); };
     // Somebody who only wanted a coffee.
     SCREAM: 0.8, 0.45, 1.0, |m| m.each(0.0, |t, n| { let p = TAU * (720.0 * t + 300.0 * t * t - 520.0 * t * t * t) + 0.9 * (TAU * 7.0 * t).sin(); (p.sin() + 0.5 * (2.0 * p).sin() + 0.25 * (3.0 * p).sin() + n * 0.25) * 0.24 * (t * 30.0).min(1.0) * (1.0 - t / 0.78).max(0.0) });
+    // The dead: from deep in a throat that has no use for air any more.
+    GROAN: 1.7, 0.45, 1.2, |m| m.each(0.0, |t, n| { let p = TAU * (74.0 * t - 9.0 * t * t) + 1.3 * (TAU * 4.3 * t).sin(); ((p.sin() + 0.8 * (2.0 * p).sin() + 0.6 * (3.0 * p).sin() + 0.35 * (5.0 * p).sin() + n * 0.55) * 1.5).tanh() * 0.30 * (t * 4.0).min(1.0) * ((1.65 - t) * 2.2).clamp(0.0, 1.0) });
+    SHRIEK: 0.9, 0.5, 1.2, |m| m.each(0.0, |t, n| { let p = TAU * (430.0 * t + 260.0 * t * t) + 2.4 * (TAU * 31.0 * t).sin(); ((p.sin() + 0.6 * (1.5 * p).sin() + n * 0.8) * 1.6).tanh() * 0.26 * (t * 18.0).min(1.0) * ((0.88 - t) * 4.0).clamp(0.0, 1.0) });
+    HOWL: 3.0, 0.7, 2.4, |m| for (from, low) in [(0.0, 62.0), (0.35, 83.0), (0.8, 55.0)] { m.each(from, move |t, n| { let p = TAU * (low * t + 10.0 * (t * 0.9).min(1.4)) + 1.8 * (TAU * 3.1 * t).sin(); ((p.sin() + 0.7 * (2.0 * p).sin() + 0.5 * (3.0 * p).sin() + n * 0.4) * 1.5).tanh() * 0.17 * (t * 2.0).min(1.0) * ((2.1 - t) * 1.4).clamp(0.0, 1.0) }); };
+    BITE: 0.35, 0.2, 0.4, |m| { m.strike(0.0, 0.5, &[(130.0, 0.8, 30.0)]); for i in 0..4 { m.sweep(0.02 + i as f32 * 0.045, |t| 0.6 * (-t * 60.0).exp(), |_| 1500.0 - i as f32 * 240.0, 0.6); } };
+    CURED: 1.6, 0.5, 1.6, |m| { m.sweep(0.0, |t| 0.35 * (-t * 14.0).exp(), |t| (4200.0 - 3000.0 * t).max(600.0), 0.5); for (i, n) in [-12.0, 0.0, 7.0, 11.0, 14.0].into_iter().enumerate() { m.bell(0.15 + i as f32 * 0.11, semis(n), 0.18, 2.6); } };
     GRUNT: 0.4, 0.3, 0.6, |m| m.each(0.0, |t, n| { let p = TAU * (150.0 * t - 90.0 * t * t); ((p.sin() + 0.7 * (2.0 * p).sin() + 0.4 * (3.0 * p).sin() + n * 0.5) * 1.4).tanh() * 0.36 * (t * 50.0).min(1.0) * (-t * 9.0).exp() });
     // Steel on steel, and the engine of a van that has had enough.
     DRILL: 1.0, 0.3, 0.5, |m| { m.each(0.0, |t, n| { let p = TAU * (310.0 + 30.0 * (TAU * 9.0 * t).sin()) * t; ((p.sin() + 0.6 * (2.7 * p).sin() + n * 0.8) * 1.6).tanh() * 0.26 * (t * 20.0).min(1.0) * ((1.0 - t) * 12.0).min(1.0) }); };
@@ -144,6 +150,8 @@ pub struct Memo {
     hot: f32,
     flame: f32,
     tick: f32,
+    /// Until the next of the dead is heard.
+    groan: f32,
 }
 
 pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResMut<Speaker>, mut shakes: ResMut<Shakes>, time: Res<Time>, mut memo: Local<Memo>) {
@@ -208,7 +216,15 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
                 }
             }
             News::Shatter(tile) => speaker.at(S::GLASS as usize, ground(r.place.middle_of(*tile as usize)), 0.6, 0.9 + (tile % 7) as f32 * 0.04),
+            News::Died { at, kind: Some(kind), .. } if kind.is_dead() => speaker.at(S::GROAN as usize, ground(*at), 0.9, 1.5 + (at.x.fract() * 0.3).abs()),
             News::Died { who, at, kind: Some(kind), .. } if *who != Who::Player(room.me) => speaker.at(if *kind == crate::city::Kind::Folk { S::SCREAM } else { S::GRUNT } as usize, ground(*at), 0.8, 0.85 + (at.x.fract() * 0.3).abs()),
+            News::Horde => {
+                speaker.play_as(S::HOWL as usize, 1.0, 1.0);
+                shakes.0.push((0.5, 0.6));
+            }
+            News::Bite(at) => speaker.at(S::BITE as usize, ground(*at), 0.8, 0.9 + (at.y.fract() * 0.25).abs()),
+            News::Turned(_) => speaker.play_as(S::HOWL as usize, 0.8, 1.35),
+            News::Cured(_, at) => speaker.at(S::CURED as usize, ground(*at), 1.0, 1.0),
             News::Hunt => speaker.play_as(S::ALARM as usize, 0.7, 1.0),
             News::Alarm => speaker.at(S::ALARM as usize, ground(r.place.vault.door_at), 1.2, 1.5),
             News::Step => speaker.play_as(S::FINE as usize, 0.7, 1.0),
@@ -224,6 +240,18 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
         m.tick = 1.7;
         if let Some(b) = r.city.bodies.iter().filter(|b| b.mood == Mood::Flees).min_by(|a, b| a.at.distance(me.at).total_cmp(&b.at.distance(me.at))) {
             speaker.at(S::SCREAM as usize, ground(b.at), 0.4, 0.85 + (b.id % 7) as f32 * 0.06);
+        }
+    }
+    // The dead are heard before they are seen: the nearer and the more of them, the oftener.
+    m.groan -= dt;
+    if m.groan < 0.0 {
+        const HEARD_METRES: f32 = 24.0;
+        let mut dead: Vec<_> = r.city.bodies.iter().filter(|b| b.kind.is_dead() && b.mood != Mood::Dead && b.at.distance(me.at) < HEARD_METRES).collect();
+        m.groan = (3.4 / (1.0 + 0.45 * dead.len() as f32)).max(0.45);
+        dead.sort_by(|a, b| a.at.distance(me.at).total_cmp(&b.at.distance(me.at)));
+        if let Some(b) = dead.get((time.elapsed_secs() * 7.3) as usize % dead.len().clamp(1, 4)) {
+            let runs = b.kind == crate::city::Kind::Runner && b.mood == Mood::Fights;
+            speaker.at(if runs { S::SHRIEK } else { S::GROAN } as usize, ground(b.at), if b.mood == Mood::Fights { 0.75 } else { 0.5 }, 0.82 + (b.id % 9) as f32 * 0.05);
         }
     }
     for l in &r.landed {
@@ -262,7 +290,12 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::Done => (S::LEVEL, 1.0, 1.1),
             Fx::Onward(_) => (S::AWAY, 0.9, 1.0),
             Fx::Found(Loot::Nothing) => (S::RUSTLE, 0.5, 0.8),
-            Fx::Full | Fx::Worn(_) => (S::DENY, 1.0, 1.0),
+            Fx::Found(Loot::Cure) => (S::HEALED, 0.8, 1.3),
+            Fx::LaidExtra(_) => (S::COINS, 0.7, 0.7),
+            Fx::Cures => (S::CLICK, 0.9, 1.6),
+            Fx::Cured => (S::CURED, 1.0, 1.0),
+            Fx::Turned => (S::DEAD, 1.0, 0.8),
+            Fx::Full | Fx::Locked => (S::DENY, 1.0, 1.0),
             Fx::Healed | Fx::Raised => (S::HEALED, 0.8, 1.0),
             Fx::Level(_) => (S::LEVEL, 0.9, 1.0),
             Fx::Calls if me.at_exit(&r.place).is_some_and(|i| r.place.exits[i].way == Way::Sewer) => (S::CLONK, 0.8, 1.0),
