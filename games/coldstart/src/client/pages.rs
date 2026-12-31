@@ -505,7 +505,7 @@ fn cell(ui: &mut Ui, desk: &mut Desk, at: [i32; 4], i: Option<&Item>, on: bool, 
 }
 
 /// One number for how good a thing is, to say which of two is better.
-fn merit(i: &Item) -> f32 {
+pub fn merit(i: &Item) -> f32 {
     match i {
         Item::Gun { seed, .. } => seed.build().a_second(),
         Item::Blade { seed, .. } => { let b = seed.build(); b.harm * b.haste / (b.facts().wind_seconds + b.facts().rest_seconds) }

@@ -52,6 +52,8 @@ const MEETS_FROM: f32 = 26.0;
 const MEETING: f32 = 15.0;
 /// And what counts as close by, for whoever fights.
 const CLOSE: f32 = 6.0;
+/// Health the Reaper gives for each one felled with a blade.
+const REAPS: f32 = 9.0;
 
 /// Which of the players: the one who keeps the world is 0.
 pub type Who = u8;
@@ -561,6 +563,8 @@ pub struct Game {
     pub best_round: u16,
     /// Something has just left the hands of the hero for good: worth writing down.
     pub gave: bool,
+    /// What lies there and is to be put on as soon as one has it.
+    pub(super) wish: super::swaps::Wish,
     pub(super) pit_ember: u32,
     pub(super) pit_hurries: f32,
     /// From which step on each car, and the train, is heard to sound its horn again.
@@ -615,7 +619,7 @@ impl Game {
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
             me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), encounters: Vec::new(), meets_changed: false, strolls: std::collections::HashMap::new(), pace: super::pace::Pace::default(), owed: save.owed, quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
-            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
+            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         // Before anything is held against the most there can be.
         g.hero.hearth = g.hearth_health();
@@ -1105,7 +1109,7 @@ impl Game {
                 self.make_noise(70.0);
                 // One's own as well: it does not ask who threw it.
                 let off = at.distance(self.hero.at + Vec3::Y);
-                if off < s.reach * 0.75 { self.hurt(34.0 * (1.0 - off / s.reach), at) }
+                if off < s.reach * 0.75 && self.places.sees(at + Vec3::Y * 0.3, self.hero.eye()) { self.hurt(34.0 * (1.0 - off / s.reach), at) }
             }
             ShotKind::Thrown(what) => {
                 let left = match what { Stuff::Flare => 45.0, Stuff::Firebomb => 8.0, _ => 16.0 };
@@ -1364,6 +1368,8 @@ impl Game {
             self.hero.life.felled += 1;
             let near = self.hero.at.distance(at) < CLOSE;
             self.warms(super::ember::Warms::Felled { near, blade, great: kind.facts().great });
+            let reaps = self.hero.perk(Perk::Reaper);
+            if blade && reaps > 0.0 { self.mend(REAPS * reaps) }
             if !blade { self.learn(Skill::Guns, 2.0 * kind.facts().threat) }
         }
     }

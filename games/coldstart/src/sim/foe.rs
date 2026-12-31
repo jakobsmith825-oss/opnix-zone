@@ -223,8 +223,7 @@ impl Foe {
     /// Where its head is, and how large.
     pub fn head(&self) -> (Vec3, f32) {
         let (up, wide) = self.kind.head();
-        let ahead = match self.kind.facts().build { Build::Beast => 0.47 * self.kind.facts().tall, Build::Crawl => 0.4, Build::Mite => self.kind.facts().tall * 0.4, _ => 0.05 };
-        let f = self.facing() * ahead;
+        let f = self.facing() * self.kind.head_ahead();
         (self.at + Vec3::new(f.x, up + self.lift(), f.y), wide)
     }
     pub fn attack(&self) -> Option<&'static Attack> {
@@ -638,7 +637,8 @@ impl Game {
         let (shy, eyes) = (f.kind.has(Habit::Shy), f.kind.has(Habit::WantsEyes));
         if (shy || eyes) && f.mood != Mood::Stagger {
             let watched = all.iter().any(|p| matches!(p.who, Target::Hero(_)) && !p.down && { let d = f.middle() - p.eye; d.length() < 45.0 && p.look.dot(d.normalize_or_zero()) > 0.62 && self.places.sees(p.eye, f.middle()) });
-            if watched == shy { return }
+            // A blow it had begun waits as well: nobody is struck by one that never was seen to come.
+            if watched == shy { f.t -= dt; return }
         }
         if f.mind.flees && !matches!(f.mood, Mood::Stagger) {
             // Off with it, and never in a straight line.
@@ -954,7 +954,7 @@ impl Game {
                 if f.t >= long { over(f) }
             }
             How::Volley(many, speed) => {
-                let from = f.head().0 + Vec3::new(way.x, -0.2, way.y) * 0.5;
+                let from = self.places.before(f.head().0, Vec3::new(way.x, -0.2, way.y).normalize_or(Vec3::NEG_Y), 0.5);
                 let to = prey.map_or(from + Vec3::new(way.x, 0.0, way.y) * 10.0, |p| p.at + Vec3::Y * 0.9);
                 // A fan of them, with room between for whoever stands still and sees where.
                 for i in 0..many {
@@ -1005,7 +1005,7 @@ impl Game {
                 over(f);
             }
             How::Shot(speed) => {
-                let from = f.head().0 + Vec3::new(way.x, -0.15, way.y) * 0.5;
+                let from = self.places.before(f.head().0, Vec3::new(way.x, -0.15, way.y).normalize_or(Vec3::NEG_Y), 0.5);
                 let Some(p) = prey else { over(f); return };
                 let mid = p.at + Vec3::Y * 1.0;
                 let time = from.distance(mid) / speed;

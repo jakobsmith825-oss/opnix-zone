@@ -44,6 +44,9 @@ const SEES_BY_DAY: f32 = 78.0;
 const IN_FRONT: f32 = 0.3;
 /// Nearer than this a noise behind somebody makes them look at once.
 const AT_ONES_BACK: f32 = 7.0;
+/// A place is looked at this high; and of one that is taller, this far below the top of it as well.
+const LOOKED_AT: f32 = 1.2;
+const BELOW_TOP: f32 = 0.2;
 /// How often another place near by is tried before one climbs out of the ground after all.
 const TRIES: usize = 10;
 
@@ -109,9 +112,9 @@ impl Game {
     fn sees_it(&self, at: Vec3, back: f32) -> bool {
         let far = self.sight();
         let sees = |eye: Vec3, yaw: f32, pitch: f32| {
-            let d = at + Vec3::Y * 1.2 - eye;
+            let d = at + Vec3::Y * LOOKED_AT - eye;
             let long = xz(d).length();
-            long < far && (long < back || xz(look(yaw, pitch)).normalize_or_zero().dot(xz(d) / long) > IN_FRONT) && self.places.sees(eye, at + Vec3::Y * 1.2)
+            long < far && (long < back || xz(look(yaw, pitch)).normalize_or_zero().dot(xz(d) / long) > IN_FRONT) && self.places.sees(eye, at + Vec3::Y * LOOKED_AT)
         };
         sees(self.hero.eye(), self.hero.yaw, 0.0) || self.mates.iter().any(|m| sees(m.at + Vec3::Y * 1.6, m.pose.yaw, 0.0))
     }
@@ -131,7 +134,10 @@ impl Game {
 
     /// One that comes now. If nobody sees the place it is there; if somebody does they see it come.
     pub fn comes_in(&mut self, kind: Kind, level: u8, at: Vec3) -> &mut Foe {
-        let how = if !self.witnessed(at) { Comes::Before } else if kind.aloft() > 0.0 { Comes::Above } else { Comes::Ground };
+        // A tall one, or one in the air, is seen over what hides the ground it comes to.
+        let top = kind.aloft() + kind.facts().tall - BELOW_TOP - LOOKED_AT;
+        let seen = self.witnessed(at) || top > 0.5 && self.witnessed(at + Vec3::Y * top);
+        let how = if !seen { Comes::Before } else if kind.aloft() > 0.0 { Comes::Above } else { Comes::Ground };
         self.comes_by(how, kind, level, at)
     }
 
