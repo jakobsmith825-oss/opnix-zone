@@ -5,7 +5,7 @@ use super::{Play, finds, pastimes, easel::{Easel, key}, fx::Fx, props, riders, v
 use crate::{
     data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, lore::Scene, recipes::Works, stuff::{Element, Rare, Stuff}},
     sim::{
-        Game, body::flat, shown, car::{Car, Lies}, chunk::{CarKind, Job}, director::{Event, Stage},
+        Game, body::flat, shown, car::Car, chunk::{CarKind, Job}, director::{Event, Stage},
         arrive::Comes, foe::{Foe, Mood, Side, turn}, game::{EMOTES_FROM, Mate, Pose, ShotKind}, loot::Loot, world::{CHUNK, chunk_of, train},
     },
 };
@@ -72,7 +72,7 @@ pub struct Cast {
     /// What lies about and has been seen.
     known: std::collections::HashSet<u32>,
     /// How each held itself a moment ago.
-    held: HashMap<u64, Stance>,
+    pub(super) held: HashMap<u64, Stance>,
     /// What stands by the road, and how much of it is there.
     by_road: HashMap<u32, (Event, f32)>,
     /// What came one's way, as it is shown.

@@ -224,10 +224,12 @@ pub struct Board {
 }
 
 /// Seconds it takes to get in by a door, on a saddle, over the side of a bed, and to the seat beside.
+const TURNS_TO: f32 = 0.20;
 const BY_DOOR: f32 = 0.78;
 const ASTRIDE: f32 = 0.70;
-const OVER_THE_SIDE: f32 = 1.0;
-const BESIDE: f32 = 0.55;
+const OVER_THE_SIDE: f32 = 1.15;
+const HIGH_OR_SLIDES: f32 = 0.92;
+const BESIDE: f32 = 1.0;
 /// Metres a second somebody takes the last steps to the door with.
 const STEPS_UP: f32 = 4.5;
 /// Metres from a seat's door up to which somebody walks to it; from farther off they are simply there.
@@ -247,8 +249,11 @@ impl Board {
     /// The part of the way that is only steps up to the door, and how long all of it takes.
     pub fn takes(&self, kind: CarKind) -> (f32, f32) {
         let Way::Door(door) = self.way else { return (0.0, BESIDE) };
-        let walks = self.spot.with_y(0.0).distance(kind.stands(door, self.spot.x)) / STEPS_UP;
-        let long = match kind.place(door).space { Space::Bed => OVER_THE_SIDE, Space::Saddle => ASTRIDE, _ => BY_DOOR };
+        // Whatever is said, it is one there is.
+        let door = door.min(kind.doors().len() as u8 - 1);
+        // Even right before it one turns to it first.
+        let walks = (self.spot.with_y(0.0).distance(kind.stands(door, self.spot.x)) / STEPS_UP).max(TURNS_TO);
+        let long = match kind.place(door).space { Space::Bed => OVER_THE_SIDE, Space::Saddle => ASTRIDE, _ if kind == CarKind::Truck || matches!(kind.doors()[usize::from(door)].hinge, Hinge::Slides { .. }) => HIGH_OR_SLIDES, _ => BY_DOOR };
         (walks / (walks + long), walks + long)
     }
     /// So many seconds further. Returns whether that is all of it.
@@ -279,7 +284,7 @@ impl CarKind {
         let p = self.place(door);
         let out = d.mid.x.signum();
         match p.space {
-            Space::Saddle => v(if side > 0.0 { 0.52 } else { -0.52 }, 0.0, p.hips.z + 0.02),
+            Space::Saddle => v(if side > 0.0 { 0.52 } else { -0.52 }, 0.0, p.hips.z + if door == 0 { -0.22 } else { 0.12 }),
             Space::Bed => v(d.mid.x + out * 0.50, 0.0, p.hips.z),
             // Clear of the door as it swings, or of the one that slides.
             _ => v(d.mid.x + out * 0.54, 0.0, if matches!(d.hinge, Hinge::Slides { .. }) { p.hips.z - 0.28 } else { d.mid.z + d.half.z + 0.34 }),
@@ -289,7 +294,7 @@ impl CarKind {
     /// holding it into somebody else or the wall behind.
     pub fn field(self, seat: u8) -> (f32, f32) {
         let p = self.place(seat);
-        let right = match p.space { Space::Front => (-1.9, 0.12), Space::Rear => (-2.0, -0.75), Space::Bed => (-0.55, 2.6), Space::Saddle => (-2.4, 2.4) };
+        let right = match p.space { Space::Front => (-1.9, 0.12), Space::Rear => (-2.0, -0.75), Space::Bed => (-0.42, 2.5), Space::Saddle => (-1.55, 1.6) };
         if p.hips.x < 0.0 { (-right.1, -right.0) } else { right }
     }
     /// Those who sit beside, in the same space.

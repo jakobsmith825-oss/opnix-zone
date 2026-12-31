@@ -75,7 +75,7 @@ pub fn seats(kind: CarKind) -> BlockModel {
     kind.cabin().places.iter().fold(b(), |m, p| match p.space {
         Space::Front => seat(m, p, front.0, front.1),
         Space::Rear => seat(m, p, rear.0, rear.1),
-        _ => m.cube(P::Canvas, [p.hips.x + 0.01 * p.hips.x.signum(), p.hips.y - CUSHION - 0.0175, p.hips.z], [0.40, 0.035, 0.56]),
+        _ => m.cube(P::Canvas, [p.hips.x + 0.01 * p.hips.x.signum(), p.hips.y - CUSHION + 0.005, p.hips.z], [0.40, 0.08, 0.56]),
     })
 }
 
@@ -95,7 +95,7 @@ pub fn hull(kind: CarKind, paint: P, worn: bool) -> BlockModel {
                 .slab(P::Iron, [-0.86, 0.30, -1.95], [0.86, 0.46, -1.87]).slab(paint, [-0.74, 0.935, -1.93], [0.74, 0.955, -1.88])
                 .rounds(P::Iron, [0.62, 0.70, -1.93], 0.24, 0.04).rounds(P::Cream, [0.62, 0.70, -1.945], 0.19, 0.03)
                 // The windscreen's frame: a sill, two posts and a bar, and the roof over all.
-                .slab(paint, [-0.80, 0.95, -1.12], [0.80, 0.985, -1.02]).bars(paint, [0.79, 0.97, -1.05], [0.73, 1.68, -0.56], 0.055).slab(paint, [-0.77, 1.675, -0.60], [0.77, 1.735, 1.88])
+                .slab(paint, [-0.80, 0.95, -1.12], [0.80, 0.985, -1.02]).bars(paint, [0.79, 0.97, -1.05], [0.73, 1.68, -0.56], 0.055).slab(paint, [-0.77, 1.68, -0.60], [0.77, 1.74, 1.88])
                 .slabs(paint, [0.775, 1.625, -0.52], [0.815, 1.66, 1.86])
                 // Between the doors, and behind them.
                 .slabs(paint, [0.745, 0.26, 0.24], [0.785, 1.66, 0.295]).slabs(paint, [0.75, 0.26, 1.125], [0.79, 0.70, 1.15]).slabs(paint, [0.785, 0.70, 1.13], [0.85, 0.95, 1.90]).slabs(patch, [0.77, 0.30, 1.81], [0.85, 0.70, 1.90])
@@ -138,11 +138,11 @@ pub fn hull(kind: CarKind, paint: P, worn: bool) -> BlockModel {
                 .slabs(P::Dark, [0.40, 0.36, -2.40], [0.55, 0.46, 2.46]).slab(P::Lino, [-0.90, 0.46, -1.54], [0.90, 0.52, 2.46]).slab(P::Dark, [-0.68, 0.46, -2.0], [0.68, 0.52, -1.54])
                 // Over the front wheels one's feet go beside.
                 .slabs(P::Dark, [0.745, 0.52, -1.99], [0.93, 0.82, -1.68])
-                .slabs(paint, [0.90, 0.82, -2.49], [1.0, 1.26, -1.625]).slabs(paint, [0.91, 0.40, -2.50], [0.99, 0.82, -2.41]).slab(P::Dark, [-0.90, 0.52, -2.0], [0.90, 1.27, -1.96])
+                .slabs(paint, [0.90, 0.82, -2.49], [1.0, 1.26, -1.625]).slabs(paint, [0.91, 0.40, -2.50], [0.99, 0.82, -2.41]).slab(P::Dark, [-0.90, 0.52, -2.0], [0.90, 1.255, -1.96])
                 .slab(paint, [-0.90, 0.50, -2.51], [0.90, 1.22, -2.46]).slab(P::Dark, [-0.50, 0.70, -2.525], [0.50, 0.90, -2.50]).slab(P::Iron, [-1.0, 0.38, -2.55], [1.0, 0.58, -2.47]).rounds(P::Iron, [0.72, 0.84, -2.51], 0.26, 0.04).rounds(P::Cream, [0.72, 0.84, -2.525], 0.21, 0.035).slab(P::Cream, [-0.18, 0.43, -2.56], [0.18, 0.53, -2.545])
                 // The windscreen, the roof, and the walls with a hole for each door.
                 .slab(paint, [-0.93, 1.27, -2.0], [0.93, 1.305, -1.92]).bars(paint, [0.93, 1.29, -1.95], [0.89, 2.13, -1.40], 0.06).slab(paint, [-0.955, 2.12, -1.44], [0.955, 2.20, 2.53]).slabs(paint, [0.90, 2.10, -1.30], [0.955, 2.14, -0.66])
-                .slabs(paint, [0.93, 0.44, -0.65], [0.995, 2.12, -0.275]).slabs(paint, [0.93, 0.82, 0.81], [0.995, 2.12, 2.47]).slabs(patch, [0.935, 0.44, 0.815], [0.99, 0.82, 1.23]).slabs(paint, [0.935, 0.44, 2.07], [0.99, 0.82, 2.47]).slabs(P::Dark, [0.72, 0.52, 1.24], [0.93, 0.80, 2.06])
+                .slabs(paint, [0.93, 0.44, -0.65], [0.995, 2.12, -0.275]).slabs(paint, [0.93, 0.82, 0.81], [0.995, 2.12, 2.47]).slabs(patch, [0.935, 0.44, 0.815], [0.99, 0.82, 1.23]).slabs(paint, [0.935, 0.44, 2.07], [0.99, 0.82, 2.47]).slabs(P::Dark, [0.70, 0.52, 1.24], [0.93, 0.80, 2.06])
                 .slabs(P::Iron, [0.955, 2.075, -0.26], [0.99, 2.12, 0.80]).slabs(P::Dark, [0.91, 0.40, -0.26], [0.985, 0.46, 0.81])
                 .slabs(P::Red, [0.93, 0.94, 2.46], [0.985, 1.30, 2.51]).slab(P::Iron, [-1.0, 0.34, 2.47], [1.0, 0.49, 2.55])
                 // What the firm was called, once.
@@ -180,7 +180,7 @@ pub fn hull(kind: CarKind, paint: P, worn: bool) -> BlockModel {
             let m = benches(m, places, 0.61, 1.105, -0.10, 3.10);
             let m = dash(m, kind, 1.045, 1.42, 1.69, -2.51, -2.22);
             let m = engine(m, 0.48, 1.06, 1.52, -3.52, -2.66);
-            m.segment(P::Iron, [0.0, 0.96, -2.12], [0.0, 1.50, -1.96], 0.024).shard(P::Dark, [0.0, 1.52, -1.955], [0.07, 0.07, 0.07])
+            m.segment(P::Iron, [0.0, 0.96, -2.12], [0.0, 1.36, -2.05], 0.024).shard(P::Dark, [0.0, 1.38, -2.045], [0.07, 0.07, 0.07])
         }
         CarKind::Bike => {
             // What turns with the front wheel is [`bars`].
@@ -421,14 +421,17 @@ impl Bit {
     }
     /// What it looks like.
     pub fn model(self, kind: CarKind, paint: P, worn: bool) -> BlockModel {
-        match self {
+        let mut m = match self {
             Bit::Body => hull(kind, paint, worn).merged(&seats(kind), [0.0; 3]),
             Bit::Door(n) => door(kind, n, paint, worn).unwrap_or_default(),
             Bit::Panel(n) => panel(kind, usize::from(n), paint, worn),
             Bit::Helm => if kind == CarKind::Bike { bars(paint) } else { steering(kind) },
             Bit::Pedal(n) => pedal(usize::from(n)),
             Bit::Wheel(_) => { let (_, r, w) = wheels(kind); wheel(r, w) }
-        }
+        };
+        // No two faces in one plane.
+        oz_core::flush::separate(&mut m.parts, oz_core::flush::MODEL_GAP);
+        m
     }
     /// Where it is and how it is turned, as the car sees it.
     pub fn at(self, kind: CarKind, s: &Stands) -> (Vec3, Quat) {

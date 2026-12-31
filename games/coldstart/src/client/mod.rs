@@ -22,6 +22,8 @@ mod props;
 mod quick;
 mod ride;
 mod riders;
+#[cfg(test)]
+mod rides_tests;
 pub mod saves;
 mod scene;
 mod shapes;

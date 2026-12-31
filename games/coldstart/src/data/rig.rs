@@ -21,6 +21,8 @@ impl Limb {
     pub fn parts(self) -> (usize, usize) {
         match self { Limb::HandL => (ARM_L, FORE_L), Limb::HandR => (ARM_R, FORE_R), Limb::FootL => (LEG_L, SHIN_L), Limb::FootR => (LEG_R, SHIN_R) }
     }
+    /// Metres from where it begins to its end when it is straight.
+    pub fn reaches(self, b: &Body) -> f32 { (b.limbs[self.parts().1].at.length() + self.long()) * b.size }
     fn is_foot(self) -> bool { matches!(self, Limb::FootL | Limb::FootR) }
     fn long(self) -> f32 { if self.is_foot() { SOLE } else { PALM } }
     /// Where its joint points when nothing else is asked: elbows down and out, knees ahead.

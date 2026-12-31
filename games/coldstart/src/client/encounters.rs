@@ -1,7 +1,7 @@
 //! How it looks when something comes one's way: the house on its legs, the bus, the balloons, and all
 //! who stand, walk, sleep and wait there. What they do is in [`crate::sim::encounters`].
 
-use super::{
+use super::{vehicles, 
     actors::{Cast, body, stride},
     easel::{Easel, key},
     fx::Fx,
@@ -450,7 +450,7 @@ fn one(st: &mut Stage, s: &Shown) {
             let q = q * Quat::from_rotation_z(0.05 * (now * 5.0).sin() * f32::from(u8::from(e.vel != Vec3::ZERO)));
             let (wheels, r, _) = vehicles::wheels(CarKind::Van);
             st.thing(0, key("a mover's van"), at + Vec3::Y * jolt, q, || vehicles::still(CarKind::Van, P::Mustard, true).cube(P::Cream, [0.0, 1.35, 1.9], [1.4, 0.05, 0.5]));
-            for (n, o) in wheels.into_iter().enumerate() { st.thing(1 + n, key("a van's wheel"), at + Vec3::Y * r + q * Vec3::new(o.x, 0.0, o.z), q * Quat::from_rotation_x(-now * 22.0 * f32::from(u8::from(e.vel != Vec3::ZERO))), || Bit::Wheel(0).model(CarKind::Van, P::Mustard, true)) }
+            for (n, o) in wheels.into_iter().enumerate() { st.thing(1 + n, key("a van's wheel"), at + Vec3::Y * r + q * Vec3::new(o.x, 0.0, o.z), q * Quat::from_rotation_x(-now * 22.0 * f32::from(u8::from(e.vel != Vec3::ZERO))), || vehicles::Bit::Wheel(0).model(CarKind::Van, P::Mustard, true)) }
             if !e.over() { for n in 0..3_usize { st.thing(6 + n, key(("piece", n + 1)), at + q * Vec3::new((n as f32 - 1.0) * 0.5, 1.9 + jolt * 2.0, 0.9 - n as f32 * 0.5), q * Quat::from_rotation_z(0.4 * (n as f32 - 1.0)), move || piece(n + 1)) } }
             for x in [-0.7, 0.7] { st.lit(at + ahead * 4.0 + right * x + Vec3::Y * 0.8, [1.0, 0.9, 0.7], if e.over() { 0.3 } else { 1.3 }, 16.0) }
             st.lit(at - ahead * 3.0 + Vec3::Y * 0.9, RED, 0.5, 7.0);
