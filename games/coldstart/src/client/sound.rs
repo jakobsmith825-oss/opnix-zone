@@ -104,6 +104,17 @@ struct Heard { gain: f32, pan: f32, low: f32, wet: f32 }
 
 const NEAR: Heard = Heard { gain: 1.0, pan: 0.0, low: 15_500.0, wet: 0.16 };
 
+/// Metres round whoever sits in a car that are inside it, or part of it.
+const ONES_OWN: f32 = 3.5;
+/// Hertz above which little comes into a closed car, and how much of the air outside does.
+const SHUT_IN: f32 = 2400.0;
+const AIR_INSIDE: f32 = 0.35;
+
+/// In a car with doors. On a bike everything is heard.
+fn shut_in(game: &Game) -> bool {
+    game.my_car().is_some_and(|c| c.kind != crate::sim::chunk::CarKind::Bike)
+}
+
 fn from_here(eye: &Eye, game: &Game, at: Vec3) -> Heard {
     let to = at - eye.at;
     let far = to.length();
@@ -115,7 +126,7 @@ fn from_here(eye: &Eye, game: &Game, at: Vec3) -> Heard {
     Heard {
         gain: 1.0 / (1.0 + (far / 9.0).powf(1.7)) * if hidden { 0.6 } else { 1.0 },
         pan: way.dot(eye.turn * Vec3::X) * near * 0.85,
-        low: (15_000.0 * (-far / 45.0).exp() * behind).min(if hidden { 1100.0 } else { 15_000.0 }).max(250.0),
+        low: (15_000.0 * (-far / 45.0).exp() * behind).min(if hidden { 1100.0 } else { 15_000.0 }).min(if far > ONES_OWN && shut_in(game) { SHUT_IN } else { 15_000.0 }).max(250.0),
         wet: (0.15 + far / 60.0).min(0.9) * if hidden { 1.3 } else { 1.0 },
     }
 }
@@ -280,15 +291,18 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
             e.feet.insert(f.id, (gone, next, f.at));
         }
         e.feet.retain(|id, _| g.foes.iter().any(|f| f.id == *id));
-        if !still { e.far -= dt * if heat > 1.5 { 0.2 } else { 1.0 } }
+        // Of all nights this is the one in which nothing is heard, but the knocks.
+        let quiet = g.omen() == Some(crate::data::nights::Night::Quiet);
+        let shut = shut_in(g);
+        if !still && !quiet { e.far -= dt * if heat > 1.5 { 0.2 } else { 1.0 } }
         if e.far <= 0.0 {
             e.far = 8.0 + e.dice.unit() * 20.0;
             let what = about[(e.dice.unit() * 0.999 * about.len() as f32) as usize];
             let pan = if e.dice.unit() < 0.5 { -1.0 } else { 1.0 } * e.dice.range(0.3, 0.95);
-            let s = Heard { gain: e.dice.range(0.25, 0.6), pan, low: if h.roofed { 1500.0 } else { 3500.0 }, wet: 0.8 };
+            let s = Heard { gain: e.dice.range(0.25, 0.6), pan, low: if h.roofed || shut { 1500.0 } else { 3500.0 }, wet: 0.8 };
             e.play(Sound::Far(what), s, 0.8, 1.0, 0.0, Bus::World);
         }
-        beds[0] = (bed, if still { 0.08 } else if h.roofed { 0.22 } else { 0.32 }, 1.0);
+        beds[0] = (bed, if quiet { 0.0 } else if still { 0.08 } else if h.roofed { 0.22 } else { 0.32 } * if shut { AIR_INSIDE } else { 1.0 }, 1.0);
         if h.fire_near && !still { beds[1].1 = 0.4 }
         if let Some((id, _)) = h.seat && let Some(c) = g.cars.iter().find(|c| c.id == id) && c.runs() && !still {
             let pace = c.pace().abs();
@@ -368,7 +382,7 @@ fn happened(e: &mut Ears, n: &News, g: &Game, eye: &Eye) {
             }
         }
         News::Blast { at, .. } => { let h = from_here(eye, g, *at); e.play(Sound::Cue(Cue::Blast), Heard { gain: h.gain.max(0.35), ..h }, 1.0, 1.0, 0.0, Bus::Player); e.tell(Command::Duck(0.7)) }
-        News::Struck { at, paint, .. } => { let h = from_here(eye, g, *at); let c = if step(*paint) == Cue::StepWood { Cue::WoodHit } else { Cue::Thud }; e.play(Sound::Cue(c), h, 0.35, 1.5, 0.0, Bus::World) }
+        News::Struck { at, paint, .. } => { let h = from_here(eye, g, *at); let c = match step(*paint) { Cue::StepWood => Cue::WoodHit, Cue::StepMetal => Cue::Clang, _ if *paint == Paint::Glass => Cue::Glass, _ => Cue::Thud }; e.play(Sound::Cue(c), h, 0.35, 1.5, 0.0, Bus::World) }
         News::Step { surface, loud } => e.play(Sound::Cue(step(*surface)), NEAR, 0.12 + 0.28 * loud, 1.0, 0.0, Bus::Player),
         News::Hurt { from, .. } => { let h = from_here(eye, g, *from); e.play(Sound::Cue(Cue::Hurt), Heard { pan: h.pan * 0.6, ..NEAR }, 0.9, 1.0, 0.0, Bus::Player) }
         News::Down => e.play(Sound::Cue(Cue::Down), NEAR, 1.0, 1.0, 0.0, Bus::Player),

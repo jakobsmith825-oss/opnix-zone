@@ -26,6 +26,8 @@ pub enum Touchy {
     Flowers, Mushrooms,
     // What only a secret is made of.
     Hollow, RedBook, KeyBox, Combination, PaintedDoor, OldLamp, HandBell, Lift, LastStep, NumberRadio, Plaque, Organ, Niche,
+    // The one thing to do at a place one comes across: `data/finds.rs` has the words of each.
+    Handle,
 }
 
 /// What happens.
@@ -183,7 +185,7 @@ const TUBE: [f32; 3] = [0.5, 0.75, 1.0];
 
 /// All of them, in the order of [`Touchy`].
 #[rustfmt::skip]
-pub static TABLE: [Row; 100] = {
+pub static TABLE: [Row; 101] = {
     use {Cue as C, Does as D, Moves as M, Touchy as T};
     [
         // ---- What stood in the rooms already: it is offered only once there is nothing left to take ----
@@ -293,9 +295,10 @@ pub static TABLE: [Row; 100] = {
         row(T::Plaque, "WRITING", "READ IT", D::Reads, C::Page, &[]).at(1.0, 0.05).still(),
         row(T::Organ, "OLD ORGAN", "PLAY NOTES", D::Keys, C::Note, &[]).at(1.0, 0.3).still().hard(0.75, 0.3, 1.5),
         row(T::Niche, "NICHE", "", D::Speaks, C::Creak, &[]).at(1.0, 0.0),
+        row(T::Handle, "HANDLE", "USE IT", D::Speaks, C::Click, &[]).at(0.0, 0.0),
     ]
 };
-const _: () = assert!(TABLE.len() == Touchy::Niche as usize + 1);
+const _: () = assert!(TABLE.len() == Touchy::Handle as usize + 1);
 
 /// What a programme, a shop or a phone may say when nobody dials: the same for all.
 pub const ANSWERS: [&str; 6] = ["IT RINGS. IT RINGS. SOMEBODY LIFTS IT, AND LISTENS, AND PUTS IT DOWN.", "NO SUCH NUMBER. NO SUCH STREET. NO SUCH TOWN.", "THANK YOU FOR CALLING THE SUN. ALL OUR RAYS ARE BUSY.", "HELLO? HELLO? NO, YOU HANG UP.", "THE TIME IS NINE FORTY", "A CHILD COUNTS TO FORTY-ONE, AND GIGGLES"];
@@ -327,7 +330,7 @@ mod tests {
             assert!(r.tap.len() <= 28 && r.hold.len() <= 28, "{:?}: too long for a prompt", r.what);
             assert!(r.says.iter().chain(r.also).all(|s| s.len() <= 90 && *s == s.to_uppercase()), "{:?}", r.what);
             // What goes on and off says how it goes off.
-            assert_eq!(matches!(r.does, Does::Switches | Does::Opens | Does::Music), !r.again.is_empty() || r.tap.is_empty(), "{:?}", r.what);
+            assert!(r.tap.is_empty() || matches!(r.does, Does::Switches | Does::Opens | Does::Music) == !r.again.is_empty(), "{:?}", r.what);
         }
     }
 

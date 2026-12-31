@@ -95,7 +95,7 @@ impl Chunk {
     /// Something that is there already can be touched: where its foot is in the world, and which way it looks.
     pub fn offers(&mut self, what: T, foot: Vec3, yaw: f32) -> &mut Touch {
         let look = (foot.x * 13.7 + foot.z * 7.9 + foot.y * 3.1).to_bits().wrapping_mul(0x9e37_79b9) >> 7;
-        self.touches.push(Touch { what, foot, yaw, look, part: None, twin: false });
+        self.touches.push(Touch { what, foot, yaw, look, part: None, twin: false, find: None });
         let last = self.touches.len() - 1;
         &mut self.touches[last]
     }
@@ -112,7 +112,7 @@ impl Kit<'_> {
         if r.drawn == Drawn::Still { self.c.put(layer, &shape(what, look), at + Vec3::from(pivot(what)), yaw) }
         if let Some(m) = rest(what, look) { self.c.put(layer, &m, at, yaw) }
         if let Some([x, z, tall]) = r.hard { self.c.turned(foot, Vec2::new(x, z), tall, yaw) }
-        self.c.touches.push(Touch { what, foot, yaw, look, part: None, twin: false });
+        self.c.touches.push(Touch { what, foot, yaw, look, part: None, twin: false, find: None });
         self.c.touches.len() - 1
     }
     fn part(&mut self, n: usize, s: Secret, part: u8) { self.c.touches[n].part = Some((s, part)) }
@@ -459,7 +459,7 @@ fn hides(k: &mut Kit) {
             let home = k.c.homes[h].clone();
             let mid = (home.min + home.max) / 2.0;
             let deep = (home.max - home.min).dot(out.abs()) / 2.0;
-            let back = [0.0, 1.5, -1.5, 3.0, -3.0].into_iter().map(|x| k.ground(Vec3::new(mid.x, 0.0, mid.z) - out * (deep + 0.45) + along * x)).find(|p| free(k.c, Vec2::new(p.x - k.w.x, p.z - k.w.z), 0.22));
+            let back = [0.0, 1.5, -1.5, 3.0, -3.0].into_iter().map(|x| k.ground(Vec3::new(mid.x, 0.0, mid.z) - out * (deep + 0.5) + along * x)).find(|p| { let r = 0.22; k.c.solids.iter().all(|s| s.max.y < p.y + 0.15 || s.min.y > p.y + 1.0 || s.min.x > p.x + r || s.max.x < p.x - r || s.min.z > p.z + r || s.max.z < p.z - r) && !super::finds::taken(k.c, Vec2::new(p.x, p.z), r) });
             if let Some(p) = back {
                 let yaw = out.x.atan2(out.z);
                 for (i, p, yaw) in [(0, k.ground(foot + out * 1.8 + along * (half + 0.8)), yaw), (1, k.ground(foot + out * 1.8 - along * (half + 0.8)), yaw), (2, p, yaw + PI)] { let n = k.puts(T::Gnome, p, yaw, k.out); k.part(n, Secret::ThirdGnome, i) }

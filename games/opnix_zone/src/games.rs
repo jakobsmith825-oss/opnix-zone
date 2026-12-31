@@ -3,7 +3,7 @@
 
 use crate::props::{Motion, Props};
 use bevy::prelude::*;
-use oz_arcade::speaker::clip;
+use oz_arcade::{easel::Easel, speaker::clip};
 use oz_core::{
     kit::gun,
     model::{BlockModel, Paint},
@@ -100,6 +100,17 @@ pub const GAMES: &[Game] = &[
         serve: None,
         scene: starbreak,
         call: || clip(&starbreak::heard::SOUNDS[starbreak::heard::S::PULSE as usize]),
+    },
+    Game {
+        id: "ripcord",
+        title: "RIPCORD",
+        blurb: "A town that settles everything with spinning tops. Win parts from its people, build your own, make a name.",
+        players: "SOLO, OR UP TO 8 IN ONE TOWN ONLINE",
+        accent: [1.0, 0.42, 0.16],
+        play: ripcord::run,
+        serve: None,
+        scene: ripcord,
+        call: || clip(&ripcord::heard::SOUNDS[ripcord::heard::S::PERFECT as usize]),
     },
     Game {
         id: "hush",
@@ -275,6 +286,21 @@ fn starbreak(props: &mut Props, root: Entity) {
     props.lamp(root, Vec3::new(-0.6, 3.0, 2.4), Vec3::new(0.75, 0.90, 1.0), 260_000.0);
 }
 
+/// Two at a dish, and their tops about to meet.
+fn ripcord(props: &mut Props, root: Entity) {
+    props.model(root, &BlockModel::new().cylinder(Paint::Dark, [0.0, 0.05, 0.0], [5.9, 0.1, 5.9]), Transform::IDENTITY);
+    props.drawn(root, ripcord::scene::portrait, Transform::from_xyz(0.0, 0.1, 0.0).with_scale(Vec3::splat(0.62)));
+    // (Larger than life, to be seen from here.)
+    for (draw, x, z, turn) in [(ripcord::scene::top_portrait as fn(&mut Easel), -0.62, 0.35, 9.0), (ripcord::scene::foe_portrait, 0.62, -0.05, -8.0)] {
+        let top = props.drawn(root, draw, Transform::from_xyz(x, 0.52, z).with_scale(Vec3::splat(1.75)));
+        props.commands.entity(top).insert(Motion::Turn(Vec3::Y, turn));
+    }
+    props.lamp(root, Vec3::new(0.0, 3.4, 1.4), Vec3::new(1.0, 0.82, 0.62), 260_000.0);
+    props.lamp(root, Vec3::new(-2.3, 1.5, 1.9), Vec3::new(1.0, 0.42, 0.16), 90_000.0);
+    props.lamp(root, Vec3::new(2.3, 1.7, -1.3), Vec3::new(0.30, 0.65, 1.0), 120_000.0);
+    props.embers(root, 8, Vec3::new(1.0, 0.55, 0.2));
+}
+
 /// The well by candlelight: someone with a lamp, and something on its way up to them.
 fn hush(props: &mut Props, root: Entity) {
     use hush::client::cover;
@@ -358,6 +384,20 @@ mod tests {
             assert!(!game.title.is_empty() && !game.blurb.is_empty() && !game.players.is_empty());
             let call = (game.call)();
             assert!(call.starts_with(b"RIFF") && call.len() > 1_000, "{} has no sound", game.id);
+        }
+    }
+
+    /// A game that somebody made and forgot to put somewhere is found here.
+    #[test]
+    fn every_game_there_is_stands_on_the_shelf_and_is_built() {
+        let top = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let read = |file: &str| std::fs::read_to_string(top.join(file)).expect(file);
+        let lists = ["games/opnix_zone/Cargo.toml", "packaging/build-appimage.sh", "packaging/build-windows.sh", ".github/workflows/release.yml"].map(|file| (file, read(file)));
+        for entry in std::fs::read_dir(top.join("games")).expect("the games").flatten() {
+            let id = entry.file_name().to_string_lossy().into_owned();
+            if id == "opnix_zone" || !entry.path().join("Cargo.toml").exists() { continue }
+            assert!(GAMES.iter().any(|g| g.id == id), "{id} is not on the shelf");
+            for (file, text) in &lists { assert!(text.contains(id.as_str()), "{id} is missing in {file}") }
         }
     }
 }

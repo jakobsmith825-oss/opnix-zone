@@ -33,6 +33,8 @@ pub struct Touch {
     pub part: Option<(Secret, u8)>,
     /// It is one more place at something that is there already.
     pub twin: bool,
+    /// It is the handle of a find, of that number in its chunk: what it says and gives is told there.
+    pub find: Option<u8>,
 }
 
 /// The part of a secret that tells the hint.
@@ -279,6 +281,7 @@ impl Game {
     }
     /// What the button would say to it, and what holding on would.
     pub(super) fn touch_words(&self, s: Spot, t: &Touch) -> Option<(String, Option<String>)> {
+        if let Some(n) = t.find { return self.find_words(s.0, n).map(|w| (w, None)) }
         let (r, now) = (t.what.row(), self.touches.get(&s));
         if r.tap.is_empty() || now.is_some_and(|n| n.broken) { return None }
         // Taken by another.
@@ -304,6 +307,7 @@ impl Game {
     /// The button.
     pub(super) fn touch_tap(&mut self, s: Spot) {
         let Some(t) = self.touch(s) else { return };
+        if let Some(n) = t.find { self.uses_find(s, n); return }
         match t.what.row().does {
             Does::Sits => self.sits_on(s, &t),
             Does::Sells => {
@@ -326,7 +330,7 @@ impl Game {
             _ => self.lays_hand(s, How::Hold),
         }
     }
-    fn lays_hand(&mut self, (chunk, n): Spot, how: How) {
+    pub(super) fn lays_hand(&mut self, (chunk, n): Spot, how: How) {
         let way = flat(self.hero.yaw);
         self.ask(Ask::Touch { chunk, n, how, way });
     }
@@ -465,6 +469,7 @@ impl Game {
     pub(super) fn hand_laid(&mut self, who: Who, spot: Spot, how: How, way: Vec2) {
         self.places.chunk(spot.0);
         let Some(t) = self.touch(spot) else { return };
+        if let Some(n) = t.find { if how == How::Tap { self.find_used(who, spot.0, n, t.aim()) } return }
         let r = t.what.row();
         let mut s = self.touch_state(spot);
         let fresh = !self.touches.contains_key(&spot);

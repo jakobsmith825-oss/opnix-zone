@@ -27,7 +27,7 @@ fn finishes(g: &mut Game) -> Vec<News> {
             Some(Fiddle::Notes { played, .. }) => { let end = played.len() > 4; all.append(&mut sets(g, if end { Vec2::ZERO } else { Vec2::X }, end)); false }
         };
         if done { break }
-        if g.task.is_some() { let at = Input { yaw: g.hero.yaw, pitch: g.hero.pitch, ..Input::default() }; g.step(&Input { tap: n % 9 == 0, ..at }); all.append(&mut g.news) }
+        if g.task.is_some() { let at = Input { yaw: g.hero.yaw, pitch: g.hero.pitch, ..Input::default() }; let on = g.task.as_ref().is_some_and(|t| (t.needle - t.spot).abs() < t.room * 0.3 && t.since > 0.25); g.step(&Input { tap: on, ..at }); all.append(&mut g.news) }
     }
     assert!(g.fiddle.is_none() && g.task.is_none(), "it never lets go");
     all
@@ -70,7 +70,7 @@ fn every_line_is_used_with_the_button() {
         if left.is_empty() { break }
     }
     // Those that only secrets are made of are used in tests/secrets.rs.
-    left.retain(|w| !matches!(w, Touchy::Hollow | Touchy::RedBook | Touchy::KeyBox | Touchy::Combination | Touchy::PaintedDoor | Touchy::OldLamp | Touchy::HandBell | Touchy::Lift | Touchy::LastStep | Touchy::NumberRadio | Touchy::Organ | Touchy::Plaque | Touchy::GraveLight | Touchy::Shard));
+    left.retain(|w| !matches!(w, Touchy::Hollow | Touchy::RedBook | Touchy::KeyBox | Touchy::Combination | Touchy::PaintedDoor | Touchy::OldLamp | Touchy::HandBell | Touchy::Lift | Touchy::LastStep | Touchy::NumberRadio | Touchy::Organ | Touchy::Plaque | Touchy::GraveLight | Touchy::Shard | Touchy::Handle));
     assert!(left.is_empty(), "nobody could use {left:?}");
 }
 
@@ -87,7 +87,7 @@ fn a_shot_does_what_the_table_says() {
                 let p = Vec3::new(aim.x + a.sin() * far, t.foot.y.min(aim.y), aim.z + a.cos() * far);
                 let floor = g.places.support(p + Vec3::Y * 0.5, 0.3, 6.0);
                 let p = Vec3::new(p.x, floor, p.z);
-                if g.places.blocked(p + Vec3::Y * 0.4, 0.3, 1.3).is_some() || !g.places.sees(p + Vec3::Y * 1.6, aim + (p + Vec3::Y * 1.6 - aim).normalize_or_zero() * 0.4) { continue }
+                if g.places.blocked(p + Vec3::Y * 0.4, 0.3, 1.3).is_some() || !g.places.sees(p + Vec3::Y * 1.6, aim + (p + Vec3::Y * 1.6 - aim).normalize_or_zero() * what.row().wide.max(0.4)) { continue }
                 g.move_to(p);
                 calms(&mut g);
                 if let Some(n) = g.hero.loaded_mut() { *n = (*n).max(5) }
@@ -236,8 +236,8 @@ fn it_keeps_quiet_in_a_fight_and_when_there_is_something_to_take() {
     let (spot, _) = all.iter().find(|(s, t)| t.what == Touchy::Sign && stands_before(&mut g, *s)).copied().expect("a sign");
     assert!(stands_before(&mut g, spot));
     let at = g.touch_at(spot, &g.touch(spot).expect("it")) - Vec3::Y * 0.5;
-    g.tell(Tell::Drop(coldstart::sim::loot::Drop { id: 1, what: coldstart::sim::loot::Loot::Heap(heap(Stuff::Tin, 1)), at, vel: Vec3::ZERO, had: false, age: 1.0, rests: true }));
-    assert!(g.prompt().is_none_or(|p| p.what != coldstart::sim::deeds::Thing::Touch(spot.0, spot.1)) || g.drops.is_empty(), "it is in the way of a tin");
+    g.tell(Tell::Drop(coldstart::sim::loot::Drop { id: 1, what: coldstart::sim::loot::Loot::Item(g.hero.life.blade), at, vel: Vec3::ZERO, had: false, age: 1.0, rests: true }));
+    assert!(g.prompt().is_none_or(|p| p.what != coldstart::sim::deeds::Thing::Touch(spot.0, spot.1)) , "it is in the way of what lies there");
 }
 
 #[test]

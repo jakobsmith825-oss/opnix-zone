@@ -192,9 +192,11 @@ fn every_secret_is_found_by_its_hint_alone() {
         let mut g = game(seed);
         for c in chunks {
             if left.is_empty() { return }
-            let here: Vec<Secret> = left.iter().copied().filter(|s| g.places.chunk(c).touches.iter().any(|t| t.part.is_some_and(|p| p.0 == *s && p.1 == HINT))).collect();
+            let here: Vec<Secret> = left.iter().copied().filter(|s| g.places.chunk(c).touches.iter().any(|t| t.part.is_some_and(|p| p.0 == *s && p.1 == HINT || p.0 == Secret::YourGrave))).collect();
             for s in here {
-                let (hints, parts) = places_of(&mut g, s, c);
+                let (mut hints, parts) = places_of(&mut g, s, c);
+                // It is its own hint.
+                if s == Secret::YourGrave { hints.push(parts[0].0) }
                 g.hero.lamp = false;
                 sets_clock(&mut g, 200.0);
                 let Some(words) = reads(&mut g, &hints) else { continue };

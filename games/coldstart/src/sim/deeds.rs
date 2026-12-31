@@ -15,6 +15,7 @@ use super::{
 use crate::data::{
     cues::Cue,
     fits::Fit,
+    foes::Kind,
     guns::GunSeed,
     lore::{CHATTER, RADIO},
     recipes::{Made, Place, RECIPES, Works, board_price},
@@ -28,6 +29,8 @@ use oz_core::rng::Rng;
 const REACH: f32 = 2.6;
 /// How much what is only there to be touched counts against what is of use.
 const TOUCHES: f32 = -0.35;
+/// And what there is one thing to do with.
+const STATIONS: f32 = 0.3;
 /// Seconds the button is held to begin what is held for, and for each thing after that.
 const HOLD: f32 = 0.38;
 
@@ -45,6 +48,8 @@ pub enum Thing {
     Person(IVec2, u16),
     Friend(u32),
     Event(u32),
+    /// Something of a meeting.
+    Meet(u32, u8),
     Drop(u32),
     Page(IVec2, u16),
     Mess(IVec2, u16),
@@ -163,7 +168,7 @@ impl Game {
             let r = p.what.row();
             return Some(Prompt { what: Thing::Touch(p.spot.0, p.spot.1), at: h.at, tap: "GET UP".into(), hold: (!r.hold.is_empty()).then(|| r.hold.into()) });
         }
-        if h.rides.is_some() { return Some(Prompt { what: Thing::Station(Station::Ride, h.at), at: h.at, tap: "GET OUT".into(), hold: None }) }
+        if h.rides.is_some() { return Some(Prompt { what: Thing::Station(Station::Ride, h.at), at: h.at, tap: if h.rides.is_some_and(|r| r.0 == super::finds::ROPE) { "LET GO" } else { "GET OUT" }.into(), hold: None }) }
         let (eye, dir) = (h.eye(), h.dir());
         let mut best: Option<(f32, Prompt)> = None;
         let mut offer = |at: Vec3, reach: f32, weight: f32, make: &dyn Fn() -> Option<(Thing, String, Option<String>)>| {
@@ -187,8 +192,11 @@ impl Game {
         for e in self.events.iter().filter(|e| e.waits()) {
             offer(e.at + Vec3::Y * 1.0, 3.2, 0.9, &|| { let f = e.facts(); let more = f.asks.map_or(String::new(), |h| format!(" ({} {})", h.many, h.what.name())); Some((Thing::Event(e.id), format!("{}{more}", f.verb), None)) });
         }
+        for (id, h) in self.meet_prompts() {
+            offer(h.at, 3.2, 1.0, &|| Some((Thing::Meet(id, h.n), h.verb.clone(), None)));
+        }
         for f in self.foes.iter().filter(|f| f.side == Side::Friend && f.alive()) {
-            offer(f.at + Vec3::Y * 0.9, 2.2, -0.5, &|| Some((Thing::Friend(f.id), format!("TALK TO {}", f.name.as_deref().unwrap_or("YOUR FRIEND")), None)));
+            offer(f.at + Vec3::Y * 0.9, 2.2, -0.5, &|| Some((Thing::Friend(f.id), format!("{} {}", if f.kind == Kind::Hound { "PAT" } else { "TALK TO" }, f.name.as_deref().unwrap_or("YOUR FRIEND")), None)));
         }
         for d in self.drops.iter().filter(|d| d.age > 0.3 && d.age < 1.0e6) {
             if let Loot::Item(i) = d.what { offer(d.at, REACH + 0.4, 0.6, &|| Some((Thing::Drop(d.id), format!("TAKE {}", i.name()), self.place_of(&i).and_then(|s| self.worn(s)).map(|o| format!("SWAP IT FOR {}", o.name()))))) }
@@ -196,11 +204,12 @@ impl Game {
         for c in &self.cars {
             if c.at.distance(eye) > 7.0 { continue }
             let f = c.kind.facts();
+            let bike = c.kind == super::chunk::CarKind::Bike;
             for (n, s) in f.seats.iter().enumerate().filter(|(n, _)| c.seats[*n].is_none()) {
                 offer(c.out(Vec3::new((f.half.x + 0.1).copysign(if s.x == 0.0 { 1.0 } else { s.x }), s.y + 0.3, s.z)), 2.3, 0.2, &|| Some((Thing::Car(c.id, n as u8), if n == 0 { format!("DRIVE THE {}", f.name) } else { "GET IN".into() }, None)));
             }
-            offer(c.out(Vec3::new(0.0, f.half.y, -f.half.z)), 2.3, 0.25, &|| Some((Thing::Hood(c.id), "LOOK UNDER THE BONNET".into(), None)));
-            offer(c.out(Vec3::new(0.0, f.half.y, f.half.z)), 2.3, 0.25, &|| Some((Thing::Boot(c.id), "OPEN THE BACK".into(), None)));
+            offer(c.out(Vec3::new(0.0, f.half.y, -f.half.z)), 2.3, 0.25, &|| Some((Thing::Hood(c.id), if bike { "LOOK AT THE ENGINE" } else { "LOOK UNDER THE BONNET" }.into(), None)));
+            offer(c.out(Vec3::new(0.0, f.half.y, f.half.z)), 2.3, 0.25, &|| Some((Thing::Boot(c.id), if bike { "OPEN THE BAGS" } else { "OPEN THE BACK" }.into(), None)));
         }
         let leisure = self.at_leisure();
         for at in &self.hoards { offer(*at + Vec3::Y * 0.3, REACH + 0.6, 1.0, &|| Some((Thing::Hoard(*at), "DIG".into(), None))) }
@@ -227,7 +236,7 @@ impl Game {
                     });
                 }
                 for (s, at) in &chunk.stations {
-                    offer(*at, REACH, 0.3, &|| self.station_words(*s, *at));
+                    offer(*at, REACH, STATIONS, &|| self.station_words(*s, *at));
                 }
                 for (n, p) in chunk.people.iter().enumerate() {
                     offer(p.at + Vec3::Y * 1.3, REACH + 0.4, 0.7, &|| Some((Thing::Person(c, n as u16), format!("TALK TO {}", p.name), None)));
@@ -242,12 +251,12 @@ impl Game {
                     if chunk.home(l.at).is_some() || c == IVec2::ZERO { offer(l.at, 2.9, -0.4, &|| Some((Thing::Lamp(c, n as u16), if k.is_some_and(|k| k.dark.contains(&(n as u16))) { "LIGHT IT".into() } else { "PUT IT OUT".into() }, None))) }
                 }
                 // Last of all, and never when something is after one: it is in nobody's way.
-                if leisure { for (n, t) in chunk.touches.iter().enumerate() {
+                for (n, t) in chunk.touches.iter().enumerate().filter(|(_, t)| leisure || t.find.is_some()) {
                     let s = (c, n as u16);
-                    offer(self.touch_at(s, t), REACH, TOUCHES, &|| self.touch_words(s, t).map(|(tap, hold)| (Thing::Touch(c, s.1), tap, hold)));
-                } }
+                    offer(self.touch_at(s, t), REACH, if t.find.is_some() { STATIONS } else { TOUCHES }, &|| self.touch_words(s, t).map(|(tap, hold)| (Thing::Touch(c, s.1), tap, hold)));
+                }
                 for p in k.iter().flat_map(|k| &k.placed) {
-                    offer(p.at + Vec3::Y * p.what.facts().half[1], REACH, 0.2, &|| Some((Thing::Placed(c, p.id), self.placed_words(p)?, Some("TAKE IT DOWN".into()))));
+                    offer(p.at + Vec3::Y * p.what.facts().half[1], REACH, 0.2, &|| Some((Thing::Placed(c, p.id), self.placed_words(p)?, Some(if burns(p) { "PUT IT OUT" } else { "TAKE IT DOWN" }.into()))));
                 }
             }
         }
@@ -269,7 +278,8 @@ impl Game {
         Some(match p.what {
             Works::Doorway => if p.on { "SHUT IT" } else { "OPEN IT" }, Works::Fire => if p.on { "COOK SOMETHING" } else { "LIGHT IT" }, Works::Lamp => if p.on { "PUT IT OUT" } else { "LIGHT IT" }, Works::Generator => if p.on { "STOP IT" } else { "START IT" },
             Works::Bench => "USE THE BENCH", Works::Cot => "LIE DOWN", Works::Chest => "OPEN IT", Works::Guitar => "PLAY THE GUITAR", Works::Radio => "ASK WHO IS OUT THERE", Works::Planter => "PICK WHAT IS RIPE", Works::Turret => "IT EATS LIGHT ROUNDS FROM A CHEST NEAR IT",
-            _ => "MENDED AND SOUND",
+            _ if p.health < p.what.facts().health * 0.98 => "IT HAS TAKEN SOME BLOWS",
+            _ => "SOUND AS A BELL",
         }.into())
     }
 
@@ -331,6 +341,7 @@ impl Game {
                 self.make_noise(14.0);
                 0.55
             }
+            Thing::Placed(chunk, id) if self.places.changed.get(&chunk).and_then(|k| k.placed.iter().find(|p| p.id == id)).is_some_and(burns) => { self.ask(Ask::Toggle { chunk, id }); self.cue(Cue::Sizzle); 0.0 }
             Thing::Placed(chunk, id) => { self.ask(Ask::TakeDown { chunk, id }); self.cue(Cue::WoodBreak); 0.0 }
             Thing::Drop(id) => { self.swap_for(id); 0.0 }
             Thing::Touch(c, n) => { self.touch_hold((c, n)); 0.0 }
@@ -364,6 +375,7 @@ impl Game {
             Thing::Station(s, at) => self.at_station(s, at),
             Thing::Person(chunk, n) => self.talk(chunk, n),
             Thing::Friend(id) => {
+                if let Some(at) = self.foes.iter().find(|f| f.id == id && f.kind == Kind::Hound).map(|f| f.at) { self.news.push(News::CueAt(Cue::Bark, at)); return }
                 let words = CHATTER[self.rng.below(CHATTER.len())].to_string();
                 if let Some(f) = self.foes.iter().find(|f| f.id == id) { self.news.push(News::Speech { at: f.head().0 + Vec3::Y * 0.4, words }) }
             }
@@ -372,6 +384,7 @@ impl Game {
                 if let Some(h) = asks && !self.hero.life.bag.pay(&[h]) { self.lack(&[h]); return }
                 self.ask(Ask::Answer { event });
             }
+            Thing::Meet(id, n) => self.uses_meeting(id, n),
             Thing::Drop(id) => if self.hero.life.bag.is_full() { self.toast(BAG_FULL); self.cue(Cue::Deny) } else { self.ask(Ask::Grab { id }) },
             Thing::Page(chunk, page) => self.ask(Ask::Page { chunk, page }),
             Thing::Mess(chunk, mess) => {
@@ -406,19 +419,31 @@ impl Game {
     fn at_station(&mut self, s: Station, at: Vec3) {
         match s {
             Station::Bench => self.opens(Page::Bench),
-            Station::Stove | Station::Fire => self.opens(Page::Cook),
+            Station::Stove | Station::Fire => { if s == Station::Stove { self.stove = Some((at, self.steps + STOVE_STAYS)) } self.opens(Page::Cook) }
             Station::Bed => self.rest(),
             Station::Stash => self.opens(Page::Chest(Keep::Stash)),
             Station::Quests => self.opens(Page::Quests(at)),
-            Station::Radio => { let words = RADIO[self.rng.below(RADIO.len())].to_string(); self.news.push(News::Speech { at: at + Vec3::Y * 0.5, words }); self.opens(Page::Quests(at)) }
+            Station::Radio => { let words = self.on_the_air().to_string(); self.news.push(News::Speech { at: at + Vec3::Y * 0.5, words }); self.opens(Page::Quests(at)) }
             Station::Guitar | Station::Piano => self.begin(Doing::Tune),
-            Station::Tap => { self.hero.life.charge = (self.hero.life.charge + 3.0).min(100.0); self.cue(Cue::Splash); self.toast("COLD, AND IT TASTES OF PIPES") }
-            Station::Window => self.toast("NOTHING MOVES. THAT YOU CAN SEE."),
+            Station::Tap if self.drank == self.day() + 1 => { self.cue(Cue::Splash); self.toast("THAT IS ENOUGH OF THAT FOR ONE DAY") }
+            Station::Tap => { self.drank = self.day() + 1; self.hero.life.charge = (self.hero.life.charge + 3.0).min(100.0); self.cue(Cue::Splash); self.toast("COLD, AND IT TASTES OF PIPES") }
+            Station::Window => {
+                let eye = self.hero.eye();
+                let many = self.foes.iter().filter(|f| f.alive() && f.wild() && f.awake() && f.at.distance(eye) < WINDOW_SHOWS && self.sees(eye, f.middle())).count();
+                self.toast(match many { 0 => "NOTHING MOVES. THAT YOU CAN SEE.", 1 => "SOMETHING IS OUT THERE. IT HAS NOT SEEN YOU YET.", _ => "THERE ARE SOME OF THEM OUT THERE. KEEP DOWN." });
+            }
             Station::Dummy => {}
             Station::Slots => self.pull(),
             Station::Bell => self.ask(Ask::Ring),
             Station::Race | Station::Range | Station::Mast | Station::Magnet | Station::Wheel | Station::Dice | Station::Ride | Station::Firework => self.at_pastime(s, at),
         }
+    }
+
+    /// What is said on the radio, of all that is still true.
+    fn on_the_air(&mut self) -> &'static str {
+        let (found, sun) = (self.chapter >= super::story::WALKED, self.fire_step() == super::ember::SUNRISE);
+        let true_yet: Vec<&'static str> = RADIO.iter().copied().filter(|w| !(found && w.contains("STILL WALKING") || sun && w.contains("TOMORROW: DARK"))).collect();
+        self.rng.pick(&true_yet).copied().unwrap_or(RADIO[0])
     }
 
     /// Lies down until something happens.
@@ -784,7 +809,9 @@ impl Game {
         self.cue(Cue::Good);
     }
     pub fn refuel(&mut self, car: u32) {
-        let have = self.hero.life.bag.has(Stuff::Fuel).min(10);
+        let Some(room) = self.cars.iter().find(|c| c.id == car).map(|c| (c.kind.facts().tank - c.fuel - LAST_DROP).ceil().max(0.0) as u16) else { return };
+        if room == 0 { self.toast("THE TANK IS FULL"); self.cue(Cue::Deny); return }
+        let have = self.hero.life.bag.has(Stuff::Fuel).min(10).min(room);
         if have == 0 { self.lack(&[heap(Stuff::Fuel, 1)]); return }
         self.hero.life.bag.pay(&[heap(Stuff::Fuel, have)]);
         self.ask(Ask::Refuel { car, litres: f32::from(have) });
@@ -935,8 +962,7 @@ impl Game {
                     Works::Turret => {
                         let from = p.at + Vec3::Y * 1.15;
                         let Some((id, at)) = self.foes.iter().filter(|f| f.alive() && f.wild() && f.awake() && f.at.distance(p.at) < 19.0).filter(|f| self.places.sees(from + (f.middle() - from).normalize_or_zero() * 0.6, f.middle())).min_by(|a, b| a.at.distance(p.at).total_cmp(&b.at.distance(p.at))).map(|f| (f.id, f.middle())) else { continue };
-                        let chest = placed.iter().find(|k| k.what == Works::Chest && k.at.distance(p.at) < 12.0 && k.heaps.iter().any(|h| h.what == Stuff::Light && h.many > 0)).map(|k| k.id);
-                        let Some(chest) = chest else { continue };
+                        let Some((c, chest)) = self.fed_from(p.at) else { continue };
                         // One in four is written down: the chunk is told about each time.
                         if self.rng.chance(0.25) { self.change(c, |k| if let Some(h) = k.placed.iter_mut().find(|k| k.id == chest).and_then(|k| k.heaps.iter_mut().find(|h| h.what == Stuff::Light)) { h.many = h.many.saturating_sub(4) }) }
                         self.tell(Tell::Fired { who: 200, from, to: at, gun: TURRET });
@@ -960,11 +986,35 @@ impl Game {
         }
     }
 
+    /// The nearest chest with light rounds in it, on either side of where one piece of the land ends.
+    pub fn fed_from(&self, at: Vec3) -> Option<(IVec2, u32)> {
+        let here = chunk_of(at);
+        let near = (-1..=1).flat_map(|x| (-1..=1).map(move |z| here + IVec2::new(x, z))).filter_map(|c| Some((c, self.places.changed.get(&c)?)));
+        near.flat_map(|(c, k)| k.placed.iter().map(move |p| (c, p)))
+            .filter(|(_, p)| p.what == Works::Chest && p.at.distance(at) < FEEDS && p.heaps.iter().any(|h| h.what == Stuff::Light && h.many > 0))
+            .min_by(|a, b| a.1.at.distance(at).total_cmp(&b.1.at.distance(at)))
+            .map(|(c, p)| (c, p.id))
+    }
+
     /// What grows, grows in the night.
     pub(super) fn ripen(&mut self) {
         let all: Vec<IVec2> = self.places.changed.iter().filter(|(_, k)| k.placed.iter().any(|p| p.what == Works::Planter)).map(|(c, _)| *c).collect();
         for c in all { self.change(c, |k| for p in k.placed.iter_mut().filter(|p| p.what == Works::Planter) { let have: u16 = p.heaps.iter().map(|h| h.many).sum(); p.heaps = vec![heap(Stuff::Shroom, (have + 3).min(9))] }) }
     }
+}
+
+/// Metres from a turret in which a chest feeds it.
+const FEEDS: f32 = 12.0;
+/// Litres so few that nobody pours them.
+const LAST_DROP: f32 = 0.5;
+/// Metres one sees out of a window.
+const WINDOW_SHOWS: f32 = 40.0;
+/// Steps a stove stays warm after somebody cooked on it.
+const STOVE_STAYS: u64 = 60 * 90;
+
+/// A fire that somebody put up, and that is lit: it is put out before it is taken down.
+fn burns(p: &Placed) -> bool {
+    p.what == Works::Fire && p.on
 }
 
 /// What a turret shoots with.

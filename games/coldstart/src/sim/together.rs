@@ -164,6 +164,7 @@ impl Game {
         if let Some(name) = &k.name { return Some(Known { at: c, name: name.clone(), what: if c == super::fairground::AT { Place::Fair } else if k.land == Land::Kindling { Place::Home } else { Place::Settlement }, spot: k.people.first().map_or(self.hero.at, |p| p.at) }) }
         if let Some(h) = k.homes.iter().find(|h| h.tower && near((h.min + h.max) / 2.0, 30.0)) { return Some(Known { at: c, name: h.name.clone(), what: Place::Tower, spot: k.throne.unwrap_or(h.max) }) }
         if let Some((name, what, spot)) = self.worth_a_visit(c).filter(|w| near(w.2, 34.0)) { return Some(Known { at: c, name, what, spot }) }
+        if let Some(f) = k.finds.iter().find(|f| f.what.large() && near(f.at, 34.0)) { return Some(Known { at: c, name: f.what.facts().name.into(), what: Place::Odd, spot: f.at }) }
         if k.land.urban() { return None }
         let h = k.homes.first()?;
         use super::build::Sort as S;

@@ -118,6 +118,7 @@ impl Hosting {
         out.push(game.chart());
         out.push(Tell::Quests(game.quests.clone(), game.chapter));
         out.push(Tell::Events(game.events.clone()));
+        out.push(Tell::Encounters(game.encounters.clone()));
         out.push(Tell::Hearth(game.embers));
         out.push(Tell::Bout { now: game.bout, best: game.best_round });
         out.append(&mut game.pastimes_now());

@@ -52,6 +52,38 @@ impl Game {
         true
     }
 
+    /// Whether something can be worn or held there.
+    pub fn goes_in(i: &Item, s: Slot) -> bool {
+        matches!((i, s), (Item::Gun { .. }, Slot::Gun(_)) | (Item::Blade { .. }, Slot::Blade) | (Item::Plate { .. }, Slot::Plate) | (Item::Core { .. }, Slot::Core))
+    }
+
+    /// Puts something from one place into another: out of the bag into a place of its kind, one gun in
+    /// the other's place, or with `to` a place in the bag, off again. Whether that was possible.
+    pub fn put_item(&mut self, from: Slot, to: Slot) -> bool {
+        let Some(i) = self.worn(from).copied() else { return false };
+        match (from, to) {
+            (Slot::Bag(n), _) if Self::goes_in(&i, to) => self.wear(n, if let Slot::Gun(hand) = to { hand } else { 0 }),
+            (Slot::Gun(a), Slot::Gun(b)) if a != b => {
+                self.hero.life.guns.swap(usize::from(a), usize::from(b));
+                self.hero.arms.reload = None;
+            }
+            (Slot::Bag(_) | Slot::Blade, _) | (_, Slot::Gun(_) | Slot::Blade | Slot::Plate | Slot::Core) => return false,
+            (_, Slot::Bag(_)) => return self.take_off(from),
+        }
+        true
+    }
+
+    /// Takes off what is worn there, into the bag. The blade stays: there has to be something in hand.
+    pub fn take_off(&mut self, s: Slot) -> bool {
+        let l = &mut self.hero.life;
+        let old = match s { Slot::Gun(n) => l.guns.get_mut(usize::from(n)).and_then(Option::take), Slot::Plate => l.plate.take(), Slot::Core => l.core.take(), Slot::Blade | Slot::Bag(_) => None };
+        let Some(old) = old else { return false };
+        l.bag.items.push(old);
+        self.hero.dress();
+        self.hero.arms.reload = None;
+        true
+    }
+
     /// Throws something down, whether it is worn or in the bag. A blade one keeps: there has to be something.
     pub fn throw_down(&mut self, s: Slot) -> bool {
         if let Slot::Bag(n) = s {
@@ -59,14 +91,8 @@ impl Game {
             self.toss(n);
             return there;
         }
-        let l = &mut self.hero.life;
-        let old = match s { Slot::Gun(n) => l.guns.get_mut(usize::from(n)).and_then(Option::take), Slot::Plate => l.plate.take(), Slot::Core => l.core.take(), Slot::Blade | Slot::Bag(_) => None };
-        let Some(old) = old else { return false };
-        l.bag.items.push(old);
-        let last = l.bag.items.len() - 1;
-        self.hero.dress();
-        self.hero.arms.reload = None;
-        self.toss(last);
+        if !self.take_off(s) { return false }
+        self.toss(self.hero.life.bag.items.len() - 1);
         true
     }
 
