@@ -125,6 +125,8 @@ impl Game {
             (Deal::Step(_), Act::Waits) => if self.nearest(e.at).1 < FROM { e.n[1] = 35 + e.odd(4, 90) as i16; self.says(e, format!("{FIRST_BID} FOR WHAT IS UNDER THE CLOTH! IT IS WARM! IT MAY BE BREATHING! WHO BIDS?")); self.goes_to(e, Act::Begun) },
             (Deal::Used(who, _), Act::Begun) => {
                 let bid = next_bid(e);
+                // Nobody bids against themself.
+                if e.who == Some(who) { self.tell_one(who, Tell::Refund(vec![Heap { what: Stuff::Token, many: bid }])); return }
                 if let Some(was) = e.who { self.tell_one(was, Tell::Refund(vec![Heap { what: Stuff::Token, many: e.n[0] as u16 }])) }
                 (e.who, e.n[0], e.t, e.n[3]) = (Some(who), bid as i16, 0.0, 0);
                 self.sounds(Cue::Ding, e.at);

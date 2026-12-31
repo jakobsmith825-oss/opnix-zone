@@ -16,6 +16,9 @@ const GOOD: Ink = [134, 214, 120, 255];
 const COLD: Ink = [120, 190, 226, 255];
 const PLATE: Ink = [128, 172, 206, 255];
 
+/// What is said this near to what was said before, in metres, is said by the same one, and takes its place.
+const SAME_MOUTH: f32 = 1.5;
+
 struct Number { at: Vec3, words: String, ink: Ink, age: f32, size: i32, drift: f32 }
 struct Line { words: String, ink: Ink, age: f32, many: u32, what: Option<Loot> }
 struct Said { at: Vec3, words: String, age: f32, long: f32 }
@@ -166,7 +169,7 @@ impl Hud {
                 News::Learned(s, l) => self.toast(format!("{} {l}", s.name()), GOOD),
                 News::Level(l) => self.banner = Some((format!("LEVEL {l}"), "ONE PERK TO CHOOSE".into(), 0.0, AMBER)),
                 News::Hurt { from, amount, .. } => { let k = (amount * 0.5).clamp(2.0, 9.0) * o.part(Set::Shake); self.knock = Vec2::new(if (amount * 7.0) as i32 % 2 == 0 { k } else { -k }, k * 0.6); self.hurts.push((*from, 0.0)); self.red = (self.red + amount * 0.02).min(1.0) }
-                News::Speech { at, words } => { self.said.retain(|s| s.at.distance(*at) > 0.6); self.said.push(Said { at: *at, words: words.clone(), age: 0.0, long: 2.4 + words.len() as f32 * 0.055 }) }
+                News::Speech { at, words } => { self.said.retain(|s| s.at.distance(*at) > SAME_MOUTH); self.said.push(Said { at: *at, words: words.clone(), age: 0.0, long: 2.4 + words.len() as f32 * 0.055 }) }
                 News::Harm { at, amount, head, element, .. } => {
                     self.hit = (0.0, *head, false);
                     let share = o.part(Set::Shake);
