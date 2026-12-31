@@ -3,7 +3,7 @@
 
 use crate::props::{Motion, Props};
 use bevy::prelude::*;
-use oz_arcade::speaker::clip;
+use oz_arcade::{easel::Easel, speaker::clip};
 use oz_core::{
     kit::gun,
     model::{BlockModel, Paint},
@@ -100,6 +100,17 @@ pub const GAMES: &[Game] = &[
         serve: None,
         scene: starbreak,
         call: || clip(&starbreak::heard::SOUNDS[starbreak::heard::S::PULSE as usize]),
+    },
+    Game {
+        id: "ripcord",
+        title: "RIPCORD",
+        blurb: "A town that settles everything with spinning tops. Win parts from its people, build your own, make a name.",
+        players: "SOLO, OR UP TO 8 IN ONE TOWN ONLINE",
+        accent: [1.0, 0.42, 0.16],
+        play: ripcord::run,
+        serve: None,
+        scene: ripcord,
+        call: || clip(&ripcord::heard::SOUNDS[ripcord::heard::S::PERFECT as usize]),
     },
     Game {
         id: "hush",
@@ -273,6 +284,21 @@ fn starbreak(props: &mut Props, root: Entity) {
     props.commands.entity(foe).insert(Motion::Bob { base: 2.9, by: 0.2, speed: 0.9 });
     props.lamp(root, Vec3::new(1.2, 2.6, -0.4), Vec3::new(1.0, 0.70, 0.30), 120_000.0);
     props.lamp(root, Vec3::new(-0.6, 3.0, 2.4), Vec3::new(0.75, 0.90, 1.0), 260_000.0);
+}
+
+/// Two at a dish, and their tops about to meet.
+fn ripcord(props: &mut Props, root: Entity) {
+    props.model(root, &BlockModel::new().cylinder(Paint::Dark, [0.0, 0.05, 0.0], [5.9, 0.1, 5.9]), Transform::IDENTITY);
+    props.drawn(root, ripcord::scene::portrait, Transform::from_xyz(0.0, 0.1, 0.0).with_scale(Vec3::splat(0.62)));
+    // (Larger than life, to be seen from here.)
+    for (draw, x, z, turn) in [(ripcord::scene::top_portrait as fn(&mut Easel), -0.62, 0.35, 9.0), (ripcord::scene::foe_portrait, 0.62, -0.05, -8.0)] {
+        let top = props.drawn(root, draw, Transform::from_xyz(x, 0.52, z).with_scale(Vec3::splat(1.75)));
+        props.commands.entity(top).insert(Motion::Turn(Vec3::Y, turn));
+    }
+    props.lamp(root, Vec3::new(0.0, 3.4, 1.4), Vec3::new(1.0, 0.82, 0.62), 260_000.0);
+    props.lamp(root, Vec3::new(-2.3, 1.5, 1.9), Vec3::new(1.0, 0.42, 0.16), 90_000.0);
+    props.lamp(root, Vec3::new(2.3, 1.7, -1.3), Vec3::new(0.30, 0.65, 1.0), 120_000.0);
+    props.embers(root, 8, Vec3::new(1.0, 0.55, 0.2));
 }
 
 /// The well by candlelight: someone with a lamp, and something on its way up to them.

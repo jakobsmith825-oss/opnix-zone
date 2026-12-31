@@ -2,11 +2,12 @@
 //! each other with drums that come in as it gets hot.
 
 #[cfg(feature = "audio")]
-use crate::{easel::Easel, game::game, save::Settings, song::render};
+use crate::{game::game, song::render};
 use crate::{game::Noise, sfx::{Mix, space}, song::{Song, wav}};
 use std::collections::HashMap;
 #[cfg(feature = "audio")]
 use bevy::audio::{AudioSinkPlayback, PlaybackMode, Volume};
+use crate::{easel::Easel, save::Settings};
 use bevy::prelude::*;
 #[cfg(feature = "audio")]
 use std::sync::{Arc, Mutex};
@@ -164,6 +165,20 @@ fn load(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
     }
 }
 
+/// Writes down what is heard while a script films the game.
+fn note(speaker: Res<Speaker>, settings: Res<Settings>, easel: Res<Easel>, film: Option<ResMut<crate::film::Film>>) {
+    let Some(mut film) = film.filter(|f| f.rolling()) else { return };
+    for a in &speaker.queue {
+        let way = a.at.map_or(Vec3::ZERO, |p| p - easel.eye.translation);
+        let volume = a.volume * settings.get("sound") / (1.0 + (way.length() / speaker.carry.max(4.0)).powi(2));
+        film.heard(format_args!("sound {} {volume:.3} {:.3} {:.3}", a.sound, a.pitch, way.normalize_or_zero().dot(*easel.eye.right())));
+    }
+    for (n, h) in speaker.hums.iter().enumerate() {
+        film.heard(format_args!("hum {n} {:.3} {:.3}", h.0 * settings.get("ambience"), h.1));
+    }
+    film.heard(format_args!("song {} {:.3}", speaker.song, speaker.drive));
+}
+
 /// How loud everything is: silent while the player is elsewhere.
 #[cfg(feature = "audio")]
 fn awake(settings: &Settings, windows: &Query<&Window>) -> f32 {
@@ -171,7 +186,7 @@ fn awake(settings: &Settings, windows: &Query<&Window>) -> f32 {
 }
 
 #[cfg(feature = "audio")]
-fn play(mut commands: Commands, mut bank: ResMut<Bank>, mut sources: ResMut<Assets<AudioSource>>, mut speaker: ResMut<Speaker>, mut film: ResMut<crate::script::Film>, settings: Res<Settings>, easel: Res<Easel>, windows: Query<&Window>) {
+fn play(mut commands: Commands, mut bank: ResMut<Bank>, mut sources: ResMut<Assets<AudioSource>>, mut speaker: ResMut<Speaker>, settings: Res<Settings>, easel: Res<Easel>, windows: Query<&Window>) {
     let carry = speaker.carry.max(4.0);
     let level = settings.get("sound") * awake(&settings, &windows);
     for (n, bytes) in std::mem::take(&mut speaker.learnt) {
@@ -187,10 +202,6 @@ fn play(mut commands: Commands, mut bank: ResMut<Bank>, mut sources: ResMut<Asse
         let how = PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed: ask.pitch.clamp(0.3, 3.0), spatial: ask.at.is_some(), ..default() };
         // How loud is worked out above; the place only says from which side.
         let way = ask.at.map_or(Vec3::ZERO, |p| (p - easel.eye.translation).normalize_or_zero());
-        if film.on() && let Some(source) = sources.get(clip) {
-            let side = way.dot(*easel.eye.right());
-            film.heard(ask.sound, &source.bytes, [volume * (1.0 - side.max(0.0) * 0.6), volume * (1.0 + side.min(0.0) * 0.6)], how.speed);
-        }
         commands.spawn((AudioPlayer::new(clip.clone()), how, Transform::from_translation(easel.eye.translation + way)));
     }
 }
@@ -321,20 +332,25 @@ fn jukebox(
     }
 }
 
+/// When what was asked for is taken away.
+#[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
+struct Emptied;
+
 pub struct SpeakerPlugin;
 
 impl Plugin for SpeakerPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Speaker>();
+        app.init_resource::<Speaker>().add_systems(PostUpdate, note.before(Emptied));
+        app.configure_sets(PostUpdate, Emptied);
         #[cfg(feature = "audio")]
-        app.init_resource::<Jukebox>().add_systems(Startup, load).add_systems(PostUpdate, (play, hum, jukebox, audition, listen));
+        app.init_resource::<Jukebox>().add_systems(Startup, load).add_systems(PostUpdate, (play.in_set(Emptied), hum, jukebox, audition, listen));
         #[cfg(not(feature = "audio"))]
-        app.add_systems(PostUpdate, |mut speaker: ResMut<Speaker>| {
+        app.add_systems(PostUpdate, (|mut speaker: ResMut<Speaker>| {
             speaker.queue.clear();
             speaker.learnt.clear();
             speaker.songs.clear();
             speaker.trials = Default::default();
-        });
+        }).in_set(Emptied));
     }
 }
 
@@ -350,8 +366,17 @@ pub fn check(game: &crate::game::Game) {
         assert!(s.tune.iter().chain(s.other.iter().flat_map(|o| &o.1)).all(|t| t.len() == 8), "{}", s.name);
     }
     if let Some(dir) = std::env::var_os("SONGS") {
+        #[cfg(feature = "audio")]
+        for (kind, list, looped) in [("sound", game.sounds, false), ("hum", game.hums, true)] {
+            for (i, n) in list.iter().enumerate() {
+                let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{}-{kind}-{i}.wav", game.id)), made(n, looped));
+            }
+        }
         for (i, s) in game.songs.iter().enumerate() {
             let [tune, drive] = crate::song::render(s);
+            for (layer, s) in [("tune", &tune), ("drums", &drive)] {
+                let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{}-{layer}-{i}.wav", game.id)), crate::song::wav(s, 2));
+            }
             let both: Vec<f32> = tune.iter().zip(&drive).map(|(a, b)| (a + b) * 0.6).collect();
             let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{}-{i}.wav", game.id)), crate::song::wav(&both, 2));
         }

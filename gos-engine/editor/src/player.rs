@@ -107,6 +107,7 @@ fn game(p: &Project) -> &'static Game {
         tagline: stay(p.about.tagline.to_uppercase()),
         port: PORT,
         version: VERSION,
+        endless: false,
         most: p.about.most.clamp(1, 8) as usize,
         accent: light(p.about.accent),
         deeds: Box::leak(deeds.into_boxed_slice()),

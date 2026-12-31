@@ -5,8 +5,11 @@
 //! A game started by itself uses the same code; it then has no shelf to go back to.
 
 pub mod curtain;
+pub mod fit;
 pub mod frame;
 pub mod outside;
+#[cfg(feature = "profile")]
+pub mod profile;
 pub mod shared;
 pub mod typeface;
 

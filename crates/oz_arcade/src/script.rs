@@ -2,10 +2,9 @@
 //! `OZ_SCRIPT="wait 1; key Enter; shot title" OZ_SHOTS=dir reflex`. One frame is a thirtieth of
 //! a second here however long it takes to draw. A game adds words of its own with [`Words`].
 //!
-//! `film name` keeps every picture from then on until `cut`, in a folder of that name, with a
-//! list beside them ([`Film`]) of what was heard and where the pointer was: all a trailer needs.
+//! `film name` keeps every picture from then on until `cut`, and what was heard ([`crate::film`]).
 
-use crate::{easel::Easel, options, room::Room, save::Settings, shell::Shell};
+use crate::{easel::Easel, film::Film, options, room::Room, save::Settings, shell::Shell};
 use bevy::{
     input::{
         InputSystems,
@@ -25,43 +24,6 @@ use std::{collections::VecDeque, path::PathBuf, time::Duration};
 /// A game's own words for scripts.
 #[derive(Resource, Default)]
 pub struct Words(pub Vec<(&'static str, fn(&mut World, &[f32]))>);
-
-/// What is being filmed: `00001.ppm` and so on, and `film.txt`, a line for each thing that
-/// happened. `sound FRAME NUMBER LEFT RIGHT PITCH` is a sound from `sound_NUMBER.wav`, and
-/// `pointer FRAME X Y DOWN` where the mouse was.
-#[derive(Resource, Default)]
-pub struct Film {
-    dir: Option<PathBuf>,
-    frame: u32,
-    list: String,
-}
-
-impl Film {
-    /// Whether it is running.
-    pub fn on(&self) -> bool {
-        self.dir.is_some()
-    }
-    /// A sound is heard; `wav` is what it is.
-    pub fn heard(&mut self, sound: usize, wav: &[u8], [left, right]: [f32; 2], pitch: f32) {
-        let Some(dir) = &self.dir else { return };
-        let file = dir.join(format!("sound_{sound}.wav"));
-        if !file.exists() && let Err(e) = std::fs::write(&file, wav) {
-            error!("{}: {e}", file.display());
-        }
-        self.list += &format!("sound {} {sound} {left:.3} {right:.3} {pitch:.3}\n", self.frame);
-    }
-    fn begin(&mut self, dir: PathBuf) {
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            error!("{}: {e}", dir.display());
-        }
-        *self = Self { dir: Some(dir), ..Self::default() };
-    }
-    fn cut(&mut self) {
-        if let Some(dir) = self.dir.take() && let Err(e) = std::fs::write(dir.join("film.txt"), &self.list) {
-            error!("{}: {e}", dir.display());
-        }
-    }
-}
 
 #[derive(Resource)]
 struct Script {
@@ -85,13 +47,14 @@ struct Script {
 }
 
 pub fn install(app: &mut App) {
-    app.init_resource::<Words>().init_resource::<Film>();
+    app.init_resource::<Words>();
     let Ok(script) = std::env::var("OZ_SCRIPT") else { return };
     let steps = script.split(';').map(|s| s.split_whitespace().map(String::from).collect::<Vec<_>>()).filter(|s| !s.is_empty()).collect();
     let dir = std::env::var_os("OZ_SHOTS").map_or_else(|| PathBuf::from("."), PathBuf::from);
     // (Nobody is looking at the window, but the frames still have to come.)
     app.insert_resource(bevy::winit::WinitSettings { focused_mode: bevy::winit::UpdateMode::Continuous, unfocused_mode: bevy::winit::UpdateMode::Continuous });
     let step = if std::env::var_os("OZ_REAL").is_some() { TimeUpdateStrategy::Automatic } else { TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 30.0)) };
+    crate::film::install(app);
     app.insert_resource(Script { steps, wait: 5, held: Vec::new(), buttons: Vec::new(), lift: Vec::new(), glide: (Vec2::ZERO, 0), dir, monkey: (0, 1), pad: None, bench: None, hand: None, pointer: Vec2::ZERO, typing: VecDeque::new(), ctrl: None })
         .insert_resource(step)
         .add_systems(PreUpdate, play.after(InputSystems).before(crate::controls::read).before(bevy::ui::UiSystems::Focus));
@@ -103,7 +66,8 @@ fn play(world: &mut World) {
 
 fn step(world: &mut World, script: &mut Script) {
     // Drawing is most of the work, and long waits have nobody to look at them.
-    let draw = script.wait < 8 || script.bench.is_some() || world.resource::<Film>().on();
+    let filming = world.resource::<Film>().rolling();
+    let draw = script.wait < 8 || script.bench.is_some() || filming;
     for mut camera in world.query::<&mut Camera>().iter_mut(world) {
         if camera.is_active != draw {
             camera.is_active = draw;
@@ -127,7 +91,10 @@ fn step(world: &mut World, script: &mut Script) {
     if script.wait.is_multiple_of(2) && let Some(c) = script.typing.pop_front() {
         strike(world, if c == '|' { Key::Enter } else { Key::Character(c.to_string().into()) });
     }
-    roll(world, script);
+    if filming {
+        world.resource_scope(|world, mut film: Mut<Film>| film.frame(&mut world.commands()));
+        world.flush();
+    }
     // What was pressed comes up again.
     for i in (0..script.held.len()).rev() {
         script.held[i].1 = script.held[i].1.saturating_sub(1);
@@ -246,11 +213,6 @@ fn step(world: &mut World, script: &mut Script) {
             script.buttons.iter_mut().for_each(|b| b.1 = b.1.min(1));
             script.wait = 2;
         }
-        "film" => {
-            let dir = script.dir.join(word(1));
-            world.resource_mut::<Film>().begin(dir);
-        }
-        "cut" => world.resource_mut::<Film>().cut(),
         // `look 200 0 1`: so many pixels in so long.
         "look" => {
             let n = (number(3) * 30.0).max(1.0);
@@ -323,6 +285,15 @@ fn step(world: &mut World, script: &mut Script) {
             photograph(world, script.dir.join(format!("{}.ppm", word(1))));
             script.wait = 4;
         }
+        "film" => world.resource_mut::<Film>().roll(&script.dir, word(1)),
+        "cut" => {
+            world.resource_mut::<Film>().cut();
+            script.wait = 4;
+        }
+        // `caption 90 GET READY / NOW`: how large, and one or more lines of words.
+        "caption" => world.resource_mut::<Film>().say(step.get(2..).unwrap_or_default().join(" "), number(1)),
+        // `slow 0.3`: time in the game goes that much slower.
+        "slow" => world.resource_mut::<Time<Virtual>>().set_relative_speed(number(1).clamp(0.02, 8.0)),
         other => match world.resource::<Words>().0.iter().find(|w| w.0 == other).map(|w| w.1) {
             Some(f) => {
                 let numbers: Vec<f32> = (1..step.len()).map(number).collect();
@@ -344,17 +315,6 @@ fn photograph(world: &mut World, path: PathBuf) {
             error!("{}: {e}", path.display());
         }
     });
-}
-
-/// The next picture of the film, if one is made.
-fn roll(world: &mut World, script: &Script) {
-    let mut film = world.resource_mut::<Film>();
-    let Some(dir) = film.dir.clone() else { return };
-    film.frame += 1;
-    let frame = film.frame;
-    let (at, down) = (script.pointer, !script.buttons.is_empty() as u8);
-    film.list += &format!("pointer {frame} {:.1} {:.1} {down}\n", at.x, at.y);
-    photograph(world, dir.join(format!("{frame:05}.ppm")));
 }
 
 fn window(world: &mut World) -> Entity {

@@ -25,6 +25,7 @@ pub mod clipboard;
 pub mod controls;
 pub mod easel;
 pub mod face;
+pub mod film;
 pub mod game;
 pub mod hud;
 pub mod options;

@@ -305,5 +305,6 @@ Holding the right stick down is SHIFT: a click with it held chooses one more thi
 ## Filming it
 
 `oz_arcade::script` plays scripts for pictures (`OZ_SCRIPT`, `OZ_SHOTS`, `OZ_SIZE`). `film a` writes
-every picture from there on into the folder `a`, thirty a second whatever the machine can do, with
-a `film.txt` that says when which sound was heard; `cut` ends it.
+every picture from there on to `a.rgb`, three bytes a pixel and thirty pictures a second whatever
+the machine can do, with an `a.txt` that says frame by frame what was heard; `cut` ends it, and
+`caption` puts words over it (`oz_arcade::film`).
