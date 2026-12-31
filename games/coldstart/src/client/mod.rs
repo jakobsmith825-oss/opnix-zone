@@ -18,17 +18,20 @@ mod icons;
 pub mod options;
 mod pages;
 mod pastimes;
+mod poses;
 mod props;
 mod quick;
 pub mod saves;
 mod scene;
 mod shapes;
+mod sheet;
 mod signs;
 mod sky;
 mod smithy;
 #[cfg(feature = "audio")]
 mod sound;
 mod touch;
+mod treads;
 mod turntable;
 mod ui;
 
@@ -829,7 +832,7 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
             News::Fired { who, from, to, gun, silent } => {
                 let g = gun.build();
                 let mine = *who == game.me;
-                let from = if mine { feel.muzzle } else { *from };
+                let from = if mine { feel.muzzle } else { cast.muzzles.get(who).copied().unwrap_or(*from) };
                 fx.tracer(from, *to, g.element, if g.stats.pellets > 1 { 0.6 } else { 1.0 });
                 if !silent {
                     // One's own is so near that it would turn the snow white.

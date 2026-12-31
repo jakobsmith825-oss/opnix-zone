@@ -1,12 +1,12 @@
 //! Everybody and everything that moves or has been changed: asked for anew every frame, from what the
 //! rules say of them.
 
-use super::{Play, finds, pastimes, easel::{Easel, key}, fx::Fx, props, scene::{Beam, Shine}, sky::Eye};
+use super::{Play, finds, pastimes, easel::{Easel, key}, fx::Fx, poses::{self, Falls, Grips, Hands, Held, Moves, Swing}, props, sheet, treads::{Goes, Tread}, scene::{Beam, Shine}, sky::Eye};
 use crate::{
-    data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, lore::Scene, recipes::Works, stuff::{Element, Rare, Stuff}},
+    data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, guns::{Gun, GunKind, GunSeed, Maker}, fits::Worked, lore::Scene, rig, recipes::Works, stuff::{Element, Rare, Stuff}},
     sim::{
         Game, body::flat, shown, car::{Car, Lies}, chunk::{CarKind, Job}, director::{Event, Stage},
-        arrive::Comes, foe::{Foe, Mood, Side, turn}, game::{EMOTES_FROM, Mate, Pose, ShotKind}, loot::Loot, world::{CHUNK, chunk_of, train},
+        arrive::Comes, foe::{Foe, Mood, Side, turn}, game::{EMOTES_FROM, Mate, News, Pose, ShotKind, Whose}, loot::Loot, world::{CHUNK, chunk_of, train},
     },
 };
 use bevy::prelude::*;
@@ -75,9 +75,133 @@ pub struct Cast {
     by_road: HashMap<u32, (Event, f32)>,
     /// What came one's way, as it is shown.
     pub(super) meets: HashMap<u32, super::encounters::Shown>,
+    /// Everybody on two legs, from one frame to the next.
+    people: HashMap<u64, Walker>,
+    /// How each gun is held.
+    grips: HashMap<GunSeed, (Gun, Grips)>,
+    /// Where the muzzle is of whoever aims, for what comes out of it.
+    pub(super) muzzles: HashMap<u8, Vec3>,
+    /// Which shots have been seen leaving a hand.
+    thrown: std::collections::HashSet<u32>,
+    sheets: Vec<sheet::Motion>,
     /// Where the ice broke, how long what went through is, and when.
     holes: HashMap<u32, (Vec3, f32, f32)>,
 }
+
+/// What is remembered of how somebody on two legs moves.
+#[derive(Clone, Copy, Default)]
+struct Walker {
+    tread: Tread,
+    /// Eased: how much one runs, is crouched, aims, guards; how far what one holds is drawn; how much one was just kicked.
+    runs: f32,
+    low: f32,
+    aim: f32,
+    guard: f32,
+    drawn: f32,
+    kick: f32,
+    pitch: f32,
+    heads: Vec2,
+    /// What is in the hands, to know when it is something else.
+    holds: u64,
+    /// Seconds since the last shot, and where that went.
+    fired: Option<(f32, Vec3)>,
+    /// Seconds since something was thrown.
+    threw: Option<f32>,
+    /// What sort of thing one does, how one held oneself, and how much of that is still seen.
+    does: u8,
+    last: Stance,
+    from: Stance,
+    fades: f32,
+    /// How one stood when one fell, and which way that goes.
+    fell: Option<(Stance, Falls)>,
+    /// How far down through the air one has come since, and how fast.
+    drops: (f32, f32),
+    /// How far one is with helping, and with being helped, and how much one does.
+    helps: f32,
+    raised: f32,
+    seen: f32,
+}
+
+/// How soon each of these follows, in shares a second.
+const RUNS_IN: f32 = 7.0;
+const CROUCHES: f32 = 11.0;
+const AIMS: f32 = 15.0;
+const GUARDS: f32 = 20.0;
+const KICKS: f32 = 13.0;
+/// Seconds somebody keeps a gun up after a shot, to draw what one holds, and to throw.
+const STAYS_UP: f32 = 1.2;
+const DRAWS_IN: f32 = 0.28;
+const THROWS_IN: f32 = 0.75;
+/// What share of a throw is over when the thing leaves the hand.
+const LEAVES_HAND: f32 = 0.52;
+/// Seconds from one sort of doing to another.
+const FADES: f32 = 0.22;
+/// Seconds getting up takes to be seen, after somebody is up.
+const GETS_UP: f32 = 0.9;
+/// Metres beyond which nobody sees what a foot stands on.
+const FEET_SEEN: f32 = 38.0;
+/// Metres a second squared at which the dead fall, and seconds for which they are remembered.
+const FALL: f32 = 15.0;
+const FORGOTTEN: f32 = 3.0;
+
+/// `Pose::doing` for what is done with the hands, if somebody says so: between those of a fight and [`EMOTES_FROM`].
+pub const THROWS: u8 = 5;
+pub const EATS: u8 = 6;
+pub const MENDS: u8 = 7;
+/// Seconds the last two take.
+const EATS_IN: f32 = 0.9;
+
+fn ease(v: &mut f32, to: f32, fast: f32, dt: f32) { *v += (to - *v) * (1.0 - (-fast * dt).exp()) }
+
+/// Whoever helps, whoever is helped, and how far they are with it. THE ONE PLACE that decides this: whatever the
+/// rules come to say of it belongs here, and everybody sees the same.
+fn helped(game: &Game) -> Option<(u8, u8, f32)> {
+    use crate::sim::deeds::Thing;
+    if game.hero.down.is_some() {
+        if game.hero.getting_up <= 0.0 { return None }
+        let by = game.mates.iter().filter(|m| !m.down && m.at.distance(game.hero.at) < 3.4).min_by(|a, b| a.at.distance(game.hero.at).total_cmp(&b.at.distance(game.hero.at)))?;
+        return Some((by.id, game.me, game.hero.getting_up));
+    }
+    if game.hero.hold <= 0.2 { return None }
+    let Some(Thing::Raise(who)) = game.prompt().map(|p| p.what) else { return None };
+    Some((game.me, who, (game.hero.hold / 3.2).min(1.0)))
+}
+
+impl Walker {
+    /// Goes on, and says how it goes. `legs` is how long they are next to those of somebody of 1.8 metres.
+    #[allow(clippy::too_many_arguments)]
+    fn goes(&mut self, game: &Game, g: &Gait, size: f32, legs: f32, home: [Vec2; 2], aloft: bool, drags: f32, near: bool, dt: f32, now: f32) -> Moves {
+        let strafes = poses::strafes(self.heads);
+        let w = Goes { at: g.at, yaw: g.yaw + strafes, legs, home, aloft, drags, borne: Vec3::ZERO };
+        // Up a stair, but not onto what is higher than a knee.
+        if near { self.tread.goes(&w, |p| game.places.support(p + Vec3::Y * 0.05, 0.03, 0.42 * legs), dt) } else { self.tread.goes(&w, |_| g.at.y, dt) }
+        ease(&mut self.runs, self.tread.runs(legs), RUNS_IN, dt);
+        self.heads = self.tread.heads(g.yaw);
+        self.seen = now;
+        Moves { tread: self.tread, soles: poses::soles(&self.tread, g.at, g.yaw, size), runs: self.runs, low: self.low, heads: self.heads, pitch: self.pitch, strafes, dodges: None, now }
+    }
+    /// From one sort of doing to another by way of what lies between.
+    fn fades(&mut self, does: u8, mut s: Stance, dt: f32) -> Stance {
+        if self.does != does { (self.does, self.from, self.fades) = (does, self.last, 1.0); if does == UPRIGHT { self.drawn = 0.0 } }
+        self.fades = (self.fades - dt / FADES).max(0.0);
+        if self.fades > 0.0 { s = self.from.toward(&s, smooth(1.0 - self.fades)) }
+        self.last = s;
+        s
+    }
+    /// Whoever is dead in the air comes down.
+    fn drops(&mut self, at: Vec3, floor: f32, dt: f32) -> f32 {
+        let high = (at.y - self.drops.0 - floor).max(0.0);
+        if high > 0.02 { self.drops.1 += FALL * dt; self.drops.0 += (self.drops.1 * dt).min(high) } else { self.drops.1 = 0.0 }
+        self.drops.0
+    }
+}
+/// The sorts of doing there are, as far as going over from one to another is concerned.
+const UPRIGHT: u8 = 0;
+const LIES_DOWN: u8 = 1;
+const CRAWLS: u8 = 2;
+const RESTS: u8 = 3;
+const HELPS: u8 = 4;
+const EMOTES_ON: u8 = 5;
 
 impl Gait {
     /// How fast the feet go, in metres a second.
@@ -171,7 +295,7 @@ fn comes_up(fx: &mut Fx, f: &Foe, k: f32, dt: f32) {
 }
 
 /// How one on two legs holds itself, for what it is doing.
-fn foe_stance(f: &Foe, g: &Gait, now: f32) -> Stance {
+fn foe_stance(f: &Foe, now: f32) -> Stance {
     let id = f.id as f32;
     let t = f.t;
     let kind = f.kind;
@@ -217,10 +341,8 @@ fn foe_stance(f: &Foe, g: &Gait, now: f32) -> Stance {
     }
     if kind == Kind::Postmaster { s = s.set(ARM_L, 0.55, 0.2, 0.0).set(FORE_L, 1.0, 0.0, 0.0) }
     if kind == Kind::Warden { s = s.set(ARM_L, 0.95, 0.35, 0.0).set(FORE_L, 0.35, 0.0, 0.0).set(ARM_R, 0.5, 0.0, 0.1).set(FORE_R, 0.7, 0.0, 0.0) }
-    s = stride(g.phase, g.steps(), s, if armed || f.awake() { 0.25 } else { 0.7 });
     if kind.facts().build == Build::Crawl {
-        let p = g.phase * 1.2;
-        s = Stance::default().set(HIPS, -1.36, 0.0, 0.06 * p.sin()).set(CHEST, 0.42, 0.0, 0.0).set(HEAD, 0.85, 0.12 * sway, 0.1).set(ARM_L, 2.3 + 0.55 * p.sin(), 0.0, -0.3).set(ARM_R, 2.3 - 0.55 * p.sin(), 0.0, 0.3).set(FORE_L, 0.3 - 0.4 * p.cos(), 0.0, 0.0).set(FORE_R, 0.3 + 0.4 * p.cos(), 0.0, 0.0);
+        s = Stance::default().set(HIPS, -1.36, 0.0, 0.0).set(CHEST, 0.42, 0.0, 0.0).set(HEAD, 0.85, 0.12 * sway, 0.1).set(ARM_L, 2.3, 0.0, -0.3).set(ARM_R, 2.3, 0.0, 0.3).set(FORE_L, 0.3, 0.0, 0.0).set(FORE_R, 0.3, 0.0, 0.0);
         s.up = Vec3::new(0.0, -0.78, 0.45);
     }
     let a = f.attack();
@@ -267,20 +389,13 @@ fn foe_stance(f: &Foe, g: &Gait, now: f32) -> Stance {
         }
         Mood::Look => s.turns[HEAD] *= bend(0.0, (now * 1.7 + id).sin() * 0.8, 0.0),
         Mood::Dead => {
-            if f.side == Side::Friend { return s.toward(&bodies::slumps(), smooth(t * 2.0)) }
-            // Backward or on its face; then the springs give.
-            let face = f.id.is_multiple_of(3);
-            let k = smooth(((t - 0.05) * 2.1).clamp(0.0, 1.0)).powi(2);
-            let mut down = bodies::lies().set(ARM_L, 0.4, 0.0, -1.0).set(ARM_R, -0.2, 0.0, 0.8).set(LEG_L, 0.25, 0.0, -0.2).set(SHIN_L, -0.7, 0.0, 0.0).set(HEAD, 0.2, 0.7, 0.0);
-            if face { down = down.set(HIPS, -PI / 2.0, 0.0, 0.0).set(HEAD, 0.1, 1.1, 0.0) }
-            s = s.toward(&down, k);
+            // How it falls is seen to by whoever knows how it stood.
         }
         _ => {}
     }
     s
 }
 
-/// The same for what is not built like a man.
 /// A machine that waits for somebody to be thirsty: everything tucked in.
 fn folded(s: Stance) -> Stance {
     let mut s = s.set(ARM_L, 0.0, 0.0, 0.0).set(ARM_R, 0.0, 0.0, 0.0).set(FORE_L, 0.0, 0.0, 0.0).set(FORE_R, 0.0, 0.0, 0.0).set(LEG_L, 1.5, 0.0, 0.0).set(LEG_R, 1.5, 0.0, 0.0).set(SHIN_L, -3.0, 0.0, 0.0).set(SHIN_R, -3.0, 0.0, 0.0);
@@ -288,6 +403,7 @@ fn folded(s: Stance) -> Stance {
     s
 }
 
+/// The same for what is not built like a man.
 fn odd_stance(f: &Foe, g: &Gait, now: f32, n: usize) -> Stance {
     let mut s = Stance::default();
     let (p, a) = (g.phase, (g.steps() / 4.0).min(1.0));
@@ -348,45 +464,193 @@ fn odd_stance(f: &Foe, g: &Gait, now: f32, n: usize) -> Stance {
     s
 }
 
+/// In a car, hands before one.
+fn seated() -> Stance { bodies::sits().set(ARM_L, 1.1, 0.1, 0.0).set(ARM_R, 1.1, -0.1, 0.0).set(FORE_L, 0.3, 0.0, 0.0).set(FORE_R, 0.3, 0.0, 0.0) }
+
+/// Where a lamp hangs on a chest: on the left, under the shoulder.
+const LAMP: Vec3 = Vec3::new(-0.145, 0.405, -0.172);
+
 /// On a bike: astride, leaning to the bars, or holding on to who does.
 fn rides(drives: bool) -> Stance {
     let s = bodies::sits().set(LEG_L, 1.15, 0.0, -0.34).set(LEG_R, 1.15, 0.0, 0.34).set(SHIN_L, -1.5, 0.0, 0.0).set(SHIN_R, -1.5, 0.0, 0.0);
     if drives { s.set(CHEST, -0.30, 0.0, 0.0).set(HEAD, 0.26, 0.0, 0.0).set(ARM_L, 1.25, 0.0, -0.22).set(ARM_R, 1.25, 0.0, 0.22).set(FORE_L, 0.25, 0.0, 0.0).set(FORE_R, 0.25, 0.0, 0.0) } else { s.set(CHEST, -0.12, 0.0, 0.0).set(ARM_L, 0.8, 0.0, -0.1).set(ARM_R, 0.8, 0.0, 0.1) }
 }
 
-/// How somebody holds themself who is played by another.
-fn mate_stance(p: &Pose, g: &Gait, now: f32) -> Stance {
-    if p.doing >= EMOTES_FROM && p.down.is_none() { return pastimes::emote_stance(p.doing, p.t) }
-    if p.seat.is_some() { return bodies::sits().set(ARM_L, 1.1, 0.1, 0.0).set(ARM_R, 1.1, -0.1, 0.0).set(FORE_L, 0.3, 0.0, 0.0).set(FORE_R, 0.3, 0.0, 0.0) }
-    if p.resting { return bodies::lies() }
-    if p.down.is_some() { return bodies::slumps().set(ARM_R, 1.4 + 0.2 * (now * 3.0).sin(), 0.0, 0.2) }
-    let mut s = bodies::stands().set(HEAD, p.pitch * 0.7, 0.0, 0.0);
-    let up = p.pitch * 0.9;
-    match (p.gun.is_some() && p.doing != 1, p.doing) {
-        (_, 1) => {
-            let k = (p.t * 3.2).clamp(0.0, 1.0);
-            let side = if p.blow.is_multiple_of(2) { 1.0 } else { -1.0 };
-            let a = s.set(ARM_R, 2.4, -0.5 * side, 0.7 * side).set(FORE_R, 0.7, 0.0, 0.0).set(CHEST, 0.1, -0.6 * side, 0.0);
-            let b = s.set(ARM_R, 0.8, 0.9 * side, 0.0).set(FORE_R, 0.1, 0.0, 0.0).set(CHEST, -0.25, 0.7 * side, 0.0);
-            s = if k < 0.5 { s.toward(&a, smooth(k * 2.0)) } else { a.toward(&b, smooth((k - 0.5) * 2.0)) };
-        }
-        (_, 3) => s = s.set(ARM_R, 1.5, 0.5, 0.5).set(FORE_R, 0.9, 0.0, 0.0).set(ARM_L, 1.2, -0.3, 0.0).set(FORE_L, 0.8, 0.0, 0.0),
-        (true, _) => {
-            let k = 0.75 + 0.25 * p.aim;
-            s = s.set(ARM_R, 1.45 * k + up, -0.1, 0.0).set(FORE_R, 0.25, 0.0, 0.0).set(ARM_L, 1.35 * k + up, 0.62, 0.0).set(FORE_L, 0.25, 0.0, 0.0);
-            if p.doing == 4 { s = s.set(ARM_L, 0.9 + 0.3 * (p.t * 7.0).sin(), 0.3, 0.0).set(FORE_L, 1.1, 0.0, 0.0) }
-        }
-        _ => s = s.set(ARM_R, 0.5, 0.0, 0.1).set(FORE_R, 0.7, 0.0, 0.0),
-    }
-    s = stride(g.phase, g.steps(), s, if p.gun.is_some() { 0.12 } else { 0.7 });
-    if p.crouch && g.pace < 4.0 {
-        s.up.y -= 0.36;
-        for (l, k) in [(LEG_L, SHIN_L), (LEG_R, SHIN_R)] { s.turns[l] *= bend(0.95, 0.0, 0.0); s.turns[k] *= bend(-1.55, 0.0, 0.0) }
-        s.turns[CHEST] *= bend(-0.25, 0.0, 0.0);
-    }
-    if p.doing == 2 { s.up.y -= 0.3; s.turns[HIPS] = bend(-0.5, 0.0, 0.0) }
-    s
+/// The gun such a one carries: always the same for the same one.
+fn carried_gun(f: &Foe) -> GunSeed {
+    let kinds = [GunKind::Lever, GunKind::Rifle, GunKind::Shotgun, GunKind::Double];
+    GunSeed { seed: f.id.wrapping_mul(0x9e37_79b9), maker: Maker::ALL[f.id as usize % Maker::ALL.len()], kind: kinds[f.id as usize / 3 % kinds.len()], rare: Rare::Plain, level: 1, worked: Worked::NOT }
 }
+
+/// One of those on two legs, alive: what it does with its trunk and arms on top of how it goes, and its feet where they stand.
+#[allow(clippy::too_many_arguments)]
+fn foe_goes(w: &mut Walker, b: &Body, game: &Game, f: &Foe, g: &Gait, grips: Option<&Grips>, size: f32, near: bool, dt: f32, now: f32) -> Held {
+    let kind = f.kind;
+    let whole = b.size * size;
+    let legs = rig::long(b, rig::Limb::FootL) * size / LEG;
+    let base = foe_stance(f, now);
+    let fast = if f.mood == Mood::Act { SNAPS } else { EASES };
+    let base = if w.seen == 0.0 { base } else { w.last.toward(&base, 1.0 - (-fast * dt).exp()) };
+    w.last = base;
+    let only = |stance: Stance| Held { stance, thing: None, palms: [None; 2], mag: poses::Mag::In };
+    if kind.facts().build == Build::Crawl {
+        let m = w.goes(game, g, whole, 0.8 * size, poses::PALMS, false, 0.4, near, dt, now);
+        let mut s = poses::crawls(b, &m.soles, m.tread.phase, now + f.id as f32);
+        if matches!(f.mood, Mood::Wind | Mood::Act) { for l in [CHEST, HEAD, ARM_R, FORE_R, ARM_L, FORE_L] { s.turns[l] = s.turns[l].slerp(base.turns[l], 0.8) } }
+        return only(s);
+    }
+    // Some hang, fold up, stand on a pole or whirl round: they are as they are.
+    let whirls = matches!(f.attack().map(|a| a.how), Some(How::Blink(_))) && f.mood == Mood::Wind;
+    let own = f.climbs() || whirls || !f.awake() && matches!(kind, Kind::Vendor | Kind::Ballerina);
+    let leaps = f.mood == Mood::Act && matches!(f.attack().map(|a| a.how), Some(How::Lunge(_)));
+    let shambles = if matches!(kind, Kind::Husk | Kind::Screamer) { 0.75 } else { 0.0 };
+    let home = if grips.is_some() || matches!(kind, Kind::Champion | Kind::Doorman | Kind::Warden) { poses::BRACED } else { poses::EASY };
+    let m = w.goes(game, g, whole, legs, home, leaps, shambles, near, dt, now);
+    if own { return only(base) }
+    if let Some(gun) = grips {
+        let to = f.aim - g.at;
+        let up = if f.awake() { (to.y - 1.4 * whole).atan2(to.xz().length().max(0.5)).clamp(-0.9, 0.9) } else { 0.0 };
+        ease(&mut w.pitch, up, AIMS, dt);
+        ease(&mut w.aim, f32::from(u8::from(f.awake() && (w.runs < 0.6 || matches!(f.mood, Mood::Wind | Mood::Act)))), AIMS, dt);
+        if f.mood == Mood::Act && f.t < dt * 1.5 { w.kick = 1.0 }
+        w.kick *= (-KICKS * dt).exp();
+        let mut h = poses::upright(b, &Moves { pitch: w.pitch, ..m }, &Hands::Gun { gun, aim: w.aim, reload: None, kick: w.kick, to: None, drawn: 1.0 });
+        if f.mood == Mood::Stagger { h.stance.turns[HEAD] *= bend(0.3, 0.0, 0.3) }
+        w.last = h.stance;
+        return h;
+    }
+    let c = poses::carries(&m);
+    let mut s = base;
+    s.up += c.up;
+    s.turns[HIPS] = c.turns[HIPS] * s.turns[HIPS];
+    s.turns[CHEST] = s.turns[CHEST] * c.turns[CHEST];
+    let arms = if matches!(f.mood, Mood::Wind | Mood::Act | Mood::Rest) { 0.0 } else if f.awake() && w.runs < 0.5 { 0.3 } else { 0.8 };
+    for l in [ARM_L, ARM_R, FORE_L, FORE_R] { s.turns[l] *= Quat::IDENTITY.slerp(c.turns[l], arms) }
+    if f.mood == Mood::Wind && matches!(f.attack().map(|a| a.how), Some(How::Lunge(_))) { s.up.y -= 0.10 * smooth((f.t * 3.0).min(1.0)) }
+    // It is thrown back and catches itself: the knees give.
+    if f.mood == Mood::Stagger { s.up.y -= 0.10 * (-f.t * 3.0).exp() }
+    poses::stands_on(b, &mut s, &m.soles);
+    only(s)
+}
+
+/// How long the legs of somebody of 1.8 metres are, from the hip to the ankle.
+const LEG: f32 = 0.84;
+
+/// The same of one that is dead: it falls the way it was hit, and lies on the ground there.
+#[allow(clippy::too_many_arguments)]
+fn foe_falls(w: &mut Walker, b: &Body, f: &Foe, g: &Gait, way: Vec3, hit: f32, now: f32) -> Stance {
+    w.seen = now;
+    if f.kind.facts().build == Build::Crawl {
+        // It is down there already: only what held it up gives.
+        let k = smooth((f.t * 2.4).min(1.0));
+        let mut s = w.fell.get_or_insert((w.last, Falls::Front)).0;
+        s = s.toward(&poses::crawls(b, &Moves::stands(&poses::PALMS, 0.0).soles, 0.25, 0.0), k);
+        s.turns[HEAD] *= bend(-0.55 * k, 0.0, 0.5 * k);
+        poses::above_ground(b, &mut s);
+        return s;
+    }
+    let (from, falls) = *w.fell.get_or_insert_with(|| {
+        // From before it goes on its back, from behind on its face; and if nobody knows, one or the other.
+        let ahead = Quat::from_rotation_y(g.yaw) * Vec3::NEG_Z;
+        let from = way.dot(ahead);
+        (w.last, if hit > 0.02 && from.abs() > 0.3 { if from < 0.0 { Falls::Back } else { Falls::Front } } else if f.id.is_multiple_of(3) { Falls::Front } else { Falls::Back })
+    });
+    if f.side == Side::Friend { return poses::slumped(b, &from, f.t) }
+    poses::falls(b, &from, falls, if f.id.is_multiple_of(2) { 1.0 } else { -1.0 }, f.t, b.deep())
+}
+
+/// Somebody who plays, on their own feet or down. `help` is who gets them up or whom they get up, seen from them:
+/// where that one is and which way they look, whether they are the one who helps, and how far that is.
+#[allow(clippy::too_many_arguments)]
+fn mate_goes(w: &mut Walker, b: &Body, game: &Game, p: &Pose, g: &Gait, grips: Option<&Grips>, help: Option<(bool, f32)>, dt: f32, now: f32) -> Held {
+    let only = |stance: Stance| Held { stance, thing: None, palms: [None; 2], mag: poses::Mag::In };
+    let near = true;
+    if p.resting {
+        let s = poses::sleeps(b, now);
+        w.seen = now;
+        return only(w.fades(RESTS, s, dt));
+    }
+    let raising = match help { Some((false, k)) => Some(k), _ => None };
+    if p.down.is_some() || w.raised > 0.0 {
+        let clasps = poses::clasp(w.raised);
+        if p.down.is_some() {
+            if g.pace > 0.25 {
+                let m = w.goes(game, g, 1.0, 0.8, poses::PALMS, false, 0.4, near, dt, now);
+                let s = poses::crawls(b, &m.soles, m.tread.phase, now);
+                return only(w.fades(CRAWLS, s, dt));
+            }
+            ease(&mut w.helps, f32::from(u8::from(raising.is_some())), 8.0, dt);
+            // Under way they come up a little with every bit of it, and all the way at the end.
+            ease(&mut w.raised, raising.map_or(0.0, |k| k * 0.55), 9.0, dt);
+            w.seen = now;
+            let s = if w.raised > 0.01 { poses::raised(b, now, Some(clasps), w.raised) } else { poses::down(b, now, Some((clasps, w.helps))) };
+            return only(w.fades(LIES_DOWN, s, dt));
+        }
+        w.raised += dt / GETS_UP;
+        w.seen = now;
+        let s = poses::raised(b, now, None, w.raised.min(1.0));
+        if w.raised < 1.0 && g.pace < 1.5 { return only(w.fades(LIES_DOWN, s, dt)) }
+        (w.raised, w.helps) = (0.0, 0.0);
+    }
+    if let Some((true, k)) = help {
+        ease(&mut w.helps, 1.0, 8.0, dt);
+        ease(&mut w.raised, 0.0, 9.0, dt);
+        let k = k * 0.55;
+        let (hand, shoulder) = poses::from_beside(k);
+        w.seen = now;
+        let s = poses::helps(b, now, hand, shoulder, w.helps, k);
+        return only(w.fades(HELPS, s, dt));
+    }
+    if p.doing < EMOTES_FROM { w.helps = 0.0 }
+    let aloft = p.vel.y.abs() > 0.6 && g.at.y - game.places.support(g.at, 0.25, 0.3) > 0.22;
+    ease(&mut w.low, f32::from(u8::from(p.crouch && !aloft)), CROUCHES, dt);
+    // Where one looks is never late: the muzzle goes with it.
+    w.pitch = p.pitch;
+    if p.doing >= EMOTES_FROM {
+        let home = poses::EASY;
+        let m = w.goes(game, g, 1.0, 1.0, home, false, 0.0, near, dt, now);
+        let _ = m;
+        return only(w.fades(EMOTES_ON, pastimes::emote_stance(p.doing, p.t), dt));
+    }
+    let striking = matches!(p.doing, 1 | 3);
+    let blade = p.blade.filter(|_| striking || p.gun.is_none());
+    let gun = grips.filter(|_| blade.is_none() && p.gun.is_some());
+    let holds = key((p.gun.filter(|_| gun.is_some()), blade));
+    if w.holds != holds { w.holds = holds; w.drawn = if striking { 1.0 } else { 0.0 } }
+    w.drawn = (w.drawn + dt / DRAWS_IN).min(1.0);
+    if let Some(t) = &mut w.fired { t.0 += dt; if t.0 > STAYS_UP { w.fired = None } }
+    if let Some(t) = &mut w.threw { *t += dt; if *t > THROWS_IN { w.threw = None } }
+    w.kick *= (-KICKS * dt).exp();
+    ease(&mut w.aim, if w.fired.is_some() { 1.0 } else if p.doing == 2 { 0.0 } else { p.aim }, if w.fired.is_some() { 60.0 } else { AIMS }, dt);
+    ease(&mut w.guard, f32::from(u8::from(p.doing == 3)), GUARDS, dt);
+    let home = if gun.is_some() || striking { poses::BRACED } else { poses::EASY };
+    let m = w.goes(game, g, 1.0, 1.0, home, aloft, 0.0, near, dt, now);
+    let throws = if p.doing == THROWS { Some(p.t / THROWS_IN) } else { w.threw.map(|t| t / THROWS_IN) };
+    let hands = if let Some(k) = throws { Hands::Throws(k.min(1.0)) }
+        else if p.doing == EATS { Hands::Eats((p.t / EATS_IN).min(1.0)) }
+        else if p.doing == MENDS { Hands::Mends((p.t / EATS_IN).min(1.0)) }
+        else if let Some(gun) = gun {
+            let to = w.fired.map(|(_, to)| Quat::from_rotation_y(-g.yaw) * (to - g.at)).filter(|to| to.length() > 2.5);
+            // After a shot it stays on what was hit, unless one looks elsewhere by now.
+            let to = to.filter(|to| (to.normalize() - Quat::from_rotation_x(p.pitch) * Vec3::NEG_Z).length() < 0.25);
+            Hands::Gun { gun, aim: w.aim, reload: (p.doing == 4).then_some(p.t / gun.reload), kick: w.kick, to, drawn: w.drawn }
+        }
+        else if let Some(seed) = blade {
+            let blow = (p.doing == 1).then(|| {
+                let heavy = p.blow >= HEAVY;
+                let made = seed.build();
+                let (blow, wind, rest) = made.blow(usize::from(p.blow % HEAVY), heavy, 1.0);
+                Swing { path: blow.path, t: p.t, wind, rest, heavy }
+            });
+            Hands::Blade { kind: seed.kind, blow, guard: w.guard, drawn: w.drawn }
+        }
+        else { Hands::Free };
+    let mut h = poses::upright(b, &Moves { dodges: (p.doing == 2).then_some(p.t / crate::sim::body::DODGE), ..m }, &hands);
+    h.stance = w.fades(UPRIGHT, h.stance, dt);
+    h
+}
+/// From here on the number of a blow in a [`Pose`] is that of a heavy one.
+const HEAVY: u8 = 100;
 
 /// Puts a body down, limb by limb.
 #[allow(clippy::too_many_arguments)]
@@ -417,7 +681,7 @@ impl Cast {
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: ResMut<Cast>, mut easel: ResMut<Easel>, mut fx: ResMut<Fx>, mut meshes: ResMut<Assets<Mesh>>) {
-    let Play { game: Some(game), shines, film, rolling, limbs: drawn, between, beams, outside, .. } = &mut *play else { cast.gaits.clear(); return };
+    let Play { game: Some(game), shines, film, rolling, limbs: drawn, between, beams, outside, news: play_news, .. } = &mut *play else { cast.gaits.clear(); return };
     let game: &Game = game;
     let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
     let seed = Some(game.places.world.seed);
@@ -449,15 +713,41 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let (way, hit) = cast.flinch.get(&f.id).copied().unwrap_or((Vec3::Z, 0.0));
         let lean = if facts.great { 0.06 } else { 0.24 };
         let thrown = Quat::from_axis_angle(Vec3::Y.cross(way).normalize_or(Vec3::X), hit * lean);
-        let root = Transform { translation: at + shakes + Vec3::new(way.x, 0.0, way.z) * hit * 0.09, rotation: thrown * Quat::from_rotation_y(g.yaw) * Quat::from_rotation_z(g.bank()), scale: Vec3::new(1.0 + 0.10 * hit, 1.0 - 0.07 * hit, 1.0 + 0.10 * hit) * size };
+        let dead = f.mood == Mood::Dead;
+        let mut lies = Quat::IDENTITY;
+        if dead && facts.build != Build::Flyer {
+            // What died in a leap comes down, and what lies on a slope lies along it.
+            let w = cast.people.entry(who).or_default();
+            let floor = game.places.support(f.at, 0.15, 0.3);
+            at.y -= w.drops(f.at, floor, dt);
+            if facts.build != Build::Tripod {
+                let along = Quat::from_rotation_y(g.yaw) * Vec3::NEG_Z * (facts.tall * 0.4);
+                let rise = game.places.ground(f.at.x + along.x, f.at.z + along.z) - game.places.ground(f.at.x - along.x, f.at.z - along.z);
+                if floor - game.places.ground(f.at.x, f.at.z) < 0.05 { lies = Quat::from_rotation_x(rise.atan2(facts.tall * 0.8).clamp(-0.7, 0.7) * smooth((f.t * 1.4).min(1.0))) }
+            }
+        }
+        let root = Transform { translation: at + shakes + Vec3::new(way.x, 0.0, way.z) * hit * 0.09, rotation: thrown * Quat::from_rotation_y(g.yaw) * lies * Quat::from_rotation_z(if dead { 0.0 } else { g.bank() }), scale: Vec3::new(1.0 + 0.10 * hit, 1.0 - 0.07 * hit, 1.0 + 0.10 * hit) * size };
         let two = bodies::walks_on_two(f.kind);
-        let mut stance = if two { foe_stance(f, &g, now) } else { odd_stance(f, &g, now, b.limbs.len()) };
+        let mut stance = if two { Stance::default() } else { odd_stance(f, &g, now, b.limbs.len()) };
+        let mut held: Option<(GunSeed, Held)> = None;
+        if two {
+            let w = cast.people.entry(who).or_default();
+            if dead { stance = foe_falls(w, b, f, &g, way, hit, now) } else {
+                let armed = person || f.kind == Kind::Rustler;
+                let seed = armed.then(|| carried_gun(f));
+                if let Some(s) = seed { cast.grips.entry(s).or_insert_with(|| { let g = s.build(); let at = Grips::of(&g); (g, at) }); }
+                let grips = seed.and_then(|s| cast.grips.get(&s)).map(|g| &g.1);
+                let h = foe_goes(w, b, game, f, &g, grips, size, near(f.at, FEET_SEEN), dt, now);
+                stance = h.stance;
+                held = seed.map(|s| (s, h));
+            }
+        }
         if f.comes == Comes::Ground && let Some(k) = f.coming() {
             if two { stance = climbing(stance, k, now + f.id as f32) }
             comes_up(&mut fx, f, k, dt);
         }
         // From one thing to the next by way of what lies between. What whirls is let be.
-        if facts.build != Build::Flyer {
+        if facts.build != Build::Flyer && !two {
             let fast = if f.mood == Mood::Act { SNAPS } else { EASES };
             stance = match cast.held.get(&who) { Some(s) => s.toward(&stance, 1.0 - (-fast * dt).exp()), None => stance };
             cast.held.insert(who, stance);
@@ -468,13 +758,8 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
             // What is seen is what can be hit.
             drawn.insert(f.id, shown::pieces(f.kind, b, &placed, (root.translation, root.rotation, root.scale)));
         }
-        let limb = |n: usize, off: Vec3| placed.get(n).map_or(root.translation, |(p, q)| root.transform_point(*p + *q * (off * b.size)));
-        let turned = |n: usize| root.rotation * placed.get(n).map_or(Quat::IDENTITY, |p| p.1);
         // What it carries.
-        if person || f.kind == Kind::Rustler {
-            let long = |r: f32| BlockModel::new().cube(Paint::Gunmetal, [0.0, 0.0, -0.12], [0.05, 0.09, 0.5]).cube(Paint::Oak, [0.0, -0.05, 0.2], [0.05, 0.12, 0.24]).cylinder(Paint::Steel, [0.0, 0.02, -0.48], [0.03, r, 0.03]).rotated([90.0, 0.0, 0.0]).cube(Paint::Dark, [0.0, -0.12, -0.08], [0.04, 0.14, 0.07]);
-            easel.put(meshes, key((who, "gun")), key("a rifle"), Transform { translation: limb(FORE_R, Vec3::new(0.0, -0.32, -0.04)), rotation: turned(FORE_R) * Quat::from_rotation_x(-PI / 2.0), scale: Vec3::splat(b.size) }, || long(0.34));
-        }
+        if let Some((seed, h)) = &held && let Some((gun, _)) = cast.grips.get(seed) { sheet::gun_drawn(easel, meshes, who, gun, h, root) }
         if !f.alive() && f.kind.has(Habit::GoesUp) && f.t < 1.3 { let k = f.t / 1.3; shines.push(Shine { at: f.at + Vec3::Y * 0.5, rgb: [0.55, 1.0, 0.2], power: 2.6 * k * (0.5 + 0.5 * (now * (14.0 + 40.0 * k)).sin()), reach: 10.0 }); fx.smoke(f.at + Vec3::Y * 0.3, 0.25, 1.0, dt * 22.0) }
         if !f.alive() { continue }
         let head = f.head().0 + (g.at - f.at);
@@ -554,10 +839,34 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
     // ---- Those who play ----
     // Whoever is played is there as well, when they are looked at from outside.
     let me = (film.shows_me || *outside).then(|| Mate { id: game.me, name: String::new(), paint: game.hero.life.paint, level: 0, pose: game.pose(), at: game.hero.at, down: false, stories: false, back_to_back: false, since: 0.0 });
+    let help = helped(game);
+    for n in play_news.iter() {
+        // A shot is seen in the arms of whoever fired it.
+        if let News::Fired { who, to, .. } = n && let Some(w) = cast.people.get_mut(&key(("mate", *who))) { w.fired = Some((0.0, *to)); w.kick = 1.0; w.aim = w.aim.max(0.8) }
+    }
+    for s in game.shots.iter().filter(|s| matches!(s.kind, ShotKind::Thrown(_))) {
+        if let Whose::Hero(by) = s.whose && cast.thrown.insert(s.id) && let Some(w) = cast.people.get_mut(&key(("mate", by))) { w.threw = Some(THROWS_IN * LEAVES_HAND) }
+    }
+    if game.shots.is_empty() { cast.thrown.clear() }
+    cast.people.retain(|_, w| now - w.seen < FORGOTTEN);
+    cast.muzzles.clear();
+    let mates: Vec<(u8, Vec3, f32)> = game.mates.iter().chain(&me).map(|m| (m.id, m.at, m.pose.yaw)).chain((me.is_none()).then_some((game.me, game.hero.at, game.hero.yaw))).collect();
     for m in game.mates.iter().chain(&me) {
         let who = key(("mate", m.id));
         let looks = key(("mate", m.paint, m.id));
-        let g = cast.goes(who, m.at, m.pose.yaw, 2.9, dt, now);
+        let mut g = cast.goes(who, m.at, m.pose.yaw, 2.9, dt, now);
+        // Whoever gets somebody up is beside them, where their hands are; and nowhere else, for nobody's arms are longer.
+        let mut role = None;
+        if let Some((by, whom, k)) = help && m.pose.seat.is_none() {
+            if whom == m.id { role = Some((false, k)) }
+            if by == m.id && let Some((_, at, yaw)) = mates.iter().find(|o| o.0 == whom) {
+                role = Some((true, k));
+                let on = cast.people.get(&who).map_or(0.0, |w| w.helps);
+                let to = *at + Quat::from_rotation_y(*yaw) * poses::BESIDE;
+                g.at = g.at.lerp(Vec3::new(to.x, g.at.y, to.z), smooth(on));
+                g.yaw += turn(g.yaw, yaw + poses::BESIDE_YAW) * smooth(on);
+            }
+        }
         cast.bodies.entry(looks).or_insert_with(|| bodies::person(m.paint, u32::from(m.id) * 2 + 1));
         let (mut at, mut yaw, mut sits) = (g.at, g.yaw, None);
         let mut bike = None;
@@ -567,19 +876,41 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         if here < 1.0 { fx.mote(at + Vec3::Y * 0.9, [1.0, 0.72, 0.36], dt * 60.0) }
         let bank = if m.pose.seat.is_some() { 0.0 } else { g.bank() };
         let root = Transform::from_translation(at).with_rotation(sits.unwrap_or(Quat::from_rotation_y(yaw) * Quat::from_rotation_z(bank))).with_scale(Vec3::splat(0.4 + 0.6 * smooth(here)));
-        let to = match bike { Some(seat) if m.pose.down.is_none() => rides(seat == 0), _ => mate_stance(&m.pose, &g, now) };
-        let stance = cast.eased(who, to, if m.pose.doing == 1 { SNAPS } else { EASES }, dt);
+        let mut stance = Stance::default();
+        let mut held = None;
+        if m.pose.seat.is_some() {
+            // How one sits, and gets in and out, is seen to elsewhere.
+            stance = cast.eased(who, match bike { Some(seat) if m.pose.down.is_none() => rides(seat == 0), _ => seated() }, EASES, dt);
+            if let Some(w) = cast.people.get_mut(&who) { *w = Walker { last: stance, seen: now, ..Walker::default() } }
+        } else {
+            cast.held.remove(&who);
+            if let Some(s) = m.pose.gun { cast.grips.entry(s).or_insert_with(|| { let g = s.build(); let at = Grips::of(&g); (g, at) }); }
+            let grips = m.pose.gun.and_then(|s| cast.grips.get(&s)).map(|g| &g.1);
+            let h = mate_goes(cast.people.entry(who).or_default(), &cast.bodies[&looks], game, &m.pose, &g, grips, role, dt, now);
+            stance.clone_from(&h.stance);
+            held = Some(h);
+        }
         let b = &cast.bodies[&looks];
-        let placed = body(easel, meshes, b, who, looks, root, &stance);
-        let (hand, turned) = (root.transform_point(placed[FORE_R].0 + placed[FORE_R].1 * Vec3::new(0.0, -0.3, -0.03)), root.rotation * placed[FORE_R].1);
-        if m.pose.seat.is_none() && m.pose.down.is_none() && !m.pose.resting && m.pose.doing < EMOTES_FROM {
-            let striking = matches!(m.pose.doing, 1 | 3);
-            if let (Some(gun), false) = (m.pose.gun, striking) {
-                easel.put(meshes, key((who, "hand")), key(("gun", gun)), Transform { translation: hand, rotation: turned * Quat::from_rotation_x(-PI / 2.0 - 0.1), scale: Vec3::splat(0.9) }, || props::gun(&gun.build()));
-            } else if let Some(blade) = m.pose.blade {
-                easel.put(meshes, key((who, "hand")), key(("blade", blade.kind, blade.rare)), Transform { translation: hand, rotation: turned * Quat::from_rotation_x(-PI / 2.0), scale: Vec3::ONE }, || props::blade(blade.kind, blade.rare));
+        body(easel, meshes, b, who, looks, root, &stance);
+        if let Some(h) = &held && let Some((place, size)) = h.thing {
+            let w = cast.people.get(&who).copied().unwrap_or_default();
+            let throws = w.threw.is_some() || matches!(m.pose.doing, THROWS | EATS);
+            let blade = m.pose.blade.filter(|_| matches!(m.pose.doing, 1 | 3) || m.pose.gun.is_none());
+            if throws {
+                let what = if m.pose.doing == EATS { Stuff::Tin } else { Stuff::Pipebomb };
+                easel.put(meshes, key((who, "hand")), key(("stuff", what)), Transform { translation: root.transform_point(place.at + place.turn * Vec3::NEG_Y * 0.07), rotation: root.rotation * place.turn, scale: root.scale * size }, || props::stuff(what));
+            } else if let Some(blade) = blade {
+                easel.put(meshes, key((who, "hand")), key(("blade", blade.kind, blade.rare)), Transform { translation: root.transform_point(place.at), rotation: root.rotation * place.turn, scale: root.scale * size }, || props::blade(blade.kind, blade.rare));
+            } else if let Some((gun, grips)) = m.pose.gun.and_then(|s| cast.grips.get(&s)) {
+                sheet::gun_drawn(easel, meshes, who, gun, h, root);
+                if w.aim > 0.75 { cast.muzzles.insert(m.id, root.transform_point(place.out(grips.muzzle * size))); }
             }
         }
+        // The lamp hangs on the chest, and its light comes from there.
+        let (chest, turned) = b.at(&stance, CHEST);
+        let lamp = Transform { translation: root.transform_point(chest + turned * LAMP), rotation: root.rotation * turned, scale: root.scale };
+        easel.put(meshes, key((who, "lamp")), key("a lamp on a strap"), lamp, || BlockModel::new().cube(Paint::Dark, [0.0; 3], [0.075, 0.075, 0.05]).cylinder(Paint::Steel, [0.0, 0.0, -0.032], [0.066, 0.022, 0.066]).rotated([90.0, 0.0, 0.0]));
+        if m.pose.lamp { easel.light(meshes, key((who, "lit")), key("a lit lens"), lamp, || BlockModel::new().cylinder(Paint::Glow, [0.0, 0.0, -0.047], [0.05, 0.012, 0.05]).rotated([90.0, 0.0, 0.0])) }
         if m.pose.ember { shines.push(Shine { at: at + Vec3::Y * 1.2, rgb: [1.0, 0.55, 0.18], power: 1.5, reach: 16.0 }); fx.mote(at + Vec3::Y, [1.0, 0.6, 0.2], dt * 12.0) }
         if m.pose.hot { let n = fx.due(dt * 30.0); fx.sparks(at + Vec3::Y * 0.9, Vec3::Y, n, [1.0, 0.5, 0.15], 1.6) }
         if m.pose.lamp { let d = crate::sim::body::look(m.pose.yaw, m.pose.pitch - 0.12); shines.push(Shine { at: at + Vec3::Y * 1.7 + d * 2.4, rgb: [1.0, 0.86, 0.66], power: 0.45, reach: 11.0 }) }
@@ -831,6 +1162,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
     let gaits = &cast.gaits;
     cast.held.retain(|who, _| gaits.contains_key(who));
     if cast.doors.len() > 600 { cast.doors.clear() }
+    sheet::draw(&mut play, easel, meshes, &mut cast.sheets);
 }
 
 #[allow(clippy::too_many_arguments)]

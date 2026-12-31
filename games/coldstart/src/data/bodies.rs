@@ -34,6 +34,9 @@ pub mod man {
     pub const SHIN_L: usize = 8;
     pub const LEG_R: usize = 9;
     pub const SHIN_R: usize = 10;
+    /// From the ankle down: a sole lies flat on what it stands on, however the shin leans.
+    pub const FOOT_L: usize = 11;
+    pub const FOOT_R: usize = 12;
 }
 use man::*;
 
@@ -83,6 +86,20 @@ impl Body {
         }
         out
     }
+    /// Where one limb is, and how it is turned: what [`Body::place`] says of it, without asking for all the others.
+    pub fn at(&self, s: &Stance, limb: usize) -> (Vec3, Quat) {
+        let l = &self.limbs[limb];
+        let turn = s.turns[limb.min(LIMBS - 1)];
+        match l.on { None => ((l.at + s.up) * self.size, turn), Some(p) => { let (at, q) = self.at(s, p); (at + q * (l.at * self.size), q * turn) } }
+    }
+    /// How far it reaches ahead of its spine and behind it, in metres: hips and chest of one on two legs, with what they wear.
+    pub fn deep(&self) -> (f32, f32) {
+        let mut ends = (0.0_f32, 0.0_f32);
+        for l in [HIPS, CHEST] {
+            for p in self.limbs[l].model.parts.iter().filter(|p| p.size.min_element() > 0.02).flat_map(oz_core::model::part_points) { ends = (ends.0.max(-p.z), ends.1.max(p.z)) }
+        }
+        (ends.0 * self.size, ends.1 * self.size)
+    }
     /// The whole of it in one, held like that: for those who never move again.
     pub fn still(&self, s: &Stance) -> BlockModel {
         let mut m = BlockModel::new();
@@ -108,6 +125,10 @@ fn b() -> BlockModel {
     BlockModel::new()
 }
 
+/// Metres from the knee to the ankle, and from there to the sole, of somebody of 1.8 metres.
+pub const ANKLE: f32 = 0.40;
+pub const SOLE: f32 = 0.07;
+
 /// The common frame: hips, chest, head, arms and legs of plain blocks, old and patched.
 pub(super) fn frame(w: &Suit, size: f32) -> Body {
     let (d, t) = (w.broad, w.thick);
@@ -120,12 +141,15 @@ pub(super) fn frame(w: &Suit, size: f32) -> Body {
     for side in [-1.0_f32, 1.0] {
         let arm = limbs.len();
         limbs.push(Limb { on: Some(CHEST), at: Vec3::new(sh * side, 0.38, 0.0), model: b().cube(w.shell, [0.02 * side, 0.0, 0.0], [0.13 * t, 0.14 * t, 0.15 * t]).cylinder(w.joint, [0.0, -0.17, 0.0], [0.075 * t, 0.26, 0.075 * t]).cube(w.shell, [0.0, -0.15, 0.0], [0.092 * t, 0.15, 0.1 * t]) });
-        limbs.push(Limb { on: Some(arm), at: Vec3::new(0.0, -0.31, 0.0), model: b().shard(w.joint, [0.0, 0.0, 0.0], [0.10 * t, 0.10 * t, 0.10 * t]).cube(w.shell, [0.0, -0.13, 0.0], [0.085 * t, 0.2, 0.095 * t]).cube(w.joint, [0.0, -0.265, 0.0], [0.07 * t, 0.08, 0.10 * t]).cube(w.joint, [0.02 * side, -0.32, -0.025], [0.025, 0.08, 0.03]).cube(w.joint, [-0.02 * side, -0.32, 0.02], [0.025, 0.08, 0.03]) });
+        limbs.push(Limb { on: Some(arm), at: Vec3::new(0.0, -0.31, 0.0), model: b().shard(w.joint, [0.0, 0.0, 0.0], [0.10 * t, 0.10 * t, 0.10 * t]).cube(w.shell, [0.0, -0.13, 0.0], [0.085 * t, 0.2, 0.095 * t]).cube(w.joint, [0.0, -0.265, 0.0], [0.07 * t, 0.08, 0.10 * t]).cube(w.joint, [0.0, -0.318, -0.018 * t], [0.062 * t, 0.05, 0.066 * t]).cube(w.joint, [-0.026 * side * t, -0.272, -0.055 * t], [0.024, 0.056, 0.026]) });
     }
     for side in [-1.0_f32, 1.0] {
         let leg = limbs.len();
         limbs.push(Limb { on: Some(HIPS), at: Vec3::new(0.105 * d * side, -0.02, 0.0), model: b().cylinder(w.joint, [0.0, -0.2, 0.0], [0.09 * t, 0.42, 0.09 * t]).cube(w.shell, [0.0, -0.21, -0.005], [0.12 * t, 0.26, 0.13 * t]) });
-        limbs.push(Limb { on: Some(leg), at: Vec3::new(0.0, -0.44, 0.0), model: b().shard(w.joint, [0.0, 0.0, 0.0], [0.13 * t, 0.12, 0.13 * t]).cylinder(w.joint, [0.0, -0.2, 0.0], [0.065 * t, 0.36, 0.065 * t]).cube(w.shell, [0.0, -0.2, -0.01], [0.10 * t, 0.24, 0.11 * t]).cube(w.trim, [0.0, -0.435, -0.035], [0.11 * t, 0.07, 0.25]) });
+        limbs.push(Limb { on: Some(leg), at: Vec3::new(0.0, -0.44, 0.0), model: b().shard(w.joint, [0.0, 0.0, 0.0], [0.13 * t, 0.12, 0.13 * t]).cylinder(w.joint, [0.0, -0.2, 0.0], [0.065 * t, 0.36, 0.065 * t]).cube(w.shell, [0.0, -0.2, -0.01], [0.10 * t, 0.24, 0.11 * t])});
+    }
+    for shin in [SHIN_L, SHIN_R] {
+        limbs.push(Limb { on: Some(shin), at: Vec3::new(0.0, -ANKLE, 0.0), model: b().cube(w.trim, [0.0, -0.036, -0.005], [0.11 * t, 0.068, 0.17]).cube(w.trim, [0.0, -0.043, -0.12], [0.102 * t, 0.046, 0.07]) });
     }
     Body { limbs, size }
 }
@@ -156,7 +180,7 @@ pub fn person(paint: u8, look: u32) -> Body {
     let mut n = frame(&Suit { shell: Paint::Bone, trim: cloth, joint: Paint::Iron, eye: Paint::Glow, broad: 1.0, thick: 1.0 }, 1.0);
     // A face that means it: two eyes and a mouth, on glass.
     n.limbs[HEAD].model = b().cube(Paint::Cream, [0.0, 0.14, 0.01], [0.24, 0.24, 0.22]).cube(Paint::Iron, [0.0, 0.02, 0.0], [0.13, 0.05, 0.13]).cube(Paint::Dark, [0.0, 0.14, -0.105], [0.20, 0.17, 0.02]).cube(Paint::Glow, [-0.045, 0.165, -0.117], [0.028, 0.045, 0.008]).cube(Paint::Glow, [0.045, 0.165, -0.117], [0.028, 0.045, 0.008]).cube(Paint::Glow, [0.0, 0.095, -0.117], [0.075, 0.012, 0.008]).cylinder(Paint::Iron, [0.125, 0.14, 0.0], [0.05, 0.07, 0.05]);
-    add(&mut n, CHEST, b().cube(cloth, [0.0, 0.24, 0.0], [0.46, 0.44, 0.29]).cube(Paint::Walnut, [0.0, 0.03, 0.0], [0.47, 0.05, 0.30]));
+    add(&mut n, CHEST, b().cube(cloth, [0.0, 0.24, 0.0], [0.434, 0.44, 0.274]).cube(Paint::Walnut, [0.0, 0.03, 0.0], [0.446, 0.05, 0.286]));
     for a in [ARM_L, ARM_R] { add(&mut n, a, b().cube(cloth, [0.0, -0.11, 0.0], [0.125, 0.25, 0.13])) }
     add(&mut n, LEG_L, b().cube(Paint::Navy, [0.0, -0.2, 0.0], [0.14, 0.38, 0.15]));
     add(&mut n, LEG_R, b().cube(Paint::Navy, [0.0, -0.2, 0.0], [0.14, 0.38, 0.15]));
@@ -294,7 +318,7 @@ pub fn of(kind: Kind, look: u32) -> Body {
             add(&mut n, HEAD, b().cube(e, [if look.is_multiple_of(2) { -0.042 } else { 0.042 }, 0.155, -0.134], [0.022, 0.018, 0.006]));
             add(&mut n, CHEST, match look % 4 { 0 => b().cube(P::Rust, [0.12, 0.3, -0.12], [0.14, 0.2, 0.03]).segment(P::Copper, [0.05, 0.1, -0.1], [0.12, 0.3, -0.14], 0.025), 1 => b().cube(P::Rose, [0.0, 0.22, 0.0], [0.45, 0.34, 0.28]).cube(P::Dark, [-0.1, 0.2, -0.142], [0.12, 0.16, 0.01]), 2 => b().cube(P::Petrol, [0.0, 0.2, 0.0], [0.44, 0.42, 0.28]).cube(P::Cream, [0.0, 0.32, -0.145], [0.08, 0.2, 0.01]), _ => b().segment(P::Copper, [-0.1, 0.05, -0.1], [0.1, 0.3, -0.15], 0.03).segment(P::Red, [0.06, 0.05, -0.1], [-0.12, 0.24, -0.14], 0.018) });
             if look % 4 == 2 { n.limbs[FORE_L].model = b().segment(P::Copper, [0.0, 0.0, 0.0], [0.03, -0.14, 0.02], 0.02).segment(P::Copper, [0.0, 0.0, 0.0], [-0.02, -0.1, 0.0], 0.02) }
-            if kind == Kind::Crawler { for l in [LEG_L, SHIN_L, LEG_R, SHIN_R] { n.limbs[l].model = b() } add(&mut n, HIPS, b().segment(P::Copper, [0.05, 0.0, 0.0], [0.09, -0.3, 0.05], 0.03).segment(P::Red, [-0.05, 0.0, 0.0], [-0.03, -0.38, 0.03], 0.02).segment(P::Copper, [0.0, 0.0, 0.0], [0.02, -0.26, -0.04], 0.03)) }
+            if kind == Kind::Crawler { for l in [LEG_L, SHIN_L, LEG_R, SHIN_R, FOOT_L, FOOT_R] { n.limbs[l].model = b() } add(&mut n, HIPS, b().segment(P::Copper, [0.05, 0.0, 0.0], [0.09, -0.3, 0.05], 0.03).segment(P::Red, [-0.05, 0.0, 0.0], [-0.03, -0.38, 0.03], 0.02).segment(P::Copper, [0.0, 0.0, 0.0], [0.02, -0.26, -0.04], 0.03)) }
             n
         }
         Kind::Runner => {
