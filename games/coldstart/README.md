@@ -55,7 +55,8 @@ cargo run --release -p coldstart
   ask for it; hold a find up for everybody to see; hand things and rounds over; pick
   each other up; ride in one car; travel to whoever is far off.
 * **Cars and dirt bikes** want an engine, tyres, a battery and fuel, and are driven from the seat
-  or from behind.
+  or from behind. Engines and horns of others are heard from where they are, and the train blows
+  its horn for whoever is ahead of it.
 * **Skills grow by doing**, with perks to choose, and things to read that say what happened here.
 
 ## Getting about
@@ -101,6 +102,8 @@ time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n
 To play it from the start as anybody does, use `COLDSTART_SHOW=title` with keys, for instance
 `COLDSTART_KEYS='WAIT*8,ENTER,WAIT*8,ENTER,WAIT*8,UP,WAIT*4,ENTER,WAIT*50,LOOK*25,W*70,E'`. `*` holds a key for
 that many frames, `LOOK` and `BACK` turn right and left, and `COLDSTART_SEED=44` picks the new world.
+`COLDSTART_BOT=7` then lets a bot play on by itself, the number being its luck; `tools/playtest/record.sh` films it
+and finds what flickers. Buttons can be held together: `W+LSHIFT+MOUSE2*20`.
 `tests/loose.rs` plays too: it runs into everything in many worlds, and nobody may get stuck or end up
 inside a wall, and what is seen must be hard.
 
@@ -110,6 +113,11 @@ that no part is lost, won, or worth more off a gun than on it.
 Whatever puts somebody or something into the world goes through `Game::comes_in` or `comes_by`, never
 straight through `spawn`; `tests/arrivals.rs` walks about by day and by night and fails when anything
 comes to be where somebody can see it. `tests/tale.rs` plays the long story from the first call to the last.
+
+What friends do to each other is in `tests/friends.rs`, with up to four in one world and no line between
+them, and in `tests/party.rs`, over a real line that loses some of it. What somebody lets go of (`Ask::Store`,
+`Hand`, `Leave`, `Toss`) comes back to them as `Tell::Back` when it finds no place; `Tell::Give` is only for
+what was found, because perks make that more.
 
 The trailer is made here too: `games/coldstart/trailer.sh <folder>` has the game play every shot of it
 (`src/client/film.rs`: cameras, lamps and who does what), writes down each picture and what is heard

@@ -20,6 +20,8 @@ struct Number { at: Vec3, words: String, ink: Ink, age: f32, size: i32, drift: f
 struct Line { words: String, ink: Ink, age: f32, many: u32, what: Option<Loot> }
 struct Said { at: Vec3, words: String, age: f32, long: f32 }
 
+/// How long it is calm before the next thing is told.
+const CALM_FOR: f32 = 0.5;
 /// Seconds something of the long story stays: as long as it takes to be said, and to be read.
 fn tale_seconds(words: &str) -> f32 {
     3.6 + words.len() as f32 * 0.052
@@ -46,6 +48,8 @@ pub struct Hud {
     red: f32,
     shown: (f32, f32),
     lesson: Option<(usize, f32)>,
+    /// Seconds since something large was written across the screen: one thing is told after another.
+    calm: f32,
     /// Those met for the first time, and for how long the first of them has been introduced.
     met: Vec<Kind>,
     met_for: f32,
@@ -81,7 +85,7 @@ const FLAME: [&str; 9] = ["...#...", "...##..", "..###..", ".##o##.", ".#ooo##",
 
 /// What is told once, and the text of it.
 #[rustfmt::skip]
-const LESSONS: [&str; 23] = [
+const LESSONS: [&str; 24] = [
     "{walk} WALKS, {look} LOOKS. {run} RUNS WHILE YOU HAVE THE BREATH FOR IT.",
     "{use} OPENS, TAKES AND SPEAKS. LOOK INTO EVERYTHING.",
     "{fire} FIRES. ROUNDS ARE FEW: {aim} AIMS, AND HEADS COUNT DOUBLE.",
@@ -90,7 +94,7 @@ const LESSONS: [&str; 23] = [
     "RED MEANS IT CANNOT BE BLOCKED. {dodge} GETS YOU OUT OF THE WAY.",
     "{reload} RELOADS.",
     "{lamp} IS YOUR LAMP. IT SHOWS YOU THINGS, AND THEM YOU.",
-    "{throw} USES WHAT IS READY; {item_next} CHANGES WHAT THAT IS.",
+    "{throw} USES WHAT IS READY; {item_next} CHANGES WHAT THAT IS. HOLD IT TO CHOOSE.",
     "THE SIREN. ONE MINUTE. FOUR WALLS, A ROOF, AND BOARDS ON THE WINDOWS: HOLD {use} AT A DOOR OR A WINDOW.",
     "CURFEW. EVERY LAMP CAN BE SEEN FROM OUTSIDE. PUT THEM OUT, KEEP LOW, KEEP QUIET. OR FIGHT.",
     "{build} BUILDS: A FIRE, A BENCH, A COT, WALLS. WHAT YOU PUT UP STAYS.",
@@ -105,6 +109,7 @@ const LESSONS: [&str; 23] = [
     "YOU CARRY TOO MUCH TO RUN. PUT SOME OF IT IN A CHEST, A BOOT, OR A FRIEND.",
     "A TOWER. THE GOOD CHEST IS ON THE ROOF, AND SO IS WHOEVER THINKS IT IS THEIRS.",
     "THERE IS A FAIR TWO BLOCKS SOUTH OF HOME. NOTHING HUNTS THERE, AND THERE IS PLENTY TO WIN.",
+    "HOLD {swap} TO CHOOSE A WEAPON, OUT OF YOUR PACK TOO. ON THE GROUND, HOLD {use} TO SWAP IT FOR YOURS.",
 ];
 
 /// Seconds somebody new is introduced.
@@ -120,10 +125,10 @@ fn lesson(g: &Game, o: &Options) -> Option<usize> {
         0 => h.seat.is_none(), 1 => h.seat.is_none() && g.prompt().is_some(), 2 => near < 25.0 && matches!(h.life.hand, Hand::Gun(_)), 3 => near < 4.0, 4 => g.foes.iter().any(|f| f.mood == Mood::Wind && f.at.distance(h.at) < 5.0), 5 => g.foes.iter().any(|f| f.mood == Mood::Wind && f.at.distance(h.at) < 9.0 && f.attack().is_some_and(|a| matches!(a.how, crate::data::foes::How::Slam(_)))),
         6 => h.gun().is_some() && h.loaded() == 0, 7 => h.roofed && !h.lamp && near > 12.0, 8 => h.life.health < h.most() * 0.5, 9 => g.phase() == Phase::Siren, 10 => g.phase() == Phase::Curfew, 11 => g.clock > 200.0 && near > 20.0 && h.life.bag.has(Stuff::Wood) >= 6, 12 => h.life.warmth < 40.0, 13 => h.life.charge < 40.0,
         14 => h.life.points > 0 && near > 15.0, 15 => g.clock > 90.0 && near > 20.0, 16 => !g.mates.is_empty(), 17 => h.life.guns.iter().flatten().any(|i| i.wear() > 0.35), 18 => g.cars.iter().any(|c| c.at.distance(h.at) < 6.0 && !c.runs()), 19 => h.seat.is_some_and(|s| s.1 == 0), 20 => h.laden(),
-        21 => g.places.at(h.at).and_then(|k| k.home(h.at)).is_some_and(|x| x.1.tower), 22 => g.clock > 45.0 && Game::in_sanctuary(h.at) && !g.known.iter().any(|k| k.at == crate::sim::fairground::AT), _ => false,
+        21 => g.places.at(h.at).and_then(|k| k.home(h.at)).is_some_and(|x| x.1.tower), 22 => g.clock > 45.0 && Game::in_sanctuary(h.at) && !g.known.iter().any(|k| k.at == crate::sim::fairground::AT), 23 => near > 12.0 && h.life.bag.items.iter().any(|i| matches!(i, crate::sim::bag::Item::Gun { .. } | crate::sim::bag::Item::Blade { .. })), _ => false,
     };
     // The pressing ones first.
-    [4, 5, 6, 9, 10, 2, 3, 0, 1, 12, 13, 8, 19, 18, 20, 7, 14, 21, 22, 16, 15, 11, 17].into_iter().find(|n| o.taught & (1 << n) == 0 && wants(*n))
+    [4, 5, 6, 9, 10, 2, 3, 0, 1, 12, 13, 8, 23, 19, 18, 20, 7, 14, 21, 22, 16, 15, 11, 17].into_iter().find(|n| o.taught & (1 << n) == 0 && wants(*n))
 }
 
 /// The words for something heard, for whoever does not hear it.
@@ -241,7 +246,7 @@ impl Hud {
         self.numbers.retain(|n| n.age < 1.0);
         for t in &mut self.toasts { t.age += dt }
         self.toasts.retain(|t| t.age < 4.0);
-        if let Some(t) = self.tales.first_mut().filter(|t| t.3 > 0.0 || self.banner.is_none()) { t.3 += dt; if t.3 > tale_seconds(t.1) { self.tales.remove(0); } }
+        if let Some(t) = self.tales.first_mut().filter(|t| t.3 > 0.0 || self.calm > CALM_FOR) { t.3 += dt; if t.3 > tale_seconds(t.1) { self.tales.remove(0); } }
         for t in &mut self.got { t.age += dt }
         self.got.retain(|t| t.age < 3.6);
         for s in &mut self.said { s.age += dt }
@@ -261,6 +266,7 @@ impl Hud {
         self.red *= (-2.6 * dt).exp();
         self.parry *= (-5.0 * dt).exp();
         if let Some(b) = &mut self.banner { b.2 += dt; if b.2 > 4.2 { self.banner = None } }
+        self.calm = if self.banner.is_some() { 0.0 } else { self.calm + dt };
         if let Some(p) = &mut self.page { p.1 += dt; if p.1 > 14.0 { self.page = None } }
     }
 }
@@ -766,7 +772,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         if let crate::sim::deeds::Thing::Drop(id) = p.what && let Some(Loot::Item(i)) = g.drops.iter().find(|x| x.id == id).map(|x| x.what) { card(c, &mut play.desk.icons, g, &i, mx + 60, my - 50) }
     }
     // ---- A line of help ----
-    if o.on(Set::Teach) && g.task.is_none() && hero.down.is_none() && play.build.is_none() && play.shout.is_none() {
+    if o.on(Set::Teach) && g.task.is_none() && hero.down.is_none() && play.build.is_none() && play.shout.is_none() && play.quick.is_none() {
         if let Some(k) = hud.met.first().copied() {
             // Who that is, and what there is to know: short enough to read while running.
             hud.met_for += dt;
@@ -792,8 +798,9 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
             c.rect(mx - wide / 2 - 8, y - 5, 2, lines.len() as i32 * 11 + 7, fade(AMBER, k));
             for (i, line) in lines.iter().enumerate() { c.centred(mx, y + i as i32 * 11, 1, fade(PALE, k), line) }
             if *t > 8.0 { o.taught |= 1 << *n; hud.lesson = None; play.taught = true }
-        } else if hud.banner.is_none() && let Some(n) = lesson(g, o) { hud.lesson = Some((n, 0.0)) }
+        } else if hud.calm > CALM_FOR && hud.tales.is_empty() && let Some(n) = lesson(g, o) { hud.lesson = Some((n, 0.0)) }
     }
+    if let Some(q) = &play.quick { q.draw(c, &mut play.desk.icons, g, (mx, my), o, d) }
     // ---- Shouting ----
     if let Some(at) = play.shout {
         let names: &[&str] = if play.gestures { &EMOTES } else { &SHOUTS };

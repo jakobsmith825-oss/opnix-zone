@@ -67,8 +67,6 @@ pub struct Cast {
     held: HashMap<u64, Stance>,
     /// What stands by the road, and how much of it is there.
     by_road: HashMap<u32, (Event, f32)>,
-    /// How far each limb of a body reaches, to both sides of where it is joined on.
-    bounds: HashMap<u64, Vec<Option<(Vec3, Vec3)>>>,
     /// Where the ice broke, how long what went through is, and when.
     holes: HashMap<u32, (Vec3, f32, f32)>,
 }
@@ -436,14 +434,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let placed = body(easel, meshes, b, who, looks, root, &stance);
         if f.alive() {
             // What is seen is what can be hit.
-            let bounds = cast.bounds.entry(looks).or_insert_with(|| b.limbs.iter().map(|l| l.model.bounds()).collect());
-            let is_head = |i: usize| match facts.build { Build::Man | Build::Crawl => i == HEAD, Build::Beast | Build::Tripod => i == 1, _ => false };
-            let mut limbs: Vec<shown::Limb> = bounds.iter().zip(&placed).enumerate().filter_map(|(i, (bound, (p, q)))| {
-                let (lo, hi) = (*bound)?;
-                Some(shown::Limb { mid: root.transform_point(*p + *q * ((lo + hi) * 0.5 * b.size)), turn: root.rotation * *q, half: (hi - lo) * 0.5 * b.size * size, head: is_head(i) })
-            }).collect();
-            if matches!(facts.build, Build::Flyer | Build::Mite) { let (mid, wide) = f.head(); if wide > 0.0 { limbs.push(shown::Limb { mid: mid + (g.at - f.at), turn: root.rotation, half: Vec3::splat(wide * 0.85), head: true }) } }
-            drawn.insert(f.id, limbs);
+            drawn.insert(f.id, shown::pieces(f.kind, b, &placed, (root.translation, root.rotation, root.scale)));
         }
         let limb = |n: usize, off: Vec3| placed.get(n).map_or(root.translation, |(p, q)| root.transform_point(*p + *q * (off * b.size)));
         let turned = |n: usize| root.rotation * placed.get(n).map_or(Quat::IDENTITY, |p| p.1);

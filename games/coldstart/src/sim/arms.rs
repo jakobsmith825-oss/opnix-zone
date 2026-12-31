@@ -38,6 +38,10 @@ const HOLDS_WIND: f32 = 0.17;
 /// How far off somebody may be for the feet to carry a blow to them, and how much farther they step.
 const CARRIED_FROM: f32 = 1.8;
 const CARRIED_ON: f32 = 1.2;
+/// Metres over one's feet at which a blade still reaches what hovers.
+const UP_IN_THE_AIR: f32 = 2.6;
+/// What acid leaves of the plate of whoever it gets on.
+const ACID_LEAVES: f32 = 0.5;
 /// The string begins again after so many seconds.
 const FORGETS: f32 = 0.55;
 /// Holding the button for so long makes the next one heavy.
@@ -131,7 +135,13 @@ impl Game {
         if to == now || !has(to) || matches!(h.now, Do::Strike { landed: false, .. }) {
             return;
         }
-        h.life.hand = if to == 2 { Hand::Blade } else { Hand::Gun(to) };
+        self.draw(if to == 2 { Hand::Blade } else { Hand::Gun(to) });
+    }
+
+    /// Takes that in hand, and whatever the other was doing is over.
+    pub(super) fn draw(&mut self, to: Hand) {
+        let h = &mut self.hero;
+        h.life.hand = to;
         h.arms = super::body::Arms { drawn: 0.0, cool: SWAP, since: 9.0, aim: 0.0, aims: false, ..h.arms };
         (h.arms.reload, h.arms.burst, h.arms.jammed) = (None, 0, false);
         self.cue(Cue::Swap);
@@ -180,6 +190,8 @@ impl Game {
         if !ready {
             return;
         }
+        // What is left of a burst goes with the magazine.
+        if h.loaded() == 0 || h.arms.reload.is_some() { h.arms.burst = 0 }
         if h.arms.burst > 0 {
             h.arms.burst_in -= dt;
             if h.arms.burst_in <= 0.0 && h.loaded() > 0 {
@@ -329,7 +341,7 @@ impl Game {
         if h.arms.jammed { self.cue(Cue::Jam); self.news.push(News::Toast("JAMMED: RELOAD TO CLEAR IT".into())) }
         let h = &self.hero;
         let (eye, yaw, pitch) = (h.eye(), h.yaw, h.pitch);
-        let from = eye + look(yaw, pitch) * 0.7 + Quat::from_rotation_y(yaw) * Vec3::new(0.14 * (1.0 - h.arms.aim), -0.12, 0.0);
+        let from = self.places.before(eye, look(yaw, pitch), 0.7) + Quat::from_rotation_y(yaw) * Vec3::new(0.14 * (1.0 - h.arms.aim), -0.12, 0.0);
         self.make_noise(gun.loud());
         let slow_burn = 1.0 + 0.5 * self.hero.perk(Perk::Slowburn);
 
@@ -462,8 +474,9 @@ impl Game {
     }
 
     /// A hit on somebody, on its way to whoever keeps count. Seen and heard here at once.
-    fn land(&mut self, mut hit: Hit) {
-        let Some(f) = self.foes.iter().find(|f| f.id == hit.foe) else { return };
+    /// Says whether it looks like the last one.
+    fn land(&mut self, mut hit: Hit) -> bool {
+        let Some(f) = self.foes.iter().find(|f| f.id == hit.foe) else { return false };
         if f.staggered() { hit.harm *= 1.0 + 0.5 * self.hero.perk(Perk::Executioner) }
         // Plate, from the front.
         let facts = f.kind.facts();
@@ -471,8 +484,10 @@ impl Game {
             let front = f.facing().dot(xz(self.hero.at - f.at).normalize_or_zero()) > 0.25;
             if front { hit.harm *= 1.0 - facts.plate * if hit.element == Element::Acid { 0.4 } else { 1.0 } }
         }
+        let last = f.health <= hit.harm;
         self.news.push(News::Harm { at: hit.at, amount: hit.harm, head: hit.head, element: if hit.takes { hit.element } else { Element::None }, foe: hit.foe });
         self.ask(Ask::Blow(hit));
+        last
     }
 
     fn strike_step(&mut self, input: &Input, dt: f32) {
@@ -566,7 +581,7 @@ impl Game {
             let d = xz(foe.at - at);
             let off = d.length() - foe.kind.facts().wide;
             let up = foe.at.y - at.y;
-            if off > reach || !(-2.4..2.2).contains(&up) { continue }
+            if off > reach || !(-2.4..if foe.kind.aloft() > 0.0 { UP_IN_THE_AIR } else { 2.2 }).contains(&up) { continue }
             let angle = ahead.dot(d.normalize_or_zero()).clamp(-1.0, 1.0).acos().to_degrees();
             if !round && off > 0.25 && angle > f.arc { continue }
             if !self.places.sees(eye, foe.at + Vec3::Y * (foe.kind.facts().tall * 0.6).min(1.5)) { continue }
@@ -587,12 +602,9 @@ impl Game {
             // Nobody saw it coming.
             if back || !foe.awake() { harm *= if behind { 3.0 } else { 1.7 } }
             let push = way * match blow.special { Special::Shove => 9.0, _ if heavy => 6.0, _ => 3.0 };
-            let dead = foe.health <= harm;
-            killed |= dead;
-            self.land(Hit { foe: id, harm, shake: shake * if blow.special == Special::Ground { 1.3 } else { 1.0 }, element, takes: rng.chance(takes), push, head, at: mid, blade: true });
+            killed |= self.land(Hit { foe: id, harm, shake: shake * if blow.special == Special::Ground { 1.3 } else { 1.0 }, element, takes: rng.chance(takes), push, head, at: mid, blade: true });
             self.warms(super::ember::Warms::Blow);
             self.learn(Skill::Blades, 1.0 + harm.min(200.0) * 0.02);
-            if dead && self.hero.perk(Perk::Reaper) > 0.0 { self.mend(9.0 * self.hero.perk(Perk::Reaper)) }
         }
         let hit_any = !struck.is_empty();
         if blow.special == Special::Ground {
@@ -653,15 +665,17 @@ impl Game {
         let d = xz(h.at - at);
         let off = d.length() - super::body::WIDE - kind.facts().wide;
         let level_with = (h.at.y - at.y).abs() < 2.4;
+        // No blow goes through a wall or a shut door. A car is no shelter from the great ones.
+        let clear = h.seat.is_some() || [kind.facts().tall * 0.6, kind.head().0].iter().any(|up| self.places.sees(at + Vec3::Y * up.max(0.3), h.eye()));
         use crate::data::foes::How;
         let (hit, blockable) = match a.how {
             How::Swipe | How::Lunge(_) => {
                 let reach = if let How::Swipe = a.how { a.from } else { 1.5 + kind.facts().wide * 0.4 };
-                (level_with && off < reach && (off < 0.2 || way.dot(d.normalize_or_zero()) > 0.45), true)
+                (clear && level_with && off < reach && (off < 0.2 || way.dot(d.normalize_or_zero()) > 0.45), true)
             }
-            How::Slam(r) => (h.on_ground && level_with && off < r, false),
+            How::Slam(r) => (clear && h.on_ground && level_with && off < r, false),
             How::Blast(r) => (off < r && self.places.sees(at + Vec3::Y, h.eye()), false),
-            How::Snatch(_) => ((h.at.y - at.y).abs() < 3.4 && off < 1.5, true),
+            How::Snatch(_) => (clear && (h.at.y - at.y).abs() < 3.4 && off < 1.5, true),
             How::Flash(reach) => {
                 // Only those who look see nothing.
                 let eye = at + Vec3::Y * kind.head().0;
@@ -740,6 +754,7 @@ impl Game {
         }
         if element != Element::None { h.ills[element as usize] = if element == Element::Frost { 2.5 } else { 3.0 } }
         if element == Element::Shock { h.breath = (h.breath - 30.0).max(0.0) }
+        if element == Element::Acid { h.guard *= ACID_LEAVES }
         let heavy = harm > h.most() * 0.28;
         self.hurt(harm, from);
         if heavy && self.hero.down.is_none() { self.hero.begin(Do::Stagger { long: 0.42 }) }
@@ -775,7 +790,7 @@ impl Game {
             let (dir, level) = ((h.dir() + Vec3::Y * 0.16).normalize(), h.life.level);
             let id = self.new_shot_id();
             let harm = match what { Stuff::Pipebomb => 130.0, Stuff::Firebomb => 24.0, _ => 0.0 } * crate::data::guns::PER_LEVEL.powi(i32::from(level) - 1);
-            let shot = Shot { id, whose: Whose::Hero(self.me), at: self.hero.eye() + dir * 0.5, vel: dir * 17.0 + self.hero.vel * 0.5, gravity: 14.0, kind: ShotKind::Thrown(what), harm, reach: 4.6, element: if what == Stuff::Firebomb { Element::Fire } else { Element::None }, left: if what == Stuff::Pipebomb { 1.7 } else { 8.0 }, level };
+            let shot = Shot { id, whose: Whose::Hero(self.me), at: self.places.before(self.hero.eye(), dir, 0.5), vel: dir * 17.0 + self.hero.vel * 0.5, gravity: 14.0, kind: ShotKind::Thrown(what), harm, reach: 4.6, element: if what == Stuff::Firebomb { Element::Fire } else { Element::None }, left: if what == Stuff::Pipebomb { 1.7 } else { 8.0 }, level };
             self.launch(shot);
             self.cue(Cue::Whoosh);
         } else {
@@ -848,4 +863,115 @@ const TRAINING_ENDS: f32 = 6.0;
 
 fn xz3(v: Vec2) -> Vec3 {
     Vec3::new(v.x, 0.0, v.y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{data::{foes::{How, Kind}, recipes::Works, worn::Core}, sim::{body::Life, foe::Mood}};
+
+    /// Somebody on open ground who looks north, and nobody else there.
+    fn field() -> Game {
+        let mut g = Game::new(5, Life::new("TEST"));
+        g.clock = 200.0;
+        g.first_fell = true;
+        g.met = u64::MAX;
+        g.move_to(Vec3::new(700.0, 1.0, 480.0));
+        for _ in 0..2 { g.step(&Input::default()) }
+        g.foes.clear();
+        (g.hero.yaw, g.hero.pitch) = (0.0, 0.0);
+        g
+    }
+    /// A wall across the way, so far north.
+    fn wall(g: &mut Game, off: f32) -> f32 {
+        let at = g.hero.at - Vec3::Z * off;
+        g.settle(0, Ask::Place { what: Works::Wall, at, turn: 0 });
+        assert!(!g.places.sees(g.hero.eye(), g.hero.eye() - Vec3::Z * (off + 1.0)), "there is a wall");
+        at.z
+    }
+
+    #[test]
+    fn no_blow_goes_through_a_wall() {
+        for kind in [Kind::Husk, Kind::Magpie, Kind::Matron] {
+            for walled in [false, true] {
+                let mut g = field();
+                if walled { wall(&mut g, 0.6); }
+                let id = g.spawn(kind, 1, g.hero.at - Vec3::Z * (1.3 + kind.facts().wide)).id;
+                let at = g.foes[0].at;
+                let n = kind.facts().attacks.iter().position(|a| matches!(a.how, How::Swipe | How::Slam(_) | How::Snatch(_))).expect("a blow") as u8;
+                (g.hero.life.health, g.hero.guard, g.hero.on_ground) = (100.0, 0.0, true);
+                g.judge(id, n, at, Vec2::Y);
+                assert_eq!(g.hero.life.health < 100.0, !walled, "{kind:?}, a wall between: {walled}");
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_is_thrown_to_the_far_side_of_a_wall() {
+        let mut g = field();
+        let z = wall(&mut g, 0.45);
+        g.hero.life.bag.put(crate::data::stuff::heap(Stuff::Pipebomb, 1));
+        g.hero.life.item = Stuff::Pipebomb;
+        g.use_item();
+        assert!(g.shots[0].at.z > z + 0.1, "it is in one's own room");
+        for _ in 0..30 { g.step(&Input::default()) }
+        assert!(g.shots.iter().all(|s| s.at.z > z), "and stays there");
+    }
+
+    #[test]
+    fn a_burst_ends_with_the_magazine() {
+        for (left, reload) in [(0, None), (5, Some(0.1))] {
+            let mut g = field();
+            g.hero.arms.drawn = 9.0;
+            if let Some(l) = g.hero.loaded_mut() { *l = left }
+            (g.hero.arms.burst, g.hero.arms.reload) = (2, reload);
+            g.gun_step(&Input::default(), 1.0 / 60.0);
+            assert_eq!((g.hero.arms.burst, g.hero.loaded()), (0, left));
+        }
+    }
+
+    #[test]
+    fn a_reaper_is_mended_by_whoever_falls_and_by_nobody_else() {
+        for (harm, blade, mends) in [(1.0e6, true, true), (1.0, true, false), (1.0e6, false, false)] {
+            let mut g = field();
+            g.hero.life.perks.push(Perk::Reaper);
+            let id = g.spawn(Kind::Husk, 1, g.hero.at - Vec3::Z * 2.0).id;
+            g.hero.life.health = 20.0;
+            g.settle(0, Ask::Blow(Hit { foe: id, harm, shake: 0.0, element: Element::None, takes: false, push: Vec2::ZERO, head: false, at: Vec3::ZERO, blade }));
+            g.step(&Input::default());
+            assert_eq!(g.hero.life.health > 25.0, mends, "harm {harm}, blade {blade}");
+        }
+    }
+
+    #[test]
+    fn a_blow_of_one_that_is_looked_at_waits() {
+        let mut g = field();
+        let id = g.spawn(Kind::Mannequin, 6, g.hero.at - Vec3::Z * 2.0).id;
+        g.foes[0].comes = super::super::arrive::Comes::Before;
+        (g.foes[0].mood, g.foes[0].t) = (Mood::Wind, 0.0);
+        for _ in 0..60 { g.hero.life.health = 100.0; g.step(&Input::default()) }
+        let f = g.foes.iter().find(|f| f.id == id).expect("there");
+        assert!(f.mood == Mood::Wind && f.t < 0.05, "{:?} for {}", f.mood, f.t);
+    }
+
+    #[test]
+    fn a_tall_one_behind_a_wall_is_seen_to_come() {
+        let mut g = field();
+        wall(&mut g, 3.0);
+        let at = g.hero.at - Vec3::Z * 9.0;
+        assert!(!g.witnessed(at));
+        assert_eq!(g.comes_in(Kind::Husk, 1, at).comes, super::super::arrive::Comes::Before);
+        assert_eq!(g.comes_in(Kind::Strider, 5, at).comes, super::super::arrive::Comes::Ground);
+    }
+
+    #[test]
+    fn what_a_core_gives_keeps_one_warm() {
+        let left = |core: Option<Core>| {
+            let mut g = field();
+            (g.hero.core, g.hero.life.warmth) = (core, 50.0);
+            for _ in 0..120 { g.step(&Input::default()) }
+            g.hero.life.warmth
+        };
+        assert!(left(Some(Core { name: String::new(), gives: vec![Perk::Insulated] })) > left(None));
+    }
 }

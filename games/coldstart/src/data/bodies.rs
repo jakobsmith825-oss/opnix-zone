@@ -259,7 +259,8 @@ fn plough() -> Body {
     let mut blade = b().cube(Paint::Gunmetal, [0.0, -0.18, -0.62], [1.05, 0.5, 0.05]).rotated([-14.0, 0.0, 0.0]).cube(Paint::Rust, [0.0, -0.42, -0.68], [1.1, 0.06, 0.12]);
     for i in 0..5 { blade = blade.cube(if i % 2 == 0 { Paint::Mustard } else { Paint::Dark }, [i as f32 * 0.2 - 0.4, -0.01, -0.61], [0.2, 0.09, 0.06]) }
     blade = blade.segment(Paint::Iron, [-0.2, 0.0, -0.1], [-0.42, -0.2, -0.6], 0.05).segment(Paint::Iron, [0.2, 0.0, -0.1], [0.42, -0.2, -0.6], 0.05);
-    add(&mut n, 1, blade);
+    // On the neck, but no part of the head: it is what one has to get round.
+    n.limbs.push(Limb { on: Some(1), at: Vec3::ZERO, model: blade });
     add(&mut n, 0, b().cylinder(Paint::Spark, [0.0, 0.26, 0.2], [0.12, 0.1, 0.12]).segment(Paint::Iron, [0.12, 0.1, 0.3], [0.14, 0.5, 0.36], 0.05).cube(Paint::Dark, [0.0, 0.14, 0.36], [0.26, 0.05, 0.2]));
     n
 }

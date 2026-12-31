@@ -42,6 +42,8 @@ const TALL_LOW: f32 = 1.2;
 pub const WIDE: f32 = 0.3;
 /// Half of how wide somebody is who stands about.
 const SOMEBODY: f32 = 0.25;
+/// Metres over or under the roof of a car within which the feet find it.
+const ROOF_HOLDS: f32 = 0.35;
 /// Metres somebody is put to the side at most when there is no room where they are.
 const MOVES_ASIDE: f32 = 3.0;
 /// How long a press is remembered.
@@ -239,6 +241,8 @@ pub struct Hero {
     pub wind_left: bool,
     pub lamp: bool,
     pub seat: Option<(u32, u8)>,
+    /// How fast what they stand on goes, or stood on when they jumped.
+    pub borne: Vec2,
     /// A cabin of the big wheel, and for how long.
     pub rides: Option<(u8, f32)>,
     /// What they do for the others to see.
@@ -284,7 +288,7 @@ impl Hero {
         let blade = BladeSeed { seed: 7, kind: BladeKind::Pipe, rare: Rare::Plain, level: 1 }.build();
         let mut h = Self {
             life, at, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: true, crouch: false, run: false, now: Do::Stand, t: 0.0, asked: [9.0; 5], next: 0, idle: 9.0, answer: 0.0, block: None, light_for: 0.0, arms: Arms::default(), built: [None, None], blade, plate: None, core: None,
-            guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, rides: None, emote: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
+            guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, borne: Vec2::ZERO, rides: None, emote: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
             mending: 0.0, ills: [0.0; 5], hold: 0.0, since_hurt: 9.0, thrown_wait: 0.0, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false, quick: 1.0,
         };
         h.dress();
@@ -600,12 +604,16 @@ impl Game {
         } else if at.y > floor + 0.02 {
             h.on_ground = false;
         }
-        if let Some((_, by)) = carried {
-            at.z += by * dt;
+        let went = xz(at - was).length();
+        // What carried somebody carries them on for as long as they are in the air over it.
+        if let Some((_, by)) = carried { h.borne = by } else if h.on_ground { h.borne = Vec2::ZERO }
+        if h.borne != Vec2::ZERO {
+            let (to, hit) = self.places.walk(at, h.borne * dt, WIDE, tall, 0.12);
+            at = to;
+            if hit.is_some() { h.borne = Vec2::ZERO }
         }
         h.at = at;
         (h.vel.x, h.vel.z) = (flat_vel.x, flat_vel.y);
-        let went = xz(at - was).length();
         h.life.walked += went;
         let run = h.run;
         if landed > 3.0 {
@@ -819,7 +827,7 @@ impl Game {
         let h = &mut self.hero;
         h.seat = None;
         h.at = at;
-        h.vel = Vec3::ZERO;
+        (h.vel, h.borne) = (Vec3::ZERO, Vec2::ZERO);
         let y = self.places.support(at + Vec3::Y * 0.6, WIDE, 0.8);
         self.hero.at.y = y;
         // Beds, benches and walls stand differently in every world: where there is no room, beside it.
@@ -829,9 +837,13 @@ impl Game {
     }
 
     /// Out of cars and wagons. Returns the height to stand on and how fast it goes, when on one.
-    fn push_out(&mut self, at: &mut Vec3, tall: f32) -> Option<(f32, f32)> {
+    fn push_out(&mut self, at: &mut Vec3, tall: f32) -> Option<(f32, Vec2)> {
+        let mut on = None;
         for c in &self.cars {
-            push_from(c, at, tall);
+            let mut to = *at;
+            if let Some(top) = push_from(c, &mut to, tall) { on = Some((top, c.vel)); continue }
+            // Not into a wall, nor out on its other side.
+            if self.places.blocked(to + Vec3::Y * UP, WIDE, tall - UP).is_none() { *at = to }
         }
         // Whoever lives here is walked round, not through. A wall behind one counts for more.
         let here = super::world::chunk_of(*at);
@@ -843,10 +855,9 @@ impl Game {
             if self.places.blocked(to, WIDE, tall).is_none() { *at = to }
         }
         use super::world::train;
-        let mut on = None;
         let near = (at.x / 64.0 - 4.5).rem_euclid(16.0);
         if near.min(16.0 - near) * 64.0 > 4.0 {
-            return None;
+            return on;
         }
         let (at0, clock) = (*at, self.clock);
         let mut hit = None;
@@ -854,7 +865,7 @@ impl Game {
             let (d, half) = (*at - mid, train::WAGON + Vec3::new(WIDE, 0.0, WIDE));
             if d.x.abs() < half.x && d.z.abs() < half.z && at.y < mid.y + half.y + 0.35 {
                 if at.y > mid.y + half.y - 0.5 {
-                    on = Some((mid.y + half.y, pace));
+                    on = Some((mid.y + half.y, Vec2::Y * pace));
                 } else if at.y + tall > mid.y - half.y {
                     // In front of it, or beside it.
                     if d.z > half.z - 1.2 && pace > 6.0 {
@@ -871,20 +882,91 @@ impl Game {
     }
 }
 
-/// Keeps a body out of a car, or on top of it.
-fn push_from(c: &Car, at: &mut Vec3, tall: f32) {
+/// Keeps a body out of a car, or on top of it: then it says how high that is.
+fn push_from(c: &Car, at: &mut Vec3, tall: f32) -> Option<f32> {
     let half = c.half();
     let d = *at - c.at;
-    if d.length_squared() > 30.0 || at.y > c.at.y + half.y * 2.0 - 0.05 || at.y + tall < c.at.y {
-        return;
-    }
+    let top = c.at.y + half.y * 2.0;
+    if d.length_squared() > 30.0 || at.y > top + ROOF_HOLDS || at.y + tall < c.at.y { return None }
     let (s, k) = c.yaw.sin_cos();
     // The car's own directions: to its right, and back.
     let (x, z) = (d.x * k - d.z * s, d.x * s + d.z * k);
+    let feet = WIDE * FEET;
+    if at.y > top - ROOF_HOLDS && x.abs() < half.x + feet && z.abs() < half.z + feet { return Some(top) }
     let (hx, hz) = (half.x + WIDE, half.z + WIDE);
-    if x.abs() < hx && z.abs() < hz {
+    if at.y < top - 0.05 && x.abs() < hx && z.abs() < hz {
         let (x, z) = if hx - x.abs() < hz - z.abs() { (hx.copysign(x), z) } else { (x, hz.copysign(z)) };
         at.x = c.at.x + x * k + z * s;
         at.z = c.at.z - x * s + z * k;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::{chunk::{CarKind, Chunk}, world::{Land, train}};
+    use glam::IVec2;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    /// Somebody on nothing but flat ground, round the rails.
+    fn plain() -> Game {
+        let mut g = Game::open(crate::sim::game::WorldSave::default(), Life::new("X"));
+        g.places.made.clear();
+        for x in 0..=8 { for z in -3..=3 { let at = IVec2::new(x, z); let mut k = Chunk::new(at, Land::Farms, 1); k.sort(); g.places.made.insert(at, std::sync::Arc::new(k)); } }
+        g.cars.clear();
+        g
+    }
+
+    #[test]
+    fn a_car_can_be_stood_on() {
+        let mut g = plain();
+        let mid = Vec3::new(100.0, 0.0, 30.0);
+        let c = Car::new(7, CarKind::Van, mid, 0.4, 1.0);
+        let top = c.half().y * 2.0;
+        g.cars = vec![c];
+        g.hero.at = mid + Vec3::Y * (top + 1.0);
+        g.hero.on_ground = false;
+        for _ in 0..90 { g.walk(&Input::default(), DT) }
+        assert!((g.hero.at - mid - Vec3::Y * top).length() < 0.05 && g.hero.on_ground, "{}", g.hero.at);
+        // It goes, and takes them along.
+        g.cars[0].vel = Vec2::new(4.0, 0.0);
+        for _ in 0..60 { g.cars[0].at.x += 4.0 * DT; g.walk(&Input::default(), DT) }
+        assert!((g.hero.at.x - g.cars[0].at.x).abs() < 0.2, "{} {}", g.hero.at, g.cars[0].at);
+    }
+
+    #[test]
+    fn a_car_pushes_nobody_into_a_wall() {
+        let mut g = plain();
+        let mut k = Chunk::new(IVec2::new(1, 0), Land::Farms, 1);
+        k.solid(Vec3::new(100.0, 0.0, 10.0), Vec3::new(100.24, 3.0, 50.0), 0);
+        k.sort();
+        g.places.made.insert(IVec2::new(1, 0), std::sync::Arc::new(k));
+        let wide = CarKind::Van.facts().half.x;
+        g.hero.at = Vec3::new(99.65, 0.0, 30.0);
+        g.cars = vec![Car::new(7, CarKind::Van, Vec3::new(97.0, 0.0, 30.0), 0.0, 1.0)];
+        for _ in 0..120 { g.cars[0].at.x = (g.cars[0].at.x + 2.0 * DT).min(100.0 - wide); g.walk(&Input::default(), DT); assert!(g.hero.at.x < 100.0, "through it: {}", g.hero.at) }
+    }
+
+    #[test]
+    fn on_the_roof_of_the_train_one_can_jump_and_walk_ahead() {
+        let mut g = plain();
+        let line = Vec3::new(4.5 * 64.0, 0.0, 0.0);
+        // Where the second wagon passes by, going fast.
+        while { let (w, pace) = train::near(line, g.clock).nth(1).expect("a train"); w.z.abs() > 20.0 || pace < train::FAST } { g.clock += 0.5 }
+        let wagon = |g: &Game, n: usize| train::near(g.hero.at, g.clock).nth(n).expect("a train").0;
+        let top = train::MIDDLE + train::WAGON.y;
+        g.hero.at = wagon(&g, 1).with_y(top);
+        g.hero.yaw = std::f32::consts::PI;
+        g.walk(&Input::default(), DT);
+        g.clock += f64::from(DT);
+        let begun = g.hero.at.z - wagon(&g, 1).z;
+        g.hero.asked[Asked::Jump as usize] = 0.0;
+        for _ in 0..60 { g.walk(&Input::default(), DT); g.clock += f64::from(DT) }
+        assert!((g.hero.at.z - wagon(&g, 1).z - begun).abs() < 0.5 && g.hero.at.y > top - 0.1, "left behind: {}", g.hero.at);
+        // Ahead, over the gap.
+        for _ in 0..60 * 3 { g.walk(&Input { go: Vec2::Y, ..Input::default() }, DT); g.clock += f64::from(DT) }
+        assert!(g.hero.at.y > top - 0.1 && (g.hero.at.z - wagon(&g, 0).z).abs() < train::WAGON.z + 0.4, "not over: {} {}", g.hero.at, wagon(&g, 0));
     }
 }

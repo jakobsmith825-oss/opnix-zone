@@ -17,6 +17,7 @@ pub mod options;
 mod pages;
 mod pastimes;
 mod props;
+mod quick;
 mod saves;
 mod scene;
 mod shapes;
@@ -111,6 +112,8 @@ pub struct Play {
     /// It would stand where it is shown.
     pub stands: bool,
     pub shout: Option<Vec2>,
+    /// The wheel of weapons or things, while its button is held.
+    pub quick: Option<quick::Quick>,
     /// The wheel is turned over: gestures instead of words.
     pub gestures: bool,
     pub gives_up: f32,
@@ -155,7 +158,7 @@ impl Play {
     fn new() -> Self {
         Self {
             game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, film: film::View::default(), slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, film: film::View::default(), slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -352,7 +355,7 @@ const MOUSE: f32 = 0.0044;
 fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<Play>, mut stick: Local<LookStick>, mut quiet: Local<f32>, mut followed: Local<Option<(u32, f32, f32)>>) {
     let dt = time.delta_secs().min(0.05);
     let play = &mut *play;
-    if play.pages_open() || play.shout.is_some() || play.black > 0.7 { return }
+    if play.pages_open() || play.shout.is_some() || play.quick.is_some() || play.black > 0.7 { return }
     let Some(game) = &play.game else { return };
     let aim = game.hero.arms.aim;
     // The nearer a sight brings things, the slower one turns, so that a hand's width stays one.
@@ -398,6 +401,8 @@ struct Flick {
     back: f32,
     /// How long the button that points things out has been held.
     ping: f32,
+    /// The button for weapons or things that is held, for how long, and what was in hand before.
+    held: Option<(Do, f32, (crate::sim::body::Hand, crate::data::stuff::Stuff))>,
     /// And the one for the pack.
     pack: f32,
     /// A page was open a frame ago: what is still held then was meant for it.
@@ -482,7 +487,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
     let mut new = Input::default();
     if play.pages_open() {
         flick.page = true;
-        (flick.ping, play.shout) = (0.0, None);
+        (flick.ping, play.shout, play.quick, flick.held) = (0.0, None, None, None);
     } else if let Some(game) = &mut play.game {
         new = to_body(&d, &o, game);
         // The button that shut a page is not also a blow.
@@ -512,6 +517,34 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
             if let Some(n) = hud::picked(at) { if play.gestures { game.emote(n) } else { game.ask(Ask::Say { words: n }) } }
         } else {
             new.ping = std::mem::take(&mut flick.ping) > 0.0;
+        }
+        // Pressed, the next one; held, the wheel of all of them.
+        let able = game.hero.down.is_none() && game.task.is_none() && play.build.is_none() && play.shout.is_none() && !(game.hero.seat.is_some_and(|s| s.1 == 0));
+        if let Some(b) = [Do::Swap, Do::ItemNext].into_iter().find(|b| hit(*b)) && able && play.quick.is_none() { flick.held = Some((b, 0.0, (game.hero.life.hand, game.hero.life.item))) }
+        if let Some((by, held, had)) = &mut flick.held {
+            if !able { (flick.held, play.quick) = (None, None) }
+            else if !o.binds.down(&d, *by) && !play.still {
+                if let Some(q) = play.quick.take() && !q.take(game) {
+                    // Nothing was chosen: all is as it was.
+                    if game.hero.life.hand != had.0 { new.slot = Some(match had.0 { crate::sim::body::Hand::Gun(n) => n, crate::sim::body::Hand::Blade => 2 }) }
+                    game.hero.life.item = had.1;
+                }
+                flick.held = None;
+            } else {
+                *held += dt;
+                if *held > quick::HELD_AFTER && play.quick.is_none() { play.quick = Some(quick::Quick::new(game, *by, *had)); play.heard.push(Heard::Move) }
+            }
+        }
+        if let Some(q) = &mut play.quick {
+            let was = q.on();
+            let stick = [d.right, d.left].into_iter().find(|s| s.length() > 0.4);
+            q.at = stick.unwrap_or(q.at + Vec2::new(d.mouse.x, -d.mouse.y) * 0.012).clamp_length_max(1.0);
+            if d.scroll != 0.0 { q.turn(-d.scroll.signum() as i32) }
+            if stick.is_some() && d.left.length() > 0.4 { new.go = Vec2::ZERO }
+            if hit(Do::Throw) { let did = q.drop(game); play.heard.push(if did { Heard::Accept } else { Heard::Deny }) }
+            if q.on() != was { play.heard.push(Heard::Move) }
+            (new.fire, new.fire_held, new.aim, new.swap, new.item, new.throw, new.slot) = (false, false, false, 0, 0, false, None);
+            play.slow = (quick::PACE.0, quick::PACE.1);
         }
         // Down, holding on to the button lets go.
         play.gives_up = if game.hero.down.is_some() && new.hold { play.gives_up + dt / GIVES_UP } else { 0.0 };
@@ -622,7 +655,8 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
     // Whoever sits in something is turned with it as it is drawn, not as the last step left it.
     let ridden = game.my_car().map(|c| (c, play.rolling.lies(c)));
     let (yaw, pitch) = (play.look.x + ridden.map_or(0.0, |(c, l)| crate::sim::foe::turn(c.yaw, l.yaw)), play.look.y);
-    (eye.yaw, eye.pitch) = (yaw, pitch + g.punch);
+    // A swing takes the head a little of the way with it.
+    (eye.yaw, eye.pitch) = (yaw - feel.carry.x * shake, pitch + g.punch + feel.carry.y * shake);
     let wants = if game.hero.lamp && game.hero.seat.is_none() { let far = game.places.ray(at, crate::sim::body::look(yaw, pitch), LAMP_WHOLE).map_or(LAMP_WHOLE, |r| r.far); (far / LAMP_WHOLE).powf(1.4).max(0.03) } else { 0.0 };
     play.head_lamp += (wants - play.head_lamp) * ease(7.0);
     g.rush += (ridden.map_or(0.0, |(c, _)| (c.pace().abs() * 0.35).min(9.0)) - g.rush) * ease(4.0);
