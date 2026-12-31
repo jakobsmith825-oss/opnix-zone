@@ -6,7 +6,7 @@
 //! hours against all of them; with `COLDSTART_LAWS=1` the game itself writes them to its log.
 
 use crate::data::foes::{Build, How};
-use crate::sim::{Game, body::{TALL, WIDE}, car::Car, foe::{Foe, Mood}, game::{Pose, Who}};
+use crate::sim::{Game, body::{TALL, WIDE}, car::Car, foe::{Foe, Mood}, game::{EMOTES_FROM, Pose, Who}};
 use glam::{Quat, Vec3};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -83,6 +83,8 @@ const COMPARED: f32 = 45.0;
 /// is drawn as a straight line. What is on wheels is faster.
 const BETWEEN: f32 = 0.35;
 const BETWEEN_WHEELS: f32 = 0.7;
+/// Metres somebody who rides may be drawn from their seat.
+const IN_THE_SEAT: f32 = 0.1;
 const BETWEEN_TURNS: f32 = 0.5;
 /// Steps by which a word may lie before or after what it belongs to: they are told of every third.
 const SLACK: f64 = 4.0;
@@ -198,6 +200,12 @@ impl Watch {
         for m in g.mates.iter().filter(|m| m.pose.seat.is_some()) {
             if m.pose.seat == h.seat { self.is(Law::ASeatIsForOne, 1 << 40 | u64::from(m.id), m.at, step, dt, || format!("{} SITS ON THE HERO", m.name)) }
         }
+        // Those who play, too. Whoever is down can be stepped over, and whoever sits or sleeps shares a bench or a bed.
+        let me = (h.seat.is_none() && h.down.is_none() && !h.resting && h.perch.is_none() && g.fiddle.is_none() && g.helper(g.me).is_none()).then_some((g.me, h.at));
+        let up: Vec<(u8, Vec3)> = g.mates.iter().filter(|m| m.pose.seat.is_none() && !m.down && !m.pose.resting && m.pose.doing < EMOTES_FROM && g.helper(m.id).is_none()).map(|m| (m.id, m.at)).chain(me).collect();
+        for (n, a) in up.iter().enumerate() { for b in &up[n + 1..] {
+            if a.1.with_y(0.0).distance(b.1.with_y(0.0)) < WIDE * 2.0 * CORE && (a.1.y - b.1.y).abs() < TALL * CORE { self.is(Law::NobodyIsInsideAnother, 1 << 41 | u64::from(a.0) << 8 | u64::from(b.0), a.1, step, dt, || format!("PLAYERS {} AND {} ARE IN ONE PLACE", a.0, b.0)) }
+        } }
         for (n, f) in g.foes.iter().enumerate() {
             if !f.at.is_finite() || !f.health.is_finite() { self.is(Law::NumbersAreNumbers, u64::from(f.id), h.at, step, dt, || says(f)); continue }
             // Whoever sits in a car is where the car is.
@@ -256,6 +264,9 @@ impl Watch {
                 if !then.clone().any(|m| (m.clock - g.clock).abs() < 0.3) { self.is(ONE, tag(30, 0), me, step, dt, || format!("{name}: THE CLOCK IS OF ANOTHER MOMENT")) }
                 for m in &g.mates {
                     let p = Pose { at: m.at, ..m.pose };
+                    // Whoever rides is in that seat of the car as it is shown here, and nowhere else; the car is held against its own moment below.
+                    let sits = m.pose.seat.and_then(|(id, n)| g.cars.iter().find(|c| c.id == id).map(|c| c.sits_at(n)));
+                    let same = |p: &Pose, o: &Pose| match sits { Some(at) => near(p.at, at, IN_THE_SEAT) && same(&Pose { at: o.at, ..*p }, o), None => same(p, o) };
                     if wheel.is_some() && m.pose.seat.map(|s| s.0) == wheel { continue }
                     if !then.clone().any(|t| t.people.get(&m.id).is_some_and(|o| same(&p, o))) { self.is(ONE, tag(31, u64::from(m.id)), m.at, step, dt, || format!("{name} SEES {} {}", m.name, apart(&p, last.and_then(|t| t.people.get(&m.id))))) }
                 }
@@ -279,8 +290,10 @@ impl Watch {
         if let (Some(shown), Some(m)) = (k.lines.shown_of(g.me), k.mates.iter().find(|m| m.id == g.me)) {
             let p = Pose { at: m.at, ..m.pose };
             let then = own.round(shown);
+            // In their seat of the car as the keeper has it: that their own machine has the car a little further back is no fault.
+            let sits = p.seat.and_then(|(id, n)| k.cars.iter().find(|c| c.id == id).map(|c| c.sits_at(n)));
             let wheel = k.hero.seat.filter(|s| s.1 == 0).map(|s| s.0);
-            if then.clone().next().is_some() && (wheel.is_none() || m.pose.seat.map(|s| s.0) != wheel) && !then.clone().any(|t| t.people.get(&g.me).is_some_and(|o| same(&p, o) || p.seat.is_some() && o.seat == p.seat && o.at.distance(p.at) < BETWEEN_WHEELS * 3.0)) { self.is(ONE, tag(35, 0), m.at, step, dt, || format!("THE KEEPER SEES {name} {}", apart(&p, then.clone().last().and_then(|t| t.people.get(&g.me))))) }
+            if then.clone().next().is_some() && (wheel.is_none() || m.pose.seat.map(|s| s.0) != wheel) && !then.clone().any(|t| t.people.get(&g.me).is_some_and(|o| same(&p, o) || p.seat.is_some() && o.seat == p.seat && sits.is_none_or(|at| near(p.at, at, IN_THE_SEAT)))) { self.is(ONE, tag(35, 0), m.at, step, dt, || format!("THE KEEPER SEES {name} {}", apart(&p, then.clone().last().and_then(|t| t.people.get(&g.me))))) }
         }
         let who = g.me;
         self.since.retain(|(law, id), e| !matches!(law, Law::ItIsOneMoment | Law::HelpIsShared) || (*id >> 48 & 0xff) != u64::from(who) || std::mem::take(&mut e.1));

@@ -444,6 +444,7 @@ impl Game {
         for at in out.woken { self.wake_all(at) }
         self.foes.retain(|f| !out.gone.contains(&f.id));
         self.keeps_apart();
+        self.out_of_walls();
         self.friends_step();
         self.beams();
     }

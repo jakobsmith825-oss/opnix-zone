@@ -208,10 +208,7 @@ impl Game {
             self.ask(Ask::Sit { car: id, seat: 1 });
             return;
         }
-        self.need_land(at);
-        let ways = [Vec3::new(1.0, 0.1, 0.0), Vec3::new(-1.0, 0.1, 0.0), Vec3::new(0.0, 0.1, 1.0), Vec3::new(0.0, 0.1, -1.0), Vec3::Y * 0.1];
-        let to = ways.iter().map(|w| at + *w).find(|p| self.places.blocked(*p, 0.3, 1.75).is_none()).unwrap_or(at);
-        self.move_to(to);
+        self.comes_beside(at);
         self.toast(format!("WITH {name}"));
         self.cue(Cue::Whoosh);
     }

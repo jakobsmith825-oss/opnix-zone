@@ -157,6 +157,35 @@ fn what_is_done_with_the_hands_is_seen_by_all_with_what_is_in_them() {
 }
 
 #[test]
+fn whoever_comes_to_somebody_stands_beside_them_and_not_in_them() {
+    // By the beds they wake up in, where it is narrow, and in the open.
+    let mut tried = 0;
+    for seed in [5, 44, 91] {
+        let g = Game::new(seed, Life::new("AL"));
+        for whom in [g.hero.at, OPEN] {
+            let mut n = Game::guest(seed, g.clock, 1, Life::new("BO"));
+            n.need_land(whom);
+            let whom = whom.with_y(n.places.support(whom + Vec3::Y * 0.6, 0.3, 0.8));
+            n.comes_beside(whom);
+            let far = n.hero.at.distance(whom);
+            assert!(far > 0.6 && far < 5.0, "{far} m from them at {whom} in {seed}");
+            assert!(n.places.sees(whom + Vec3::Y, n.hero.at + Vec3::Y), "in the next room");
+            tried += 1;
+        }
+    }
+    assert!(tried > 4);
+    // And whoever got into the very same place all the same is out of it for everybody.
+    let mut t = Table::new(5, 2);
+    let at = t.host.hero.at;
+    for who in [1, 2] { t.one(who).hero.at = at }
+    t.goes(2.5);
+    for g in t.all() {
+        let all: Vec<Vec3> = g.mates.iter().map(|m| m.at).chain([g.hero.at]).collect();
+        for (n, a) in all.iter().enumerate() { for b in &all[n + 1..] { assert!(a.distance(*b) > 0.4, "{} m apart for {}", a.distance(*b), g.me) } }
+    }
+}
+
+#[test]
 fn whoever_goes_off_is_hurt_or_leaves_lets_go_of_them_for_all() {
     for how in 0..3 {
         let mut t = Table::new(5, 2);

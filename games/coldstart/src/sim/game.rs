@@ -938,6 +938,7 @@ impl Game {
         for m in &mut self.mates { m.since += STEP }
         self.shares_news();
         self.line_step();
+        self.mates_apart();
         self.pass_time();
         let part = cost::part("  need land");
         self.need_land_near();

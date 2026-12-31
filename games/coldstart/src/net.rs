@@ -244,10 +244,7 @@ impl Visit {
                 ClientEvent::Message(Hears::Welcome { version, host, begin }) if version == VERSION && self.visiting.is_none() => {
                     let mut g = Game::guest(begin.seed, begin.clock, begin.who, self.life.clone());
                     // Beside whoever let them in.
-                    let beside = begin.at + glam::Vec3::new(1.2, 0.2, 0.0);
-                    g.need_land(beside);
-                    let at = if g.places.blocked(beside, 0.3, 1.7).is_none() { beside } else { begin.at + glam::Vec3::Y * 0.1 };
-                    g.move_to(at);
+                    g.comes_beside(begin.at);
                     (self.visiting, self.host, game) = (Some(Visiting::default()), host, Some(g));
                 }
                 ClientEvent::Message(Hears::Welcome { .. }) => {}

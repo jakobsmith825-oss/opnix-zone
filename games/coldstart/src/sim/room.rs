@@ -2,7 +2,7 @@
 //! gets too near to another gives way.
 
 use super::{
-    body::{WIDE, push_from, xz},
+    body::{TALL, WIDE, push_from, xz},
     car::Car,
     foe::{Foe, Mood},
     game::{Game, STEP},
@@ -36,8 +36,17 @@ const LEANS_IN: f32 = 0.2;
 const LEANS_LEAST: f32 = 0.08;
 const GREAT_WIDE: f32 = 0.8;
 const CAR_NEAR: f32 = 9.0;
+/// Steps between two looks at whether somebody is in a wall, the share of them that has to be in it, and metres one
+/// is put aside at the most.
+const WALLS_EVERY: u64 = 12;
+const DEEP_IN: f32 = 0.5;
+const OUT_OF_WALLS: f32 = 3.0;
 /// Metres that are left free beside it.
 const CLEAR: f32 = 0.05;
+
+/// Metres somebody who comes to another stands from them, and metres two who play go apart in a step at the most.
+const BESIDE: f32 = 0.9;
+const STEPS_ASIDE: f32 = 0.03;
 
 impl Foe {
     /// It takes up room where others stand.
@@ -71,6 +80,32 @@ impl Game {
             && !self.everybody().any(|p| near(p, f.wide + FROM_PLAYERS, 1.8))
             && !self.places.at(at).is_some_and(|k| k.people.iter().any(|p| near(p.at, f.wide + FOLK_WIDE, 1.8)))
             && !self.cars.iter().any(|c| { let mut to = at; push_from(c, &mut to, tall, wide).is_some() || to != at })
+    }
+
+    /// Puts the hero beside whoever stands there, and not into them, a wall or the next room.
+    pub fn comes_beside(&mut self, whom: Vec3) {
+        self.need_land(whom);
+        let rings = (LOOKS / LOOKS_EVERY) as usize;
+        let to = (0..rings).flat_map(|r| (0..WAYS).map(move |w| Vec2::from_angle(w as f32 * TAU / WAYS as f32) * (BESIDE + r as f32 * LOOKS_EVERY)))
+            .map(|o| { let p = whom + Vec3::new(o.x, 0.4, o.y); Vec3::new(p.x, self.places.support(p, WIDE, 0.6), p.z) })
+            .find(|p| (p.y - whom.y).abs() < RISE && self.places.blocked(*p + Vec3::Y * CLEAR, WIDE, TALL - CLEAR).is_none() && self.places.sees(whom + Vec3::Y, *p + Vec3::Y) && self.beside_cars(*p, WIDE, TALL).is_none());
+        self.move_to(to.unwrap_or(whom));
+    }
+
+    /// Two who play do not stand in each other: each of them goes a little aside, on their own machine. Whoever is down
+    /// can be stepped over, and whoever helps is where that is done.
+    pub(super) fn mates_apart(&mut self) {
+        let h = &self.hero;
+        if h.seat.is_some() || h.down.is_some() || h.resting || h.perch.is_some() || self.fiddle.is_some() || self.helper(self.me).is_some() { return }
+        let mut by = Vec2::ZERO;
+        for m in self.mates.iter().filter(|m| !m.down && m.pose.seat.is_none() && !m.pose.resting && (m.at.y - h.at.y).abs() < TALL) {
+            let (d, want) = (xz(h.at - m.at), WIDE * 2.0 * SHOULDERS);
+            let gap = want - d.length();
+            // In the very same place each has a way of their own.
+            if gap > 0.0 { by += d.try_normalize().unwrap_or_else(|| Vec2::from_angle(f32::from(self.me) * 2.4)) * gap * 0.5 }
+        }
+        if by.length_squared() < 1e-8 { return }
+        self.hero.at = self.places.walk(h.at, by.clamp_length_max(STEPS_ASIDE), WIDE, if h.crouch { TALL * 0.6 } else { TALL }, 0.3).0;
     }
 
     /// The place nearest to this one where one of a kind has room; this one, when there is none.
@@ -143,6 +178,18 @@ impl Game {
             (self.foes[n].at, self.foes[n].mind.pressed) = (to, 0.0);
         }
         self.out_of_cars(None);
+    }
+
+    /// Nobody stays in a wall, however they came there: pushed by a car, out of its door, or from a stair.
+    pub(super) fn out_of_walls(&mut self) {
+        for n in 0..self.foes.len() {
+            let f = &self.foes[n];
+            let facts = f.kind.facts();
+            if !(self.steps + u64::from(f.id)).is_multiple_of(WALLS_EVERY) || !f.is_solid() || f.climbs() || facts.wide >= GREAT_WIDE { continue }
+            let (wide, tall) = (facts.wide.min(BODY_WIDE), facts.tall.min(BODY_TALL));
+            if self.places.blocked(f.at + Vec3::Y * facts.tall * 0.35, facts.wide * DEEP_IN, facts.tall * 0.3).is_none() { continue }
+            if let Some(to) = self.places.free_near(f.at, wide, tall, OUT_OF_WALLS) { self.foes[n].at = to }
+        }
     }
 
     /// Where there is room for a body beside the car it is in, as near as can be: not in a wall, nor in the next car.
