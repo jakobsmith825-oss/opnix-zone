@@ -149,6 +149,10 @@ impl Lines {
     pub fn shown_of(&self, who: Who) -> Option<f64> {
         self.guests.get(&who).and_then(Line::shown)
     }
+    /// The car one has just got out of still comes to where the others have it.
+    pub fn settles(&self, car: u32) -> bool {
+        self.off.contains_key(&car) || self.drove.is_some_and(|d| d.0 == car)
+    }
     pub(super) fn tells_of(&self, car: u32) -> bool {
         self.world.newest().is_some_and(|n| n.cars.iter().any(|c| c.id == car))
     }
@@ -285,10 +289,12 @@ impl Hosting {
             for s in &mut self.seats {
                 let at = game.of(s.who);
                 // Cars are told of once in full, and from then on only how they move.
-                let near: Vec<&Car> = game.cars.iter().filter(|c| c.at.distance(at) < TELLS_CARS || c.seats.contains(&Some(s.who))).collect();
+                // Wherever somebody sits in one it is told of: they are where it is.
+                let sat_in = |c: &Car| c.seats.iter().any(Option::is_some);
+                let near: Vec<&Car> = game.cars.iter().filter(|c| c.at.distance(at) < TELLS_CARS || sat_in(c)).collect();
                 for c in &near { if s.cars.insert(c.id) { s.out.push(Tell::Car(Box::new((*c).clone()))) } }
                 // One that is far off, nobody tells them of any more: it would stand there for ever as it stood.
-                let gone: Vec<u32> = s.cars.iter().filter(|id| !game.cars.iter().any(|c| c.id == **id && (c.at.distance(at) < TELLS_CARS * FORGETS_CARS || c.seats.contains(&Some(s.who))))).copied().collect();
+                let gone: Vec<u32> = s.cars.iter().filter(|id| !game.cars.iter().any(|c| c.id == **id && (c.at.distance(at) < TELLS_CARS * FORGETS_CARS || sat_in(c)))).copied().collect();
                 for id in gone { s.cars.remove(&id); s.out.push(Tell::CarGone(id)) }
                 let cars = near.iter().filter(|c| c.used && c.seats[0] != Some(s.who)).map(|c| Moves::of(c)).collect();
                 let who = std::iter::once((game.me, own)).chain(game.mates.iter().filter(|m| m.id != s.who).map(|m| (m.id, Pose { at: m.at, ..m.pose }))).collect();

@@ -5,7 +5,7 @@
 //! Add a law here whenever somebody tells of something that must never be. `tests/laws.rs` then plays for
 //! hours against all of them; with `COLDSTART_LAWS=1` the game itself writes them to its log.
 
-use crate::data::foes::Build;
+use crate::data::foes::{Build, How};
 use crate::sim::{Game, body::{TALL, WIDE}, car::Car, foe::{Foe, Mood}, game::{Pose, Who}};
 use glam::{Quat, Vec3};
 use std::collections::{BTreeMap, VecDeque};
@@ -72,6 +72,10 @@ const AT_ONES_HEELS: f32 = 14.0;
 /// Metres two machines may differ by, and seconds of way on top of it: that long a word is under way.
 const DIFFER: f32 = 1.2;
 const UNDER_WAY: f32 = 0.45;
+/// How much faster than it runs one may be that catches up with a friend, or is pushed.
+const HURRIES: f32 = 1.6;
+/// How high somebody is who lies there.
+const LIES_TALL: f32 = 0.6;
 /// Metres within which what two machines show is held against each other.
 const COMPARED: f32 = 45.0;
 
@@ -82,6 +86,9 @@ const BETWEEN_WHEELS: f32 = 0.7;
 const BETWEEN_TURNS: f32 = 0.5;
 /// Steps by which a word may lie before or after what it belongs to: they are told of every third.
 const SLACK: f64 = 4.0;
+/// Metres at once by which somebody has gone elsewhere, and the seconds a word takes there and back with what is there.
+const ARRIVES: f32 = 8.0;
+const ARRIVED: f32 = 1.0;
 /// Steps that are remembered: longer than any word is under way.
 const REMEMBERED: usize = 400;
 
@@ -131,6 +138,8 @@ pub struct Watch {
     /// Told once and not again.
     told: std::collections::BTreeSet<(Law, u64)>,
     last: BTreeMap<u32, Vec3>,
+    /// Where the guest was in the last look, and how many seconds they have been about there.
+    been: (Vec3, f32),
     pub broken: Vec<Broken>,
 }
 
@@ -170,8 +179,11 @@ impl Watch {
         let h = &g.hero;
         if !h.at.is_finite() || !h.vel.is_finite() || !h.life.health.is_finite() { self.is(Law::NumbersAreNumbers, 0, h.at, step, dt, || "THE HERO".into()) }
         if h.seat.is_none() && there(h.at) {
-            let wall = g.places.blocked(h.at + Vec3::Y * TALL * 0.3, WIDE * CORE, TALL * CORE);
-            if wall.is_some() || h.at.y < g.places.ground(h.at.x, h.at.z) - 0.6 { self.is(Law::NobodyIsInAWall, 0, h.at, step, dt, || format!("THE HERO, IN {wall:?}, {:?} {:?}", h.down, h.rides)) }
+            // Whoever sits on a bench is where the bench is.
+            // Whoever crouches or lies down fits under what others do not.
+            let tall = if h.resting || h.down.is_some() { LIES_TALL } else { h.tall() };
+            let wall = if h.perch.is_some() { None } else { g.places.blocked(h.at + Vec3::Y * tall * 0.3, WIDE * CORE, tall * CORE) };
+            if wall.is_some() || h.at.y < g.places.ground(h.at.x, h.at.z) - 0.6 { self.is(Law::NobodyIsInAWall, 0, h.at, step, dt, || format!("THE HERO, IN {wall:?}, DOWN {:?}, RESTS {}, ON THE GROUND {}", h.down.is_some(), h.resting, h.on_ground)) }
             for c in &g.cars { if in_car(c, h.at, TALL * 0.6) { self.is(Law::NobodyIsInsideACar, u64::from(c.id), h.at, step, dt, || format!("THE HERO {}, IN A {:?} WITH {:?} AT {:.1} M/S, DOWN {:?}", g.me, c.kind, c.seats, c.vel.length(), h.down)) } }
         }
         if g.keeps {
@@ -214,7 +226,9 @@ impl Watch {
             if let Some(last) = self.last.get(&f.id) {
                 let by = last.distance(f.at);
                 let may = A_STEP + (facts.run * 4.0 + 24.0) * dt;
-                if by > may && f.at.distance(h.at) < LOOKED_AT * 0.7 && f.age > 1.0 { self.is(Law::NobodyJumps, id, f.at, step, dt, || format!("{} WENT {by:.1} M AT ONCE", says(f))) }
+                // Some can be elsewhere all at once: that is what is bad about them.
+                let blinks = facts.attacks.iter().any(|a| matches!(a.how, How::Blink(_)));
+                if by > may && !blinks && f.at.distance(h.at) < LOOKED_AT * 0.7 && f.age > 1.0 { self.is(Law::NobodyJumps, id, f.at, step, dt, || format!("{} WENT {by:.1} M AT ONCE", says(f))) }
             }
         }
         self.last = g.foes.iter().map(|f| (f.id, f.at)).collect();
@@ -229,6 +243,8 @@ impl Watch {
         let (me, step, name) = (g.hero.at, k.steps, &g.hero.life.name);
         let tag = |kind: u64, id: u64| kind << 56 | u64::from(g.me) << 48 | id;
         let near = |a: Vec3, b: Vec3, by: f32| a.distance(b) < by;
+        self.been = (me, if self.been.0.distance(me) > ARRIVES { 0.0 } else { self.been.1 + dt });
+        let settled = self.been.1 > ARRIVED;
         let same = |a: &Pose, b: &Pose| near(a.at, b.at, if a.seat.is_some() { BETWEEN_WHEELS } else { BETWEEN }) && (a.seat.is_some() || turned(a.yaw, b.yaw) < BETWEEN_TURNS)
             && (a.doing, a.seat, a.down.is_some(), a.resting, a.crouch, a.lamp, a.gun.is_some(), a.blade.is_some()) == (b.doing, b.seat, b.down.is_some(), b.resting, b.crouch, b.lamp, b.gun.is_some(), b.blade.is_some());
         let apart = |a: &Pose, b: Option<&Pose>| b.map_or("NOT THERE THEN".into(), |b| format!("{:.2} M OFF, DOES {} NOT {}, SITS {:?} NOT {:?}, LIES {} NOT {}", a.at.distance(b.at), a.doing, b.doing, a.seat, b.seat, a.down.is_some(), b.down.is_some()));
@@ -250,9 +266,9 @@ impl Watch {
                 }
                 // Whoever was there all that while and is not shown at all.
                 for (id, o) in last.iter().flat_map(|t| &t.foes).filter(|(_, o)| o.1 != Mood::Dead && o.0.distance(me) < COMPARED) {
-                    if !g.foes.iter().any(|f| f.id == *id) && then.clone().all(|t| t.foes.contains_key(id)) { self.is(ONE, tag(36, u64::from(*id)), o.0, step, dt, || format!("{name} DOES NOT SEE NO {id}, WHO WAS {o:?}")) }
+                    if settled && !g.foes.iter().any(|f| f.id == *id) && then.clone().all(|t| t.foes.contains_key(id)) { self.is(ONE, tag(36, u64::from(*id)), o.0, step, dt, || format!("{name} DOES NOT SEE NO {id}, WHO WAS {o:?}")) }
                 }
-                for c in g.cars.iter().filter(|c| c.used && Some(c.id) != wheel && c.at.distance(me) < COMPARED) {
+                for c in g.cars.iter().filter(|c| c.used && Some(c.id) != wheel && !g.lines.settles(c.id) && c.at.distance(me) < COMPARED) {
                     if !then.clone().any(|t| t.cars.get(&c.id).is_some_and(|o| near(o.0, c.at, BETWEEN_WHEELS) && turned(o.1, c.yaw) < BETWEEN_TURNS && o.2 == c.lamps)) { self.is(ONE, tag(33, u64::from(c.id)), c.at, step, dt, || format!("{name} SEES A {:?} AT {:.1}, IT WAS {:?}", c.kind, c.at, last.and_then(|t| t.cars.get(&c.id)))) }
                 }
                 let helps: Vec<_> = g.helps.iter().map(|h| (h.by, h.who, h.k)).collect();
@@ -289,7 +305,7 @@ impl Watch {
             } else { self.is(SAME, tag(2, u64::from(m.id)), m.at, step, dt, || format!("{name} SEES {}, WHO IS NOT THERE", m.name)); continue };
             let id = u64::from(m.id);
             let pace = keeper.cars.iter().find(|c| seat.is_some_and(|s| s.0 == c.id)).map_or(vel.length(), |c| c.vel.length());
-            if far(at, m.at, pace) { self.is(SAME, tag(3, id), at, step, dt, || format!("{name} SEES {} {:.1} M FROM WHERE THEY ARE", m.name, at.distance(m.at))) }
+            if far(at, m.at, pace) { self.is(SAME, tag(3, id), at, step, dt, || format!("{name} (IN {:?}) SEES {} {:.1} M FROM WHERE THEY ARE, IN {seat:?} OR {:?} AT {pace:.1} M/S, {at:.1} NOT {:.1}", guest.hero.seat, m.name, at.distance(m.at), m.pose.seat, m.at)) }
             if seat != m.pose.seat { self.is(SAME, tag(4, id), at, step, dt, || format!("{name} SEES {} IN SEAT {:?}, NOT {seat:?}", m.name, m.pose.seat)) }
             if down != m.pose.down.is_some() { self.is(SAME, tag(5, id), at, step, dt, || format!("{name} SEES {} {}", m.name, if down { "STAND, WHO LIES THERE" } else { "LIE THERE, WHO STANDS" })) }
             if resting != m.pose.resting { self.is(SAME, tag(6, id), at, step, dt, || format!("{name} SEES {} REST, OR NOT, AND IT IS THE OTHER WAY", m.name)) }
@@ -308,7 +324,7 @@ impl Watch {
                 None => if f.alive() { self.is(SAME, tag(9, id), f.at, step, dt, || format!("{name} DOES NOT SEE {}", says(f))) },
                 Some(o) => {
                     if o.alive() != f.alive() { self.is(SAME, tag(10, id), f.at, step, dt, || format!("{name} SEES {}, WHO IS {}", says(o), if f.alive() { "ALIVE" } else { "DEAD" })) }
-                    if f.alive() && far(f.at, o.at, f.kind.facts().run) { self.is(SAME, tag(11, id), f.at, step, dt, || format!("{name} SEES {} {:.1} M FROM WHERE IT IS", says(f), f.at.distance(o.at))) }
+                    if f.alive() && far(f.at, o.at, f.kind.facts().run * HURRIES) { self.is(SAME, tag(11, id), f.at, step, dt, || format!("{name} SEES {} {:.1} M FROM WHERE IT IS", says(f), f.at.distance(o.at))) }
                 }
             }
         }

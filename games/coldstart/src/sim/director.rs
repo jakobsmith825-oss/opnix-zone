@@ -307,14 +307,15 @@ impl Game {
 
     /// The curfew: more and more of them, and they are looking for you.
     fn night(&mut self, dt: f32) {
-        if self.phase() != Phase::Curfew { self.director.next_wave = 6.0; return }
-        let omen = Night::of(self.places.world.seed, self.day());
+        if self.everybody().all(|p| self.phase_at(p) != Phase::Curfew) { self.director.next_wave = 6.0; return }
+        let Some(first) = self.everybody().find(|p| self.phase_at(*p) == Phase::Curfew) else { return };
+        let omen = Night::of(self.places.world.seed, self.which(first));
         self.strange(omen, dt);
         let f = omen.facts();
         self.director.next_wave -= dt * f.many.max(0.45).sqrt();
         if self.director.next_wave > 0.0 { return }
-        let through = ((self.hour() - super::game::GREY_SECONDS) / super::game::CURFEW_SECONDS) as f32;
-        let all: Vec<(Vec3, f32)> = std::iter::once((self.hero.at, self.hero.seen)).chain(self.mates.iter().map(|m| (m.at, m.pose.seen))).filter(|p| !Self::in_sanctuary(p.0)).collect();
+        let through = ((super::black::since(self.clock, first) - super::game::GREY_SECONDS) / super::game::CURFEW_SECONDS) as f32;
+        let all: Vec<(Vec3, f32)> = std::iter::once((self.hero.at, self.hero.seen)).chain(self.mates.iter().map(|m| (m.at, m.pose.seen))).filter(|p| !Self::in_sanctuary(p.0) && self.phase_at(p.0) == Phase::Curfew).collect();
         self.director.next_wave = self.rng.range(16.0, 26.0) * (1.2 - 0.5 * (through * std::f32::consts::PI).sin());
         let Some((at, seen)) = self.rng.pick(&all).copied() else { return };
         let hunters = self.foes.iter().filter(|f| f.alive() && f.mind.hunter).count();
@@ -331,12 +332,12 @@ impl Game {
 
     /// What sort of night this day ends in.
     pub fn tonight(&self) -> Night {
-        Night::of(self.places.world.seed, self.day())
+        Night::of(self.places.world.seed, self.which(self.hero.at))
     }
 
     /// The night there is, once it is one.
     pub fn omen(&self) -> Option<Night> {
-        self.phase().curfew().then(|| Night::of(self.places.world.seed, self.day()))
+        self.phase().curfew().then(|| self.tonight())
     }
 
     /// What some nights have besides.
@@ -344,7 +345,7 @@ impl Game {
         if !matches!(omen, Night::Stars | Night::Quiet) { return }
         self.director.next_star -= dt;
         if self.director.next_star > 0.0 { return }
-        let all: Vec<Vec3> = self.everybody().filter(|p| !Self::in_sanctuary(*p)).collect();
+        let all: Vec<Vec3> = self.everybody().filter(|p| !Self::in_sanctuary(*p) && self.phase_at(*p) == Phase::Curfew).collect();
         let Some(at) = self.rng.pick(&all).copied() else { return };
         if omen == Night::Quiet {
             // Three slow knocks, from where nobody is.
@@ -421,7 +422,7 @@ impl Game {
     /// One of the [`HAPPENINGS`] that `fits`, near somebody who goes this way: which, if there was room.
     pub(super) fn happen(&mut self, at: Vec3, vel: Vec3, fits: impl Fn(usize) -> bool) -> Option<usize> {
         let (spot, road) = self.event_spot(at, vel)?;
-        let curfew = self.phase().curfew();
+        let curfew = self.phase_at(at).curfew();
         let what = (0..DRAWS).map(|_| pick(road, self.rng.unit())).find(|w| fits(*w) && (!HAPPENINGS[*w].night || curfew))?;
         self.begin_event(what, spot, None);
         Some(what)

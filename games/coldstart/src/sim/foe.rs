@@ -66,6 +66,8 @@ pub struct Mind {
     way_age: f32,
     think: f32,
     stuck: f32,
+    /// Seconds it has been in somebody else and could not get out of them.
+    pub(super) pressed: f32,
     /// How shaken it is, against its poise.
     pub shake: f32,
     push: Vec2,
@@ -136,6 +138,8 @@ pub struct Foe {
 
 /// Seconds until somebody who found no way looks for one again.
 const NO_WAY_WAITS: f32 = 1.8;
+/// How much room one that flies asks for from its feet up, in metres.
+const FLIES_TALL: f32 = 1.5;
 /// Seconds one lies there before it is gone.
 const LIES: f32 = 9.0;
 /// How fast one falls, in metres a second for each second; from how many metres a second on that is heard; and
@@ -764,11 +768,14 @@ impl Game {
         let (wide, tall) = (facts.wide.min(0.45), facts.tall.min(1.95));
         let aloft = f.kind.aloft();
         if aloft > 0.0 {
-            let (at, _) = self.places.walk(f.at, vel * dt, wide, 0.6, 0.3);
+            let tall = facts.tall.min(FLIES_TALL);
+            let (at, _) = self.places.walk(f.at, vel * dt, wide, tall, 0.3);
             f.mind.stuck = if vel.length() > 0.8 && xz(at - f.at).length() < vel.length() * dt * 0.25 { f.mind.stuck + dt } else { (f.mind.stuck - dt * 2.0).max(0.0) };
             let under = self.places.support(at, 0.2, 0.3);
             let bob = (f.t * 1.7 + f.id as f32).sin() * 0.25;
-            f.at = Vec3::new(at.x, at.y + (under + aloft + bob - at.y) * (1.0 - (-2.0 * dt).exp()), at.z);
+            let to = Vec3::new(at.x, at.y + (under + aloft + bob - at.y) * (1.0 - (-2.0 * dt).exp()), at.z);
+            // Under a roof it keeps below the ceiling.
+            f.at = if self.places.blocked(to, wide, tall).is_none() || self.places.blocked(at, wide, tall).is_some() { to } else { at };
             return;
         }
         let was = f.at;
@@ -1130,7 +1137,7 @@ impl Game {
                 out.tells.push(Tell::Cue { cue: Cue::Scream, at: f.at });
                 out.noises.push((prey.map_or(f.at, |p| p.at), 70.0));
                 let at = f.at;
-                if self.foes.len() < super::director::MOST_FOES { self.director.owed.push((at, 2 + usize::from(self.phase() == Phase::Curfew) * 2)) }
+                if self.foes.len() < super::director::MOST_FOES { self.director.owed.push((at, 2 + usize::from(self.phase_at(at) == Phase::Curfew) * 2)) }
                 over(f);
                 f.mind.wait = 9.0;
             }

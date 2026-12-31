@@ -3,11 +3,12 @@
 
 use super::{
     body::{WIDE, push_from, xz},
+    car::Car,
     foe::{Foe, Mood},
-    game::Game,
+    game::{Game, STEP},
 };
 use crate::data::foes::{Build, Habit, Kind};
-use glam::{Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::TAU;
 
 /// Metres round a place that are looked at for a free spot, how far those are apart, and in how many directions.
@@ -23,6 +24,9 @@ const FROM_PLAYERS: f32 = 0.6;
 const SHOULDERS: f32 = 0.9;
 /// Metres one gives way in a step at the most.
 const GIVES_WAY: f32 = 0.12;
+/// Metres a step from which on it counts that one cannot give way, and seconds until something is done about it.
+const PRESSED: f32 = 0.05;
+const PRESSED_FOR: f32 = 0.6;
 /// No wall is asked for more room than this (m): great ones are drawn wider than they walk.
 const BODY_WIDE: f32 = 0.45;
 const BODY_TALL: f32 = 1.95;
@@ -32,6 +36,8 @@ const LEANS_IN: f32 = 0.2;
 const LEANS_LEAST: f32 = 0.08;
 const GREAT_WIDE: f32 = 0.8;
 const CAR_NEAR: f32 = 9.0;
+/// Metres that are left free beside it.
+const CLEAR: f32 = 0.05;
 
 impl Foe {
     /// It takes up room where others stand.
@@ -116,13 +122,41 @@ impl Game {
                 if let Some(k) = self.places.at(a.at) { for p in &k.people { from(p.at, FOLK_WIDE) } }
             }
         }
+        let mut squeezed = Vec::new();
         for (f, by) in self.foes.iter_mut().zip(by) {
-            if by.length_squared() < 1e-8 { continue }
+            if by.length_squared() < 1e-8 { f.mind.pressed = 0.0; continue }
             let facts = f.kind.facts();
-            let (at, _) = self.places.walk(f.at, by.clamp_length_max(GIVES_WAY), facts.wide.min(BODY_WIDE), facts.tall.min(BODY_TALL), if f.kind.aloft() > 0.0 { 0.3 } else { 0.5 });
-            f.at = at;
+            let by = by.clamp_length_max(GIVES_WAY);
+            let goes = |by: Vec2| self.places.walk(f.at, by, facts.wide.min(BODY_WIDE), facts.tall.min(BODY_TALL), if f.kind.aloft() > 0.0 { 0.3 } else { 0.5 }).0;
+            let to = goes(by);
+            // Against a wall: along it, one way or the other.
+            let along = if xz(to - f.at).length() < by.length() * 0.3 { [by.perp(), -by.perp()].into_iter().map(goes).max_by(|a, b| a.distance(f.at).total_cmp(&b.distance(f.at))) } else { None };
+            let to = along.unwrap_or(to);
+            f.mind.pressed = if by.length() > PRESSED && xz(to - f.at).length() < by.length() * 0.5 { f.mind.pressed + STEP } else { (f.mind.pressed - STEP).max(0.0) };
+            f.at = to;
+            if f.mind.pressed > PRESSED_FOR { squeezed.push(f.id) }
+        }
+        // In a doorway neither can give way: then one of them steps out to where there is room.
+        for id in squeezed.into_iter().take(1) {
+            let Some(n) = self.foes.iter().position(|f| f.id == id) else { continue };
+            let to = self.place_near(self.foes[n].kind, self.foes[n].at);
+            (self.foes[n].at, self.foes[n].mind.pressed) = (to, 0.0);
         }
         self.out_of_cars(None);
+    }
+
+    /// Where there is room for a body beside the car it is in, as near as can be: not in a wall, nor in the next car.
+    pub(super) fn beside_cars(&self, at: Vec3, wide: f32, tall: f32) -> Option<Vec3> {
+        let near = |c: &&Car| (c.at - at).length_squared() < CAR_NEAR * CAR_NEAR;
+        let inside = |p: Vec3| self.cars.iter().filter(near).any(|c| { let mut to = p; push_from(c, &mut to, tall, wide); to != p });
+        let c = self.cars.iter().filter(near).find(|c| { let mut to = at; push_from(c, &mut to, tall, wide); to != at })?;
+        let (h, to) = (c.half() + Vec3::new(wide, 0.0, wide) + Vec3::new(CLEAR, 0.0, CLEAR), Quat::from_rotation_y(-c.yaw) * (at - c.at));
+        let (x, z) = (to.x.clamp(-h.x, h.x), to.z.clamp(-h.z, h.z));
+        let mut all = vec![];
+        for s in [-1.0, 1.0] { all.extend([(s * h.x, z), (x, s * h.z), (s * h.x, h.z), (s * h.x, -h.z), (s * h.x, 0.0)]) }
+        all.iter().map(|(x, z)| { let p = c.at + Quat::from_rotation_y(c.yaw) * Vec3::new(*x, 0.0, *z); Vec3::new(p.x, self.places.support(p.with_y(at.y) + Vec3::Y * 0.4, wide, 0.5), p.z) })
+            .filter(|p| (p.y - at.y).abs() < RISE * 2.0 && self.places.blocked(*p + Vec3::Y * 0.05, wide, tall - 0.05).is_none() && !inside(*p))
+            .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
     }
 
     /// Nobody stands in a car, whatever they are doing and whichever of the two came there: they are beside it.
@@ -137,9 +171,8 @@ impl Game {
             let mut to = at;
             for c in self.cars.iter().filter(|c| only.is_none_or(|o| o == c.id) && (c.at - at).length_squared() < CAR_NEAR * CAR_NEAR) { push_from(c, &mut to, tall, wide); }
             if to == at { continue }
-            // Between a car and a wall there is no room: round it then.
-            let kind = f.kind;
-            if self.places.blocked(to + Vec3::Y * 0.05, wide, tall - 0.05).is_some() { to = self.place_near(kind, at) }
+            // Between a car and a wall there is no room: on another side of it then.
+            if self.places.blocked(to + Vec3::Y * 0.05, wide, tall - 0.05).is_some() { to = self.beside_cars(at, wide, tall).unwrap_or(to) }
             self.foes[n].at = to;
         }
     }

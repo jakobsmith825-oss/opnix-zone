@@ -169,7 +169,7 @@ fn play(seed: u64, minutes: f32) -> (Vec<Broken>, Saw) {
             // The others do not stay behind.
             for w in &mut guests { if w.g.hero.at.distance(near) > 45.0 && w.g.hero.seat.is_none() && let Some(p) = host.places.free_near(near + Vec3::X * 3.0, 0.3, 1.8, 8.0) { w.g.move_to(p) } }
             match rng.below(6) {
-                0 | 1 => if let Some(p) = host.places.free_near(near + Vec3::new(rng.range(-9.0, 9.0), 0.0, rng.range(-9.0, 9.0)), 1.6, 1.6, 14.0) {
+                0 | 1 => if let Some(p) = host.places.free_near(near + Vec3::new(rng.range(-9.0, 9.0), 0.0, rng.range(-9.0, 9.0)), 1.6, 1.6, 14.0).filter(|p| p.y < host.places.ground(p.x, p.z) + 0.3) {
                     let id = host.new_id();
                     let mut c = Car::new(id, *rng.pick(&CARS).expect("there are some"), p, rng.range(-3.1, 3.1), 1.0);
                     c.used = true;
@@ -240,7 +240,7 @@ fn keeps_the_law(seeds: std::ops::Range<u64>, minutes: f32) {
 }
 
 #[test]
-fn whatever_three_of_them_do_the_laws_hold() { keeps_the_law(1..17, 4.0) }
+fn whatever_three_of_them_do_the_laws_hold() { keeps_the_law(1..17, std::env::var("LAWS_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(4.0)) }
 
 #[test]
 #[ignore = "an hour of play each: for a release"]

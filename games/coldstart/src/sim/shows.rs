@@ -43,6 +43,8 @@ pub enum Shows {
     Five { at: Vec3 },
     Speech { at: Vec3, words: String },
     Rises { at: Vec3, good: bool },
+    /// A blow that shook the ground.
+    Slam { at: Vec3, reach: f32 },
 }
 
 impl Shows {
@@ -53,7 +55,7 @@ impl Shows {
             Self::Hits { at, way, hard, .. } | Self::Ram { at, way, hard } => [*at, *way * if hard.is_finite() { 1.0 } else { f32::NAN }],
             Self::Struck { at, normal, .. } => [*at, *normal],
             Self::Hurt { at, from } => [*at, *from],
-            Self::Step { at, loud: n, .. } | Self::Crash { at, hard: n } | Self::Ice { at, how: n } => [*at, Vec3::splat(*n)],
+            Self::Step { at, loud: n, .. } | Self::Crash { at, hard: n } | Self::Ice { at, how: n } | Self::Slam { at, reach: n } => [*at, Vec3::splat(*n)],
         }
     }
     /// It is something that can be, so near to whoever says so.
@@ -62,6 +64,9 @@ impl Shows {
         at.is_finite() && other.is_finite() && at.distance(from) < reach && !matches!(self, Self::Speech { words, .. } if words.len() > 200)
     }
 }
+
+/// Metres round it a blow on the ground is seen to shake it, at the most.
+const SLAM_MOST: f32 = 4.0;
 
 /// Whether others hear it when it sounds from somebody: what hands, feet and engines do, but not what only
 /// their own screen says to them.
@@ -135,6 +140,7 @@ impl Game {
                 Shows::Ice { at, how } => News::Ice { at, how },
                 Shows::Sinks { at } => News::Sinks { at },
                 Shows::Dummy { at } => News::Dummy(at),
+                Shows::Slam { at, reach } => News::Blast { at, reach: reach.clamp(0.0, SLAM_MOST), element: Element::None },
                 Shows::Speech { at, words } => News::Speech { at, words },
                 Shows::Rises { at, good } => News::Rises { at, good },
                 // Both hands have felt that one.

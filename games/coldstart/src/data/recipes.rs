@@ -104,7 +104,7 @@ static WORKS: [WorksFacts; 20] = [
     w("FENCE", "SLOWS THEM DOWN.", &[heap(Wood, 2)], 120.0, Paint::Wood, [1.0, 0.55, 0.06], true),
     w("CAMPFIRE", "WARMTH, LIGHT, SUPPER, AND EVERYTHING KNOWS WHERE YOU ARE.", &[heap(Wood, 3)], 60.0, Paint::Burnt, [0.45, 0.2, 0.45], false),
     w("WORKBENCH", "FOR MAKING, MENDING AND TAKING APART.", &[heap(Wood, 6), heap(Scrap, 6)], 160.0, Paint::Oak, [0.9, 0.5, 0.4], true),
-    w("COT", "SLEEP UNTIL THE GREY. WAKE UP HERE IF YOU DO NOT.", &[heap(Wood, 3), heap(Cloth, 4)], 100.0, Paint::Canvas, [0.45, 0.25, 0.95], true),
+    w("COT", "SLEEP UNTIL THE BLACK HAS GONE BY. WAKE UP HERE IF YOU DO NOT.", &[heap(Wood, 3), heap(Cloth, 4)], 100.0, Paint::Canvas, [0.45, 0.25, 0.95], true),
     w("CHEST", "WHAT IS IN IT IS EVERYBODY'S.", &[heap(Wood, 4), heap(Scrap, 2)], 160.0, Paint::Walnut, [0.5, 0.35, 0.35], true),
     w("LAMP", "PUT IT OUT BEFORE THE SIREN.", &[heap(Scrap, 2), heap(Wire, 1)], 40.0, Paint::Glow, [0.12, 0.8, 0.12], false),
     w("GENERATOR", "KEEPS A PLACE WARM, FEEDS YOU, AND CAN BE HEARD.", &[heap(Scrap, 10), heap(Parts, 3), heap(Wire, 3)], 160.0, Paint::Mustard, [0.55, 0.45, 0.35], true),

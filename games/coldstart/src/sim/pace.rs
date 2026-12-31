@@ -17,10 +17,10 @@ use glam::Vec3;
 use std::collections::VecDeque;
 
 /// Seconds on foot after which something comes: after something small, and after something large.
-const AFTER_SMALL: std::ops::Range<f32> = 24.0..33.0;
-const AFTER_LARGE: std::ops::Range<f32> = 27.0..41.0;
+const AFTER_SMALL: std::ops::Range<f32> = 42.0..62.0;
+const AFTER_LARGE: std::ops::Range<f32> = 50.0..80.0;
 /// Metres after which it does for whoever is fast.
-const METRES: std::ops::Range<f32> = 230.0..380.0;
+const METRES: std::ops::Range<f32> = 450.0..750.0;
 /// How much of the time counts for somebody who stands about, and for somebody under a roof.
 const STANDING: f32 = 0.25;
 const INDOORS: f32 = 0.5;
@@ -45,6 +45,8 @@ const REMEMBERS_SMALL: usize = 2;
 /// How often it is something small, and how often one of the [`HAPPENINGS`] rather than a meeting.
 const SMALL: f32 = 0.2;
 const HAPPENS: f32 = 0.4;
+/// How often it may be a wonder or a joke. They are the salt: a world of nothing else is only odd.
+const ODD: f32 = 0.22;
 
 /// How long it has been, for one of them.
 #[derive(Clone, Copy, Debug)]
@@ -150,16 +152,18 @@ impl Game {
         let last = self.pace.last;
         let came: Vec<Came> = self.pace.came.iter().copied().collect();
         let roll = self.rng.unit();
+        let odd_too = self.rng.chance(ODD);
+        let suits = |f: Flavour| Some(f) != last && (odd_too || !matches!(f, Flavour::Wonder | Flavour::Humour));
         let small = roll < SMALL || self.pace.tries > ENOUGH_TRIES;
         if !small && roll < SMALL + HAPPENS {
-            let Some(what) = self.happen(at, vel, |w| Some(flavour(w)) != last && !came.contains(&Came::Happening(w))) else { return false };
+            let Some(what) = self.happen(at, vel, |w| suits(flavour(w)) && !came.contains(&Came::Happening(w))) else { return false };
             self.remember_came(Came::Happening(what), flavour(what));
             self.worth_telling(at);
             return true;
         }
         let lately: Vec<Meeting> = self.pace.small.iter().copied().collect();
         let ice = self.places.ice(at);
-        let fits = |m: Meeting| if small { !lately.contains(&m) && Some(m.facts().flavour) != last } else { Some(m.facts().flavour) != last && !came.contains(&Came::Meeting(m)) };
+        let fits = |m: Meeting| if small { !lately.contains(&m) && suits(m.facts().flavour) } else { suits(m.facts().flavour) && !came.contains(&Came::Meeting(m)) };
         let Some(what) = self.meeting_for(small, ice, fits) else { return false };
         if !self.meet_near(what, at, vel) { return false }
         self.remember_came(Came::Meeting(what), what.facts().flavour);
