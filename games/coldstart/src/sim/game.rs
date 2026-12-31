@@ -584,6 +584,8 @@ pub struct Game {
     /// What is to be told, and to whom: nobody in particular means everybody.
     pub told: Vec<(Option<Who>, Tell)>,
     pub director: Director,
+    /// Who is looking for a way just now, how far they have got, and in which step they last went on with it.
+    pub(super) seeking: Option<(u32, super::path::Search, u64)>,
     pub ids: u32,
     shot_ids: u32,
     pub steps: u64,
@@ -681,7 +683,7 @@ impl Game {
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
             me: 0, keeps: true, places, hero: Hero::new({ let mut life = life; life.put_right(); life }, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: save.lying, shots: Vec::new(), patches: Vec::new(), events: Vec::new(), encounters: Vec::new(), meets_changed: false, pace: super::pace::Pace::default(), owed: save.owed, quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
-            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, drank: 0, stove: None, trades: Vec::new(), touches: HashMap::new(), kept: save.kept, clues: super::secrets::Clues::default(), fiddle: None, fiddled: 0.0, train_struck: 0, strolls: std::collections::HashMap::new(), no_room: Vec::new(), brought: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, next_hand: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
+            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), seeking: None, ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, drank: 0, stove: None, trades: Vec::new(), touches: HashMap::new(), kept: save.kept, clues: super::secrets::Clues::default(), fiddle: None, fiddled: 0.0, train_struck: 0, strolls: std::collections::HashMap::new(), no_room: Vec::new(), brought: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, wish: None, next_hand: None, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, honked: HashMap::new(), train_blew: 0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, boarded: save.boarded, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         // Before anything is held against the most there can be.
         g.hero.hearth = g.hearth_health();

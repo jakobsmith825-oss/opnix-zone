@@ -296,6 +296,27 @@ pub fn lamp_for(far: f32, whole: f32, more: f32) -> f32 {
     ((far * far + near) / (whole * whole + near) * (1.0 + (more - 1.0) * (1.0 - far / whole))).min(1.0)
 }
 
+/// The least difference of a colour that is worth making a material anew for.
+const TELLS_APART: f32 = 0.0002;
+/// Gives a layer of the sky its colour. A material that is written to is made anew on the graphics card, so what stays
+/// as it is is left alone.
+fn paint(materials: &mut Assets<StandardMaterial>, of: &MeshMaterial3d<StandardMaterial>, color: Color) {
+    let (now, to) = (materials.get(&of.0).map(|m| m.base_color.to_linear().to_vec4()), color.to_linear().to_vec4());
+    let rests = |c: Vec4| c.w < TELLS_APART || c.truncate().max_element() < TELLS_APART;
+    if now.is_some_and(|n| (n - to).abs().max_element() < TELLS_APART && rests(n) == rests(to)) { return }
+    if let Some(mut m) = materials.get_mut(&of.0) { m.base_color = color }
+}
+/// A layer of the sky that nothing is seen of is not drawn: each covers every pixel there is.
+pub fn rest(materials: Res<Assets<StandardMaterial>>, mut all: Query<(&MeshMaterial3d<StandardMaterial>, &mut Visibility), With<Dome>>) {
+    for (m, mut seen) in &mut all {
+        let Some(m) = materials.get(&m.0) else { continue };
+        let c = m.base_color.to_linear();
+        let gone = match m.alpha_mode { AlphaMode::Add => c.red.max(c.green).max(c.blue) < TELLS_APART, AlphaMode::Blend => c.alpha < TELLS_APART, _ => false };
+        let want = if gone { Visibility::Hidden } else { Visibility::Inherited };
+        if *seen != want { *seen = want }
+    }
+}
+
 /// Puts the camera where the eye is, and the weather round it.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn see(
@@ -324,11 +345,10 @@ pub fn see(
     *dawn += (goal - *dawn) * (1.0 - (-DAWNS * if play.film.runs() { HURRIED } else { 1.0 } * time.delta_secs()).exp());
     let dawn = *dawn;
     let base = LinearRgba::rgb(base.red + (MORNING[0] - base.red) * dawn, base.green + (MORNING[1] - base.green) * dawn, base.blue + (MORNING[2] - base.blue) * dawn);
-    if let Some(mut m) = morning.single().ok().and_then(|m| materials.get_mut(&m.0)) { m.base_color = Color::linear_rgb(dawn, dawn, dawn) }
-    if let Some(mut m) = disc.single().ok().and_then(|m| materials.get_mut(&m.0)) { let k = 1.0 - foggy * (1.0 - THROUGH_FOG); m.base_color = Color::linear_rgb((1.9 + 2.0 * dawn) * k, (3.9 + 11.0 * dawn) * k, (0.8 + 5.0 * dawn) * k) }
+    if let Ok(m) = morning.single() { paint(&mut materials, m, Color::linear_rgb(dawn, dawn, dawn)) }
+    if let Ok(m) = disc.single() { let k = 1.0 - foggy * (1.0 - THROUGH_FOG); paint(&mut materials, m, Color::linear_rgb((1.9 + 2.0 * dawn) * k, (3.9 + 11.0 * dawn) * k, (0.8 + 5.0 * dawn) * k)) }
     for (it, m) in &veils {
-        let Some(mut m) = materials.get_mut(&m.0) else { continue };
-        m.base_color = Color::LinearRgba(base.with_alpha(match it { Veil::Edge => 1.0 - dawn, Veil::Whole => foggy }));
+        paint(&mut materials, m, Color::LinearRgba(base.with_alpha(match it { Veil::Edge => 1.0 - dawn, Veil::Whole => foggy })));
     }
     let far = eye.far * (1.0 + 0.25 * dawn);
     if let Ok((mut at, mut lens, mut fog, mut camera)) = cameras.single_mut() {
@@ -356,19 +376,19 @@ pub fn see(
         l.intensity = 1_500_000.0 * play.head_lamp;
         l.shadow_maps_enabled = worth.lamp_shadows() && play.head_lamp > 0.002;
     }
-    if let Some(mut m) = curtains.single().ok().and_then(|m| materials.get_mut(&m.0)) {
+    if let Ok(m) = curtains.single() {
         // It breathes, slowly.
         let k = if play.omen.0 == crate::data::nights::Night::Aurora { play.omen.1 } else { 0.0 } * (0.75 + 0.25 * (time.elapsed_secs() * 0.5).sin());
-        m.base_color = Color::linear_rgb(0.55 * k, 0.75 * k, 0.6 * k);
+        paint(&mut materials, m, Color::linear_rgb(0.55 * k, 0.75 * k, 0.6 * k));
     }
     for mut d in &mut dome {
         d.translation = eye.at;
     }
-    if let Some(mut m) = skies.single().ok().and_then(|m| materials.get_mut(&m.0)) {
+    if let Ok(m) = skies.single() {
         let k = 0.35 + 0.65 * grey;
         let (glow, most) = (1.0 + (omen.glow - 1.0) * play.omen.1, omen.haze.iter().copied().fold(0.001, f32::max));
         let t = |i: usize, c: f32| k * glow * (c + (omen.haze[i] / most * 1.9 - c) * how * 0.75);
-        m.base_color = Color::linear_rgb(t(0, 1.5), t(1, 1.35), t(2, 1.6));
+        paint(&mut materials, m, Color::linear_rgb(t(0, 1.5), t(1, 1.35), t(2, 1.6)));
     }
 }
 

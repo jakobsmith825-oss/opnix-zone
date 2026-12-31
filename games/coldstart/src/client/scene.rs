@@ -2,15 +2,17 @@
 
 use super::{Play, shapes::{self, Built}, sky::Eye};
 use crate::sim::{chunk::Chunk, make::make, world::{CHUNK, chunk_of}};
-use bevy::{prelude::*, tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future::poll_once}};
+use bevy::{camera::{primitives::Aabb, visibility::{NoAutoAabb, RenderLayers}}, prelude::*, tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future::poll_once}};
 use oz_core::noise::smooth;
-use oz_engine::{art::Art, lod::{AsItIs, AtMost, Reach}, pace::Worth, surfaces::{Surfaces, Textured}};
+use oz_engine::{art::Art, lod::{GIVES, Gives, Reach, Waits}, pace::Worth, surfaces::{Surfaces, Textured}};
 use std::{collections::HashMap, sync::Arc};
 
 /// How far out land is kept in memory for whoever is not here: a little further than it is drawn.
 const KEEPS: f32 = CHUNK * 4.5;
 /// Metres to which land is drawn, at each level of detail.
 pub const DRAWS: [f32; 3] = [105.0, 140.0, 175.0];
+/// Seconds ahead of whoever drives at which land is made as if they were there already.
+const AHEAD: f32 = 2.0;
 /// How near small things have to be.
 const SMALL: f32 = 46.0;
 /// How many chunks are worked on at once.
@@ -22,10 +24,13 @@ const FIRST_SIGHT: f32 = 80.0;
 
 /// A piece of a chunk, ready to be shown.
 struct Piece {
-    mesh: Mesh,
+    /// All it is ever drawn as, from near and from far, and the box round it.
+    versions: (Waits, Aabb),
     glow: bool,
     reach: f32,
 }
+/// How many coarser versions of the land there are.
+const COARSER: usize = 3;
 
 /// What came back from another thread.
 pub struct Painted {
@@ -67,7 +72,7 @@ fn paint(chunk: Arc<Chunk>) -> Painted {
     let mut add = |b: Built, reach: f32| {
         for (m, glow) in [(b.lit, false), (b.glow, true)] {
             if !m.is_empty() {
-                pieces.extend(m.build_parts().into_iter().map(|mesh| Piece { mesh, glow, reach }));
+                pieces.extend(m.build_parts().into_iter().filter_map(|mesh| Waits::new(mesh, if glow { 0 } else { COARSER })).map(|versions| Piece { versions, glow, reach }));
             }
         }
     };
@@ -90,7 +95,7 @@ pub fn set_up(mut commands: Commands, mut stage: ResMut<Stage>, mut materials: R
 }
 
 /// Brings land in and lets it go.
-pub fn build(mut commands: Commands, mut play: ResMut<Play>, eye: Res<Eye>, worth: Res<Worth>, mut stage: ResMut<Stage>, surfaces: Res<Surfaces>, mut meshes: ResMut<Assets<Mesh>>) {
+pub fn build(mut commands: Commands, mut play: ResMut<Play>, eye: Res<Eye>, worth: Res<Worth>, mut stage: ResMut<Stage>, surfaces: Res<Surfaces>, mut gives: ResMut<Gives>) {
     let play = &mut *play;
     let Some(game) = &mut play.game else {
         if !stage.shown.is_empty() {
@@ -108,16 +113,20 @@ pub fn build(mut commands: Commands, mut play: ResMut<Play>, eye: Res<Eye>, wort
         p.distance(p.clamp(lo, lo + CHUNK))
     };
     let stage = &mut *stage;
-    // What has come back.
-    let done: Vec<(IVec2, Painted)> = stage.making.iter_mut().filter_map(|(c, t)| block_on(poll_once(t)).map(|p| (*c, p))).collect();
+    // What has come back. While somebody looks, one at a time: each is a hundred pieces.
+    let dark = play.black > 0.9;
+    gives.bytes = if dark { usize::MAX / 4 } else { GIVES };
+    let done: Vec<(IVec2, Painted)> = stage.making.iter_mut().filter_map(|(c, t)| block_on(poll_once(t)).map(|p| (*c, p))).take(if dark { usize::MAX } else { 1 }).collect();
     for (c, painted) in done {
         stage.making.remove(&c);
         game.places.made.entry(c).or_insert_with(|| painted.chunk.clone());
-        let root = commands.spawn((Transform::from_translation(painted.chunk.corner()), Visibility::Inherited)).id();
+        // Where it is is said at once: how finely it is drawn depends on it.
+        let at = Transform::from_translation(painted.chunk.corner());
+        let root = commands.spawn((at, Visibility::Inherited)).id();
         for p in painted.pieces {
-            let mut e = commands.spawn((Mesh3d(meshes.add(p.mesh)), ChildOf(root), AtMost(3)));
+            let mut e = commands.spawn((p.versions, NoAutoAabb, Transform::IDENTITY, GlobalTransform::from(at), Visibility::Inherited, RenderLayers::none(), ChildOf(root)));
             if p.glow {
-                e.insert((MeshMaterial3d(stage.glow.clone()), AsItIs, bevy::light::NotShadowCaster));
+                e.insert((MeshMaterial3d(stage.glow.clone()), bevy::light::NotShadowCaster));
             } else {
                 e.insert(MeshMaterial3d(surfaces.material.clone()));
             }
@@ -139,12 +148,16 @@ pub fn build(mut commands: Commands, mut play: ResMut<Play>, eye: Res<Eye>, wort
     // What is wanted, nearest first.
     let here = chunk_of(eye.at);
     let r = (far / CHUNK).ceil() as i32 + 1;
+    // What one drives toward counts as nearer than it is: it has to be there first.
+    let ahead = game.hero.vel * AHEAD;
+    let ahead = Vec2::new(eye.at.x + ahead.x, eye.at.z + ahead.z);
+    let soon = |c: &IVec2| { let lo = c.as_vec2() * CHUNK; ahead.distance(ahead.clamp(lo, lo + CHUNK)).min(off(c)) };
     let mut want: Vec<(f32, IVec2)> = (-r..=r).flat_map(|x| (-r..=r).map(move |z| here + IVec2::new(x, z))).map(|c| (off(&c), c)).filter(|(d, c)| *d < far && !stage.shown.contains_key(c) && !stage.making.contains_key(c)).collect();
-    want.sort_by(|a, b| a.0.total_cmp(&b.0));
+    want.sort_by(|a, b| soon(&a.1).total_cmp(&soon(&b.1)));
     // In the order they are seen: with nothing left to do near by, the place is there.
-    let first = want.first().is_none_or(|w| w.0 > FIRST_SIGHT) && stage.making.keys().all(|c| off(c) > FIRST_SIGHT);
+    let first = want.iter().all(|w| w.0 > FIRST_SIGHT) && stage.making.keys().all(|c| off(c) > FIRST_SIGHT);
     play.land = first;
-    let hands = if play.black > 0.9 { HANDS_IN_THE_DARK } else { HANDS };
+    let hands = if dark { HANDS_IN_THE_DARK } else { HANDS };
     for (_, c) in want.into_iter().take(hands.saturating_sub(stage.making.len())) {
         let world = game.places.world;
         let have = game.places.made.get(&c).cloned();

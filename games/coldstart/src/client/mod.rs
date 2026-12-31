@@ -12,7 +12,7 @@ mod encounters;
 mod film;
 mod finds;
 mod fx;
-mod gauge;
+pub mod gauge;
 mod hands;
 mod hud;
 mod icons;
@@ -141,6 +141,8 @@ pub struct Play {
     pub waited: f32,
     quit: bool,
     kept: f32,
+    /// What writes it down.
+    writer: saves::Writer,
     pub still: bool,
     /// How it is shown while somebody films it.
     film: film::View,
@@ -176,7 +178,7 @@ impl Play {
     fn new() -> Self {
         Self {
             game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), beams: Vec::new(), outside: false, grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, land: false, waited: 0.0, quit: false, kept: 0.0, still: false, film: film::View::default(), player: None, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, turns_in: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, land: false, waited: 0.0, quit: false, kept: 0.0, writer: saves::Writer::default(), still: false, film: film::View::default(), player: None, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, turns_in: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -230,18 +232,32 @@ impl Play {
 
     /// Writes down whoever plays, and their world if it is theirs.
     fn keep(&mut self) {
+        let Some(kept) = self.what_to_keep() else { return };
+        // Whatever is still being written is older than this.
+        let _ = self.writer.rest();
+        if let Err(error) = saves::write(&options::home(), self.slot, &kept) { self.not_saved(&error) }
+        if let Some(l) = self.desk.lives.get_mut(self.slot) { *l = Some(kept) }
+    }
+
+    /// The same while one plays on: another thread does the writing.
+    fn keep_on(&mut self) {
         let _part = oz_core::cost::part("  written down");
+        if let Some(kept) = self.what_to_keep() { self.writer.give(options::home(), self.slot, kept) }
+    }
+
+    fn not_saved(&mut self, error: &std::io::Error) {
+        warn!("Could not save: {error}");
+        self.say("NOTHING CAN BE SAVED. IS THE DISK FULL?");
+    }
+
+    /// All there is to write down of this life, and of the world if it is one's own.
+    fn what_to_keep(&mut self) -> Option<Kept> {
         self.kept = 0.0;
-        let (Some(game), true) = (&self.game, self.on) else { return };
+        let (Some(game), true) = (&self.game, self.on) else { return None };
         let life = game.life_to_keep();
         let world = if game.keeps { game.save() } else { self.desk.lives.get(self.slot).and_then(Option::as_ref).map_or_else(|| new_kept(&life).world, |k| k.world.clone()) };
         let world = WorldSave { trades: game.dealt(), met: game.met, ..world };
-        let kept = Kept { life, world };
-        if let Err(error) = saves::write(&options::home(), self.slot, &kept) {
-            warn!("Could not save: {error}");
-            self.say("NOTHING CAN BE SAVED. IS THE DISK FULL?");
-        }
-        if let Some(l) = self.desk.lives.get_mut(self.slot) { *l = Some(kept) }
+        Some(Kept { life, world })
     }
 
     /// Back to the title, however it came to that.
@@ -370,7 +386,8 @@ fn app(unseen: bool) -> App {
     app.configure_sets(PreUpdate, GatherInput.after(oz_shell::Deaf));
     app.add_plugins((PresentPlugin, InputPlugin));
     app.insert_resource(ClearColor(Color::BLACK)).insert_resource(o).insert_resource(Play::new());
-    app.init_resource::<Worth>().init_resource::<scene::Stage>().init_resource::<Eye>().init_resource::<easel::Easel>().init_resource::<actors::Cast>().init_resource::<fx::Fx>().init_resource::<hands::Feel>().init_resource::<hud::Hud>().init_resource::<Gait>().init_resource::<Paper>();
+    // All of it from the first moment, and less only where a machine shows that it cannot.
+    app.insert_resource(Worth::at(2)).init_resource::<scene::Stage>().init_resource::<Eye>().init_resource::<easel::Easel>().init_resource::<actors::Cast>().init_resource::<fx::Fx>().init_resource::<hands::Feel>().init_resource::<hud::Hud>().init_resource::<Gait>().init_resource::<Paper>();
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
     app.add_systems(Startup, (sky::set_up, scene::set_up, scene::set_up_headlights, fx::set_up).chain());
@@ -378,7 +395,7 @@ fn app(unseen: bool) -> App {
     app.add_systems(Update, (
         (scene::age, weigh, look, timed("step", step), timed("stand", stand), happened).chain(),
         (timed("land", scene::build), timed("act", actors::act), timed("ghost", ghost), timed("hands", hands::take_up), turntable::turn, timed("fx", fx::draw), timed("fx", fx::scatter), film_lamps, timed("hang", easel::hang)).chain(),
-        (timed("sky", sky::see), timed("shine", scene::shine), scene::headlights, bright).chain(), timed("paper", paper), (timed("lod", oz_engine::lod::make), timed("lod", oz_engine::lod::choose)).chain(), (window, leave).chain(),
+        (timed("sky", sky::see), sky::rest, timed("shine", scene::shine), scene::headlights, bright).chain(), timed("paper", paper), (timed("lod", oz_engine::lod::make), timed("lod", oz_engine::lod::choose), timed("give", oz_engine::lod::give)).chain(), (window, leave).chain(),
     ).chain());
     // What the engine does by itself, after all of that.
     app.add_systems(PostUpdate, began.before(bevy::transform::TransformSystems::Propagate)).add_systems(Last, ended);
@@ -665,7 +682,8 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
     play.kept += dt;
     // What was given away is written down soon, so that it is not there twice after a sudden end.
     if play.game.as_mut().is_some_and(|g| std::mem::take(&mut g.gave)) && !play.alone() { play.kept = play.kept.max(KEEPS_EVERY - GIVEN_WAITS) }
-    if play.kept > KEEPS_EVERY && play.game.as_ref().is_some_and(|g| g.hero.down.is_none()) || play.news.iter().any(|n| matches!(n, News::Dawn(_) | News::Kindled { .. })) { play.keep() }
+    if play.kept > KEEPS_EVERY && play.game.as_ref().is_some_and(|g| g.hero.down.is_none()) || play.news.iter().any(|n| matches!(n, News::Dawn(_) | News::Kindled { .. })) { play.keep_on() }
+    if let Some(error) = play.writer.look() { play.not_saved(&error) }
 }
 
 /// How the eye goes along with the body.
@@ -970,7 +988,7 @@ fn bright(o: Res<Options>, mut commands: Commands, eyes: Query<Entity, With<Worl
 }
 
 /// How much is drawn, by what was chosen or by how well the machine keeps up.
-fn weigh(mut commands: Commands, o: Res<Options>, w: Res<Worth>, mut eyes: Query<(Entity, &mut WorldEye, &Msaa)>, mut point: ResMut<PointLightShadowMap>, mut moon: ResMut<DirectionalLightShadowMap>, mut last: Local<Option<usize>>) {
+fn weigh(mut commands: Commands, o: Res<Options>, play: Res<Play>, mut w: ResMut<Worth>, mut eyes: Query<(Entity, &mut WorldEye, &Msaa)>, mut point: ResMut<PointLightShadowMap>, mut moon: ResMut<DirectionalLightShadowMap>, mut last: Local<Option<usize>>) {
     let asked = std::env::var("COLDSTART_DETAIL").ok().and_then(|d| d.parse().ok());
     // The eye watches how the machine keeps up, and is the only one to: it is told what was chosen.
     let edges = std::env::var("COLDSTART_EDGES").map_or(o.on(Set::Edges), |v| v != "0");
@@ -979,6 +997,8 @@ fn weigh(mut commands: Commands, o: Res<Options>, w: Res<Worth>, mut eyes: Query
         e.detail = asked.or_else(|| (o.n(Set::Detail) as usize).checked_sub(1));
         if *now != edges { commands.entity(id).insert(edges); }
     }
+    // In the dark a world is made: that it takes long says nothing of how it runs.
+    if play.black > 0.5 { w.rest() }
     let level = w.level.min(2);
     if last.replace(level) != Some(level) {
         point.size = [256, 512, 1024][level];

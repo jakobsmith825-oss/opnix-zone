@@ -6,7 +6,7 @@
 //! * `,60` - for so many seconds, at the pace of a clock, so that what is made on other threads has as long
 //!   for it as when somebody plays.
 //! * `,host` or `,guest` - with somebody else in the same world, over a real line to another thread: of
-//!   these two, the one that is measured.
+//!   these two, the one that is measured. With `,host4` there are three guests.
 
 use super::{Play, dev::veteran, scene::Stage};
 use crate::{
@@ -18,12 +18,14 @@ use bevy::{camera::visibility::{CascadesVisibleEntities, VisibleMeshEntities}, e
 use oz_engine::cost::timed;
 use oz_core::cost::{self, Ledger};
 use oz_net::rendezvous::Boards;
-use std::{collections::HashSet, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
+use std::{collections::HashSet, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}}, time::{Duration, Instant}};
 
 /// Pictures a second.
 const PICTURES: f64 = 60.0;
 /// Pictures before anything is measured: the place is there by then, and everybody is where they should be.
 const SETTLES: u32 = 240;
+/// Seconds in which the far land may still come.
+const OPENS: f64 = 4.0;
 /// A picture that takes longer than this is felt, in milliseconds.
 const FELT: f64 = 8.0;
 /// How many of the pack there are all the while in a fight.
@@ -79,8 +81,7 @@ impl Pilot {
     fn plays(&mut self, g: &mut Game) -> Input {
         self.n += 1;
         g.hero.life.health = g.hero.most();
-        let mut input = Input::default();
-        input.yaw = self.n as f32 / 60.0 * 0.35;
+        let mut input = Input { yaw: self.n as f32 / 60.0 * 0.35, ..Input::default() };
         match self.what {
             What::Stand => {}
             What::Run => {
@@ -139,6 +140,9 @@ fn world(what: What) -> Game {
     g
 }
 
+/// How much the others sent over the line, all of them together.
+static SENT: AtomicU64 = AtomicU64::new(0);
+
 /// The other one, on a thread of their own, at the pace of a clock.
 fn friend(what: What, hosts: bool, port: Option<u16>) -> (u16, Arc<AtomicBool>) {
     let over = Arc::new(AtomicBool::new(false));
@@ -152,15 +156,18 @@ fn friend(what: What, hosts: bool, port: Option<u16>) -> (u16, Arc<AtomicBool>) 
             let (mut g, mut door, mut pilot) = (world(what), Door::open(None).expect("a door"), Pilot::new(what));
             pilot.begins(&mut g);
             let _ = tell.send(door.port());
-            while !end.load(Ordering::Relaxed) { door.poll(&mut g); let i = pilot.plays(&mut g); door.step(&mut g, &i); door.flush(); g.news.clear(); paces() }
+            while !end.load(Ordering::Relaxed) { door.poll(&mut g); let i = pilot.plays(&mut g); door.step(&mut g, &i); door.flush(); SENT.store(door.carried(), Ordering::Relaxed); g.news.clear(); paces() }
         } else {
             let _ = tell.send(0);
             let mut visit = Visit::knock(&format!("127.0.0.1:{}", port.unwrap_or(0)), Life::new("WREN"), Boards(Vec::new())).expect("a knock");
             let mut game: Option<Game> = None;
+            let mut told = 0;
             while !end.load(Ordering::Relaxed) {
                 if let (_, Some(new)) = visit.poll() { game = Some(new) }
                 if let Some(g) = &mut game { rides_along(g); visit.step(g, &Input::default()); g.news.clear() }
                 visit.flush();
+                SENT.fetch_add(visit.carried().saturating_sub(told), Ordering::Relaxed);
+                told = visit.carried();
                 paces();
             }
         }
@@ -176,7 +183,7 @@ fn rides_along(g: &mut Game) {
 
 /// What a graphics card would have to do for a picture.
 #[derive(Clone, Copy, Default)]
-struct Load { draws: usize, meshes: usize, triangles: usize, shadow_draws: usize, shadow_triangles: usize, sent: usize, new: usize }
+struct Load { draws: usize, meshes: usize, triangles: usize, shadow_draws: usize, shadow_triangles: usize, sent: usize, new: usize, sheet: usize }
 
 #[derive(Resource, Default)]
 struct Loads { all: Vec<Load>, sent: usize, new: usize }
@@ -192,8 +199,8 @@ fn sends(mut said: MessageReader<AssetEvent<Mesh>>, meshes: Res<Assets<Mesh>>, m
 }
 
 #[allow(clippy::type_complexity)]
-fn counts(mut loads: ResMut<Loads>, meshes: Res<Assets<Mesh>>, seen: Query<(&Mesh3d, &ViewVisibility, Has<MeshMaterial3d<StandardMaterial>>)>, casts: Query<&Mesh3d>, moons: Query<(&DirectionalLight, &CascadesVisibleEntities)>, lamps: Query<(&SpotLight, &VisibleMeshEntities)>) {
-    let mut l = Load { sent: std::mem::take(&mut loads.sent), new: std::mem::take(&mut loads.new), ..default() };
+fn counts(mut loads: ResMut<Loads>, sheet: Res<oz_engine::present::Picture>, meshes: Res<Assets<Mesh>>, seen: Query<(&Mesh3d, &ViewVisibility, Has<MeshMaterial3d<StandardMaterial>>)>, casts: Query<&Mesh3d>, moons: Query<(&DirectionalLight, &CascadesVisibleEntities)>, lamps: Query<(&SpotLight, &VisibleMeshEntities)>) {
+    let mut l = Load { sent: std::mem::take(&mut loads.sent), new: std::mem::take(&mut loads.new), sheet: sheet.sends(), ..default() };
     let size = |m: &Mesh3d| meshes.get(&m.0).map_or(0, |m| if m.primitive_topology() == PrimitiveTopology::TriangleList { m.try_indices().map_or(m.count_vertices(), |i| i.len()) / 3 } else { 0 });
     // The same shape in the same material is drawn in one go.
     let mut sorts = HashSet::new();
@@ -212,18 +219,25 @@ fn counts(mut loads: ResMut<Loads>, meshes: Res<Assets<Mesh>>, seen: Query<(&Mes
     loads.all.push(l);
 }
 
+/// Does one of them and calls `picture` before each picture that counts (true) and after it (false), on the thread that
+/// makes them. For tests: they count work, and not time. How many KB each gave to the graphics card.
+pub fn watched(ask: &str, picture: &mut dyn FnMut(bool)) -> Vec<u64> {
+    measure(ask, picture).unwrap_or_default().all.iter().map(|l| l.sent as u64 / 1024).collect()
+}
+
 /// Does it, if somebody asked for it, and says so.
 pub fn asked() -> bool {
     let Ok(ask) = std::env::var("COLDSTART_GAUGE") else { return false };
-    for one in ask.split(';') { measure(one) }
+    for one in ask.split(';') { measure(one, &mut |_| ()); }
     true
 }
 
-fn measure(ask: &str) {
+fn measure(ask: &str, picture: &mut dyn FnMut(bool)) -> Option<Loads> {
     let words: Vec<&str> = ask.split(',').collect();
-    let Some(what) = What::called(words[0]) else { println!("GAUGE there is no {}", words[0]); return };
+    let Some(what) = What::called(words[0]) else { println!("GAUGE there is no {}", words[0]); return None };
     let seconds: f64 = words.iter().find_map(|w| w.parse().ok()).unwrap_or(30.0);
-    let (hosts, visits) = (words.contains(&"host"), words.contains(&"guest"));
+    let guests = if words.contains(&"host4") { 3 } else { usize::from(words.contains(&"host")) };
+    let visits = words.contains(&"guest");
 
     let mut app = super::app(true);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / PICTURES))).init_resource::<Loads>();
@@ -234,28 +248,31 @@ fn measure(ask: &str) {
     app.world_mut().resource_mut::<Schedules>().iter_mut().for_each(|(_, s)| { s.set_executor(SingleThreadedExecutor::new()); });
 
     let mut pilot = Pilot::new(what);
-    let mut other = None;
+    let mut others = Vec::new();
+    SENT.store(0, Ordering::Relaxed);
     {
         let mut play = app.world_mut().resource_mut::<Play>();
         if visits {
             let (port, end) = friend(what, true, None);
-            other = Some(end);
+            others.push(end);
             play.visit = Visit::knock(&format!("127.0.0.1:{port}"), veteran(), Boards(Vec::new())).ok();
         } else {
             let mut g = world(what);
             pilot.begins(&mut g);
             play.enter(g);
-            if hosts {
+            if guests > 0 {
                 let door = Door::open(None).expect("a door");
-                other = Some(friend(what, false, Some(door.port())).1);
+                others.extend((0..guests).map(|_| friend(what, false, Some(door.port())).1));
                 play.door = Some(door);
             }
         }
     }
     let mut ledger = Ledger::default();
+    let line = |app: &App| { let p = app.world().resource::<Play>(); (p.door.as_ref().map_or(0, Door::carried) + p.visit.as_ref().map_or(0, Visit::carried), SENT.load(Ordering::Relaxed)) };
+    let mut carried = (0, 0);
     let begun = Instant::now();
     let (mut n, mut measured, mut late, mut from) = (0_u32, 0_u32, 0_u32, Vec3::ZERO);
-    let (mut far, mut last, mut hole) = (0.0_f32, None::<Vec3>, f32::MAX);
+    let (mut far, mut last, mut hole, mut first_hole) = (0.0_f32, None::<Vec3>, f32::MAX, f32::MAX);
     while f64::from(measured) < seconds * PICTURES {
         n += 1;
         {
@@ -270,32 +287,46 @@ fn measure(ask: &str) {
             }
         }
         let settled = n > SETTLES && app.world().resource::<Play>().land;
-        if settled && measured == 0 { cost::watch(true); cost::take(); app.world_mut().resource_mut::<Loads>().all.clear() }
+        if settled && measured == 0 { carried = line(&app); cost::watch(true); cost::take(); app.world_mut().resource_mut::<Loads>().all.clear() }
+        let counts = settled || measured > 0;
+        if counts { picture(true) }
         let began = cost::thread_ms();
         app.update();
         let whole = cost::thread_ms() - began;
-        if settled || measured > 0 {
+        if counts { picture(false) }
+        if counts {
             measured += 1;
             let mut parts = cost::take();
             // What the counting took is nobody's.
             let own: f64 = parts.iter().filter(|p| p.0 == "counted").map(|p| p.1).sum();
             parts.retain(|p| p.0 != "counted");
             ledger.picture(whole - own, parts);
-            if let Some(g) = &app.world().resource::<Play>().game { hole = hole.min(app.world().resource::<Stage>().hole(g.hero.at)) }
+            if let Some(g) = &app.world().resource::<Play>().game {
+                let h = app.world().resource::<Stage>().hole(g.hero.at);
+                // While one opens one's eyes the far land still comes in behind the haze.
+                if f64::from(measured) < OPENS * PICTURES { first_hole = first_hole.min(h) } else { hole = hole.min(h) }
+            }
         }
         match Duration::from_secs_f64(f64::from(n) / PICTURES).checked_sub(begun.elapsed()) { Some(left) => std::thread::sleep(left), None => late += 1 }
-        if n > 60 * 60 && measured == 0 { println!("GAUGE {ask}: nothing to measure came of it"); return }
+        if n > 60 * 60 && measured == 0 { println!("GAUGE {ask}: nothing to measure came of it"); return None }
     }
     cost::watch(false);
-    if let Some(end) = other { end.store(true, Ordering::Relaxed) }
-    let all = &app.world().resource::<Loads>().all;
+    if !others.is_empty() {
+        let (now, seconds) = (line(&app), f64::from(measured) / PICTURES);
+        println!("GAUGE   the line: {:.1} KB a second out, {:.1} in, with {} others", (now.0 - carried.0) as f64 / 1024.0 / seconds, (now.1 - carried.1) as f64 / 1024.0 / seconds, others.len());
+    }
+    for end in others { end.store(true, Ordering::Relaxed) }
+    let loads = app.world_mut().remove_resource::<Loads>().unwrap_or_default();
+    let all = &loads.all;
     let many = all.len().max(1);
     let mean = |of: fn(&Load) -> usize| all.iter().map(of).sum::<usize>() / many;
     let most = |of: fn(&Load) -> usize| all.iter().map(of).max().unwrap_or(0);
     let w = ledger.whole();
-    println!("GAUGE {ask}: {measured} pictures from {from:.0}, {far:.0} m, {late} late in all; land missing from {hole:.0} m on at worst");
+    println!("GAUGE {ask}: {measured} pictures from {from:.0}, {far:.0} m, {late} late in all; land missing from {hole:.0} m on at worst, and {first_hole:.0} m in the first {OPENS} s");
     println!("GAUGE   the main thread: {:.2} ms, one in a hundred {:.2}, worst {:.2}; {} over {FELT} ms, {} over 4 ms", w.mean, w.p99, w.worst, ledger.over(FELT), ledger.over(4.0));
     println!("GAUGE   the card: {} draws ({} at most) of {} things, {}k triangles ({}k); in shadows {} draws ({}), {}k triangles ({}k); given {} KB a picture ({} KB at most, {} meshes)", mean(|l| l.draws), most(|l| l.draws), mean(|l| l.meshes), mean(|l| l.triangles) / 1000, most(|l| l.triangles) / 1000, mean(|l| l.shadow_draws), most(|l| l.shadow_draws), mean(|l| l.shadow_triangles) / 1000, most(|l| l.shadow_triangles) / 1000, mean(|l| l.sent) / 1024, most(|l| l.sent) / 1024, most(|l| l.new));
+    println!("GAUGE   the sheet of words: {} KB a picture ({} KB at most)", mean(|l| l.sheet) / 1024, most(|l| l.sheet) / 1024);
     for (name, s) in ledger.parts().into_iter().take(40) { println!("GAUGE   {:7.3} ms {:7.2} {:7.2}  {name}", s.mean, s.p99, s.worst) }
     for (n, ms, parts) in ledger.worst(12) { println!("GAUGE   picture {n}: {ms:.1} ms: {}", parts.iter().map(|(name, ms)| format!("{name} {ms:.1}")).collect::<Vec<_>>().join(", ")) }
+    Some(loads)
 }

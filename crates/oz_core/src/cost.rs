@@ -13,6 +13,7 @@ static WATCHED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static SPENT: RefCell<Vec<(&'static str, f64)>> = const { RefCell::new(Vec::new()) };
+    static COUNTED: RefCell<Vec<(&'static str, u64)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// From now on parts are counted, or no longer.
@@ -62,6 +63,21 @@ pub fn add(name: &'static str, ms: f64) {
         Some(p) => p.1 += ms,
         None => all.push((name, ms)),
     });
+}
+
+/// Counts work instead of time: so much more of something this thread did. A busy machine does not change it, and so a
+/// test can say how much of it there may be.
+pub fn count(what: &'static str, many: u64) {
+    if !is_watched() { return }
+    COUNTED.with_borrow_mut(|all| match all.iter_mut().find(|p| p.0 == what) {
+        Some(p) => p.1 += many,
+        None => all.push((what, many)),
+    });
+}
+
+/// What this thread counted since the last time, and forgets it.
+pub fn counted() -> Vec<(&'static str, u64)> {
+    COUNTED.with_borrow_mut(std::mem::take)
 }
 
 /// What this thread spent on each part since the last time, and forgets it.
@@ -142,6 +158,8 @@ mod tests {
         {
             let _whole = part("whole");
             let _p = part("some");
+            count("stones", 2);
+            count("stones", 3);
             let began = thread_ms();
             while thread_ms() - began < 1.0 { std::hint::spin_loop() }
         }
@@ -149,6 +167,8 @@ mod tests {
         let got = take();
         assert!(got.len() == 2 && got.iter().all(|p| p.1 >= 0.9), "{got:?}");
         assert!(take().is_empty());
+        count("stones", 9);
+        assert_eq!(counted(), [("stones", 5)]);
     }
 
     #[test]

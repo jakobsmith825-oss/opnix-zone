@@ -72,6 +72,22 @@ pub fn wrap(text: &str, wide: i32) -> Vec<String> {
 /// How far a line reaches from its height: 7 of ink and 4 of air.
 pub const LEAD: i32 = 11;
 
+/// Lays ink over one pixel.
+#[inline]
+fn blend(under: &mut Ink, ink: Ink) {
+    if ink[3] == 255 || under[3] == 0 {
+        *under = ink;
+        return;
+    }
+    let a = f32::from(ink[3]) / 255.0;
+    let b = f32::from(under[3]) / 255.0;
+    let out = a + b * (1.0 - a);
+    for c in 0..3 {
+        under[c] = ((f32::from(ink[c]) * a + f32::from(under[c]) * b * (1.0 - a)) / out) as u8;
+    }
+    under[3] = (out * 255.0) as u8;
+}
+
 #[derive(Default)]
 pub struct Canvas {
     pub w: i32,
@@ -94,19 +110,8 @@ impl Canvas {
         if x < 0 || y < 0 || x >= self.w || y >= self.h || ink[3] == 0 {
             return;
         }
-        let i = ((y * self.w + x) * 4) as usize;
-        let under = &mut self.data[i..i + 4];
-        if ink[3] == 255 || under[3] == 0 {
-            under.copy_from_slice(&ink);
-            return;
-        }
-        let a = f32::from(ink[3]) / 255.0;
-        let b = f32::from(under[3]) / 255.0;
-        let out = a + b * (1.0 - a);
-        for c in 0..3 {
-            under[c] = ((f32::from(ink[c]) * a + f32::from(under[c]) * b * (1.0 - a)) / out) as u8;
-        }
-        under[3] = (out * 255.0) as u8;
+        let i = (y * self.w + x) as usize;
+        blend(&mut self.data.as_chunks_mut().0[i], ink);
     }
 
     pub fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, ink: Ink) {
@@ -115,13 +120,10 @@ impl Canvas {
             return;
         }
         for j in y.max(0)..(y + h).min(self.h) {
-            if ink[3] < 255 {
-                (from..to).for_each(|i| self.dot(i, j, ink));
-                continue;
-            }
             // Pages are made of these: whole rows at a time.
             let row = (j * self.w) as usize;
-            self.data[(row + from as usize) * 4..(row + to as usize) * 4].as_chunks_mut().0.fill(ink);
+            let row = self.data[(row + from as usize) * 4..(row + to as usize) * 4].as_chunks_mut().0;
+            if ink[3] < 255 { row.iter_mut().for_each(|under| blend(under, ink)) } else { row.fill(ink) }
         }
     }
 

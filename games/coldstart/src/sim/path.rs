@@ -31,7 +31,7 @@ pub struct Way {
 
 /// Looks for a way. One that does not get all the way ends where it came nearest.
 pub fn find(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks: bool) -> Way {
-    find_far(places, from, to, wide, tall, breaks, Looks { most: if (from.y - to.y).abs() > FLOOR && Vec2::new(from.x - to.x, from.z - to.z).length() < INDOORS { MOST_STAIRS } else { MOST }, windows: true })
+    find_far(places, from, to, wide, tall, breaks, looks_for(from, to))
 }
 
 /// How hard somebody looks for a way.
@@ -58,37 +58,88 @@ pub fn find_within(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, 
 
 /// The same, for whoever wants to know better and has the time, or does not climb.
 pub fn find_far(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, breaks: bool, looks: Looks) -> Way {
-    let _part = oz_core::cost::part("    a way");
-    let wide = wide.min(0.42);
-    let tall = tall.min(1.9);
-    let key = |p: Vec3| IVec3::new(p.x.round() as i32, (p.y * 1.25).round() as i32, p.z.round() as i32);
-    let guess = |p: Vec3| (p - to).length() * 1.05 + (p.y - to.y).abs() * 1.5;
-    struct Seen {
-        at: Vec3,
-        cost: f32,
-        from: Option<IVec3>,
-        through: Option<What>,
+    let mut search = Search::new(from, to, wide, tall, breaks, looks);
+    search.go_on(places, &mut { usize::MAX });
+    search.way()
+}
+
+/// How hard is looked for a way from one place to another that somebody walks who has no time to lose.
+#[must_use]
+pub fn looks_for(from: Vec3, to: Vec3) -> Looks {
+    Looks { most: if (from.y - to.y).abs() > FLOOR && Vec2::new(from.x - to.x, from.z - to.z).length() < INDOORS { MOST_STAIRS } else { MOST }, windows: true }
+}
+
+/// The square of a metre a place is in, and its floor.
+fn square(p: Vec3) -> IVec3 { IVec3::new(p.x.round() as i32, (p.y * 1.25).round() as i32, p.z.round() as i32) }
+
+struct Seen {
+    at: Vec3,
+    cost: f32,
+    from: Option<IVec3>,
+    through: Option<What>,
+}
+
+/// A way that is being looked for: it can be looked for a little at a time, over several steps.
+pub struct Search {
+    to: Vec3,
+    wide: f32,
+    tall: f32,
+    breaks: bool,
+    looks: Looks,
+    seen: HashMap<IVec3, Seen>,
+    open: BinaryHeap<Reverse<(u32, [i32; 3])>>,
+    best: (f32, IVec3),
+    looked: usize,
+    done: bool,
+}
+
+impl Search {
+    pub fn new(from: Vec3, to: Vec3, wide: f32, tall: f32, breaks: bool, looks: Looks) -> Self {
+        let start = square(from);
+        let mut new = Self {
+            to, wide: wide.min(0.42), tall: tall.min(1.9), breaks, looks,
+            seen: HashMap::from([(start, Seen { at: from, cost: 0.0, from: None, through: None })]),
+            open: BinaryHeap::from([Reverse((0, start.to_array()))]),
+            best: (0.0, start), looked: 0, done: false,
+        };
+        new.best.0 = new.guess(from);
+        new
     }
-    let start = key(from);
-    let mut seen: HashMap<IVec3, Seen> = HashMap::from([(start, Seen { at: from, cost: 0.0, from: None, through: None })]);
-    let mut open: BinaryHeap<Reverse<(u32, [i32; 3])>> = BinaryHeap::from([Reverse((0, start.to_array()))]);
-    let mut best = (guess(from), start);
-    let mut looked = 0;
-    while let Some(Reverse((_, k))) = open.pop() {
+    /// Where it leads to.
+    #[must_use]
+    pub fn to(&self) -> Vec3 { self.to }
+    fn guess(&self, p: Vec3) -> f32 { (p - self.to).length() * 1.05 + (p.y - self.to.y).abs() * 1.5 }
+
+    /// Looks at so many more places at the most, and takes them off `left`. True once there is nothing more to look for.
+    pub fn go_on(&mut self, places: &Places, left: &mut usize) -> bool {
+        let _part = oz_core::cost::part("    a way");
+        while !self.done && *left > 0 {
+            *left -= 1;
+            oz_core::cost::count("places looked at", 1);
+            self.done = !self.look(places);
+        }
+        self.done
+    }
+
+    /// Looks at the next place. False if that was the last.
+    fn look(&mut self, places: &Places) -> bool {
+        let (to, wide, tall, breaks, looks) = (self.to, self.wide, self.tall, self.breaks, self.looks);
+        let key = square;
+        let guess = |p: Vec3| (p - to).length() * 1.05 + (p.y - to.y).abs() * 1.5;
+        let (seen, open, best) = (&mut self.seen, &mut self.open, &mut self.best);
+        let Some(Reverse((_, k))) = open.pop() else { return false };
         let k = IVec3::from_array(k);
         let (at, cost) = { let s = &seen[&k]; (s.at, s.cost) };
         let left = guess(at);
         if left < best.0 {
-            best = (left, k);
+            *best = (left, k);
         }
         if (at - to).length() < 1.3 {
-            best = (0.0, k);
-            break;
+            *best = (0.0, k);
+            return false;
         }
-        looked += 1;
-        if looked > looks.most {
-            break;
-        }
+        self.looked += 1;
+        if self.looked > looks.most { return false }
         // Doors are seldom where the steps fall: from near one, straight to its middle and out behind it.
         let here = super::world::chunk_of(at);
         for (n, g) in places.made.get(&here).iter().flat_map(|k| k.gates.iter().enumerate()) {
@@ -218,27 +269,33 @@ pub fn find_far(places: &Places, from: Vec3, to: Vec3, wide: f32, tall: f32, bre
                 open.push(Reverse((((total + guess(p)) * 100.0) as u32, next.to_array())));
             }
         }
+        true
     }
-    let mut way = Way::default();
-    let mut k = best.1;
-    let mut steps = 0;
-    while let Some(s) = seen.get(&k) {
-        if s.through.is_some() {
-            // Everything after it waits until it is open.
-            way.points.clear();
-            way.through = s.through;
-        } else {
-            way.points.push(s.at);
+
+    /// The way as far as it is known.
+    #[must_use]
+    pub fn way(&self) -> Way {
+        let mut way = Way::default();
+        let mut k = self.best.1;
+        let mut steps = 0;
+        while let Some(s) = self.seen.get(&k) {
+            if s.through.is_some() {
+                // Everything after it waits until it is open.
+                way.points.clear();
+                way.through = s.through;
+            } else {
+                way.points.push(s.at);
+            }
+            let Some(from) = s.from else { break };
+            k = from;
+            steps += 1;
+            if steps > self.looks.most {
+                break;
+            }
         }
-        let Some(from) = s.from else { break };
-        k = from;
-        steps += 1;
-        if steps > looks.most {
-            break;
-        }
+        way.points.reverse();
+        way
     }
-    way.points.reverse();
-    way
 }
 
 /// The middle of a gate's chunk and number, for those who walk to it.

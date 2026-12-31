@@ -77,6 +77,7 @@ impl Built {
     }
 
     pub fn model(&mut self, model: &BlockModel) {
+        oz_core::cost::count("models made", 1);
         for (i, p) in model.parts.iter().enumerate() {
             // Two faces in one plane fight over it: each part stands a hair further out than the one before.
             let hair = (i % HAIRS) as f32 * (p.size.min_element() * 0.004).min(0.0002);

@@ -182,6 +182,7 @@ impl Places {
 
     /// Everything hard that may touch a box.
     fn near(&self, min: Vec2, max: Vec2, mut each: impl FnMut(Vec3, Vec3, What)) {
+        let mut asked = 0;
         // Highways and fences reach a little over the edge of their chunk: so does the search.
         let (lo, hi) = (((min - OVER) / CHUNK).floor().as_ivec2(), ((max + OVER) / CHUNK).floor().as_ivec2());
         for x in lo.x..=hi.x {
@@ -189,6 +190,7 @@ impl Places {
                 let c = IVec2::new(x, z);
                 if let Some(chunk) = self.made.get(&c) {
                     for s in chunk.near(min, max) {
+                        asked += 1;
                         if s.gate == 0 {
                             each(s.min, s.max, What::Wall);
                         } else if self.shut(c, s.gate - 1).shut() {
@@ -207,6 +209,7 @@ impl Places {
                 }
             }
         }
+        cost::count("boxes", asked);
     }
 
     /// The highest thing to stand on that is not over `at.y + step`.
@@ -308,6 +311,13 @@ impl Places {
     /// stopped it, if something did.
     pub fn walk(&self, at: Vec3, by: Vec2, wide: f32, tall: f32, step: f32) -> (Vec3, Option<What>) {
         let (mut p, mut hit) = (at, None);
+        // What may be met on the way is looked up once, and not with every step.
+        let (from, wides) = (Vec2::new(at.x, at.z), Vec2::splat(wide));
+        let to = from + by;
+        let mut met: Vec<(Vec3, Vec3, What)> = Vec::new();
+        self.near(from.min(to) - wides, from.max(to) + wides, |a, b, what| met.push((a, b, what)));
+        let beside = |q: Vec3, a: &Vec3, b: &Vec3| a.x < q.x + wide && b.x > q.x - wide && a.z < q.z + wide && b.z > q.z - wide;
+        let blocked = |q: Vec3| met.iter().find(|(a, b, _)| beside(q, a, b) && a.y < q.y + tall && b.y > q.y + 0.02).map(|m| m.2);
         // In small steps, so that nothing thin is stepped through.
         let many = (by.length() / (wide * 0.7)).ceil().max(1.0) as usize;
         let part = by / many as f32;
@@ -317,13 +327,13 @@ impl Places {
                     continue;
                 }
                 let next = p + d;
-                match self.blocked(next, wide, tall) {
+                match blocked(next) {
                     None => p = next,
                     Some(what) => {
                         // Up onto it, if it is only a step.
-                        let up = self.support(next, wide, step);
+                        let up = met.iter().filter(|(a, b, _)| beside(next, a, b) && b.y <= next.y + step).map(|m| m.1.y).fold(self.ground(next.x, next.z), f32::max);
                         let raised = Vec3::new(next.x, up, next.z);
-                        if up > p.y + 0.02 && up <= p.y + step && self.blocked(raised, wide, tall).is_none() {
+                        if up > p.y + 0.02 && up <= p.y + step && blocked(raised).is_none() {
                             p = raised;
                         } else {
                             hit = Some(what);
