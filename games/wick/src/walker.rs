@@ -1,4 +1,4 @@
-//! One player: where they are, their lantern, and how they bear the dark. Each machine moves its
+//! One player: where they are, their flashlight, what they carry, and how they bear the dark. Each machine moves its
 //! own; the others see its [`Pose`]. Nothing in here draws or sounds; it only says what happened
 //! ([`Fx`]) and what the host must hear ([`Did`]).
 
@@ -24,19 +24,20 @@ pub const STRIKE_METRES: f32 = 2.1;
 /// Who holds a weapon when one grabs them has so long to use it.
 pub const GRAB_SECONDS: f32 = 1.6;
 pub const SWING_SECONDS: f32 = 0.35;
-/// How long a full lantern burns, and what share of that it takes with the hood down.
-pub const OIL_SECONDS: f32 = 75.0;
-pub const HOODED_BURNS: f32 = 0.2;
-/// What one flask holds, of a full lantern.
-pub const FLASK: f32 = 0.5;
-/// Below this share the flame gutters.
+/// How long full batteries last. (Switched off they last for ever.)
+pub const CHARGE_SECONDS: f32 = 75.0;
+/// What one battery found holds, of all that go in.
+pub const BATTERY: f32 = 0.5;
+/// Below this share the light gutters.
 pub const LOW: f32 = 0.2;
+/// How many weapons one can carry.
+pub const SLOTS: usize = 3;
 /// What a friend gives of theirs.
-pub const SHARED_OIL: f32 = 0.2;
+pub const SHARED_CHARGE: f32 = 0.2;
 /// How long one lasts with no light at all, and how quickly light mends it.
 pub const DARK_SECONDS: f32 = 16.0;
 pub const MEND_SECONDS: f32 = 4.0;
-/// So close a friend's lantern is a light for two.
+/// So close a friend's flashlight is a light for two.
 const BESIDE_METRES: f32 = 4.0;
 pub const REACH_METRES: f32 = 2.0;
 pub const CATCH_METRES: f32 = 0.8;
@@ -63,7 +64,11 @@ pub struct Hands {
     pub touch: bool,
     /// The same button, for as long as it is down.
     pub holds: bool,
-    pub hood: bool,
+    /// The switch of the flashlight.
+    pub light: bool,
+    /// Which of the things carried comes into the hand, or the next one.
+    pub draw: Option<usize>,
+    pub next: bool,
     /// For as long as it is down.
     pub run: bool,
     pub strike: bool,
@@ -72,15 +77,15 @@ pub struct Hands {
 /// What is close enough to use.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Thing {
-    /// A child in a cage, and one that was let out: a candle burns on its cage.
+    /// A child in a cage, and one that was let out: a lamp burns on its cage.
     Caged(usize),
     Freed(usize),
-    Flask(usize),
+    Battery(usize),
     Weapon(usize),
     Door(usize),
     /// A friend on the floor.
     Fallen(u8),
-    /// A friend with oil to spare, when one's own is gone.
+    /// A friend with charge to spare, when one's own is gone.
     Light(u8),
 }
 
@@ -89,11 +94,15 @@ pub enum Thing {
 pub enum Fx {
     Step,
     Refilled,
-    Flask,
-    Hood(bool),
-    /// The oil is nearly gone.
+    /// Something was picked up.
+    Battery,
+    /// Another thing came into the hand.
+    Draw,
+    /// The flashlight went on, or off.
+    Switch(bool),
+    /// The batteries are nearly empty.
     Low,
-    /// The lantern went out.
+    /// The flashlight died.
     Out,
     /// The key goes into a lock.
     Key,
@@ -120,15 +129,23 @@ pub enum Fall {
 /// What others see of a player.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Pose {
+    /// Which part of the mansion they are in: they do not all get there in the same moment.
+    pub level: u8,
     pub at: Vec2,
     pub yaw: f32,
     pub pitch: f32,
     pub walked: f32,
-    pub oil: f32,
-    pub hooded: bool,
+    pub charge: f32,
+    pub unlit: bool,
     pub down: bool,
     pub runs: bool,
     pub weapon: Option<Weapon>,
+}
+
+impl Pose {
+    pub fn shines(&self) -> bool {
+        self.charge > 0.0 && !self.unlit
+    }
 }
 
 impl Blend for Pose {
@@ -140,13 +157,14 @@ impl Blend for Pose {
 }
 
 pub struct Walker {
+    pub level: u8,
     pub at: Vec2,
     /// 0 looks north; it grows to the left.
     pub yaw: f32,
     pub pitch: f32,
-    /// 0..1 of a full lantern.
-    pub oil: f32,
-    pub hooded: bool,
+    /// 0..1 of full batteries.
+    pub charge: f32,
+    pub unlit: bool,
     /// 0 calm, 1 lost.
     pub dread: f32,
     pub walked: f32,
@@ -155,8 +173,9 @@ pub struct Walker {
     pub fallen: Option<(Fall, f32)>,
     /// How far a friend is lifted, 0..1.
     pub lifting: f32,
-    /// What is in the other hand.
-    pub weapon: Option<Weapon>,
+    /// What is carried, and which of it is in the other hand.
+    pub bag: [Option<Weapon>; SLOTS],
+    pub hand: usize,
     /// Seconds since the arm went out.
     pub swing: f32,
     /// Which one has hold of them, and for how long already.
@@ -172,35 +191,59 @@ impl Walker {
     pub fn new(place: &Place, id: u8) -> Self {
         // Looking south, at the front door: it is what this is all about.
         let at = place.start + PLACES[id as usize % PLACES.len()];
-        Self { at, yaw: PI, pitch: 0.0, oil: 1.0, hooded: false, dread: 0.0, walked: 0.0, seconds: 0.0, fallen: None, lifting: 0.0, weapon: None, swing: 9.0, grab: None, breath: 1.0, winded: false, runs: false, spared: 0.0 }
+        Self { level: place.level as u8, at, yaw: PI, pitch: 0.0, charge: 1.0, unlit: false, dread: 0.0, walked: 0.0, seconds: 0.0, fallen: None, lifting: 0.0, bag: [None; SLOTS], hand: 0, swing: 9.0, grab: None, breath: 1.0, winded: false, runs: false, spared: 0.0 }
+    }
+
+    /// The same one in the next part of the mansion: with what they carry, and on their feet again.
+    pub fn on(&self, place: &Place, id: u8) -> Self {
+        Self { charge: if self.down() { SHARED_CHARGE } else { self.charge }, bag: self.bag, hand: self.hand, walked: self.walked, spared: SPARED_SECONDS, ..Self::new(place, id) }
     }
 
     pub fn ahead(&self) -> Vec2 {
         Vec2::new(-self.yaw.sin(), -self.yaw.cos())
     }
-    pub fn burning(&self) -> bool {
-        self.oil > 0.0
+    /// There is something left in the batteries.
+    pub fn charged(&self) -> bool {
+        self.charge > 0.0
+    }
+    /// The flashlight is on.
+    pub fn shines(&self) -> bool {
+        self.charged() && !self.unlit
+    }
+    /// What is in the other hand.
+    pub fn weapon(&self) -> Option<Weapon> {
+        self.bag[self.hand]
+    }
+    /// The slot in hand if it is so (full, or empty), else the first that is.
+    fn slot(&self, full: bool) -> Option<usize> {
+        [self.hand].into_iter().chain(0..SLOTS).find(|i| self.bag[*i].is_some() == full)
+    }
+    /// Puts something away: into the hand, if that is empty.
+    pub fn carry(&mut self, weapon: Weapon) {
+        if let Some(slot) = self.slot(false) {
+            self.bag[slot] = Some(weapon);
+        }
     }
     pub fn down(&self) -> bool {
         self.fallen.is_some()
     }
     pub fn pose(&self) -> Pose {
-        Pose { at: self.at, yaw: self.yaw, pitch: self.pitch, walked: self.walked, oil: self.oil, hooded: self.hooded, down: self.down(), runs: self.runs, weapon: self.weapon }
+        Pose { level: self.level, at: self.at, yaw: self.yaw, pitch: self.pitch, walked: self.walked, charge: self.charge, unlit: self.unlit, down: self.down(), runs: self.runs, weapon: self.weapon() }
     }
 
     /// The nearest thing in reach that one looks towards. A friend on the floor comes first.
     pub fn reach(&self, place: &Place, house: &House, friends: &[(u8, Pose)]) -> Option<Thing> {
         let stands = place.stands.iter().zip(&house.lit).enumerate().map(|(i, (p, lit))| (*p, if *lit { Thing::Freed(i) } else { Thing::Caged(i) }));
-        let flasks = place.flasks.iter().enumerate().filter(|(i, _)| !house.taken[*i]).map(|(i, p)| (*p, Thing::Flask(i)));
+        let batteries = place.batteries.iter().enumerate().filter(|(i, _)| !house.taken[*i]).map(|(i, p)| (*p, Thing::Battery(i)));
         let friends = friends.iter().filter_map(|(id, p)| match p.down {
             true => Some((p.at, Thing::Fallen(*id))),
-            false => (!self.burning() && p.oil > SHARED_OIL).then_some((p.at, Thing::Light(*id))),
+            false => (!self.charged() && p.charge > SHARED_CHARGE).then_some((p.at, Thing::Light(*id))),
         });
-        // (Both hands are full with a lantern and one of these.)
-        let weapons = place.weapons.iter().enumerate().filter(|(i, _)| self.weapon.is_none() && !house.armed[*i]).map(|(i, (p, _))| (*p, Thing::Weapon(i)));
+        // (Three, and no more.)
+        let weapons = place.weapons.iter().enumerate().filter(|(i, _)| self.slot(false).is_some() && !house.armed[*i]).map(|(i, (p, _))| (*p, Thing::Weapon(i)));
         let doors = place.doors.iter().enumerate().map(|(i, door)| (door.at, Thing::Door(i)));
         stands
-            .chain(flasks)
+            .chain(batteries)
             .chain(weapons)
             .chain(doors)
             .chain(friends)
@@ -234,6 +277,7 @@ impl Walker {
         }
         self.spared = (self.spared - dt).max(0.0);
         self.swing += dt;
+        self.draw(hands, &mut fx);
         self.strike(house, hands.strike, &mut fx, &mut dids);
         if let Some((i, since)) = self.grab {
             // Held: nothing helps but to strike, and that at once.
@@ -245,7 +289,7 @@ impl Walker {
         }
         self.go(place, house, hands, dt, &mut fx);
         self.touch(place, house, self.reach(place, house, friends), hands, dt, &mut fx, &mut dids);
-        self.burn(hands.hood, dt, &mut fx);
+        self.burn(hands.light, dt, &mut fx);
         self.fear(place, house, friends, dt);
         let caught = || house.small.iter().position(|s| s.catches() && s.at.distance(self.at) < CATCH_METRES && place.sees(s.at, self.at, &house.doors));
         let fall = if self.dread >= 1.0 {
@@ -257,7 +301,7 @@ impl Walker {
         };
         if let Some(fall) = fall {
             match fall {
-                Fall::Caught(i) if self.weapon.is_some() => {
+                Fall::Caught(i) if self.slot(true).is_some() => {
                     self.grab = Some((i, 0.0));
                     fx.push(Fx::Grabbed(i));
                 }
@@ -270,23 +314,25 @@ impl Walker {
     /// What the host said that is about this player.
     pub fn hear(&mut self, place: &Place, news: &News, me: u8) -> Option<Fx> {
         match *news {
-            // There is oil at its foot: enough for the lantern too.
-            News::Freed { by, .. } if by == me && !self.down() => self.oil = 1.0,
+            // With its lamp there are fresh batteries.
+            News::Freed { by, .. } if by == me && !self.down() => self.charge = 1.0,
             News::Taken { by, .. } if by == me && !self.down() => {
-                self.oil = (self.oil + FLASK).min(1.0);
-                return Some(Fx::Flask);
+                self.charge = (self.charge + BATTERY).min(1.0);
+                return Some(Fx::Battery);
             }
             News::Armed { which, by } if by == me && !self.down() => {
-                self.weapon = place.weapons.get(which as usize).map(|(_, weapon)| *weapon);
-                return Some(Fx::Flask);
+                if let Some((_, weapon)) = place.weapons.get(which as usize) {
+                    self.carry(*weapon);
+                }
+                return Some(Fx::Battery);
             }
-            News::Shared { from, .. } if from == me => self.oil = (self.oil - SHARED_OIL).max(0.0),
+            News::Shared { from, .. } if from == me => self.charge = (self.charge - SHARED_CHARGE).max(0.0),
             News::Shared { to, .. } if to == me && !self.down() => {
-                self.oil = (self.oil + SHARED_OIL).min(1.0);
+                self.charge = (self.charge + SHARED_CHARGE).min(1.0);
                 return Some(Fx::Refilled);
             }
             News::Lifted { who, .. } if who == me && self.down() => {
-                (self.fallen, self.dread, self.spared, self.oil) = (None, 0.0, SPARED_SECONDS, SHARED_OIL);
+                (self.fallen, self.dread, self.spared, self.charge) = (None, 0.0, SPARED_SECONDS, SHARED_CHARGE);
                 return Some(Fx::Risen);
             }
             _ => {}
@@ -302,7 +348,7 @@ impl Walker {
     fn fall(&mut self, fall: Fall, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
         // (Who was held first has it in their face already.)
         let since = if self.grab.take().is_some() { LUNGED_SECONDS } else { 0.0 };
-        (self.fallen, self.oil, self.hooded, self.lifting, self.runs) = (Some((fall, since)), 0.0, false, 0.0, false);
+        (self.fallen, self.charge, self.unlit, self.lifting, self.runs) = (Some((fall, since)), 0.0, false, 0.0, false);
         self.dread = self.dread.min(1.0);
         fx.push(Fx::Fell(fall));
         dids.push(Did::Fell(match fall {
@@ -311,8 +357,21 @@ impl Walker {
         }));
     }
 
+    fn draw(&mut self, hands: &Hands, fx: &mut Vec<Fx>) {
+        // (The next that is not empty.)
+        let next = || (1..SLOTS).map(|i| (self.hand + i) % SLOTS).find(|i| self.bag[*i].is_some());
+        let to = hands.draw.or_else(|| hands.next.then(next).flatten()).filter(|to| *to < SLOTS && *to != self.hand);
+        if let Some(to) = to.filter(|_| self.swing > SWING_SECONDS) {
+            self.hand = to;
+            fx.push(Fx::Draw);
+        }
+    }
+
     fn strike(&mut self, house: &House, strike: bool, fx: &mut Vec<Fx>, dids: &mut Vec<Did>) {
-        let Some(with) = self.weapon.filter(|_| strike && self.swing > SWING_SECONDS) else { return };
+        // (An empty hand finds what else there is.)
+        let Some(slot) = self.slot(true).filter(|_| strike && self.swing > SWING_SECONDS) else { return };
+        let Some(with) = self.bag[slot] else { return };
+        self.hand = slot;
         self.swing = 0.0;
         fx.push(Fx::Swing);
         let ahead = self.ahead();
@@ -320,7 +379,8 @@ impl Walker {
         let hit = self.grab.map(|(i, _)| i).or_else(|| near.min_by(|a, b| a.1.length().total_cmp(&b.1.length())).map(|(i, _)| i));
         if let Some(i) = hit {
             // It is good for one time.
-            (self.weapon, self.grab, self.spared) = (None, None, SPARED_SECONDS);
+            (self.bag[slot], self.grab, self.spared) = (None, None, SPARED_SECONDS);
+            self.hand = self.slot(true).unwrap_or(slot);
             dids.push(Did::Strike { small: i as u8, with });
         }
     }
@@ -357,7 +417,7 @@ impl Walker {
                 }
                 far % 1.0
             }
-            Some(Thing::Caged(i)) if hands.holds && house.takes_flame(i) && place.at_lock(place.stands[i], self.at) => {
+            Some(Thing::Caged(i)) if hands.holds && house.ready(i) && place.at_lock(place.stands[i], self.at) => {
                 if self.lifting == 0.0 {
                     fx.push(Fx::Key);
                 }
@@ -374,12 +434,12 @@ impl Walker {
             return;
         }
         match thing {
-            Some(Thing::Caged(i)) if !house.takes_flame(i) => fx.push(Fx::NotYet),
+            Some(Thing::Caged(i)) if !house.ready(i) => fx.push(Fx::NotYet),
             Some(Thing::Freed(_)) => {
-                self.oil = 1.0;
+                self.charge = 1.0;
                 fx.push(Fx::Refilled);
             }
-            Some(Thing::Flask(i)) => dids.push(Did::Take(i as u8)),
+            Some(Thing::Battery(i)) => dids.push(Did::Take(i as u8)),
             Some(Thing::Weapon(i)) => dids.push(Did::Arm(i as u8)),
             Some(Thing::Door(i)) => dids.push(Did::Door { which: i as u8, open: !house.doors[i] }),
             Some(Thing::Light(id)) => dids.push(Did::Ask(id)),
@@ -387,25 +447,27 @@ impl Walker {
         }
     }
 
-    fn burn(&mut self, hood: bool, dt: f32, fx: &mut Vec<Fx>) {
-        if hood && self.burning() {
-            self.hooded = !self.hooded;
-            fx.push(Fx::Hood(self.hooded));
+    fn burn(&mut self, switch: bool, dt: f32, fx: &mut Vec<Fx>) {
+        if switch && self.charged() {
+            self.unlit = !self.unlit;
+            fx.push(Fx::Switch(!self.unlit));
         }
-        let before = self.oil;
-        self.oil = (self.oil - dt / OIL_SECONDS * if self.hooded { HOODED_BURNS } else { 1.0 }).max(0.0);
-        if before > LOW && self.oil <= LOW {
+        if !self.shines() {
+            return;
+        }
+        let before = self.charge;
+        self.charge = (self.charge - dt / CHARGE_SECONDS).max(0.0);
+        if before > LOW && self.charge <= LOW {
             fx.push(Fx::Low);
         }
-        if before > 0.0 && self.oil == 0.0 {
-            self.hooded = false;
+        if self.charge == 0.0 {
             fx.push(Fx::Out);
         }
     }
 
     fn fear(&mut self, place: &Place, house: &House, friends: &[(u8, Pose)], dt: f32) {
-        let beside = friends.iter().any(|(_, p)| p.oil > 0.0 && p.at.distance(self.at) < BESIDE_METRES && place.sees(self.at, p.at, &house.doors));
-        let light = self.burning() || beside || house.by_a_fire(place, self.at) || place.outside(self.at);
+        let beside = friends.iter().any(|(_, p)| p.shines() && p.at.distance(self.at) < BESIDE_METRES && place.sees(self.at, p.at, &house.doors));
+        let light = self.shines() || beside || house.by_a_fire(place, self.at) || place.outside(self.at);
         self.dread = if light { (self.dread - dt / MEND_SECONDS).max(0.0) } else { self.dread + dt / DARK_SECONDS };
     }
 }
@@ -414,10 +476,11 @@ impl Walker {
 /// to, around the small ones, and out. For tests, and for taking pictures.
 pub fn autopilot(me: &Walker, house: &House, friends: &[(u8, Pose)], place: &Place) -> Hands {
     const TURN_PER_FRAME: f32 = 0.12;
-    /// It hoods the lantern when one is this near, and keeps this far away if it can.
-    const WARY_METRES: f32 = 11.0;
+    /// It switches the light off when one is this near, for as long as it can bear that, and keeps this far away if it can.
+    const WARY_METRES: f32 = 10.0;
     const SHUN_METRES: f32 = 5.0;
-    let hood = me.burning() && house.nearest(me.at).is_some_and(|(far, _)| far < WARY_METRES) != me.hooded;
+    let bears = me.dread < if me.unlit { 0.7 } else { 0.2 };
+    let light = me.charged() && (bears && house.nearest(me.at).is_some_and(|(far, _)| far < WARY_METRES)) != me.unlit;
     if place.outside(me.at) {
         return Hands::default();
     }
@@ -425,16 +488,16 @@ pub fn autopilot(me: &Walker, house: &House, friends: &[(u8, Pose)], place: &Pla
     // (Nobody turns a key with one of them at their heels.)
     const HEELS_METRES: f32 = 4.0;
     let hunted = house.small.iter().any(|s| s.hunts() && s.at.distance(me.at) < HEELS_METRES);
-    let unlocks = matches!(reach, Some(Thing::Caged(i)) if house.takes_flame(i) && !hunted && place.at_lock(place.stands[i], me.at));
+    let unlocks = matches!(reach, Some(Thing::Caged(i)) if house.ready(i) && !hunted && place.at_lock(place.stands[i], me.at));
     if unlocks || matches!(reach, Some(Thing::Fallen(_))) {
-        return Hands { holds: true, hood, ..Default::default() };
+        return Hands { holds: true, light, ..Default::default() };
     }
     let up: Vec<Vec2> = friends.iter().filter(|(_, p)| !p.down).map(|(_, p)| p.at).collect();
     let mine = |goal: Vec2| up.iter().all(|p| p.distance(goal) > me.at.distance(goal));
     let fallen: Vec<Vec2> = friends.iter().filter(|(_, p)| p.down).map(|(_, p)| p.at).filter(|p| mine(*p)).collect();
-    let cold: Vec<Vec2> = place.stands.iter().zip(&house.lit).enumerate().filter(|(i, (_, lit))| !**lit && house.takes_flame(*i)).map(|(_, (p, _))| *p + place.front(*p) * TILE).collect();
+    let cold: Vec<Vec2> = place.stands.iter().zip(&house.lit).enumerate().filter(|(i, (_, lit))| !**lit && house.ready(*i)).map(|(_, (p, _))| *p + place.front(*p) * TILE).collect();
     let own: Vec<Vec2> = cold.iter().copied().filter(|p| mine(*p)).collect();
-    let goals = if !me.burning() && house.lit.contains(&true) && !house.all_lit() {
+    let goals = if !me.charged() && house.lit.contains(&true) && !house.all_lit() {
         house.fires(place)
     } else if !fallen.is_empty() {
         fallen
@@ -447,9 +510,9 @@ pub fn autopilot(me: &Walker, house: &House, friends: &[(u8, Pose)], place: &Pla
     };
     let shun = |p: Vec2| house.small.iter().any(|s| s.at.distance(p) < SHUN_METRES);
     let around = goals.iter().filter_map(|goal| place.way_around(me.at, *goal, house.open(), shun)).min_by_key(Vec::len);
-    let Some(way) = around.or_else(|| goals.iter().filter_map(|goal| place.way(me.at, *goal, house.open())).min_by_key(Vec::len)) else { return Hands { hood, ..Default::default() } };
+    let Some(way) = around.or_else(|| goals.iter().filter_map(|goal| place.way(me.at, *goal, house.open())).min_by_key(Vec::len)) else { return Hands { light, ..Default::default() } };
     // Before a cage: up to it.
-    let cage = place.stands.iter().zip(&house.lit).enumerate().find(|(i, (p, lit))| !**lit && house.takes_flame(*i) && Place::under(**p + place.front(**p) * TILE) == Place::under(me.at)).map(|(_, (p, _))| *p);
+    let cage = place.stands.iter().zip(&house.lit).enumerate().find(|(i, (p, lit))| !**lit && house.ready(*i) && Place::under(**p + place.front(**p) * TILE) == Place::under(me.at)).map(|(_, (p, _))| *p);
     let to = cage.or(way.get(1).or(way.first()).copied()).unwrap_or(me.at) - me.at;
     let turn = (me.yaw - f32::atan2(-to.x, -to.y) + PI).rem_euclid(PI * 2.0) - PI;
     // Shut doors are opened when one gets to them.
@@ -458,18 +521,18 @@ pub fn autopilot(me: &Walker, house: &House, friends: &[(u8, Pose)], place: &Pla
     let touch = match reach {
         Some(Thing::Door(i)) => !house.doors[i] && next == Some(i),
         Some(Thing::Weapon(_)) => true,
-        Some(Thing::Freed(_)) => me.oil < 0.5,
-        Some(Thing::Flask(_)) => me.oil < 0.5,
+        Some(Thing::Freed(_)) => me.charge < 0.5,
+        Some(Thing::Battery(_)) => me.charge < 0.5,
         Some(Thing::Light(_)) => true,
         _ => false,
     };
-    Hands { look: Vec2::new(turn.clamp(-TURN_PER_FRAME, TURN_PER_FRAME), 0.0), step: if turn.abs() < 0.5 { Vec2::Y } else { Vec2::ZERO }, touch, holds: false, hood, run: chased < 7.0, strike: me.grab.is_some() || chased < 1.6 }
+    Hands { look: Vec2::new(turn.clamp(-TURN_PER_FRAME, TURN_PER_FRAME), 0.0), step: if turn.abs() < 0.5 { Vec2::Y } else { Vec2::ZERO }, touch, light, run: chased < 7.0, strike: me.grab.is_some() || chased < 1.6, ..Default::default() }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::house::End;
+    use crate::{house::End, place::LEVELS};
 
     const FRAME: f32 = 1.0 / 60.0;
 
@@ -482,7 +545,10 @@ mod tests {
 
     impl Night {
         fn new(players: u8, seed: u64) -> Self {
-            let place = Place::default();
+            Self::at(0, players, seed)
+        }
+        fn at(level: usize, players: u8, seed: u64) -> Self {
+            let place = Place::level(level);
             Self { house: House::new(&place, players as usize, seed), all: (0..players).map(|id| Walker::new(&place, id)).collect(), place }
         }
         fn poses(&self) -> Vec<(u8, Pose)> {
@@ -507,25 +573,65 @@ mod tests {
         }
     }
 
-    #[test]
-    fn it_can_be_won_but_not_always_alone_and_together() {
+    /// Each part of the mansion by itself, alone and together: `won` is how many of the nights, at
+    /// least and at most.
+    fn plays(level: usize, won: (u32, u32)) {
+        const NIGHTS: u64 = 24;
         for players in 1..=4 {
-            let (mut won, mut lifted, mut all_out) = (0, 0, 0);
-            const NIGHTS: u64 = 40;
+            let (mut through, mut lifted, mut tall) = (0, 0, 0);
             for seed in 0..NIGHTS {
-                let mut night = Night::new(players, seed);
-                while night.house.end.is_none() && night.house.seconds < 600.0 {
+                let mut night = Night::at(level, players, seed);
+                let mut on = false;
+                while night.house.end.is_none() && !on && night.house.seconds < 600.0 {
                     let (_, news) = night.step(autopilot);
                     lifted += news.iter().filter(|n| matches!(n, News::Lifted { .. })).count();
+                    tall += news.iter().filter(|n| matches!(n, News::Tall(true))).count();
+                    on = news.iter().any(|n| matches!(n, News::Level(_)));
                 }
-                assert!(night.house.end.is_some(), "{players} players, night {seed}: it never ended");
-                won += (night.house.end == Some(End::Free)) as u32;
-                all_out += (night.house.end == Some(End::Free) && night.all.iter().all(|w| !w.down())) as u32;
+                assert!(on || night.house.end.is_some(), "level {level}, {players} players, night {seed}: it never ended");
+                assert!(!on || level + 1 < LEVELS.len());
+                through += (on || night.house.end == Some(End::Free)) as u32;
             }
-            println!("{players} players: {won} of {NIGHTS} nights won, {all_out} with everybody, {lifted} got up again");
-            assert!(std::env::var("TUNE").is_ok() || (8..=39).contains(&won), "{players} players: {won} of {NIGHTS}");
-            assert_eq!(lifted > 0, players > 1);
+            println!("level {level}, {players} players: {through} of {NIGHTS} nights won, {lifted} got up again, the tall one came {tall} times");
+            assert!(std::env::var("TUNE").is_ok() || (won.0..=won.1).contains(&through), "{players} players: {through} of {NIGHTS}");
+            assert!(tall > 0 && (lifted > 0) == (players > 1));
         }
+    }
+
+    // (One for each, so that they are played at the same time.)
+    #[test]
+    fn the_first_part_can_be_won() {
+        plays(0, (15, 24));
+    }
+    #[test]
+    fn the_second_part_can_be_won() {
+        plays(1, (10, 24));
+    }
+    #[test]
+    fn the_third_part_can_be_won() {
+        plays(2, (5, 24));
+    }
+    #[test]
+    fn the_last_part_can_be_won_but_not_always() {
+        plays(3, (4, 22));
+    }
+
+    #[test]
+    fn who_goes_on_keeps_what_they_carry_and_stands_again() {
+        let mut night = Night::new(2, 1);
+        night.all[0].carry(Weapon::Poker);
+        night.house.lit.fill(true);
+        night.house.gate = 1.0;
+        night.all[1].dread = 2.0;
+        night.step(|_, _, _, _| Hands::default());
+        night.all[0].at = night.place.exit;
+        let (_, news) = night.step(|_, _, _, _| Hands::default());
+        assert!(news.contains(&News::Level(1)) && night.house.end.is_none());
+        let place = Place::level(1);
+        let (one, two) = (night.all[0].on(&place, 0), night.all[1].on(&place, 1));
+        assert!(one.weapon() == Some(Weapon::Poker) && !two.down() && two.charged() && two.level == 1);
+        let house = night.house.next(&place, 2);
+        assert!(house.freed() == 5 && house.night > 0.0 && house.seconds == 0.0 && house.fits(&place) && !house.fits(&night.place));
     }
 
     #[test]
@@ -535,7 +641,7 @@ mod tests {
             while night.house.end.is_none() {
                 night.step(|_, _, _, _| Hands::default());
             }
-            assert!(night.house.end == Some(End::Lost) && night.house.seconds < OIL_SECONDS + DARK_SECONDS + 1.0);
+            assert!(night.house.end == Some(End::Lost) && night.house.seconds < CHARGE_SECONDS + DARK_SECONDS + 1.0);
         }
     }
 
@@ -543,7 +649,7 @@ mod tests {
     fn a_friend_gets_one_up_and_only_both_down_is_the_end() {
         let mut night = Night::new(2, 1);
         night.all[1].at = night.all[0].at + Vec2::Y * 1.2;
-        // (More than all of it: a lantern close by mends a little in the same frame.)
+        // (More than all of it: a light close by mends a little in the same frame.)
         night.all[1].dread = 2.0;
         let (fx, _) = night.step(|_, _, _, _| Hands::default());
         assert!(fx.contains(&Fx::Fell(Fall::Dark)) && night.all[1].down() && night.house.end.is_none());
@@ -553,7 +659,7 @@ mod tests {
         night.step(|_, _, _, _| Hands::default());
         assert!(night.all[1].down() && night.all[0].lifting == 0.0);
         (0..(LIFT_SECONDS / FRAME) as usize + 2).for_each(|_| drop(night.step(hold)));
-        assert!(!night.all[1].down() && night.all[1].burning());
+        assert!(!night.all[1].down() && night.all[1].charged());
         night.all.iter_mut().for_each(|w| w.dread = 2.0);
         night.step(|_, _, _, _| Hands::default());
         assert_eq!(night.house.end, Some(End::Lost));
@@ -563,24 +669,24 @@ mod tests {
     fn oil_shared_is_oil_given() {
         let mut night = Night::new(2, 1);
         night.all[1].at = night.all[0].at + Vec2::Y * 1.2;
-        night.all[0].oil = 0.0;
-        night.step(|w, _, _, _| Hands { touch: !w.burning(), ..Default::default() });
-        assert!((night.all[0].oil - SHARED_OIL).abs() < 0.01 && (night.all[1].oil - (1.0 - SHARED_OIL)).abs() < 0.01);
+        night.all[0].charge = 0.0;
+        night.step(|w, _, _, _| Hands { touch: !w.charged(), ..Default::default() });
+        assert!((night.all[0].charge - SHARED_CHARGE).abs() < 0.01 && (night.all[1].charge - (1.0 - SHARED_CHARGE)).abs() < 0.01);
     }
 
     #[test]
-    fn a_hood_saves_oil() {
-        let left = |hood: bool| {
+    fn switched_off_it_lasts() {
+        let left = |unlit: bool| {
             let mut night = Night::new(1, 1);
-            night.all[0].hooded = hood;
+            night.all[0].unlit = unlit;
             (0..300).for_each(|_| drop(night.step(|_, _, _, _| Hands::default())));
-            1.0 - night.all[0].oil
+            1.0 - night.all[0].charge
         };
-        assert!(left(false) > left(true) * 4.0);
+        assert!(left(false) > 0.05 && left(true) == 0.0);
     }
 
     #[test]
-    fn a_key_frees_a_child_and_its_candle_fills_the_lantern() {
+    fn a_key_frees_a_child_and_its_lamp_fills_the_flashlight() {
         let mut night = Night::new(1, 1);
         let touch = |_: &Walker, _: &House, _: &[(u8, Pose)], _: &Place| Hands { touch: true, ..Default::default() };
         let stand = night.place.stands[0];
@@ -600,16 +706,16 @@ mod tests {
         (0..(FREE_SECONDS / FRAME) as usize + 5).for_each(|_| drop(night.step(hold)));
         assert!(!night.house.lit[0]);
         night.house.lit[0] = true;
-        night.all[0].oil = 0.0;
+        night.all[0].charge = 0.0;
         assert_eq!(night.step(touch).0, [Fx::Refilled]);
-        assert!(night.all[0].oil > 0.9);
+        assert!(night.all[0].charge > 0.9);
     }
 
     #[test]
     fn a_weapon_saves_once() {
         for with in [Weapon::Knife, Weapon::Poker] {
             let mut night = Night::new(1, 1);
-            night.all[0].weapon = Some(with);
+            night.all[0].carry(with);
             // One comes from behind, twice.
             for time in 0..2 {
                 night.all[0].spared = 0.0;
@@ -623,6 +729,27 @@ mod tests {
                 assert_eq!((grabbed, night.all[0].down()), (time == 0, time == 1), "{with:?} {seen:?}");
             }
         }
+    }
+
+    #[test]
+    fn three_are_carried_and_each_is_drawn_and_used_by_itself() {
+        let mut night = Night::new(1, 1);
+        for weapon in [Weapon::Knife, Weapon::Poker, Weapon::Knife, Weapon::Poker] {
+            night.all[0].carry(weapon);
+        }
+        assert_eq!(night.all[0].bag, [Some(Weapon::Knife), Some(Weapon::Poker), Some(Weapon::Knife)]);
+        assert_eq!(night.all[0].weapon(), Some(Weapon::Knife));
+        assert_eq!(night.step(|_, _, _, _| Hands { draw: Some(1), ..Default::default() }).0, [Fx::Draw]);
+        assert_eq!(night.all[0].weapon(), Some(Weapon::Poker));
+        // The poker is used up, and the knife after it comes into the hand.
+        night.house.small = vec![crate::small::Small::standing(night.all[0].at + night.all[0].ahead(), 0.0)];
+        night.step(|_, _, _, _| Hands { strike: true, ..Default::default() });
+        assert_eq!((night.all[0].bag, night.all[0].weapon()), ([Some(Weapon::Knife), None, Some(Weapon::Knife)], Some(Weapon::Knife)));
+        // The next one goes past the empty place.
+        night.all[0].hand = 0;
+        night.all[0].swing = 9.0;
+        night.step(|_, _, _, _| Hands { next: true, ..Default::default() });
+        assert_eq!(night.all[0].hand, 2);
     }
 
     #[test]

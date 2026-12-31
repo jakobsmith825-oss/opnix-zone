@@ -66,13 +66,15 @@ pub fn furniture(s: &mut Sculpt, stuff: Stuff, place: Transform, rng: &mut Rng) 
             }
         }
         Stuff::Clock => {
-            s.of(Surface::Grain).block(at + Vec3::Y * 0.2, Vec3::new(0.56, 0.4, 0.4), WOOD).block(at + Vec3::Y * 1.0, Vec3::new(0.4, 1.3, 0.3), WOOD * 1.1).block(at + Vec3::Y * 1.95, Vec3::new(0.56, 0.6, 0.4), WOOD).block(at + Vec3::Y * 2.28, Vec3::new(0.66, 0.08, 0.48), WOOD);
+            // Its back to the wall. (See `Place::foot`.)
+            let tall = place * Transform::from_xyz(0.0, 0.0, 0.26 - TILE * 0.5);
+            s.of(Surface::Grain).block_at(tall * Transform::from_translation(Vec3::Y * 0.2), Vec3::new(0.56, 0.4, 0.4), WOOD).block_at(tall * Transform::from_translation(Vec3::Y * 1.0), Vec3::new(0.4, 1.3, 0.3), WOOD * 1.1).block_at(tall * Transform::from_translation(Vec3::Y * 1.95), Vec3::new(0.56, 0.6, 0.4), WOOD).block_at(tall * Transform::from_translation(Vec3::Y * 2.28), Vec3::new(0.66, 0.08, 0.48), WOOD);
             for side in [-1.0, 1.0] {
                 // It stopped at ten past three.
                 let z = side * 0.205;
-                s.plain().rod(at + Vec3::new(0.0, 1.95, z * 0.9), at + Vec3::new(0.0, 1.95, z), 0.2, 0.2, SHEET);
-                s.rod(at + Vec3::new(0.0, 1.95, z * 1.03), at + Vec3::new(side * 0.11, 1.95, z * 1.03), 0.009, 0.006, IRON).rod(at + Vec3::new(0.0, 1.95, z * 1.03), at + Vec3::new(side * 0.13, 2.04, z * 1.03), 0.007, 0.005, IRON);
-                s.rod(at + Vec3::new(0.0, 0.75, z * 0.78), at + Vec3::new(0.0, 0.75, z * 0.82), 0.09, 0.09, BRASS);
+                s.plain().rod(tall.transform_point(Vec3::new(0.0, 1.95, z * 0.9)), tall.transform_point(Vec3::new(0.0, 1.95, z)), 0.2, 0.2, SHEET);
+                s.rod(tall.transform_point(Vec3::new(0.0, 1.95, z * 1.03)), tall.transform_point(Vec3::new(side * 0.11, 1.95, z * 1.03)), 0.009, 0.006, IRON).rod(tall.transform_point(Vec3::new(0.0, 1.95, z * 1.03)), tall.transform_point(Vec3::new(side * 0.13, 2.04, z * 1.03)), 0.007, 0.005, IRON);
+                s.rod(tall.transform_point(Vec3::new(0.0, 0.75, z * 0.78)), tall.transform_point(Vec3::new(0.0, 0.75, z * 0.82)), 0.09, 0.09, BRASS);
             }
         }
         Stuff::Crib => {
@@ -253,6 +255,55 @@ pub fn furniture(s: &mut Sculpt, stuff: Stuff, place: Transform, rng: &mut Rng) 
             for i in 0..9 {
                 let k = i as f32 / 8.0;
                 s.rod(on(0.0, 0.68 + 0.36 * k, -0.20 - 0.17 * k), on(0.04, 0.6 + 0.3 * k, -0.08 - 0.15 * k), 0.012, 0.003, Vec3::splat(0.01));
+            }
+        }
+        Stuff::Statue => {
+            // An angel that covers its face. It is not clear from what.
+            let stone = PLASTER * 0.8;
+            s.of(Surface::Stone).block_at(place * Transform::from_xyz(0.0, 0.25, 0.0), Vec3::new(0.62, 0.5, 0.62), stone * 0.7);
+            s.rod(on(0.0, 0.5, 0.0), on(0.0, 1.35, 0.0), 0.25, 0.13, stone).rod(on(0.0, 1.35, 0.0), on(0.0, 1.72, 0.0), 0.13, 0.19, stone).ball(on(0.0, 1.98, -0.04), Vec3::new(0.095, 0.125, 0.105), stone).ball(on(0.0, 2.02, 0.02), Vec3::new(0.11, 0.12, 0.10), stone * 0.9);
+            for side in [-1.0, 1.0] {
+                s.rod(on(side * 0.19, 1.68, 0.0), on(side * 0.24, 1.48, -0.20), 0.05, 0.042, stone).rod(on(side * 0.24, 1.48, -0.20), on(side * 0.045, 1.95, -0.15), 0.042, 0.03, stone).ball(on(side * 0.04, 1.99, -0.145), Vec3::new(0.035, 0.055, 0.02), stone);
+                for i in 0..6 {
+                    let k = i as f32;
+                    s.rod(on(side * 0.08, 1.62, 0.13), on(side * (0.30 + 0.05 * k), 2.15 - 0.22 * k, 0.24), 0.03, 0.045, stone * (1.0 - 0.05 * k));
+                }
+            }
+            for (a, out) in around(9) {
+                s.rod(at + out * 0.25 + Vec3::Y * 0.5, at + out * (0.13 + 0.02 * (a * 3.0).sin()) + Vec3::Y * 1.3, 0.035, 0.02, stone * 0.92);
+            }
+        }
+        Stuff::Pew => {
+            s.of(Surface::Grain);
+            for z in [-0.6, 0.35] {
+                put(s, Vec3::new(0.0, 0.46, z), Vec3::new(TILE - 0.1, 0.05, 0.38), WOOD);
+                put(s, Vec3::new(0.0, 0.72, z + 0.2), Vec3::new(TILE - 0.1, 0.56, 0.04), WOOD * 0.9);
+                for side in [-1.0, 1.0] {
+                    put(s, Vec3::new(side * (TILE * 0.5 - 0.06), 0.5, z + 0.02), Vec3::new(0.06, 1.0, 0.44), WOOD * 1.1);
+                }
+            }
+        }
+        Stuff::Barrel => {
+            for (x, z) in [(-0.05, -0.2), (0.12, 0.42)] {
+                let foot = on(x, 0.0, z);
+                let k = if z < 0.0 { 1.0 } else { 0.72 };
+                s.of(Surface::Grain).rod(foot, foot + Vec3::Y * 0.47 * k, 0.27 * k, 0.34 * k, WOOD).rod(foot + Vec3::Y * 0.47 * k, foot + Vec3::Y * 0.94 * k, 0.34 * k, 0.27 * k, WOOD);
+                s.of(Surface::Corroded);
+                for y in [0.12, 0.32, 0.62, 0.82] {
+                    s.ring(foot + Vec3::Y * y * k, Vec3::Y, (0.35 - (y - 0.47f32).abs() * 0.15) * k, 0.012, IRON * 2.0);
+                }
+            }
+        }
+        Stuff::Crates => {
+            for (x, y, z, size, turn) in [(-0.32, 0.31, 0.0, 0.62, 0.1), (0.36, 0.26, 0.1, 0.52, -0.3), (-0.22, 0.85, 0.02, 0.44, 0.5)] {
+                let crate_ = place * Transform::from_xyz(x, y, z).with_rotation(Quat::from_rotation_y(turn));
+                s.of(Surface::Planks).block_at(crate_, Vec3::splat(size), WOOD * 1.1);
+                s.of(Surface::Grain);
+                for (a, b) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+                    let half = size * 0.5;
+                    s.block_at(crate_ * Transform::from_xyz(a * half, 0.0, b * half), Vec3::new(0.06, size + 0.03, 0.06), WOOD * 0.8);
+                    s.block_at(crate_ * Transform::from_xyz(0.0, a * half, b * half), Vec3::new(size + 0.03, 0.06, 0.06), WOOD * 0.8);
+                }
             }
         }
         Stuff::Mannequin => {

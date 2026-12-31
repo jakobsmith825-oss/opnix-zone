@@ -13,35 +13,188 @@ pub const FOOT: f32 = 0.6;
 /// Half of how thick a shut door is.
 const LEAF: f32 = 0.06;
 
-/// Change this and the house changes. North is up; the tests say so if something cannot be reached.
+/// One part of the mansion. When all its children are free the door at its end leads into the next,
+/// and the last one leads out.
+pub struct Level {
+    pub name: &'static str,
+    pub plan: &'static [&'static str],
+    /// Where the last cage stands when friends play.
+    pub last: &'static str,
+    /// What each part of it is, in tiles: from, to (with both), and all else.
+    rooms: &'static [((i32, i32), (i32, i32), Kind)],
+    other: Kind,
+    /// How many more of the small ones there are than in the first.
+    pub more: usize,
+    /// How much faster they are.
+    pub haste: f32,
+    /// Seconds until the tall one comes, at least and at most, and how long she stays.
+    pub tall: (f32, f32),
+    pub stays: f32,
+}
+
+/// Change a plan and the house changes. North is up; the tests say so if something cannot be reached,
+/// or stands before a door.
 /// `#` wall, `W` a window (only where it is outside behind it), `.` floor, `D` a door,
-/// `S` where one begins, `B` a cage with a child in it, `o` a flask of oil, `k` a knife, `c` a poker,
-/// `G` the front door, `X` the way out behind it, a space is outside.
+/// `S` where one begins, `B` a cage with a child in it, `o` a battery, `k` a knife, `c` a poker,
+/// `G` the door at the end, `X` the way on behind it, a space is outside.
 /// `N` is where a last cage stands when friends play together.
 /// Furniture is in [`STUFF`]. The small ones come from around the cribs.
-/// Which room is where is in [`Place::room`]: change both together.
-pub const PLAN: &[&str] = &[
-    "###W##W###W##W###W###W##W###",
-    "#H..F.H#C..N..C#U.V#E..F..E#",
-    "W......#.......#...#.......W",
-    "#H.A..H#R..C..M#..k#.T...A.#",
-    "W..B...#.......#..o#...B...W",
-    "#H....K#.......#...#V.....M#",
-    "####D######D####D######D####",
-    "W..........................W",
-    "#.K......P........P......K.#",
-    "####D######.....######D#####",
-    "#O.O.T..#P.......P#...F....#",
-    "W.......#.........#........W",
-    "#..T..k.D...P.P...D.LLLL.c.#",
-    "W.......#.........#........W",
-    "#..B..o.#....S....#..B...A.#",
-    "####D####A.......K####D#####",
-    "#HH..M.H#.........#I...A..V#",
-    "W......c#.........#.o......W",
-    "#M..T..A#.A.....A.#..R...K.#",
-    "###W##W####W#G#W####W##W####",
-    "             X              ",
+pub const LEVELS: &[Level] = &[
+    Level {
+        name: "THE GREAT HALL",
+        plan: &[
+            "###W##W###W##W###W###W##W###",
+            "#H...F.#C..N..C#U.V#E.F...E#",
+            "W......#.......#...#.......W",
+            "#H.A..H#R..C..M#..k#.T...A.#",
+            "W..B...#.......#..o#...B...W",
+            "#H....K#.c.....#...#V.....M#",
+            "####D######D####D######D####",
+            "W..........................W",
+            "#.K......P........P......K.#",
+            "####D######.....######D#####",
+            "#OO...T.#P.......P#......F.#",
+            "W.......#.........#........W",
+            "#..T..k.D...P.P...D..LLL.c.#",
+            "W.......#.........#........W",
+            "#.B...o.#k...S....#.B....A.#",
+            "####D####A.......K####D#####",
+            "#HH...MH#.........#I....A.V#",
+            "W......c#.........#.o...k..W",
+            "#M..T..A#.A.....A.#..R...K.#",
+            "###W##W####W#G#W####W##W####",
+            "             X              ",
+        ],
+        last: "THE NURSERY",
+        rooms: &[
+            ((0, 7), (27, 8), Kind::Passage),
+            ((0, 0), (7, 6), Kind::Library),
+            ((8, 0), (14, 6), Kind::Nursery),
+            ((15, 0), (18, 6), Kind::Bathroom),
+            ((19, 0), (27, 6), Kind::Bedroom),
+            ((9, 9), (17, 20), Kind::Hall),
+            ((0, 9), (8, 14), Kind::Kitchen),
+            ((0, 15), (8, 20), Kind::Storeroom),
+            ((18, 9), (27, 14), Kind::Dining),
+        ],
+        other: Kind::Music,
+        more: 0,
+        haste: 1.0,
+        tall: (25.0, 60.0),
+        stays: 20.0,
+    },
+    Level {
+        name: "THE EAST WING",
+        plan: &[
+            "####W##W####W##W####W##W####",
+            "#H...H#.F..C.#..E..#U....V.#",
+            "#.....#......#.....#.......W",
+            "W.B...#..N...#.....#..B....#",
+            "#.....#......#.....#.......W",
+            "#A...T#A....A#M...k#..c..K.#",
+            "###D######D#####D######D####",
+            "W..........................W",
+            "#t......t......t...t.....K.#",
+            "#####D#######D########D#####",
+            "W........#........#........W",
+            "#.T....T.#pp....pp#.LL....F#",
+            "W...B...o#pp....pp#..T...c.W",
+            "#........#........#........#",
+            "W........D........D........W",
+            "#.A......#...S....#...B..A.#",
+            "W..M....k#.t....t.#.I......W",
+            "#........#........#......o.#",
+            "#H.H..R..#........#V..T..C.#",
+            "###W##W######G######W##W####",
+            "             X              ",
+        ],
+        last: "THE NURSERY",
+        rooms: &[
+            ((0, 7), (27, 8), Kind::Gallery),
+            ((0, 0), (6, 6), Kind::Library),
+            ((7, 0), (13, 6), Kind::Nursery),
+            ((14, 0), (19, 6), Kind::Bedroom),
+            ((20, 0), (27, 6), Kind::Bathroom),
+            ((0, 9), (8, 20), Kind::Conservatory),
+            ((9, 9), (17, 20), Kind::Chapel),
+        ],
+        other: Kind::Music,
+        more: 0,
+        haste: 1.04,
+        tall: (22.0, 50.0),
+        stays: 25.0,
+    },
+    Level {
+        name: "THE CELLARS",
+        plan: &[
+            "############################",
+            "#aa...#........#..aa..#.ee.#",
+            "#.....#..e..e..#....B.#....#",
+            "#..B..D........D..k...#.B..#",
+            "#.....#........#......#....#",
+            "#....a#..N.....#a....a#o...#",
+            "##D########D######D#####D###",
+            "#..........................#",
+            "#..a....P......P.a.........#",
+            "#####D######D########D######",
+            "#.........#.......#........#",
+            "#.t.....t.#.......#ee....a.#",
+            "#.........#..P.P..#........#",
+            "#..t...B..D.......D........#",
+            "#.........#...S...#........#",
+            "#.t.....t.#.......#..B..c..#",
+            "#.........#.P...P.#........#",
+            "#..k...a..#.......#.a...e..#",
+            "#.C.....o.#.......#C......C#",
+            "##############G#############",
+            "              X             ",
+        ],
+        last: "THE WINE CELLAR",
+        rooms: &[((0, 9), (10, 20), Kind::Crypt)],
+        other: Kind::Cellar,
+        more: 5,
+        haste: 1.3,
+        tall: (18.0, 42.0),
+        stays: 28.0,
+    },
+    Level {
+        name: "THE CHILDREN'S WARD",
+        plan: &[
+            "###W####W####W####W####W####",
+            "#E...#E...#....#E...#U...UC#",
+            "#....#....#....#....#......#",
+            "W..B.#..k.#.B..#..N.#..B...W",
+            "#....#....#....#....#......#",
+            "##D####D####D####D#####D####",
+            "W..........................W",
+            "#E....t...K....E...t....E..#",
+            "####D########D########D#####",
+            "#........#........#........#",
+            "W.U..U...#.M....M.#..T...H.W",
+            "#........D........D........#",
+            "W........#........#........W",
+            "#..B..o..#...S....#...B.c..#",
+            "W........#........#........W",
+            "####D#####........#####D####",
+            "#........#.P....P.#........#",
+            "W.C....C.#........#.k....A.W",
+            "#...o....#........#V..R...C#",
+            "###W##W######G######W##W####",
+            "             X              ",
+        ],
+        last: "THE FOURTH ROOM",
+        rooms: &[
+            ((0, 6), (27, 7), Kind::Passage),
+            ((0, 8), (8, 14), Kind::Bathroom),
+            ((20, 0), (27, 5), Kind::Bathroom),
+            ((0, 15), (8, 20), Kind::Storeroom),
+        ],
+        other: Kind::Ward,
+        more: 3,
+        haste: 1.18,
+        tall: (14.0, 35.0),
+        stays: 32.0,
+    },
 ];
 
 /// Furniture: its letter, and how far from its middle one bumps into it, in metres.
@@ -61,6 +214,10 @@ pub const STUFF: &[(u8, Stuff, f32)] = &[
     (b'V', Stuff::Mirror, 0.6),
     (b'R', Stuff::RockingHorse, 0.6),
     (b'M', Stuff::Mannequin, 0.35),
+    (b't', Stuff::Statue, 0.4),
+    (b'p', Stuff::Pew, 0.7),
+    (b'a', Stuff::Barrel, 0.5),
+    (b'e', Stuff::Crates, 0.7),
 ];
 
 /// What a room was for.
@@ -76,6 +233,12 @@ pub enum Kind {
     Dining,
     Storeroom,
     Music,
+    Gallery,
+    Conservatory,
+    Chapel,
+    Cellar,
+    Crypt,
+    Ward,
 }
 
 /// What one can defend oneself with, once.
@@ -124,11 +287,27 @@ pub enum Stuff {
     Mirror,
     RockingHorse,
     Mannequin,
+    Statue,
+    Pew,
+    Barrel,
+    Crates,
 }
 
 impl Stuff {
     fn radius(self) -> f32 {
         STUFF.iter().find(|(_, stuff, _)| *stuff == self).map_or(0.0, |(.., radius)| *radius)
+    }
+    /// How high something can lie on it, in metres.
+    pub fn high(self) -> f32 {
+        match self {
+            Stuff::Table => 0.78,
+            Stuff::LongTable => 0.765,
+            Stuff::Armchair | Stuff::Crib | Stuff::Bed | Stuff::Bathtub => 0.6,
+            Stuff::RockingHorse => 0.9,
+            Stuff::Stove | Stuff::Barrel => 0.95,
+            Stuff::Pew => 0.5,
+            _ => 2.0,
+        }
     }
 }
 
@@ -140,13 +319,15 @@ pub struct Window {
 
 /// The plan, read. Points are metres on the ground: x to the east, y to the south.
 pub struct Place {
+    /// Which of [`LEVELS`] it is.
+    pub level: usize,
     pub wide: i32,
     pub deep: i32,
     tiles: Vec<Tile>,
     pub start: Vec2,
     /// The cages. The last is the one in the nursery, which is only there when friends play.
     pub stands: Vec<Vec2>,
-    pub flasks: Vec<Vec2>,
+    pub batteries: Vec<Vec2>,
     pub weapons: Vec<(Vec2, Weapon)>,
     pub doors: Vec<Door>,
     pub cribs: Vec<Vec2>,
@@ -165,14 +346,26 @@ pub const BESIDE: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 impl Default for Place {
     fn default() -> Self {
-        Self::read(PLAN)
+        Self::level(0)
     }
 }
 
 impl Place {
+    pub fn level(level: usize) -> Self {
+        let level = level.min(LEVELS.len() - 1);
+        Self { level, ..Self::read(LEVELS[level].plan) }
+    }
+    pub fn about(&self) -> &'static Level {
+        &LEVELS[self.level]
+    }
+    /// Behind its door it is outside.
+    pub fn is_last(&self) -> bool {
+        self.level + 1 == LEVELS.len()
+    }
+
     pub fn read(plan: &[&str]) -> Self {
         let wide = plan.iter().map(|row| row.len()).max().unwrap_or(0);
-        let mut place = Self { wide: wide as i32, deep: plan.len() as i32, tiles: Vec::new(), start: Vec2::ZERO, stands: Vec::new(), flasks: Vec::new(), weapons: Vec::new(), doors: Vec::new(), cribs: Vec::new(), windows: Vec::new(), gate: Vec2::ZERO, exit: Vec2::ZERO };
+        let mut place = Self { level: 0, wide: wide as i32, deep: plan.len() as i32, tiles: Vec::new(), start: Vec2::ZERO, stands: Vec::new(), batteries: Vec::new(), weapons: Vec::new(), doors: Vec::new(), cribs: Vec::new(), windows: Vec::new(), gate: Vec2::ZERO, exit: Vec2::ZERO };
         let mut nursery = None;
         for (y, row) in plan.iter().enumerate() {
             for x in 0..wide {
@@ -182,7 +375,7 @@ impl Place {
                     b'S' => place.start = at,
                     b'B' => place.stands.push(at),
                     b'N' => nursery = Some(at),
-                    b'o' => place.flasks.push(at),
+                    b'o' => place.batteries.push(at),
                     b'C' => place.cribs.push(at),
                     b'k' => place.weapons.push((at, Weapon::Knife)),
                     b'c' => place.weapons.push((at, Weapon::Poker)),
@@ -228,6 +421,44 @@ impl Place {
         ((p.x / TILE).round() as i32, (p.y / TILE).round() as i32)
     }
 
+    /// The wall something stands against, if there is one beside it.
+    pub fn back(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        BESIDE.into_iter().rev().find(|(dx, dy)| matches!(self.tile(x + dx, y + dy), Tile::Wall | Tile::Window))
+    }
+    /// Where the middle of a piece of furniture is: a clock stands close to its wall, not about the room.
+    pub fn foot(&self, x: i32, y: i32) -> Vec2 {
+        const TO_WALL: f32 = TILE * 0.5 - 0.26;
+        let (dx, dy) = self.back(x, y).filter(|_| self.tile(x, y) == Tile::Stuff(Stuff::Clock)).unwrap_or((0, 0));
+        middle(x, y) + Vec2::new(dx as f32, dy as f32) * TO_WALL
+    }
+
+    /// For what lies about loose: how deep a point is in something solid, and which way out is the
+    /// shortest. `high` is how far above the floor it is.
+    pub fn inside(&self, p: Vec2, high: f32, doors: &[bool]) -> Option<(Vec2, f32, f32)> {
+        let (x, y) = Self::under(p);
+        let off = p - middle(x, y);
+        let round = |foot: Vec2, radius: f32, top: f32| {
+            let off = p - foot;
+            (off.length() < radius && high < top).then(|| (off.normalize_or(Vec2::X), radius - off.length(), top - high))
+        };
+        match self.tile(x, y) {
+            Tile::Wall | Tile::Window | Tile::Outside | Tile::Gate | Tile::Exit => {
+                // Out to the nearest side where there is room.
+                let ways = BESIDE.into_iter().filter(|(dx, dy)| !matches!(self.tile(x + dx, y + dy), Tile::Wall | Tile::Window | Tile::Outside | Tile::Gate | Tile::Exit));
+                let way = |(dx, dy): (i32, i32)| { let way = Vec2::new(dx as f32, dy as f32); (way, TILE * 0.5 - off.dot(way), f32::MAX) };
+                ways.map(way).min_by(|a, b| a.1.total_cmp(&b.1)).or_else(|| Some(((self.start - p).normalize_or(Vec2::X), 0.05, f32::MAX)))
+            }
+            Tile::Stand => round(middle(x, y), FOOT * 0.85, 1.2),
+            Tile::Stuff(stuff) => round(self.foot(x, y), stuff.radius(), stuff.high()),
+            Tile::Doorway if self.shut(p, LEAF, doors) => {
+                let along = self.doors[self.door((x, y))?].along;
+                let side = off.dot(along);
+                Some((along * side.signum(), LEAF - side.abs(), f32::MAX))
+            }
+            Tile::Floor | Tile::Doorway => None,
+        }
+    }
+
     /// Whether somebody can stand there.
     pub fn free(&self, p: Vec2, gate_open: bool, doors: &[bool]) -> bool {
         let (cx, cy) = Self::under(p);
@@ -239,7 +470,7 @@ impl Place {
                 Tile::Wall | Tile::Window | Tile::Outside => square >= BODY,
                 Tile::Gate => gate_open || square >= BODY,
                 Tile::Stand => off.length() >= BODY + FOOT,
-                Tile::Stuff(stuff) => off.length() >= BODY + stuff.radius(),
+                Tile::Stuff(stuff) => p.distance(self.foot(x, y)) >= BODY + stuff.radius(),
                 Tile::Floor | Tile::Doorway | Tile::Exit => true,
             }
         })
@@ -287,18 +518,8 @@ impl Place {
     }
 
     pub fn room(&self, x: i32, y: i32) -> Kind {
-        match (x, y) {
-            (_, 7..=8) => Kind::Passage,
-            (..=7, ..=6) => Kind::Library,
-            (..=14, ..=6) => Kind::Nursery,
-            (..=18, ..=6) => Kind::Bathroom,
-            (_, ..=6) => Kind::Bedroom,
-            (9..=17, _) => Kind::Hall,
-            (..=8, ..=14) => Kind::Kitchen,
-            (..=8, _) => Kind::Storeroom,
-            (_, ..=14) => Kind::Dining,
-            _ => Kind::Music,
-        }
+        let level = self.about();
+        level.rooms.iter().find(|((west, north), (east, south), _)| (*west..=*east).contains(&x) && (*north..=*south).contains(&y)).map_or(level.other, |(.., kind)| *kind)
     }
 
     /// Whether nothing tall and no shut door stands between two points.
@@ -359,17 +580,23 @@ impl Place {
 mod tests {
     use super::*;
 
+    fn every() -> Vec<Place> {
+        (0..LEVELS.len()).map(Place::level).collect()
+    }
+
     #[test]
     fn everything_can_be_reached_and_the_gate_keeps_the_way_out() {
-        let place = Place::default();
-        assert!(PLAN.iter().all(|row| row.len() == PLAN[0].len()), "rows are of different lengths");
+        for place in every() {
+        let plan = place.about().plan;
+        assert!(plan.iter().all(|row| row.len() == plan[0].len()), "rows are of different lengths in level {}", place.level);
         assert!(!place.stands.is_empty() && !place.cribs.is_empty());
-        assert_eq!(place.windows.len(), PLAN.iter().flat_map(|row| row.bytes()).filter(|b| *b == b'W').count(), "a window looks into the house");
-        for thing in place.stands.iter().chain(&place.flasks).chain(&place.cribs).chain(place.weapons.iter().map(|(at, _)| at)).chain(place.doors.iter().map(|door| &door.at)) {
+        assert_eq!(place.windows.len(), plan.iter().flat_map(|row| row.bytes()).filter(|b| *b == b'W').count(), "a window looks into the house");
+        for thing in place.stands.iter().chain(&place.batteries).chain(&place.cribs).chain(place.weapons.iter().map(|(at, _)| at)).chain(place.doors.iter().map(|door| &door.at)) {
             assert!(place.way(place.start, *thing, false).is_some(), "nobody gets to {:?}", Place::under(*thing));
         }
         assert!(place.way(place.start, place.exit, false).is_none(), "there is a way around the gate");
         assert!(place.way(place.start, place.exit, true).is_some());
+        }
     }
 
     #[test]
@@ -388,9 +615,26 @@ mod tests {
     }
 
     #[test]
+    fn nothing_stands_in_front_of_a_door() {
+        for place in every() {
+        for door in &place.doors {
+            let ((x, y), (ax, ay)) = (Place::under(door.at), (door.along.x as i32, door.along.y as i32));
+            for side in [-1, 1] {
+                let tile = |far: i32, aside: i32| place.tile(x + ax * side * far + ay * aside, y + ay * side * far + ax * aside);
+                let clear = |tile: Tile| !matches!(tile, Tile::Stuff(_) | Tile::Stand);
+                assert!((-1..=1).all(|aside| clear(tile(1, aside))), "beside the door at {x} {y} of level {}", place.level);
+                assert!(!matches!(tile(2, 0), Tile::Stuff(_)), "before the door at {x} {y} of level {}", place.level);
+                let line = (1..).map(|far| tile(far, 0)).take_while(|tile| !matches!(tile, Tile::Wall | Tile::Window | Tile::Outside));
+                assert!(line.into_iter().all(|tile| !matches!(tile, Tile::Stuff(Stuff::Fireplace | Stuff::Clock))), "in line with the door at {x} {y}");
+            }
+        }
+        assert!((0..place.deep).all(|y| (0..place.wide).all(|x| !matches!(place.tile(x, y), Tile::Stuff(Stuff::Fireplace | Stuff::Clock | Stuff::Stove)) || place.back(x, y).is_some())), "a fireplace needs a wall");
+        }
+    }
+
+    #[test]
     fn every_lock_can_be_stood_before() {
-        let place = Place::default();
-        for stand in &place.stands {
+        for (place, stand) in every().iter().flat_map(|place| place.stands.iter().map(move |stand| (place, stand))) {
             let before = *stand + place.front(*stand) * (FOOT + BODY + 0.1);
             assert!(place.free(before, false, &[]) && place.at_lock(*stand, before), "{stand}");
         }

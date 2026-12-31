@@ -2,6 +2,7 @@
 
 use crate::{
     house::End,
+    place::LEVELS,
     round::{Round, best_key},
     walker::Fall,
 };
@@ -22,15 +23,17 @@ fn best(world: &World, players: usize) -> String {
 pub fn brief(world: &World) -> Vec<Line> {
     vec![
         big("THE HOUSE", 24.0, crate::GAME.accent),
-        line("FOUR CHILDREN SIT IN CAGES. LISTEN FOR THEIR CRYING. YOU HAVE THE KEY: HOLD TOUCH AT THE LOCK. WHEN ALL ARE FREE THE FRONT DOOR OPENS."),
+        line("CHILDREN SIT IN CAGES. LISTEN FOR THEIR CRYING. YOU HAVE THE KEY: HOLD TOUCH AT THE LOCK. WHEN ALL ARE FREE A DOOR OPENS, DEEPER INTO THE HOUSE. THERE ARE FOUR PARTS, EACH WORSE THAN THE ONE BEFORE."),
         gap(),
-        line("YOU ARE NOT ALONE. THE SMALL ONES SEE YOUR LANTERN FROM FAR AWAY. HOOD IT, AND LISTEN: WHILE ONE SNORES IT HAS NOT SEEN YOU, AND THE LOUDER, THE CLOSER."),
+        line("YOU ARE NOT ALONE. THE SMALL ONES SEE YOUR FLASHLIGHT FROM FAR AWAY. SWITCH IT OFF, AND LISTEN: WHILE ONE SNORES IT HAS NOT SEEN YOU, AND THE LOUDER, THE CLOSER."),
         gap(),
-        line("WHEN ITS HEAD SHAKES IT HAS SEEN YOU. RUN, SHUT A DOOR BEHIND YOU, OR STRIKE. A KNIFE OR A POKER IS GOOD FOR ONE TIME."),
+        line("WHEN ITS HEAD SHAKES IT HAS SEEN YOU. RUN, SHUT A DOOR BEHIND YOU, OR STRIKE. YOU CAN CARRY THREE WEAPONS. EACH IS GOOD FOR ONE TIME."),
         gap(),
-        line("WHERE A CHILD WAS FREED A CANDLE BURNS. THEY DO NOT GO NEAR IT, AND YOU CAN FILL THE LANTERN THERE."),
+        line("SOMETIMES SHE COMES, TALLER THAN ANY DOOR. SHE ONLY WALKS, BUT SHE DOES NOT STOP. WAIT IN THE DARK UNTIL SHE IS GONE."),
         gap(),
-        line("WITH FRIENDS: WHO IS CAUGHT LIES IN THE DARK UNTIL ANOTHER GETS THEM UP. THE LAST CAGE STANDS IN THE NURSERY, WHERE THEY SLEEP."),
+        line("WHERE A CHILD WAS FREED A LAMP BURNS. THEY DO NOT GO NEAR IT, AND YOU CAN CHARGE THE FLASHLIGHT THERE."),
+        gap(),
+        line("WITH FRIENDS: WHO IS CAUGHT LIES IN THE DARK UNTIL ANOTHER GETS THEM UP. IN EVERY PART THERE IS ONE MORE CAGE, AND IT IS THE LAST TO OPEN."),
         gap(),
         pair("QUICKEST WAY OUT ALONE", best(world, 1)),
         pair("TOGETHER", best(world, 2)),
@@ -55,14 +58,15 @@ pub fn page(world: &World, _: u8) -> View<Act> {
         match (last.end, last.fall) {
             (End::Free, None) => "NEVER WERE YOU SO GLAD OF RAIN",
             (End::Free, _) => "THEY GOT OUT WITHOUT YOU",
-            (_, Some(Fall::Dark)) => "IT WAS NOT FAR TO THE NEXT FLAME",
+            (_, Some(Fall::Dark)) => "IT WAS NOT FAR TO THE NEXT LAMP",
             _ => "THEY SAW THE LIGHT",
         }
     }
     .into();
     v.side = vec![
         big("THIS TIME", 22.0, crate::GAME.accent),
-        pair("CHILDREN FREED", format!("{} OF {}", last.lit, round.house.lit.len())),
+        pair("CHILDREN FREED", last.lit.to_string()),
+        pair("GOT AS FAR AS", LEVELS[last.level.min(LEVELS.len() - 1)].name),
         pair("TIME", clock(last.seconds)),
         pair(if last.rows.len() > 1 { "QUICKEST TOGETHER" } else { "QUICKEST WAY OUT" }, best(world, last.rows.len())),
     ];
