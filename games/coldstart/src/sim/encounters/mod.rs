@@ -81,6 +81,8 @@ const STROLL_THINKS: f32 = 1.2;
 const STROLL_LOOKS: usize = 1500;
 const STROLL_NEAR: f32 = 0.5;
 const STROLL_MOVED: f32 = 3.0;
+/// Metres it walks without getting nearer before it is content with where it is.
+const STROLL_IN_VAIN: f32 = 60.0;
 
 /// The way one of them on foot has in mind. Only the machine that keeps the world has any.
 #[derive(Clone, Debug)]
@@ -89,10 +91,14 @@ pub(super) struct Stroll {
     to: Vec3,
     age: f32,
     stuck: f32,
+    /// Where it wants to be, how near it has been (m), and how far it has walked since.
+    aim: Vec3,
+    best: f32,
+    since: f32,
 }
 impl Default for Stroll {
     fn default() -> Self {
-        Self { way: Vec::new(), to: Vec3::ZERO, age: STROLL_THINKS, stuck: 0.0 }
+        Self { way: Vec::new(), to: Vec3::ZERO, age: STROLL_THINKS, stuck: 0.0, aim: Vec3::MAX, best: f32::MAX, since: 0.0 }
     }
 }
 
@@ -136,6 +142,18 @@ pub struct Encounter {
 }
 
 impl Encounter {
+    /// How far what cannot be walked through reaches (m) to the sides, and to the front and the back.
+    pub fn hard(&self) -> Option<(f32, f32)> {
+        Some(match self.what {
+            Meeting::NightBus => (1.45, 4.6),
+            Meeting::MovingVan => (1.25, 2.8),
+            Meeting::WalkingHouse => (1.9, 1.9),
+            Meeting::Giant => (1.5, 3.6),
+            Meeting::Searchlight => (0.9, 0.9),
+            Meeting::TwoPlates if self.act != Act::Over => (0.9, 0.9),
+            _ => return None,
+        })
+    }
     pub fn facts(&self) -> &'static Facts {
         self.what.facts()
     }
@@ -282,11 +300,16 @@ impl Game {
         if xz(to - e.at).length() < THERE { e.vel = Vec3::ZERO; self.strolls.remove(&e.id); return true }
         let mut s = self.strolls.remove(&e.id).unwrap_or_default();
         s.age += dt;
+        let left = xz(to - e.at).length();
+        if s.aim.distance(to) > STROLL_MOVED { (s.aim, s.best, s.since) = (to, left, 0.0) }
+        if left < s.best - 1.0 { (s.best, s.since) = (left, 0.0) } else { s.since += pace * dt }
+        // There is no way there, or none that it finds: then it was going here.
+        if s.since > STROLL_IN_VAIN { e.vel = Vec3::ZERO; return true }
         // Whoever gets nowhere looks for a way, and keeps to it for as long as it leads there.
         if s.to.distance(to) > STROLL_MOVED { s.way.clear() }
         if s.stuck > STROLL_STUCK && s.age > STROLL_THINKS {
             let looks = super::path::Looks { most: STROLL_LOOKS, windows: false };
-            s = Stroll { way: super::path::find_far(&self.places, e.at, to, 0.32, 1.7, false, looks).points, to, age: 0.0, stuck: 0.0 };
+            s = Stroll { way: super::path::find_far(&self.places, e.at, to, 0.32, 1.7, false, looks).points, to, age: 0.0, stuck: 0.0, ..s };
         }
         while s.way.first().is_some_and(|p| xz(*p - e.at).length() < STROLL_NEAR) { s.way.remove(0); }
         let next = s.way.first().copied().unwrap_or(to);
@@ -543,16 +566,7 @@ impl Game {
         const HIGH: f32 = 3.0;
         if self.hero.seat.is_some() || self.hero.down.is_some() { return }
         for e in all {
-            // How far it reaches to the sides, and to the front and the back.
-            let (wide, long) = match e.what {
-                Meeting::NightBus => (1.45, 4.6),
-                Meeting::MovingVan => (1.25, 2.8),
-                Meeting::WalkingHouse => (1.9, 1.9),
-                Meeting::Giant => (1.5, 3.6),
-                Meeting::Searchlight => (0.9, 0.9),
-                Meeting::TwoPlates if e.act != Act::Over => (0.9, 0.9),
-                _ => continue,
-            };
+            let Some((wide, long)) = e.hard() else { continue };
             let at = self.hero.at;
             if (at.y - e.at.y).abs() > HIGH { continue }
             let f = super::body::flat(e.yaw);

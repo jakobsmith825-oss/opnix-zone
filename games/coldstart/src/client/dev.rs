@@ -339,8 +339,9 @@ fn happens(play: &mut Play, d: &mut Devices, frame: u32, more: &[f32]) {
             info!("Shown: {} {:?}", h.name, turn);
         } else {
             let m = Meeting::ALL[what - HAPPENINGS.len()];
-            // What goes by goes across.
-            let goal = Vec2::new(p.x - ahead.y * 40.0 + ahead.x * 8.0, p.z + ahead.x * 40.0 + ahead.y * 8.0);
+            // What goes by goes across; the rest stands there and looks at one.
+            let goes = matches!(m.facts().place, crate::data::encounters::Where::Past | crate::data::encounters::Where::Over);
+            let goal = if !goes { Vec2::NAN } else { Vec2::new(p.x - ahead.y * 40.0 + ahead.x * 8.0, p.z + ahead.x * 40.0 + ahead.y * 8.0) };
             let id = g.begin_encounter(m, p, Some((goal, Some(turn.unwrap_or(0) as u8))));
             info!("Shown: {} {:?}", m.facts().name, turn);
             if let Some(e) = g.encounters.iter().find(|e| e.id == id) { looks = g.handles(e).first().map_or(e.at + Vec3::Y, |h| h.at) }

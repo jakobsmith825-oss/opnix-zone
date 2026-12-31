@@ -326,7 +326,17 @@ impl Game {
     /// Where something that comes down from there is to land: where one can get at it, and not on a roof.
     fn lands(&mut self, e: &mut Encounter) {
         const ASIDE: f32 = 24.0;
-        let to = self.free_ground(e.at, ASIDE).unwrap_or(Vec3::new(e.at.x, self.places.support(e.at, 0.3, 0.5), e.at.z));
+        const PLACES: usize = 12;
+        /// Metres to all sides that are free, for what jumps out of it to fall on.
+        const OPEN: f32 = 1.5;
+        // Not into a yard that nobody gets into: there has to be a way out toward whoever is nearest.
+        let ones = self.everybody().min_by(|a, b| xz(*a - e.at).length().total_cmp(&xz(*b - e.at).length()));
+        let found = (0..PLACES).find_map(|n| {
+            let (a, r) = (n as f32 * 2.4, ASIDE * n as f32 / PLACES as f32);
+            let p = self.free_ground(e.at + Vec3::new(a.sin() * r, 0.0, a.cos() * r), 3.0)?;
+            (self.stands_free(p, OPEN) && ones.is_none_or(|o| self.can_walk(p, o))).then_some(p)
+        });
+        let to = found.unwrap_or(Vec3::new(e.at.x, self.places.support(e.at, 0.3, 0.5), e.at.z));
         e.spots = vec![to];
     }
     /// A step of coming down, first over the place and then onto it. True once it is there.

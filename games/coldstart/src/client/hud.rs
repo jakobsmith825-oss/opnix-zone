@@ -11,6 +11,8 @@ use bevy::prelude::*;
 use oz_engine::canvas::{self, AMBER, BLACK, DIM, Ink, LINE, PALE, SHADE, fade, mix, wrap};
 use oz_input::hands::Devices;
 
+/// Rows from the top that the compass and the clock take up.
+const UNDER_CLOCK: i32 = 46;
 const BAD: Ink = [226, 72, 56, 255];
 const GOOD: Ink = [134, 214, 120, 255];
 const COLD: Ink = [120, 190, 226, 255];
@@ -355,7 +357,8 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
             let shown = ((s.age * 42.0) as usize).max(1);
             let mut left = shown;
             let wide = lines.iter().map(|l| canvas::width(l)).max().unwrap_or(10);
-            let y0 = (y - lines.len() as i32 * 10 - 6).clamp(30, h - 90);
+            // Under the compass and the clock, never over them.
+            let y0 = (y - lines.len() as i32 * 10 - 6).clamp(UNDER_CLOCK, h - 90);
             let x = x.clamp(wide / 2 + 8, w - wide / 2 - 8);
             c.rect(x - wide / 2 - 5, y0 - 4, wide + 10, lines.len() as i32 * 10 + 6, fade(BLACK, 0.66));
             for (n, line) in lines.iter().enumerate() { let t: String = line.chars().take(left).collect(); left = left.saturating_sub(line.len()); c.text(x - wide / 2, y0 + n as i32 * 10, 1, PALE, &t) ; }
