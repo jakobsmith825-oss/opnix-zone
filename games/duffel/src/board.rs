@@ -74,6 +74,11 @@ fn found(loot: Loot) -> Option<(String, Vec3)> {
 #[expect(clippy::too_many_arguments, reason = "a system asks for what it needs")]
 pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, settings: Res<Settings>, easel: Res<Easel>, time: Res<Time>, mut hud: ResMut<Hud>, mut memo: Local<Memo>) {
     if !room.playing() {
+        if shell.page() == Some(Page::Title) {
+            // (Shown although a menu is open.)
+            hud.on_page();
+            lean(&mut hud, At::BottomRight, Vec2::new(-24.0, -40.0), 15.0, PALE, 0.8, format!("BUILD {}", crate::BUILD), false, 1.0);
+        }
         return;
     }
     let (me, m, hud, dt) = (&r.me, &mut *memo, &mut *hud, time.delta_secs());

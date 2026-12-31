@@ -147,6 +147,9 @@ pub fn next_seed(seed: u64, depth: u32) -> u64 {
     seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(17) ^ depth as u64
 }
 
+/// What is counted over all trips; a new character begins them anew.
+pub const RECORDS: [&str; 6] = ["trips", "homes", "kills", "jobs", "deepest", "longest"];
+
 /// What is in hand this frame, as the player wants it.
 fn hands(play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Place, city: &City, dt: f32) -> Hands {
     let step = Vec2::new(play.step.x, -play.step.y);

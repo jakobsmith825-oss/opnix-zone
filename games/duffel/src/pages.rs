@@ -4,7 +4,7 @@
 use crate::{
     items::{Item as Thing, Part, Rarity, What, gun},
     kit::{COST, Kit, Pick, RANKS, SIDE, SLOTS, STASH, Skill, TOP_LEVEL, need},
-    round::{Round, Rules},
+    round::{RECORDS, Round, Rules},
     walker::End,
 };
 use oz_arcade::prelude::*;
@@ -21,6 +21,8 @@ pub const THROW: u8 = 6;
 const RULES: u16 = 1;
 const RESPEC: u16 = 2;
 const RESPEC_YES: u16 = 3;
+const RESET: u16 = 4;
+const RESET_YES: u16 = 5;
 /// By slot: the gun, and then each part.
 const TURN: u16 = 100;
 const EACH: u16 = 5;
@@ -32,6 +34,9 @@ const TOSS_YES: u16 = 400;
 const OPEN: u16 = 500;
 const LEARN: u16 = 600;
 const LEARN_YES: u16 = 700;
+
+/// What cannot be taken back.
+const DANGER: Vec3 = Vec3::new(1.0, 0.38, 0.32);
 
 fn accent() -> Vec3 {
     crate::GAME.accent
@@ -161,6 +166,7 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                 Item::new("GUNS YOU TAKE ALONG", Act::Go(Page::Game(LOADOUT))),
                 Item::new("STASH", Act::Go(Page::Game(THINGS))).value(format!("{} OF {STASH}", STASH - kit.room())),
                 Item::new("SKILLS", Act::Go(Page::Game(SKILLS))).value(if kit.points() > 0 { format!("{} POINTS", kit.points()) } else { String::new() }),
+                Item::new("RESET CHARACTER", Act::Own(RESET)).color(DANGER),
             ];
             v.side = standing(kit);
             v.side.push(gap());
@@ -326,6 +332,14 @@ pub fn act(world: &mut World, what: u16, by: i32) {
     match what {
         RESPEC => sure = Some(("TAKE ALL SKILL POINTS BACK?".to_string(), "EVERY SKILL STARTS FROM NOTHING. GUNS YOU CAN NO LONGER CARRY STAY AT HOME".to_string(), RESPEC_YES)),
         RESPEC_YES => kit.respec(),
+        RESET => {
+            let about = format!("LEVEL {}, SKILLS, {} THINGS IN THE STASH, {} STASH BAGS AND YOUR RECORDS ARE GONE FOR GOOD. SETTINGS STAY", kit.level, STASH - kit.room(), kit.bags.iter().sum::<u32>());
+            sure = Some(("START OVER WITH A NEW CHARACTER?".to_string(), about, RESET_YES));
+        }
+        RESET_YES => {
+            *kit = Kit::default();
+            note = Some("A NEW CHARACTER, AND TWO STASH BAGS TO BEGIN WITH".to_string());
+        }
         TURN..WEAR => {
             let (slot, part) = (((what - TURN) / EACH) as usize, (what - TURN) % EACH);
             if slot < SLOTS {
@@ -369,7 +383,11 @@ pub fn act(world: &mut World, what: u16, by: i32) {
         }
     }
     let kit = kit.clone();
-    kit.save(&mut world.resource_mut::<Profile>());
+    let mut profile = world.resource_mut::<Profile>();
+    if what == RESET_YES {
+        RECORDS.iter().for_each(|record| profile.set(record, 0));
+    }
+    kit.save(&mut profile);
     let mut shell = world.resource_mut::<Shell>();
     if let Some(note) = note {
         shell.say(note);
@@ -402,5 +420,28 @@ mod tests {
         assert!(w.resource::<Kit>().points() == 5 && w.resource::<Shell>().page() == Some(Page::Sure));
         act(&mut w, LEARN_YES + skill as u16, 0);
         assert!(w.resource::<Kit>().points() == 4 && w.resource::<Kit>().skills[skill as usize] == 1);
+    }
+
+    /// Nothing is lost by asking; after a yes everything is new, in the save too.
+    #[test]
+    fn a_character_is_only_reset_after_a_yes() {
+        let mut w = World::new();
+        let mut kit = Kit { level: 9, xp: 50, bags: [3, 2, 1, 1, 0], ..default() };
+        assert!(kit.open(Rarity::Rare).is_some() && kit.learn(Skill::Stamina));
+        let mut profile = Profile::default();
+        kit.save(&mut profile);
+        RECORDS.iter().for_each(|record| profile.set(record, 7));
+        w.insert_resource(kit.clone());
+        w.insert_resource(profile);
+        w.init_resource::<Shell>();
+        act(&mut w, RESET, 0);
+        assert!(*w.resource::<Kit>() == kit && w.resource::<Shell>().page() == Some(Page::Sure));
+        act(&mut w, RESET_YES, 0);
+        let fresh = Kit::default();
+        let saved = Kit::load(w.resource::<Profile>());
+        for kit in [w.resource::<Kit>(), &saved] {
+            assert!((kit.level, kit.xp, kit.skills, kit.bags, kit.slots) == (1, 0, fresh.skills, fresh.bags, fresh.slots) && kit.room() == STASH && kit.fresh.is_empty());
+        }
+        assert!(RECORDS.iter().all(|record| w.resource::<Profile>().get(record) == 0));
     }
 }

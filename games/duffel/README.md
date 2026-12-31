@@ -35,6 +35,7 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 - **Skills:** nine, with five ranks each. ENCUMBRANCE is more bags, a sidearm, and at the top a second
   primary. There are not enough points for all; RESPEC gives them back.
   The game asks before it spends any.
+- **Reset character** starts over at level 1, without stash, skills or records. It asks first.
 
 ## Buttons
 
@@ -57,6 +58,8 @@ PLAY WITH FRIENDS: up to four in one city, as friends or everyone for themselves
 One machine keeps the city; the others learn its seed and build the same.
 
 ## For whoever works on it
+
+Raise `BUILD` in `lib.rs` for every build that is given to players: the main menu shows it.
 
 `cargo test -p duffel` lets a bot make whole trips, and has a host and a guest share one city over a
 real socket. `TUNE=1` prints how the trips went. Script words for `OZ_SCRIPT`: `bot`, `seed n`,
