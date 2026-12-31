@@ -128,6 +128,9 @@ pub struct Play {
     pub taught: bool,
     /// How dark the screen is, coming in and going out.
     pub black: f32,
+    /// The land round one's eyes is there to be seen (see [`scene::build`]), and seconds it was waited for.
+    pub land: bool,
+    pub waited: f32,
     quit: bool,
     kept: f32,
     pub still: bool,
@@ -163,7 +166,7 @@ impl Play {
     fn new() -> Self {
         Self {
             game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, limbs: crate::sim::shown::Shown::new(), rolling: glide::Rolling::default(), news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, film: film::View::default(), slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, quick: None, gestures: false, gives_up: 0.0, aims: 0.0, runs: 0.0, taught: false, black: 1.0, land: false, waited: 0.0, quit: false, kept: 0.0, still: false, film: film::View::default(), slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -186,6 +189,7 @@ impl Play {
         self.look = Vec2::new(game.hero.yaw, 0.0);
         self.game = Some(game);
         (self.on, self.black, self.open, self.build, self.owed, self.ask, self.kept) = (true, 1.0, None, None, 0.0, Input::default(), 0.0);
+        (self.land, self.waited) = (false, 0.0);
         self.desk.map = None;
     }
 
@@ -482,7 +486,12 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
     let dt = flick.even.tick(time.delta_secs().min(0.1));
     play.news.clear();
     play.steps = 0;
-    play.black = (play.black - dt * 1.4).max(0.0);
+    // The first one sees of a place is all of it: the dark stays until the land is there.
+    if play.game.is_some() && !play.land && play.black > 0.9 && play.waited < WAITS_AT_MOST {
+        (play.waited, play.black) = (play.waited + dt, DARK_AFTER);
+    } else {
+        play.black = (play.black - dt * 1.4).max(0.0);
+    }
     let front = windows.single().is_ok_and(|w| w.focused);
     let went = flick.front && !front;
     flick.back = if front && !flick.front { 0.0 } else { flick.back + dt };
@@ -592,7 +601,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
     if !stops { play.go_on(dt * pace) }
     let opens = play.news.iter().rev().find_map(|n| if let News::Opens(p) = n { Some(*p) } else { None });
     if let Some(p) = opens && play.open.is_none() { play.open = Some(Open::World(p)); play.build = None; play.heard.push(Heard::Accept) }
-    if play.news.iter().any(|n| matches!(n, News::Moved)) { play.black = 1.0; if let Some(g) = &play.game { play.look = Vec2::new(g.hero.yaw, 0.0) } }
+    if play.news.iter().any(|n| matches!(n, News::Moved)) { play.black = 1.0; (play.land, play.waited) = (false, 0.0); if let Some(g) = &play.game { play.look = Vec2::new(g.hero.yaw, 0.0) } }
     // Whatever happens to the machine or the line, not much is lost.
     play.kept += dt;
     // What was given away is written down soon, so that it is not there twice after a sudden end.
@@ -606,6 +615,11 @@ struct Gait { glide: glide::Glide, step: f32, stride: f32, shake: f32, land: f32
 
 /// Metres off at which the lamp on one's head is as bright as it gets.
 const LAMP_WHOLE: f32 = 9.0;
+/// Seconds the land is waited for at most, and after how many a word is said about it.
+const WAITS_AT_MOST: f32 = 15.0;
+const SAYS_SO: f32 = 1.0;
+/// How dark it is once the land is there: more than all, so that it has been drawn before anybody sees it.
+const DARK_AFTER: f32 = 1.3;
 /// Where it looks for a wall, off the middle, in radians: one way alone would jump at every edge.
 const LAMP_LOOKS: [(f32, f32); 5] = [(0.0, 0.0), (0.15, 0.0), (-0.15, 0.0), (0.0, 0.15), (0.0, -0.15)];
 /// How much more light than from there lies on a wall right in front of one, and on somebody: they have to
@@ -999,7 +1013,7 @@ fn paper(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Quer
         let (w, h) = (ui.c.w, ui.c.h);
         ui.c.rect(0, 0, w, h, if o.on(Set::Flash) { [236, 240, 250, (k * 246.0) as u8] } else { [10, 11, 16, (k * 238.0) as u8] });
     }
-    if play.black > 0.0 { let (w, h) = (ui.c.w, ui.c.h); ui.c.rect(0, 0, w, h, [2, 2, 4, (play.black.min(1.0) * 255.0) as u8]) }
+    if play.black > 0.0 { let (w, h) = (ui.c.w, ui.c.h); ui.c.rect(0, 0, w, h, [2, 2, 4, (play.black.min(1.0) * 255.0) as u8]); if play.waited > SAYS_SO && !play.land { ui.c.centred(w / 2, h / 2, 1, oz_engine::canvas::DIM, "IT IS STILL DARK. A MOMENT.") } }
     picture.sheet_each = each;
     picture.lay(ui.c.w as u32, &ui.c.data);
     if let Some(wants) = wants { play.does(wants) }
