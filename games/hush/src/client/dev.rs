@@ -494,7 +494,7 @@ fn pose(g: &mut Game, name: &str, what: &str) {
                 g.foes.clear();
             }
             g.befall(match what { "STAMPEDE" => Strange::Stampede, "KNEEL" => Strange::Kneel, "BESIDE" => Strange::Beside, "TOLL" => Strange::Toll, "BEARERS" => Strange::Bearers, _ => Strange::Feud });
-            if let Some(at) = g.foes.first().map(|f| f.at).filter(|_| what != "BESIDE") {
+            if let Some(at) = g.foes.first().map(|f| f.at) {
                 let way = (0..16).map(|i| Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_8)).find(|w| g.floor.clear(at, at + *w * 5.0, 0.4)).unwrap_or(Vec2::Y);
                 (g.body.at, g.body.yaw) = (at + way * 5.0, toward(-way));
             }

@@ -206,6 +206,19 @@ impl Foe {
     pub fn shows(&self) -> bool {
         self.solid() && !self.hidden
     }
+    /// Somebody's company, with nobody to fight: whatever it was in the middle of comes to nothing.
+    /// It never has a blow for anybody but those it has a quarrel with.
+    fn stand_down(&mut self, dt: f32) {
+        self.state = match self.state {
+            State::Reel { t } if t > dt => State::Reel { t: t - dt },
+            State::Flinch { t } if t > dt => State::Flinch { t: t - dt },
+            _ => State::Idle,
+        };
+    }
+    /// Whether one would strike at it, aim at it or keep an eye on it.
+    pub fn is_a_mark(&self) -> bool {
+        self.shows() && !self.ally
+    }
     /// It has lost whoever it was after, and stays where it is.
     pub(super) fn calm(&mut self) {
         (self.state, self.home, self.lost) = (State::Idle, self.at, 0.0);
@@ -247,6 +260,10 @@ impl Foe {
         self.kind.can(Able::Silent) || self.kind == Kind::FirstSleeper && self.part == 2
     }
     pub fn wake(&mut self) {
+        // Whoever is on one's own side is never roused against them.
+        if self.ally {
+            return;
+        }
         if matches!(self.state, State::Idle) {
             self.state = State::Hunt;
             self.wait = 0.5;
@@ -342,6 +359,9 @@ impl Game {
 
         if self.foes[i].quarrel.is_some() {
             return self.foe_quarrels(i, dt);
+        }
+        if self.foes[i].ally && self.foes[i].alive() {
+            return self.foes[i].stand_down(dt);
         }
         match self.foes[i].state {
             State::Idle => self.foe_idles(i, dt),
@@ -1035,6 +1055,10 @@ impl Game {
 
     /// Whether a blow that has come down got whoever is in hand, and what comes of it.
     pub(super) fn foe_reaches(&mut self, i: usize, mv: Move, blow: usize) {
+        // (A guest's machine sees it draw back too, and must not take that for a blow at them.)
+        if self.foes[i].ally {
+            return;
+        }
         let omen = if blow == 0 { mv.omen } else { mv.then[blow - 1].0 };
         let hero = self.body.at;
         let foe = &self.foes[i];

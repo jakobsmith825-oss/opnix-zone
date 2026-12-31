@@ -91,8 +91,6 @@ const TRAMPLED_AGAIN: f32 = 0.7;
 const KNEELS: f32 = 11.0;
 /// Seconds one in old armour walks beside them, how near it keeps, and how far it goes for a fight.
 const BESIDE: f32 = 100.0;
-const AT_YOUR_SIDE: f32 = 2.4;
-const GOES_FOR: f32 = 9.0;
 
 const DARK: f32 = 38.0;
 const RED: f32 = 75.0;
@@ -681,7 +679,7 @@ impl Game {
         self.end_strange();
     }
 
-    /// It keeps to one's side, and goes for what goes for them.
+    /// It walks with them ([`super::company`]), and goes for what goes for them.
     fn beside_step(&mut self, dt: f32) {
         let id = self.night.who.first().copied().unwrap_or(0);
         let Some(i) = self.foes.iter().position(|f| f.id == id && f.alive()) else { return self.end_strange() };
@@ -694,24 +692,7 @@ impl Game {
             self.owed(5);
             return self.end_strange();
         }
-        if self.foes[i].quarrel.is_some() {
-            return;
-        }
-        let prey = self.foes.iter().filter(|f| f.awake() && f.solid() && !f.tame && f.at.distance(at) < GOES_FOR && self.floor.sees(at, f.at)).min_by(|a, b| a.at.distance(at).total_cmp(&b.at.distance(at))).map(|f| f.id);
-        if prey.is_some() {
-            self.foes[i].quarrel = prey;
-            return;
-        }
-        let hero = self.body.at - self.body.ahead().perp() * 1.2;
-        let far = at.distance(self.body.at);
-        let step = if far > AT_YOUR_SIDE { (hero - at).normalize_or_zero() * (far * 1.6).clamp(1.5, 6.0) } else { Vec2::ZERO };
-        let to = self.floor.go(at, step * dt, 0.35, false);
-        // Where it cannot follow it is there already.
-        let lost = far > 16.0 || far > 5.0 && to.distance(at) < step.length() * dt * 0.2;
-        let foe = &mut self.foes[i];
-        (foe.pace, foe.at) = (step, if lost { self.body.at - self.body.ahead() * 1.4 } else { to });
-        let look = if step == Vec2::ZERO { self.body.yaw } else { super::map::toward(step) };
-        foe.yaw += super::map::turn(foe.yaw, look).clamp(-6.0 * dt, 6.0 * dt);
+        self.keep_company(self.me, i, dt);
     }
 
     // ---- who did what ------------------------------------------------------------------
@@ -886,6 +867,31 @@ mod tests {
             fought += u32::from(!game.foes.iter().any(|f| f.id == foe && f.alive()));
         }
         assert!(fought >= 3, "it won {fought} of its fights");
+    }
+
+    #[test]
+    fn one_in_old_armour_roams_and_never_hurts_them() {
+        let mut far = 0;
+        for seed in 1..9 {
+            let mut game = deep(8, seed);
+            game.befall(Strange::Beside);
+            let Some(ally) = game.foes.iter().find(|f| f.ally).map(|f| f.id) else { continue };
+            game.foes.retain(|f| f.id == ally);
+            let (mut went, mut last) = (0.0, None);
+            for _ in 0..60 * 20 {
+                game.foes.retain(|f| f.id == ally);
+                game.body.life = game.body.max_life;
+                game.step(&Input::default());
+                assert!(game.body.life >= game.body.max_life);
+                let Some(at) = game.foes.iter().find(|f| f.id == ally).map(|f| f.at) else { break };
+                went += last.map_or(0.0, |l: Vec2| l.distance(at));
+                last = Some(at);
+            }
+            let gap = last.map_or(0.0, |l| l.distance(game.body.at));
+            println!("{seed}: went {went:.1}, is {gap:.1} off");
+            far += u32::from(went > 5.0 && gap > 4.0);
+        }
+        assert!(far >= 5, "it roamed {far} times");
     }
 
     #[test]

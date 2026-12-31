@@ -12,7 +12,7 @@ cargo run --release -p hush
 * **Doors, streaks and wagers.** At a stair you pick what is behind it and what it pays. Kills in
   a row pay more the longer they go on; gold can be bet on the next floor, or buys a round.
 * **Skills are moves.** Fifty-six of them on seven branches and not one plain number: charges, a
-  lamp that blinds, wisps out of the dead, a squire who walks beside you.
+  lamp that blinds, wisps out of the dead, a squire who roams near you.
 * **A story that is kept.** The host's save drives it; friends bring their own delver, and
   what they find is theirs.
 * **Dungeons under a town**, each region with its own creatures, lord, secrets and songs.
@@ -50,7 +50,7 @@ Settings and saves live in the user's config folder under `opnix-zone/hush`, or 
 | `src/data` | Everything the game knows: weapons, creatures, gear, spells, quests, regions, words. |
 | `src/sim` | The rules. No Bevy, no pictures: a `Game` that is stepped, saved and sent. What guardians do before everybody is in `feat.rs`. |
 | `src/sim/vigil.rs` | The endless vigil: waves, camps, who may join, how it ends. Its floors are dug in `sim/build/arena.rs`; difficulties and goals are in `data/vows.rs`. |
-| `src/sim/tricks.rs` | What the skills do. `sim/doors.rs`: doors and wagers. `sim/glory.rs`: streaks and who did what. |
+| `src/sim/tricks.rs` | What the skills do. `sim/doors.rs`: doors and wagers. `sim/glory.rs`: streaks and who did what. `sim/company.rs`: whoever fights for you; they can never hurt a delver. |
 | `src/sound` | Which sound goes with what, and the songs. |
 | `src/client` | Pictures, hands and pages. It asks the rules and never decides. |
 | `src/net.rs` | Friends: a lobby with a code, and what is said through it. |
