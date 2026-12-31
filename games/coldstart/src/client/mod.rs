@@ -15,10 +15,12 @@ mod finds;
 mod fx;
 mod fists;
 pub mod gauge;
+mod guide;
 mod hands;
 mod hud;
 mod icons;
 pub mod options;
+mod opened;
 mod outline;
 mod tv;
 mod pages;
@@ -206,7 +208,7 @@ impl Play {
     }
     /// Whether anything is open that the hands are needed for.
     pub fn pages_open(&self) -> bool {
-        self.open.is_some() || self.desk.settings || !self.on
+        self.open.is_some() || self.desk.covers() || !self.on
     }
     /// Everything goes slowly for a moment.
     pub fn is_slow(&self) -> bool {
@@ -291,7 +293,7 @@ impl Play {
         if let (Some(door), Some(game)) = (&mut self.door, &mut self.game) { door.shut(game) }
         if let (Some(visit), Some(game)) = (&mut self.visit, &mut self.game) { game.ask(Ask::Bye); visit.step(game, &Input::default()); visit.flush() }
         (self.game, self.door, self.visit, self.open, self.build, self.on) = (None, None, None, None, None, false);
-        (self.desk.settings, self.desk.front, self.desk.last, self.black) = (false, Front::Title, self.slot, 1.0);
+        (self.desk.settings, self.desk.guide, self.desk.front, self.desk.last, self.black) = (false, false, Front::Title, self.slot, 1.0);
     }
 
     /// Hears what friends said since the last frame.
@@ -716,7 +718,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
         if went && play.open.is_none() && play.door.is_none() && play.visit.is_none() { play.open = Some(Open::Pause) }
         if play.open.is_some() { play.heard.push(Heard::Accept); new = Input::default() }
     }
-    let stops = play.alone() && (play.desk.settings || match play.open { Some(Open::Pause) => true, Some(Open::Pack(_)) => o.on(Set::Stops), _ => false });
+    let stops = play.alone() && (play.desk.covers() || match play.open { Some(Open::Pause) => true, Some(Open::Pack(_)) => o.on(Set::Stops), _ => false });
     play.ask = if play.pages_open() { Input::default() } else { then(play.ask, new) };
     // Alone, a great blow is seen more slowly; with others the world cannot wait for one of them.
     play.slow.0 -= dt;
@@ -1102,9 +1104,9 @@ fn to_page(d: &Devices, o: &Options, paper: &mut Paper, play: &Play, cursor: Opt
     let key = |k| d.hit(Bind::Key(k));
     let pad = |b| d.hit(Bind::Pad(b));
     let mouse = |b| Bind::Mouse(b);
-    let typing = !play.on && !play.desk.settings && play.desk.is_typing();
-    let map = play.on && !play.desk.settings && play.open == Some(Open::Pack(pages::MAP));
-    let tabs = play.desk.settings || matches!(play.open, Some(Open::Pack(_) | Open::Smith(_) | Open::World(crate::sim::game::Page::Trade)));
+    let typing = !play.on && !play.desk.covers() && play.desk.is_typing();
+    let map = play.on && !play.desk.covers() && play.open == Some(Open::Pack(pages::MAP));
+    let tabs = play.desk.covers() || matches!(play.open, Some(Open::Pack(_) | Open::Smith(_) | Open::World(crate::sim::game::Page::Trade)));
     // Letters walk through pages too, for those whose hand is already there.
     let letters = paper.letters.letters(d, dt).filter(|_| !typing && !map);
     // The stick moves the map itself; the cross goes from one thing on it to the next.
@@ -1124,7 +1126,7 @@ fn to_page(d: &Devices, o: &Options, paper: &mut Paper, play: &Play, cursor: Opt
         if map { click = d.up(left) && paper.drag < 5.0 }
     }
     // In the pack things can be pulled about, so that a click counts when the button comes up again.
-    let gear = play.on && !play.desk.settings && play.open == Some(Open::Pack(0));
+    let gear = play.on && !play.desk.covers() && play.open == Some(Open::Pack(0));
     let pulled = gear && (d.down(left) || d.up(left)) && at.is_some_and(|p| (p.0 - paper.pressed.0).abs().max((p.1 - paper.pressed.1).abs()) >= PULLED);
     if gear { click = d.up(left) && !pulled }
     // The map is moved by the pixel, a thing is turned by the radian.
@@ -1132,7 +1134,7 @@ fn to_page(d: &Devices, o: &Options, paper: &mut Paper, play: &Play, cursor: Opt
     let zoom = if map { d.scroll.clamp(-1.0, 1.0) + (d.triggers[1] - d.triggers[0]) * dt * 5.0 + (f32::from(u8::from(d.down(Bind::Key(KeyCode::Equal)))) - f32::from(u8::from(d.down(Bind::Key(KeyCode::Minus))))) * dt * 5.0 } else { 0.0 };
     // The key that opened it shuts it, unless that key means something on a page.
     let shuts = |a| o.binds.get(a, oz_input::hands::map::Slot::Keys).is_some_and(|b| d.hit(b) && matches!(b, Bind::Key(k) if !PAGE_KEYS.contains(&k)));
-    let again = matches!(play.open, Some(Open::Pack(_))) && !play.desk.settings && (shuts(Do::Pack) || map && shuts(Do::Map)) || play.open.is_some() && (pad(GamepadButton::Start) || pad(GamepadButton::Select));
+    let again = matches!(play.open, Some(Open::Pack(_))) && !play.desk.covers() && (shuts(Do::Pack) || map && shuts(Do::Map)) || play.open.is_some() && (pad(GamepadButton::Start) || pad(GamepadButton::Select));
     Said {
         step, scroll: if map { 0 } else { d.scroll.clamp(-1.0, 1.0) as i32 }, accept: enter || key(KeyCode::Space) && !typing || key(KeyCode::KeyE) && !tabs && !typing || pad(GamepadButton::South),
         back: key(KeyCode::Escape) || key(KeyCode::Backspace) && !typing || pad(GamepadButton::East) || d.hit(mouse(MouseButton::Right)) || again,
@@ -1147,6 +1149,7 @@ fn to_page(d: &Devices, o: &Options, paper: &mut Paper, play: &Play, cursor: Opt
 fn page_of(play: &Play) -> u64 {
     let d = &play.desk;
     if d.settings { return easel::key(("settings", d.page())) }
+    if d.guide { return easel::key("guide") }
     if !play.on { return easel::key(("front", std::mem::discriminant(&d.front))) }
     match play.open {
         None => 1,
@@ -1179,7 +1182,9 @@ fn paper(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Quer
     ui.begin(wide.div_ceil(each) as i32, high.div_ceil(each) as i32, said, page_of(play));
     if let (Some(game), true) = (&play.game, play.on) { let news = std::mem::take(&mut play.news); hud.hear(&news, game, &o); play.news = news } else { hud.clear() }
     let mut wants = None;
-    if play.desk.settings {
+    if play.desk.guide {
+        guide::draw(ui, &mut play.desk, &o, &d);
+    } else if play.desk.settings {
         if pages::settings(ui, &mut play.desk, o.bypass_change_detection(), &d) { o.set_changed(); o.save() }
     } else if !play.on {
         wants = pages::front(ui, &mut play.desk, play.visit.as_ref(), &play.near.doors, &text, ctrl, &d, now);
