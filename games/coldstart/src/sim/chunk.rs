@@ -52,7 +52,10 @@ pub struct Hold {
 /// Something to do something at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[rustfmt::skip]
-pub enum Station { Bench, Stove, Bed, Fire, Stash, Radio, Quests, Guitar, Dummy, Piano, Tap, Window, Slots, Bell, Race, Range, Mast, Magnet, Wheel, Dice, Ride, Firework }
+pub enum Station { Bench, Stove, Bed, Fire, Stash, Radio, Quests, Guitar, Dummy, Piano, Tap, Window, Slots, Bell, Race, Range, Mast, Magnet, Wheel, Dice, Ride, Firework,
+    /// One of the things to come across: which of the chunk's.
+    Touch(u8),
+}
 
 /// Somebody who lives here, and what they do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -172,6 +175,8 @@ pub struct Chunk {
     pub throne: Option<Vec3>,
     /// What the place is called, when it has a name.
     pub name: Option<String>,
+    /// What is to be come across here.
+    pub finds: Vec<super::finds::Found>,
 }
 
 /// Metres along one square of the grid solids are kept in.
@@ -182,7 +187,7 @@ impl Chunk {
     pub fn new(at: IVec2, land: Land, level: u8) -> Self {
         Self {
             at, land, level, heights: vec![0.0; SIDE * SIDE], ground: vec![Paint::Mud; (SIDE - 1) * (SIDE - 1)], layers: vec![Layer::default()], ribbons: Vec::new(), scenery: Vec::new(), solids: Vec::new(), grid: vec![Vec::new(); SQUARES * SQUARES],
-            gates: Vec::new(), holds: Vec::new(), stations: Vec::new(), people: Vec::new(), lamps: Vec::new(), cars: Vec::new(), homes: Vec::new(), mess: Vec::new(), pages: Vec::new(), lairs: Vec::new(), open: Vec::new(), throne: None, name: None,
+            gates: Vec::new(), holds: Vec::new(), stations: Vec::new(), people: Vec::new(), lamps: Vec::new(), cars: Vec::new(), homes: Vec::new(), mess: Vec::new(), pages: Vec::new(), lairs: Vec::new(), open: Vec::new(), throne: None, name: None, finds: Vec::new(),
         }
     }
 
@@ -220,6 +225,7 @@ impl Chunk {
     pub fn put(&mut self, layer: usize, model: &BlockModel, at: Vec3, yaw: f32) {
         let turn = Quat::from_rotation_y(yaw);
         self.layers[layer].model.parts.extend(model.parts.iter().map(|p| Part { pos: at + turn * p.pos, rot: turn * p.rot, ..*p }));
+        self.layers[layer].model.hulls.extend(model.hulls.iter().map(|h| oz_core::model::Hull { points: h.points.iter().map(|p| at + turn * *p).collect(), ..h.clone() }));
     }
 
     /// Sorts the solids into their squares. Once, when all of them are there.

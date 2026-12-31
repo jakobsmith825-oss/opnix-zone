@@ -9,6 +9,7 @@ pub mod cover;
 mod dev;
 mod easel;
 mod film;
+mod finds;
 mod fx;
 mod hands;
 mod hud;

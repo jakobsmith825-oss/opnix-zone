@@ -126,6 +126,7 @@ impl Game {
             Ask::Fish { at, well } if near(at, REACH) => Ask::Fish { at, well: within(well, 0.0, 1.0)? },
             Ask::Dig { at } if near(at, REACH) => Ask::Dig { at },
             Ask::Wheel { at } if near(at, REACH) => Ask::Wheel { at },
+            Ask::Touch { at } if near(at, REACH) => Ask::Touch { at },
             Ask::Dice { at } if near(at, REACH) => Ask::Dice { at },
             Ask::Firework { at } if near(at, REACH) => Ask::Firework { at },
             // These name nothing that could be too much: what they ask is looked at where it is done.

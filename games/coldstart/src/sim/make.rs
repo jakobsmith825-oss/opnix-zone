@@ -21,7 +21,9 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
     let mut c = Chunk::new(at, land, level_at(middle_of(at)));
     let corners = world.corners(at);
     let place = lonely(world, at, land, &mut rng);
-    heights(world, &mut c, &corners, place.is_some() || land == Land::Settlement);
+    let large = super::finds::landmark(world, at, land, place.is_some());
+    let small = if place.is_some() || large.is_some() || at == super::pit::AT || at == super::fairground::AT { Vec::new() } else { super::finds::plan(world, at, land) };
+    heights(world, &mut c, &corners, place.is_some() || large.is_some() || land == Land::Settlement, &small);
     roads(world, &mut c);
     match land {
         Land::Kindling => kindling(&mut c, &mut rng),
@@ -30,7 +32,11 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
         _ if at == super::fairground::AT => super::fairground::build(&mut c, &mut rng),
         Land::City | Land::Homes | Land::Works => town(world, &mut c, &mut rng),
         _ => {
-            wild(world, &mut c, &mut rng, place.is_some());
+            let mut dice = Rng::new(chunk_seed(world.seed ^ 0xf1d5, at));
+            let yaw = dice.below(4) as f32 * FRAC_PI_2;
+            if let Some(what) = large { super::finds::build(&mut c, &mut dice, super::finds::Spot { what, at: Vec2::splat(CHUNK / 2.0), yaw, level: 0.0 }) }
+            for s in small { super::finds::build(&mut c, &mut dice, s) }
+            wild(world, &mut c, &mut rng, place.is_some() || large.is_some());
             if let Some(place) = place {
                 alone(&mut c, &mut rng, place);
             }
@@ -118,7 +124,7 @@ fn lonely(world: &World, at: IVec2, land: Land, rng: &mut Rng) -> Option<Alone> 
 
 impl Corners {
     /// It is town on every side: nothing here is wild.
-    fn height_free(&self) -> bool {
+    pub(super) fn height_free(&self) -> bool {
         *self == Corners::default()
     }
 }
@@ -137,7 +143,7 @@ fn dress(land: Land, noise: f32) -> Paint {
     }
 }
 
-fn heights(world: &World, c: &mut Chunk, corners: &Corners, pad: bool) {
+fn heights(world: &World, c: &mut Chunk, corners: &Corners, pad: bool, spots: &[super::finds::Spot]) {
     let corner = c.corner();
     let middle = middle_of(c.at);
     let level = if pad { world.height(corners, c.at, middle) } else { 0.0 };
@@ -149,6 +155,7 @@ fn heights(world: &World, c: &mut Chunk, corners: &Corners, pad: bool) {
                 let off = (p - middle).abs().max_element();
                 h = level + (h - level) * smooth((off - 20.0) / 11.5);
             }
+            for s in spots { h += (s.level - h) * s.levels(p - Vec2::new(corner.x, corner.z)) }
             c.heights[k * SIDE + i] = h;
         }
     }
@@ -290,20 +297,27 @@ fn town(world: &World, c: &mut Chunk, rng: &mut Rng) {
     }
     if c.land == Land::Works {
         works(c, rng, rail);
+        super::finds::in_town(world, c);
         return;
     }
     let taken = rng.below(4);
+    let find = super::finds::lot(world, c.at, c.land, (c.land == Land::City).then_some(taken));
     for lot in 0..4 {
         let (col, row) = (lot % 2, lot / 2);
         let min = Vec2::new(if col == 0 { KERB + 0.5 } else { 35.0 }, if row == 0 { KERB + 0.5 } else { 33.5 });
         let max = Vec2::new(if col == 0 { 29.0 } else { CHUNK - KERB - 0.5 }, if row == 0 { 30.5 } else { CHUNK - KERB - 0.5 });
         let front = if row == 0 { 0 } else { 2 };
-        if c.land == Land::City {
+        if let Some((n, what)) = find && n == lot {
+            // It looks out over the street.
+            let at = Vec2::new((min.x + max.x) / 2.0, if row == 0 { min.y + 8.6 } else { max.y - 8.6 });
+            super::finds::build(c, rng, super::finds::Spot { what, at, yaw: if row == 0 { PI } else { 0.0 }, level: 0.0 });
+        } else if c.land == Land::City {
             city_lot(world, c, rng, min, max, front, lot == taken);
         } else {
             homes_lot(c, rng, min, max, front);
         }
     }
+    super::finds::in_town(world, c);
 }
 
 fn pavement(c: &mut Chunk) {
@@ -665,7 +679,7 @@ fn wild(world: &World, c: &mut Chunk, rng: &mut Rng, place: bool) {
         let cleared = place && (p - CHUNK / 2.0).abs().max_element() < 21.0;
         let ice = c.height(at.x, at.y) < -2.4;
         let rail = world.rail(c.at) && (p.x - CHUNK / 2.0).abs() < 5.0;
-        if near_road || rail || cleared || ice || (!small && thick < -0.25) {
+        if near_road || rail || cleared || ice || super::finds::taken(c, at, 0.5) || (!small && thick < -0.25) {
             continue;
         }
         tree(c, rng, what, p.x, p.y);
@@ -681,7 +695,7 @@ fn wild(world: &World, c: &mut Chunk, rng: &mut Rng, place: bool) {
     // Something somebody dropped. There is always something.
     if rng.chance(0.3) {
         let p = Vec2::new(rng.range(6.0, 58.0), rng.range(6.0, 58.0));
-        if world.roads_near(Vec2::new(w.x, w.z) + p).iter().all(|d| *d > 8.0) && !(world.rail(c.at) && (p.x - 32.0).abs() < 5.0) {
+        if !super::finds::taken(c, Vec2::new(w.x, w.z) + p, 0.5) && world.roads_near(Vec2::new(w.x, w.z) + p).iter().all(|d| *d > 8.0) && !(world.rail(c.at) && (p.x - 32.0).abs() < 5.0) {
             let y = c.height(w.x + p.x, w.z + p.y);
             c.put(0, &BlockModel::new().cube(Paint::Olive, [0.0, 0.2, 0.0], [0.5, 0.4, 0.34]).cube(Paint::Walnut, [0.0, 0.26, 0.18], [0.3, 0.2, 0.06]), Vec3::new(p.x, y, p.y), rng.range(0.0, TAU));
             c.holds.push(Hold { at: Vec3::new(w.x + p.x, y + 0.5, w.z + p.y), kind: Holds::Bin, locked: false, least: Rare::Plain });
@@ -700,6 +714,12 @@ fn wild(world: &World, c: &mut Chunk, rng: &mut Rng, place: bool) {
     }
 }
 
+/// The large thing to come across in a chunk, if it has one, without anybody making it.
+pub fn large_at(world: &World, at: IVec2) -> Option<crate::data::finds::Find> {
+    let land = world.land(at);
+    super::finds::landmark(world, at, land, lonely(world, at, land, &mut Rng::new(chunk_seed(world.seed, at))).is_some())
+}
+
 /// What somebody up on a mast would know of a chunk, without anybody making it.
 pub fn hearsay(world: &World, at: IVec2) -> Option<(String, super::together::Place)> {
     use super::together::Place as P;
@@ -707,6 +727,7 @@ pub fn hearsay(world: &World, at: IVec2) -> Option<(String, super::together::Pla
     if at == super::fairground::AT { return Some(("THE LAST FAIR".into(), P::Fair)) }
     if land == Land::Settlement { return Some((settlement_name(world, at), P::Settlement)) }
     if post_of(world, at).is_some() && land.urban() { return Some(("A RACE".into(), P::Race)) }
+    if let Some(f) = large_at(world, at) { return Some((f.facts().name.into(), P::Odd)) }
     let (name, what) = match lonely(world, at, land, &mut Rng::new(chunk_seed(world.seed, at)))? {
         Alone::Cabin => ("CABIN", P::Camp), Alone::Camp => ("A CAMP", P::Camp), Alone::Farm => ("FARMHOUSE", P::Farm), Alone::Fuel => ("LAST FUEL", P::Fuel), Alone::Motel => ("A MOTEL", P::Odd), Alone::Mast => ("RADIO MAST", P::Mast),
         Alone::Lodge => ("A TALL HOTEL", P::Tower), Alone::Ring => ("STONES OF GLASS", P::Odd), Alone::Crash => ("FLIGHT 41", P::Odd), Alone::Vault => ("A VAULT", P::Vault), Alone::Range => ("SHOOTING RANGE", P::Range), Alone::Graves => return None,

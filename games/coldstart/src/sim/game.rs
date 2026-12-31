@@ -206,6 +206,8 @@ pub enum Ask {
     Dig { at: Vec3 },
     /// One of the two wheels of a vault.
     Wheel { at: Vec3 },
+    /// A hand on one of the things to come across.
+    Touch { at: Vec3 },
     /// The stake is paid.
     Dice { at: Vec3 },
     Firework { at: Vec3 },
@@ -1151,6 +1153,7 @@ impl Game {
             Ask::Fish { at, well } => self.casts(who, at, well),
             Ask::Dig { at } => self.digs_up(who, at),
             Ask::Wheel { at } => self.turns_wheel(who, at),
+            Ask::Touch { at } => self.is_touched(who, at),
             Ask::Dice { at } => self.stakes(who, at),
             Ask::Firework { at } => self.lights_firework(at),
             Ask::Table(says) => self.at_table(who, says),

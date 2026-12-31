@@ -38,7 +38,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     s.frames += 1;
     if s.frames < 3 { return }
     let _ = &time;
-    if s.done { hold(&name, &mut play); if s.typed > 0 || warmup.is_done() { s.typed += 1; if types(&mut d, s.typed) { if !std::mem::replace(&mut s.asked, true) { s.bot = super::bot::Bot::called() } if let Some(b) = &mut s.bot { b.plays(&mut d, &play) } } } return }
+    if s.done { hold(&name, &mut play); if s.typed > 0 || warmup.is_done() { s.typed += 1; tours(&mut play, s.typed); if types(&mut d, s.typed) { if !std::mem::replace(&mut s.asked, true) { s.bot = super::bot::Bot::called() } if let Some(b) = &mut s.bot { b.plays(&mut d, &play) } } } return }
     s.done = true;
     let life = veteran();
     match &*name {
@@ -50,7 +50,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         _ => {}
     }
     let fresh = matches!(&*name, "first");
-    let mut g = Game::open(WorldSave { seed: 1, clock: if matches!(&*name, "night" | "camp") { 900.0 } else { 240.0 }, ..WorldSave::default() }, if fresh { Life::new("ROWAN") } else { life });
+    let mut g = Game::open(WorldSave { seed: std::env::var("COLDSTART_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1), clock: if matches!(&*name, "night" | "camp") { 900.0 } else { 240.0 }, ..WorldSave::default() }, if fresh { Life::new("ROWAN") } else { life });
     // `at:x,z,yaw`: somewhere in particular.
     let place = |g: &mut Game, x: f32, z: f32, yaw: f32| { g.need_land(Vec3::new(x, 0.0, z)); let y = g.places.support(Vec3::new(x, g.places.ground(x, z) + 1.0, z), 0.3, 2.0); g.move_to(Vec3::new(x, y + 0.05, z)); g.hero.yaw = yaw };
     match &*name {
@@ -266,9 +266,32 @@ fn types(d: &mut Devices, frame: u32) -> bool {
     true
 }
 
+/// How many frames there are for each place of a tour.
+const TOUR_FRAMES: u32 = 40;
+
+/// From place to place in one go, for many pictures: `COLDSTART_TOUR=x,z,yaw,pitch,up,touched;...` with
+/// `COLDSTART_SHOW=at:x,z`. Each has forty frames, so `OPNIX_FRAMES=2,38,78,118`; the first is of nothing.
+/// Where `touched` is not 0, a hand has been on all there is to come across. `up` is how high above the ground.
+fn tours(play: &mut Play, frame: u32) {
+    let (Ok(tour), Some(g)) = (std::env::var("COLDSTART_TOUR"), &mut play.game) else { return };
+    let Some(stop) = tour.split(';').nth((frame / TOUR_FRAMES) as usize) else { return };
+    let v: Vec<f32> = stop.split(',').filter_map(|p| p.parse().ok()).collect();
+    let v = |n: usize| v.get(n).copied().unwrap_or(0.0);
+    let at = Vec3::new(v(0), 0.0, v(1));
+    if frame % TOUR_FRAMES <= 1 { g.need_land(at); g.foes.clear(); let y = g.places.support(Vec3::new(at.x, g.places.ground(at.x, at.z) + v(4) + 1.0, at.z), 0.3, 2.0); g.move_to(Vec3::new(at.x, y + 0.05, at.z)); if v(5) != 0.0 { g.touches_all_near() } }
+    g.hero.life.health = 100.0;
+    play.look = Vec2::new(v(2), v(3));
+    // What is new is made ready beside the frames, and they are not to outrun it.
+    if frame % TOUR_FRAMES < TOUR_FRAMES / 2 { std::thread::sleep(std::time::Duration::from_millis(60)) }
+}
+
 /// What has to stay as it is until the picture is taken.
 fn hold(name: &str, play: &mut Play) {
     play.black = 0.0;
+    // `COLDSTART_BARE=1` leaves the words off.
+    if let Ok(bare) = std::env::var("COLDSTART_BARE") {
+        play.film.bare = bare != "0";
+    }
     // The wheel of gestures, as it is while its button is held.
     if name == "wheel" { (play.shout, play.gestures, play.still) = (Some(Vec2::new(0.7, 0.05)), true, true); if let Some(g) = &mut play.game { g.hero.emote = None } }
     if let Some(g) = &mut play.game && matches!(name, "fight" | "juice" | "night" | "friends") { g.hero.life.health = g.hero.life.health.max(60.0) }
