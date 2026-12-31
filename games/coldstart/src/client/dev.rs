@@ -187,7 +187,12 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     }
     if name == "map" { let at = g.hero.at; for (n, d) in [(-190.0, 60.0), (210.0, 130.0), (80.0, -170.0)].into_iter().enumerate() { let p = at + Vec3::new(d.0, 0.0, d.1); for _ in 0..=n { g.next_note(p) } } g.set_mark(at + Vec3::new(520.0, 0.0, 300.0)) }
     if name == "car" {
-        // On the road, on the way out, with somebody beside one.
+        // `car:x,z,yaw,pitch,kind,n`: on the road, on the way out; with n of them standing in the way.
+        for n in 0..at(5, 0.0) as u32 {
+            let f = face(&g);
+            let p = g.hero.at + Vec3::new(f.x, 0.0, f.y) * (24.0 + n as f32 * 3.0) + Vec3::new(-f.y, 0.0, f.x) * (n as f32 * 1.3).sin();
+            g.spawn([Kind::Husk, Kind::Runner, Kind::Hound][n as usize % 3], 2, p).mind.calm = true;
+        }
         let kind = [CarKind::Hatch, CarKind::Pickup, CarKind::Van, CarKind::Truck, CarKind::Bike][at(4, 1.0) as usize % 5];
         let id = g.new_id();
         let mut c = crate::sim::car::Car::new(id, kind, g.hero.at + Vec3::Y * 0.2, g.hero.yaw, 1.0);

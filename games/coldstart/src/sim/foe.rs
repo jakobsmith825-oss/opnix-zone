@@ -32,6 +32,9 @@ pub enum Side {
 #[rustfmt::skip]
 pub enum Mood { Idle, Walk, Look, Hunt, Wind, Act, Rest, Stagger, Dead }
 
+/// Metres they reach into a car, to whoever sits there.
+const LEANS_IN: f32 = 0.25;
+
 /// Whom it is after.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -701,6 +704,12 @@ impl Game {
         }
         let was = f.at;
         let (mut at, _) = if vel.length_squared() > 1e-4 { self.places.walk(f.at, vel * dt, wide, tall, if facts.build == Build::Tripod { 1.6 } else { 0.5 }) } else { (f.at, None) };
+        // Round a car, not through it, though they do lean in. One that is driven stops at the heaviest instead.
+        for c in self.cars.iter().filter(|c| facts.build != Build::Tripod && !(f.stands_fast() && c.seats[0].is_some())) {
+            let mut to = at;
+            super::body::push_from(c, &mut to, tall, wide - LEANS_IN);
+            if to != at && self.places.blocked(to, wide, tall).is_none() { at = to }
+        }
         let floor = self.places.support(at, wide * 0.8, 0.5);
         if at.y > floor + 0.55 {
             f.mind.fall += 15.0 * dt;

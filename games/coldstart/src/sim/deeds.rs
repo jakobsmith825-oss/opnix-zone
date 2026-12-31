@@ -178,7 +178,8 @@ impl Game {
             if let Loot::Item(i) = d.what { offer(d.at, REACH + 0.4, 0.6, &|| Some((Thing::Drop(d.id), format!("TAKE {}", i.name()), None))) }
         }
         for c in &self.cars {
-            if c.at.distance(eye) > 7.0 { continue }
+            // Nobody is asked into one that goes down.
+            if c.at.distance(eye) > 7.0 || self.is_sinking(c) { continue }
             let f = c.kind.facts();
             for (n, s) in f.seats.iter().enumerate().filter(|(n, _)| c.seats[*n].is_none()) {
                 offer(c.out(Vec3::new((f.half.x + 0.1).copysign(if s.x == 0.0 { 1.0 } else { s.x }), s.y + 0.3, s.z)), 2.3, 0.2, &|| Some((Thing::Car(c.id, n as u8), if n == 0 { format!("DRIVE THE {}", f.name) } else { "GET IN".into() }, None)));

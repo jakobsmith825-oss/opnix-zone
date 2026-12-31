@@ -87,4 +87,41 @@ mod tests {
         }
         for w in &went[8..] { assert!((w - 0.125).abs() < 0.01, "{w}") }
     }
+
+    #[test]
+    fn a_long_drive_is_drawn_without_a_shiver() {
+        use crate::sim::{Input, chunk::Chunk, game::Ask, world::Land};
+        for (kind, screen) in [(crate::sim::chunk::CarKind::Hatch, 144.0), (crate::sim::chunk::CarKind::Bike, 144.0), (crate::sim::chunk::CarKind::Truck, 50.0)] {
+            let mut g = Game::open(crate::sim::game::WorldSave::default(), crate::sim::body::Life::new("X"));
+            for x in -14..=14 { for z in -14..=14 { let at = IVec2::new(x, z); let mut k = Chunk::new(at, Land::Farms, 1); k.sort(); g.places.made.insert(at, std::sync::Arc::new(k)); } }
+            let mut c = Car::new(77, kind, Vec3::new(20.0, 0.0, 20.0), 0.0, 1.0);
+            (c.used, c.fuel, c.parts) = (true, 20.0, [1.0; 4]);
+            (g.cars, g.hero.at) = (vec![c], Vec3::new(21.0, 0.0, 20.0));
+            g.foes.clear();
+            g.settle(0, Ask::Sit { car: 77, seat: 0 });
+            let (mut r, mut owed, mut last, mut went) = (Rolling::default(), 0.0_f32, None::<Lies>, None::<Vec3>);
+            let (mut top, mut worst, mut turned) = (0.0_f32, 0.0_f32, 0.0_f32);
+            for n in 0..(40.0 * screen) as u32 {
+                owed += 60.0 / screen;
+                let steps = owed as u32;
+                owed -= steps as f32;
+                let t = n as f32 / screen;
+                let input = Input { gas: if t % 9.0 < 7.0 { 1.0 } else { 0.0 }, go: Vec2::new(if t % 5.0 > 3.6 { 1.0 } else if t % 5.0 < 0.8 { -0.6 } else { 0.0 }, 0.0), ..Input::default() };
+                for _ in 0..steps { g.drive_step(&input, 1.0 / 60.0) }
+                r.look(&g, steps, owed);
+                let l = r.lies(&g.cars[0]);
+                if let Some(was) = last {
+                    let by = (l.at - was.at) * screen;
+                    // How much faster or slower from one picture to the next, in metres a second.
+                    if let Some(w) = went { worst = worst.max((by - w).length()) }
+                    turned = turned.max((crate::sim::foe::turn(was.yaw, l.yaw) * screen).abs());
+                    top = top.max(by.length());
+                    went = Some(by);
+                }
+                last = Some(l);
+            }
+            println!("{kind:?} at {screen}: {top} m/s, {worst} m/s from one picture to the next, {turned} rad/s");
+            assert!(top > 12.0 && worst < 0.9 && turned < 3.0, "{kind:?}: {top} {worst} {turned}");
+        }
+    }
 }

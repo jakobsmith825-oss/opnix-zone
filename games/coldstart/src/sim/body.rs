@@ -828,7 +828,7 @@ impl Game {
     /// Out of cars and wagons. Returns the height to stand on and how fast it goes, when on one.
     fn push_out(&mut self, at: &mut Vec3, tall: f32) -> Option<(f32, f32)> {
         for c in &self.cars {
-            push_from(c, at, tall);
+            push_from(c, at, tall, WIDE);
         }
         // Whoever lives here is walked round, not through. A wall behind one counts for more.
         let here = super::world::chunk_of(*at);
@@ -869,7 +869,7 @@ impl Game {
 }
 
 /// Keeps a body out of a car, or on top of it.
-fn push_from(c: &Car, at: &mut Vec3, tall: f32) {
+pub(super) fn push_from(c: &Car, at: &mut Vec3, tall: f32, wide: f32) {
     let half = c.half();
     let d = *at - c.at;
     if d.length_squared() > 30.0 || at.y > c.at.y + half.y * 2.0 - 0.05 || at.y + tall < c.at.y {
@@ -878,7 +878,7 @@ fn push_from(c: &Car, at: &mut Vec3, tall: f32) {
     let (s, k) = c.yaw.sin_cos();
     // The car's own directions: to its right, and back.
     let (x, z) = (d.x * k - d.z * s, d.x * s + d.z * k);
-    let (hx, hz) = (half.x + WIDE, half.z + WIDE);
+    let (hx, hz) = (half.x + wide, half.z + wide);
     if x.abs() < hx && z.abs() < hz {
         let (x, z) = if hx - x.abs() < hz - z.abs() { (hx.copysign(x), z) } else { (x, hz.copysign(z)) };
         at.x = c.at.x + x * k + z * s;

@@ -598,6 +598,8 @@ impl Game {
                 let yaw = self.rng.range(0.0, TAU);
                 let mut car = Car::new(id, kind, Vec3::new(spot.x, self.places.ground(spot.x, spot.z) + 0.2, spot.z), yaw, 0.9);
                 (car.fuel, car.used, car.lamps) = (car.kind.facts().tank * 0.7, true, true);
+                // It drops the last bit, and lies as the ground does.
+                car.rise = -1.0;
                 self.cars.push(car);
                 self.show_car(id);
                 self.tell(Tell::Cue { cue: Cue::CarHorn, at: spot });

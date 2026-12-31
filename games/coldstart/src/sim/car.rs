@@ -33,16 +33,18 @@ pub struct Facts {
     pub seats: &'static [Vec3],
     /// Metres over the road from which the driver looks: over the wheel, the bars and the bonnet.
     pub eyes: f32,
+    /// How much higher those behind the front row look from: over the cab, where they sit in the open.
+    pub back: f32,
     /// Kilograms that go in the back.
     pub boot: f32,
 }
 
 static FACTS: [Facts; 5] = [
-    Facts { name: "HATCHBACK", eyes: 1.23, half: Vec3::new(0.86, 0.72, 1.95), power: 8.5, top: 26.0, grip: 7.5, rough: 0.5, turn: 1.9, tank: 32.0, weight: 1.0, boot: 90.0, seats: &[Vec3::new(-0.38, 0.35, -0.1), Vec3::new(0.38, 0.35, -0.1), Vec3::new(-0.38, 0.35, 0.8), Vec3::new(0.38, 0.35, 0.8)] },
-    Facts { name: "PICKUP", eyes: 1.49, half: Vec3::new(0.98, 0.9, 2.45), power: 9.0, top: 25.0, grip: 6.6, rough: 0.82, turn: 1.6, tank: 50.0, weight: 1.5, boot: 220.0, seats: &[Vec3::new(-0.42, 0.6, -0.4), Vec3::new(0.42, 0.6, -0.4), Vec3::new(-0.5, 0.75, 1.3), Vec3::new(0.5, 0.75, 1.3)] },
-    Facts { name: "VAN", eyes: 1.66, half: Vec3::new(1.0, 1.12, 2.55), power: 6.8, top: 22.0, grip: 5.8, rough: 0.55, turn: 1.4, tank: 55.0, weight: 1.8, boot: 380.0, seats: &[Vec3::new(-0.45, 0.6, -1.0), Vec3::new(0.45, 0.6, -1.0), Vec3::new(-0.5, 0.55, 0.6), Vec3::new(0.5, 0.55, 0.6)] },
-    Facts { name: "TRUCK", eyes: 2.12, half: Vec3::new(1.2, 1.5, 3.7), power: 5.6, top: 20.0, grip: 5.4, rough: 0.75, turn: 1.1, tank: 110.0, weight: 3.4, boot: 900.0, seats: &[Vec3::new(-0.55, 1.05, -2.5), Vec3::new(0.55, 1.05, -2.5), Vec3::new(-0.7, 1.3, 1.0), Vec3::new(0.7, 1.3, 1.0)] },
-    Facts { name: "DIRT BIKE", eyes: 1.66, half: Vec3::new(0.36, 0.6, 1.0), power: 13.0, top: 29.0, grip: 7.0, rough: 1.0, turn: 2.5, tank: 11.0, weight: 0.4, boot: 15.0, seats: &[Vec3::new(0.0, 0.42, 0.1), Vec3::new(0.0, 0.5, 0.62)] },
+    Facts { name: "HATCHBACK", eyes: 1.32, back: 0.0, half: Vec3::new(0.86, 0.72, 1.95), power: 8.5, top: 26.0, grip: 7.5, rough: 0.5, turn: 1.9, tank: 32.0, weight: 1.0, boot: 90.0, seats: &[Vec3::new(-0.38, 0.35, -0.1), Vec3::new(0.38, 0.35, -0.1), Vec3::new(-0.38, 0.35, 0.8), Vec3::new(0.38, 0.35, 0.8)] },
+    Facts { name: "PICKUP", eyes: 1.60, back: 0.42, half: Vec3::new(0.98, 0.9, 2.45), power: 9.0, top: 25.0, grip: 6.6, rough: 0.82, turn: 1.6, tank: 50.0, weight: 1.5, boot: 220.0, seats: &[Vec3::new(-0.42, 0.6, -0.4), Vec3::new(0.42, 0.6, -0.4), Vec3::new(-0.5, 0.75, 1.3), Vec3::new(0.5, 0.75, 1.3)] },
+    Facts { name: "VAN", eyes: 1.66, back: 0.0, half: Vec3::new(1.0, 1.12, 2.55), power: 6.8, top: 22.0, grip: 5.8, rough: 0.55, turn: 1.4, tank: 55.0, weight: 1.8, boot: 380.0, seats: &[Vec3::new(-0.45, 0.6, -1.0), Vec3::new(0.45, 0.6, -1.0), Vec3::new(-0.5, 0.55, 0.6), Vec3::new(0.5, 0.55, 0.6)] },
+    Facts { name: "TRUCK", eyes: 2.12, back: 0.72, half: Vec3::new(1.2, 1.5, 3.7), power: 5.6, top: 20.0, grip: 5.4, rough: 0.75, turn: 1.1, tank: 110.0, weight: 3.4, boot: 900.0, seats: &[Vec3::new(-0.55, 1.05, -2.5), Vec3::new(0.55, 1.05, -2.5), Vec3::new(-0.7, 1.3, 1.0), Vec3::new(0.7, 1.3, 1.0)] },
+    Facts { name: "DIRT BIKE", eyes: 1.50, back: 0.0, half: Vec3::new(0.36, 0.6, 1.0), power: 13.0, top: 29.0, grip: 7.0, rough: 1.0, turn: 2.5, tank: 11.0, weight: 0.4, boot: 15.0, seats: &[Vec3::new(0.0, 0.42, 0.28), Vec3::new(0.0, 0.5, 0.74)] },
 ];
 
 impl CarKind {
@@ -93,6 +95,22 @@ const BATH_HARM: f32 = 14.0;
 const BATH_COLD: f32 = 45.0;
 /// Metres a second from which something in the way is run over.
 const RAMS: f32 = 3.0;
+/// Poise from which somebody is not run over but run into, and the most that counts of anybody's.
+const STANDS_FAST: f32 = 12.0;
+const HEAVIEST: f32 = 4.0;
+/// Seats in the front row of everything that has two.
+const FRONT_ROW: u8 = 2;
+/// From the eyes of whoever drives to the middle of the steering wheel: over the dash, and below the road.
+const WHEEL_FROM_EYES: Vec3 = Vec3::new(0.0, -0.33, -0.48);
+/// Radians a bike leans over in the tightest bend its tyres bear, and a car the other way.
+const LEANS_IN: f32 = 0.5;
+const LEANS_OUT: f32 = 0.05;
+/// Metres a step at most that it is put back from who stands in its way.
+const COMES_BACK: f32 = 0.5;
+/// Metres to spare when a wall pushes the tail out.
+const CLEARS: f32 = 0.01;
+/// Metres a second below which a brake holds a car that nobody drives, on any hill.
+const HOLDS: f32 = 0.3;
 
 /// Where a car is and how it lies: at a step of the rules, or as it is drawn between two of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -147,7 +165,7 @@ pub struct Car {
 pub struct Paint2(pub u8);
 impl Paint2 {
     pub fn paint(self) -> Paint {
-        [Paint::Rust, Paint::Mustard, Paint::Teal, Paint::Linen, Paint::Navy, Paint::Olive, Paint::Coral][usize::from(self.0) % 7]
+        [Paint::Rust, Paint::Mustard, Paint::Teal, Paint::Shell, Paint::Purple, Paint::Olive, Paint::Coral][usize::from(self.0) % 7]
     }
 }
 
@@ -155,7 +173,8 @@ impl Car {
     /// Where the middle of the steering wheel is, as the car sees it: below the eyes, so that the road is
     /// seen over it.
     pub fn wheel_at(kind: CarKind) -> Vec3 {
-        kind.facts().seats[0] + Vec3::new(0.0, 0.45, -0.52)
+        let f = kind.facts();
+        f.seats[0].with_y(f.eyes) + WHEEL_FROM_EYES
     }
     pub fn new(id: u32, kind: CarKind, at: Vec3, yaw: f32, state: f32) -> Self {
         let n = (at.x * 3.1 + at.z * 7.7) as i32;
@@ -192,12 +211,13 @@ impl Car {
     pub fn lies(&self) -> Lies {
         Lies { at: self.at, yaw: self.yaw, pitch: self.pitch, roll: self.roll }
     }
-    /// The first thing that is in the way of either end of it, were it moved by so much.
-    fn meets(&self, places: &Places, by: Vec2) -> Option<What> {
+    /// The first thing that is in the way of either end of it or its middle, were it moved by so much. `floor`
+    /// is how high its wheels stand: down on its springs it does not catch on what it drives over.
+    fn meets(&self, places: &Places, floor: f32, by: Vec2) -> Option<What> {
         let half = self.half();
         let ahead = flat(self.yaw) * (half.z - half.x);
-        [ahead, -ahead].iter().find_map(|e| {
-            let p = self.at + Vec3::new(e.x + by.x, UP, e.y + by.y);
+        [ahead, Vec2::ZERO, -ahead].iter().find_map(|e| {
+            let p = Vec3::new(self.at.x + e.x + by.x, self.at.y.max(floor) + UP, self.at.z + e.y + by.y);
             places.blocked(p, half.x * 0.92, (half.y * 2.0 - UP).max(0.5))
         })
     }
@@ -206,7 +226,7 @@ impl Car {
     pub fn eyes(&self, seat: u8) -> Vec3 {
         let f = self.kind.facts();
         let at = f.seats.get(usize::from(seat)).copied().unwrap_or(f.seats[0]);
-        at + Vec3::Y * (f.eyes - f.seats[0].y)
+        at + Vec3::Y * (f.eyes - f.seats[0].y + if seat >= FRONT_ROW { f.back } else { 0.0 })
     }
 
     /// One step of driving. Returns how hard it hit something, and what.
@@ -225,14 +245,18 @@ impl Car {
             let power = if runs { f.power * (0.5 + 0.5 * self.parts[ENGINE]) * (0.55 + 0.45 * rough) } else { 0.0 };
             let top = f.top * (0.65 + 0.35 * self.parts[ENGINE]) * (0.62 + 0.38 * rough);
             pace += gas * power * (1.0 - (pace / top).clamp(0.0, 1.0).powi(2)) * dt;
-            if brake > 0.0 {
+            let stops = brake * 15.0 * (0.5 + 0.5 * rough) * dt;
+            if !runs {
+                // Without an engine a brake only holds, whichever way it rolls.
+                pace -= pace.clamp(-stops, stops);
+            } else if brake > 0.0 {
                 // First it stops, then it goes back.
-                if pace > 0.4 { pace = (pace - brake * 15.0 * (0.5 + 0.5 * rough) * dt).max(0.0) } else { pace -= brake * power * 0.6 * (1.0 + pace / 8.0).max(0.0) * dt }
+                if pace > 0.4 { pace = (pace - stops).max(0.0) } else { pace -= brake * power * 0.6 * (1.0 + pace / 8.0).max(0.0) * dt }
             }
             pace -= pace * (0.10 + 0.32 * (1.0 - rough)) * dt;
             if gas == 0.0 && brake == 0.0 { pace -= pace.clamp(-1.0, 1.0) * 1.5 * dt }
             // Downhill it goes by itself.
-            pace -= self.pitch.sin() * 9.0 * dt * f32::from(u8::from(pace.abs() > 0.3 || self.pitch.abs() > 0.12));
+            pace -= self.pitch.sin() * 9.0 * dt * f32::from(u8::from((pace.abs() > 0.3 || self.pitch.abs() > 0.12) && !(!runs && brake > 0.0 && pace.abs() < HOLDS)));
         }
         // A key is all or nothing; a wheel is not. It goes back faster than it goes over.
         let hands = if steer.abs() < self.steer.abs() || steer * self.steer < 0.0 { WHEEL_BACK } else { WHEEL_OVER };
@@ -244,11 +268,20 @@ impl Car {
         let by = -self.steer * bites * if on { 1.0 } else { 0.25 } * if slide { 1.35 } else { 1.0 };
         let was_yaw = self.yaw;
         self.yaw += by * dt;
-        if self.meets(places, Vec2::ZERO).is_some() {
+        // Its tail swings out as it turns. Beside a wall that pushes all of it away from there.
+        let half = f.half;
+        let swings = Vec2::new(-ahead.y, ahead.x) * ((half.z - half.x) * (self.yaw - was_yaw).abs() + CLEARS);
+        let mut stuck = self.meets(places, floor.0, Vec2::ZERO).is_some();
+        if stuck && let Some(by) = [swings, -swings].into_iter().find(|by| self.meets(places, floor.0, *by).is_none()) {
+            self.at.x += by.x;
+            self.at.z += by.y;
+            stuck = false;
+        } else if stuck {
             // No room to turn, or something was put where it stands: back, or a little out of it.
             self.yaw = was_yaw;
-            if self.meets(places, Vec2::ZERO).is_some() {
-                let out = (1..=12).flat_map(|r| (0..8).map(move |i| Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4) * r as f32 * 0.12)).find(|by| self.meets(places, *by).is_none());
+            stuck = self.meets(places, floor.0, Vec2::ZERO).is_some();
+            if stuck {
+                let out = (1..=12).flat_map(|r| (0..8).map(move |i| Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4) * r as f32 * 0.12)).find(|by| self.meets(places, floor.0, *by).is_none());
                 if let Some(by) = out { let by = by.clamp_length_max(COMES_OUT * dt); self.at.x += by.x; self.at.z += by.y }
             }
         }
@@ -267,14 +300,16 @@ impl Car {
         // Where the front and the back of it get to.
         let mut hit = None;
         let mut hard = 0.0;
+        // In something it only creeps: whoever is pushed into a wall does not drive out on the other side.
+        if stuck { self.vel = self.vel.clamp_length_max(COMES_OUT) }
         let step = self.vel * dt;
         let mut go = step;
-        if let Some(what) = self.meets(places, step).filter(|_| self.meets(places, Vec2::ZERO).is_none()) {
+        if !stuck && let Some(what) = self.meets(places, floor.0, step) {
             hit = Some(what);
             let (x, z) = (Vec2::new(step.x, 0.0), Vec2::new(0.0, step.y));
             let before = self.vel;
             // It goes on along whatever it scrapes, and comes round to that.
-            if self.meets(places, x).is_none() { go = x; self.vel.y *= -BOUNCES } else if self.meets(places, z).is_none() { go = z; self.vel.x *= -BOUNCES } else { go = Vec2::ZERO; self.vel *= -BOUNCES }
+            if self.meets(places, floor.0, x).is_none() { go = x; self.vel.y *= -BOUNCES } else if self.meets(places, floor.0, z).is_none() { go = z; self.vel.x *= -BOUNCES } else { go = Vec2::ZERO; self.vel *= -BOUNCES }
             hard = (before - self.vel).length() * 0.8;
             if go != Vec2::ZERO && pace > 2.0 { self.yaw += turn(self.yaw, super::body::toward(go)) * (1.0 - (-SCRAPES * dt).exp()) }
         }
@@ -295,7 +330,7 @@ impl Car {
         if self.at.y <= height + TOUCHES {
             let k = 1.0 - (-TILTS * dt).exp();
             self.pitch += (pitch - self.pitch) * k;
-            let leans = self.steer * bites / f.turn * if self.kind == CarKind::Bike { -0.62 } else { 0.05 };
+            let leans = self.steer * (pace * bites / (f.grip * BEARS)).clamp(-1.0, 1.0) * if self.kind == CarKind::Bike { -LEANS_IN } else { LEANS_OUT };
             self.roll += (roll + leans - self.roll) * k;
         } else {
             self.pitch += (-0.12 - self.pitch) * (1.0 - (-0.8 * dt).exp());
@@ -305,8 +340,10 @@ impl Car {
     }
 
     /// Through the ice, nose first.
-    fn sinks(&mut self, dt: f32) {
+    fn sinks(&mut self, places: &Places, dt: f32) {
         self.vel *= (-2.2 * dt).exp();
+        // Under the shore there is no water.
+        if !places.ice(self.at + Vec3::new(self.vel.x, 0.0, self.vel.y) * dt) { self.vel = Vec2::ZERO }
         self.at.x += self.vel.x * dt;
         self.at.z += self.vel.y * dt;
         self.rise += (-SINKS - self.rise) * (1.0 - (-3.0 * dt).exp());
@@ -322,8 +359,8 @@ impl Car {
         // Each is three rounds in a row.
         let rounds = |c: &Car| { let h = c.half(); let along = flat(c.yaw) * (h.z - h.x); ([xz(c.at) - along, xz(c.at), xz(c.at) + along], h.x) };
         let ((a, wide), (b, theirs)) = (rounds(self), rounds(o));
-        let deepest = a.iter().flat_map(|p| b.iter().map(move |q| *p - *q)).map(|d| (d, wide + theirs - d.length())).max_by(|x, y| x.1.total_cmp(&y.1));
-        let Some((d, deep)) = deepest.filter(|d| d.1 > 0.0) else { return 0.0 };
+        let deepest = a.iter().flat_map(|p| b.iter().zip([-1.0, 0.0, 1.0]).map(move |(q, end)| (*p - *q, end))).map(|(d, end)| (d, wide + theirs - d.length(), end)).max_by(|x, y| x.1.total_cmp(&y.1));
+        let Some((d, deep, end)) = deepest.filter(|d| d.1 > 0.0) else { return 0.0 };
         let way = d.normalize_or(Vec2::X);
         let (mine, other) = (self.kind.facts().weight, o.kind.facts().weight);
         let share = if both { other / (mine + other) } else { 1.0 };
@@ -336,9 +373,9 @@ impl Car {
         self.vel += way * push * share;
         if both {
             o.vel -= way * push * (1.0 - share);
-            // Hit at a corner, it is turned.
+            // Hit at an end, it is turned.
             let ahead = flat(o.yaw);
-            o.yaw += (ahead.x * way.y - ahead.y * way.x) * push * 0.012;
+            o.yaw += (ahead.x * way.y - ahead.y * way.x) * end * push * 0.012;
         }
         -meet * share
     }
@@ -356,10 +393,22 @@ impl Car {
     }
 }
 
+impl super::foe::Foe {
+    /// It is too heavy to be moved by a car.
+    pub(super) fn stands_fast(&self) -> bool {
+        self.alive() && self.wild() && self.kind.aloft() == 0.0 && self.kind.facts().poise > STANDS_FAST
+    }
+}
+
 impl Game {
     pub fn my_car(&self) -> Option<&Car> {
         let (id, _) = self.hero.seat?;
         self.cars.iter().find(|c| c.id == id)
+    }
+
+    /// Whether it went through the ice of a lake, and is on its way down.
+    pub fn is_sinking(&self, c: &Car) -> bool {
+        self.places.ice(c.at) && (c.at.y < self.places.ground(c.at.x, c.at.z) - 0.12 - SAGS || self.director.ice.get(&c.id).is_some_and(|k| *k >= 1.0))
     }
 
     /// Where whoever sits in one is.
@@ -375,12 +424,13 @@ impl Game {
         self.hero.crouch = false;
     }
 
-    pub(super) fn drive_step(&mut self, input: &Input, dt: f32) {
+    pub(crate) fn drive_step(&mut self, input: &Input, dt: f32) {
         let driving = self.hero.seat.filter(|s| s.1 == 0).map(|s| s.0);
         let (engines, roadie) = (self.hero.skill(Skill::Engines), self.hero.perk(Perk::Roadie) + self.mates.iter().filter(|m| m.pose.seat.map(|s| s.0) == driving && driving.is_some()).count() as f32 * 0.0);
         let mut cars = std::mem::take(&mut self.cars);
         let me = self.me;
         let (mut gone, mut pushed) = (Vec::new(), Vec::new());
+        let mut knock = None;
         for n in 0..cars.len() {
             let (before, rest) = cars.split_at_mut(n);
             let Some((c, after)) = rest.split_first_mut() else { continue };
@@ -391,13 +441,15 @@ impl Game {
             // Through the ice: whoever keeps it says how deep it is.
             let level = self.places.ground(c.at.x, c.at.z);
             let ice = self.places.ice(c.at);
-            if ice && (c.at.y < level - 0.12 - SAGS || self.director.ice.get(&c.id).is_some_and(|k| *k >= 1.0)) {
-                c.sinks(dt);
+            if self.is_sinking(c) {
+                c.sinks(&self.places, dt);
                 if self.steps.is_multiple_of(9) { self.news.push(News::Sinks { at: Vec3::new(c.at.x, level, c.at.z) }) }
                 if self.keeps && c.at.y < level - c.half().y * 2.0 - 0.5 { gone.push(c.id) }
                 continue;
             }
-            if !mine && c.vel.length() < 0.05 && c.rise.abs() < 0.3 && c.used { c.honks = false; continue }
+            // Nor does the train stop for one that only stands there, and ice does not hold it for being empty.
+            if !mine && self.by_train(c) > 0.0 { pushed.push(c.id) }
+            if !mine && !ice && c.vel.length() < 0.05 && c.rise.abs() < 0.3 && c.used { c.honks = false; continue }
             if !mine && !c.used { continue }
             let ground = self.surface(c.at);
             let (gas, brake, steer, slide) = if mine { (input.gas, input.brake, input.go.x, input.jump || input.dodge) } else { (0.0, 0.35, 0.0, false) };
@@ -406,7 +458,7 @@ impl Game {
                 for o in before.iter_mut().chain(after) {
                     let theirs = o.seats[0].is_some_and(|s| s != me);
                     let k = c.bumps(o, self.keeps && !theirs);
-                    if k > 0.8 && self.keeps && !theirs { pushed.push(o.id) }
+                    if k > 0.0 && self.keeps && !theirs { pushed.push(o.id) }
                     hard = hard.max(k);
                 }
                 hard = hard.max(self.by_train(c));
@@ -428,7 +480,7 @@ impl Game {
                 if hard > 4.5 {
                     self.news.push(News::Crash(hard));
                     self.hero.shake = self.hero.shake.max((hard * 0.05).min(0.9));
-                    if hard > 11.0 { let at = c.at; self.hurt((hard - 11.0) * 2.4, at) }
+                    if hard > 11.0 { knock = Some(((hard - 11.0) * 2.4, c.at)) }
                     match what { Some(What::Placed(k, id)) => self.ask(Ask::Damage { chunk: k, id, harm: hard * 22.0 }), Some(What::Gate(k, n)) => self.ask(Ask::Batter { chunk: k, gate: n, harm: hard * 20.0 }), _ => {} }
                 }
                 self.runs_over(c, dt);
@@ -441,6 +493,8 @@ impl Game {
         }
         cars.append(&mut self.cars);
         self.cars = cars;
+        // Only now: whoever goes down of it gets out, and for that there have to be cars.
+        if let Some((harm, at)) = knock { self.hurt(harm, at) }
         for id in gone { self.is_lost(id) }
         if self.hero.seat.is_some() { self.ride() }
     }
@@ -486,7 +540,8 @@ impl Game {
     fn by_train(&self, c: &mut Car) -> f32 {
         use super::world::train;
         for (mid, pace) in train::near(c.at, self.clock) {
-            let (d, wide) = (c.at - mid, train::WAGON + Vec3::new(c.half().x, 0.0, c.half().z * 0.8));
+            let (half, s, k) = (c.half(), c.yaw.sin().abs(), c.yaw.cos().abs());
+            let (d, wide) = (c.at - mid, train::WAGON + Vec3::new(half.x * k + half.z * s, 0.0, half.x * s + half.z * k));
             if d.x.abs() < wide.x && d.z.abs() < wide.z && c.at.y < mid.y {
                 let out = if d.x < 0.0 { -1.0 } else { 1.0 };
                 c.at.x = mid.x + out * (wide.x + 0.05);
@@ -501,7 +556,7 @@ impl Game {
     /// Whoever is in the way of it.
     fn runs_over(&mut self, c: &mut Car, _dt: f32) {
         let speed = c.vel.length();
-        if speed < RAMS { return }
+        if speed < RAMS { self.runs_into(c); return }
         let f = c.kind.facts();
         let ahead = flat(c.yaw);
         let right = Vec2::new(-ahead.y, ahead.x);
@@ -518,7 +573,7 @@ impl Game {
             if self.director.run_over.iter().any(|(id, t)| *id == b.foe && self.steps < t + 24) { continue }
             self.director.run_over.retain(|(id, t)| *id != b.foe && self.steps < t + 60);
             self.director.run_over.push((b.foe, self.steps));
-            let heavy = self.foes.iter().find(|e| e.id == b.foe).map_or(1.0, |e| e.kind.facts().poise * 0.09);
+            let heavy = self.foes.iter().find(|e| e.id == b.foe).map_or(1.0, |e| (e.kind.facts().poise * 0.09).min(HEAVIEST));
             c.vel *= (1.0 - heavy * 0.35 / f.weight).clamp(0.15, 0.97);
             c.parts[BODY] = (c.parts[BODY] - 0.006 * heavy).max(0.0);
             self.hero.shake = self.hero.shake.max((0.16 + speed * 0.014 + heavy * 0.05).min(0.6));
@@ -526,6 +581,28 @@ impl Game {
             self.news.push(News::Harm { at: b.at, amount: b.harm, head: false, element: Element::None, foe: b.foe });
             self.cue(Cue::Crunch);
             self.ask(Ask::Blow(b));
+        }
+        self.runs_into(c);
+    }
+
+    /// The great ones do not go down for a car: it stops at them.
+    fn runs_into(&self, c: &mut Car) {
+        let half = c.half();
+        let ahead = flat(c.yaw);
+        let right = Vec2::new(-ahead.y, ahead.x);
+        for e in self.foes.iter().filter(|e| e.stands_fast()) {
+            let d = xz(e.at - c.at);
+            let wide = e.kind.facts().wide;
+            let (a, b) = (d.dot(ahead), d.dot(right));
+            let deep = half.z + wide - a.abs();
+            if deep <= 0.0 || b.abs() > half.x + wide || (e.at.y - c.at.y).abs() > 1.6 { continue }
+            let to = ahead * a.signum();
+            let into = c.vel.dot(to);
+            if into <= 0.0 { continue }
+            c.vel -= to * into;
+            let back = to * deep.min(COMES_BACK);
+            c.at.x -= back.x;
+            c.at.z -= back.y;
         }
     }
 
@@ -638,5 +715,185 @@ mod tests {
         for _ in 0..60 { c.drive(&p, 1.0, 0.0, 0.0, false, Paint::Slate, 1.0 / 60.0); }
         assert!(c.pace().abs() < 0.5);
         assert_eq!(c.wrong(), Some("NO FUEL"));
+    }
+
+    /// Flat ground everywhere near, somebody at the wheel of one of these going west to east, and what else is there.
+    fn with(kind: CarKind, blocks: &[(Vec3, Vec3)]) -> (Places, Car) {
+        let (mut p, mut c) = open_road();
+        for (min, max) in blocks {
+            let (lo, hi) = (super::super::world::chunk_of(*min), super::super::world::chunk_of(*max));
+            for (at, k) in &mut p.made { if at.cmpge(lo).all() && at.cmple(hi).all() { std::sync::Arc::make_mut(k).solid(*min, *max, 0) } }
+        }
+        for k in p.made.values_mut() { let k = std::sync::Arc::make_mut(k); k.sort() }
+        c = Car { kind, fuel: 9.0, ..c };
+        c.at.y = 0.0;
+        (p, c)
+    }
+    const DT: f32 = 1.0 / 60.0;
+    const KINDS: [CarKind; 5] = [CarKind::Hatch, CarKind::Pickup, CarKind::Van, CarKind::Truck, CarKind::Bike];
+
+    #[test]
+    fn a_kerb_is_felt_and_not_flown_over() {
+        for kind in KINDS {
+            for high in [0.12, 0.2] {
+                let (p, mut c) = with(kind, &[(Vec3::new(100.0, 0.0, -20.0), Vec3::new(112.0, high, 20.0))]);
+                c.vel = Vec2::new(15.0, 0.0);
+                let (mut top, mut hard) = (0.0_f32, 0.0_f32);
+                for _ in 0..60 * 4 { hard = hard.max(c.drive(&p, 0.3, 0.0, 0.0, false, Paint::Slate, DT).0); top = top.max(c.at.y); }
+                assert!(top > high * 0.7 && top < high + 0.14, "{kind:?}: over a kerb of {high} it is {top} up");
+                assert!(hard < 4.5 && c.at.x > 125.0 && c.at.y.abs() < 0.03, "{kind:?} {hard} {}", c.at);
+            }
+        }
+    }
+
+    #[test]
+    fn one_steers_away_from_a_wall() {
+        for kind in KINDS {
+            let (p, mut c) = with(kind, &[(Vec3::new(70.0, 0.0, 6.0), Vec3::new(127.0, 3.0, 6.5))]);
+            // Beside it, as close as it gets, and with the wall on the right.
+            c.at.z = 6.0 - c.half().x * 0.92 - 0.002;
+            c.vel = Vec2::new(3.0, 0.0);
+            for _ in 0..90 { c.drive(&p, 0.4, 0.0, -1.0, false, Paint::Slate, DT); }
+            assert!(c.at.z < 4.6 - c.half().x * 0.92, "{kind:?} {}", c.at);
+        }
+    }
+
+    #[test]
+    fn nothing_gets_into_the_middle_of_one_and_nothing_is_driven_through() {
+        for kind in KINDS {
+            // A post in the middle of it, from the side.
+            let (p, c) = with(kind, &[(Vec3::new(81.0, 0.0, 2.9), Vec3::new(81.2, 5.0, 3.1))]);
+            let at = |x: f32| Car { at: Vec3::new(x, 0.0, 3.0), ..c.clone() };
+            for n in 0..40 { let x = 81.1 - c.half().z * 0.9 + n as f32 / 40.0 * c.half().z * 1.8; assert!(at(x).meets(&p, 0.0, Vec2::ZERO).is_some() || kind == CarKind::Truck && (x - 81.1).abs() > 1.0 && (x - 81.1).abs() < 1.5, "{kind:?} {x}") }
+            // Pushed a little into a wall, with all it has.
+            let (p, mut c) = with(kind, &[(Vec3::new(90.0, 0.0, -20.0), Vec3::new(90.4, 3.0, 20.0))]);
+            c.at.x = 90.0 - c.half().z + 0.1;
+            c.vel = Vec2::new(15.0, 0.0);
+            for _ in 0..240 { c.drive(&p, 1.0, 0.0, 0.0, false, Paint::Slate, DT); assert!(c.at.x < 90.4, "{kind:?} {}", c.at) }
+        }
+    }
+
+    #[test]
+    fn a_car_that_is_left_stands_still_soon() {
+        for vel in [-8.0, 12.0] {
+            let (p, mut c) = with(CarKind::Hatch, &[]);
+            c.seats[0] = None;
+            c.vel = Vec2::new(vel, 0.0);
+            let from = c.at.x;
+            for _ in 0..60 * 6 { c.drive(&p, 0.0, 0.35, 0.0, false, Paint::Slate, DT); }
+            assert!(c.vel.length() < 0.05 && (c.at.x - from).abs() < 20.0, "{vel}: {} {}", c.vel, c.at.x - from);
+        }
+    }
+
+    /// Somebody at the wheel of one of these, on the road out of where all begins.
+    fn driving(kind: CarKind) -> Game {
+        let mut g = Game::open(super::super::game::WorldSave::default(), super::super::body::Life::new("X"));
+        let (p, c) = with(kind, &[]);
+        (g.places.made, g.places.world) = (p.made, p.world);
+        g.hero.at = c.at;
+        g.foes.clear();
+        g.cars = vec![Car { seats: [None; 4], used: true, ..c }];
+        g.settle(0, Ask::Sit { car: 1, seat: 0 });
+        assert_eq!(g.hero.seat, Some((1, 0)));
+        g
+    }
+
+    #[test]
+    fn whoever_goes_down_in_a_crash_is_out_of_the_car() {
+        let mut g = driving(CarKind::Hatch);
+        let k = std::sync::Arc::make_mut(g.places.made.get_mut(&IVec2::new(1, 0)).unwrap());
+        k.solid(Vec3::new(90.0, 0.0, 0.0), Vec3::new(91.0, 4.0, 20.0), 0);
+        k.sort();
+        g.cars[0].at.z = 5.0;
+        g.cars[0].vel = Vec2::new(24.0, 0.0);
+        (g.hero.life.health, g.hero.guard) = (1.0, 0.0);
+        for _ in 0..60 { g.drive_step(&Input::default(), DT); }
+        assert!(g.hero.down.is_some() && g.hero.seat.is_none());
+        assert_eq!(g.cars[0].seats[0], None, "nobody is left at the wheel");
+        assert!(xz(g.hero.at - g.cars[0].at).length() > 0.9, "and nobody lies in it");
+    }
+
+    #[test]
+    fn a_ram_fells_or_throws_a_common_foe_and_a_great_one_stops_a_car() {
+        use crate::data::foes::Kind;
+        for car in KINDS {
+            for kind in [Kind::Husk, Kind::Tick, Kind::Hound, Kind::Runner] {
+                let mut g = driving(car);
+                let at = g.cars[0].at + Vec3::new(g.cars[0].half().z + 1.5, 0.0, 0.1);
+                let (id, was) = { let f = g.spawn(kind, 1, at); f.mind.calm = true; (f.id, f.health) };
+                g.cars[0].vel = Vec2::new(10.0, 0.0);
+                let mut rams = 0;
+                for _ in 0..40 { g.drive_step(&Input { gas: 0.3, ..Input::default() }, DT); g.foes_step(DT); rams += g.news.drain(..).filter(|n| matches!(n, News::Ram { .. })).count() }
+                let f = g.foes.iter().find(|f| f.id == id);
+                assert!(rams >= 1, "{car:?} {kind:?} is not felt");
+                assert!(f.is_none_or(|f| !f.alive() || f.health < was * 0.8 && f.at.distance(at) > 1.2), "{car:?} {kind:?} {:?}", f.map(|f| (f.health, f.at - at)));
+                assert!(g.cars[0].pace() > 5.0, "and it goes on");
+            }
+            let mut g = driving(car);
+            let at = g.cars[0].at + Vec3::new(g.cars[0].half().z + 3.0, 0.0, 0.0);
+            let id = { let f = g.spawn(Kind::Foreman, 20, at); f.mind.calm = true; f.id };
+            g.cars[0].vel = Vec2::new(12.0, 0.0);
+            for _ in 0..90 { g.drive_step(&Input { gas: 1.0, ..Input::default() }, DT); }
+            let f = g.foes.iter().find(|f| f.id == id).unwrap();
+            assert!(f.alive() && g.cars[0].at.x < f.at.x - g.cars[0].half().z * 0.8, "{car:?} is through it: {} {}", g.cars[0].at, f.at);
+        }
+    }
+
+    #[test]
+    fn nobody_walks_through_a_car() {
+        let mut g = driving(CarKind::Van);
+        g.leave_car();
+        let c = g.cars[0].clone();
+        let id = { let f = g.spawn(crate::data::foes::Kind::Husk, 1, c.at + Vec3::new(0.3, 0.0, 3.0)); f.mood = super::super::foe::Mood::Walk; f.mind.goal = Some(c.at - Vec3::Z * 9.0); f.id };
+        g.hero.at = c.at + Vec3::new(0.0, 0.0, -30.0);
+        for _ in 0..60 * 8 {
+            g.foes_step(DT);
+            let f = g.foes.iter().find(|f| f.id == id).unwrap();
+            let d = (f.at - c.at).abs();
+            assert!(d.x > c.half().z - 0.05 || d.z > c.half().x - 0.05, "{d}");
+        }
+    }
+
+    #[test]
+    fn the_train_takes_a_parked_car_with_it() {
+        use super::super::world::train;
+        let g = driving(CarKind::Truck);
+        let (mid, _) = train::near(Vec3::new(4.5 * 64.0, 0.0, 0.0), g.clock).next().unwrap();
+        for yaw in [0.0, 1.57] {
+            let mut c = Car { at: Vec3::new(mid.x + 1.0, 0.0, mid.z), yaw, vel: Vec2::ZERO, ..g.cars[0].clone() };
+            let wide = if yaw == 0.0 { c.half().x } else { c.half().z };
+            assert!(g.by_train(&mut c) > 5.0);
+            assert!(c.at.x - mid.x > train::WAGON.x + wide * 0.98, "it lies beside it, not in it");
+        }
+    }
+
+    #[test]
+    fn a_lake_takes_a_car_and_gives_its_people_back() {
+        let mut g = Game::open(super::super::game::WorldSave { seed: 1, ..Default::default() }, super::super::body::Life::new("X"));
+        // The nearest lake that is wide enough.
+        let deep = |g: &Game, p: Vec2| { let c = super::super::world::chunk_of(Vec3::new(p.x, 0.0, p.y)); g.places.world.height(&g.places.world.corners(c), c, p) < -2.55 };
+        let lake = (1..60).flat_map(|r: i32| (-r..=r).flat_map(move |x| [(x, -r), (x, r), (-r, x), (r, x)])).map(|(x, z)| Vec2::new(x as f32, z as f32) * 40.0)
+            .find(|p| (-3..=3).all(|x| (-3..=3).all(|z| deep(&g, *p + Vec2::new(x as f32, z as f32) * 7.0))) && { let at = Vec3::new(p.x, 0.0, p.y); g.need_land(at); g.places.ice(at) }).expect("a lake");
+        println!("a lake at {lake}");
+        let at = Vec3::new(lake.x, g.places.ground(lake.x, lake.y), lake.y);
+        for drives in [true, false] {
+            g.foes.clear();
+            g.hero.at = at + Vec3::X * 3.0;
+            g.hero.life.health = 90.0;
+            let mut c = Car::new(9, CarKind::Pickup, at, 0.0, 1.0);
+            (c.used, c.heaps) = (true, vec![3]);
+            g.cars = vec![c];
+            if drives { g.settle(0, Ask::Sit { car: 9, seat: 0 }); }
+            let (mut cracks, mut lowest, mut offered) = (0, 0.0_f32, false);
+            for _ in 0..60 * 12 {
+                g.drive_step(&Input::default(), DT);
+                cracks += g.news.drain(..).filter(|n| matches!(n, News::Ice { .. })).count();
+                if let Some(c) = g.cars.first() { lowest = lowest.min(c.at.y - at.y); offered |= g.is_sinking(c) && g.hero.seat.is_none() && matches!(g.prompt().map(|p| p.what), Some(super::super::deeds::Thing::Car(..) | super::super::deeds::Thing::Hood(_) | super::super::deeds::Thing::Boot(_))) }
+            }
+            assert!(g.cars.is_empty() && lowest < -1.5 && cracks > 2, "it went down: {lowest} {cracks}");
+            assert!(!offered, "nobody is asked to get into a car that sinks");
+            assert!(g.hero.seat.is_none() && g.hero.down.is_none() && g.hero.life.health > 40.0);
+            assert!(g.hero.at.y > at.y - 0.05 && xz(g.hero.at - at).length() > 0.9, "{} {at}", g.hero.at);
+        }
     }
 }
