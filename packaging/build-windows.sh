@@ -22,6 +22,8 @@ LINKER=$STATIC/x86_64-w64-mingw32-gcc
 printf '#!/bin/sh\nexec "%s" -L"%s" "$@"\n' "$(command -v x86_64-w64-mingw32-gcc)" "$STATIC" > "$LINKER"
 chmod +x "$LINKER"
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$LINKER
+# (Else the C++ compiler is looked for beside that linker.)
+export CXX_x86_64_pc_windows_gnu=${CXX_x86_64_pc_windows_gnu:-x86_64-w64-mingw32-g++}
 for pair in opnix_zone:OpnixZone: iron_town:IronTown:iron_server slipstone:Slipstone: nightpatch:Nightpatch: reflex:Reflex: ledge:Ledge: starbreak:Starbreak: ripcord:Ripcord: hush:Hush: gapworks:Gapworks: gos-engine:GosEngine: sluice:Sluice:; do
   IFS=: read -r game name server <<< "$pair"
   if [ $# -gt 0 ] && [[ " $* " != *" $game "* ]]; then continue; fi
