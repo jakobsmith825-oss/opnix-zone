@@ -282,7 +282,9 @@ fn the_pit_is_fought_paid_and_closes() {
         // Whoever goes away ends it.
         if p.log.died == 0 {
             p.hurries = true;
-            assert!(p.walk_to(pit::MIDDLE + Vec3::new(0.0, 0.0, 40.0), 8.0, 40.0), "no way out: {:.0}", p.hero());
+            let out = p.walk_to(pit::MIDDLE + Vec3::new(0.0, 0.0, 40.0), 8.0, 40.0);
+            if !out { p.map(p.hero(), 40) }
+            assert!(out, "no way out: {:.0}", p.hero());
             p.waits(1.0);
         } else { p.waits(8.0) }
         assert!(p.g.bout.is_none(), "it goes on without anybody");

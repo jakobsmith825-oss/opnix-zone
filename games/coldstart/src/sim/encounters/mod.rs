@@ -478,7 +478,7 @@ impl Game {
         let at = Vec3::new(at.x, self.places.support(at + Vec3::Y * 0.5, 0.3, 0.6), at.z);
         let name = crate::data::names::someone(&mut self.rng.fork());
         let mut e = Encounter { id, what, fate: fate % f.fates.max(1), act: Act::Waits, t: 0.0, age: 0.0, at, yaw: toward(xz(self.nearest(at).0.at - at)), vel: Vec3::ZERO, spots: Vec::new(), n: [0; 4], who: None, name, foes: Vec::new() };
-        if let Some(to) = to { e.spots.push(Vec3::new(to.x, self.places.ground(to.x, to.y), to.y)); e.yaw = toward(to - xz(at)) }
+        if let Some(to) = to && matches!(f.place, Where::Past | Where::Over) { e.spots.push(Vec3::new(to.x, self.places.ground(to.x, to.y), to.y)); e.yaw = toward(to - xz(at)) }
         self.sets_out(&mut e);
         let call = f.calls[self.rng.below(f.calls.len())];
         // From far off it is heard rather than seen: on this side of the fog.
@@ -730,7 +730,7 @@ impl Game {
             (Meeting::LanternWalk, Begun) => (format!("THE FLAME: {}", e.n[0]), "STAY WITH HER. KEEP THEM OFF".into()),
             (Meeting::TenPaces, Begun) => (e.facts().name.into(), if e.n[0] == 0 { "WALK AWAY FROM HIM".into() } else { "WAIT FOR THE BELL".into() }),
             (Meeting::TenPaces, Turns) => ("NOW".into(), "SHOOT".into()),
-            (Meeting::Auction, Begun) => (format!("BID: {}", e.n[0]), if e.who.is_some() { format!("IT IS {}'S", self.name_of(e.who.unwrap_or(0))) } else { "IT IS SOMEBODY ELSE'S".into() }),
+            (Meeting::Auction, Begun) => (format!("BID: {}", e.n[0]), if e.n[0] == 0 { "NOBODY HAS SAID ANYTHING YET".into() } else if e.who.is_some() { format!("IT IS {}'S", self.name_of(e.who.unwrap_or(0))) } else { "IT IS SOMEBODY ELSE'S".into() }),
             (Meeting::LooseSky, Begun) => (left(wonders::STORMS_FOR), "STAY OUT OF THE RINGS".into()),
             (Meeting::Bells, Begun) => (e.facts().name.into(), "LISTEN".into()),
             (Meeting::Bells, Turns) => (e.facts().name.into(), format!("GIVE IT BACK: {} OF {}", e.n[1], e.n[2])),
@@ -755,6 +755,7 @@ impl Game {
     }
     /// The hero uses it.
     pub(super) fn uses_meeting(&mut self, id: u32, n: u8) {
+        if self.encounters.iter().any(|e| e.id == id && e.what == Meeting::Auction && e.who == Some(self.me)) { self.toast("THE BID IS YOURS ALREADY"); return }
         let asks = self.encounters.iter().find(|e| e.id == id).and_then(|e| self.handles(e).into_iter().find(|h| h.n == n)).and_then(|h| h.asks);
         if let Some(h) = asks && !self.hero.life.bag.pay(&[h]) { self.lack(&[h]); return }
         self.ask(Ask::Meet { id, n, paid: asks });

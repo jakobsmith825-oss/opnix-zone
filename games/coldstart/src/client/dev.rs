@@ -109,6 +109,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         g.first_fell = true;
         g.chapter = 99;
         g.clock = f64::from(at(9, 240.0));
+        g.hero.life.hand = crate::sim::body::Hand::Blade;
         g.hero.life.bag.put(Heap { what: Stuff::Token, many: 500 });
         let what = Meeting::ALL[at(4, 0.0) as usize % Meeting::MANY];
         let f = face(&g);
