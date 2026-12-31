@@ -4,6 +4,36 @@ Generated from the source by `cargo run -p api_docs`; do not edit by hand.
 Look here before writing anything: if the engine has it, use it. If it does not and another
 game could want it, add it to the engine (see `AGENTS.md`).
 
+## [`gos_core`](gos_core.md)
+
+`gos_core` - the heart of gos-engine, the program games are made with: projects, nodes, physics,
+scripts and co-op, without a screen. The design is in `docs/GOS_ENGINE.md`.
+
+* [`gos_core::api`](gos_core.md#gos_coreapi): Every function a script can call. **A new one is one entry here**: its `///` lines, its arguments and what it gives, in Rust's own types, and what it does. The manual, the help in the editor and completion while typing are made of the same entries.
+* [`gos_core::assets`](gos_core.md#gos_coreassets): What is made besides nodes, as data: sprites, sounds, songs and tiles; models are in [`crate::model`]. How they are drawn and played is the program's business; how they move and what they measure is here.
+* [`gos_core::book`](gos_core.md#gos_corebook): The manual, made from the same entries the program runs on: every kind of node with its properties and signals, every function, and what a script can hold. Hovering, F1, the HELP tab, completion while typing and `docs/gos-engine` are all views of [`entries`].
+* [`gos_core::debug`](gos_core.md#gos_coredebug): Stopping a game in the middle of a line and looking around in it: where to stop, going on line by line, who called whom, and what everything is right there.
+* [`gos_core::doc`](gos_core.md#gos_coredoc): What a documented thing is. Nothing a maker of games can use exists without its line of explanation: the macros that declare properties, signals and functions ask for one.
+* [`gos_core::edit`](gos_core.md#gos_coreedit): Changes to a project, as messages. Making one gives the ones that take it back, which is undo; sending them to friends is building together.
+* [`gos_core::eye`](gos_core.md#gos_coreeye): What each player sees the world from: follows whoever a camera follows, softly, and never from inside a wall.
+* [`gos_core::guide`](gos_core.md#gos_coreguide): The part of the manual that is told rather than listed: how to begin, what each workspace is for, and how things are done that nearly every game needs. Its examples are run by a test, so what stands here works.
+* [`gos_core::kinds`](gos_core.md#gos_corekinds): Every kind of node there is. **A new kind is one entry here**, and code in [`crate::stage`] or in the drawing that does something with it: the inspector, the files, the scripts, the network and the manual read the entry.
+* [`gos_core::land`](gos_core.md#gos_coreland): The shape of the land, the same for whoever draws it and whoever walks on it.
+* [`gos_core::act`](gos_core.md#gos_coreact): How a model stands at a moment of a game: the movement it makes, others played over it on some of its limbs, and limbs that are held by scripts.
+* [`gos_core::model`](gos_core.md#gos_coremodel): Models, as data: pieces of simple form that are shaped, repeated, painted and cut into one another, hung on limbs, and moved along a line of time.
+* [`gos_core::kit`](gos_core.md#gos_corekit): What models are put together from besides plain forms: stuffs to make a piece of, ready parts such as eyes, legs, wheels and windows, and whole models to begin with. All of it is made of ordinary pieces and limbs, and can be changed like anything else.
+* [`gos_core::laid`](gos_core.md#gos_corelaid): What a grid is laid with: cells in pieces of 16 to a side, so that a world of a million of them can change in one place without anybody looking at the rest. And the light in it, which falls from the sky and from what shines, around corners and into caves, and gets less with every cell.
+* [`gos_core::moves`](gos_core.md#gos_coremoves): Movements that make themselves: a model's limbs are known by their names, so it can be made to walk, fly or strike without a single key set by hand. What comes out are keys like any others.
+* [`gos_core::net`](gos_core.md#gos_corenet): What goes between the host and guests: a guest's hands one way, and the other way a report of everything that is no longer as the scene was made. A guest opens the same scene, so what never moved is never sent.
+* [`gos_core::preview`](gos_core.md#gos_corepreview): What scripts build before a game begins, for whoever makes it: a script that has a function `preview` runs it at the desk, by itself and beside everything else, and what it spawned and laid stands in the view. It is only shown: nothing of it gets into the project.
+* [`gos_core::project`](gos_core.md#gos_coreproject): A whole game as data, and the folder it is kept in: one readable file for each scene, model, sound and script, so that other editors and version control get on with it.
+* [`gos_core::scene`](gos_core.md#gos_corescene): Nodes, and the trees they stand in.
+* [`gos_core::script`](gos_core.md#gos_corescript): The engine that gives a stage its mind. Each node with a script has a world of its own in which the script runs: `self` is the node, and what it writes without `local` can be read and called by others as `node.name` and `node:name()`.
+* [`gos_core::stage`](gos_core.md#gos_corestage): A game that runs: its nodes, what is solid, who plays. [`crate::script`] gives it its mind; without scripts it still walks, falls, rolls and notices.
+* [`gos_core::stride`](gos_core.md#gos_corestride): How a walker gets from one place to the next: slides along walls, goes up steps and slopes, stays on the ground downhill. It keeps a hair's breadth from everything ([`SKIN`]), because whoever touches the ground exactly is caught by it.
+* [`gos_core::value`](gos_core.md#gos_corevalue): What a property can hold.
+* [`gos_core::way`](gos_core.md#gos_coreway): Finding the way on foot: a search over half-metre squares, each as high as the ground there. It looks at the world while it searches, so doors that opened and walls that were built are simply so.
+
 ## [`oz_arcade`](oz_arcade.md)
 
 `oz_arcade` - everything a small game needs around its rules.
@@ -222,36 +252,6 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_input::pad`](oz_input.md#oz_inputpad): Gamepad buttons: their names on the pad in hand, and remapping.
 * [`oz_input::rumble`](oz_input.md#oz_inputrumble): Short rumble pulses.
 * [`oz_input::stick`](oz_input.md#oz_inputstick): Turning raw stick positions into something pleasant to steer with.
-
-## [`oz_lathe`](oz_lathe.md)
-
-`oz_lathe` - the heart of LATHE, the program games are made with: projects, nodes, physics,
-scripts and co-op, without a screen. The design is in `docs/LATHE.md`.
-
-* [`oz_lathe::api`](oz_lathe.md#oz_latheapi): Every function a script can call. **A new one is one entry here**: its `///` lines, its arguments and what it gives, in Rust's own types, and what it does. The manual, the help in the editor and completion while typing are made of the same entries.
-* [`oz_lathe::assets`](oz_lathe.md#oz_latheassets): What is made besides nodes, as data: sprites, sounds, songs and tiles; models are in [`crate::model`]. How they are drawn and played is the program's business; how they move and what they measure is here.
-* [`oz_lathe::book`](oz_lathe.md#oz_lathebook): The manual, made from the same entries the program runs on: every kind of node with its properties and signals, every function, and what a script can hold. Hovering, F1, the HELP tab, completion while typing and `docs/lathe` are all views of [`entries`].
-* [`oz_lathe::debug`](oz_lathe.md#oz_lathedebug): Stopping a game in the middle of a line and looking around in it: where to stop, going on line by line, who called whom, and what everything is right there.
-* [`oz_lathe::doc`](oz_lathe.md#oz_lathedoc): What a documented thing is. Nothing a maker of games can use exists without its line of explanation: the macros that declare properties, signals and functions ask for one.
-* [`oz_lathe::edit`](oz_lathe.md#oz_latheedit): Changes to a project, as messages. Making one gives the ones that take it back, which is undo; sending them to friends is building together.
-* [`oz_lathe::eye`](oz_lathe.md#oz_latheeye): What each player sees the world from: follows whoever a camera follows, softly, and never from inside a wall.
-* [`oz_lathe::guide`](oz_lathe.md#oz_latheguide): The part of the manual that is told rather than listed: how to begin, what each workspace is for, and how things are done that nearly every game needs. Its examples are run by a test, so what stands here works.
-* [`oz_lathe::kinds`](oz_lathe.md#oz_lathekinds): Every kind of node there is. **A new kind is one entry here**, and code in [`crate::stage`] or in the drawing that does something with it: the inspector, the files, the scripts, the network and the manual read the entry.
-* [`oz_lathe::land`](oz_lathe.md#oz_latheland): The shape of the land, the same for whoever draws it and whoever walks on it.
-* [`oz_lathe::act`](oz_lathe.md#oz_latheact): How a model stands at a moment of a game: the movement it makes, others played over it on some of its limbs, and limbs that are held by scripts.
-* [`oz_lathe::model`](oz_lathe.md#oz_lathemodel): Models, as data: pieces of simple form that are shaped, repeated, painted and cut into one another, hung on limbs, and moved along a line of time.
-* [`oz_lathe::kit`](oz_lathe.md#oz_lathekit): What models are put together from besides plain forms: stuffs to make a piece of, ready parts such as eyes, legs, wheels and windows, and whole models to begin with. All of it is made of ordinary pieces and limbs, and can be changed like anything else.
-* [`oz_lathe::laid`](oz_lathe.md#oz_lathelaid): What a grid is laid with: cells in pieces of 16 to a side, so that a world of a million of them can change in one place without anybody looking at the rest. And the light in it, which falls from the sky and from what shines, around corners and into caves, and gets less with every cell.
-* [`oz_lathe::moves`](oz_lathe.md#oz_lathemoves): Movements that make themselves: a model's limbs are known by their names, so it can be made to walk, fly or strike without a single key set by hand. What comes out are keys like any others.
-* [`oz_lathe::net`](oz_lathe.md#oz_lathenet): What goes between the host and guests: a guest's hands one way, and the other way a report of everything that is no longer as the scene was made. A guest opens the same scene, so what never moved is never sent.
-* [`oz_lathe::preview`](oz_lathe.md#oz_lathepreview): What scripts build before a game begins, for whoever makes it: a script that has a function `preview` runs it at the desk, by itself and beside everything else, and what it spawned and laid stands in the view. It is only shown: nothing of it gets into the project.
-* [`oz_lathe::project`](oz_lathe.md#oz_latheproject): A whole game as data, and the folder it is kept in: one readable file for each scene, model, sound and script, so that other editors and version control get on with it.
-* [`oz_lathe::scene`](oz_lathe.md#oz_lathescene): Nodes, and the trees they stand in.
-* [`oz_lathe::script`](oz_lathe.md#oz_lathescript): The engine that gives a stage its mind. Each node with a script has a world of its own in which the script runs: `self` is the node, and what it writes without `local` can be read and called by others as `node.name` and `node:name()`.
-* [`oz_lathe::stage`](oz_lathe.md#oz_lathestage): A game that runs: its nodes, what is solid, who plays. [`crate::script`] gives it its mind; without scripts it still walks, falls, rolls and notices.
-* [`oz_lathe::stride`](oz_lathe.md#oz_lathestride): How a walker gets from one place to the next: slides along walls, goes up steps and slopes, stays on the ground downhill. It keeps a hair's breadth from everything ([`SKIN`]), because whoever touches the ground exactly is caught by it.
-* [`oz_lathe::value`](oz_lathe.md#oz_lathevalue): What a property can hold.
-* [`oz_lathe::way`](oz_lathe.md#oz_latheway): Finding the way on foot: a search over half-metre squares, each as high as the ground there. It looks at the world while it searches, so doors that opened and walls that were built are simply so.
 
 ## [`oz_net`](oz_net.md)
 

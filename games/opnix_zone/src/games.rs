@@ -124,15 +124,15 @@ pub const GAMES: &[Game] = &[
         call: gapworks::shelf::call,
     },
     Game {
-        id: "lathe",
-        title: "LATHE",
-        blurb: "Make your own games: models, scripts, sounds and songs. Then play them with friends.",
+        id: "gos-engine",
+        title: "GOS-ENGINE",
+        blurb: "The engine to make your own games: models, scripts, sounds and songs. Then play them with friends.",
         players: "MAKE ALONE, PLAY TOGETHER ONLINE OR ON ONE SCREEN",
         accent: [1.0, 0.54, 0.19],
-        play: lathe::run,
+        play: gos_engine::run,
         serve: None,
-        scene: lathe,
-        call: lathe::shelf::call,
+        scene: workbench,
+        call: gos_engine::shelf::call,
     },
     Game {
         id: "sluice",
@@ -333,7 +333,7 @@ fn sluice(props: &mut Props, root: Entity) {
 }
 
 /// A king on the bench, half made: scaffolding, a grid, and the arrows to move him by.
-fn lathe(props: &mut Props, root: Entity) {
+fn workbench(props: &mut Props, root: Entity) {
     let mut bench = BlockModel::new()
         .cylinder(Paint::Dark, [0.0, 0.05, 0.0], [5.9, 0.1, 5.9])
         .cube(Paint::Slate, [0.0, 0.16, 0.0], [3.6, 0.14, 3.6]);
@@ -346,8 +346,8 @@ fn lathe(props: &mut Props, root: Entity) {
         bench = bench.cube(paint, [x, 0.24 + size * 0.5, z], [size; 3]);
     }
     props.model(root, &bench, Transform::IDENTITY);
-    props.drawn(root, lathe::shelf::work, Transform::from_xyz(0.0, 0.24, -0.2).with_rotation(Quat::from_rotation_y(PI - 0.35)));
-    let arrows = props.drawn(root, lathe::shelf::arrows, Transform::from_xyz(-1.0, 0.55, 0.9));
+    props.drawn(root, gos_engine::shelf::work, Transform::from_xyz(0.0, 0.24, -0.2).with_rotation(Quat::from_rotation_y(PI - 0.35)));
+    let arrows = props.drawn(root, gos_engine::shelf::arrows, Transform::from_xyz(-1.0, 0.55, 0.9));
     props.commands.entity(arrows).insert(Motion::Bob { base: 0.55, by: 0.08, speed: 1.4 });
     props.lamp(root, Vec3::new(1.6, 2.6, 1.8), Vec3::new(1.0, 0.66, 0.36), 260_000.0);
     props.lamp(root, Vec3::new(-1.9, 2.2, 1.2), Vec3::new(0.45, 0.65, 1.0), 160_000.0);

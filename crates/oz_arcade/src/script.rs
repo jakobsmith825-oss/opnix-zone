@@ -373,7 +373,7 @@ fn point(world: &mut World, to: Vec2) {
     world.resource_mut::<AccumulatedMouseMotion>().delta = Vec2::ONE;
 }
 
-/// Tells those who read messages rather than what is held, as the desk of LATHE does.
+/// Tells those who read messages rather than what is held, as the desk of gos-engine does.
 fn clicked(world: &mut World, button: MouseButton, state: ButtonState) {
     let window = window(world);
     let pressed = MouseButtonInput { button, state, window };

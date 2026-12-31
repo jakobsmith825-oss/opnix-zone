@@ -22,8 +22,8 @@ use order::Order;
 
 /// Does what the command line asks and returns the exit code.
 pub fn run(args: impl Iterator<Item = String>) -> i32 {
-    // (A game made at LATHE's desk in here is a copy of this program with the game behind it.)
-    if lathe::play_carried() {
+    // (A game made at gos-engine's desk in here is a copy of this program with the game behind it.)
+    if gos_engine::play_carried() {
         return 0;
     }
     match order::read(args) {
