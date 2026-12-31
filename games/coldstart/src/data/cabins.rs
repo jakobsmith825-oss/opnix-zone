@@ -338,7 +338,9 @@ mod tests {
             for (mid, half, hinge) in kind.doors().iter().map(|d| (d.mid, d.half, d.hinge)).chain(kind.panels().iter().map(|p| (p.mid, p.half, p.hinge))) {
                 let at = |k: f32| { let (by, q) = hinge.opened(k); q * mid + by };
                 assert!(at(0.0).distance(mid) < 1e-5);
-                if !matches!(hinge, Hinge::Stays) { assert!(at(1.0).distance(mid) > half.max_element() * 0.45, "{kind:?} {mid}") }
+                // Measured across the hinge: along it nothing moves.
+                let across = if let Hinge::Turns { axis, .. } = hinge { half * (Vec3::ONE - axis.abs()) } else { half };
+                if !matches!(hinge, Hinge::Stays) { assert!(at(1.0).distance(mid) > across.max_element() * 0.8, "{kind:?} {mid}") }
                 // A door goes outward, never in on those who sit there.
                 let on_a_side = match hinge { Hinge::Turns { axis, .. } => axis.y != 0.0, Hinge::Slides { .. } => true, Hinge::Stays => false };
                 if on_a_side { assert!(at(0.4).x.abs() > mid.x.abs() + 0.01, "{kind:?} {mid}") }

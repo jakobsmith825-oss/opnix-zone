@@ -106,6 +106,8 @@ fn steps(g: &mut Game, seconds: f32) {
 /// Does what is asked for with a steady hand.
 fn steady(g: &mut Game) {
     for _ in 0..(60.0 / STEP) as usize {
+        // Whoever comes to bite is another test's matter.
+        g.foes.clear();
         let Some(t) = &g.task else { return };
         let tap = (t.needle - t.spot).abs() < t.room * 0.3 && t.since > 0.1;
         g.step(&Input { tap, ..Input::default() });
