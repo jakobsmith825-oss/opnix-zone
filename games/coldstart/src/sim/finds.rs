@@ -144,7 +144,9 @@ pub fn plan(world: &World, at: IVec2, land: Land) -> Vec<Spot> {
 fn settles(world: &World, at: IVec2, place: Where, what: Find, others: &[Spot], rng: &mut Rng) -> Option<Spot> {
     let corner = at.as_vec2() * CHUNK;
     let corners = world.corners(at);
-    let trails = [at.x, at.y].map(|v| v.rem_euclid(HIGHWAY) == HIGHWAY / 2 && !world.rail(at));
+    // One along the rails gives way to them; one across them goes on.
+    let crosses = |v: i32| v.rem_euclid(HIGHWAY) == HIGHWAY / 2;
+    let trails = [crosses(at.x) && !world.rail(at), crosses(at.y)];
     let r = what.facts().room;
     let edge = r + APRON + RUNS_OUT;
     let mut best: Option<(f32, Spot)> = None;

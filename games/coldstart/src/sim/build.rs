@@ -52,6 +52,16 @@ const DOOR_HALF: f32 = 0.6;
 const DOOR_TALL: f32 = 2.25;
 const SILL: f32 = 0.95;
 const PARAPET: f32 = 0.95;
+/// The middle of a door or a window, and how many metres round it nothing stands.
+type Way = (Vec2, f32);
+/// Metres past the edge of a window to the nearest thing.
+const PANE_FREE: f32 = 0.12;
+/// Metres from the middle of a door to the nearest thing.
+const WAY_FREE: f32 = 1.3;
+/// Metres a stair reaches down past the one under it.
+const TREAD: f32 = 0.06;
+/// In how many steps a gable goes up under its roof.
+const GABLE_STEPS: usize = 12;
 /// How far a pitched roof reaches over its walls, and how high its steps are at most.
 const EAVES: f32 = 0.45;
 const ROOF_STEP: f32 = 0.38;
@@ -87,10 +97,17 @@ impl Frame {
     }
 }
 
+impl Thing {
+    /// A room has one of it, however large the room is.
+    fn single(self) -> bool {
+        matches!(self, Thing::Fridge | Thing::Stove | Thing::Till | Thing::Television | Thing::Tub | Thing::Piano | Thing::Toolbox | Thing::Safe | Thing::Rack | Thing::Bench)
+    }
+}
+
 /// What a room is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[rustfmt::skip]
-enum Room { Kitchen, Bedroom, Living, Bath, Office, Shop, Diner, Store, Workshop, Ward, Lobby, Hay }
+enum Room { Kitchen, Bedsit, Canteen, Bedroom, Living, Bath, Office, Shop, Diner, Store, Workshop, Ward, Lobby, Hay }
 
 /// What stands in rooms.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -181,14 +198,15 @@ impl Thing {
             Thing::Locker => m.cube(Paint::Teal, [-w / 4.0, h / 2.0, 0.0], [w / 2.0 - 0.01, h, d]).cube(Paint::Teal, [w / 4.0, h / 2.0, 0.0], [w / 2.0 - 0.01, h, d]).cube(Paint::Dark, [-w / 4.0, h * 0.85, d / 2.0], [0.24, 0.14, 0.02]).cube(Paint::Dark, [w / 4.0, h * 0.85, d / 2.0], [0.24, 0.14, 0.02]),
             Thing::Till => m.cube(wood, [0.0, 0.5, 0.0], [w, 1.0, d]).cube(Paint::Slate, [0.0, 1.0, 0.0], [w + 0.06, 0.05, d + 0.06]).cube(Paint::Coral, [0.3, 1.16, 0.0], [0.42, 0.28, 0.36]).cube(Paint::Metal, [0.3, 1.34, -0.1], [0.36, 0.14, 0.05]),
             Thing::Crate => m.cube(Paint::Wood, [0.0, h / 2.0, 0.0], [w, h, d]).cube(Paint::Oak, [0.0, h / 2.0, 0.0], [w + 0.03, 0.1, d + 0.03]).cube(Paint::Oak, [0.0, h - 0.05, 0.0], [w + 0.03, 0.1, d + 0.03]).cube(Paint::Oak, [0.0, 0.05, 0.0], [w + 0.03, 0.1, d + 0.03]),
-            Thing::Bench => m.cube(Paint::Oak, [0.0, h - 0.05, 0.0], [w, 0.1, d]).cube(Paint::Iron, [-w * 0.42, h / 2.0, 0.0], [0.1, h - 0.1, d * 0.8]).cube(Paint::Iron, [w * 0.42, h / 2.0, 0.0], [0.1, h - 0.1, d * 0.8]).cube(Paint::Wood, [0.0, 0.25, 0.0], [w * 0.9, 0.05, d * 0.7]).cube(Paint::Red, [0.55, h + 0.09, 0.1], [0.3, 0.18, 0.2]).cube(Paint::Steel, [-0.5, h + 0.1, 0.15], [0.18, 0.2, 0.3]).cube(Paint::Wood, [0.0, h + 0.5, -d / 2.0], [w, 0.8, 0.04]).segment(Paint::Metal, [-0.3, h + 0.3, -0.33], [-0.3, h + 0.7, -0.33], 0.04).segment(Paint::Metal, [0.0, h + 0.35, -0.33], [0.1, h + 0.7, -0.33], 0.04),
+            Thing::Bench => m.cube(Paint::Oak, [0.0, h - 0.05, 0.0], [w, 0.1, d]).cube(Paint::Iron, [-w * 0.42, h / 2.0, 0.0], [0.1, h - 0.1, d * 0.8]).cube(Paint::Iron, [w * 0.42, h / 2.0, 0.0], [0.1, h - 0.1, d * 0.8]).cube(Paint::Wood, [0.0, 0.25, 0.0], [w * 0.9, 0.05, d * 0.7]).cube(Paint::Red, [0.55, h + 0.09, 0.1], [0.3, 0.18, 0.2]).cube(Paint::Steel, [-0.5, h + 0.1, 0.15], [0.18, 0.2, 0.3]).cube(Paint::Wood, [0.0, h + 0.45, -d / 2.0], [w, 0.92, 0.04]).segment(Paint::Metal, [-0.3, h + 0.3, -0.33], [-0.3, h + 0.7, -0.33], 0.04).segment(Paint::Metal, [0.0, h + 0.35, -0.33], [0.1, h + 0.7, -0.33], 0.04),
             Thing::Toolbox => (0..4).fold(m.cube(Paint::Red, [0.0, h / 2.0, 0.0], [w, h, d]).cube(Paint::Rust, [0.0, h, 0.0], [w, 0.04, d]), |m, i| m.cube(Paint::Metal, [0.0, 0.2 + i as f32 * 0.2, d / 2.0 + 0.01], [w * 0.8, 0.03, 0.03])),
             Thing::Safe => m.cube(Paint::Gunmetal, [0.0, h / 2.0, 0.0], [w, h, d]).cube(Paint::Steel, [0.0, h / 2.0, d / 2.0], [w * 0.86, h * 0.86, 0.04]).cylinder(Paint::Gold, [0.05, h * 0.55, d / 2.0 + 0.05], [0.16, 0.05, 0.16]),
             Thing::Piano => m.cube(Paint::Walnut, [0.0, h / 2.0, -0.1], [w, h, 0.4]).cube(Paint::Walnut, [0.0, 0.68, 0.18], [w, 0.12, 0.3]).cube(Paint::Cream, [0.0, 0.75, 0.2], [w * 0.92, 0.03, 0.2]).cube(Paint::Dark, [0.0, 0.775, 0.15], [w * 0.88, 0.02, 0.1]).cube(Paint::Walnut, [-w * 0.45, 0.33, 0.25], [0.08, 0.66, 0.08]).cube(Paint::Walnut, [w * 0.45, 0.33, 0.25], [0.08, 0.66, 0.08]),
             Thing::Plant => (0..5).fold(m.cylinder(Paint::Rust, [0.0, 0.2, 0.0], [0.36, 0.4, 0.36]), |m, i| { let a = i as f32 * 1.3; m.segment(Paint::Spines, [0.0, 0.4, 0.0], [a.cos() * 0.3, 0.9 + 0.1 * i as f32 % 0.3, a.sin() * 0.3], 0.03) }),
             Thing::Hay => m.cube(Paint::Mustard, [0.0, 0.5, 0.0], [w, 1.0, d]).cube(Paint::Walnut, [-0.35, 0.5, 0.0], [0.04, 1.02, d + 0.02]).cube(Paint::Walnut, [0.35, 0.5, 0.0], [0.04, 1.02, d + 0.02]),
             Thing::Bin => m.cylinder(Paint::Iron, [0.0, 0.42, 0.0], [0.55, 0.84, 0.55]).cylinder(Paint::Metal, [0.05, 0.88, 0.0], [0.6, 0.06, 0.6]),
-            Thing::Guitar => m.cube(Paint::Oak, [0.0, 0.34, 0.0], [0.36, 0.4, 0.1]).cube(Paint::Oak, [0.0, 0.6, 0.0], [0.27, 0.24, 0.1]).cylinder(Paint::Dark, [0.0, 0.44, 0.05], [0.12, 0.02, 0.12]).cube(Paint::Walnut, [0.0, 0.94, 0.0], [0.06, 0.6, 0.04]),
+            // On a small stand.
+            Thing::Guitar => m.cube(Paint::Iron, [0.0, 0.08, 0.0], [0.24, 0.16, 0.26]).cube(Paint::Oak, [0.0, 0.34, 0.0], [0.36, 0.4, 0.1]).cube(Paint::Oak, [0.0, 0.6, 0.0], [0.27, 0.24, 0.1]).cylinder(Paint::Dark, [0.0, 0.44, 0.05], [0.12, 0.02, 0.12]).cube(Paint::Walnut, [0.0, 0.94, 0.0], [0.06, 0.6, 0.04]),
             Thing::Radio => m.cube(wood, [0.0, 0.36, 0.0], [0.5, 0.72, 0.36]).cube(Paint::Walnut, [0.0, 0.9, 0.0], [0.6, 0.36, 0.26]).cube(Paint::Glow, [0.12, 0.93, 0.135], [0.2, 0.08, 0.01]).cylinder(Paint::Linen, [-0.14, 0.9, 0.12], [0.2, 0.05, 0.2]),
         }
     }
@@ -198,7 +216,7 @@ impl Thing {
 type Rect = (Vec2, Vec2);
 
 /// Cuts a floor into rooms: the walls between them, each with one way through, and the rooms.
-fn rooms(rng: &mut Rng, all: Rect, ways: &mut Vec<Vec2>) -> (Vec<(Vec2, Vec2, f32)>, Vec<Rect>) {
+fn rooms(rng: &mut Rng, all: Rect, ways: &mut Vec<Way>) -> (Vec<(Vec2, Vec2, f32)>, Vec<Rect>) {
     let (mut walls, mut done, mut left) = (Vec::new(), Vec::new(), vec![all]);
     while let Some((a, b)) = left.pop() {
         let s = b - a;
@@ -213,7 +231,7 @@ fn rooms(rng: &mut Rng, all: Rect, ways: &mut Vec<Vec2>) -> (Vec<(Vec2, Vec2, f3
             let at = rng.range(2.9, long - 2.9);
             let (p, q) = if along_u { (Vec2::new(a.x + at, a.y), Vec2::new(a.x + at, b.y)) } else { (Vec2::new(a.x, a.y + at), Vec2::new(b.x, a.y + at)) };
             // Its ends may not close a way through another wall, nor a window.
-            if ways.iter().all(|w| w.distance(p) > 1.25 && w.distance(q) > 1.25) {
+            if ways.iter().all(|(w, _)| w.distance(p) > 1.25 && w.distance(q) > 1.25) {
                 cut = Some((p, q));
                 break;
             }
@@ -224,7 +242,7 @@ fn rooms(rng: &mut Rng, all: Rect, ways: &mut Vec<Vec2>) -> (Vec<(Vec2, Vec2, f3
         };
         let length = p.distance(q);
         let way = rng.range(1.1, length - 1.1);
-        ways.push(p + (q - p) / length * way);
+        ways.push((p + (q - p) / length * way, WAY_FREE));
         walls.push((p, q, way));
         if along_u {
             left.push((a, Vec2::new(p.x, b.y)));
@@ -237,27 +255,52 @@ fn rooms(rng: &mut Rng, all: Rect, ways: &mut Vec<Vec2>) -> (Vec<(Vec2, Vec2, f3
     (walls, done)
 }
 
-fn use_of(sort: Sort, floor: u8, n: usize, area: f32, rng: &mut Rng) -> Room {
-    match sort {
+/// What each room of a floor is for: first whatever a house of its kind cannot do without. The largest
+/// is where one lives or is served, the smallest is where one washes.
+fn uses(sort: Sort, floor: u8, floors: u8, list: &[Rect], rng: &mut Rng) -> Vec<Room> {
+    let area = |r: &Rect| (r.1.x - r.0.x) * (r.1.y - r.0.y);
+    let mut order: Vec<usize> = (0..list.len()).collect();
+    order.sort_by(|a, b| area(&list[*b]).total_cmp(&area(&list[*a])));
+    let many = list.len();
+    // The rooms from the largest on, and what the smallest is, if there are enough of them.
+    let (large, rest, small): (&[Room], Room, Option<Room>) = match sort {
         Sort::House | Sort::Home | Sort::Flats | Sort::Cabin => {
-            if area < 9.0 { return Room::Bath; }
-            if floor == 0 || sort == Sort::Flats { [Room::Living, Room::Kitchen, Room::Bedroom, Room::Living][n % 4] } else { Room::Bedroom }
+            let whole = floors == 1 || sort == Sort::Flats;
+            match (whole, floor, many) {
+                (true, _, 1) => (&[Room::Bedsit], Room::Bedsit, None),
+                (true, _, 2) => (&[Room::Bedsit], Room::Bedsit, Some(Room::Bath)),
+                (true, _, 3) => (&[Room::Kitchen, Room::Bedroom], Room::Bedroom, Some(Room::Bath)),
+                (true, _, _) => (&[Room::Living, Room::Kitchen, Room::Bedroom], Room::Bedroom, Some(Room::Bath)),
+                (false, 0, _) => (&[Room::Kitchen, Room::Living], Room::Living, (many > 2).then_some(Room::Bath)),
+                (false, _, 1) => (&[Room::Bedroom], Room::Bedroom, None),
+                (false, _, _) => (&[Room::Bedroom], Room::Bedroom, Some(Room::Bath)),
+            }
         }
-        Sort::Shop => if n == 0 { Room::Shop } else { Room::Store },
-        Sort::Diner => if n == 0 { Room::Diner } else { Room::Kitchen },
-        Sort::Garage => Room::Workshop,
-        Sort::Warehouse => Room::Store,
-        Sort::Barn => Room::Hay,
-        Sort::Clinic => if n.is_multiple_of(3) { Room::Office } else { Room::Ward },
-        Sort::Offices => if floor == 0 { Room::Lobby } else if rng.chance(0.12) { Room::Store } else { Room::Office },
-        Sort::Hotel => if floor == 0 { if n == 1 { Room::Diner } else { Room::Lobby } } else if area < 11.0 { Room::Bath } else { Room::Bedroom },
+        Sort::Shop => (&[Room::Shop], Room::Store, None),
+        Sort::Diner => if many == 1 { (&[Room::Canteen], Room::Canteen, None) } else { (&[Room::Diner], Room::Store, Some(Room::Kitchen)) },
+        Sort::Garage => (&[Room::Workshop], Room::Workshop, None),
+        Sort::Warehouse => (&[Room::Store], Room::Store, None),
+        Sort::Barn => (&[Room::Hay], Room::Hay, None),
+        Sort::Clinic => (&[Room::Ward], Room::Ward, (many > 1).then_some(Room::Office)),
+        Sort::Offices => if floor == 0 { (&[Room::Lobby], Room::Office, None) } else { (&[Room::Office], Room::Office, (many > 3).then_some(Room::Store)) },
+        Sort::Hotel => if floor == 0 { (&[Room::Lobby, Room::Diner, Room::Kitchen], Room::Living, None) } else { (&[Room::Bedroom], Room::Bedroom, (many > 1).then_some(Room::Bath)) },
+    };
+    let mut all = vec![rest; many];
+    for (n, i) in order.iter().enumerate() {
+        if let Some(r) = large.get(n) { all[*i] = *r }
     }
+    if let (Some(r), Some(i)) = (small, order.last()) { all[*i] = r }
+    // Somewhere in an office things are kept that are nobody's.
+    if sort == Sort::Offices && floor > 0 { for r in &mut all { if *r == Room::Office && rng.chance(0.06) { *r = Room::Store } } }
+    all
 }
 
 fn things(room: Room) -> &'static [Thing] {
     use Thing::*;
     match room {
         Room::Kitchen => &[Stove, Fridge, Counter, Table, Counter, Bin],
+        Room::Bedsit => &[Bed, Stove, Table, Counter, Drawers, Shelf, Sofa],
+        Room::Canteen => &[Till, Stove, Table, Fridge, Table, Counter, Table],
         Room::Bedroom => &[Bed, Wardrobe, Drawers, Television, Plant],
         Room::Living => &[Sofa, Television, Shelf, Table, Plant, Drawers],
         Room::Bath => &[Tub, Cabinet],
@@ -342,7 +385,7 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
         }
 
         // Outer walls. Each is a line with openings in it.
-        let mut ways: Vec<Vec2> = Vec::new();
+        let mut ways: Vec<Way> = Vec::new();
         let sides = [(Vec2::ZERO, Vec2::X, size.x, Vec2::NEG_Y), (Vec2::new(0.0, size.y), Vec2::X, size.x, Vec2::Y), (Vec2::ZERO, Vec2::Y, size.y, Vec2::NEG_X), (Vec2::new(size.x, 0.0), Vec2::Y, size.y, Vec2::X)];
         for (side, (from, along, length, out)) in sides.into_iter().enumerate() {
             let bays = ((length / 3.1).round() as usize).max(2);
@@ -381,7 +424,7 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
                 }
                 at = b;
                 let mid = from + along * ((a + b) / 2.0) - out * (WALL / 2.0);
-                ways.push(from + along * ((a + b) / 2.0));
+                ways.push((from + along * ((a + b) / 2.0), if door { WAY_FREE } else { (b - a) / 2.0 + PANE_FREE }));
                 let across = along * ((b - a) / 2.0) + Vec2::new(along.y, along.x) * 0.05;
                 let (lo, hi) = f.rect(mid - across, mid + across);
                 let (y0, y1) = (y + if door { 0.0 } else { SILL }, y + DOOR_TALL);
@@ -419,7 +462,7 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
                 debug_assert!((a - at).abs() < 0.01);
                 let way = (b - a) / 2.0;
                 walls.push((Vec2::new(HALL, a), Vec2::new(HALL, b), way));
-                ways.push(Vec2::new(HALL, a + way));
+                ways.push((Vec2::new(HALL, a + way), WAY_FREE));
                 at = b;
             }
         }
@@ -443,7 +486,7 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
                 for s in 0..steps {
                     let (rise, run) = (tall / steps as f32, RUN / steps as f32);
                     let top = y + rise * (s + 1) as f32;
-                    block(c, inside, Paint::Slate, Vec2::new(WALL, a + run * s as f32), Vec2::new(FLIGHT - 0.06, a + run * (s + 1) as f32 + if s + 1 < steps { 0.02 } else { 0.0 }), top - 0.22, top);
+                    block(c, inside, Paint::Slate, Vec2::new(WALL, a + run * s as f32), Vec2::new(FLIGHT - 0.06, a + run * (s + 1) as f32 + if s + 1 < steps { 0.02 } else { 0.0 }), top - rise - TREAD, top);
                 }
                 if blocked == Some(i) {
                     // Somebody did not want to be followed.
@@ -460,28 +503,35 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
 
         // What is in the rooms.
         let safe = rng.below(list.len().max(1) * 3);
+        let rooms = uses(sort, n, floors, &list, rng);
+        // What a house cannot be without and what found no place in its room; and what stands in each.
+        let mut left_over: Vec<Thing> = Vec::new();
+        let mut stands: Vec<Vec<Stood>> = Vec::new();
         for (i, (a, b)) in list.iter().enumerate() {
             let area = (b.x - a.x) * (b.y - a.y);
-            let room = use_of(sort, n, i, area, rng);
-            let extra = if safe == i && !lived_in { Some(if rng.chance(0.5) { Thing::Safe } else { Thing::Rack }) } else if lived_in && i == 0 { Some(Thing::Bench) } else if rng.chance(0.06) { Some(if rng.chance(0.5) { Thing::Guitar } else { Thing::Radio }) } else { None };
+            let room = rooms[i];
+            let extra = if safe == i && !lived_in { Some(if rng.chance(0.5) || matches!(room, Room::Ward | Room::Bath | Room::Lobby | Room::Diner | Room::Canteen) { Thing::Safe } else { Thing::Rack }) } else if lived_in && i == 0 { Some(Thing::Bench) } else if rng.chance(0.06) { Some(if rng.chance(0.5) { Thing::Guitar } else { Thing::Radio }) } else { None };
             let many = ((area / 4.2) as usize).clamp(2, 9);
             let mut taken: Vec<Stood> = Vec::new();
-            for (k, thing) in extra.into_iter().chain(things(room).iter().copied().cycle().take(many)).enumerate() {
-                if k > 1 && rng.chance(if lived_in { 0.0 } else { 0.22 }) {
+            let first = usize::from(extra.is_some());
+            let have = things(room);
+            // The second time round only what there can be two of.
+            let all = have.iter().copied().chain(have.iter().copied().filter(|t| !t.single()).cycle().take(many)).take(many.max(NEEDED));
+            for (k, thing) in extra.into_iter().chain(all).enumerate() {
+                if k >= first + NEEDED && rng.chance(if lived_in { 0.0 } else { 0.22 }) {
                     continue;
                 }
-                stand(c, rng, &f, inside, thing, (*a, *b), y, &ways, &mut taken, plan.sort);
+                if !stand(c, rng, &f, inside, thing, (*a, *b), y, &ways, &mut taken, plan.sort) && k < first + NEEDED && matches!(thing, Thing::Bed | Thing::Stove | Thing::Tub) { left_over.push(thing) }
             }
             let mid = (*a + *b) / 2.0;
             let world = |p: Vec2, up: f32| { let q = f.at(p); Vec3::new(q.x + corner.x, y + up, q.y + corner.z) };
             if !lived_in {
                 if rng.chance(0.4) {
-                    let p = Vec2::new(rng.range(a.x + 0.9, b.x - 0.9), rng.range(a.y + 0.9, b.y - 0.9));
-                    c.mess.push(world(p, 0.0));
+                    if let Some(p) = bare(rng, (*a, *b), &taken, MESS_ROOM) { c.mess.push(world(p, 0.0)) }
                 }
                 c.lairs.push(world(mid, 0.0));
                 if rng.chance(0.13) {
-                    c.pages.push((world(mid + Vec2::new(rng.range(-0.8, 0.8), 0.6), 0.02), rng.below(1 << 15) as u16));
+                    if let Some(p) = bare(rng, (*a, *b), &taken, PAGE_ROOM) { c.pages.push((world(p, 0.02), super::tableaux::page_in(sort, rng))) }
                 }
             }
             let on = if lived_in { 0.9 } else if sort.tower() { 0.16 } else { 0.1 };
@@ -489,6 +539,21 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
                 c.lamps.push(Lamp { at: world(mid, tall - 0.65), rgb: if lived_in || rng.chance(0.7) { [1.0, 0.68, 0.36] } else { [0.6, 0.85, 1.0] }, power: if lived_in { 0.075 } else { 0.055 }, reach: 9.0, flickers: !lived_in });
                 let q = f.at(mid);
                 c.put(inside, &BlockModel::new().cylinder(Paint::Dark, [0.0, tall - 0.32, 0.0], [0.03, 0.3, 0.03]).cone(Paint::Mustard, [0.0, tall - 0.5, 0.0], [0.4, 0.18, 0.4]).cylinder(Paint::Glow, [0.0, tall - 0.6, 0.0], [0.14, 0.06, 0.14]), Vec3::new(q.x, y, q.y), 0.0);
+            }
+            stands.push(taken);
+        }
+        for thing in left_over {
+            for ((a, b), taken) in list.iter().zip(&mut stands) {
+                if stand(c, rng, &f, inside, thing, (*a, *b), y, &ways, taken, plan.sort) {
+                    // It stands where rubbish or a page may have lain.
+                    if let Some(t) = taken.last() {
+                        let (q, r) = (f.at(t.at), t.reach);
+                        let under = |m: &Vec3| Vec2::new(m.x - corner.x, m.z - corner.z).distance(q) < r + MESS_ROOM && (m.y - y).abs() < 1.0;
+                        c.mess.retain(|m| !under(m));
+                        c.pages.retain(|m| !under(&m.0));
+                    }
+                    break;
+                }
             }
         }
     }
@@ -507,9 +572,9 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
             m = m.cube(roof, [s * across / 2.0, top + peak / 2.0 - 0.1, 0.0], [length, 0.14, size.y + 0.8]).rotated([0.0, 0.0, -s * slope.to_degrees()]);
         }
         // Gables, in steps.
-        for i in 0..4 {
-            let share = 1.0 - (i as f32 + 0.5) / 4.0;
-            let (w, h) = (size.x * share, (peak - 0.35) / 4.0);
+        for i in 0..GABLE_STEPS {
+            let share = 1.0 - (i as f32 + 0.5) / GABLE_STEPS as f32;
+            let (w, h) = (size.x * share, (peak - 0.35) / GABLE_STEPS as f32);
             for v in [-1.0, 1.0] {
                 m = m.cube(outer, [0.0, top - 0.1 + h * (i as f32 + 0.5), v * (size.y / 2.0 - WALL / 2.0)], [w, h, WALL]);
             }
@@ -597,65 +662,97 @@ pub fn raise(c: &mut Chunk, plan: Plan, rng: &mut Rng) -> usize {
     usize::from(home)
 }
 
-/// Where a thing stands on a floor, and half of how large it is.
-struct Stood { at: Vec2, half: Vec2 }
+/// So many of the things of a room it is never without.
+const NEEDED: usize = 2;
+/// After so many tries a bed is put along a wall.
+const SIDEWAYS: usize = 20;
+/// And after so many it may stand nearer to a door.
+const CLOSER: usize = 70;
+/// Metres round a heap of rubbish and round a page in which nothing stands.
+const MESS_ROOM: f32 = 0.45;
+const PAGE_ROOM: f32 = 0.2;
 
-/// Metres from one spot to the next when a room is looked over, and how far from everything the middle of
-/// whoever walks there is: half of somebody, and a hand's width.
-const LOOKS_OVER: f32 = 0.2;
-const KEEPS_OFF: f32 = 0.36;
+/// Somewhere on the floor of a room where nothing stands.
+fn bare(rng: &mut Rng, (a, b): Rect, taken: &[Stood], room: f32) -> Option<Vec2> {
+    (0..12).map(|_| Vec2::new(rng.range(a.x + 0.9, b.x - 0.9), rng.range(a.y + 0.9, b.y - 0.9))).find(|p| taken.iter().all(|t| t.at.distance(*p) > t.reach + room))
+}
 
-/// Whether one gets from every way into a room to every other and to its middle, past all that stands in it.
-fn hangs_together((a, b): Rect, ways: &[Vec2], all: &[Stood]) -> bool {
-    let (wide, deep) = (((b.x - a.x) / LOOKS_OVER) as usize + 1, ((b.y - a.y) / LOOKS_OVER) as usize + 1);
-    let place = |n: usize| a + Vec2::new((n % wide) as f32, (n / wide) as f32) * LOOKS_OVER;
-    let free: Vec<bool> = (0..wide * deep).map(|n| {
-        let p = place(n);
-        p.cmpge(a + KEEPS_OFF).all() && p.cmple(b - KEEPS_OFF).all() && all.iter().all(|t| ((p - t.at).abs() - t.half).max_element() > KEEPS_OFF)
-    }).collect();
-    let nearest = |to: Vec2| (0..free.len()).filter(|n| free[*n]).map(|n| (place(n).distance(to), n)).min_by(|x, y| x.0.total_cmp(&y.0)).filter(|n| n.0 < 0.75);
-    let inside = |w: &&Vec2| w.cmpge(a - 0.3).all() && w.cmple(b + 0.3).all();
-    let mut wanted = Vec::new();
-    for w in ways.iter().filter(inside).copied().chain([(a + b) / 2.0]) { match nearest(w) { Some((_, n)) => wanted.push(n), None => return false } }
-    let (mut seen, mut left) = (vec![false; free.len()], vec![wanted[0]]);
-    seen[wanted[0]] = true;
-    while let Some(n) = left.pop() {
-        let (x, y) = (n % wide, n / wide);
-        for m in [(x > 0).then(|| n - 1), (x + 1 < wide).then(|| n + 1), (y > 0).then(|| n - wide), (y + 1 < deep).then(|| n + wide)].into_iter().flatten() {
-            if free[m] && !seen[m] { seen[m] = true; left.push(m) }
+/// Something that stands in a room: its middle, half its size, how far it reaches, and where one is who uses it.
+struct Stood {
+    at: Vec2,
+    half: Vec2,
+    reach: f32,
+    front: Vec2,
+}
+
+/// Half the room somebody needs who walks between things.
+const BODY: f32 = 0.38;
+
+/// Whether one still gets from every door of a room to every other, to its middle, and to all that stands in it.
+fn passes((a, b): Rect, ways: &[Way], taken: &[Stood]) -> bool {
+    const CELL: f32 = 0.25;
+    // How far off a wall's middle one walks.
+    let (lo, hi) = (a + INNER / 2.0 + BODY, b - INNER / 2.0 - BODY);
+    let many = ((hi - lo) / CELL).ceil().max(Vec2::ONE).as_uvec2() + 1;
+    let (nx, ny) = (many.x as usize, many.y as usize);
+    let step = (hi - lo) / Vec2::new((nx - 1) as f32, (ny - 1) as f32);
+    let spot = |x: usize, y: usize| lo + step * Vec2::new(x as f32, y as f32);
+    let near = |p: Vec2| { let q = ((p.clamp(lo, hi) - lo) / step).round(); q.y as usize * nx + q.x as usize };
+    let mut free: Vec<bool> = (0..nx * ny).map(|i| { let p = spot(i % nx, i / nx); taken.iter().all(|t| { let d = (p - t.at).abs() - t.half; d.x > BODY || d.y > BODY }) }).collect();
+    let doors = ways.iter().filter(|(p, _)| (p.x > a.x - 0.01 && p.x < b.x + 0.01 && p.y > a.y - 0.01 && p.y < b.y + 0.01) && (p.x - a.x).abs().min((p.x - b.x).abs()).min((p.y - a.y).abs()).min((p.y - b.y).abs()) < 0.01).filter(|w| w.1 == WAY_FREE);
+    let to: Vec<usize> = doors.map(|w| near(w.0)).chain(taken.iter().map(|t| near(t.front))).collect();
+    let Some(first) = to.first().copied() else { return true };
+    if !free[first] { return false }
+    let (mut left, mut been) = (vec![first], vec![false; nx * ny]);
+    free[first] = false;
+    while let Some(i) = left.pop() {
+        been[i] = true;
+        let (x, y) = (i % nx, i / nx);
+        for (ok, o) in [(x > 0, i.wrapping_sub(1)), (x + 1 < nx, i + 1), (y > 0, i.wrapping_sub(nx)), (y + 1 < ny, i + nx)] {
+            if ok && free[o] { free[o] = false; left.push(o) }
         }
     }
-    wanted.iter().all(|n| seen[*n])
+    // The middle: whoever lives there stands about there.
+    const ABOUT: f32 = 1.2;
+    let mid = (a + b) / 2.0;
+    to.iter().all(|i| been[*i]) && (0..nx * ny).any(|i| been[i] && spot(i % nx, i / nx).distance(mid) < ABOUT)
 }
 
 /// Stands a thing against a wall of a room, where it is in nobody's way.
 #[allow(clippy::too_many_arguments)]
-fn stand(c: &mut Chunk, rng: &mut Rng, f: &Frame, layer: usize, thing: Thing, (a, b): Rect, y: f32, ways: &[Vec2], taken: &mut Vec<Stood>, sort: Sort) {
+fn stand(c: &mut Chunk, rng: &mut Rng, f: &Frame, layer: usize, thing: Thing, (a, b): Rect, y: f32, ways: &[Way], taken: &mut Vec<Stood>, sort: Sort) -> bool {
     let facts = thing.facts();
     let (w, d) = (facts.size.x, facts.size.z);
-    for _ in 0..9 {
+    // What a room is there for gets its place first, and more tries at it.
+    for tries in 0..if taken.len() < NEEDED { 110 } else { 9 } {
         let side = rng.below(4);
         // Free-standing ones stand anywhere; tables in the middle.
-        let gap = 0.16;
+        // An inner wall is thinner than an outer one, and nothing stands off it.
+        let size = f.size();
+        let gap = |outer: bool| if outer { WALL * 1.12 + 0.02 } else { INNER / 2.0 + 0.02 };
+        // What is longer than it is wide stands along the wall where it does not fit away from it.
+        let along = d > w && tries >= SIDEWAYS;
+        // Better a little close to a door than not there at all.
+        let tight = if tries >= CLOSER { 0.82 } else { 1.0 };
+        let (w, d) = if along { (d, w) } else { (w, d) };
         let (at, face) = match side {
-            0 if b.x - a.x > w + 0.8 => (Vec2::new(rng.range(a.x + w / 2.0 + 0.3, b.x - w / 2.0 - 0.3), a.y + d / 2.0 + gap + 0.12), Vec2::Y),
-            1 if b.x - a.x > w + 0.8 => (Vec2::new(rng.range(a.x + w / 2.0 + 0.3, b.x - w / 2.0 - 0.3), b.y - d / 2.0 - gap - 0.12), Vec2::NEG_Y),
-            2 if b.y - a.y > w + 0.8 => (Vec2::new(a.x + d / 2.0 + gap + 0.12, rng.range(a.y + w / 2.0 + 0.3, b.y - w / 2.0 - 0.3)), Vec2::X),
-            3 if b.y - a.y > w + 0.8 => (Vec2::new(b.x - d / 2.0 - gap - 0.12, rng.range(a.y + w / 2.0 + 0.3, b.y - w / 2.0 - 0.3)), Vec2::NEG_X),
+            0 if b.x - a.x > w + 0.8 => (Vec2::new(rng.range(a.x + w / 2.0 + 0.3, b.x - w / 2.0 - 0.3), a.y + d / 2.0 + gap(a.y < 0.01)), Vec2::Y),
+            1 if b.x - a.x > w + 0.8 => (Vec2::new(rng.range(a.x + w / 2.0 + 0.3, b.x - w / 2.0 - 0.3), b.y - d / 2.0 - gap(b.y > size.y - 0.01)), Vec2::NEG_Y),
+            2 if b.y - a.y > w + 0.8 => (Vec2::new(a.x + d / 2.0 + gap(a.x < 0.01), rng.range(a.y + w / 2.0 + 0.3, b.y - w / 2.0 - 0.3)), Vec2::X),
+            3 if b.y - a.y > w + 0.8 => (Vec2::new(b.x - d / 2.0 - gap(b.x > size.x - 0.01), rng.range(a.y + w / 2.0 + 0.3, b.y - w / 2.0 - 0.3)), Vec2::NEG_X),
             _ => continue,
         };
         let half = if face.x == 0.0 { Vec2::new(w, d) / 2.0 } else { Vec2::new(d, w) / 2.0 };
         // Nothing in front of a way through: somebody has to fit past.
-        let clear = |p: &Vec2| ((*p - at).abs() - half).max(Vec2::ZERO).length() > 0.95;
+        let clear = |(p, free): &Way| ((*p - at).abs() - half).max(Vec2::ZERO).length() > *free * tight;
         let reach = half.length();
-        if !ways.iter().all(clear) || taken.iter().any(|t| t.at.distance(at) < t.half.length() + reach * 0.95 + 0.25) {
+        if !ways.iter().all(clear) || taken.iter().any(|t| t.at.distance(at) < t.reach + reach * 0.95 + 0.25) {
             continue;
         }
-        // Nor may two of them together shut a room, or a part of it, off from the rest.
-        taken.push(Stood { at, half });
-        if !hangs_together((a, b), ways, taken) { taken.pop(); continue }
+        taken.push(Stood { at, half, reach, front: at + face * (d / 2.0 + BODY + 0.1) });
+        if !passes((a, b), ways, taken) { taken.pop(); continue }
         let (q, toward) = (f.at(at), f.dir(face));
-        let yaw = toward.x.atan2(toward.y);
+        let yaw = toward.x.atan2(toward.y) + if along { FRAC_PI_2 } else { 0.0 };
         let model = thing.model(rng);
         c.put(layer, &model, Vec3::new(q.x, y, q.y), yaw);
         let corner = c.corner();
@@ -671,8 +768,9 @@ fn stand(c: &mut Chunk, rng: &mut Rng, f: &Frame, layer: usize, thing: Thing, (a
         if let Some(does) = facts.station {
             c.stations.push((does, front));
         }
-        return;
+        return true;
     }
+    false
 }
 
 #[cfg(test)]

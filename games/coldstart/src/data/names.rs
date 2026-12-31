@@ -77,11 +77,12 @@ pub fn place(rng: &mut Rng) -> String {
     format!("{} {}", one(rng, &A), one(rng, &B))
 }
 
-/// A building somebody would climb: what the sign still says.
-pub fn tower(rng: &mut Rng) -> String {
-    const A: [&str; 16] = ["HARGREAVE", "MERIDIAN", "THE ALBION", "PALISADE", "CONTINENTAL", "THE REGENT", "NORTHERN MUTUAL", "ASTORIA", "GILT & SONS", "THE BELVEDERE", "HARBOUR VIEW", "PROVIDENCE", "UNITED COLD", "THE MAJESTIC", "FIRST LIGHT", "ORPHEUM"];
-    const B: [&str; 8] = ["TOWER", "HOUSE", "HOTEL", "BUILDING", "PLAZA", "CENTRE", "HEIGHTS", "EXCHANGE"];
-    format!("{} {}", one(rng, &A), one(rng, &B))
+/// A building somebody would climb: what the sign still says. One either slept there or worked there.
+pub fn tower(rng: &mut Rng, hotel: bool) -> String {
+    const INNS: [&str; 10] = ["THE ALBION", "CONTINENTAL", "THE REGENT", "ASTORIA", "THE BELVEDERE", "HARBOUR VIEW", "THE MAJESTIC", "FIRST LIGHT", "ORPHEUM", "THE EVENING STAR"];
+    const FIRMS: [&str; 10] = ["HARGREAVE", "MERIDIAN", "PALISADE", "NORTHERN MUTUAL", "GILT & SONS", "PROVIDENCE", "UNITED COLD", "CONTINENTAL", "LAST RESERVE", "WARD & WICK"];
+    const B: [&str; 7] = ["TOWER", "HOUSE", "BUILDING", "PLAZA", "CENTRE", "HEIGHTS", "EXCHANGE"];
+    if hotel { format!("{} HOTEL", one(rng, &INNS)) } else { format!("{} {}", one(rng, &FIRMS), one(rng, &B)) }
 }
 
 /// A blade's name.
@@ -101,11 +102,14 @@ pub fn blade(rng: &mut Rng, kind: &str, element: Element, rare: Rare) -> String 
     format!("{before}{kind}{after}")
 }
 
-/// What a business called itself: 0 sold things, 1 fed people, 2 saw to them, 3 saw to cars.
-pub fn business(rng: &mut Rng, sort: usize) -> String {
-    const SHOPS: [&str; 20] = ["ODDS & SUNDRIES", "THE WARM LAMP CO", "HALF PRICE SUN", "BUTTONS", "PENNY & DAUGHTERS", "RADIO RENTALS", "SECOND FACES", "EVERYTHING MUST GO", "UMBRELLAS ETC", "THE CLOCK MENDER", "BLANKET WORLD", "FRESH TODAY", "TOYS", "HATS", "GOOD SHOES", "LIGHT & SONS", "PARTS FOR PEOPLE", "THE PAPER SHOP", "NIGHT CHEMIST", "OPEN LATE"];
-    const DINERS: [&str; 10] = ["SUNNY SIDE UP", "THE LAST CUP", "EGGS ALL DAY", "PATTY'S", "BLUE PLATE", "THE KETTLE", "NOODLES", "PIE", "GOOD MORNING", "TABLE FOR TWO"];
-    const CLINICS: [&str; 6] = ["MEMORY CLINIC", "CARRY ON CENTRE", "SECOND SPRING", "TRANSFERS & CARE", "THE KIND HANDS", "NEW BODY NEW YOU"];
-    const GARAGES: [&str; 6] = ["TYRES", "BEN'S GARAGE", "WE FIX ANYTHING", "OIL CHANGE", "THE PIT STOP", "MOTORS"];
-    one(rng, match sort { 0 => &SHOPS[..], 1 => &DINERS[..], 2 => &CLINICS[..], _ => &GARAGES[..] }).to_string()
+/// What a business called itself: 0 sold things, 1 fed people, 2 saw to them, 3 saw to cars. `nth` counts
+/// the lots of a town, so that no two next to each other have the same name.
+pub fn business(nth: i32, sort: usize) -> String {
+    const SHOPS: [&str; 37] = ["ODDS & SUNDRIES", "THE WARM LAMP CO", "HALF PRICE SUN", "BUTTONS", "PENNY & DAUGHTERS", "RADIO RENTALS", "SECOND FACES", "EVERYTHING MUST GO", "UMBRELLAS ETC", "THE CLOCK MENDER", "BLANKET WORLD", "FRESH TODAY", "TOYS", "HATS", "GOOD SHOES", "LIGHT & SONS", "PARTS FOR PEOPLE", "THE PAPER SHOP", "NIGHT CHEMIST", "OPEN LATE",
+        "CANDLES BY WEIGHT", "THE KEY CUTTER", "BATTERIES", "WOOL", "FRAMES & GLASS", "TWICE LOVED", "THE CORNER SHOP", "PIANOS TUNED", "MAPS", "ALARM CLOCKS", "THE GLOVE BOX", "DRY GOODS", "LAMPSHADES", "BOOKS, MOSTLY", "THE TIN SHELF", "WINTER COATS", "SPARE EYES"];
+    const DINERS: [&str; 19] = ["SUNNY SIDE UP", "THE LAST CUP", "EGGS ALL DAY", "PATTY'S", "BLUE PLATE", "THE KETTLE", "NOODLES", "PIE", "GOOD MORNING", "TABLE FOR TWO", "SOUP", "THE WARM SPOON", "PANCAKES", "SIT DOWN", "THE BISCUIT TIN", "SECOND HELPING", "COFFEE", "OPEN KITCHEN", "ONE MORE BITE"];
+    const CLINICS: [&str; 13] = ["MEMORY CLINIC", "CARRY ON CENTRE", "SECOND SPRING", "TRANSFERS & CARE", "THE KIND HANDS", "NEW BODY NEW YOU", "THE WAITING ROOM", "STILL YOU", "GENTLE EXIT", "HEARTS & HINGES", "WAKE UP WARM", "THE QUIET WARD", "CORE & FAMILY"];
+    const GARAGES: [&str; 13] = ["TYRES", "BEN'S GARAGE", "WE FIX ANYTHING", "OIL CHANGE", "THE PIT STOP", "MOTORS", "BRAKES", "NO JOB TOO SMALL", "PUSH START", "THE SPANNER", "DENTS OUT", "SPARE WHEEL", "RUNS LIKE NEW"];
+    let all = match sort { 0 => &SHOPS[..], 1 => &DINERS[..], 2 => &CLINICS[..], _ => &GARAGES[..] };
+    all[nth.rem_euclid(all.len() as i32) as usize].to_string()
 }

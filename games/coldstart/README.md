@@ -161,6 +161,9 @@ The places to find are each a line in `src/data/finds.rs` (where, how much room,
 gives), a scene in `src/sim/sights.rs`, and, if something of it moves, a few lines in `src/client/finds.rs`.
 `tests/places.rs` goes to all of them, touches them, and comes away again; with
 `cargo test -p coldstart --test places where_they -- --ignored --nocapture` it lists where one of each is.
+`tests/sane.rs` goes over made land for what makes no sense: what floats, what stands in the road, houses
+without a bed, lamps with nothing that shines, rooms and boxes nobody gets to. Go over more of it with
+`cargo test -p coldstart --test sane what_makes -- --ignored --nocapture` after changing how land is made.
 `tests/strolls.rs` walks 288 km and measures how far one goes before something new shows.
 
 `tests/edges.rs` does all of them wrong: walks off, falls down, sleeps, leaves the world, shoots, burns and

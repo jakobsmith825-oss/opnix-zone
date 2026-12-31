@@ -92,6 +92,9 @@ fn find(rng: &mut Rng, kind: Holds, house: House, level: u8, least: Rare, luck: 
         Cupboard => { give(rng, S::Tin, 1.0, 2.0, 0.6); give(rng, S::Grain, 1.0, 2.0, 0.35); give(rng, S::Chems, 1.0, 2.0, 0.4); give(rng, S::Battery, 1.0, 1.0, 0.2) }
         Drawers => { give(rng, S::Cloth, 1.0, 2.0, 0.5); give(rng, S::Token, 3.0, 12.0, 0.6); give(rng, S::Light, 6.0, 16.0, 0.35); give(rng, S::Battery, 1.0, 1.0, 0.2) }
         Wardrobe => { give(rng, S::Cloth, 2.0, 5.0, 0.9); give(rng, S::Token, 2.0, 8.0, 0.3) }
+        // On a shelf is what the house was for.
+        Shelf if matches!(house, House::Shop | House::Diner | House::Flats | House::Hotel) => { give(rng, S::Tin, 1.0, 2.0, 0.5); give(rng, S::Grain, 1.0, 2.0, 0.4); give(rng, S::Cloth, 1.0, 2.0, 0.3); give(rng, S::Wire, 1.0, 2.0, 0.3); give(rng, S::Battery, 1.0, 1.0, 0.2) }
+        Shelf if house == House::Clinic => { give(rng, S::Patch, 1.0, 1.0, 0.4); give(rng, S::Cloth, 1.0, 3.0, 0.5); give(rng, S::Chems, 1.0, 2.0, 0.4) }
         Shelf => { give(rng, S::Scrap, 2.0, 5.0, 0.5); give(rng, S::Wire, 1.0, 2.0, 0.4); give(rng, S::Tin, 1.0, 1.0, 0.3); give(rng, S::Grain, 1.0, 2.0, 0.2) }
         Locker => { give(rng, S::Light, 10.0, 24.0, 0.5); give(rng, S::Heavy, 6.0, 16.0, 0.4); give(rng, S::Shell, 3.0, 8.0, 0.4); give(rng, S::Patch, 1.0, 1.0, 0.35) }
         Crate => { give(rng, S::Wood, 3.0, 6.0, 0.6); give(rng, S::Scrap, 3.0, 8.0, 0.6); give(rng, S::Parts, 1.0, 2.0, 0.25); give(rng, S::Shell, 3.0, 8.0, 0.3); give(rng, S::Pipebomb, 1.0, 1.0, 0.12) }
@@ -101,12 +104,15 @@ fn find(rng: &mut Rng, kind: Holds, house: House, level: u8, least: Rare, luck: 
         Safe => { give(rng, S::Token, 40.0, 110.0, 1.0); give(rng, S::Cell, 12.0, 30.0, 0.5) }
         Bin => { give(rng, S::Scrap, 1.0, 4.0, 0.7); give(rng, S::Cloth, 1.0, 2.0, 0.4); give(rng, S::Shroom, 1.0, 2.0, 0.3) }
         Trunk => { give(rng, S::Fuel, 2.0, 7.0, 0.6); give(rng, S::Parts, 1.0, 2.0, 0.6); give(rng, S::Flare, 1.0, 2.0, 0.4); give(rng, S::Heavy, 6.0, 14.0, 0.3) }
+        Bag => { give(rng, S::Cloth, 1.0, 4.0, 0.8); give(rng, S::Token, 3.0, 12.0, 0.5); give(rng, S::Tin, 1.0, 1.0, 0.4); give(rng, S::Patch, 1.0, 1.0, 0.2); give(rng, S::Light, 6.0, 14.0, 0.2) }
+        Pump => { give(rng, S::Fuel, 4.0, 10.0, 0.85) }
         Rack => { give(rng, S::Light, 14.0, 30.0, 0.6); give(rng, S::Heavy, 10.0, 24.0, 0.6); give(rng, S::Shell, 5.0, 12.0, 0.6); give(rng, S::Cell, 10.0, 24.0, 0.4) }
         Prize => { give(rng, S::Token, 60.0, 140.0, 1.0); give(rng, S::Surge, 1.0, 2.0, 0.8); give(rng, S::Rocket, 1.0, 3.0, 0.5); give(rng, S::Heavy, 14.0, 30.0, 0.8); give(rng, S::Pipebomb, 1.0, 2.0, 0.6) }
     }
-    let _ = house;
     // And something that is not like any other.
-    let things = match kind { Prize => 4, Rack => 1 + usize::from(rng.chance(0.4)), Safe => 1, Locker | Crate => usize::from(rng.chance(0.22)), Wardrobe | Toolbox | Trunk => usize::from(rng.chance(0.13)), _ => usize::from(rng.chance(0.045)) };
+    let things = match kind { Prize => 4, Rack => 1 + usize::from(rng.chance(0.4)), Safe => 1, Locker | Crate => usize::from(rng.chance(0.22)), Wardrobe | Toolbox | Trunk | Bag => usize::from(rng.chance(0.13)),
+        // Nobody keeps a gun with the milk.
+        Fridge | Cabinet | Pump => 0, _ => usize::from(rng.chance(0.045)) };
     for i in 0..things {
         let better = if i == 0 { least } else { Rare::Plain };
         let item = thing(rng, level, luck * (1.0 + l * 0.035), better, match kind { Wardrobe => Some(2), Toolbox => Some(1), Rack => Some(0), _ => None });
