@@ -36,7 +36,7 @@ pub const GRAVITY: f32 = 15.0;
 /// The share of it that is left for those who float.
 const FLOATS: f32 = 0.22;
 pub const EYE: f32 = 1.68;
-const EYE_LOW: f32 = 1.05;
+pub(super) const EYE_LOW: f32 = 1.05;
 pub const TALL: f32 = 1.78;
 const TALL_LOW: f32 = 1.2;
 pub const WIDE: f32 = 0.3;
@@ -60,6 +60,8 @@ const BREATH_WAITS: f32 = 0.55;
 /// Seconds somebody lies there before it is over, with friends about and without.
 pub const BLEED: f32 = 45.0;
 const BLEED_ALONE: f32 = 6.0;
+/// What an engine that runs near by gives back.
+const POWER_A_SECOND: f32 = 0.2;
 /// What a whole day of being up and about takes from a charge of 100.
 const CHARGE_A_SECOND: f32 = 100.0 / 1500.0;
 /// And the cold, out in it at night with nothing on.
@@ -245,6 +247,8 @@ pub struct Hero {
     pub borne: Vec2,
     /// A cabin of the big wheel, and for how long.
     pub rides: Option<(u8, f32)>,
+    /// The two ends of the rope one goes down, when it is that.
+    pub rope: [Vec3; 2],
     /// What they do for the others to see.
     pub emote: Option<super::game::Emote>,
     pub resting: bool,
@@ -256,6 +260,8 @@ pub struct Hero {
     pub roofed: bool,
     pub lit: f32,
     pub fire_near: bool,
+    /// An engine runs near enough to be plugged into.
+    pub power_near: bool,
     /// Climbs of the aim still to be handed to the eye: pitch and yaw, in radians.
     pub kick: Vec2,
     pub shake: f32,
@@ -288,7 +294,7 @@ impl Hero {
         let blade = BladeSeed { seed: 7, kind: BladeKind::Pipe, rare: Rare::Plain, level: 1 }.build();
         let mut h = Self {
             life, at, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: true, crouch: false, run: false, now: Do::Stand, t: 0.0, asked: [9.0; 5], next: 0, idle: 9.0, answer: 0.0, block: None, light_for: 0.0, arms: Arms::default(), built: [None, None], blade, plate: None, core: None,
-            guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, borne: Vec2::ZERO, rides: None, emote: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
+            guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, borne: Vec2::ZERO, rides: None, rope: [Vec3::ZERO; 2], emote: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, power_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
             mending: 0.0, ills: [0.0; 5], hold: 0.0, since_hurt: 9.0, thrown_wait: 0.0, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false, quick: 1.0,
         };
         h.dress();
@@ -665,10 +671,13 @@ impl Game {
         let wall_warm = self.home_warmth();
         let resting = self.hero.resting;
         let insulated = 1.0 / (1.0 + self.hero.perk(Perk::Insulated));
+        // On a bike there is only wind.
+        let sheltered = self.my_car().is_some_and(|c| c.kind != super::chunk::CarKind::Bike);
         let h = &mut self.hero;
         let l = &mut h.life;
         let slow = if resting { 0.5 } else { 1.0 };
-        l.charge = (l.charge - CHARGE_A_SECOND * dt * slow).max(0.0);
+        let plugged = if h.power_near { POWER_A_SECOND } else { 0.0 };
+        l.charge = (l.charge + (plugged - CHARGE_A_SECOND * slow) * dt).clamp(0.0, 100.0);
         let coat = h.plate.as_ref().map_or(0.0, |p| p.warm);
         let warm = h.fire_near;
         if warm {
@@ -676,7 +685,7 @@ impl Game {
         } else {
             let out = if h.roofed { 0.28 * (1.0 - 0.7 * h.shelter) / wall_warm } else { 1.0 };
             let night = if curfew { 1.0 } else { 0.5 } * if snow { 1.7 } else { 1.0 };
-            let ride = if h.seat.is_some() { 0.35 } else { 1.0 };
+            let ride = if sheltered { 0.35 } else { 1.0 };
             l.warmth = (l.warmth - COLD_A_SECOND * dt * out * night * ride * (1.0 - coat) * insulated).max(0.0);
         }
         l.cheer = (l.cheer - dt).max(0.0);

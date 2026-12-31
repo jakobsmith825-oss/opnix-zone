@@ -2,7 +2,7 @@
 //! `OZ_SCRIPT="wait 1; key Enter; shot title" OZ_SHOTS=dir reflex`. One frame is a thirtieth of
 //! a second here however long it takes to draw. A game adds words of its own with [`Words`].
 
-use crate::{easel::Easel, options, room::Room, save::Settings, shell::Shell};
+use crate::{easel::Easel, film::Film, options, room::Room, save::Settings, shell::Shell};
 use bevy::{
     input::{
         InputSystems,
@@ -43,6 +43,7 @@ pub fn install(app: &mut App) {
     // (Nobody is looking at the window, but the frames still have to come.)
     app.insert_resource(bevy::winit::WinitSettings { focused_mode: bevy::winit::UpdateMode::Continuous, unfocused_mode: bevy::winit::UpdateMode::Continuous });
     let step = if std::env::var_os("OZ_REAL").is_some() { TimeUpdateStrategy::Automatic } else { TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 30.0)) };
+    crate::film::install(app);
     app.insert_resource(Script { steps, wait: 5, held: Vec::new(), buttons: Vec::new(), lift: Vec::new(), glide: (Vec2::ZERO, 0), dir, monkey: (0, 1), pad: None, bench: None })
         .insert_resource(step)
         .add_systems(PreUpdate, play.after(InputSystems).before(crate::controls::read).before(bevy::ui::UiSystems::Focus));
@@ -54,11 +55,16 @@ fn play(world: &mut World) {
 
 fn step(world: &mut World, script: &mut Script) {
     // Drawing is most of the work, and long waits have nobody to look at them.
-    let draw = script.wait < 8 || script.bench.is_some();
+    let filming = world.resource::<Film>().rolling();
+    let draw = script.wait < 8 || script.bench.is_some() || filming;
     for mut camera in world.query::<&mut Camera>().iter_mut(world) {
         if camera.is_active != draw {
             camera.is_active = draw;
         }
+    }
+    if filming {
+        world.resource_scope(|world, mut film: Mut<Film>| film.frame(&mut world.commands()));
+        world.flush();
     }
     // What was pressed comes up again.
     for i in (0..script.held.len()).rev() {
@@ -223,6 +229,15 @@ fn step(world: &mut World, script: &mut Script) {
             });
             script.wait = 4;
         }
+        "film" => world.resource_mut::<Film>().roll(&script.dir, word(1)),
+        "cut" => {
+            world.resource_mut::<Film>().cut();
+            script.wait = 4;
+        }
+        // `caption 90 GET READY / NOW`: how large, and one or more lines of words.
+        "caption" => world.resource_mut::<Film>().say(step.get(2..).unwrap_or_default().join(" "), number(1)),
+        // `slow 0.3`: time in the game goes that much slower.
+        "slow" => world.resource_mut::<Time<Virtual>>().set_relative_speed(number(1).clamp(0.02, 8.0)),
         other => match world.resource::<Words>().0.iter().find(|w| w.0 == other).map(|w| w.1) {
             Some(f) => {
                 let numbers: Vec<f32> = (1..step.len()).map(number).collect();

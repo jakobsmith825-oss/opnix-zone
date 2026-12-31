@@ -63,11 +63,11 @@ const TRAIN_BLOWS: u64 = 60 * 8;
 /// What can be worn out, in the order it is kept.
 pub const PARTS: [&str; 4] = ["ENGINE", "TYRES", "BATTERY", "BODY"];
 const ENGINE: usize = 0;
-const TYRES: usize = 1;
-const BATTERY: usize = 2;
-const BODY: usize = 3;
+pub(super) const TYRES: usize = 1;
+pub(super) const BATTERY: usize = 2;
+pub(super) const BODY: usize = 3;
 /// Below this it does not start.
-const DEAD: f32 = 0.08;
+pub(super) const DEAD: f32 = 0.08;
 const DRINKS: f32 = 0.034;
 const GRAVITY: f32 = 15.0;
 /// How stiff the springs are, how soon they come to rest, and how far they give.
@@ -434,8 +434,14 @@ impl Game {
             if ice { self.on_ice(c, mine, dt) } else { self.director.ice.remove(&c.id); }
             if mine {
                 let pace = c.pace().abs();
-                c.honks = input.horn;
+                c.honks = input.horn && c.parts[BATTERY] > DEAD;
+                if input.horn && !c.honks && !self.honked.contains_key(&c.id) {
+                    self.honked.insert(c.id, self.steps + HONK_STEPS * 3);
+                    self.news.push(News::Toast("THE BATTERY IS FLAT".into()));
+                    self.news.push(News::Cue(Cue::Click));
+                }
                 if input.lamp { c.lamps = !c.lamps; self.news.push(News::Cue(Cue::Click)) }
+                c.lamps &= c.parts[BATTERY] > DEAD;
                 if c.runs() {
                     let less = (1.0 - 0.022 * engines) * (1.0 - 0.35 * roadie.min(1.0));
                     c.fuel = (c.fuel - (0.12 + gas) * DRINKS * c.kind.facts().tank / 40.0 * less * dt).max(0.0);
@@ -444,7 +450,7 @@ impl Game {
                 }
                 self.hero.life.driven += pace * dt;
                 if self.steps.is_multiple_of(60) && pace > 3.0 { self.learn(Skill::Engines, pace * 0.012) }
-                self.make_noise(if c.runs() { 24.0 + pace * 0.9 + gas * 8.0 } else { 4.0 } + if input.horn { 45.0 } else { 0.0 });
+                self.make_noise(if c.runs() { 24.0 + pace * 0.9 + gas * 8.0 } else { 4.0 } + if c.honks { 45.0 } else { 0.0 });
                 if hard > 4.5 {
                     self.news.push(News::Crash(hard));
                     self.hero.shake = self.hero.shake.max((hard * 0.05).min(0.9));
@@ -461,6 +467,7 @@ impl Game {
         }
         cars.append(&mut self.cars);
         self.cars = cars;
+        if self.steps.is_multiple_of(super::cover::LAMPS_EVERY) { self.lamps_drink() }
         for id in gone { self.is_lost(id) }
         for (car, vel) in shoves { self.ask(Ask::Shove { car, vel }) }
         if self.hero.seat.is_some() { self.ride() }
@@ -611,7 +618,7 @@ impl Game {
             if seat == 0 && let Some((runs, wrong, _)) = runs {
                 self.cue(if runs { Cue::Start } else { Cue::Stall });
                 if let Some(w) = wrong { self.toast(w) }
-                if let Some(c) = self.cars.iter_mut().find(|c| c.id == id) { c.lamps = true }
+                if let Some(c) = self.cars.iter_mut().find(|c| c.id == id) { c.lamps = c.parts[BATTERY] > DEAD }
             }
         }
     }

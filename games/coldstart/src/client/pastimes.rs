@@ -319,14 +319,13 @@ pub fn today(c: &mut Canvas, g: &Game, right: i32, y: i32, whole: bool) -> i32 {
     let all = g.todays();
     let done = all.iter().filter(|d| d.2 >= d.1).count();
     let streak = if g.today.day == g.day() + 1 { g.today.streak } else { 0 };
-    c.right(right, y, 1, if done == 3 { GOOD } else { AMBER }, &format!("TODAY  {done} OF 3{}", if streak > 0 { format!("   {streak} IN A ROW") } else { String::new() }));
-    let mut y = y + 11;
+    let mut lines = vec![(if done == 3 { GOOD } else { AMBER }, format!("TODAY  {done} OF 3{}", if streak > 0 { format!("   {streak} IN A ROW") } else { String::new() }))];
     for (what, many, n) in all.iter().filter(|d| whole || d.2 < d.1) {
         let words = what.words(*many);
-        c.right(right, y, 1, if n >= many { GOOD } else { DIM }, &if n >= many { format!("{words}   DONE") } else if *many > 1 { format!("{words}   {n}") } else { words });
-        y += 11;
+        lines.push((if n >= many { GOOD } else { DIM }, if n >= many { format!("{words}   DONE") } else if *many > 1 { format!("{words}   {n}") } else { words }));
     }
-    y + 5
+    super::hud::beside(c, right, y, &lines);
+    y + lines.len() as i32 * 10 + 7
 }
 
 /// The wheel of words, or that of gestures.
