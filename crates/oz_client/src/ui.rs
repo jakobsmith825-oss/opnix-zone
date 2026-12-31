@@ -164,6 +164,7 @@ pub enum Setting {
     MinimapSize,
     MinimapZoom,
     MinimapHeading,
+    Compass,
     ReducedDebris,
     Undergrowth,
     Crosshair,
@@ -207,6 +208,8 @@ pub enum Act {
     Order(PlayerCommand),
     Place(u16),
     Page(usize),
+    /// Battlefield, while down: back into it, at the place that is chosen.
+    DeployNow,
     Weapon(i32),
     // Loadout: which field (0 primary, 1 secondary, 2 perk, 3 gear) and the step.
     Class(u8, i32),
@@ -324,6 +327,7 @@ impl Setting {
             Setting::MarkerPalette => "BLUE / GOLD IS EASIER TO TELL APART FOR COLOR-BLIND PLAYERS.",
             Setting::Crosshair => "COLOR OF THE CROSSHAIR.",
             Setting::MinimapSize | Setting::MinimapZoom => "THE MAP IN THE CORNER.",
+            Setting::Compass => "ON A BATTLEFIELD: WHERE YOU LOOK, YOUR FRIENDS BY NAME AND WHAT THEY CALL OUT.",
             Setting::MinimapHeading => "THE MAP TURNS WITH YOU, OR KEEPS NORTH UP.",
             Setting::ViewArms => "SHOWS YOUR HANDS AND ARMS HOLDING THE GUN, OR JUST THE GUN.",
             Setting::ShowControls => "THE KEYS, LISTED AT THE START OF A MATCH. F2 HIDES THEM IN PLAY.",
@@ -768,7 +772,7 @@ pub fn flat_button(parent: &mut ChildSpawnerCommands, order: &mut Order, act: Ac
 
 /// A place on a map, centred on (`left`, `top`): a small box with a word in it. With an action it
 /// is a button for the mouse (the same choice is in a list for everyone else).
-pub fn map_button(parent: &mut ChildSpawnerCommands, left: Val, top: Val, word: &str, color: Color, chosen: bool, act: Option<Act>) {
+pub fn map_button(parent: &mut ChildSpawnerCommands, left: Val, top: Val, word: &str, color: Color, chosen: bool, act: Option<Act>) -> Entity {
     let wide = 16.0 + 9.0 * word.len().saturating_sub(1) as f32;
     let mut e = parent.spawn((
         Node {
@@ -790,6 +794,7 @@ pub fn map_button(parent: &mut ChildSpawnerCommands, left: Val, top: Val, word: 
     if let Some(act) = act {
         e.insert((Button, Clickable { act, left: None, order: NO_FOCUS }));
     }
+    e.id()
 }
 
 /// The one button a screen is really for: larger, and lit even when the cursor is elsewhere.
@@ -932,7 +937,7 @@ fn interact(
     let rank = |order: u32| orders.binary_search(&order).unwrap_or(0);
     let mut before = focus.0.min(orders.len() - 1);
     if let Some(wanted) = request.0.clone()
-        && let Some((_, clickable, ..)) = buttons.iter().find(|(_, clickable, ..)| clickable.act == wanted)
+        && let Some((_, clickable, ..)) = buttons.iter().find(|(_, clickable, ..)| clickable.act == wanted && clickable.order != NO_FOCUS)
     {
         before = rank(clickable.order);
         if editing.0.is_some() && focused.0.as_ref() == Some(&clickable.act) {
@@ -1136,6 +1141,21 @@ fn interact(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_on_a_map_does_not_take_the_cursor_from_its_row() {
+        let mut app = app();
+        let mut order = Order::default();
+        app.world_mut().commands().spawn(Node::default()).with_children(|sheet| {
+            map_button(sheet, Val::ZERO, Val::ZERO, "A", TEXT, false, Some(Act::Host));
+            button(sheet, &mut order, "BACK", Act::Back);
+            button(sheet, &mut order, "HOST", Act::Host);
+        });
+        app.update();
+        app.world_mut().resource_mut::<FocusRequest>().0 = Some(Act::Host);
+        press(&mut app, UiNav::default());
+        assert_eq!(app.world().resource::<Focused>().0, Some(Act::Host));
+    }
 
     #[test]
     fn everything_written_can_be_read() {
