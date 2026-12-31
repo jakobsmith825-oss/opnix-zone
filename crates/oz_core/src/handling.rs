@@ -205,6 +205,11 @@ impl Holds {
     }
 }
 
+/// Whether a hand over the top of it pulls it back: a pistol, but no revolver.
+pub fn has_slide(def: &WeaponDef) -> bool {
+    def.class == GunClass::Pistol && def.frame.is_none_or(|f| f.mag != MagShape::Cylinder)
+}
+
 /// The pieces of a gun that move by themselves: what stands still, the magazine, the action, and the barrels
 /// of one that [`breaks_open`].
 pub fn pieces(def: &WeaponDef, model: &BlockModel) -> [BlockModel; 4] {
@@ -343,7 +348,7 @@ pub fn works(def: &WeaponDef, reload: Option<f32>, empty: bool, cycle: f32) -> W
                     w.mag = (away + Vec3::X * 0.06) * (1.0 - rise);
                 }
                 w.dip -= 0.05 * bump(p, 0.68, 0.78);
-                if empty {
+                if empty && (def.class != GunClass::Pistol || has_slide(def)) {
                     w.slide = Vec3::Z * if def.class == GunClass::Pistol { 0.06 } else { 0.10 } * bump(p, 0.80, 0.95);
                 }
             }
@@ -403,7 +408,7 @@ pub fn left_hand(def: &WeaponDef, holds: &Holds, w: &Works, reload: Option<f32>,
     }
     let on = holds.mag.moved(w.mag);
     // A slide is pulled back by the left hand; everything else has its handle where the right one gets at it.
-    let racks = empty && def.class == GunClass::Pistol;
+    let racks = empty && has_slide(def);
     if p < 0.08 {
         between(home, on, 0.0, 0.08)
     } else if p < MAG_IN + 0.06 {

@@ -22,6 +22,16 @@ const CHARM_IN_HAND: f32 = 1.5;
 /// One with its action in its butt is close in, and the butt goes past the ribs.
 const HIP: Vec3 = Vec3::new(0.20, -0.168, -0.465);
 const HIP_SHORT: Vec3 = Vec3::new(0.215, -0.15, -0.33);
+/// Where the left one is for a hand that comes over the top, and how quickly it gets there.
+const ELBOW_OVER: Vec3 = Vec3::new(-0.62, -0.24, -0.12);
+const ELBOW_QUICK: f32 = 16.0;
+/// How far a gun comes up and to the middle while it is loaded, so that one sees what the hands do; and how
+/// much of its roll it has the other way for the hand at the magazine.
+const LOADED: Vec3 = Vec3::new(-0.12, 0.095, -0.05);
+const LOADED_SHORT: Vec3 = Vec3::new(-0.12, 0.10, -0.24);
+const TO_THE_LEFT: f32 = 0.75;
+/// The shares of a reload between which it is turned over to its handle.
+const TURNS_OVER: [f32; 2] = [0.71, 0.80];
 /// Where the elbows are, as the eye sees them: close to the ribs, at the hip and with the gun at the eye.
 const ELBOW_R: [Vec3; 2] = [Vec3::new(0.33, -0.45, 0.05), Vec3::new(0.17, -0.46, 0.04)];
 const ELBOW_L: [Vec3; 2] = [Vec3::new(-0.20, -0.50, 0.05), Vec3::new(-0.16, -0.46, -0.06)];
@@ -58,6 +68,8 @@ pub struct Feel {
     case: bool,
     /// How far the gun is drawn in from a wall.
     tuck: f32,
+    /// How far the left elbow is out to the side.
+    aside: f32,
     bob: f32,
     stride: f32,
     /// What lags behind the head, sideways and up; what a landing, a sidestep and a jump do.
@@ -310,7 +322,10 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
         f.shots = h.arms.shots;
     }
     if let Some((cycle, recoil)) = play.film.fired { (f.kick.cycle, f.kick.recoil, f.case) = (cycle, recoil, false) }
+    let tune: Vec<f32> = std::env::var("TUNE").unwrap_or_default().split(',').filter_map(|v| v.parse().ok()).collect();
+    let tuned = |n: usize, v: Vec3| if tune.len() > n + 2 { Vec3::new(tune[n], tune[n + 1], tune[n + 2]) } else { v };
     let aimed = handling::aimed(&sight, on.relief);
+    let short = def.frame.is_some_and(|f| f.layout == GunLayout::Bullpup);
     let sprint = play.runs * idle;
     let settled = sway * (1.0 - 0.8 * aim);
     // Coming up: quick at first, a little past the mark, and settled.
@@ -322,7 +337,12 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     let load = h.arms.reload.map(|t| ((t + play.between * super::STEP) / gun.stats.reload.max(0.1)).clamp(0.0, 1.0));
     let single = def.reload_style == ReloadStyle::Single;
     let w = handling::works(def, load, h.arms.empty, f.kick.cycle);
-    let round = Vec4::new(w.reload_pose, w.tilt, w.dip, w.roll);
+    // While the left hand is at the magazine its side of the gun is turned to it, and to the eye; then the
+    // side with the handle, if there is one to pull.
+    let handle = h.arms.empty && !single && def.class != GunClass::Pistol && !handling::breaks_open(def) && !def.shoulder_fired();
+    let over = load.filter(|_| handle).map_or(0.0, |p| smooth((p - TURNS_OVER[0]) / (TURNS_OVER[1] - TURNS_OVER[0])));
+    let turned = if load.is_some() { (-tuned(12, Vec3::splat(TO_THE_LEFT)).x).lerp(1.0, over) } else { 1.0 };
+    let round = Vec4::new(w.reload_pose, w.tilt, w.dip, w.roll * turned);
     // One that is loaded round by round is brought round once for all of them.
     f.round = if single { f.round + (round - f.round) * (1.0 - (-COMES_ROUND * dt).exp()) } else { round };
     let [tip, tilts, dips, rolls] = f.round.to_array();
@@ -334,15 +354,13 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
     let steady = 1.0 - AIMED_STEADY * aim;
     // Back into the shoulder, but never into the eye.
     let back = (f.kick.recoil.min(3.0) * 0.07 * steady).min(0.21 + (on.relief - NEAR_CLEAR - 0.21).min(0.0) * aim).max(0.0);
-    let tune: Vec<f32> = std::env::var("TUNE").unwrap_or_default().split(',').filter_map(|v| v.parse().ok()).collect();
-    let tuned = |n: usize, v: Vec3| if tune.len() > n + 2 { Vec3::new(tune[n], tune[n + 1], tune[n + 2]) } else { v };
-    let at = (if def.shoulder_fired() { SHOULDER } else { tuned(0, if def.frame.is_some_and(|f| f.layout == GunLayout::Bullpup) { HIP_SHORT } else { HIP }) }).lerp(aimed.at, aim) + breath + lower
+    let at = (if def.shoulder_fired() { SHOULDER } else { tuned(0, if short { HIP_SHORT } else { HIP }) }).lerp(aimed.at, aim) + breath + lower
         + Vec3::new(
             f.bob.sin() * (0.012 + 0.014 * sprint) * steps + settled.x * 0.5 + 0.04 * sprint - tilt * 0.012 * idle + f.kick.side * steady,
             ((f.bob * 2.0).cos() * 0.008 - f.bob.cos().abs() * 0.007 * (1.0 + sprint)) * steps - drawn * 0.3 - land * 0.05 - float * 0.03 * idle - settled.y * 0.5 - 0.06 * sprint - dips,
             back + 0.04 * sprint,
         )
-        + Vec3::new(-0.10, 0.025, -0.06) * tip + Vec3::new(0.03, -0.1, 0.26) * tuck;
+        + tuned(9, if short { LOADED_SHORT } else { LOADED }) * tip + Vec3::new(0.03, -0.1, 0.26) * tuck;
     let rotation = Quat::from_rotation_y(0.55 * sprint + f.kick.side * 2.0 * steady + gait.y - settled.x * 0.7)
         * Quat::from_rotation_x(f.kick.recoil * 0.075 * steady + tilts - 0.9 * drawn - 0.35 * sprint + 0.85 * tuck + gait.x + settled.y * 0.7 + float * 0.05 * idle - land * 0.06)
         * Quat::from_rotation_z(rolls + settled.x * 1.6 + 0.25 * sprint + f.kick.roll * steady + gait.z - tilt * 0.045 * idle + 0.35 * drawn + (now * 0.7).sin() * 0.012 * idle)
@@ -398,7 +416,10 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
         _ => wants,
     };
     f.left = Some(left);
-    arm_on(easel, meshes, root, cloth, 0, &left, Vec3::ZERO, t, elbow([tuned(3, ELBOW_L[0]), ELBOW_L[1]]));
+    // A hand that comes over the top of a gun comes from the side, not through what one looks at.
+    f.aside += (f32::from(u8::from(wants.grasp == Grasp::Over)) - f.aside) * (1.0 - (-ELBOW_QUICK * dt).exp());
+    let ribs = elbow([tuned(3, ELBOW_L[0]), ELBOW_L[1]]).lerp(ELBOW_OVER, f.aside);
+    arm_on(easel, meshes, root, cloth, 0, &left, Vec3::ZERO, t, ribs);
 }
 
 /// How far the action of a gun that is worked by hand has yet to go when the case flies out of it.
