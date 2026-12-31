@@ -852,7 +852,13 @@ fn car(game: &Game, rolling: &super::glide::Rolling, easel: &mut Easel, meshes: 
         // Two beams that cross the road far ahead, and a little of it spilt on what is near.
         let (mid, aside) = vehicles::lamps_at(c.kind);
         let steer = if bike { riders::lamps_turn(c, rolling) } else { Quat::IDENTITY };
-        for s in [-1.0, 1.0] {
+        for (n, s) in [-1.0, 1.0].into_iter().enumerate() {
+            // The glass of it burns: light comes from something.
+            if n == 0 || !bike {
+                let own = mid + Vec3::new(aside * s, 0.0, -0.012);
+                let own = if bike { vehicles::FORK_AT + steer * (own - vehicles::FORK_AT) } else { own };
+                easel.light(meshes, key(("lamp", c.id, n)), key(("cube", Paint::Glow)), root * Transform::from_translation(own).with_rotation(steer).with_scale(LAMP_GLASS), cube(Paint::Glow));
+            }
             beams.push(Beam { at: root.transform_point(mid + Vec3::new(aside * s, BEAM_HIGH - mid.y, 0.0)), turn: turned * steer * Quat::from_rotation_y(-s * BEAM_ASIDE) * Quat::from_rotation_x(-BEAM_DOWN), mine });
         }
         shines.push(Shine { at: root.transform_point(mid + Vec3::new(0.0, -0.15, -1.2)), rgb: [1.0, 0.86, 0.62], power: 0.05, reach: 7.0 });
@@ -875,6 +881,8 @@ fn car(game: &Game, rolling: &super::glide::Rolling, easel: &mut Easel, meshes: 
 const BEAM_HIGH: f32 = 4.0;
 const BEAM_DOWN: f32 = 0.10;
 const BEAM_ASIDE: f32 = 0.12;
+/// How large what burns in a lamp is.
+const LAMP_GLASS: Vec3 = Vec3::new(0.12, 0.11, 0.012);
 /// How bright the lamp under a roof is: enough to know a face by, and not to take the night out of the windows.
 const CABIN_LAMP: f32 = 0.02;
 

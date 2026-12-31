@@ -341,7 +341,7 @@ pub fn bars(paint: P) -> BlockModel {
         .segment(P::Iron, [-0.19, y - 0.06, 0.0], [0.19, y - 0.06, 0.0], 0.03).bars(P::Iron, [0.18, y - 0.06, 0.0], [bend, y, z], 0.03).bars(P::Rubber, [bend - 0.01, y, z], [end, y, z], RIM * 2.0)
         // Two levers, a dial and a lamp behind a plate.
         .bars(P::Steel, [bend, y - 0.012, z - 0.055], [end - 0.02, y - 0.012, z - 0.075], 0.012).cylinder(P::Glass, [0.0, y - 0.05, 0.02], [0.09, 0.03, 0.09]).rotated([60.0, 0.0, 0.0])
-        .cube(paint, [0.0, y - 0.19, -0.12], [0.22, 0.22, 0.05]).cube(P::Cream, [0.0, y - 0.20, -0.15], [0.15, 0.13, 0.04]).cube(paint, [0.0, 0.73, -0.36], [0.15, 0.03, 0.5])
+        .cube(paint, [0.0, y - 0.19, -0.12], [0.22, 0.22, 0.05]).cube(P::Cream, [0.0, y - BIKE_LAMP.0, -BIKE_LAMP.1], [0.15, 0.13, 0.04]).cube(paint, [0.0, 0.73, -0.36], [0.15, 0.03, 0.5])
 }
 
 /// The wheel one steers with, and what it sits on.
@@ -365,6 +365,8 @@ pub fn pedal(n: usize) -> BlockModel {
     b().cube(P::Iron, [0.0, 0.0, 0.0], [if n == 2 { 0.06 } else { 0.085 }, if n == 2 { 0.17 } else { 0.08 }, 0.014]).segment(P::Dark, [0.0, 0.02, -0.01], [0.0, 0.24, -0.05], 0.018)
 }
 
+/// How far the lamp of a bike is under its bars and before what they turn about.
+const BIKE_LAMP: (f32, f32) = (0.20, 0.15);
 /// Where the lamps of a car are, and how far to each side.
 pub fn lamps_at(kind: CarKind) -> (Vec3, f32) {
     match kind {
@@ -372,7 +374,7 @@ pub fn lamps_at(kind: CarKind) -> (Vec3, f32) {
         CarKind::Pickup => (Vec3::new(0.0, 0.90, -2.45), 0.70),
         CarKind::Van => (Vec3::new(0.0, 0.84, -2.55), 0.72),
         CarKind::Truck => (Vec3::new(0.0, 1.30, -3.56), 0.90),
-        CarKind::Bike => (Vec3::new(0.0, 0.97, -0.63), 0.0),
+        CarKind::Bike => (Vec3::new(0.0, kind.cabin().wheel.mid.y - BIKE_LAMP.0, FORK_AT.z - BIKE_LAMP.1 - 0.03), 0.0),
     }
 }
 
