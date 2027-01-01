@@ -53,6 +53,14 @@ pub fn engine(t: f32) -> f32 {
 pub fn dark(t: f32) -> f32 {
     (1.0 - t / 0.4).max((t - (RIDE_SECONDS - FADE_SECONDS)) / FADE_SECONDS).clamp(0.0, 1.0)
 }
+pub fn words(t: f32) -> &'static str {
+    match t {
+        t if t < COUGHS => "OUT OF THERE",
+        t if t < WALKS => "OF ALL THE VANS IN THE CITY...",
+        _ => "THE REST IS ON FOOT",
+    }
+}
+
 /// The road, and the van on it with somebody who shoots after it: so every ride begins. `ill`: how much it coughs.
 pub fn getaway(easel: &mut Easel, sparks: &mut Sparks, t: f32, z: f32, ill: f32, now: f32, dt: f32) {
     for i in -1..5 {

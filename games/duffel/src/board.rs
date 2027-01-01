@@ -24,8 +24,6 @@ const RED: Vec3 = Vec3::new(1.0, 0.30, 0.22);
 pub const GREEN: Vec3 = Vec3::new(0.35, 1.0, 0.60);
 pub const GOLD: Vec3 = Vec3::new(1.0, 0.78, 0.30);
 const HINT_SECONDS: f32 = 14.0;
-/// So long after a ride, when the name of the district is gone again, one reads what it brought home.
-const SENT_AFTER_SECONDS: f32 = 4.5;
 /// How long one reads what one just chose.
 const PICKS_SECONDS: f32 = 3.0;
 /// How long a hit is marked, and a hurt.
@@ -61,8 +59,6 @@ fn under_minimap(hud: &Hud, q: Vec2) -> bool {
 pub struct Memo {
     /// How long what was chosen is still named.
     picks: f32,
-    /// After a ride between two districts: how long until one reads what it brought home.
-    rode: f32,
     mark: (f32, bool),
     hurt: Vec<(Vec2, f32)>,
     xp: (u32, f32),
@@ -145,18 +141,16 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         for (at, off) in [(At::Top, Vec2::ZERO), (At::Bottom, Vec2::new(0.0, -78.0))] {
             hud.plate(at, off - Vec2::X * 2_000.0, Vec2::new(4_000.0, 78.0), Vec3::ZERO, 1.0, 0.0);
         }
-        m.rode = SENT_AFTER_SECONDS;
+        lean(hud, At::Bottom, Vec2::new(0.0, -52.0), 20.0, PALE, 0.95, ride::words(t), true, 0.5);
+        if r.sent_now > 0 {
+            lean(hud, At::Top, Vec2::new(0.0, 28.0), 18.0, GOLD, 0.95, sent(r.sent_now), true, 0.5);
+        }
         if t > ride::SKIP_AFTER_SECONDS {
             lean(hud, At::BottomRight, Vec2::new(-24.0, -68.0), 14.0, DIM, 0.9, format!("{}  SKIP", prompt(TOUCH)), false, 1.0);
         }
         hud.rise();
         hud.plate(At::Middle, Vec2::splat(-2_000.0), Vec2::splat(4_000.0), Vec3::ZERO, ride::dark(t), 0.0);
         return;
-    }
-    let waited = m.rode > 0.0;
-    m.rode -= dt;
-    if waited && m.rode <= 0.0 && r.sent_now > 0 {
-        hud.toast(sent(r.sent_now), GOLD);
     }
 
     // ---- News -----------------------------------------------------------------------------------
