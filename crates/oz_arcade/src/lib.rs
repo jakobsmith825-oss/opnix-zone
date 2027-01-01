@@ -43,6 +43,8 @@ pub mod sparks;
 pub mod speaker;
 pub mod tiles;
 pub mod ui;
+pub mod weather;
+pub mod wild;
 
 /// What most files of a game want.
 pub mod prelude {

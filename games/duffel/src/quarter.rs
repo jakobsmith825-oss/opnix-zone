@@ -132,11 +132,11 @@ impl Quarter {
     }
     pub fn mood(self) -> Mood {
         match self {
-            Self::Downtown => Mood { name: "dusk", sky: Vec3::ONE, sun: v(1.0, 0.62, 0.42), lux: 5_500.0, fill: 11.0, fog: v(0.10, 0.08, 0.15), fog_far: 210.0 },
-            Self::OldTown => Mood { name: "embers", sky: v(1.25, 0.90, 0.70), sun: v(1.0, 0.52, 0.28), lux: 6_200.0, fill: 11.0, fog: v(0.15, 0.085, 0.07), fog_far: 190.0 },
-            Self::Docks => Mood { name: "harbour", sky: v(0.45, 0.72, 1.0), sun: v(0.58, 0.76, 1.0), lux: 3_900.0, fill: 11.0, fog: v(0.065, 0.10, 0.14), fog_far: 120.0 },
-            Self::Gardens => Mood { name: "late sun", sky: v(1.10, 1.05, 0.95), sun: v(1.0, 0.78, 0.50), lux: 8_200.0, fill: 13.0, fog: v(0.13, 0.12, 0.13), fog_far: 240.0 },
-            Self::Market => Mood { name: "festival", sky: v(1.15, 0.72, 1.05), sun: v(1.0, 0.48, 0.52), lux: 4_800.0, fill: 12.0, fog: v(0.14, 0.065, 0.12), fog_far: 180.0 },
+            Self::Downtown => Mood { name: "dusk", sky: v(0.95, 1.0, 1.10), sun: v(1.0, 0.74, 0.50), lux: 14_500.0, fill: 7.5, fog: v(0.060, 0.135, 0.190), fog_far: 120.0 },
+            Self::OldTown => Mood { name: "embers", sky: v(1.10, 0.96, 0.88), sun: v(1.0, 0.64, 0.36), lux: 15_000.0, fill: 7.5, fog: v(0.125, 0.105, 0.110), fog_far: 120.0 },
+            Self::Docks => Mood { name: "harbour", sky: v(0.86, 0.96, 1.04), sun: v(0.86, 0.92, 1.0), lux: 11_000.0, fill: 8.5, fog: v(0.085, 0.120, 0.140), fog_far: 75.0 },
+            Self::Gardens => Mood { name: "late sun", sky: v(0.95, 1.05, 1.05), sun: v(1.0, 0.80, 0.52), lux: 18_000.0, fill: 9.5, fog: v(0.050, 0.120, 0.160), fog_far: 110.0 },
+            Self::Market => Mood { name: "festival", sky: v(1.02, 0.97, 1.0), sun: v(1.0, 0.72, 0.48), lux: 14_500.0, fill: 7.5, fog: v(0.115, 0.105, 0.145), fog_far: 115.0 },
         }
     }
 }

@@ -4029,13 +4029,45 @@ pub struct SurfaceMaps {
 }
 ```
 
-One generated surface: `detail` and `normal`, each `SIZE * SIZE` RGBA texels, rows first.
+One generated surface: `detail` and `normal`, each square, RGBA texels, rows first.
+
+```rust
+pub fn fbm(u: f32, v: f32, period: i32, octaves: u32, seed: u32) -> f32
+```
+
+Tileable fractal noise, 0..1-ish.
+
+```rust
+pub fn cracks(u: f32, v: f32, period: i32, seed: u32, width: f32) -> f32
+```
+
+Thin wandering lines (cracks, veins): 1 on a line, 0 away from it.
+
+```rust
+pub fn fissures(u: f32, v: f32, period: i32, seed: u32, width: f32) -> f32
+```
+
+Cracks as they break: jagged, and meeting one another. 1 on a line, 0 away from it. `width` is a share of the
+pieces between them, of which there are `period` across the tile.
+
+```rust
+pub fn cells(u: f32, v: f32, period: i32, seed: u32) -> (f32, f32)
+```
+
+Irregular cells, `period` across the tile (wrapping): distance to the nearest edge between
+two (0 on it), and a number for the cell itself.
 
 ```rust
 pub fn generate(surface: Surface) -> SurfaceMaps
 ```
 
 Generates one surface's detail and normal maps.
+
+```rust
+pub fn generate_at(surface: Surface, n: usize) -> SurfaceMaps
+```
+
+The same with so many texels each way, for what is looked at closely.
 
 ```rust
 pub fn downsample(src: &[[u8; 4]], size: usize, normals: bool) -> Vec<[u8; 4]>

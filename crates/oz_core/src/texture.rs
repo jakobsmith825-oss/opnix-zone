@@ -181,7 +181,7 @@ impl Surface {
     }
 }
 
-/// One generated surface: `detail` and `normal`, each `SIZE * SIZE` RGBA texels, rows first.
+/// One generated surface: `detail` and `normal`, each square, RGBA texels, rows first.
 pub struct SurfaceMaps {
     pub detail: Vec<[u8; 4]>,
     pub normal: Vec<[u8; 4]>,
@@ -213,7 +213,7 @@ fn noise(u: f32, v: f32, period: i32, seed: u32) -> f32 {
 }
 
 /// Tileable fractal noise, 0..1-ish.
-fn fbm(u: f32, v: f32, period: i32, octaves: u32, seed: u32) -> f32 {
+pub fn fbm(u: f32, v: f32, period: i32, octaves: u32, seed: u32) -> f32 {
     let (mut sum, mut amp, mut total, mut p) = (0.0, 1.0, 0.0, period);
     for o in 0..octaves {
         sum += noise(u, v, p, seed.wrapping_add(o * 101)) * amp;
@@ -225,9 +225,18 @@ fn fbm(u: f32, v: f32, period: i32, octaves: u32, seed: u32) -> f32 {
 }
 
 /// Thin wandering lines (cracks, veins): 1 on a line, 0 away from it.
-fn cracks(u: f32, v: f32, period: i32, seed: u32, width: f32) -> f32 {
+pub fn cracks(u: f32, v: f32, period: i32, seed: u32, width: f32) -> f32 {
     let n = fbm(u, v, period, 3, seed);
     (1.0 - ((n - 0.5).abs() / width)).clamp(0.0, 1.0)
+}
+
+/// Cracks as they break: jagged, and meeting one another. 1 on a line, 0 away from it. `width` is a share of the
+/// pieces between them, of which there are `period` across the tile.
+pub fn fissures(u: f32, v: f32, period: i32, seed: u32, width: f32) -> f32 {
+    const WANDERS: f32 = 0.9;
+    let off = |s: u32| (fbm(u, v, period * 2, 5, seed.wrapping_add(s)) - 0.5) * WANDERS / period as f32;
+    let (near, _) = cells((u + off(31)).rem_euclid(1.0), (v + off(67)).rem_euclid(1.0), period, seed);
+    (1.0 - near / width).clamp(0.0, 1.0)
 }
 
 fn smooth(edge0: f32, edge1: f32, x: f32) -> f32 {
@@ -243,7 +252,7 @@ fn edge(u: f32, v: f32) -> f32 {
 
 /// Irregular cells, `period` across the tile (wrapping): distance to the nearest edge between
 /// two (0 on it), and a number for the cell itself.
-fn cells(u: f32, v: f32, period: i32, seed: u32) -> (f32, f32) {
+pub fn cells(u: f32, v: f32, period: i32, seed: u32) -> (f32, f32) {
     let (x, y) = (u * period as f32, v * period as f32);
     let (ix, iy) = (x.floor() as i32, y.floor() as i32);
     let (mut first, mut second, mut id) = (f32::MAX, f32::MAX, 0.0);
@@ -261,6 +270,75 @@ fn cells(u: f32, v: f32, period: i32, seed: u32) -> (f32, f32) {
         }
     }
     (second - first, id)
+}
+
+/// The same for pictures with more points than [`SIZE`]: what these surfaces look like from near.
+fn fine_texel(surface: Surface, u: f32, v: f32) -> (Vec3, f32) {
+    let grey = |k: f32| Vec3::splat(k);
+    match surface {
+        Surface::Asphalt => {
+            // Stones of two sizes in black binder, worn bare on top.
+            let (large, l_id) = cells(u, v, 84, 161);
+            let (small, s_id) = cells(u, v, 190, 165);
+            let (l, s) = (smooth(0.06, 0.34, large) * smooth(0.25, 0.5, l_id), smooth(0.05, 0.4, small));
+            let worn = fbm(u, v, 6, 5, 162);
+            let tone = 0.66 + worn * 0.24 + l * (l_id - 0.35) * 0.50 + s * (s_id - 0.4) * 0.26;
+            (Vec3::new(1.0, 0.99, 0.97) * tone, 0.3 + l * 0.22 + s * 0.14 + worn * 0.1)
+        }
+        Surface::Concrete => {
+            let cloud = fbm(u, v, 5, 6, 21);
+            let sand = fbm(u, v, 120, 2, 27);
+            let (near, id) = cells(u, v, 46, 22);
+            // (Air that was in it leaves small holes.)
+            let pit = smooth(0.52, 0.70, near) * smooth(0.80, 0.84, id);
+            let seam = 1.0 - smooth(0.0, 0.006, edge(u * 2.0, v * 2.0));
+            let crack = fissures(u, v, 2, 24, 0.016) * smooth(0.52, 0.62, fbm(u, v, 2, 2, 28));
+            let tone = (0.80 + cloud * 0.24 + (sand - 0.5) * 0.20) * (1.0 - pit * 0.45) * (1.0 - seam * 0.35) * (1.0 - crack * 0.5);
+            (Vec3::new(1.0, 0.985, 0.955) * tone, 0.55 + cloud * 0.06 + sand * 0.10 - pit * 0.16 - seam * 0.2 - crack * 0.2)
+        }
+        Surface::Plaster => {
+            let trowel = fbm(u, v, 7, 5, 101);
+            let sand = fbm(u, v, 110, 2, 104);
+            let peel = smooth(0.66, 0.68, fbm(u, v, 3, 6, 102));
+            let crack = fissures(u, v, 2, 105, 0.012) * smooth(0.50, 0.60, fbm(u, v, 2, 2, 106));
+            let tone = 0.86 + trowel * 0.20 + (sand - 0.5) * 0.14 - crack * 0.35;
+            (grey(tone).lerp(Vec3::new(0.74, 0.60, 0.50) * (0.7 + sand * 0.5), peel), 0.6 + trowel * 0.10 + sand * 0.06 - peel * 0.16 - crack * 0.2)
+        }
+        Surface::Brick => {
+            // As the coarse one, but each burnt differently, with broken edges and sand in the mortar.
+            let (wu, wv) = (u + (fbm(u, v, 40, 3, 13) - 0.5) * 0.010, v + (fbm(u, v, 40, 3, 14) - 0.5) * 0.010);
+            let row = (wv * 8.0).floor();
+            let bu = wu * 4.0 + if row.rem_euclid(2.0) >= 1.0 { 0.5 } else { 0.0 };
+            let (fu, fv) = (bu - bu.floor(), wv * 8.0 - row);
+            let (col, row) = ((bu.floor() as i32).rem_euclid(4), (row as i32).rem_euclid(8));
+            let brick = smooth(0.030, 0.062, fu.min(1.0 - fu) * 2.0).min(smooth(0.055, 0.115, fv.min(1.0 - fv)));
+            let (id, burnt) = (hash(col, row, 7), hash(col, row, 8));
+            let sand = fbm(u, v, 90, 3, 11);
+            let (near, pit) = cells(u, v, 52, 15);
+            let hole = smooth(0.45, 0.65, near) * smooth(0.84, 0.88, pit);
+            let tone = (0.68 + id * 0.44) * (0.82 + sand * 0.36) * (1.0 - hole * 0.35);
+            let red = Vec3::new(1.05, 0.97, 0.92).lerp(Vec3::new(0.78, 0.74, 0.78), smooth(0.72, 0.9, burnt));
+            (Vec3::new(0.80, 0.78, 0.74) * (0.75 + sand * 0.3).min(1.0) * 0.9 * (1.0 - brick) + red * tone * brick, 0.30 + brick * (0.34 + id * 0.07) + sand * 0.10 - hole * 0.10)
+        }
+        Surface::Fabric => {
+            // Cloth as clothes are made of: a fine twill, worn here, creased there.
+            const THREADS: f32 = 40.0;
+            let twill = ((u * THREADS + v * THREADS) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+            let (fuzz, crease) = (fbm(u, v, 90, 2, 131), fbm(u, v, 4, 4, 132));
+            (grey(0.80 + twill * 0.07 + (fuzz - 0.5) * 0.16 + crease * 0.18), 0.45 + twill * 0.05 + fuzz * 0.05 + crease * 0.20)
+        }
+        Surface::Tiles => {
+            // Flags with rounded edges, sand in them, and a break through one or the other.
+            let (tu, tv) = (u * 4.0, v * 4.0);
+            let id = hash(tu.floor() as i32, tv.floor() as i32, 121);
+            let flag = smooth(0.012, 0.045, edge(tu, tv));
+            let (cloud, sand) = (fbm(u, v, 6, 5, 122), fbm(u, v, 80, 2, 123));
+            let crack = if id > 0.84 { fissures(u, v, 5, 124, 0.03) * flag } else { 0.0 };
+            let tone = (0.50 + 0.50 * flag) * (0.78 + id * 0.12 + cloud * 0.14 + (sand - 0.5) * 0.16) * (1.0 - crack * 0.4);
+            (Vec3::new(1.0, 0.99, 0.965) * tone, 0.2 + 0.5 * flag + sand * 0.06 - crack * 0.15)
+        }
+        _ => texel(surface, u, v),
+    }
 }
 
 /// Colour multiplier (1 = unchanged) and height (0..1) at (u, v) in [0, 1).
@@ -696,18 +774,23 @@ fn glyph(u: f32, v: f32, which: u32) -> f32 {
 
 /// Generates one surface's detail and normal maps.
 pub fn generate(surface: Surface) -> SurfaceMaps {
-    let n = SIZE;
+    generate_at(surface, SIZE)
+}
+
+/// The same with so many texels each way, for what is looked at closely.
+pub fn generate_at(surface: Surface, n: usize) -> SurfaceMaps {
     let mut colors = Vec::with_capacity(n * n);
     let mut heights = Vec::with_capacity(n * n);
     for y in 0..n {
         for x in 0..n {
             let (u, v) = ((x as f32 + 0.5) / n as f32, (y as f32 + 0.5) / n as f32);
-            let (c, h) = texel(surface, u, v);
+            let (c, h) = if n > SIZE { fine_texel(surface, u, v) } else { texel(surface, u, v) };
             colors.push(c);
             heights.push(h);
         }
     }
-    let relief = surface.relief();
+    // (Points that lie closer together differ less.)
+    let relief = surface.relief() * n as f32 / SIZE as f32;
     let at = |x: usize, y: usize| heights[(y % n) * n + (x % n)];
     let mut detail = Vec::with_capacity(n * n);
     let mut normal = Vec::with_capacity(n * n);

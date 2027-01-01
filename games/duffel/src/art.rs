@@ -3,8 +3,10 @@
 //! hostage is seen from within.
 
 use crate::{
+    cars::{self, Make},
     house::Use,
     items::{GUNS, gun},
+    land::{self, Survey},
     place::{Building, Find, Kind, Place, Prop, TILE, Tile, Trade, WALL_HIGH},
     quarter::Quarter,
 };
@@ -24,8 +26,9 @@ const PAPER: Vec3 = Vec3::new(0.62, 0.60, 0.55);
 /// What a pavement is higher than the road.
 pub const KERB: f32 = 0.10;
 /// What is on shelves.
-const GOODS: [Vec3; 8] = [Vec3::new(0.62, 0.10, 0.08), Vec3::new(0.85, 0.52, 0.08), Vec3::new(0.12, 0.35, 0.62), Vec3::new(0.12, 0.45, 0.20), Vec3::new(0.80, 0.74, 0.60), Vec3::new(0.45, 0.14, 0.42), Vec3::new(0.10, 0.45, 0.48), Vec3::new(0.75, 0.30, 0.34)];
-const CARS: [Vec3; 8] = [Vec3::new(0.42, 0.04, 0.035), Vec3::new(0.03, 0.10, 0.28), Vec3::new(0.50, 0.50, 0.52), Vec3::new(0.025, 0.028, 0.035), Vec3::new(0.05, 0.20, 0.13), Vec3::new(0.62, 0.40, 0.05), Vec3::new(0.55, 0.53, 0.47), Vec3::new(0.16, 0.22, 0.28)];
+const GOODS: [Vec3; 8] = [Vec3::new(0.36, 0.075, 0.055), Vec3::new(0.50, 0.31, 0.085), Vec3::new(0.10, 0.18, 0.30), Vec3::new(0.11, 0.24, 0.12), Vec3::new(0.50, 0.46, 0.38), Vec3::new(0.21, 0.10, 0.17), Vec3::new(0.10, 0.23, 0.24), Vec3::new(0.38, 0.19, 0.16)];
+/// What cars are painted: mostly silver, white, black and dull, as cars are.
+const CARS: [Vec3; 8] = [Vec3::new(0.095, 0.008, 0.007), Vec3::new(0.006, 0.014, 0.034), Vec3::new(0.120, 0.123, 0.127), Vec3::new(0.005, 0.005, 0.006), Vec3::new(0.008, 0.024, 0.016), Vec3::new(0.038, 0.041, 0.046), Vec3::new(0.235, 0.230, 0.215), Vec3::new(0.060, 0.047, 0.032)];
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
@@ -103,24 +106,24 @@ fn floor_of(trade: Trade) -> (Surface, Vec3) {
     }
 }
 
-/// All that never moves.
-pub fn city(easel: &mut Easel, place: &Place) {
+/// All that never moves; and the trees, which are put there by who draws the rest.
+pub fn city(easel: &mut Easel, place: &Place) -> Vec<land::Tree> {
     easel.clear();
     let mut rng = Rng::new(place.seed);
     let bricks = place.quarter.walls();
     // (Cobbles in the old town, slabs at the docks; and greener where it is greener.)
     let (road, road_tint) = match place.quarter {
-        Quarter::OldTown => (Surface::Cobble, v(0.165, 0.135, 0.12)),
-        Quarter::Docks => (Surface::Concrete, v(0.115, 0.13, 0.145)),
-        _ => (Surface::Asphalt, v(0.095, 0.10, 0.115)),
+        Quarter::OldTown => (Surface::Cobble, v(0.215, 0.185, 0.160)),
+        Quarter::Docks => (Surface::Asphalt, v(0.165, 0.168, 0.168)),
+        _ => (Surface::Asphalt, v(0.125, 0.124, 0.126)),
     };
     let walk = match place.quarter {
-        Quarter::OldTown => v(0.31, 0.25, 0.20),
-        Quarter::Docks => v(0.20, 0.22, 0.24),
-        Quarter::Market => v(0.34, 0.26, 0.24),
-        _ => v(0.27, 0.265, 0.27),
+        Quarter::OldTown => v(0.31, 0.265, 0.215),
+        Quarter::Docks => v(0.225, 0.23, 0.23),
+        Quarter::Market => v(0.33, 0.285, 0.255),
+        _ => v(0.285, 0.278, 0.268),
     };
-    let turf = if place.quarter == Quarter::Gardens { v(0.13, 0.29, 0.075) } else { v(0.12, 0.24, 0.085) };
+    let turf = v(0.17, 0.20, 0.07);
     // Which building a tile belongs to, once for all.
     let mut whose = vec![u16::MAX; (place.side * place.side) as usize];
     for (i, b) in place.buildings.iter().enumerate() {
@@ -131,14 +134,19 @@ pub fn city(easel: &mut Easel, place: &Place) {
         }
     }
     let whose = |x: i32, y: i32| whose[(y * place.side + x) as usize];
+    land::shapes(easel, place.quarter);
+    let survey = Survey::new(place, |x, y| (whose(x, y) == u16::MAX).then(|| ground(place, x, y)));
+    easel.land = Some(land::land(place, &survey));
+    let trees = land::scatter(easel, place, &survey, KERB);
+    kerbs(easel, place, &survey, walk);
     let metre = |x: i32, y: i32, w: i32, h: i32| (Vec2::new(x as f32 + w as f32 * 0.5, y as f32 + h as f32 * 0.5) * TILE, Vec2::new(w as f32, h as f32) * TILE);
     for y0 in (0..place.side).step_by(PIECE as usize) {
         for x0 in (0..place.side).step_by(PIECE as usize) {
-            let mut s = Sculpt::new();
+            let mut s = Sculpt::still();
             for (kind, surface, tint, high) in [
                 (Tile::Road, road, road_tint, 0.0),
                 (Tile::Walk, Surface::Tiles, walk, KERB),
-                (Tile::Alley, Surface::Concrete, v(0.155, 0.15, 0.15), 0.04),
+                (Tile::Alley, Surface::Asphalt, v(0.160, 0.153, 0.144), 0.04),
                 (Tile::Grass, Surface::Turf, turf, KERB),
                 (Tile::Square, Surface::Cobble, v(0.33, 0.29, 0.26), KERB),
             ] {
@@ -165,7 +173,7 @@ pub fn city(easel: &mut Easel, place: &Place) {
                     let (c, size) = metre(x, y, w, h);
                     s.of(kinds[b.dice as usize / 8 % 4]).block(up(c, WALL_HIGH * 0.5), up(size, WALL_HIGH), tint);
                     // What one sees of a wall from above.
-                    s.of(Surface::Concrete).block(up(c, WALL_HIGH + 0.03), up(size, 0.06), v(0.055, 0.05, 0.055));
+                    s.of(Surface::Concrete).block(up(c, WALL_HIGH + 0.03), up(size, 0.06), v(0.056, 0.053, 0.048));
                 }
                 for (x, y, w, h) in merged(place, x0, y0, |x, y| whose(x, y) == i as u16 && place.tile(x, y) == Tile::Glass) {
                     let (c, size) = metre(x, y, w, h);
@@ -177,18 +185,19 @@ pub fn city(easel: &mut Easel, place: &Place) {
             for (x, y, w, h) in merged(place, x0, y0, |x, y| whose(x, y) == u16::MAX && place.tile(x, y) == Tile::Wall && place.is_drawn(x, y)) {
                 let (c, size) = metre(x, y, w, h);
                 s.of(Surface::Concrete).block(up(c, 1.1), up(size, 2.2), v(0.25, 0.25, 0.26));
-                s.of(Surface::Chipped).block(up(c, 2.25), up(size * 0.96, 0.1), v(0.55, 0.38, 0.03));
+                s.of(Surface::Corroded).block(up(c, 2.25), up(size * 0.96, 0.1), v(0.150, 0.095, 0.016));
             }
             s.plain();
             easel.build(s);
         }
     }
     beyond(easel, place, &mut rng);
-    // Lines on the roads.
-    let mut s = Sculpt::new();
-    let paint = v(0.42, 0.41, 0.36);
+    // Lines on the roads, worn by wheels.
+    let mut s = Sculpt::still();
+    s.of(Surface::Chipped);
+    let paint = v(0.44, 0.43, 0.38);
     let is_road = |p: Vec2| place.at(p) == Tile::Road;
-    let zebra = v(0.50, 0.50, 0.48);
+    let zebra = v(0.46, 0.455, 0.43);
     for (n, c) in place.crossings.iter().enumerate() {
         for dir in [Vec2::X, Vec2::Y] {
             let side = Vec2::new(-dir.y, dir.x).abs();
@@ -214,18 +223,51 @@ pub fn city(easel: &mut Easel, place: &Place) {
             }
         }
         // Manholes.
-        s.rod(up(*c + Vec2::new(1.9, -1.2), -0.02), up(*c + Vec2::new(1.9, -1.2), 0.012), 0.42, 0.42, v(0.05, 0.05, 0.05));
+        s.metal(Surface::Tread).rod(up(*c + Vec2::new(1.9, -1.2), -0.02), up(*c + Vec2::new(1.9, -1.2), 0.012), 0.42, 0.42, v(0.16, 0.15, 0.14)).of(Surface::Chipped);
     }
     easel.build(s);
     // What stands around, by where it is.
-    let mut pieces: std::collections::BTreeMap<(i32, i32), Sculpt> = Default::default();
+    let (mut pieces, mut cars): (std::collections::BTreeMap<(i32, i32), Sculpt>, std::collections::BTreeMap<(i32, i32), Sculpt>) = Default::default();
     for p in place.props.iter().filter(|p| !place.in_house(p.at)) {
         let key = ((p.at.x / 24.0) as i32, (p.at.y / 24.0) as i32);
-        prop(pieces.entry(key).or_default(), place, p);
+        // (Cars are washed now and then, and lamps are painted: no moss on them.)
+        let s = if matches!(p.kind, Kind::Car | Kind::StreetLamp) { cars.entry(key).or_default() } else { pieces.entry(key).or_insert_with(Sculpt::still) };
+        prop(s, place, p);
     }
     for b in &place.buildings {
         let key = ((b.door.x / 24.0) as i32, (b.door.y / 24.0) as i32);
-        front(pieces.entry(key).or_default(), b, &mut rng);
+        front(pieces.entry(key).or_insert_with(Sculpt::still), b, &mut rng);
+    }
+    pieces.into_values().chain(cars.into_values()).for_each(|s| easel.build(s));
+    trees
+}
+
+/// The stones along every pavement.
+fn kerbs(easel: &mut Easel, place: &Place, survey: &Survey, walk: Vec3) {
+    const WIDE_METRES: f32 = 0.16;
+    const JOINT_METRES: f32 = 0.014;
+    let mut pieces: std::collections::BTreeMap<(i32, i32), Sculpt> = Default::default();
+    let mut rng = Rng::new(place.seed ^ 0x6b65);
+    let meets = |x: i32, y: i32, out: IVec2| matches!(survey.ground(x, y), Some(Tile::Walk | Tile::Grass | Tile::Square)) && survey.ground(x + out.x, y + out.y) == Some(Tile::Road);
+    for out in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+        let side = IVec2::new(out.y.abs(), out.x.abs());
+        for y in 1..place.side - 1 {
+            for x in 1..place.side - 1 {
+                // (Two tiles make one stone, where there are two.)
+                let (along, next) = (x * side.x + y * side.y, IVec2::new(x, y) + side);
+                let before = IVec2::new(x, y) - side;
+                let pair = if along % 2 == 0 { meets(next.x, next.y, out) } else { meets(before.x, before.y, out) };
+                if !meets(x, y, out) || pair && along % 2 != 0 {
+                    continue;
+                }
+                let long = if pair { TILE * 2.0 } else { TILE };
+                let (o, s) = (out.as_vec2(), side.as_vec2());
+                let at = Vec2::new(x as f32, y as f32) * TILE + s * long * 0.5 + (o + o.abs()) * 0.5 * TILE - o * WIDE_METRES * 0.5;
+                let size = s * (long - JOINT_METRES) + o.abs() * WIDE_METRES;
+                let high = KERB + 0.018 + rng.range(-0.006, 0.006);
+                pieces.entry((x / PIECE, y / PIECE)).or_insert_with(Sculpt::still).of(Surface::Stone).block(up(at, high * 0.5 - 0.05), up(size, high + 0.1), walk * rng.range(1.15, 1.45));
+            }
+        }
     }
     pieces.into_values().for_each(|s| easel.build(s));
 }
@@ -360,7 +402,7 @@ fn beyond(easel: &mut Easel, place: &Place, rng: &mut Rng) {
     let all = place.town_metres();
     if let Some(a) = &place.approach {
         let long = place.metres() - all;
-        let mut s = Sculpt::new();
+        let mut s = Sculpt::still();
         s.of(Surface::Turf).block(v(a.gate.x, -0.28, a.gate.y + long * 0.5 + 12.0), v(90.0, 0.4, long + 24.0), v(0.055, 0.075, 0.045));
         for _ in 0..70 {
             let side = if rng.chance(0.5) { 1.0 } else { -1.0 };
@@ -377,7 +419,7 @@ fn beyond(easel: &mut Easel, place: &Place, rng: &mut Rng) {
     }
     for (out, side) in [(Vec2::NEG_Y, Vec2::X), (Vec2::Y, Vec2::X), (Vec2::NEG_X, Vec2::Y), (Vec2::X, Vec2::Y)] {
         let edge = Vec2::splat(all * 0.5) + out * all * 0.5;
-        let mut s = Sculpt::new();
+        let mut s = Sculpt::still();
         s.of(Surface::Asphalt).block(up(edge + out * 30.0, -0.35), up(side.abs() * (all + 120.0) + out.abs() * 60.0, 0.4), v(0.06, 0.06, 0.075));
         easel.build(s);
         let mut u = -all * 0.5 - 14.0;
@@ -392,7 +434,7 @@ fn beyond(easel: &mut Easel, place: &Place, rng: &mut Rng) {
             let c = edge + out * (STREET_METRES + DEEP_METRES * 0.5) + side * (u + wide * 0.5);
             let bricks = place.quarter.walls();
             let tint = bricks[rng.below(bricks.len())] * 0.7;
-            let mut s = Sculpt::new();
+            let mut s = Sculpt::still();
             let size = side.abs() * (wide - 1.6) + out.abs() * DEEP_METRES;
             s.of(Surface::Panel).block(up(c, high * 0.5), up(size, high), tint);
             s.of(Surface::Concrete).block(up(c, high + 0.1), up(size + Vec2::splat(0.4), 0.2), v(0.12, 0.115, 0.13));
@@ -451,7 +493,7 @@ fn front(s: &mut Sculpt, b: &Building, rng: &mut Rng) {
 
 /// The roof of a building, in its middle, on the ground.
 pub fn roof(b: &Building, quarter: Quarter) -> Sculpt {
-    let mut s = Sculpt::new();
+    let mut s = Sculpt::still();
     let mut rng = Rng::new(b.dice as u64);
     let size = b.lot.size();
     let bricks = quarter.walls();
@@ -468,8 +510,16 @@ pub fn roof(b: &Building, quarter: Quarter) -> Sculpt {
                 for high in [1.6, 4.0, 6.4] {
                     if high + 0.8 < b.high {
                         let c = out * (deep * 0.5 + 0.01) + side * u;
-                        if rng.chance(0.4) { s.glow(rng.range(0.7, 1.6)) } else { s.plain() };
-                        s.block(up(c, high), up((side * 1.1 + out * 0.06).abs(), 1.4), if rng.chance(0.5) { v(0.9, 0.62, 0.33) } else { v(0.10, 0.14, 0.20) });
+                        // A frame, a sill, and glass set back in it; in some somebody is still at work.
+                        s.of(Surface::Concrete).block(up(c, high), up((side * 1.26 + out * 0.10).abs(), 1.56), tint * 0.45);
+                        s.block(up(c + out * 0.05, high - 0.80), up((side * 1.34 + out * 0.20).abs(), 0.07), tint * 0.9 + Vec3::splat(0.05));
+                        let pane = up(c + out * 0.045, high);
+                        if rng.chance(0.28) {
+                            s.glow(rng.range(0.35, 0.8)).block(pane, up((side * 1.08 + out * 0.04).abs(), 1.38), v(0.95, 0.66, 0.36));
+                        } else {
+                            s.wet(Surface::Plain).block(pane, up((side * 1.08 + out * 0.04).abs(), 1.38), v(0.022, 0.030, 0.038));
+                        }
+                        s.plain().block(up(c + out * 0.075, high), up((side * 0.05 + out * 0.03).abs(), 1.38), DARK).block(up(c + out * 0.075, high + 0.25), up((side * 1.08 + out * 0.03).abs(), 0.05), DARK);
                     }
                 }
                 u += 2.1;
@@ -479,10 +529,31 @@ pub fn roof(b: &Building, quarter: Quarter) -> Sculpt {
     let gravel = v(0.13, 0.125, 0.135) * rng.range(0.85, 1.35);
     s.of([Surface::Concrete, Surface::Asphalt, Surface::Sheet][b.dice as usize / 64 % 3]).block(v(0.0, top, 0.0), v(size.x, 0.16, size.y), gravel);
     s.of(Surface::Concrete);
-    let edge = tint * 0.55 + Vec3::splat(0.05);
+    let edge = tint * 0.55 + Vec3::splat(0.07);
     for way in [-1.0, 1.0] {
         s.block(v(0.0, top + 0.25, way * (size.y * 0.5 - 0.15)), v(size.x, 0.5, 0.3), edge);
         s.block(v(way * (size.x * 0.5 - 0.15), top + 0.25, 0.0), v(0.3, 0.5, size.y), edge);
+    }
+    // Coping stones on the edge, each a little different, and a ledge under it.
+    let stone = edge * 0.6 + Vec3::splat(0.17);
+    for (out, long, deep) in [(Vec2::Y, size.x, size.y), (Vec2::NEG_Y, size.x, size.y), (Vec2::X, size.y, size.x), (Vec2::NEG_X, size.y, size.x)] {
+        let side = Vec2::new(-out.y, out.x);
+        let many = (long / 1.1).round().max(1.0);
+        let each = long / many;
+        for i in 0..many as i32 {
+            let c = side * ((i as f32 + 0.5) * each - long * 0.5) + out * (deep * 0.5 - 0.15);
+            s.of(Surface::Stone).block(up(c, top + 0.53 + rng.range(-0.006, 0.006)), up((side * (each - 0.015) + out * 0.40).abs(), 0.09), stone * rng.range(0.85, 1.12));
+        }
+        s.block(up(out * (deep * 0.5 + 0.05), top - 0.10), up((side * (long + 0.2) + out * 0.10).abs(), 0.14), stone * 0.8);
+        // Gravel and leaves gather behind it; water runs to one corner.
+        s.of(Surface::Scree).block(up(out * (deep * 0.5 - 0.48), top + 0.087), up((side * (long - 0.7) + out * 0.42).abs(), 0.03), v(0.20, 0.19, 0.175));
+    }
+    for _ in 0..3 {
+        let c = Vec2::new(rng.range(-0.38, 0.38) * size.x, rng.range(-0.38, 0.38) * size.y);
+        // Patches of new felt, and a pipe to let the air out.
+        s.of(Surface::Asphalt).block_at(Transform::from_translation(up(c, top + 0.088)).with_rotation(Quat::from_rotation_y(rng.range(-0.1, 0.1))), v(rng.range(1.0, 2.4), 0.022, rng.range(0.9, 1.6)), gravel * 0.7);
+        let c = c + Vec2::new(1.5, -0.7);
+        s.metal(Surface::Corroded).rod(up(c, top + 0.05), up(c, top + 0.55), 0.07, 0.07, STEEL * 0.7).rod(up(c, top + 0.55), up(c, top + 0.62), 0.13, 0.05, STEEL * 0.7);
     }
     let place = |rng: &mut Rng, room: f32| Vec2::new(rng.range(-0.5, 0.5) * (size.x - room), rng.range(-0.5, 0.5) * (size.y - room));
     // Machines that hum on every roof.
@@ -516,14 +587,6 @@ pub fn roof(b: &Building, quarter: Quarter) -> Sculpt {
 }
 
 // ---- What stands around -------------------------------------------------------------------------
-
-fn wheels(s: &mut Sculpt, wide: f32, long: f32, r: f32) {
-    s.of(Surface::Grime);
-    for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-        let c = v(x * wide * 0.5, r, z * long);
-        s.rod(c - v(0.11, 0.0, 0.0), c + v(0.11, 0.0, 0.0), r, r, v(0.02, 0.02, 0.022));
-    }
-}
 
 fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
     let mut rng = Rng::new(p.dice as u64 + 1);
@@ -579,7 +642,13 @@ fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
                         }
                         for z in [-0.24, 0.24] {
                             if rng.chance(0.86) {
-                                s.of(Surface::Paper).block(v(x + w * 0.5, y + 0.17, z), v(w * 0.9, rng.range(0.2, 0.32), 0.34), tint * rng.range(0.6, 1.0));
+                                let (high, tint) = (rng.range(0.2, 0.32), tint * rng.range(0.55, 1.0));
+                                s.of(Surface::Paper).block(v(x + w * 0.5, y + 0.025 + high * 0.5, z), v(w * 0.9, high, 0.34), tint);
+                                if !books {
+                                    // (A box has a lid that closes in the middle, and a label.)
+                                    let top = y + 0.025 + high;
+                                    s.block(v(x + w * 0.5, top + 0.003, z), v(w * 0.9, 0.006, 0.05), tint * 0.45 + PAPER * 0.25).block(v(x + w * 0.5, top - high * 0.5, z + z.signum() * 0.172), v(w * 0.55, high * 0.4, 0.006), PAPER * 0.7);
+                                }
                             }
                         }
                         x += w;
@@ -589,9 +658,29 @@ fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
             }
         }
         Kind::Fridge => {
-            s.of(Surface::Enamel).block(v(0.0, 1.0, -0.1), v(2.0, 2.0, 0.8), Vec3::splat(0.55)).glow(1.5).block(v(0.0, 1.05, 0.31), v(1.8, 1.6, 0.02), v(0.55, 0.85, 1.0) * 0.6);
-            for i in 0..5 {
-                s.plain().block(v(-0.8 + i as f32 * 0.4, 1.0, 0.33), v(0.03, 1.6, 0.03), STEEL);
+            let steel = Vec3::splat(0.30);
+            s.of(Surface::Enamel).block(v(0.0, 1.0, -0.42), v(2.0, 2.0, 0.16), steel).block(v(0.0, 1.95, -0.08), v(2.0, 0.12, 0.84), steel).block(v(0.0, 0.10, -0.08), v(2.0, 0.20, 0.84), steel * 0.5);
+            for x in [-0.97, 0.0, 0.97] {
+                s.block(v(x, 1.0, -0.06), v(0.06, 1.78, 0.78), steel);
+            }
+            // Bottles and cans in cold light.
+            for y in [0.24, 0.66, 1.08, 1.48] {
+                s.metal(Surface::Grime).block(v(0.0, y, -0.06), v(1.9, 0.02, 0.66), STEEL).plain();
+                let mut tint = any(&mut rng);
+                for i in 0..18 {
+                    if i % 3 == 0 {
+                        tint = any(&mut rng);
+                    }
+                    let (at, high) = (v(-0.87 + i as f32 * 0.1024, y + 0.01, 0.16), if y > 1.0 { 0.24 } else { 0.30 });
+                    if i != 8 && i != 9 && rng.chance(0.88) {
+                        s.wet(Surface::Plain).block(at + Vec3::Y * high * 0.35, v(0.072, high * 0.7, 0.072), tint * 0.8).block(at + Vec3::Y * high * 0.84, v(0.03, high * 0.3, 0.03), tint * 0.5).plain();
+                    }
+                }
+            }
+            s.glow(2.4).block(v(-0.49, 1.875, 0.24), v(0.84, 0.03, 0.04), v(0.80, 0.92, 1.0)).block(v(0.49, 1.875, 0.24), v(0.84, 0.03, 0.04), v(0.80, 0.92, 1.0)).plain();
+            s.pool(v(0.0, 0.03, 1.0), Vec3::Y, Vec3::Z * 1.2, 1.5, v(0.5, 0.75, 1.0) * 0.16);
+            for x in [-0.08, 0.08] {
+                s.metal(Surface::Grime).block(v(x, 1.0, 0.36), v(0.025, 0.7, 0.03), STEEL).plain();
             }
         }
         Kind::Rack => {
@@ -691,7 +780,7 @@ fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
                 s.gem(v(0.0, 0.85, 0.0) + d * 0.24, v(0.26, 0.42, 0.26), v(0.06, 0.24, 0.07) * rng.range(0.7, 1.4));
             }
         }
-        Kind::Car => car(s, CARS[p.dice as usize % CARS.len()], (p.dice / 8).is_multiple_of(5)),
+        Kind::Car => cars::car(s, Make::of(p.dice / 8), CARS[p.dice as usize % CARS.len()]),
         Kind::Van => {}
         Kind::Dumpster => {
             s.of(Surface::Corroded).block(v(0.0, 0.62, 0.0), v(1.9, 1.05, 0.9), v(0.05, 0.20, 0.14));
@@ -704,16 +793,8 @@ fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
                 s.of(Surface::Corroded).block(v(x, 1.3, 0.0), v(0.14, 2.66, 2.48), tint * 0.6);
             }
         }
-        Kind::Tree => {
-            s.of(Surface::Logs).rod(Vec3::ZERO, v(0.0, 2.0, 0.0), 0.15, 0.10, WOOD * 0.5).of(Surface::Foliage);
-            let autumn = rng.chance(0.3);
-            let green = if autumn { v(0.38, 0.17, 0.03) } else { v(0.07, 0.22, 0.06) } * rng.range(0.8, 1.3);
-            let r = rng.range(0.85, 1.2);
-            s.ball(v(0.0, 2.6, 0.0), v(r, r * 0.8, r), green * 0.8);
-            for (_, d) in around(5) {
-                s.gem(v(0.0, 2.5 + rng.range(-0.2, 0.4), 0.0) + d * r * 0.7, Vec3::splat(r * rng.range(0.5, 0.7)), green * rng.range(0.8, 1.35));
-            }
-        }
+        // (All that grows is in `land.rs`.)
+        Kind::Tree => {}
         Kind::StreetLamp => {
             // (Its arm reaches over the road.)
             s.metal(Surface::Grime).rod(Vec3::ZERO, v(0.0, 4.2, 0.0), 0.07, 0.05, DARK).rod(v(0.0, 4.2, 0.0), v(0.0, 4.35, -1.1), 0.04, 0.04, DARK);
@@ -764,26 +845,19 @@ fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
     s.at = Transform::IDENTITY;
 }
 
-fn car(s: &mut Sculpt, tint: Vec3, taxi: bool) {
-    let tint = if taxi { v(0.75, 0.48, 0.04) } else { tint };
-    wheels(s, 1.72, 1.32, 0.32);
-    s.wet(Surface::Plain).block(v(0.0, 0.55, 0.0), v(1.76, 0.42, 4.2), tint).block(v(0.0, 0.72, 1.45), v(1.6, 0.16, 1.15), tint).block(v(0.0, 0.72, -1.6), v(1.6, 0.16, 0.85), tint);
-    let glass = v(0.02, 0.03, 0.045);
-    s.block(v(0.0, 0.98, -0.2), v(1.5, 0.46, 2.2), glass).block(v(0.0, 1.24, -0.25), v(1.36, 0.08, 1.55), tint);
-    s.plain();
-    for x in [-0.62, 0.62] {
-        s.glow(0.7).block(v(x, 0.6, 2.1), v(0.34, 0.14, 0.04), v(1.0, 0.95, 0.8)).glow(0.9).block(v(x, 0.62, -2.1), v(0.34, 0.12, 0.04), v(0.8, 0.05, 0.03));
-    }
-    s.plain();
-    if taxi {
-        s.glow(1.8).block(v(0.0, 1.36, -0.2), v(0.5, 0.16, 0.2), v(1.0, 0.8, 0.3)).plain();
-    }
-}
-
 // ---- What moves -------------------------------------------------------------------------------------
 
 /// How high the gun is held.
 pub const GUN_HIGH: f32 = 1.16;
+
+/// Rings one above the other, for what stands: how high, half as wide, half as deep, and how far forward each is.
+fn tower(cuts: &[(f32, f32, f32, f32)], square: f32) -> Vec<Vec<Vec3>> {
+    const AROUND: usize = 20;
+    cuts.iter().map(|(y, wide, deep, ahead)| (0..AROUND).map(|i| {
+        let p = cars::rounded(-(i as f32) / AROUND as f32 * PI * 2.0, square);
+        v(p.x * wide, *y, p.y * deep + ahead)
+    }).collect()).collect()
+}
 
 /// Everything that is asked for by name, frame by frame. +Z is ahead.
 pub fn shapes(easel: &mut Easel) {
@@ -796,23 +870,84 @@ pub fn shapes(easel: &mut Easel) {
     let white = Vec3::ONE;
     add("ball", &|s| { s.ball(Vec3::ZERO, Vec3::ONE, white); });
     add("cube", &|s| { s.block(Vec3::ZERO, Vec3::ONE, white); });
-    add("torso", &|s| { s.of(Surface::Fabric).ball(v(0.0, 1.12, 0.0), v(0.31, 0.27, 0.19), white).block(v(0.0, 0.88, 0.0), v(0.42, 0.36, 0.25), white * 0.9); });
-    add("vest", &|s| { s.of(Surface::Fabric).ball(v(0.0, 1.13, 0.0), v(0.245, 0.29, 0.215), v(0.055, 0.06, 0.06)).block(v(-0.1, 1.05, 0.2), v(0.12, 0.16, 0.06), v(0.09, 0.09, 0.08)).block(v(0.1, 1.05, 0.2), v(0.12, 0.16, 0.06), v(0.09, 0.09, 0.08)); });
-    add("head", &|s| { s.ball(v(0.0, 1.57, 0.02), v(0.135, 0.165, 0.15), white).gem(v(0.0, 1.55, 0.17), v(0.03, 0.04, 0.04), white * 0.9);
-        // (Seen from near only in the house: eyes, brows and a mouth.)
-        for x in [-0.052, 0.052] {
-            s.gem(v(x, 1.588, 0.160), v(0.026, 0.017, 0.014), white * 1.9).gem(v(x, 1.588, 0.170), v(0.012, 0.014, 0.010), v(0.03, 0.03, 0.04)).block(v(x, 1.618, 0.158), v(0.052, 0.011, 0.014), white * 0.15);
+    // (What one wears is white here and dyed where it is put.)
+    add("torso", &|s| {
+        // A jacket: its hem stands off, it is taken in at the waist, and the shoulders slope.
+        const CUTS: [(f32, f32, f32, f32); 11] = [(0.70, 0.176, 0.128, 0.0), (0.72, 0.190, 0.140, 0.0), (0.84, 0.182, 0.134, 0.0), (0.97, 0.172, 0.124, 0.002), (1.10, 0.192, 0.134, 0.006), (1.21, 0.214, 0.140, 0.006), (1.30, 0.222, 0.130, 0.0), (1.36, 0.196, 0.112, -0.004), (1.41, 0.120, 0.090, -0.004), (1.45, 0.080, 0.078, 0.0), (1.48, 0.074, 0.072, 0.006)];
+        s.of(Surface::Fabric).loft(&tower(&CUTS, 2.7), |p| {
+            // (Darker in its folds and under the arms.)
+            let fold = (p.y * 46.0 + p.x * 21.0).sin() * (p.y * 17.0 - p.z * 30.0).sin();
+            white * (0.86 + 0.10 * fold) * (0.72 + 0.28 * ((p.y - 0.70) / 0.55).clamp(0.0, 1.0))
+        });
+        // A zip, a collar, two pockets.
+        s.block(v(0.0, 1.06, 0.137), v(0.014, 0.66, 0.012), white * 0.25).ring(v(0.0, 1.455, 0.0), Vec3::Y, 0.080, 0.020, white * 0.75);
+        for x in [-0.10, 0.10] {
+            s.block(v(x, 0.84, 0.128), v(0.085, 0.010, 0.014), white * 0.35);
         }
-        s.block(v(0.0, 1.492, 0.148), v(0.062, 0.010, 0.012), white * 0.35);
     });
-    add("hair", &|s| { s.of(Surface::Fabric).ball(v(0.0, 1.62, -0.025), v(0.15, 0.145, 0.158), white); });
-    add("cap", &|s| { s.of(Surface::Fabric).ball(v(0.0, 1.64, -0.01), v(0.158, 0.125, 0.165), white).block(v(0.0, 1.63, 0.19), v(0.21, 0.025, 0.17), white * 0.8); });
-    add("helmet", &|s| { s.of(Surface::Chipped).ball(v(0.0, 1.62, -0.01), v(0.185, 0.17, 0.20), white).glow(1.2).block(v(0.0, 1.60, 0.175), v(0.20, 0.05, 0.03), v(1.0, 0.25, 0.1)); });
-    add("scarf", &|s| { s.of(Surface::Fabric).ball(v(0.0, 1.48, 0.03), v(0.155, 0.085, 0.165), white); });
-    add("leg", &|s| { s.of(Surface::Fabric).rod(v(0.0, 0.0, 0.0), v(0.0, -0.72, 0.0), 0.105, 0.075, white).of(Surface::Grime).block(v(0.0, -0.74, 0.05), v(0.13, 0.12, 0.29), v(0.03, 0.028, 0.028)); });
-    // (An arm of one metre, along +Z, to be made as long as it is.)
-    add("arm", &|s| { s.of(Surface::Fabric).rod(Vec3::ZERO, Vec3::Z, 0.075, 0.055, white); });
-    add("hand", &|s| { s.ball(Vec3::ZERO, Vec3::splat(0.062), white); });
+    add("vest", &|s| {
+        let (cloth, pouch) = (v(0.055, 0.060, 0.055), v(0.080, 0.082, 0.070));
+        const CUTS: [(f32, f32, f32, f32); 6] = [(0.90, 0.192, 0.150, 0.004), (0.93, 0.202, 0.160, 0.004), (1.10, 0.212, 0.164, 0.006), (1.25, 0.206, 0.160, 0.006), (1.32, 0.160, 0.142, 0.0), (1.335, 0.150, 0.130, 0.0)];
+        s.of(Surface::Fabric).loft(&tower(&CUTS, 3.4), |p| cloth * (0.85 + 0.15 * (p.y * 60.0).sin().signum()));
+        for x in [-0.115, 0.0, 0.115] {
+            s.block(v(x, 1.00, 0.180), v(0.085, 0.14, 0.05), pouch).block(v(x, 1.06, 0.183), v(0.089, 0.045, 0.056), pouch * 0.7);
+        }
+        s.block(v(0.0, 1.14, -0.172), v(0.24, 0.20, 0.05), pouch).block(v(-0.10, 1.20, 0.172), v(0.05, 0.11, 0.035), DARK).rod(v(-0.10, 1.25, 0.172), v(-0.115, 1.42, 0.150), 0.005, 0.004, DARK);
+        for x in [-0.115, 0.115] {
+            s.block_at(Transform::from_xyz(x, 1.375, 0.0).with_rotation(Quat::from_rotation_z(-x * 3.4)), v(0.060, 0.022, 0.215), cloth * 0.8);
+        }
+    });
+    add("head", &|s| {
+        const CUTS: [(f32, f32, f32, f32); 10] = [(1.455, 0.045, 0.045, 0.045), (1.475, 0.062, 0.070, 0.042), (1.51, 0.078, 0.096, 0.030), (1.55, 0.090, 0.110, 0.020), (1.60, 0.098, 0.118, 0.010), (1.65, 0.102, 0.122, 0.002), (1.70, 0.096, 0.114, -0.004), (1.74, 0.074, 0.088, -0.008), (1.762, 0.044, 0.052, -0.010), (1.77, 0.012, 0.014, -0.010)];
+        s.loft(&tower(&CUTS, 2.2), |p| white * if p.y < 1.53 && p.z > 0.05 { 0.88 } else { 1.0 });
+        // Neck, nose, ears.
+        s.rod(v(0.0, 1.40, -0.005), v(0.0, 1.52, 0.0), 0.058, 0.052, white * 0.82).gem(v(0.0, 1.578, 0.130), v(0.014, 0.030, 0.022), white * 0.95);
+        for x in [-0.098, 0.098] {
+            s.ball(v(x, 1.60, 0.0), v(0.012, 0.030, 0.019), white * 0.85);
+        }
+        // (Seen from near only in the house: eyes, brows and a mouth.)
+        for x in [-0.040, 0.040] {
+            s.gem(v(x, 1.612, 0.116), v(0.018, 0.010, 0.010), white * 1.7).gem(v(x, 1.612, 0.1235), v(0.008, 0.009, 0.006), v(0.03, 0.03, 0.04)).block(v(x, 1.634, 0.118), v(0.038, 0.008, 0.012), white * 0.15);
+        }
+        s.block(v(0.0, 1.530, 0.118), v(0.046, 0.007, 0.010), white * 0.40);
+    });
+    add("hair", &|s| {
+        const CUTS: [(f32, f32, f32, f32); 7] = [(1.57, 0.092, 0.060, -0.060), (1.60, 0.106, 0.088, -0.044), (1.65, 0.112, 0.116, -0.018), (1.70, 0.108, 0.126, -0.004), (1.75, 0.088, 0.104, -0.006), (1.785, 0.050, 0.060, -0.012), (1.795, 0.014, 0.016, -0.012)];
+        s.of(Surface::Fabric).loft(&tower(&CUTS, 2.2), |p| white * (0.75 + 0.35 * (p.x * 190.0 + p.z * 60.0).sin().abs()));
+    });
+    add("cap", &|s| {
+        const CUTS: [(f32, f32, f32, f32); 6] = [(1.655, 0.110, 0.130, -0.002), (1.70, 0.112, 0.131, -0.004), (1.745, 0.098, 0.114, -0.008), (1.785, 0.062, 0.072, -0.010), (1.800, 0.030, 0.034, -0.010), (1.803, 0.010, 0.012, -0.010)];
+        s.of(Surface::Fabric).loft(&tower(&CUTS, 2.1), |p| white * if (p.x.atan2(p.z) * 3.0).cos().abs() < 0.10 { 0.72 } else { 1.0 }).ball(v(0.0, 1.805, -0.010), v(0.012, 0.007, 0.012), white * 0.7);
+        // Its peak, curved down at the sides.
+        for (x, turn) in [(-0.058, 0.34), (0.0, 0.0), (0.058, -0.34)] {
+            s.block_at(Transform::from_xyz(x, 1.668 - x.abs() * 0.20, 0.168 - x.abs() * 0.20).with_rotation(Quat::from_rotation_z(turn) * Quat::from_rotation_x(0.16)), v(0.064, 0.010, 0.105), white * 0.72);
+        }
+    });
+    add("helmet", &|s| {
+        const CUTS: [(f32, f32, f32, f32); 8] = [(1.575, 0.118, 0.110, -0.030), (1.60, 0.132, 0.132, -0.020), (1.66, 0.138, 0.156, -0.004), (1.72, 0.130, 0.150, -0.004), (1.78, 0.100, 0.118, -0.006), (1.815, 0.060, 0.070, -0.008), (1.830, 0.026, 0.030, -0.008), (1.832, 0.008, 0.010, -0.008)];
+        s.of(Surface::Chipped).loft(&tower(&CUTS, 2.3), |_| white);
+        s.of(Surface::Grime).block(v(0.0, 1.712, 0.150), v(0.05, 0.045, 0.035), DARK).glow(1.2).block(v(0.0, 1.655, 0.155), v(0.15, 0.035, 0.018), v(1.0, 0.25, 0.1));
+    });
+    add("scarf", &|s| { s.of(Surface::Fabric).ring(v(0.0, 1.475, 0.008), v(0.0, 1.0, 0.12), 0.082, 0.036, white).ring(v(0.0, 1.445, 0.012), v(0.05, 1.0, -0.1), 0.098, 0.034, white * 0.85).block_at(Transform::from_xyz(0.05, 1.36, 0.150).with_rotation(Quat::from_rotation_x(-0.1)), v(0.07, 0.17, 0.022), white * 0.9); });
+    // Legs in two parts, each from its upper joint down.
+    add("thigh", &|s| {
+        const CUTS: [(f32, f32, f32, f32); 5] = [(-0.43, 0.056, 0.060, 0.0), (-0.38, 0.062, 0.066, 0.0), (-0.20, 0.074, 0.080, 0.0), (0.0, 0.088, 0.096, 0.0), (0.06, 0.070, 0.080, 0.0)];
+        s.of(Surface::Fabric).loft(&tower(&CUTS, 2.3), |p| white * (0.88 + 0.12 * (p.y * 50.0 + p.x * 30.0).sin()));
+    });
+    add("shin", &|s| {
+        const CUTS: [(f32, f32, f32, f32); 5] = [(-0.34, 0.055, 0.060, 0.0), (-0.30, 0.050, 0.054, 0.0), (-0.14, 0.058, 0.064, -0.006), (0.0, 0.058, 0.062, 0.0), (0.04, 0.045, 0.050, 0.0)];
+        s.of(Surface::Fabric).loft(&tower(&CUTS, 2.3), |p| white * (0.84 + 0.14 * (p.y * 60.0 - p.x * 30.0).sin()));
+        // A boot.
+        let leather = v(0.040, 0.030, 0.024);
+        s.of(Surface::Grain).ball(v(0.0, -0.355, 0.0), v(0.054, 0.070, 0.066), leather).ball(v(0.0, -0.385, 0.075), v(0.050, 0.038, 0.100), leather).of(Surface::Grime).block(v(0.0, -0.418, 0.045), v(0.098, 0.024, 0.235), leather * 0.5);
+    });
+    // (Half an arm of one metre, along +Z, to be made as long as it is.)
+    add("arm", &|s| { s.of(Surface::Fabric).rod(Vec3::ZERO, Vec3::Z, 0.060, 0.050, white); });
+    add("elbow", &|s| { s.of(Surface::Fabric).ball(Vec3::ZERO, Vec3::splat(0.056), white); });
+    add("shoulder", &|s| { s.of(Surface::Fabric).ball(Vec3::ZERO, v(0.072, 0.068, 0.076), white); });
+    add("hand", &|s| {
+        s.ball(Vec3::ZERO, v(0.040, 0.032, 0.050), white).ball(v(0.0, -0.014, 0.040), v(0.036, 0.022, 0.030), white * 0.92);
+    });
     // The bag it is all about: canvas, two straps, a zip.
     add("duffel", &|s| {
         s.of(Surface::Fabric).rod(v(-0.36, 0.2, 0.0), v(0.36, 0.2, 0.0), 0.2, 0.2, white).ball(v(-0.36, 0.2, 0.0), v(0.09, 0.195, 0.195), white * 0.8).ball(v(0.36, 0.2, 0.0), v(0.09, 0.195, 0.195), white * 0.8);
@@ -831,12 +966,7 @@ pub fn shapes(easel: &mut Easel) {
     add("zone", &|s| { s.ring(Vec3::ZERO, Vec3::Y, 1.0, 0.012, white); });
     add("shield", &|s| { s.ring(Vec3::ZERO, Vec3::Y, 1.0, 0.07, white); });
     add("van", &|s| {
-        wheels(s, 2.0, 1.75, 0.38);
-        s.wet(Surface::Plain).block(v(0.0, 1.25, -0.55), v(2.2, 1.7, 4.1), v(0.045, 0.05, 0.06)).block(v(0.0, 0.85, 2.0), v(2.1, 0.9, 1.1), v(0.045, 0.05, 0.06)).block(v(0.0, 1.55, 1.65), v(1.95, 0.7, 0.7), v(0.02, 0.03, 0.045)).plain();
-        for x in [-0.8, 0.8] {
-            s.glow(5.0).block(v(x, 0.8, 2.56), v(0.36, 0.2, 0.04), v(1.0, 0.95, 0.8)).glow(3.0).block(v(x, 0.95, -2.62), v(0.2, 0.4, 0.04), v(1.0, 0.06, 0.03));
-        }
-        s.glow(3.0).block(v(0.0, 2.13, -0.4), v(0.9, 0.06, 0.16), v(0.2, 1.0, 0.5)).plain();
+        cars::van(s);
     });
     // A door of the house: from its hinge along +X.
     add("leaf", &|s| {

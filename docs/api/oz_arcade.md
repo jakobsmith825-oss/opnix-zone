@@ -272,6 +272,7 @@ pub struct Sculpt {
 A shape put together from simple ones, each with a color, a surface, or its own light.
 
 * `pub fn new() -> Self`
+* `pub fn still() -> Self` - A new one that stands outside and never moves: all of it gets the weather of [`Easel::land`].
 * `pub fn of(&mut self, surface: Surface) -> &mut Self` - What follows is made of this.
 * `pub fn metal(&mut self, surface: Surface) -> &mut Self` - What follows is made of this, and polished: it takes its color from what is around it.
 * `pub fn wet(&mut self, surface: Surface) -> &mut Self` - The same, but wet, or polished: lamps are mirrored in it.
@@ -283,6 +284,7 @@ A shape put together from simple ones, each with a color, a surface, or its own 
 * `pub fn wall(&mut self, sheets: &Arc<Sheets>, through: Through, bricks: Bricks) -> &mut Self` - A wall that shows these pictures and carries its own light.
 * `pub fn faces_of_walls(&self) -> usize` - How many triangles its walls have, two and two.
 * `pub fn net(&mut self, places: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, colors: Vec<[f32; 4]>, triangles: Vec<u32>) -> &mut Self` - Bare triangles: places, the way each looks, a color each, and which three belong together.
+* `pub fn loft(&mut self, rings: &[Vec<Vec3>], tint: impl Fn(Vec3) -> Vec3) -> &mut Self` - A skin over rings of points, each ring as long as the first and going around against the clock for who looks back along them; shut at both ends. Each place has the color `tint` says.
 * `pub fn add(&mut self, mesh: Mesh, at: Transform, tint: Vec3) -> &mut Self`
 * `pub fn pool(&mut self, centre: Vec3, normal: Vec3, long: Vec3, wide: f32, tint: Vec3) -> &mut Self` - A soft patch of light on something: bright in the middle, nothing at the edge. It lies across `normal`, and is `long` in one direction and `wide` in the other.
 * `pub fn shaft(&mut self, from: Vec3, to: Vec3, r0: f32, r1: f32, tint: Vec3) -> &mut Self` - The light one sees in the air under a lamp, fading on its way.
@@ -366,6 +368,12 @@ Whatever belongs to the place being played in; goes when a new one is built.
 pub struct Easel {
     /// Darkens corners and where things touch, at the highest quality.
     pub corners: bool,
+    /// What the ground is like, for all that is made with [`Sculpt::still`] from now on. Taken when it is next drawn.
+    pub land: Option<Land>,
+    /// All surfaces get pictures as fine as what weather has been at. To be set before anything is made.
+    pub fine: bool,
+    /// How much darker the corners of the picture are, 0 to 1.
+    pub vignette: f32,
     pub air: Option<Air>,
     /// Where the camera is.
     pub eye: Transform,
@@ -406,7 +414,8 @@ pub struct Easel {
 * `pub fn clear(&mut self)` - Takes down what was built before.
 * `pub fn build(&mut self, sculpt: Sculpt)` - Puts something up to stay.
 * `pub fn sweep(&mut self) -> usize` - Throws away what waits to be drawn and says how many things that were: for weighing a game where there is no screen.
-* `pub fn sky_ready(&self) -> bool`
+* `pub fn stand(&mut self, name: &str, at: Transform, shadow: bool)` - Stands a shape there for good, until [`Easel::clear`]. For what there is a lot of: all of them share one shape.
+* `pub fn sky_ready(&self) -> bool` - Whether its sky is made.
 
 ```rust
 pub fn still(
@@ -1816,6 +1825,60 @@ pub fn walk(shape: Shape, count: usize, cursor: usize, x: i32, y: i32) -> usize
 ```
 
 Where the cursor goes from here: (across, down) steps, wrapping in a list.
+
+
+## `oz_arcade::weather`
+
+What weather does to things that stand outside: dirt along the walls, moss in the cracks, puddles, what has run down a
+facade. A [`Land`] says where there is how much of it; the shader breaks it up so that no edge is a line and no two
+places look alike. What is made with [`Sculpt::still`](crate::easel::Sculpt::still) gets it.
+
+```rust
+pub struct Land {
+    /// The corner it begins at, in metres, and how large it is.
+    pub from: Vec2,
+    pub size: Vec2,
+    /// How many points it has each way.
+    pub wide: u32,
+    pub high: u32,
+    /// For each: how much grass grows there, how much earth lies there, how wet it is, and how seldom anybody sweeps.
+    pub points: Vec<[u8; 4]>,
+    /// The colors of these.
+    pub grass: Vec3,
+    pub earth: Vec3,
+    pub moss: Vec3,
+    /// How dirty all of it is, and how wet: 0 to 1.
+    pub dirt: f32,
+    pub wet: f32,
+}
+```
+
+A map of the ground, seen from above: X to the right, Z down.
+
+```rust
+pub type WeatherMaterial = ExtendedMaterial<StandardMaterial, Weather>;
+```
+
+The material of what stands outside.
+
+```rust
+pub struct WeatherNumbers { /* private fields */ }
+```
+
+What the shader has to know.
+
+```rust
+pub struct Weather { /* private fields */ }
+```
+
+Weather on top of a material.
+
+
+## `oz_arcade::wild`
+
+What grows and what lies about: crowns of leaves, firs, bushes, lawns, flowers, boulders and pebbles, each made of many
+small faces. They are made to be seen from above and from the side +Z looks to, which is where a camera over a scene
+stands: blades of grass have no backs. Stand many of them with [`Easel::stand`](crate::easel::Easel::stand).
 
 
 ## `oz_arcade::prelude`

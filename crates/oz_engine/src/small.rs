@@ -85,9 +85,15 @@ const LIKE_A_WINDOW: TextureFormat = TextureFormat::Bgra8UnormSrgb;
 #[derive(Component)]
 struct Canvas;
 
-/// How large that picture is for a window of so many pixels; none when the window itself will do.
+/// Not more than this each way: more is not to be seen, and a large window would ask for more than cards can do.
+const MOST: f32 = 2.0;
+const MOST_PIXELS: u32 = 8_192;
+
+/// How large that picture is for a window of so many pixels; none when the window itself will do. A share over one makes
+/// it larger than the window: laid on it, all edges are smooth.
 fn size(window: UVec2, share: f32) -> Option<UVec2> {
-    (share < WHOLE && window.min_element() > 16).then(|| (window.as_vec2() * share.max(LEAST)).as_uvec2().max(UVec2::splat(16)))
+    let share = share.clamp(LEAST, MOST).min(MOST_PIXELS as f32 / window.max_element().max(1) as f32);
+    (!(WHOLE..=2.0 - WHOLE).contains(&share) && window.min_element() > 16).then(|| (window.as_vec2() * share).as_uvec2().max(UVec2::splat(16)))
 }
 
 fn image(size: UVec2) -> Image {

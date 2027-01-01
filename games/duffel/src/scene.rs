@@ -30,7 +30,9 @@ use std::{
     sync::Arc,
 };
 
-const SUN: Vec3 = Vec3::new(-0.62, 0.62, 0.40);
+const SUN: Vec3 = Vec3::new(-0.74, 0.60, 0.16);
+/// How much darker the corners of the picture are.
+const VIGNETTE: f32 = 0.55;
 /// How far behind the camera stands for each metre it is up.
 const TILT: f32 = 0.52;
 /// How far one sees people and small things, in metres each way.
@@ -93,6 +95,7 @@ pub struct Scene {
     shaped: bool,
     /// By building: how much of its roof is gone, 0..1.
     lifted: Vec<f32>,
+    trees: Vec<crate::land::Tree>,
     /// By body: how much of it is seen, 0..1.
     seen: HashMap<u16, f32>,
     /// By looter: how long their hands are still up.
@@ -111,10 +114,11 @@ pub struct Scene {
 
 fn evening(d: Vec3) -> Vec3 {
     let k = d.dot(SUN.normalize()).max(0.0);
-    let low = Vec3::new(0.80, 0.34, 0.26).lerp(Vec3::new(0.16, 0.14, 0.34), step(-0.4, 0.9, -d.dot(SUN.normalize())));
-    let c = low.lerp(Vec3::new(0.05, 0.08, 0.22), d.y.max(0.0).powf(0.5));
+    // (Warm where the sun is, blue everywhere else: that is what fills the shadows.)
+    let low = Vec3::new(0.78, 0.50, 0.34).lerp(Vec3::new(0.20, 0.25, 0.40), step(-0.5, 0.7, -d.dot(SUN.normalize())));
+    let c = low.lerp(Vec3::new(0.11, 0.20, 0.38), d.y.max(0.0).powf(0.5));
     let cloud = if d.y > 0.03 { step(0.45, 0.8, fbm(Vec3::new(d.x, 0.0, d.z) / (d.y + 0.2), 5, 4)) } else { 0.0 };
-    c.lerp(Vec3::new(0.6, 0.28, 0.34), cloud * 0.4) + Vec3::new(1.0, 0.5, 0.25) * k.powf(20.0) * 0.6
+    c.lerp(Vec3::new(0.62, 0.50, 0.48), cloud * 0.45) + Vec3::new(1.0, 0.5, 0.25) * k.powf(20.0) * 0.6
 }
 
 /// Over the dead hangs something green.
@@ -124,7 +128,7 @@ fn sick_air(quarter: Quarter) -> Air {
     let m = quarter.mood();
     let sick = move |green: Vec3, own: Vec3| green.lerp(own, OWN);
     let tint = sick(Vec3::new(0.50, 0.82, 0.42), m.sky * 0.8);
-    Air { name: format!("outbreak, {}", m.name), sky: Arc::new(move |d: Vec3| evening(d) * tint), sun: sick(Vec3::new(0.70, 0.95, 0.38), m.sun), lux: 3_600.0, fill: 9.0, fog: sick(Vec3::new(0.065, 0.125, 0.045), m.fog), fog_far: 130.0, ..air(quarter) }
+    Air { name: format!("outbreak, {}", m.name), sky: Arc::new(move |d: Vec3| evening(d) * tint), sun: sick(Vec3::new(0.70, 0.95, 0.38), m.sun), lux: m.lux * 0.70, fill: m.fill * 1.15, fog: sick(Vec3::new(0.085, 0.150, 0.065), m.fog), fog_far: m.fog_far * 0.7, ..air(quarter) }
 }
 /// Every quarter has an evening of its own.
 fn air(quarter: Quarter) -> Air {
@@ -197,7 +201,7 @@ fn dress(b: &Body) -> Dress {
 
 /// A player, in the color they chose.
 pub fn player(color: Vec3, id: u8) -> Dress {
-    Dress { jacket: color * 0.75, trousers: Vec3::new(0.07, 0.08, 0.10), skin: SKINS[id as usize % 4], hair: HAIRS[id as usize % 5], hat: Some(("cap", color)), scarf: None, vest: true, size: 1.0, eyes: None }
+    Dress { jacket: color * 0.34 + Vec3::splat(0.012), trousers: Vec3::new(0.045, 0.050, 0.060), skin: SKINS[id as usize % 4], hair: HAIRS[id as usize % 5], hat: Some(("cap", color)), scarf: None, vest: true, size: 1.0, eyes: None }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -228,6 +232,20 @@ fn high(place: &Place, at: Vec2) -> f32 {
     if place.at(at) == Tile::Road { 0.0 } else { KERB }
 }
 
+/// From the hip to the knee.
+const THIGH_METRES: f32 = 0.38;
+/// From the shoulder to the elbow, and as far again to the hand.
+const UPPER_ARM_METRES: f32 = 0.34;
+
+/// Where the elbow is between a shoulder and a hand: down and outward, as far as the arm is not stretched.
+fn bent(shoulder: Vec3, hand: Vec3) -> Vec3 {
+    let way = hand - shoulder;
+    let half = way.length() * 0.5;
+    let off = (UPPER_ARM_METRES * UPPER_ARM_METRES - half * half).max(0.0).sqrt();
+    let out = Vec3::new(shoulder.x.signum() * 0.8, -1.0, -0.25).reject_from(way.normalize_or(Vec3::Z)).normalize_or(Vec3::NEG_Y);
+    shoulder + way * 0.5 + out * off
+}
+
 /// From there to there, for a shape a metre long along +Z.
 fn along(from: Vec3, to: Vec3) -> Transform {
     let way = to - from;
@@ -247,8 +265,18 @@ pub fn person(easel: &mut Easel, ground: f32, d: &Dress, f: &Figure) {
     const STRIDE: f32 = 1.35;
     let swing = (f.walked / STRIDE * PI).sin() * if f.stance == Stance::Lies { 0.15 } else { 0.62 };
     let mut put = |name: &str, at: Transform, tint: Vec3| easel.put(name, base * at, Paint::Tint(tint));
-    for (x, way) in [(-0.11, 1.0), (0.11, -1.0)] {
-        put("leg", Transform::from_xyz(x, 0.80, 0.0).with_rotation(Quat::from_rotation_x(if f.stance == Stance::Tied { -1.5 } else { swing * way })), d.trousers);
+    for (x, way) in [(-0.092, 1.0), (0.092, -1.0)] {
+        // The knee bends while that leg comes forward; standing, neither is quite straight.
+        let step = (f.walked / STRIDE * PI).cos() * way;
+        let (hip, knee) = match f.stance {
+            Stance::Tied => (-1.5, 0.25),
+            Stance::Lies => (swing * way, 0.25 + 0.2 * way),
+            _ if swing.abs() < 0.01 && step.abs() > 0.99 => (-0.05, 0.08),
+            _ => (swing * way - 0.10, 0.14 + (-step).max(0.0) * 0.85),
+        };
+        let thigh = Transform::from_xyz(x, 0.80, 0.0).with_rotation(Quat::from_rotation_x(hip));
+        put("thigh", thigh, d.trousers);
+        put("shin", thigh * Transform::from_xyz(0.0, -THIGH_METRES, 0.0).with_rotation(Quat::from_rotation_x(knee)), d.trousers);
     }
     let bend = if f.stance == Stance::Bent { 0.75 } else { 0.10 };
     // (Above the hips, everything leans.)
@@ -275,9 +303,9 @@ pub fn person(easel: &mut Easel, ground: f32, d: &Dress, f: &Figure) {
         let middle = Vec3::new(0.0, 1.10, -0.13 - DUFFEL_RADIUS * thick);
         let at = Transform::from_translation(middle - turn * Vec3::Y * DUFFEL_RADIUS * thick).with_rotation(turn).with_scale(Vec3::new(long, thick, thick));
         put("duffel", upper * at, Vec3::new(0.16, 0.17, 0.12));
-        put("strap", upper * Transform::from_xyz(0.0, 1.17, 0.0).with_rotation(Quat::from_rotation_z(SLANT + FRAC_PI_2)).with_scale(Vec3::new(1.0, 1.0, 0.60)), Vec3::new(0.07, 0.07, 0.055));
+        put("strap", upper * Transform::from_xyz(0.0, 1.17, 0.0).with_rotation(Quat::from_rotation_z(SLANT + FRAC_PI_2)).with_scale(Vec3::new(1.0, 0.86, 0.53)), Vec3::new(0.07, 0.07, 0.055));
     }
-    let shoulders = [Vec3::new(-0.29, 1.24, 0.0), Vec3::new(0.29, 1.24, 0.0)];
+    let shoulders = [Vec3::new(-0.225, 1.29, 0.0), Vec3::new(0.225, 1.29, 0.0)];
     let hands = match (f.stance, f.arm) {
         (Stance::Scared, _) => [Vec3::new(-0.13, 1.72, 0.06), Vec3::new(0.13, 1.72, 0.06)],
         (Stance::Tied, _) => [Vec3::new(-0.10, 0.92, -0.22), Vec3::new(0.10, 0.92, -0.22)],
@@ -295,16 +323,20 @@ pub fn person(easel: &mut Easel, ground: f32, d: &Dress, f: &Figure) {
         _ => [Vec3::new(-0.33, 0.78, swing * 0.35), Vec3::new(0.33, 0.78, -swing * 0.35)],
     };
     for (from, to) in shoulders.into_iter().zip(hands) {
-        put("arm", upper * along(from, to), d.jacket * 0.85);
-        put("hand", upper * Transform::from_translation(to), d.skin);
+        let elbow = bent(from, to);
+        put("shoulder", upper * Transform::from_translation(from), d.jacket * 0.92);
+        put("arm", upper * along(from, elbow), d.jacket * 0.90);
+        put("elbow", upper * Transform::from_translation(elbow), d.jacket * 0.88);
+        put("arm", upper * along(elbow, to).with_scale(Vec3::new(0.86, 0.86, (to - elbow).length().max(0.01))), d.jacket * 0.86);
+        put("hand", upper * Transform::from_translation(to).with_rotation(along(elbow, to).rotation), d.skin);
     }
     if let Some(arm) = f.arm.filter(|_| f.stance == Stance::Stands) {
         let grip = if art::two_hands(arm.gun) { Vec3::new(0.10, GUN_HIGH, 0.30) } else { Vec3::new(0.06, GUN_HIGH, 0.55) };
         put(&format!("gun{}", arm.gun), upper * Transform::from_translation(grip), arm.rarity.color());
     }
     if let Some(color) = d.eyes.filter(|_| f.stance != Stance::Lies) {
-        for x in [-0.055, 0.055] {
-            easel.put_light("ball", base * upper * Transform::from_xyz(x, 1.62, 0.145).with_scale(Vec3::splat(0.034)), Paint::Light(color * 5.0));
+        for x in [-0.040, 0.040] {
+            easel.put_light("ball", base * upper * Transform::from_xyz(x, 1.612, 0.118).with_scale(Vec3::splat(0.026)), Paint::Light(color * 5.0));
         }
     }
 }
@@ -326,7 +358,8 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     if !s.shaped {
         s.shaped = true;
         art::shapes(easel);
-        easel.corners = true;
+        (easel.corners, easel.fine) = (true, true);
+        easel.vignette = VIGNETTE;
     }
     if !room.playing() {
         s.title += dt;
@@ -342,7 +375,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         if indoors {
             art::house(easel, place);
         } else {
-            art::city(easel, place);
+            s.trees = art::city(easel, place);
             for (i, b) in place.buildings.iter().enumerate() {
                 easel.shape(format!("roof{i}"), art::roof(b, place.quarter));
             }
@@ -476,6 +509,15 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         } else if b.trade != Trade::Tower && near(focus, b.door, 0.0) {
             easel.lamp(up(b.door + b.front * 1.1, 2.1), light, 260.0, 7.5);
         }
+    }
+    if !indoors {
+        /// Not more than this is taken from a tree: one still sees that it is there.
+        const SHEER: f32 = 0.72;
+        for tree in s.trees.iter().filter(|t| near(focus, t.at, 6.0)) {
+            easel.sheer = if on { tree.hides(watched).max(tree.hides(aim) * 0.7) * SHEER } else { 0.0 };
+            easel.put(&tree.shape, tree.stands, Paint::Own);
+        }
+        easel.sheer = 0.0;
     }
     for p in place.props.iter().filter(|p| near(focus, p.at, 5.0)) {
         match p.kind {

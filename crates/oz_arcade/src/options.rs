@@ -30,7 +30,7 @@ pub const fn switch(id: &'static str, tab: usize, title: &'static str, usual: bo
 }
 
 static SHARED: [Opt; 37] = [
-    Opt { id: "quality", tab: 1, title: "QUALITY", about: "LOWEST: NO SHADOWS OR GLOW, FOR OLD COMPUTERS", shape: Shape::Pick(&["LOWEST", "LOW", "MEDIUM", "HIGH"]), usual: 3.0 },
+    Opt { id: "quality", tab: 1, title: "QUALITY", about: "ULTRA: TWICE THE PIXELS AND FINER SHADOWS, FOR A GOOD GRAPHICS CARD. LOWEST: FOR OLD COMPUTERS", shape: Shape::Pick(&["LOWEST", "LOW", "MEDIUM", "HIGH", "ULTRA"]), usual: 3.0 },
     slide("sharpness", 1, "SHARPNESS", (0.4, 1.0, 0.1), 1.0, "LOWER DRAWS THE 3D PICTURE SMALLER: THE BIGGEST HELP FOR A WEAK GRAPHICS CHIP. TEXT STAYS SHARP"),
     switch("smooth", 1, "KEEP IT SMOOTH", true, "FEWER PIXELS WHILE THE COMPUTER CANNOT KEEP UP. EVERYTHING ELSE STAYS AS YOU SET IT"),
     switch("shadows", 1, "SHADOWS", true, "TURN OFF ON SLOW COMPUTERS"),

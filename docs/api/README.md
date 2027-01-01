@@ -62,6 +62,8 @@ scripts and co-op, without a screen. The design is in `docs/GOS_ENGINE.md`.
 * [`oz_arcade::speaker`](oz_arcade.md#oz_arcadespeaker): What is heard: sounds where they happen, a few that never stop, and songs that fade into each other with drums that come in as it gets hot.
 * [`oz_arcade::tiles`](oz_arcade.md#oz_arcadetiles): A bag or a stash as a page: kinds of things along the top, a field of pictures, all about the chosen one beside it, and what one has on along the bottom. A page asks for it with [`View::pack`].
 * [`oz_arcade::ui`](oz_arcade.md#oz_arcadeui): Draws a [`View`]: a title, things to choose from and a panel of words. Screens describe what they show; how it looks, scrolls and answers the mouse is all here.
+* [`oz_arcade::weather`](oz_arcade.md#oz_arcadeweather): What weather does to things that stand outside: dirt along the walls, moss in the cracks, puddles, what has run down a facade. A [`Land`] says where there is how much of it; the shader breaks it up so that no edge is a line and no two places look alike. What is made with [`Sculpt::still`](crate::easel::Sculpt::still) gets it.
+* [`oz_arcade::wild`](oz_arcade.md#oz_arcadewild): What grows and what lies about: crowns of leaves, firs, bushes, lawns, flowers, boulders and pebbles, each made of many small faces. They are made to be seen from above and from the side +Z looks to, which is where a camera over a scene stands: blades of grass have no backs. Stand many of them with [`Easel::stand`](crate::easel::Easel::stand).
 * [`oz_arcade::prelude`](oz_arcade.md#oz_arcadeprelude): What most files of a game want.
 
 ## [`oz_brick`](oz_brick.md)

@@ -7,6 +7,7 @@
 
 pub mod art;
 pub mod board;
+pub mod cars;
 pub mod chart;
 pub mod city;
 pub mod heard;
@@ -16,6 +17,7 @@ pub mod house;
 pub mod items;
 pub mod job;
 pub mod kit;
+pub mod land;
 pub mod pages;
 pub mod pictures;
 pub mod place;
@@ -43,7 +45,7 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 16;
+pub const BUILD: u32 = 17;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
@@ -142,6 +144,19 @@ fn words() -> oz_arcade::script::Words {
         if let Some(b) = r.place.buildings.iter().find(|b| b.trade as usize == trade) {
             r.me.at = b.door - b.front * 2.0;
             r.me.aim = -b.front * 4.0;
+        }
+    }));
+    // `park 1`: into the second park. `car 3`: beside the fourth car.
+    words.0.push(("park", |w, n| {
+        let r = &mut *w.resource_mut::<round::Round>();
+        if let Some(lot) = r.place.greens.get(n.first().map_or(0, |n| *n as usize)) {
+            r.me.at = r.place.stand_near(lot.middle(), 4.0, &mut oz_core::rng::Rng::new(1)).unwrap_or(lot.middle());
+        }
+    }));
+    words.0.push(("car", |w, n| {
+        let r = &mut *w.resource_mut::<round::Round>();
+        if let Some(car) = r.place.props.iter().filter(|p| p.kind == place::Kind::Car).nth(n.first().map_or(0, |n| *n as usize)) {
+            r.me.at = r.place.stand_near(car.at, 2.5, &mut oz_core::rng::Rng::new(1)).unwrap_or(car.at);
         }
     }));
     // `site`: to where the job is. `vault`: in front of its steel door. `vankey`: has one. `iron`: hard to kill. `lies 3`: a bag.

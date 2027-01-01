@@ -8,16 +8,17 @@ use crate::{
     bricks::{self, BrickMaterial, Bricks, BricksPlugin, Sheets, Through},
     save::Settings,
     sky::{SkyMaps, color, sky_maps, with_mips},
+    weather::{Land, Weather, WeatherMaterial, WeatherPlugin},
 };
 use bevy::{
-    anti_alias::fxaa::Fxaa,
+    anti_alias::{contrast_adaptive_sharpening::ContrastAdaptiveSharpening, fxaa::Fxaa},
     asset::RenderAssetUsages,
     camera::{Hdr, ScalingMode, Viewport, visibility::NoFrustumCulling},
     light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod, Skybox},
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues, skinning::{SkinnedMesh, SkinnedMeshInverseBindposes}},
     core_pipeline::prepass::{DepthPrepass, NormalPrepass},
     pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel},
-    post_process::bloom::Bloom,
+    post_process::{bloom::Bloom, effect_stack::Vignette},
     prelude::*,
     render::{
         render_resource::{Extent3d, Face, TextureDimension, TextureFormat},
@@ -83,6 +84,7 @@ pub struct Sculpt {
     surface: Surface,
     metal: bool,
     wet: bool,
+    still: bool,
     glow: f32,
     /// Everything added is placed in here first.
     pub at: Transform,
@@ -95,7 +97,7 @@ pub type Holders = Arc<dyn Fn(Vec3) -> [(u16, f32); 4] + Send + Sync>;
 
 impl Default for Sculpt {
     fn default() -> Self {
-        Self { solid: HashMap::new(), shine: Skin::default(), mist: Skin::default(), shown: Vec::new(), walls: Vec::new(), surface: Surface::Plain, metal: false, wet: false, glow: 0.0, at: Transform::IDENTITY, bones: None }
+        Self { solid: HashMap::new(), shine: Skin::default(), mist: Skin::default(), shown: Vec::new(), walls: Vec::new(), surface: Surface::Plain, metal: false, wet: false, still: false, glow: 0.0, at: Transform::IDENTITY, bones: None }
     }
 }
 
@@ -105,7 +107,11 @@ impl Sculpt {
     }
 
     fn stuff(&self) -> Stuff {
-        self.surface.layer() | if self.metal { METAL_BIT } else { 0 } | if self.wet { WET } else { 0 }
+        self.surface.layer() | if self.metal { METAL_BIT } else { 0 } | if self.wet { WET } else { 0 } | if self.still { STILL_BIT } else { 0 }
+    }
+    /// A new one that stands outside and never moves: all of it gets the weather of [`Easel::land`].
+    pub fn still() -> Self {
+        Self { still: true, ..Self::default() }
     }
     /// What follows is made of this.
     pub fn of(&mut self, surface: Surface) -> &mut Self {
@@ -188,6 +194,51 @@ impl Sculpt {
     pub fn net(&mut self, places: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, colors: Vec<[f32; 4]>, triangles: Vec<u32>) -> &mut Self {
         let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, places).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors).with_inserted_indices(Indices::U32(triangles));
         self.skin(mesh, Transform::IDENTITY)
+    }
+
+    /// A skin over rings of points, each ring as long as the first and going around against the clock for who looks back
+    /// along them; shut at both ends. Each place has the color `tint` says.
+    pub fn loft(&mut self, rings: &[Vec<Vec3>], tint: impl Fn(Vec3) -> Vec3) -> &mut Self {
+        if rings.len() < 2 || rings[0].len() < 3 || rings.iter().any(|r| r.len() != rings[0].len()) {
+            return self;
+        }
+        let n = rings[0].len();
+        let (mut places, mut normals, mut colors, mut index) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (r, ring) in rings.iter().enumerate() {
+            for i in 0..n {
+                let p = ring[i];
+                let round = ring[(i + 1) % n] - ring[(i + n - 1) % n];
+                let along = rings[(r + 1).min(rings.len() - 1)][i] - rings[r.saturating_sub(1)][i];
+                let normal = round.cross(along).normalize_or(Vec3::Y);
+                let c = tint(p);
+                places.push(p.to_array());
+                normals.push(normal.to_array());
+                colors.push([c.x, c.y, c.z, 1.0]);
+            }
+        }
+        for r in 0..rings.len() - 1 {
+            for i in 0..n {
+                let (a, b) = ((r * n + i) as u32, (r * n + (i + 1) % n) as u32);
+                let (c, d) = (a + n as u32, b + n as u32);
+                index.extend([a, b, d, a, d, c]);
+            }
+        }
+        for (r, way) in [(0, false), (rings.len() - 1, true)] {
+            let middle = rings[r].iter().sum::<Vec3>() / n as f32;
+            let out = if way { (rings[r][1] - rings[r][0]).cross(middle - rings[r][0]) } else { -(rings[r][1] - rings[r][0]).cross(middle - rings[r][0]) }.normalize_or(Vec3::Y);
+            let first = places.len() as u32;
+            for p in rings[r].iter().chain([&middle]) {
+                let c = tint(*p);
+                places.push(p.to_array());
+                normals.push(out.to_array());
+                colors.push([c.x, c.y, c.z, 1.0]);
+            }
+            for i in 0..n as u32 {
+                let (a, b) = (first + i, first + (i + 1) % n as u32);
+                index.extend(if way { [a, b, first + n as u32] } else { [b, a, first + n as u32] });
+            }
+        }
+        self.net(places, normals, colors, index)
     }
 
     pub fn add(&mut self, mesh: Mesh, at: Transform, tint: Vec3) -> &mut Self {
@@ -429,6 +480,8 @@ type Stuff = u32;
 type Key = (u8, [i16; 3], u32);
 /// Set in the number of a surface that is polished metal.
 const METAL_BIT: u32 = 128;
+/// Set in the number of what weather has been at. (Between the steps of see-through and the pictures.)
+const STILL_BIT: u32 = 1 << 13;
 /// So many steps from see-through to solid.
 const VEILS: f32 = 20.0;
 /// Where these stand in the last number of a [`Key`].
@@ -617,6 +670,16 @@ pub struct Easel {
     clearing: bool,
     materials: HashMap<Key, Handle<StandardMaterial>>,
     grains: HashMap<u32, (Handle<Image>, Handle<Image>)>,
+    weathered: HashMap<Key, Handle<WeatherMaterial>>,
+    weather: Option<Weather>,
+    noise: Option<Handle<Image>>,
+    /// What the ground is like, for all that is made with [`Sculpt::still`] from now on. Taken when it is next drawn.
+    pub land: Option<Land>,
+    /// All surfaces get pictures as fine as what weather has been at. To be set before anything is made.
+    pub fine: bool,
+    standing: Vec<(String, Transform, bool)>,
+    /// How much darker the corners of the picture are, 0 to 1.
+    pub vignette: f32,
     pictures: Pictures,
     pub air: Option<Air>,
     skies: HashMap<String, [Handle<Image>; 3]>,
@@ -720,15 +783,59 @@ impl Easel {
         self.bent.clear();
         many
     }
+    /// Stands a shape there for good, until [`Easel::clear`]. For what there is a lot of: all of them share one shape.
+    pub fn stand(&mut self, name: &str, at: Transform, shadow: bool) {
+        self.standing.push((name.to_owned(), at, shadow));
+    }
+    /// Whether its sky is made.
     pub fn sky_ready(&self) -> bool {
         self.air.as_ref().is_none_or(|a| self.wearing.as_ref() == Some(&a.name))
+    }
+
+    /// The material of what weather has been at.
+    fn weathered(&mut self, key: Key, materials: &mut Assets<WeatherMaterial>, images: &mut Assets<Image>) -> Handle<WeatherMaterial> {
+        if let Some(m) = self.weathered.get(&key) {
+            return m.clone();
+        }
+        let mut base = self.made(key, images);
+        // (The pictures of surfaces are a fifth as light as what they show.)
+        if base.base_color_texture.is_some() {
+            let c = base.base_color.to_linear();
+            base.base_color = Color::LinearRgba(LinearRgba { red: c.red * LIGHTER, green: c.green * LIGHTER, blue: c.blue * LIGHTER, alpha: c.alpha });
+        }
+        let weather = match &self.weather {
+            Some(w) => w.clone(),
+            None => {
+                let noise = self.noise.get_or_insert_with(|| images.add(crate::weather::noise())).clone();
+                self.weather.insert(Weather::new(&Land::default(), noise, images)).clone()
+            }
+        };
+        let m = materials.add(WeatherMaterial { base, extension: weather });
+        self.weathered.insert(key, m.clone());
+        m
     }
 
     fn material(&mut self, key: Key, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Handle<StandardMaterial> {
         if let Some(m) = self.materials.get(&key) {
             return m.clone();
         }
-        let whole = key;
+        let m = materials.add(self.made(key, images));
+        self.materials.insert(key, m.clone());
+        m
+    }
+
+    /// The pictures of these surfaces, made side by side: each takes a moment.
+    fn prepare(&mut self, stuffs: impl Iterator<Item = Stuff>, images: &mut Assets<Image>) {
+        let wanted: std::collections::BTreeSet<u32> = stuffs.filter(|s| (s & STILL_BIT != 0 || self.fine) && s & BRICK_BIT == 0).map(|s| s % WET | s & STILL_BIT).filter(|s| !self.grains.contains_key(s) && s % WET != 0 && ((s % WET) as usize) < Surface::ALL.len()).collect();
+        let made: Vec<_> = std::thread::scope(|scope| wanted.into_iter().map(|s| (s, scope.spawn(move || grain(Surface::ALL[(s % WET) as usize], FINE, s & STILL_BIT != 0)))).collect::<Vec<_>>().into_iter().filter_map(|(s, t)| Some((s, t.join().ok()?))).collect());
+        for (s, (color, normal)) in made {
+            self.grains.insert(s, (images.add(color), images.add(normal)));
+        }
+    }
+
+    fn made(&mut self, key: Key, images: &mut Assets<Image>) -> StandardMaterial {
+        let fine = self.fine;
+        let (still, key) = (key.2 & STILL_BIT, (key.0, key.1, key.2 & !STILL_BIT));
         let picture = (key.2 >> PICTURE_BIT) as usize;
         let key = (key.0, key.1, key.2 & ((1 << PICTURE_BIT) - 1));
         let (veil, key) = (key.2 >> VEIL_BIT, (key.0, key.1, key.2 & ((1 << VEIL_BIT) - 1)));
@@ -736,12 +843,10 @@ impl Easel {
         let (metal, key) = (key.2 & METAL_BIT != 0, (key.0, key.1, key.2 & !METAL_BIT));
         let grain = Surface::ALL.get(key.2 as usize % WET as usize).filter(|s| **s != Surface::Plain).map(|s| {
             self.grains
-                .entry(key.2)
+                .entry(if still != 0 { key.2 % WET | STILL_BIT } else { key.2 })
                 .or_insert_with(|| {
-                    let maps = oz_core::texture::generate(*s);
-                    let flat = |v: Vec<[u8; 4]>| v.into_flattened();
-                    let opaque = maps.detail.iter().map(|p| [p[0], p[1], p[2], 255]).collect();
-                    (images.add(with_mips(flat(opaque), oz_core::texture::SIZE, TextureFormat::Rgba8UnormSrgb)), images.add(with_mips(flat(maps.normal), oz_core::texture::SIZE, TextureFormat::Rgba8Unorm)))
+                    let (color, normal) = grain(*s, if still != 0 || fine { FINE } else { oz_core::texture::SIZE }, still != 0);
+                    (images.add(color), images.add(normal))
                 })
                 .clone()
         });
@@ -763,22 +868,74 @@ impl Easel {
             made.base_color.set_alpha(1.0 - veil as f32 / VEILS);
             made.alpha_mode = AlphaMode::Blend;
         }
-        let m = materials.add(made);
-        self.materials.insert(whole, m.clone());
-        m
+        made
     }
 }
 
-fn hang(commands: &mut Commands, easel: &mut Easel, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>, old: &Query<Entity, With<Built>>) {
+/// So many texels each way for what weather has been at.
+const FINE: usize = 512;
+/// And so much lighter its colors are.
+const LIGHTER: f32 = 2.4;
+
+/// Takes the large blotches out of a picture, for one sees them again and again: those come from where things are.
+fn even(detail: &mut [[u8; 4]], size: usize) {
+    const ROUGH: usize = 16;
+    let mut small = detail.to_vec();
+    let mut n = size;
+    while n > ROUGH {
+        small = oz_core::texture::downsample(&small, n, false);
+        n /= 2;
+    }
+    let mean: [f32; 3] = std::array::from_fn(|c| small.iter().map(|p| p[c] as f32).sum::<f32>() / small.len() as f32);
+    for (i, p) in detail.iter_mut().enumerate() {
+        let (x, y) = ((i % size) as f32 / size as f32 * n as f32 - 0.5, (i / size) as f32 / size as f32 * n as f32 - 0.5);
+        let (fx, fy) = (x - x.floor(), y - y.floor());
+        let at = |dx: i32, dy: i32, c: usize| small[(y.floor() as i32 + dy).rem_euclid(n as i32) as usize * n + (x.floor() as i32 + dx).rem_euclid(n as i32) as usize][c] as f32;
+        for c in 0..3 {
+            let here = (at(0, 0, c) * (1.0 - fx) + at(1, 0, c) * fx) * (1.0 - fy) + (at(0, 1, c) * (1.0 - fx) + at(1, 1, c) * fx) * fy;
+            p[c] = (p[c] as f32 * (mean[c] / here.max(1.0))).clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// The color and the relief of a surface.
+fn grain(s: Surface, size: usize, still: bool) -> (Image, Image) {
+    let mut maps = oz_core::texture::generate_at(s, size);
+    if still && (s.loose() || s == Surface::Tiles) {
+        even(&mut maps.detail, size);
+    }
+    let opaque: Vec<[u8; 4]> = maps.detail.iter().map(|p| [p[0], p[1], p[2], 255]).collect();
+    (with_mips(opaque.into_flattened(), size, TextureFormat::Rgba8UnormSrgb), with_mips(maps.normal.into_flattened(), size, TextureFormat::Rgba8Unorm))
+}
+
+fn hang(commands: &mut Commands, easel: &mut Easel, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, weathers: &mut Assets<WeatherMaterial>, images: &mut Assets<Image>, old: &Query<Entity, With<Built>>) {
     if std::mem::take(&mut easel.clearing) {
         for e in old {
             commands.entity(e).despawn();
         }
     }
+    if let Some(land) = easel.land.take() {
+        let noise = easel.noise.get_or_insert_with(|| images.add(crate::weather::noise())).clone();
+        let weather = Weather::new(&land, noise, images);
+        // (Other land, same things: those that are there already get the new one.)
+        for m in easel.weathered.values() {
+            if let Some(mut m) = weathers.get_mut(m) {
+                m.extension = weather.clone();
+            }
+        }
+        easel.weather = Some(weather);
+    }
+    let stuffs: Vec<Stuff> = easel.building.iter().chain(easel.fresh.iter().map(|f| &f.1)).flat_map(|s| s.solid.keys().copied()).collect();
+    easel.prepare(stuffs.into_iter(), images);
     for sculpt in std::mem::take(&mut easel.building) {
         for (surface, mesh) in sculpt.meshes(&mut easel.pictures, &mut easel.masonry, images) {
-            let material = easel.material(Paint::Own.key(surface), materials, images);
-            let mut e = commands.spawn((Built, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
+            let key = Paint::Own.key(surface);
+            let mut e = commands.spawn((Built, Mesh3d(meshes.add(mesh)), Transform::default()));
+            if surface & STILL_BIT != 0 {
+                e.insert(MeshMaterial3d(easel.weathered(key, weathers, images)));
+            } else {
+                e.insert(MeshMaterial3d(easel.material(key, materials, images)));
+            }
             if airy(surface) {
                 e.insert((NotShadowCaster, NotShadowReceiver));
             }
@@ -790,6 +947,22 @@ fn hang(commands: &mut Commands, easel: &mut Easel, meshes: &mut Assets<Mesh>, m
             easel.forget(&name);
         }
         easel.shapes.insert(name, shapes);
+    }
+    for (name, at, shadow) in std::mem::take(&mut easel.standing) {
+        for (surface, mesh) in easel.shapes.get(&name).cloned().into_iter().flatten() {
+            let key = Paint::Own.key(surface);
+            let mut e = commands.spawn((Built, Mesh3d(mesh), at));
+            if surface & STILL_BIT != 0 {
+                e.insert(MeshMaterial3d(easel.weathered(key, weathers, images)));
+            } else {
+                e.insert(MeshMaterial3d(easel.material(key, materials, images)));
+            }
+            if airy(surface) {
+                e.insert((NotShadowCaster, NotShadowReceiver));
+            } else if !shadow {
+                e.insert(NotShadowCaster);
+            }
+        }
     }
 }
 
@@ -812,7 +985,7 @@ fn paint(
     mut easel: ResMut<Easel>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut walls: ResMut<Assets<BrickMaterial>>,
+    (mut walls, mut weathers): (ResMut<Assets<BrickMaterial>>, ResMut<Assets<WeatherMaterial>>),
     mut images: ResMut<Assets<Image>>,
     old: Query<Entity, With<Built>>,
     mut drawn: Query<(Entity, &Drawn, &Mesh3d, &mut Transform, &mut Visibility), (Without<Lamp>, Without<Eye>, Without<Bone>, Without<Beamer>)>,
@@ -824,7 +997,7 @@ fn paint(
     mut beamers: Query<(&mut SpotLight, &mut Transform), With<Beamer>>,
     settings: Res<Settings>,
 ) {
-    hang(&mut commands, &mut easel, &mut meshes, &mut materials, &mut images, &old);
+    hang(&mut commands, &mut easel, &mut meshes, &mut materials, &mut weathers, &mut images, &old);
     let mut free: HashMap<(AssetId<Mesh>, Key), Vec<Entity>> = HashMap::new();
     for (e, d, mesh, ..) in &drawn {
         free.entry((mesh.0.id(), d.0)).or_default().push(e);
@@ -851,6 +1024,14 @@ fn paint(
                 let Some(material) = easel.masonry.material((key.0 & 127, key.1, key.2), &mut walls) else { continue };
                 let mut e = commands.spawn((Drawn(key), Mesh3d(mesh), MeshMaterial3d(material), at));
                 if !shadow || surface & 3 == Through::Sheer as u32 {
+                    e.insert(NotShadowCaster);
+                }
+                continue;
+            }
+            if surface & STILL_BIT != 0 {
+                let material = easel.weathered((key.0 & 127, key.1, key.2), &mut weathers, &mut images);
+                let mut e = commands.spawn((Drawn(key), Mesh3d(mesh), MeshMaterial3d(material), at));
+                if !shadow {
                     e.insert(NotShadowCaster);
                 }
                 continue;
@@ -1088,7 +1269,7 @@ fn develop(
     mut eyes: Query<(Entity, &mut Projection, &mut ColorGrading, &mut Camera), With<Eye>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut map: ResMut<DirectionalLightShadowMap>,
-    mut had: Local<Option<bool>>,
+    mut had: Local<Option<(bool, f32)>>,
 ) {
     let Ok(window) = windows.single() else { return };
     for (e, mut projection, mut grade, mut camera) in &mut eyes {
@@ -1130,8 +1311,8 @@ fn develop(
         if grade.global.exposure != light {
             grade.global.exposure = light;
         }
-        if settings.is_changed() || *had != Some(easel.corners) {
-            *had = Some(easel.corners);
+        if settings.is_changed() || *had != Some((easel.corners, easel.vignette)) {
+            *had = Some((easel.corners, easel.vignette));
             let q = settings.pick("quality");
             grade.global.post_saturation = 1.1 * settings.get("color");
             if q > 0 {
@@ -1141,10 +1322,12 @@ fn develop(
             }
             commands.entity(e).insert(if q > 1 { ShadowFilteringMethod::Gaussian } else { ShadowFilteringMethod::Hardware2x2 });
             // (Corners are darkened from what is seen, at the best quality only.)
-            let corners = easel.corners && q == 3;
+            let corners = easel.corners && q >= HIGH;
             commands.entity(e).insert(Fxaa { enabled: q > 0, ..default() });
+            // (Smoothed edges make all of it a little soft: this takes that back where there is something to see.)
+            commands.entity(e).insert(ContrastAdaptiveSharpening { enabled: q >= HIGH, sharpening_strength: CRISP, ..default() });
             if corners {
-                commands.entity(e).insert(ScreenSpaceAmbientOcclusion { quality_level: ScreenSpaceAmbientOcclusionQualityLevel::Medium, ..default() });
+                commands.entity(e).insert(ScreenSpaceAmbientOcclusion { quality_level: if q > HIGH { ScreenSpaceAmbientOcclusionQualityLevel::High } else { ScreenSpaceAmbientOcclusionQualityLevel::Medium }, ..default() });
             } else {
                 commands.entity(e).remove::<(ScreenSpaceAmbientOcclusion, DepthPrepass, NormalPrepass)>();
             }
@@ -1153,14 +1336,27 @@ fn develop(
             } else {
                 commands.entity(e).remove::<Bloom>();
             }
-            map.size = if q == 3 { 2048 } else { 1024 };
+            if q > 0 && easel.vignette > 0.0 {
+                commands.entity(e).insert(Vignette { intensity: easel.vignette, radius: 0.62, smoothness: 1.6, ..default() });
+            } else {
+                commands.entity(e).remove::<Vignette>();
+            }
+            map.size = [1024, 1024, 1024, 2048, 4096][q.min(ULTRA)];
         }
     }
 }
 
+/// The best settings but one, and the best, by their place in the list.
+const HIGH: usize = 3;
+const ULTRA: usize = 4;
+/// How much is taken back of what smooth edges cost, 0 to 1.
+const CRISP: f32 = 0.45;
+/// So many points each way ULTRA draws for one on the screen.
+const ULTRA_SHARE: f32 = 1.5;
+
 /// How many pixels the world gets: SHARPNESS as it is set, and fewer while there is no time for them.
 fn pixels(settings: Res<Settings>, mut share: ResMut<Share>) {
-    share.set_if_neq(Share { chosen: settings.get("sharpness"), auto: settings.on("smooth") });
+    share.set_if_neq(Share { chosen: settings.get("sharpness") * if settings.pick("quality") >= ULTRA { ULTRA_SHARE } else { 1.0 }, auto: settings.on("smooth") });
 }
 
 /// Points around a circle, for building round things.
@@ -1186,7 +1382,7 @@ pub struct EaselPlugin;
 
 impl Plugin for EaselPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(BricksPlugin).init_resource::<Easel>()
+        app.add_plugins((BricksPlugin, WeatherPlugin)).init_resource::<Easel>()
             .insert_resource(GlobalAmbientLight::NONE)
             .add_systems(Startup, set_up)
             .add_plugins((SwiftPlugin, SmallPlugin, FrugalPlugin))
