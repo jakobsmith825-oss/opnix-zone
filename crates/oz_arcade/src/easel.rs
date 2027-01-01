@@ -341,6 +341,22 @@ impl Sculpt {
         self
     }
 
+    /// All its triangles, for a picture of it. (Without walls, soft light and what shows a picture itself.)
+    pub(crate) fn facets(&self) -> Vec<crate::snap::Facet> {
+        let solid = self.solid.iter().map(|(stuff, (_, skin))| (skin, false, stuff & METAL_BIT != 0));
+        let mut all = Vec::new();
+        for (skin, shines, polished) in solid.chain([(&self.shine, true, false)]) {
+            for t in skin.indices.as_chunks::<3>().0 {
+                let corner = |i: u32| {
+                    let (i, c) = (i as usize, skin.colors[i as usize]);
+                    crate::snap::Corner { at: skin.positions[i].into(), normal: skin.normals[i].into(), color: Vec3::new(c[0], c[1], c[2]) }
+                };
+                all.push(crate::snap::Facet { corners: t.map(corner), shines, polished });
+            }
+        }
+        all
+    }
+
     fn meshes(self, pictures: &mut Pictures, masonry: &mut Masonry, images: &mut Assets<Image>) -> Vec<(Stuff, Mesh)> {
         let mut out: Vec<_> = self.solid.into_iter().map(|(layer, (s, skin))| (layer, skin.mesh(s))).collect();
         for (layer, skin) in [(SHINES, self.shine), (MIST, self.mist)] {
@@ -637,6 +653,11 @@ impl Easel {
     }
     pub fn knows(&self, name: &str) -> bool {
         self.shapes.contains_key(name) || self.fresh.iter().any(|(n, _)| n == name)
+    }
+    /// Takes back a shape that was just named and has not been drawn yet.
+    pub fn take(&mut self, name: &str) -> Option<Sculpt> {
+        let i = self.fresh.iter().position(|f| f.0 == name)?;
+        Some(self.fresh.swap_remove(i).1)
     }
     /// This shape is not needed any more.
     pub fn forget(&mut self, name: &str) {

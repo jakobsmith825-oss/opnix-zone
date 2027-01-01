@@ -523,6 +523,10 @@ impl Kit {
     /// All points back, to be spent anew.
     pub fn respec(&mut self) {
         self.skills = [0; MANY_SKILLS];
+        // (What was worn where nothing can be worn any more goes back into the stash.)
+        for slot in (0..SLOTS).filter(|slot| !self.opens(*slot)).collect::<Vec<_>>() {
+            (self.slots[slot], self.parts[slot]) = (None, default());
+        }
     }
 
     pub fn gain(&mut self, xp: u32) -> Vec<(u32, Rarity)> {
@@ -701,6 +705,16 @@ impl Kit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_stays_on_in_a_slot_that_closes() {
+        let mut kit = Kit { skills: [RANKS; MANY_SKILLS], ..default() };
+        kit.stash[0] = Some(Item::new(What::Gun(1), Rarity::Rare));
+        kit.slots[1] = Some(Pick::Stash(0));
+        assert!(kit.opens(1) && kit.worn_at(0) == Some(1));
+        kit.respec();
+        assert!(!kit.opens(1) && kit.worn_at(0).is_none() && kit.item(0).is_some());
+    }
 
     #[test]
     fn scrap_is_a_little_cash_and_ammunition() {

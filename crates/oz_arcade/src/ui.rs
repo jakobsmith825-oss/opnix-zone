@@ -1,7 +1,7 @@
 //! Draws a [`View`]: a title, things to choose from and a panel of words. Screens describe what
 //! they show; how it looks, scrolls and answers the mouse is all here.
 
-use crate::{face::Faces, sky};
+use crate::{face::Faces, sky, snap::Snaps, tiles::{self, Pack}};
 use bevy::{
     prelude::*,
     ui::{FocusPolicy, RelativeCursorPosition},
@@ -18,8 +18,8 @@ pub const INK: Vec3 = Vec3::ONE;
 pub const DIM: Vec3 = Vec3::new(0.67, 0.72, 0.79);
 /// The dark glass under a list, a panel of words and what can be chosen: how much of the world
 /// behind it is kept out. Less, and nothing can be read over a bright sky.
-const GLASS: Vec3 = Vec3::new(0.0, 0.004, 0.012);
-const PANEL: f32 = 0.72;
+pub(crate) const GLASS: Vec3 = Vec3::new(0.0, 0.004, 0.012);
+pub(crate) const PANEL: f32 = 0.72;
 /// Letters under a list and in its rows.
 const NOTE_PIXELS: f32 = 13.0;
 
@@ -33,12 +33,15 @@ pub enum Shape {
     Swatches(usize),
     /// An on-screen keyboard.
     Keys(usize),
+    /// Pictures, as many across as [`tiles::ACROSS`].
+    Tiles,
 }
 
 impl Shape {
     pub fn across(self) -> usize {
         match self {
             Shape::List => 1,
+            Shape::Tiles => tiles::ACROSS,
             Shape::Cards(n) | Shape::Swatches(n) | Shape::Keys(n) => n,
         }
     }
@@ -58,12 +61,14 @@ pub struct Item<A> {
     /// A dot, or the swatch itself.
     pub color: Option<Vec3>,
     pub marked: bool,
+    /// A picture out of [`Snaps`], by name. Only on a page with [`View::pack`].
+    pub picture: Option<String>,
     pub act: A,
 }
 
 impl<A> Item<A> {
     pub fn new(label: impl Into<String>, act: A) -> Self {
-        Self { label: label.into(), value: String::new(), turns: false, more: String::new(), along: None, locked: false, color: None, marked: false, act }
+        Self { label: label.into(), value: String::new(), turns: false, more: String::new(), along: None, locked: false, color: None, marked: false, picture: None, act }
     }
     pub fn value(mut self, value: impl Into<String>) -> Self {
         self.value = value.into();
@@ -89,6 +94,10 @@ impl<A> Item<A> {
     }
     pub fn color(mut self, color: Vec3) -> Self {
         self.color = Some(color);
+        self
+    }
+    pub fn picture(mut self, name: impl Into<String>) -> Self {
+        self.picture = Some(name.into());
         self
     }
     pub fn mark(mut self, marked: bool) -> Self {
@@ -163,11 +172,13 @@ pub struct View<A> {
     pub big_sub: bool,
     /// Buttons and what they do, instead of things to choose.
     pub caps: Vec<(String, String, String)>,
+    /// Laid out as a bag full of pictures: see [`crate::tiles`].
+    pub pack: Option<Box<Pack<A>>>,
 }
 
 impl<A> View<A> {
     pub fn new(title: impl Into<String>, accent: Vec3) -> Self {
-        Self { title: title.into(), sub: String::new(), tabs: Vec::new(), turners: default(), shape: Shape::List, items: Vec::new(), side: Vec::new(), foot: Vec::new(), accent, logo: false, clear: false, low: false, big_sub: false, caps: Vec::new() }
+        Self { title: title.into(), sub: String::new(), tabs: Vec::new(), turners: default(), shape: Shape::List, items: Vec::new(), side: Vec::new(), foot: Vec::new(), accent, logo: false, clear: false, low: false, big_sub: false, caps: Vec::new(), pack: None }
     }
 }
 
@@ -192,6 +203,10 @@ pub enum Press {
     Foot(usize),
     /// Further up or down the list.
     More(i32),
+    /// On a page with [`View::pack`]: what is looked for, the nth order, the nth thing one has on.
+    Search,
+    Sort(usize),
+    Belt(usize),
 }
 
 /// The first thing of a long list to show. Keys keep the cursor in sight with one to spare; the
@@ -259,7 +274,11 @@ pub fn slide(mut pages: Query<(&mut Slide, &mut Node)>, time: Res<Time<Real>>) {
     }
 }
 
-pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: usize, first: usize, camera: Entity, new: f32) {
+pub fn draw<A>(commands: &mut Commands, faces: &Faces, snaps: &Snaps, view: &View<A>, cursor: usize, first: usize, camera: Entity, new: f32) {
+    if let Some(pack) = &view.pack {
+        tiles::draw(commands, faces, snaps, view, pack, cursor, first, camera);
+        return;
+    }
     let a = view.accent;
     commands
         .spawn((
@@ -313,7 +332,8 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
                             }
                         });
                     }
-                    Shape::Cards(n) | Shape::Swatches(n) | Shape::Keys(n) => {
+                    shape => {
+                        let n = shape.across();
                         let (w, h) = match view.shape {
                             Shape::Cards(_) => (206.0, 66.0),
                             Shape::Swatches(_) => (68.0, 68.0),
@@ -336,15 +356,20 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
             });
             // What the buttons do.
             page.spawn(Node { column_gap: Val::Px(12.0), align_items: AlignItems::Center, height: Val::Px(34.0), ..default() }).with_children(|foot| {
-                for (n, (button, what)) in view.foot.iter().enumerate() {
-                    if button.is_empty() {
-                        foot.spawn(text(faces, what.clone(), 17.0, Vec3::new(1.0, 0.72, 0.25), false));
-                    } else {
-                        foot.spawn((Press::Foot(n), Button, Node { border_radius: BorderRadius::all(Val::Px(8.0)), padding: UiRect { left: Val::Px(5.0), right: Val::Px(12.0), top: Val::Px(4.0), bottom: Val::Px(4.0) }, ..default() }, BackgroundColor(paint(GLASS, PANEL)))).with_children(|c| cap(c, faces, button, what));
-                    }
-                }
+                hints(foot, faces, view);
             });
         });
+}
+
+/// The buttons and what they do, and what there is to say.
+pub(crate) fn hints<A>(foot: &mut ChildSpawnerCommands, faces: &Faces, view: &View<A>) {
+    for (n, (button, what)) in view.foot.iter().enumerate() {
+        if button.is_empty() {
+            foot.spawn(text(faces, what.clone(), 17.0, Vec3::new(1.0, 0.72, 0.25), false));
+        } else {
+            foot.spawn((Press::Foot(n), Button, Node { border_radius: BorderRadius::all(Val::Px(8.0)), padding: UiRect { left: Val::Px(5.0), right: Val::Px(12.0), top: Val::Px(4.0), bottom: Val::Px(4.0) }, ..default() }, BackgroundColor(paint(GLASS, PANEL)))).with_children(|c| cap(c, faces, button, what));
+        }
+    }
 }
 
 /// A page of buttons, big enough to take in at a glance.

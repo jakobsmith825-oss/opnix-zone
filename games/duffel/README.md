@@ -62,6 +62,10 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 
 It stands behind all pages about it, with your stash bags on its shelf, just as you see it when you come home.
 
+- **The stash** is a field of pictures, kind by kind: assault rifles, SMGs, shotguns and so on (`Q` and `E`, on a pad
+  the bumpers). `F` searches by name, kind or rarity, `R` sorts. The chosen thing is shown large, with its numbers;
+  below stands what you wear, slot by slot, and a click there takes it off. The number on each picture is how many
+  extracts it lasts. SCRAP looks the same, and shows what each thing brings.
 - **Stash bags** can only be opened here. They hold guns and parts (sight, grip, magazine, muzzle).
 - **Rarity:** common (grey), uncommon (green), rare (blue), legendary (purple), gold exotic (gold).
   The rarer, the stronger, and the sooner it wears out: after 6, 5, 4, 3 and 2 times getting out with
@@ -114,7 +118,7 @@ Raise `BUILD` in `lib.rs` for every build that is given to players: the main men
 `cargo test -p duffel` lets a bot make whole trips, and has a host and a guest share one city over a
 real socket. `TUNE=1` prints how the trips went. Script words for `OZ_SCRIPT`: `bot`, `seed n`,
 `arm gun rarity`, `call kind x y`, `quiet`, `shop n`, `exit n`, `bags ..`, `hurt n`, `level n`,
-`vankey n`, `homekeys n`, `cures n`, `infect 0..1`, `skill n rank`, `locked find`, `turns`, `mate`, `nest metres dying`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`,
+`vankey n`, `homekeys n`, `cures n`, `infect 0..1`, `loot n`, `den page`, `skill n rank`, `locked find`, `turns`, `mate`, `nest metres dying`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`,
 `gohome 0|1 seconds` (the way home by sewer or van, so far along), `rescue 0..4` (street door, hall, hostage, `3 n` room n, a shut door; seeds 1, 5 and 15 have a hostage, 6 and 12
 with the dead in the house). `job.rs` has the jobs, `ride.rs` the cutscene between districts, `home.rs` the two ways home, `hideout.rs` the hideout (all its
 furniture is the list `FURNISHED`), `house.rs` the house: it stands on

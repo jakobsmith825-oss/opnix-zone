@@ -9,7 +9,9 @@ use crate::{
     options::{self, TABS},
     room::Room,
     save::{Profile, Settings, clean_name},
+    snap::Snaps,
     speaker::Speaker,
+    tiles,
     ui::{self, Choice, DIM, INK, Item, Overlay, Press, Shape, Sheet, View, big, gap, line, pair},
 };
 use bevy::{
@@ -41,6 +43,8 @@ pub enum Field {
     Name,
     Code,
     Chat,
+    /// What to look for, on a page of pictures.
+    Search,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,12 +90,15 @@ pub struct Shell {
     first: usize,
     loose: bool,
     typed: String,
+    /// What is looked for on a page of pictures, and whether it is being typed.
+    pub search: String,
+    searching: bool,
     /// The action waiting for a new key (second slot?) or button.
     waiting: Option<(u8, bool, bool)>,
     note: Option<(String, f32)>,
     /// What is asked once more, more words on it, and what yes does.
     doubt: Option<(String, String, Act)>,
-    drawn: Option<(View<Act>, usize, usize)>,
+    drawn: Option<(View<Act>, usize, usize, usize)>,
     page_drawn: Option<Page>,
     mouse: Vec2,
     round: u32,
@@ -108,7 +115,7 @@ pub struct Shell {
 
 impl Default for Shell {
     fn default() -> Self {
-        Self { results: None, pages: vec![Page::Title], cursors: vec![0], first: 0, loose: false, typed: String::new(), waiting: None, note: None, doubt: None, drawn: None, page_drawn: None, mouse: Vec2::ZERO, round: 0, playing: false, joining: false, accent: game().accent, desk: false, free: false, claims: false }
+        Self { results: None, pages: vec![Page::Title], cursors: vec![0], first: 0, loose: false, typed: String::new(), search: String::new(), searching: false, waiting: None, note: None, doubt: None, drawn: None, page_drawn: None, mouse: Vec2::ZERO, round: 0, playing: false, joining: false, accent: game().accent, desk: false, free: false, claims: false }
     }
 }
 
@@ -120,10 +127,21 @@ impl Shell {
     pub fn covers(&self) -> bool {
         self.busy()
     }
+    /// The page of the game's own that somebody is looking through while they write what they look for.
+    pub fn searched(&self) -> Option<u8> {
+        match self.pages[..] {
+            [.., Page::Game(page), Page::Typing(Field::Search)] => Some(page),
+            _ => None,
+        }
+    }
     pub fn page(&self) -> Option<Page> {
         self.pages.last().copied()
     }
     pub fn go(&mut self, page: Page) {
+        self.searching = false;
+        if matches!(page, Page::Game(_)) {
+            self.search.clear();
+        }
         self.pages.push(page);
         self.cursors.push(0);
         self.first = 0;
@@ -138,7 +156,10 @@ impl Shell {
         pages.iter().for_each(|p| self.go(*p));
     }
     pub fn back(&mut self) {
-        self.pages.pop();
+        self.searching = false;
+        if matches!(self.pages.pop(), Some(Page::Game(_))) {
+            self.search.clear();
+        }
         self.cursors.pop();
         self.first = 0;
         self.waiting = None;
@@ -151,6 +172,11 @@ impl Shell {
         self.doubt = Some((question.into(), about.into(), act));
         self.go(Page::Sure);
     }
+    /// Back to the first thing of the page, for what was there is another now.
+    pub fn top(&mut self) {
+        self.put(0);
+        (self.first, self.loose) = (0, false);
+    }
     /// Which thing on the page is under the cursor, so a page can say more about it.
     pub fn cursor(&self) -> usize {
         self.cursors.last().copied().unwrap_or(0)
@@ -162,7 +188,7 @@ impl Shell {
     }
     /// For scripts: where we are and what is on it.
     pub fn told(&self) -> String {
-        let on = self.drawn.as_ref().and_then(|(v, c, _)| v.items.get(*c)).map_or("", |i| &i.label);
+        let on = self.drawn.as_ref().and_then(|(v, c, ..)| v.items.get(*c)).map_or("", |i| &i.label);
         format!("{:?} at {} {on:?}", self.pages, self.cursor())
     }
 }
@@ -236,7 +262,7 @@ fn compose(world: &World, page: Page) -> View<Act> {
             v.side.extend((g.brief)(world));
         }
         Page::Typing(field) => {
-            (v.title, v.big_sub) = (match field { Field::Name => "YOUR NAME", Field::Code => "CODE OR ADDRESS OF THE ROOM", Field::Chat => "SAY SOMETHING" }.into(), true);
+            (v.title, v.big_sub) = (match field { Field::Name => "YOUR NAME", Field::Code => "CODE OR ADDRESS OF THE ROOM", Field::Chat => "SAY SOMETHING", Field::Search => "SEARCH" }.into(), true);
             v.sub = format!("{}_", shell.typed);
             v.shape = Shape::Keys(10);
             v.items = "1234567890QWERTYUIOPASDFGHJKL-ZXCVBNM.:!".chars().map(|c| it(&c.to_string(), Act::Key(c))).collect();
@@ -327,6 +353,10 @@ fn compose(world: &World, page: Page) -> View<Act> {
         }
         Page::Game(n) => {
             v = (g.page)(world, n);
+            if let Some(pack) = &mut v.pack {
+                (pack.search, pack.typing, pack.keys) = (shell.search.clone(), shell.searching, (menu.extra(), menu.other()));
+                (v.turners, v.shape) = (menu.turners(), Shape::Tiles);
+            }
             if v.foot.is_empty() {
                 v.foot = foot;
             }
@@ -366,7 +396,11 @@ fn act(world: &mut World, what: Act, by: i32) {
                     Act::Go(page) if once => {
                         shell.go(page);
                         if let Page::Typing(field) = page {
-                            shell.typed = if field == Field::Name { settings.name.clone() } else { String::new() };
+                            shell.typed = match field {
+                                Field::Name => settings.name.clone(),
+                                Field::Search => shell.search.clone(),
+                                _ => String::new(),
+                            };
                         }
                         if page == Page::Online {
                             room.look_around();
@@ -436,6 +470,10 @@ fn act(world: &mut World, what: Act, by: i32) {
                             Field::Code if !text.trim().is_empty() => room.join(&text, settings),
                             Field::Code => {}
                             Field::Chat => room.chat(&text),
+                            Field::Search => {
+                                shell.search = text.trim().to_string();
+                                shell.top();
+                            }
                         }
                     }
                     Act::Quit if once => {
@@ -457,6 +495,7 @@ pub const START_IN: f64 = 2.5;
 fn type_char(shell: &mut Shell, c: char) {
     let most = match shell.page() {
         Some(Page::Typing(Field::Name)) => 12,
+        Some(Page::Typing(Field::Search)) => SEARCH_LETTERS,
         Some(Page::Typing(Field::Code)) => 48,
         _ => 90,
     };
@@ -601,6 +640,28 @@ fn steer(world: &mut World, page: Page, typed: &[KeyboardInput]) {
     }
     let count = view.items.len();
     let mut shell = world.resource_mut::<Shell>();
+    shell.searching &= view.pack.is_some() && !on_pad;
+    if shell.searching {
+        // (The letters go into the search, and do nothing else.)
+        nav = default();
+        (extra, other) = (false, false);
+        for e in typed.iter().filter(|e| e.state == ButtonState::Pressed) {
+            match &e.logical_key {
+                Key::Enter => shell.searching = false,
+                Key::Escape => (shell.searching, shell.search) = (false, String::new()),
+                Key::Backspace => {
+                    shell.search.pop();
+                }
+                Key::Space => shell.search.push(' '),
+                Key::Character(s) => shell.search.extend(s.chars().filter(|c| !c.is_control()).map(|c| c.to_ascii_uppercase())),
+                _ => continue,
+            }
+            shell.top();
+        }
+        if let Some((end, _)) = shell.search.char_indices().nth(SEARCH_LETTERS) {
+            shell.search.truncate(end);
+        }
+    }
     let was = shell.cursor().min(count.saturating_sub(1));
     let mut cursor = was;
     let (x, y) = (nav.right as i32 - nav.left as i32, nav.down as i32 - nav.up as i32);
@@ -632,6 +693,8 @@ fn steer(world: &mut World, page: Page, typed: &[KeyboardInput]) {
             shell.loose = true;
         }
         if left {
+            // (A press anywhere else is the end of typing.)
+            world.resource_mut::<Shell>().searching = false;
             let mut others = world.query::<(&Press, &Interaction, Option<&RelativeCursorPosition>)>();
             let hit: Vec<(Press, f32)> = others.iter(world).filter(|(_, i, _)| **i != Interaction::None).map(|(p, _, r)| (*p, r.and_then(|r| r.normalized).map_or(0.0, |v| v.x))).collect();
             // (A row lies under its own arrows.)
@@ -660,10 +723,13 @@ fn steer(world: &mut World, page: Page, typed: &[KeyboardInput]) {
                         let menu = world.resource::<Menu>();
                         if *b == menu.back() { nav.back = true } else if *b == menu.extra() { extra = true } else if *b == menu.other() { other = true } else if *b == menu.accept() && let Some(i) = view.items.get(cursor) { todo.push((i.act, 0)) }
                     },
+                    Press::Search => extra = true,
+                    Press::Sort(n) => todo.push((Act::Own(SORT_ACT), n as i32 + 1)),
+                    Press::Belt(n) => todo.extend(view.pack.iter().flat_map(|p| p.belt.iter().flatten()).nth(n).filter(|i| !i.locked && i.act != Act::None).map(|i| (i.act, 0))),
                     Press::More(by) => {
                         let mut shell = world.resource_mut::<Shell>();
                         shell.loose = true;
-                        shell.first = shell.first.saturating_add_signed(by as isize * 3);
+                        shell.first = shell.first.saturating_add_signed(by as isize * if view.pack.is_some() { tiles::ACROSS as isize } else { 3 });
                     }
                 }
             }
@@ -671,7 +737,7 @@ fn steer(world: &mut World, page: Page, typed: &[KeyboardInput]) {
         if scroll != 0.0 {
             let mut shell = world.resource_mut::<Shell>();
             shell.loose = true;
-            shell.first = shell.first.saturating_add_signed(if scroll > 0.0 { -1 } else { 1 });
+            shell.first = shell.first.saturating_add_signed(if scroll > 0.0 { -1 } else { 1 } * if view.pack.is_some() { tiles::ACROSS as isize } else { 1 });
         }
     }
     world.resource_mut::<Shell>().mouse = at.unwrap_or_default();
@@ -700,6 +766,15 @@ fn steer(world: &mut World, page: Page, typed: &[KeyboardInput]) {
             }
         }
         Page::Game(_) if nav.tab_next || nav.tab_prev => todo.push((Act::Own(TAB_ACT), if nav.tab_next { 101 } else { -101 })),
+        Page::Game(_) if view.pack.is_some() && (extra || other) => {
+            if other {
+                todo.push((Act::Own(SORT_ACT), 0));
+            } else if on_pad {
+                todo.push((Act::Go(Page::Typing(Field::Search)), 0));
+            } else {
+                world.resource_mut::<Shell>().searching = true;
+            }
+        }
         // (Only where the page says that these do something.)
         Page::Game(_) if (extra || other) => {
             let menu = world.resource::<Menu>();
@@ -747,6 +822,11 @@ pub const TAB_ACT: u16 = u16::MAX;
 /// these acts; `by` is which thing is under the cursor.
 pub const EXTRA_ACT: u16 = u16::MAX - 1;
 pub const OTHER_ACT: u16 = u16::MAX - 2;
+/// A page with [`View::pack`] hears of its orders as this act: `by` is 0 for the next one, or the number of one
+/// of them plus one.
+pub const SORT_ACT: u16 = u16::MAX - 3;
+/// Nothing one looks for is longer.
+const SEARCH_LETTERS: usize = 20;
 
 fn open_tab(world: &mut World, tab: usize) {
     let mut shell = world.resource_mut::<Shell>();
@@ -765,8 +845,10 @@ fn show(world: &mut World) {
             let n = v.items.len();
             let cursor = shell.cursor().min(n.saturating_sub(1));
             shell.put(cursor);
-            shell.first = ui::first(shell.first, cursor, n, shell.loose);
-            (v, cursor, shell.first)
+            shell.first = if v.pack.is_some() { tiles::first(shell.first, cursor, n, shell.loose) } else { ui::first(shell.first, cursor, n, shell.loose) };
+            // (Pictures may still be on their way.)
+            let pictures = if v.pack.is_some() { world.resource::<Snaps>().len() } else { 0 };
+            (v, cursor, shell.first, pictures)
         });
         if want == shell.drawn {
             return;
@@ -776,10 +858,10 @@ fn show(world: &mut World) {
         for e in old {
             world.despawn(e);
         }
-        if let Some((v, cursor, first)) = &want {
+        if let Some((v, cursor, first, _)) = &want {
             let faces = world.resource::<Faces>().clone();
             let new = if shell.page_drawn.as_ref().map(std::mem::discriminant) == page.as_ref().map(std::mem::discriminant) { 0.0 } else { 1.0 };
-            ui::draw(&mut world.commands(), &faces, v, *cursor, *first, camera, new);
+            world.resource_scope(|world, snaps: Mut<Snaps>| ui::draw(&mut world.commands(), &faces, &snaps, v, *cursor, *first, camera, new));
             world.flush();
         }
         shell.page_drawn = page;

@@ -15,7 +15,7 @@ numbers on the screen from here.
 * [`options`], [`save`] - settings in one table, and what is kept between sessions.
 * [`controls`] - this frame's hands: keys, mouse and pad as named actions.
 * [`room`] - playing together, or alone: the same path through the rules.
-* [`shell`], [`ui`] - the screens.
+* [`shell`], [`ui`], [`tiles`] - the screens; [`snap`] makes pictures of shapes for them.
 * [`easel`], [`sparks`], [`hud`] - ask each frame for what should be seen.
 * [`speaker`], [`song`], [`sfx`] - what is heard.
 * [`sky`], [`face`] - pictures and letters made in code.
@@ -395,6 +395,7 @@ pub struct Easel {
 
 * `pub fn shape(&mut self, name: impl Into<String>, sculpt: Sculpt)` - Gives a shape a name. Do this once.
 * `pub fn knows(&self, name: &str) -> bool`
+* `pub fn take(&mut self, name: &str) -> Option<Sculpt>` - Takes back a shape that was just named and has not been drawn yet.
 * `pub fn forget(&mut self, name: &str)` - This shape is not needed any more.
 * `pub fn put(&mut self, name: &str, at: Transform, paint: Paint)` - This frame, that shape stands here.
 * `pub fn put_light(&mut self, name: &str, at: Transform, paint: Paint)` - The same without a shadow, for small or bright things.
@@ -1034,6 +1035,8 @@ pub enum Field {
     Name,
     Code,
     Chat,
+    /// What to look for, on a page of pictures.
+    Search,
 }
 ```
 
@@ -1073,6 +1076,8 @@ pub enum Act {
 pub struct Shell {
     /// A page of the game's own that comes up when this round is over.
     pub results: Option<u8>,
+    /// What is looked for on a page of pictures, and whether it is being typed.
+    pub search: String,
     pub accent: Vec3,
     /// A desk with buttons of its own is open: the pointer stays free, and no page comes up here.
     pub desk: bool,
@@ -1086,6 +1091,7 @@ pub struct Shell {
 
 * `pub fn busy(&self) -> bool` - Something is open: hands are for the menu.
 * `pub fn covers(&self) -> bool`
+* `pub fn searched(&self) -> Option<u8>` - The page of the game's own that somebody is looking through while they write what they look for.
 * `pub fn page(&self) -> Option<Page>`
 * `pub fn go(&mut self, page: Page)`
 * `pub fn close(&mut self)`
@@ -1093,6 +1099,7 @@ pub struct Shell {
 * `pub fn back(&mut self)`
 * `pub fn say(&mut self, note: impl Into<String>)`
 * `pub fn sure(&mut self, question: impl Into<String>, about: impl Into<String>, act: Act)` - Asks before it does something that cannot be taken back: `act` is done after a yes.
+* `pub fn top(&mut self)` - Back to the first thing of the page, for what was there is another now.
 * `pub fn cursor(&self) -> usize` - Which thing on the page is under the cursor, so a page can say more about it.
 * `pub fn told(&self) -> String` - For scripts: where we are and what is on it.
 
@@ -1131,6 +1138,13 @@ these acts; `by` is which thing is under the cursor.
 ```rust
 pub const OTHER_ACT: u16 = u16::MAX - 2;
 ```
+
+```rust
+pub const SORT_ACT: u16 = u16::MAX - 3;
+```
+
+A page with [`View::pack`] hears of its orders as this act: `by` is 0 for the next one, or the number of one
+of them plus one.
 
 
 ## `oz_arcade::sky`
@@ -1191,6 +1205,46 @@ pub fn with_mips(mut pixels: Vec<u8>, size: usize, format: TextureFormat) -> Ima
 ```
 
 Makes smaller and smaller copies, so far-off tiles do not shimmer.
+
+
+## `oz_arcade::snap`
+
+Small pictures of shapes, for lists and bags: a [`Sculpt`] is drawn once, without the screen, and then
+shown as often as one likes. They are made on a thread of their own.
+
+```rust
+pub struct Snaps(HashMap<String, Handle<Image>>);
+```
+
+The pictures there are, by name. A page of a menu names one with [`crate::ui::Item::picture`].
+
+* `pub fn get(&self, name: &str) -> Option<&Handle<Image>>`
+* `pub fn add(&mut self, name: impl Into<String>, image: Handle<Image>)`
+* `pub fn len(&self) -> usize`
+* `pub fn is_empty(&self) -> bool`
+
+```rust
+pub struct Darkroom(Made);
+```
+
+Pictures that are being made.
+
+```rust
+pub fn develop(
+    app: &mut App,
+    make: impl FnOnce() -> Vec<(String, Image)> + Send + 'static,
+)
+```
+
+Makes pictures beside the game; they are all in [`Snaps`] as soon as the last one is ready. Until then a
+page does without.
+
+```rust
+pub fn snap(sculpt: &Sculpt, turn: Quat, tint: Vec3, pixels: usize) -> Image
+```
+
+A square picture of it, turned like this and seen from +Z, as large as fits; what is not there can be seen through.
+All of it is `tint` times its own color.
 
 
 ## `oz_arcade::song`
@@ -1452,6 +1506,55 @@ pub fn check(game: &crate::game::Game)
 For a game's tests: every sound is heard, none breaks up, and songs are written right.
 
 
+## `oz_arcade::tiles`
+
+A bag or a stash as a page: kinds of things along the top, a field of pictures, all about the chosen one
+beside it, and what one has on along the bottom. A page asks for it with [`View::pack`].
+
+```rust
+pub struct Pack<A> {
+    /// What is looked for, as the shell has it; the page only fills in the rest.
+    pub search: String,
+    /// It is being typed.
+    pub typing: bool,
+    /// The buttons for searching and for the next order.
+    pub keys: (String, String),
+    /// What they may be sorted by, and which it is.
+    pub sorts: Vec<(String, bool)>,
+    /// At the top right: money, and the like.
+    pub corner: String,
+    /// Said where there is nothing.
+    pub empty: String,
+    /// What one has on, in groups; the first of each is the large one.
+    pub belt: Vec<Vec<Item<A>>>,
+}
+```
+
+What such a page has besides its things.
+
+```rust
+pub const ACROSS: usize = 9;
+```
+
+Things beside each other, and rows of them in sight.
+
+```rust
+pub const ROWS: usize = 4;
+```
+
+```rust
+pub const LARGE: &str = "/large";
+```
+
+What [`Item::picture`] is called where it is shown large.
+
+```rust
+pub fn first(was: usize, cursor: usize, count: usize, loose: bool) -> usize
+```
+
+The first thing to show: a whole row. Keys keep the cursor in sight; the mouse moves it only with the wheel.
+
+
 ## `oz_arcade::ui`
 
 Draws a [`View`]: a title, things to choose from and a panel of words. Screens describe what
@@ -1483,6 +1586,8 @@ pub enum Shape {
     Swatches(usize),
     /// An on-screen keyboard.
     Keys(usize),
+    /// Pictures, as many across as [`tiles::ACROSS`].
+    Tiles,
 }
 ```
 
@@ -1502,6 +1607,8 @@ pub struct Item<A> {
     /// A dot, or the swatch itself.
     pub color: Option<Vec3>,
     pub marked: bool,
+    /// A picture out of [`Snaps`], by name. Only on a page with [`View::pack`].
+    pub picture: Option<String>,
     pub act: A,
 }
 ```
@@ -1513,6 +1620,7 @@ pub struct Item<A> {
 * `pub fn along(mut self, k: Option<f32>) -> Self`
 * `pub fn lock(mut self, locked: bool) -> Self`
 * `pub fn color(mut self, color: Vec3) -> Self`
+* `pub fn picture(mut self, name: impl Into<String>) -> Self`
 * `pub fn mark(mut self, marked: bool) -> Self`
 
 ```rust
@@ -1574,6 +1682,8 @@ pub struct View<A> {
     pub big_sub: bool,
     /// Buttons and what they do, instead of things to choose.
     pub caps: Vec<(String, String, String)>,
+    /// Laid out as a bag full of pictures: see [`crate::tiles`].
+    pub pack: Option<Box<Pack<A>>>,
 }
 ```
 
@@ -1602,6 +1712,10 @@ pub enum Press {
     Foot(usize),
     /// Further up or down the list.
     More(i32),
+    /// On a page with [`View::pack`]: what is looked for, the nth order, the nth thing one has on.
+    Search,
+    Sort(usize),
+    Belt(usize),
 }
 ```
 
@@ -1668,6 +1782,7 @@ pub fn slide(mut pages: Query<(&mut Slide, &mut Node)>, time: Res<Time<Real>>)
 pub fn draw<A>(
     commands: &mut Commands,
     faces: &Faces,
+    snaps: &Snaps,
     view: &View<A>,
     cursor: usize,
     first: usize,

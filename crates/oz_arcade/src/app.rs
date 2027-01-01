@@ -37,6 +37,7 @@ pub fn furnish(app: &mut App) {
         .insert_resource(room)
         .insert_resource(ClearColor(Color::BLACK))
         .init_resource::<Shell>()
+        .init_resource::<crate::snap::Snaps>()
         .init_resource::<shell::Heard>()
         .init_resource::<controls::Menu>()
         .init_resource::<controls::Play>()

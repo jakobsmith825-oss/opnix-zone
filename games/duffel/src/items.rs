@@ -53,8 +53,33 @@ pub enum Class {
     Sidearm,
 }
 
+/// What one looks through at home, kind by kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    AssaultRifles,
+    Smgs,
+    Shotguns,
+    Marksman,
+    Heavy,
+    Launchers,
+    Sidearms,
+    Sights,
+    Grips,
+    Magazines,
+    Muzzles,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 11] = [Kind::AssaultRifles, Kind::Smgs, Kind::Shotguns, Kind::Marksman, Kind::Heavy, Kind::Launchers, Kind::Sidearms, Kind::Sights, Kind::Grips, Kind::Magazines, Kind::Muzzles];
+
+    pub fn name(self) -> &'static str {
+        ["ASSAULT RIFLES", "SMGS", "SHOTGUNS", "MARKSMAN", "HEAVY", "LAUNCHERS", "SIDEARMS", "SIGHTS", "GRIPS", "MAGAZINES", "MUZZLES"][self as usize]
+    }
+}
+
 pub struct Gun {
     pub name: &'static str,
+    pub kind: Kind,
     pub class: Class,
     pub load: Load,
     /// Of one bullet; for what bursts, in the middle of it.
@@ -85,24 +110,24 @@ pub struct Gun {
 }
 
 const G: Gun = Gun {
-    name: "", class: Class::Primary, load: Load::Bullet, damage: 10.0, per_second: 5.0, auto: true, pellets: 1, mag: 30, spare_mags: 4, reload_seconds: 1.8, spread: 0.03, kick: 0.012,
+    name: "", kind: Kind::AssaultRifles, class: Class::Primary, load: Load::Bullet, damage: 10.0, per_second: 5.0, auto: true, pellets: 1, mag: 30, spare_mags: 4, reload_seconds: 1.8, spread: 0.03, kick: 0.012,
     metres_per_second: 62.0, range_metres: 26.0, loud_metres: 30.0, burst_metres: 0.0, weight: 0.06, from: Rarity::Common, given_at: None,
 };
 
 pub const GUNS: &[Gun] = &[
-    Gun { name: "PISTOL", class: Class::Sidearm, damage: 17.0, per_second: 5.0, auto: false, mag: 12, spare_mags: 6, reload_seconds: 1.2, spread: 0.025, kick: 0.03, range_metres: 22.0, loud_metres: 24.0, weight: 0.0, given_at: Some(1), ..G },
-    Gun { name: "SMG", damage: 11.0, per_second: 11.0, mag: 30, spare_mags: 5, reload_seconds: 1.6, spread: 0.055, kick: 0.013, range_metres: 20.0, loud_metres: 26.0, weight: 0.03, given_at: Some(1), ..G },
-    Gun { name: "SHOTGUN", damage: 10.0, per_second: 1.25, auto: false, pellets: 9, mag: 6, spare_mags: 5, reload_seconds: 2.4, spread: 0.13, kick: 0.05, range_metres: 13.0, loud_metres: 34.0, given_at: Some(3), ..G },
+    Gun { name: "PISTOL", kind: Kind::Sidearms, class: Class::Sidearm, damage: 17.0, per_second: 5.0, auto: false, mag: 12, spare_mags: 6, reload_seconds: 1.2, spread: 0.025, kick: 0.03, range_metres: 22.0, loud_metres: 24.0, weight: 0.0, given_at: Some(1), ..G },
+    Gun { name: "SMG", kind: Kind::Smgs, damage: 11.0, per_second: 11.0, mag: 30, spare_mags: 5, reload_seconds: 1.6, spread: 0.055, kick: 0.013, range_metres: 20.0, loud_metres: 26.0, weight: 0.03, given_at: Some(1), ..G },
+    Gun { name: "SHOTGUN", kind: Kind::Shotguns, damage: 10.0, per_second: 1.25, auto: false, pellets: 9, mag: 6, spare_mags: 5, reload_seconds: 2.4, spread: 0.13, kick: 0.05, range_metres: 13.0, loud_metres: 34.0, given_at: Some(3), ..G },
     Gun { name: "ASSAULT RIFLE", damage: 17.0, per_second: 8.0, mag: 30, spare_mags: 4, reload_seconds: 2.0, spread: 0.03, kick: 0.014, range_metres: 28.0, loud_metres: 34.0, given_at: Some(6), ..G },
-    Gun { name: "MARKSMAN RIFLE", damage: 58.0, per_second: 1.7, auto: false, mag: 8, spare_mags: 4, reload_seconds: 2.3, spread: 0.006, kick: 0.06, metres_per_second: 95.0, range_metres: 42.0, loud_metres: 42.0, weight: 0.10, given_at: Some(10), ..G },
-    Gun { name: "REVOLVER", class: Class::Sidearm, damage: 44.0, per_second: 2.2, auto: false, mag: 6, spare_mags: 5, reload_seconds: 2.0, spread: 0.018, kick: 0.07, metres_per_second: 75.0, range_metres: 26.0, loud_metres: 36.0, weight: 0.0, from: Rarity::Uncommon, ..G },
-    Gun { name: "MACHINE PISTOL", class: Class::Sidearm, damage: 10.0, per_second: 14.0, mag: 20, spare_mags: 6, reload_seconds: 1.3, spread: 0.07, kick: 0.018, range_metres: 16.0, loud_metres: 24.0, weight: 0.0, from: Rarity::Uncommon, ..G },
+    Gun { name: "MARKSMAN RIFLE", kind: Kind::Marksman, damage: 58.0, per_second: 1.7, auto: false, mag: 8, spare_mags: 4, reload_seconds: 2.3, spread: 0.006, kick: 0.06, metres_per_second: 95.0, range_metres: 42.0, loud_metres: 42.0, weight: 0.10, given_at: Some(10), ..G },
+    Gun { name: "REVOLVER", kind: Kind::Sidearms, class: Class::Sidearm, damage: 44.0, per_second: 2.2, auto: false, mag: 6, spare_mags: 5, reload_seconds: 2.0, spread: 0.018, kick: 0.07, metres_per_second: 75.0, range_metres: 26.0, loud_metres: 36.0, weight: 0.0, from: Rarity::Uncommon, ..G },
+    Gun { name: "MACHINE PISTOL", kind: Kind::Sidearms, class: Class::Sidearm, damage: 10.0, per_second: 14.0, mag: 20, spare_mags: 6, reload_seconds: 1.3, spread: 0.07, kick: 0.018, range_metres: 16.0, loud_metres: 24.0, weight: 0.0, from: Rarity::Uncommon, ..G },
     Gun { name: "BURST CARBINE", damage: 24.0, per_second: 6.0, mag: 24, spare_mags: 4, reload_seconds: 1.9, spread: 0.018, kick: 0.016, metres_per_second: 72.0, range_metres: 32.0, loud_metres: 34.0, from: Rarity::Uncommon, ..G },
-    Gun { name: "LMG", damage: 18.0, per_second: 11.0, mag: 100, spare_mags: 2, reload_seconds: 4.2, spread: 0.05, kick: 0.006, range_metres: 30.0, loud_metres: 40.0, weight: 0.18, from: Rarity::Rare, ..G },
-    Gun { name: "FLAMETHROWER", load: Load::Flame, damage: 7.0, per_second: 20.0, mag: 120, spare_mags: 2, reload_seconds: 3.0, spread: 0.13, kick: 0.0, metres_per_second: 15.0, range_metres: 9.0, loud_metres: 20.0, weight: 0.12, from: Rarity::Legendary, ..G },
-    Gun { name: "GRENADE LAUNCHER", load: Load::Grenade, damage: 95.0, per_second: 1.5, auto: false, mag: 6, spare_mags: 2, reload_seconds: 3.4, spread: 0.02, kick: 0.05, metres_per_second: 19.0, range_metres: 24.0, loud_metres: 34.0, burst_metres: 4.0, weight: 0.12, from: Rarity::Legendary, ..G },
-    Gun { name: "RPG", load: Load::Rocket, damage: 170.0, per_second: 0.8, auto: false, mag: 1, spare_mags: 5, reload_seconds: 2.6, spread: 0.01, kick: 0.05, metres_per_second: 30.0, range_metres: 45.0, loud_metres: 50.0, burst_metres: 5.5, weight: 0.20, from: Rarity::Exotic, ..G },
-    Gun { name: "MINIGUN", damage: 13.0, per_second: 24.0, mag: 200, spare_mags: 1, reload_seconds: 5.0, spread: 0.075, kick: 0.002, range_metres: 28.0, loud_metres: 46.0, weight: 0.28, from: Rarity::Exotic, ..G },
+    Gun { name: "LMG", kind: Kind::Heavy, damage: 18.0, per_second: 11.0, mag: 100, spare_mags: 2, reload_seconds: 4.2, spread: 0.05, kick: 0.006, range_metres: 30.0, loud_metres: 40.0, weight: 0.18, from: Rarity::Rare, ..G },
+    Gun { name: "FLAMETHROWER", kind: Kind::Heavy, load: Load::Flame, damage: 7.0, per_second: 20.0, mag: 120, spare_mags: 2, reload_seconds: 3.0, spread: 0.13, kick: 0.0, metres_per_second: 15.0, range_metres: 9.0, loud_metres: 20.0, weight: 0.12, from: Rarity::Legendary, ..G },
+    Gun { name: "GRENADE LAUNCHER", kind: Kind::Launchers, load: Load::Grenade, damage: 95.0, per_second: 1.5, auto: false, mag: 6, spare_mags: 2, reload_seconds: 3.4, spread: 0.02, kick: 0.05, metres_per_second: 19.0, range_metres: 24.0, loud_metres: 34.0, burst_metres: 4.0, weight: 0.12, from: Rarity::Legendary, ..G },
+    Gun { name: "RPG", kind: Kind::Launchers, load: Load::Rocket, damage: 170.0, per_second: 0.8, auto: false, mag: 1, spare_mags: 5, reload_seconds: 2.6, spread: 0.01, kick: 0.05, metres_per_second: 30.0, range_metres: 45.0, loud_metres: 50.0, burst_metres: 5.5, weight: 0.20, from: Rarity::Exotic, ..G },
+    Gun { name: "MINIGUN", kind: Kind::Heavy, damage: 13.0, per_second: 24.0, mag: 200, spare_mags: 1, reload_seconds: 5.0, spread: 0.075, kick: 0.002, range_metres: 28.0, loud_metres: 46.0, weight: 0.28, from: Rarity::Exotic, ..G },
 ];
 pub const PISTOL: u8 = 0;
 pub const SMG: u8 = 1;
@@ -176,6 +201,12 @@ impl Item {
         match self.what {
             What::Gun(n) => gun(n).name,
             What::Part(part) => part.name(self.rarity),
+        }
+    }
+    pub fn kind(&self) -> Kind {
+        match self.what {
+            What::Gun(n) => gun(n).kind,
+            What::Part(part) => [Kind::Sights, Kind::Grips, Kind::Magazines, Kind::Muzzles][part as usize],
         }
     }
     /// As one number, for the save. Never 0.

@@ -343,7 +343,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     // (And all pages about it have it behind them; only bags are opened on the bench.)
     let den = match shell.page() {
         Some(Page::Game(page)) if !room.playing() && !matches!(page, RESULT | BAGS) => Some(page),
-        _ => None,
+        _ => shell.searched().filter(|_| !room.playing()),
     };
     let home = homeward.is_some() || den.is_some();
     if s.homeward != home {

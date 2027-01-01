@@ -56,9 +56,11 @@ scripts and co-op, without a screen. The design is in `docs/GOS_ENGINE.md`.
 * [`oz_arcade::sfx`](oz_arcade.md#oz_arcadesfx): What sound effects are made of: decaying tones, bells, moving noise, and the place they are heard in.
 * [`oz_arcade::shell`](oz_arcade.md#oz_arcadeshell): The screens around a game: title, rooms, settings, controls, pause. Each is a [`View`] made anew every frame from what is true, and drawn again only when it came out different.
 * [`oz_arcade::sky`](oz_arcade.md#oz_arcadesky): Skies and what they are made of: noise, stars, cube maps to look at and the light they cast. A game says what is seen in a direction ([`sky_maps`]); everything else follows.
+* [`oz_arcade::snap`](oz_arcade.md#oz_arcadesnap): Small pictures of shapes, for lists and bags: a [`Sculpt`] is drawn once, without the screen, and then shown as often as one likes. They are made on a thread of their own.
 * [`oz_arcade::song`](oz_arcade.md#oz_arcadesong): The synthesiser behind the music. A [`Song`] is written as a tune, chords and a way of playing; [`render`] turns it into two layers that play together: the tune, and the drive (drums and bass) that swells when things get hot.
 * [`oz_arcade::sparks`](oz_arcade.md#oz_arcadesparks): Sparks, smoke, rings, streaks and lightning: thousands of small things as one mesh.
 * [`oz_arcade::speaker`](oz_arcade.md#oz_arcadespeaker): What is heard: sounds where they happen, a few that never stop, and songs that fade into each other with drums that come in as it gets hot.
+* [`oz_arcade::tiles`](oz_arcade.md#oz_arcadetiles): A bag or a stash as a page: kinds of things along the top, a field of pictures, all about the chosen one beside it, and what one has on along the bottom. A page asks for it with [`View::pack`].
 * [`oz_arcade::ui`](oz_arcade.md#oz_arcadeui): Draws a [`View`]: a title, things to choose from and a panel of words. Screens describe what they show; how it looks, scrolls and answers the mouse is all here.
 * [`oz_arcade::prelude`](oz_arcade.md#oz_arcadeprelude): What most files of a game want.
 

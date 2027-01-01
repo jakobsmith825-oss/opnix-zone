@@ -1736,6 +1736,8 @@ fn act(mut desk: Desk, inputs: Inputs, mut typed: MessageReader<KeyboardInput>, 
                     other = true;
                 }
             }
+            // (Only on pages with a pack, and there is none here.)
+            Press::Search | Press::Sort(_) | Press::Belt(_) => {}
         }
     }
     // The other button goes back, wherever it is pressed.
@@ -2020,5 +2022,6 @@ fn draw(mut commands: Commands, mut desk: Desk, faces: Res<Faces>, old: Query<En
     // Moving about on a page keeps it where it is; another page slides in.
     let new = if place.as_ref() == Some(&page) { slides.iter().next().map_or(0.0, |s| s.0) } else { desk.settings.juice.min(1.0) };
     *place = Some(page);
-    ui::draw(&mut commands, &faces, &shown, cursor, first, camera, new);
+    // (No page here has pictures of things to look through.)
+    ui::draw(&mut commands, &faces, &default(), &shown, cursor, first, camera, new);
 }

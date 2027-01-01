@@ -17,10 +17,12 @@ pub mod items;
 pub mod job;
 pub mod kit;
 pub mod pages;
+pub mod pictures;
 pub mod place;
 pub mod ride;
 pub mod round;
 pub mod scene;
+pub mod shelf;
 pub mod shots;
 pub mod walker;
 
@@ -39,7 +41,7 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 15;
+pub const BUILD: u32 = 16;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
@@ -92,8 +94,10 @@ pub fn run() {
             .init_resource::<round::Rules>()
             .init_resource::<round::Round>()
             .init_resource::<scene::Scene>()
+            .init_resource::<shelf::Shelf>()
             .add_systems(Update, (round::run.run_if(playing), round::idle.run_if(not(|room: Res<Room>| room.playing())), scene::draw, board::show, heard::play).chain().in_set(GameSet));
         app.insert_resource(words());
+        oz_arcade::snap::develop(app, pictures::all);
     });
 }
 
@@ -183,6 +187,15 @@ fn words() -> oz_arcade::script::Words {
     }));
     words.0.push(("iron", |w, _| w.resource_mut::<round::Round>().me.health = 1e6));
     // `cures 2`: has so many. `skill 10 3`: that one, that good, from now on. `homekeys 2`: so many at home.
+    // `den 4`: that page of the hideout at once.
+    words.0.push(("den", |w, n| w.resource_mut::<oz_arcade::shell::Shell>().go(Page::Game(n.first().map_or(pages::HIDEOUT, |n| *n as u8)))));
+    // `loot 30`: so many things in the stash, of all sorts.
+    words.0.push(("loot", |w, n| {
+        let mut rng = oz_core::rng::Rng::new(4);
+        let mut things = (0..).flat_map(|i| items::open(items::Rarity::of(i % 5), &mut rng));
+        let mut kit = w.resource_mut::<kit::Kit>();
+        (0..(n.first().map_or(20, |n| *n as usize)).min(kit::STASH)).for_each(|p| kit.stash[p] = things.next());
+    }));
     // `infect 0.6`: so far gone.
     words.0.push(("infect", |w, n| w.resource_mut::<round::Round>().me.infection = n.first().copied().unwrap_or(0.5)));
     words.0.push(("cures", |w, n| w.resource_mut::<round::Round>().me.cures = n.first().map_or(1, |n| *n as u8)));

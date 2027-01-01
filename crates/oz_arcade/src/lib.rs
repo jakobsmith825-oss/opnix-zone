@@ -9,7 +9,7 @@
 //! * [`options`], [`save`] - settings in one table, and what is kept between sessions.
 //! * [`controls`] - this frame's hands: keys, mouse and pad as named actions.
 //! * [`room`] - playing together, or alone: the same path through the rules.
-//! * [`shell`], [`ui`] - the screens.
+//! * [`shell`], [`ui`], [`tiles`] - the screens; [`snap`] makes pictures of shapes for them.
 //! * [`easel`], [`sparks`], [`hud`] - ask each frame for what should be seen.
 //! * [`speaker`], [`song`], [`sfx`] - what is heard.
 //! * [`sky`], [`face`] - pictures and letters made in code.
@@ -37,9 +37,11 @@ pub mod script;
 pub mod sfx;
 pub mod shell;
 pub mod sky;
+pub mod snap;
 pub mod song;
 pub mod sparks;
 pub mod speaker;
+pub mod tiles;
 pub mod ui;
 
 /// What most files of a game want.

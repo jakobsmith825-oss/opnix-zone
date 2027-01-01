@@ -3,11 +3,12 @@
 
 use crate::{
     items::{Item as Thing, Part, Rarity, What, gun},
-    kit::{COST, Kit, MANY_SKILLS, Pick, RANKS, SIDE, SLOTS, STASH, Skill, TOP_LEVEL, need, price, scrap},
+    kit::{COST, Kit, MANY_SKILLS, Pick, RANKS, SIDE, SLOTS, STASH, Skill, TOP_LEVEL, need, price},
     round::{RECORDS, Round, Rules},
+    shelf::{self, Shelf},
     walker::End,
 };
-use oz_arcade::prelude::*;
+use oz_arcade::{prelude::*, shell::{SORT_ACT, TAB_ACT}};
 
 pub const RESULT: u8 = 0;
 pub const HIDEOUT: u8 = 1;
@@ -27,14 +28,14 @@ const RESET_YES: u16 = 5;
 const KEY: u16 = 6;
 const LAST: u16 = 7;
 /// Asks before all that is marked is taken apart, and does it.
-const SCRAP_MARKED: u16 = 8;
+pub(crate) const SCRAP_MARKED: u16 = 8;
 const SCRAP_YES: u16 = 9;
 /// By slot: the gun, and then each part.
 const TURN: u16 = 100;
 const EACH: u16 = 5;
 /// By place in the stash.
-const WEAR: u16 = 200;
-const SCRAPS: u16 = 300;
+pub(crate) const WEAR: u16 = 200;
+pub(crate) const SCRAPS: u16 = 300;
 /// By rarity, and by skill.
 const OPEN: u16 = 500;
 const LEARN: u16 = 600;
@@ -43,7 +44,7 @@ const LEARN_YES: u16 = 700;
 const BUY: u16 = 800;
 const BUY_YES: u16 = 900;
 
-const MONEY: Vec3 = Vec3::new(1.0, 0.80, 0.35);
+pub(crate) const MONEY: Vec3 = Vec3::new(1.0, 0.80, 0.35);
 
 /// What cannot be taken back.
 const DANGER: Vec3 = Vec3::new(1.0, 0.38, 0.32);
@@ -51,7 +52,7 @@ const DANGER: Vec3 = Vec3::new(1.0, 0.38, 0.32);
 fn accent() -> Vec3 {
     crate::GAME.accent
 }
-fn magazines(n: u32) -> String {
+pub(crate) fn magazines(n: u32) -> String {
     if n == 1 { "1 MAGAZINE".into() } else { format!("{n} MAGAZINES") }
 }
 /// How many more times one gets out with something.
@@ -175,7 +176,7 @@ pub fn brief(world: &World) -> Vec<Line> {
 }
 
 /// All about one thing out of a bag.
-fn about(kit: &Kit, thing: Thing, slot: Option<usize>) -> Vec<Line> {
+pub(crate) fn about(kit: &Kit, thing: Thing, slot: Option<usize>) -> Vec<Line> {
     let mut lines = vec![big(thing.name(), 24.0, thing.rarity.color()), line(thing.rarity.name()).color(thing.rarity.color()), pair("LASTS FOR", extracts(thing.left)), bar(thing.left as f32 / thing.rarity.lasts() as f32, thing.rarity.color())];
     match thing.what {
         What::Part(part) => lines.push(line(part.about())),
@@ -308,46 +309,7 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                 };
             }
         }
-        THINGS | SCRAP => {
-            let scraps = which == SCRAP;
-            v.title = if scraps { "SCRAP" } else { "STASH" }.into();
-            v.sub = if scraps { format!("MARK AS MANY AS YOU LIKE, THEN SCRAP THEM TOGETHER. YOU HAVE ${} AND {}", kit.cash, magazines(kit.ammo)) } else { format!("{} OF {STASH}. CHOOSE SOMETHING TO WEAR IT, OR TO TAKE IT OFF", STASH - kit.room()) };
-            let mut places: Vec<usize> = (0..STASH).filter(|p| kit.item(*p).is_some()).collect();
-            // Guns first, and the best of them.
-            places.sort_by_key(|p| kit.item(*p).map(|i| (matches!(i.what, What::Part(_)), std::cmp::Reverse(i.rarity), i.name())));
-            let marked = kit.all_marked();
-            let (dollars, mags) = kit.marked_brings();
-            // (On top, where it is at hand however long the list is.)
-            let above = (scraps && !places.is_empty()) as usize;
-            if above > 0 {
-                v.items.push(Item::new(format!("SCRAP ALL MARKED   {}", marked.len()), Act::Own(SCRAP_MARKED)).value(if marked.is_empty() { "MARK SOMETHING FIRST".into() } else { format!("${dollars}") }).color(MONEY).lock(marked.is_empty()));
-            }
-            for p in &places {
-                let Some(item) = kit.item(*p) else { continue };
-                let worn = kit.worn_at(*p);
-                v.items.push(Item::new(item.name(), Act::Own(if scraps { SCRAPS } else { WEAR } + *p as u16)).value(format!("{}{}{}", if scraps && kit.marked[*p] { "MARKED   " } else { "" }, if worn.is_some() { "WORN   " } else { "" }, if scraps { format!("${}", scrap(&item).0) } else { extracts(item.left) })).color(item.rarity.color()).mark(if scraps { kit.marked[*p] } else { worn.is_some() }));
-            }
-            if above > 0 && cursor == 0 {
-                const MOST_LINES: usize = 9;
-                v.side = vec![big("MARKED", 24.0, accent()), pair("THEY BRING", format!("${dollars} AND {}", magazines(mags))).color(MONEY), gap()];
-                v.side.extend(marked.iter().take(MOST_LINES).filter_map(|p| kit.item(*p)).map(|i| line(i.name()).color(i.rarity.color())));
-                if marked.len() > MOST_LINES {
-                    v.side.push(line(format!("AND {} MORE", marked.len() - MOST_LINES)));
-                }
-            } else if let Some(p) = places.get(cursor.wrapping_sub(above)) {
-                v.side = kit.item(*p).map(|i| about(kit, i, kit.worn_at(*p))).unwrap_or_default();
-                if let Some(item) = kit.item(*p).filter(|_| scraps) {
-                    let (dollars, mags) = scrap(&item);
-                    v.side.splice(2..2, [pair("SCRAP BRINGS", format!("${dollars} AND {}", magazines(mags))).color(MONEY), gap()]);
-                }
-            }
-            if places.is_empty() {
-                v.items.push(Item::new("NOTHING YET", Act::Back));
-                v.side = vec![line("OPEN A STASH BAG FIRST.")];
-            } else if !scraps {
-                v.items.push(Item::new("SCRAP SOMETHING", Act::Go(Page::Game(SCRAP))));
-            }
-        }
+        THINGS | SCRAP => shelf::page(world, which == SCRAP, &mut v),
         _ => {
             v.title = "SKILLS".into();
             v.sub = format!("{} POINTS LEFT. ONE COMES WITH EACH LEVEL", kit.points());
@@ -462,6 +424,13 @@ pub fn act(world: &mut World, what: u16, by: i32) {
     if what == RULES {
         let mut rules = world.resource_mut::<Rules>();
         rules.free = !rules.free;
+        return;
+    }
+    if what == TAB_ACT || what == SORT_ACT {
+        let scraps = world.resource::<Shell>().page() == Some(Page::Game(SCRAP));
+        let mut shelf = world.resource_mut::<Shelf>();
+        if what == TAB_ACT { shelf.turn_to(by, scraps) } else { shelf.sort_by(by) }
+        world.resource_mut::<Shell>().top();
         return;
     }
     let mut note = None;
@@ -613,7 +582,7 @@ mod tests {
     fn what_is_marked_is_scrapped_together() {
         let mut kit = Kit::default();
         (0..4).for_each(|p| kit.stash[p] = Some(Thing::new(What::Part(Part::ALL[p % 4]), Rarity::Rare)));
-        let one = scrap(&kit.item(0).unwrap());
+        let one = crate::kit::scrap(&kit.item(0).unwrap());
         let mut w = World::new();
         w.insert_resource(kit);
         w.insert_resource(Profile::default());

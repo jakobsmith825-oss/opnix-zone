@@ -14,6 +14,7 @@ Do not start a new one. Use the one your game has:
 | Game | Kit | What a screen is |
 |---|---|---|
 | Slipstone, Reflex, Ledge, Starbreak, **every new small game** | `oz_arcade::ui`, `shell`, `hud` | a `View`: title, things to choose, words at the side. How it looks, scrolls and answers is done for you |
+| A page with many things to look through (DUFFEL's stash) | `View::pack`: `oz_arcade::tiles`, pictures from `oz_arcade::snap` | the same `View`, each `Item` with a `picture`; tabs, search, orders and what is worn. Writing stays at 13 px or more, 9 by 4 tiles fit 1280 x 720 |
 | Iron Town | `oz_client::ui` | built anew when `Screen` or `UiDirty` changes; buttons carry an `Act` |
 | Hush | `oz_engine::canvas` | words and boxes on a grid of large pixels |
 | Nightpatch, Gapworks | their own `ui.rs` | a `Page`; a `Pen` |
