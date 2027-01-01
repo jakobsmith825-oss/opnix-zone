@@ -141,7 +141,7 @@ pub fn land(place: &Place, survey: &Survey) -> Land {
 /// Runs each place into its neighbours: what grows knows nothing of tiles.
 fn soften(points: &mut [[u8; 4]], wide: usize) {
     for step in [1, wide, 1, wide] {
-        let was = points.clone();
+        let was = points.to_vec();
         for i in step..points.len() - step {
             for c in 0..4 {
                 points[i][c] = ((was[i - step][c] as u32 + was[i][c] as u32 * 2 + was[i + step][c] as u32) / 4) as u8;
