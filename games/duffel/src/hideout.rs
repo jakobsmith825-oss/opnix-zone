@@ -2,9 +2,14 @@
 //!
 //! The garage itself ("den") never changes. All that stands in it is a [`Fitting`]: what it is, where, and which
 //! way it looks. [`FURNISHED`] is how everybody begins; whoever lets players arrange it themselves only has to
-//! draw another list.
+//! hand out another list in [`arranged`].
 
-use crate::{art::up, items::Rarity};
+use crate::{
+    art::up,
+    items::Rarity,
+    pages,
+    scene::{Dress, Figure, Stance, person},
+};
 use oz_arcade::{
     easel::{Surface, around},
     prelude::*,
@@ -21,6 +26,10 @@ const GATE_SIZE: Vec2 = Vec2::new(3.4, 3.0);
 pub const HATCH: Vec2 = Vec2::new(0.9, 3.4);
 /// Where one stands to put bags away.
 pub const SHELF: Vec2 = Vec2::new(5.2, -4.9);
+/// Where the van stops, by its middle.
+pub const PARKS_Z: f32 = -2.6;
+/// Where all of it is: far from every city, and from the road.
+pub const DEN: Vec3 = Vec3::new(-1200.0, 0.0, 900.0);
 /// From where one sees all of it.
 pub const EYE: Vec3 = Vec3::new(-0.9, 3.35, 6.0);
 pub const LOOKS_AT: Vec3 = Vec3::new(0.7, 0.7, -3.0);
@@ -133,6 +142,40 @@ pub const FURNISHED: [Fitting; 15] = [
     stands(Piece::PunchBag, 8.1, -5.2, 0.0),
     stands(Piece::Plant, -3.3, -6.0, 1.0),
 ];
+
+/// How it is arranged now. All that shows the hideout asks here, so that it is the same place on the way
+/// home and behind the menu.
+pub fn arranged() -> &'static [Fitting] {
+    &FURNISHED
+}
+
+/// From where it is seen behind a page of the menu, and towards what: each has a corner of its own.
+pub fn view(page: u8) -> (Vec3, Vec3) {
+    match page {
+        pages::LOADOUT => (v(1.5, 2.0, -2.9), v(-1.5, 1.45, -6.0)),
+        pages::THINGS => (v(2.6, 2.1, -2.3), v(4.3, 1.25, -6.0)),
+        pages::SCRAP => (v(-3.4, 2.3, 4.4), v(-8.2, 0.8, 0.3)),
+        pages::SHOP => (v(1.3, 2.4, 1.3), v(-1.3, 0.8, -2.2)),
+        pages::SKILLS => (v(3.9, 2.2, -2.6), v(7.0, 1.3, -5.0)),
+        // (The menu lies over the left of it.)
+        _ => (EYE, v(-2.1, 0.7, -3.0)),
+    }
+}
+
+/// Behind the menu: the van is in, and whoever lives here stands at the map. `seen` is where the picture was
+/// taken from before, and glides to where the page wants it.
+pub fn behind_menu(easel: &mut Easel, page: u8, seen: &mut Option<(Vec3, Vec3)>, worn: Dress, stash: [u32; 5], now: f32, dt: f32) {
+    const GLIDE: f32 = 3.5;
+    draw(easel, DEN, arranged(), stash, 0.0, now);
+    easel.put("van", Transform::from_translation(DEN + up(Vec2::new(GATE.x, PARKS_Z), 0.0)), Paint::Own);
+    let at = Vec2::new(DEN.x - 0.6, DEN.z - 2.65);
+    person(easel, 0.0, &worn, &Figure { at, yaw: 0.0, walked: 0.0, stance: Stance::Stands, arm: None, bags: 0, time: now });
+    let (to, k) = (view(page), 1.0 - (-dt * GLIDE).exp());
+    let (eye, looks) = seen.map_or(to, |was| (was.0.lerp(to.0, k), was.1.lerp(to.1, k)));
+    *seen = Some((eye, looks));
+    let drift = v((now * 0.21).sin() * 0.25, (now * 0.17).sin() * 0.06, 0.0);
+    easel.eye = Transform::from_translation(DEN + eye + drift).looking_at(DEN + looks, Vec3::Y);
+}
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)

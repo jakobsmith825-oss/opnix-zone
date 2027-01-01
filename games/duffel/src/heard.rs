@@ -174,7 +174,8 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
     if !room.playing() {
         speaker.song = 0;
         speaker.drive = 0.35;
-        speaker.hum(TOWN, 0.25, 1.0);
+        // (Behind brick, when the hideout is shown.)
+        speaker.hum(TOWN, if scene.homeward { 0.10 } else { 0.25 }, if scene.homeward { 0.7 } else { 1.0 });
         return;
     }
     if r.city.ride > 0.0 {

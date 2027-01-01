@@ -5,7 +5,7 @@
 
 use crate::{
     art::up,
-    hideout::{self, GATE, HATCH, SHELF},
+    hideout::{self, DEN, GATE, HATCH, PARKS_Z, SHELF},
     place::Way,
     ride,
     round::Round,
@@ -34,11 +34,8 @@ const OUT_OF_HATCH: f32 = 1.5;
 const STOWS_SECONDS: f32 = 1.1;
 const WALK: f32 = 2.7;
 const HURRY: f32 = 3.4;
-/// Where the van stops, by its middle.
-const PARKS_Z: f32 = -2.6;
 
 /// Far from every city, and from the road.
-const DEN: Vec3 = Vec3::new(-1200.0, 0.0, 900.0);
 const TUNNEL: Vec3 = Vec3::new(-1200.0, 0.0, 1400.0);
 /// How long one piece of the tunnel is, and where in it one walks.
 pub const PIECE_METRES: f32 = 12.0;
@@ -211,7 +208,7 @@ fn den(r: &Round, way: Way, t: f32, worn: Dress, mut stash: [u32; 5], easel: &mu
         r.me.bags.iter().for_each(|b| stash[*b as usize] = stash[*b as usize].saturating_sub(1));
     }
     let open = if way == Way::Van { ease(t / GATE_SECONDS) * (1.0 - ease((t - SHUT.0) / (SHUT.1 - SHUT.0))) } else { 0.0 };
-    hideout::draw(easel, DEN, &hideout::FURNISHED, stash, open, now);
+    hideout::draw(easel, DEN, hideout::arranged(), stash, open, now);
 
     if way == Way::Van {
         // In from the dark, and slower and slower.

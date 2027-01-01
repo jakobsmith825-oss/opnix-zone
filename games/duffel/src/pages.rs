@@ -199,6 +199,8 @@ pub fn page(world: &World, which: u8) -> View<Act> {
     let kit = world.resource::<Kit>();
     let cursor = world.resource::<Shell>().cursor();
     let mut v = View::new("", accent());
+    // (The hideout stands behind all of them, and is to be seen.)
+    (v.clear, v.low) = (true, true);
     match which {
         RESULT => return result(world),
         HIDEOUT => {
@@ -215,15 +217,19 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                 Item::new("SKILLS", Act::Go(Page::Game(SKILLS))).value(if kit.points() > 0 { format!("{} POINTS", kit.points()) } else { String::new() }),
                 Item::new("RESET CHARACTER", Act::Own(RESET)).color(DANGER),
             ];
-            v.side = standing(kit);
+            // (Short, so that one sees the hideout above it: what else there is to know comes with each choice.)
+            let on = |act: Act| v.items.get(cursor).is_some_and(|i| i.act == act);
+            v.side = if on(Act::Own(LAST)) && kit.last.is_some() {
+                last_time(kit)
+            } else if on(Act::Go(Page::Game(LOADOUT))) {
+                wearing(kit)
+            } else {
+                standing(kit)
+            };
             v.side.push(pair("VAN KEYS", kit.keys.to_string()));
-            v.side.push(pair("CASH", format!("${}", kit.cash)).color(MONEY));
             if kit.ammo > 0 {
                 v.side.push(pair("FROM SCRAP", format!("{}, {} GO ALONG", magazines(kit.ammo), kit.takes_ammo())));
             }
-            v.side.push(gap());
-            let looks = v.items.get(cursor).is_some_and(|i| i.act == Act::Own(LAST)) && kit.last.is_some();
-            v.side.extend(if looks { last_time(kit) } else { wearing(kit) });
         }
         SHOP => {
             (v.title, v.sub) = ("SHOP".into(), format!("YOU HAVE ${}. OTHER GUNS AFTER EACH TRIP", kit.cash));
@@ -238,7 +244,7 @@ pub fn page(world: &World, which: u8) -> View<Act> {
             v.side.extend([gap(), line("MONEY IS FOUND WHERE YOU SEARCH: MOST IN REGISTERS, SAFES AND CASH MACHINES, AND MORE FURTHER IN. YOU KEEP IT ONLY IF YOU GET OUT.").size(14.0)]);
         }
         BAGS => {
-            (v.title, v.clear) = ("STASH BAGS".into(), true);
+            v.title = "STASH BAGS".into();
             v.sub = if kit.room() < 3 { "THE STASH IS FULL: SCRAP SOMETHING FIRST" } else { "ONE FOR EACH LEVEL, AND ALL YOU GET OUT OF THE CITY" }.into();
             v.items = Rarity::ALL.iter().rev().map(|r| Item::new(format!("OPEN {}", r.name()), Act::Own(OPEN + *r as u16)).value(format!("{}", kit.bags[*r as usize])).color(r.color()).lock(kit.bags[*r as usize] == 0)).collect();
             if !kit.fresh.is_empty() {
@@ -249,7 +255,6 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                 }
                 v.items.push(Item::new("WHAT YOU TAKE ALONG", Act::Go(Page::Game(LOADOUT))));
             }
-            v.low = true;
         }
         LOADOUT => {
             (v.title, v.sub) = ("WHAT YOU TAKE ALONG".into(), "LEFT AND RIGHT CHOOSE WHAT IS IN EACH PLACE. +2: TWO MORE YOU HAVE NOT PUT ON".into());

@@ -12,7 +12,7 @@ use crate::{
     items::{Arm, Load, Rarity, What, gun},
     job::{STREET_DOOR, Task},
     kit::Kit,
-    pages::BAGS,
+    pages::{BAGS, RESULT},
     place::{EXIT_METRES, Find, Kind, Place, TILE, Tile, Trade, Way},
     round::{Round, VIEW_METRES},
     shots::{EYE_METRES, Hit, Shot, Who, ahead},
@@ -79,8 +79,10 @@ pub struct Scene {
     swung: Vec<(f32, f32)>,
     /// By room of it: how much its lamps give.
     lit: Vec<f32>,
-    /// The way home is shown instead of the city.
-    homeward: bool,
+    /// The way home, or the hideout, is shown instead of the city.
+    pub homeward: bool,
+    /// From where the hideout is seen behind the menu, and towards what.
+    den: Option<(Vec3, Vec3)>,
     sky: Option<Sky>,
     /// Still dark from the way in or out, 1..0; and how far the gun was thrown back.
     dark: f32,
@@ -338,13 +340,20 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     }
     // (For as long as nobody is left to look at, one stays at home.)
     let homeward = r.me.home.filter(|_| room.playing() && r.watched().1.is_none());
-    if s.homeward != homeward.is_some() {
-        (s.homeward, s.dark) = (homeward.is_some(), 1.0);
+    // (And all pages about it have it behind them; only bags are opened on the bench.)
+    let den = match shell.page() {
+        Some(Page::Game(page)) if !room.playing() && !matches!(page, RESULT | BAGS) => Some(page),
+        _ => None,
+    };
+    let home = homeward.is_some() || den.is_some();
+    if s.homeward != home {
+        (s.homeward, s.dark) = (home, 1.0);
         sparks.clear();
     }
     let sky = match homeward {
         Some((way, t)) if !crate::home::is_outdoors(way, t) => Sky::Under,
         Some(_) => Sky::Dusk,
+        None if den.is_some() || shell.page() == Some(Page::Game(BAGS)) => Sky::Under,
         None if indoors => Sky::House,
         None if r.city.outbreak() => Sky::Sick,
         None => Sky::Dusk,
@@ -362,6 +371,12 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         return;
     }
     s.bench = (kit.openings.0, 99.0);
+    if let Some(page) = den {
+        s.focus = None;
+        crate::hideout::behind_menu(easel, page, &mut s.den, player(room.color(room.me), room.me), kit.bags, now, dt);
+        return;
+    }
+    s.den = None;
 
     if let Some((way, t)) = homeward {
         s.focus = None;
@@ -1006,8 +1021,8 @@ fn bench(s: &mut Scene, kit: &Kit, easel: &mut Easel, sparks: &mut Sparks, now: 
     // (The menu lies over the left half: the bag stands a little to the right.)
     easel.eye = Transform::from_translation(eye).looking_at(c + Vec3::new(-0.95, 0.42, 0.0), Vec3::Y);
     easel.put("bench", Transform::from_translation(c), Paint::Own);
-    easel.lamp(c + Vec3::new(0.0, 3.4, 1.4), Vec3::new(1.0, 0.76, 0.48), 900.0, 11.0);
-    easel.lamp(c + Vec3::new(-3.6, 2.2, 1.0), Vec3::new(0.35, 0.55, 1.0), 420.0, 9.0);
+    easel.lamp(c + Vec3::new(0.0, 3.4, 1.4), Vec3::new(1.0, 0.76, 0.48), 2_200.0, 12.0);
+    easel.lamp(c + Vec3::new(-3.6, 2.2, 1.0), Vec3::new(0.35, 0.55, 1.0), 600.0, 9.0);
     let opened = !kit.fresh.is_empty();
     let kind = Rarity::of(if opened { kit.openings.1 } else { kit.bags.iter().rposition(|n| *n > 0).unwrap_or(0) });
     let shiver = if opened && t < ZIP_SECONDS { (now * 60.0).sin() * 0.03 * t / ZIP_SECONDS } else { 0.0 };

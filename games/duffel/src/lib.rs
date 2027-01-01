@@ -39,7 +39,7 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 12;
+pub const BUILD: u32 = 13;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",

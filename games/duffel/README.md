@@ -58,6 +58,8 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 
 ## Hideout
 
+It stands behind all pages about it, with your stash bags on its shelf, just as you see it when you come home.
+
 - **Stash bags** can only be opened here. They hold guns and parts (sight, grip, magazine, muzzle).
 - **Rarity:** common (grey), uncommon (green), rare (blue), legendary (purple), gold exotic (gold).
   The rarer, the stronger, and the sooner it wears out: after 6, 5, 4, 3 and 2 times getting out with
