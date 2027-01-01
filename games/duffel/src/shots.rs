@@ -27,11 +27,21 @@ pub struct Fire {
     /// How far it may stray, in radians.
     pub spread: f32,
     pub seed: u32,
+    /// Aimed by eye, in the house: so many metres up for each metre on. None: from above, where nobody aims high
+    /// or low.
+    pub rise: Option<f32>,
 }
 
 pub fn ahead(yaw: f32) -> Vec2 {
     Vec2::new(yaw.sin(), yaw.cos())
 }
+
+/// How high the eyes are of who looks out of them, where a head begins, and how tall everybody is.
+pub const EYE_METRES: f32 = 1.72;
+const HEAD_METRES: f32 = 1.56;
+const TALL_METRES: f32 = 2.0;
+/// How much worse a hit in the head is. (Only who aims by eye can mean to.)
+const HEADSHOT: f32 = 1.8;
 
 /// So far in front of somebody's middle a shot begins.
 pub const MUZZLE_METRES: f32 = 0.75;
@@ -49,6 +59,7 @@ pub struct Shot {
     pub whole: f32,
     pub damage: f32,
     pub burst_metres: f32,
+    pub rise: Option<f32>,
 }
 
 impl Shot {
@@ -56,6 +67,7 @@ impl Shot {
     pub fn high(&self) -> f32 {
         const BARREL: f32 = 1.15;
         match self.load {
+            Load::Bullet | Load::Flame | Load::Rocket if self.rise.is_some() => EYE_METRES + self.rise.unwrap_or(0.0) * (MUZZLE_METRES + self.gone),
             Load::Grenade => {
                 let k = (self.gone / self.whole.max(0.1)).clamp(0.0, 1.0);
                 BARREL * (1.0 - k) + 0.1 + self.whole * 0.22 * 4.0 * k * (1.0 - k)
@@ -75,7 +87,7 @@ impl Fire {
             let reach = if g.load == Load::Grenade { fire.reach.clamp(3.0, stats.range_metres) } else { stats.range_metres * rng.range(0.94, 1.06) };
             Shot {
                 by, load: g.load, at: fire.at, vel: ahead(fire.yaw + stray) * g.metres_per_second * rng.range(0.94, 1.06), left_metres: reach, gone: 0.0, whole: reach, damage: stats.damage,
-                burst_metres: g.burst_metres,
+                burst_metres: g.burst_metres, rise: fire.rise.map(|r| r + fire.spread * (rng.unit() + rng.unit() - 1.0)),
             }
         })
     }
@@ -124,11 +136,23 @@ pub fn fly(shots: &mut Vec<Shot>, place: &Place, marks: &[Mark], spares: impl Fn
         if let Some((far, _)) = wall {
             hit = Some((far, Hit::Hard));
         }
+        // (Aimed by eye, it can end in the floor or the ceiling, go over somebody, or hit the head.)
+        let aimed = s.rise.filter(|_| !lobbed);
+        let high = |far: f32| s.high() + aimed.unwrap_or(0.0) * far;
+        if let Some(rise) = aimed.filter(|r| r.abs() > 1e-4) {
+            let far = ((if rise > 0.0 { crate::place::WALL_HIGH } else { 0.1 }) - s.high()) / rise;
+            if far < long && hit.is_none_or(|h| far < h.0) {
+                hit = Some((far.max(0.0), Hit::Hard));
+            }
+        }
+        let mut head = false;
         if !lobbed {
             for m in marks.iter().filter(|m| m.who != by && !spares(by, m.who)) {
                 let along = (m.at - from).dot(dir).clamp(0.0, long);
                 let radius = m.radius + if s.load == Load::Flame { 0.25 + s.gone * 0.06 } else { 0.0 };
-                if m.at.distance(from + dir * along) < radius && hit.is_none_or(|h| along < h.0) {
+                let over = aimed.is_some() && high(along) > TALL_METRES;
+                if !over && m.at.distance(from + dir * along) < radius && hit.is_none_or(|h| along < h.0) {
+                    head = aimed.is_some() && s.load == Load::Bullet && high(along) > HEAD_METRES;
                     hit = Some((along, Hit::Someone(m.who)));
                 }
             }
@@ -155,6 +179,9 @@ pub fn fly(shots: &mut Vec<Shot>, place: &Place, marks: &[Mark], spares: impl Fn
             s.vel *= 1.0 - (1.6 * dt).min(0.5);
         }
         let Some((far, hit)) = hit else { return true };
+        if head && matches!(hit, Hit::Someone(_)) {
+            s.damage *= HEADSHOT;
+        }
         // (A little back, so that a burst is not inside a wall.)
         landed.push(Landed { shot: *s, at: from + dir * (far - 0.12).max(0.0), hit });
         false
@@ -168,7 +195,7 @@ mod tests {
     use crate::items::{GUNS, SMG};
 
     fn fire(arm: u8, at: Vec2, yaw: f32) -> Fire {
-        Fire { at, yaw, reach: 10.0, arm: Arm::plain(arm), spread: 0.0, seed: 3 }
+        Fire { at, yaw, reach: 10.0, arm: Arm::plain(arm), spread: 0.0, seed: 3, rise: None }
     }
 
     #[test]
@@ -190,6 +217,24 @@ mod tests {
             let hit = landed.iter().filter(|l| l.hit == Hit::Someone(Who::Body(4))).count();
             assert!(if g.load == Load::Grenade { landed[0].at.distance(mark.at) < 6.0 } else { hit == landed.len() }, "{} landed {landed:?}", g.name);
         }
+    }
+
+    /// Who looks out of their own eyes can aim high, low, and at the head.
+    #[test]
+    fn by_eye_it_matters_how_high_one_aims() {
+        let p = Place::new(1);
+        let at = p.starts[0];
+        let yaw = [0.0, 0.5, 1.0, -0.5].map(|half| half * std::f32::consts::PI).into_iter().find(|y| p.clear_shot(at, at + ahead(*y) * 8.0)).unwrap();
+        let mark = Mark { who: Who::Body(4), at: at + ahead(yaw) * 5.0, radius: 0.45 };
+        let hit = |rise: f32| {
+            let mut shots: Vec<_> = Fire { rise: Some(rise), ..fire(SMG, at, yaw) }.shots(Who::Player(0)).collect();
+            let plain = shots[0].damage;
+            let landed = (0..60).flat_map(|_| fly(&mut shots, &p, &[mark], |_, _| false, &mut Vec::new(), 1.0 / 30.0)).next().unwrap();
+            (landed.hit, landed.shot.damage / plain)
+        };
+        assert_eq!(hit(-0.1), (Hit::Someone(Who::Body(4)), 1.0));
+        assert_eq!(hit(0.0), (Hit::Someone(Who::Body(4)), HEADSHOT));
+        assert!(hit(0.25).0 == Hit::Hard && hit(-0.6).0 == Hit::Hard);
     }
 
     #[test]

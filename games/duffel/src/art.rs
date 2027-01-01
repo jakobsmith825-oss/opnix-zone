@@ -1,7 +1,9 @@
 //! How everything looks: furniture, cars, houses, people and guns, each put together from simple
-//! shapes. Everything is seen from above, so what matters is its top.
+//! shapes. Nearly everything is seen from above, so what matters is its top. Only the house with the
+//! hostage is seen from within.
 
 use crate::{
+    house::Use,
     items::{GUNS, gun},
     place::{Building, Find, Kind, Place, Prop, TILE, Tile, Trade, WALL_HIGH},
 };
@@ -204,7 +206,7 @@ pub fn city(easel: &mut Easel, place: &Place) {
     easel.build(s);
     // What stands around, by where it is.
     let mut pieces: std::collections::BTreeMap<(i32, i32), Sculpt> = Default::default();
-    for p in &place.props {
+    for p in place.props.iter().filter(|p| !place.in_house(p.at)) {
         let key = ((p.at.x / 24.0) as i32, (p.at.y / 24.0) as i32);
         prop(pieces.entry(key).or_default(), place, p);
     }
@@ -213,6 +215,124 @@ pub fn city(easel: &mut Easel, place: &Place) {
         front(pieces.entry(key).or_default(), b, &mut rng);
     }
     pieces.into_values().for_each(|s| easel.build(s));
+}
+
+/// How thick the frame around a door of the house is, and how high it is open.
+const FRAME_METRES: f32 = 0.07;
+pub const DOORWAY_HIGH: f32 = 2.25;
+/// What the floor and the walls of each kind of room are made of.
+fn walls_of(what: Use) -> (Surface, Vec3, Surface, Vec3) {
+    match what {
+        Use::Hall => (Surface::Planks, v(0.20, 0.115, 0.06), Surface::Paper, v(0.30, 0.20, 0.13)),
+        Use::Living => (Surface::Planks, v(0.24, 0.14, 0.075), Surface::Paper, v(0.16, 0.24, 0.20)),
+        Use::Kitchen => (Surface::Tiles, v(0.34, 0.33, 0.30), Surface::Enamel, v(0.42, 0.40, 0.33)),
+        Use::Bedroom => (Surface::Fabric, v(0.16, 0.10, 0.11), Surface::Paper, v(0.28, 0.20, 0.25)),
+        Use::Study => (Surface::Grain, v(0.17, 0.09, 0.05), Surface::Paper, v(0.10, 0.17, 0.13)),
+        Use::Laundry => (Surface::Lino, v(0.26, 0.30, 0.31), Surface::Plaster, v(0.33, 0.36, 0.36)),
+        Use::Store => (Surface::Concrete, v(0.19, 0.18, 0.17), Surface::Plaster, v(0.25, 0.23, 0.20)),
+    }
+}
+/// The light in there.
+pub fn light_of(what: Use) -> Vec3 {
+    match what {
+        Use::Kitchen | Use::Laundry => v(0.80, 0.93, 1.0),
+        Use::Store => v(1.0, 0.52, 0.30),
+        _ => v(1.0, 0.74, 0.45),
+    }
+}
+/// Where the lamps of a room hang: one, or two where it is long.
+pub fn lamps_of(lot: crate::place::Lot) -> Vec<Vec2> {
+    const LONG_METRES: f32 = 9.0;
+    let (c, size) = (lot.middle(), lot.size());
+    let along = if size.x > size.y { Vec2::X * size.x } else { Vec2::Y * size.y };
+    if size.max_element() > LONG_METRES { vec![c - along * 0.25, c + along * 0.25] } else { vec![c] }
+}
+
+/// The house, as one sees it from within. It stands alone: nothing of the city is there meanwhile.
+pub fn house(easel: &mut Easel, place: &Place) {
+    easel.clear();
+    let h = &place.house;
+    let mut rng = Rng::new(place.seed ^ 0x40);
+    for room in &h.rooms {
+        let mut s = Sculpt::new();
+        let (floor, floor_tint, wall, wall_tint) = walls_of(room.what);
+        let (c, size) = (room.lot.middle(), room.lot.size());
+        // (A little under the walls, so that no gap shows at the doors.)
+        s.of(floor).block(up(c, KERB - 0.1), up(size + Vec2::splat(TILE), 0.2), floor_tint);
+        s.of(Surface::Plaster).block(up(c, WALL_HIGH + 0.05), up(size + Vec2::splat(TILE), 0.1), v(0.24, 0.23, 0.21));
+        // Each of the four walls, in pieces between the doors: paper, a skirting board, a rail under the ceiling.
+        for (inward, long, off) in [(Vec2::Y, size.x, size.y), (Vec2::NEG_Y, size.x, size.y), (Vec2::X, size.y, size.x), (Vec2::NEG_X, size.y, size.x)] {
+            let along = inward.perp().abs();
+            let mid = c - inward * off * 0.5;
+            let mut gaps: Vec<f32> = h.doors.iter().filter(|d| (d.at - mid).dot(inward).abs() < TILE && (d.at - mid).dot(along).abs() < long * 0.5).map(|d| (d.at - mid).dot(along)).collect();
+            gaps.sort_by(f32::total_cmp);
+            let half = crate::house::DOOR as f32 * TILE * 0.5;
+            let mut from = -long * 0.5;
+            let edges: Vec<(f32, f32)> = gaps.iter().map(|g| (g - half, g + half)).chain([(long * 0.5, 0.0)]).collect();
+            for (to, next) in edges {
+                // (Over a door the paper goes on.)
+                if next > to {
+                    let at = mid + along * (to + next) * 0.5;
+                    s.of(wall).block(up(at, (DOORWAY_HIGH + WALL_HIGH) * 0.5), up(along * (next - to) + inward.abs() * 0.04, WALL_HIGH - DOORWAY_HIGH), wall_tint);
+                    s.of(Surface::Grain).block(up(at + inward * 0.015, WALL_HIGH - 0.05), up(along * (next - to) + inward.abs() * 0.07, 0.10), WOOD * 0.55);
+                }
+                let (at, wide) = (mid + along * (from + to) * 0.5, to - from);
+                if wide > 0.02 {
+                    let mut slab = |low: f32, high: f32, thick: f32, surface: Surface, tint: Vec3| {
+                        s.of(surface).block(up(at + inward * (thick * 0.5 - 0.01), (low + high) * 0.5), up(along * wide + inward.abs() * (thick + 0.02), high - low), tint);
+                    };
+                    slab(KERB, WALL_HIGH, 0.02, wall, wall_tint);
+                    slab(KERB, KERB + 0.16, 0.05, Surface::Grain, WOOD * 0.55);
+                    slab(WALL_HIGH - 0.10, WALL_HIGH, 0.05, Surface::Grain, WOOD * 0.55);
+                    if matches!(room.what, Use::Hall | Use::Study | Use::Living) {
+                        slab(KERB + 0.95, KERB + 1.02, 0.04, Surface::Grain, WOOD * 0.7);
+                    }
+                }
+                from = next;
+            }
+            // Something to look at.
+            let hung = mid + along * rng.range(-0.3, 0.3) * long;
+            let free = gaps.iter().all(|g| ((hung - mid).dot(along) - g).abs() > 1.6);
+            if free && !matches!(room.what, Use::Store | Use::Laundry) {
+                let (w, t) = (rng.range(0.5, 1.0), rng.range(0.4, 0.7));
+                let at = |out: f32| up(hung + inward * out, 1.75);
+                s.of(Surface::Grain).block(at(0.03), up(along * (w + 0.1) + inward.abs() * 0.05, t + 0.1), WOOD * 0.4);
+                s.of(Surface::Paper).block(at(0.05), up(along * w + inward.abs() * 0.03, t), GOODS[rng.below(GOODS.len())] * 0.35);
+                s.block(at(0.06) - Vec3::Y * t * 0.2, up(along * w + inward.abs() * 0.02, t * 0.5), GOODS[rng.below(GOODS.len())] * 0.25);
+            }
+        }
+        if matches!(room.what, Use::Living | Use::Study | Use::Bedroom) {
+            let hue = GOODS[rng.below(GOODS.len())] * 0.28;
+            s.of(Surface::Fabric).block(up(c, KERB + 0.006), up(size * 0.55, 0.014), hue).block(up(c, KERB + 0.010), up(size * 0.49, 0.014), hue * 1.7 + 0.01);
+        }
+        // Its lamps, each on a cord.
+        for at in lamps_of(room.lot) {
+            s.of(Surface::Grime).rod(up(at, WALL_HIGH), up(at, WALL_HIGH - 0.22), 0.012, 0.012, DARK).rod(up(at, WALL_HIGH - 0.30), up(at, WALL_HIGH - 0.20), 0.20, 0.06, DARK * 2.0);
+            s.glow(7.0).ball(up(at, WALL_HIGH - 0.32), Vec3::splat(0.07), light_of(room.what)).plain();
+        }
+        s.plain();
+        easel.build(s);
+    }
+    // Around every door a frame, and the wall above it.
+    let mut s = Sculpt::new();
+    let half = crate::house::DOOR as f32 * TILE * 0.5;
+    for d in &h.doors {
+        let (through, along) = (d.through(), d.through().perp().abs());
+        s.of(Surface::Plaster).block(up(d.at, (DOORWAY_HIGH + WALL_HIGH) * 0.5 + 0.03), up(along * half * 2.0 + through * (TILE - 0.02), WALL_HIGH - DOORWAY_HIGH + 0.06), v(0.27, 0.24, 0.20));
+        s.of(Surface::Grain);
+        for side in [-1.0, 1.0] {
+            s.block(up(d.at + along * side * (half - FRAME_METRES * 0.5), DOORWAY_HIGH * 0.5), up(along * FRAME_METRES + through * (TILE + 0.12), DOORWAY_HIGH), WOOD * 0.6);
+        }
+        s.block(up(d.at, DOORWAY_HIGH), up(along * half * 2.0 + through * (TILE + 0.12), 0.09), WOOD * 0.6);
+    }
+    // The front door, with the last of the evening behind its little window.
+    s.of(Surface::Grain).block(up(h.front - Vec2::Y * 0.27, KERB + 1.08), v(1.15, 2.16, 0.08), v(0.05, 0.13, 0.10)).block(up(h.front - Vec2::Y * 0.26, KERB + 1.1), v(1.39, 2.32, 0.06), WOOD * 0.5);
+    s.glow(1.6).block(up(h.front - Vec2::Y * 0.32, 1.85), v(0.5, 0.34, 0.02), v(0.9, 0.42, 0.30)).plain();
+    s.metal(Surface::Panel).ball(up(h.front + Vec2::new(0.42, -0.35), 1.12), Vec3::splat(0.045), v(0.7, 0.5, 0.2)).plain();
+    easel.build(s);
+    let mut s = Sculpt::new();
+    place.props.iter().filter(|p| place.in_house(p.at)).for_each(|p| prop(&mut s, place, p));
+    easel.build(s);
 }
 
 /// The rest of the town, behind the barricade: dark, but for some windows. To the south it stays
@@ -429,8 +549,8 @@ fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
             s.block(v(0.0, 0.85, 0.0), v(3.0, 1.7, 0.06), frame);
             for y in [0.15, 0.62, 1.09, 1.55] {
                 s.block(v(0.0, y, 0.0), v(3.0, 0.05, 0.9), frame);
-                // Only the upper ones are seen.
-                if y > 0.6 {
+                // From above only the upper ones are seen.
+                if y > 0.6 || place.in_house(p.at) {
                     let mut x = -1.42;
                     let mut tint = any(&mut rng);
                     while x < 1.38 {
@@ -658,7 +778,13 @@ pub fn shapes(easel: &mut Easel) {
     add("cube", &|s| { s.block(Vec3::ZERO, Vec3::ONE, white); });
     add("torso", &|s| { s.of(Surface::Fabric).ball(v(0.0, 1.12, 0.0), v(0.31, 0.27, 0.19), white).block(v(0.0, 0.88, 0.0), v(0.42, 0.36, 0.25), white * 0.9); });
     add("vest", &|s| { s.of(Surface::Fabric).ball(v(0.0, 1.13, 0.0), v(0.245, 0.29, 0.215), v(0.055, 0.06, 0.06)).block(v(-0.1, 1.05, 0.2), v(0.12, 0.16, 0.06), v(0.09, 0.09, 0.08)).block(v(0.1, 1.05, 0.2), v(0.12, 0.16, 0.06), v(0.09, 0.09, 0.08)); });
-    add("head", &|s| { s.ball(v(0.0, 1.57, 0.02), v(0.135, 0.165, 0.15), white).gem(v(0.0, 1.55, 0.17), v(0.03, 0.04, 0.04), white * 0.9); });
+    add("head", &|s| { s.ball(v(0.0, 1.57, 0.02), v(0.135, 0.165, 0.15), white).gem(v(0.0, 1.55, 0.17), v(0.03, 0.04, 0.04), white * 0.9);
+        // (Seen from near only in the house: eyes, brows and a mouth.)
+        for x in [-0.052, 0.052] {
+            s.gem(v(x, 1.588, 0.160), v(0.026, 0.017, 0.014), white * 1.9).gem(v(x, 1.588, 0.170), v(0.012, 0.014, 0.010), v(0.03, 0.03, 0.04)).block(v(x, 1.618, 0.158), v(0.052, 0.011, 0.014), white * 0.15);
+        }
+        s.block(v(0.0, 1.492, 0.148), v(0.062, 0.010, 0.012), white * 0.35);
+    });
     add("hair", &|s| { s.of(Surface::Fabric).ball(v(0.0, 1.62, -0.025), v(0.15, 0.145, 0.158), white); });
     add("cap", &|s| { s.of(Surface::Fabric).ball(v(0.0, 1.64, -0.01), v(0.158, 0.125, 0.165), white).block(v(0.0, 1.63, 0.19), v(0.21, 0.025, 0.17), white * 0.8); });
     add("helmet", &|s| { s.of(Surface::Chipped).ball(v(0.0, 1.62, -0.01), v(0.185, 0.17, 0.20), white).glow(1.2).block(v(0.0, 1.60, 0.175), v(0.20, 0.05, 0.03), v(1.0, 0.25, 0.1)); });
@@ -689,6 +815,23 @@ pub fn shapes(easel: &mut Easel) {
             s.glow(5.0).block(v(x, 0.8, 2.56), v(0.36, 0.2, 0.04), v(1.0, 0.95, 0.8)).glow(3.0).block(v(x, 0.95, -2.62), v(0.2, 0.4, 0.04), v(1.0, 0.06, 0.03));
         }
         s.glow(3.0).block(v(0.0, 2.13, -0.4), v(0.9, 0.06, 0.16), v(0.2, 1.0, 0.5)).plain();
+    });
+    // A door of the house: from its hinge along +X.
+    add("leaf", &|s| {
+        let wide = crate::house::DOOR as f32 * TILE - FRAME_METRES * 2.0;
+        s.of(Surface::Grain).block(v(wide * 0.5, KERB + 1.06, 0.0), v(wide - 0.01, 2.10, 0.07), v(0.30, 0.26, 0.20));
+        for (y, tall) in [(0.62, 0.72), (1.60, 0.88)] {
+            for x in [0.27, 0.73] {
+                for z in [-0.037, 0.037] {
+                    s.block(v(wide * x, y, z), v(wide * 0.36, tall, 0.012), v(0.20, 0.17, 0.13));
+                }
+            }
+        }
+        s.metal(Surface::Panel);
+        for z in [-0.07, 0.07] {
+            s.ball(v(wide - 0.09, 1.10, z), Vec3::splat(0.035), v(0.75, 0.55, 0.22));
+        }
+        s.plain();
     });
     // A steel door two metres wide, along X.
     add("door", &|s| {

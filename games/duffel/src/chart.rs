@@ -80,7 +80,7 @@ pub fn spots(r: &Round, room: &Room) -> Vec<Spot> {
         add(at, Sort::Job, WORK, if job.task == Task::Boss { job.boss_name(r.city.depth) } else { "JOB" }.into(), format!("{}. PAYS A STASH BAG AND A VAN KEY", job.words(r.city.depth)));
     }
     for (id, p) in r.others.iter().filter(|(_, p)| p.state != State::Gone && !r.city.free) {
-        add(p.at, Sort::Friend, room.color(*id), room.name(*id), match p.state {
+        add(r.on_map(p.at), Sort::Friend, room.color(*id), room.name(*id), match p.state {
             State::Down => "IS DOWN, AND NEEDS HELP",
             State::Turned => "HAS TURNED, AND NEEDS A CURE",
             _ => "YOUR FRIEND",
@@ -159,7 +159,7 @@ fn badge(hud: &mut Hud, at: At, off: Vec2, s: &Spot, size: f32) {
 
 /// The city from above, a pixel for a few tiles.
 fn picture(place: &Place) -> (u64, u32) {
-    (place.seed ^ 0x3a9 ^ (place.side as u64) << 48, (place.side / MAP_TILES) as u32)
+    (place.seed ^ 0x3a9 ^ (place.land as u64) << 48, (place.land / MAP_TILES) as u32)
 }
 fn paint(place: &Place, side: u32) -> Pixels {
     Pixels { size: UVec2::splat(side), all: (0..side * side).map(|i| map_color(place, (i % side) as i32 * MAP_TILES, (i / side) as i32 * MAP_TILES)).collect() }
@@ -176,7 +176,7 @@ pub fn map(r: &Round, room: &Room, menu: &Menu, settings: &Settings, hud: &mut H
     hud.rise();
     let on = |p: Vec2| p / place.metres() * MAP_WIDE - half;
     let over = hovered(r, room);
-    for d in r.city.drops.iter().filter(|d| d.at.distance(r.me.at) < 60.0) {
+    for d in r.city.drops.iter().filter(|d| d.at.distance(r.me.at) < 60.0 && !place.in_house(d.at)) {
         if let Loot::Bag(rarity) = d.loot {
             hud.disc(At::Middle, on(d.at), 4.0, Rarity::color(rarity), 1.0, 0.0);
         }
@@ -196,7 +196,7 @@ pub fn map(r: &Round, room: &Room, menu: &Menu, settings: &Settings, hud: &mut H
             }
         }
     }
-    let me = on(r.me.at);
+    let me = on(r.on_map(r.me.at));
     hud.disc(At::Middle, me, 11.0, Vec3::ONE, 1.0, 2.0);
     arrow(hud, At::Middle, me, r.me.aim.normalize_or(Vec2::Y), 13.0, room.color(room.me), 1.0);
 
@@ -220,7 +220,7 @@ pub fn map(r: &Round, room: &Room, menu: &Menu, settings: &Settings, hud: &mut H
         hud.plate(At::Middle, corner, Vec2::new(wide, 54.0), Vec3::splat(0.01), 0.94, 7.0);
         hud.rim(At::Middle, corner, Vec2::new(wide, 54.0), s.ink, 0.9, 7.0, 1.5);
         lean(hud, At::Middle, corner + Vec2::new(12.0, 7.0), 17.0, s.ink, 1.0, s.name, true, 0.0);
-        lean(hud, At::Middle, corner + Vec2::new(wide - 12.0, 9.0), 14.0, PALE, 1.0, format!("{:.0} M", s.at.distance(r.me.at)), false, 1.0);
+        lean(hud, At::Middle, corner + Vec2::new(wide - 12.0, 9.0), 14.0, PALE, 1.0, format!("{:.0} M", s.at.distance(r.on_map(r.me.at))), false, 1.0);
         lean(hud, At::Middle, corner + Vec2::new(12.0, 31.0), 13.0, PALE, 1.0, s.about, false, 0.0);
     }
     hud.plate(At::Middle, Vec2::new(-half, half - 26.0), Vec2::new(MAP_WIDE, 26.0), Vec3::splat(0.01), 0.85, 0.0);

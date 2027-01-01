@@ -83,6 +83,8 @@ sounds! {
     DRILL: 1.0, 0.3, 0.5, |m| { m.each(0.0, |t, n| { let p = TAU * (310.0 + 30.0 * (TAU * 9.0 * t).sin()) * t; ((p.sin() + 0.6 * (2.7 * p).sin() + n * 0.8) * 1.6).tanh() * 0.26 * (t * 20.0).min(1.0) * ((1.0 - t) * 12.0).min(1.0) }); };
     COUGH: 0.7, 0.35, 0.7, |m| for at in [0.0, 0.16, 0.38] { m.sweep(at, |t| 0.7 * (-t * 17.0).exp(), |t| 420.0 - 500.0 * t, 0.7); m.strike(at, 0.5, &[(68.0, 1.0, 18.0), (131.0, 0.5, 22.0)]); };
     CLONK: 0.6, 0.35, 0.7, |m| { m.strike(0.0, 0.6, &[(120.0, 0.9, 16.0), (310.0, 0.5, 20.0), (840.0, 0.25, 30.0)]); m.sweep(0.02, |t| 0.3 * (-t * 14.0).exp(), |_| 900.0, 0.6); };
+    // A boot, a lock that gives way, and the door against the wall.
+    KICK: 0.7, 0.35, 0.6, |m| { m.strike(0.0, 0.8, &[(88.0, 1.0, 20.0), (190.0, 0.6, 26.0), (410.0, 0.35, 34.0)]); m.sweep(0.0, |t| 0.8 * (-t * 34.0).exp(), |_| 1300.0, 0.6); for i in 0..4 { m.sweep(0.03 + i as f32 * 0.028, |t| 0.4 * (-t * 70.0).exp(), |_| 2600.0 - i as f32 * 420.0, 0.5); } m.strike(0.24, 0.45, &[(130.0, 0.9, 24.0), (270.0, 0.5, 30.0)]); };
     MOVE: 0.06, 0.2, 0.3, |m| m.strike(0.0, 0.18, &[(900.0, 0.7, 70.0), (1800.0, 0.2, 90.0)]);
     ACCEPT: 0.25, 0.3, 0.5, |m| { m.strike(0.0, 0.3, &[(520.0, 0.7, 40.0), (1480.0, 0.3, 60.0)]); m.bell(0.03, semis(-5.0), 0.14, 14.0); };
     BACK: 0.2, 0.3, 0.4, |m| m.strike(0.0, 0.3, &[(330.0, 0.7, 40.0), (820.0, 0.3, 60.0)]);
@@ -158,7 +160,9 @@ pub struct Memo {
 pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResMut<Speaker>, mut shakes: ResMut<Shakes>, time: Res<Time>, mut memo: Local<Memo>) {
     let (m, dt, me) = (&mut *memo, time.delta_secs(), &r.me);
     speaker.quiet();
-    speaker.carry = 11.0;
+    // (From above all is some way off; from one's own eyes it is near, and has walls around it.)
+    let indoors = room.playing() && r.indoors();
+    speaker.carry = if indoors { 6.0 } else { 11.0 };
     if scene.zip {
         speaker.play(S::ZIP as usize);
     }
@@ -193,7 +197,7 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
     m.hot = if fought || leaves { 7.0 } else { (m.hot - dt).max(0.0) };
     speaker.song = if m.hot > 0.0 || r.city.time > crate::city::LOCKDOWN_SECONDS - 180.0 { 2 } else { 1 };
     speaker.drive = if m.hot > 0.0 { 1.0 } else { 0.3 };
-    speaker.hum(TOWN, 0.55, 1.0);
+    speaker.hum(TOWN, if indoors { 0.14 } else { 0.55 }, if indoors { 0.7 } else { 1.0 });
     let van = r.place.exits.iter().filter(|e| e.way == Way::Van).map(|e| e.at.distance(me.at)).fold(f32::MAX, f32::min);
     speaker.hum(ENGINE, (1.0 - van / 22.0).max(0.0).powi(2) * 0.5, if leaves { 1.0 + me.done * 0.6 } else { 1.0 });
     let health = me.health / me.perks.health;
@@ -215,6 +219,11 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
                 if gun(fire.arm.gun).load == Load::Flame && fire.at.distance(me.at) < 16.0 {
                     m.flame = 0.12;
                 }
+            }
+            News::Shatter(tile) if r.place.in_house(r.place.middle_of(*tile as usize)) => {
+                let at = r.place.middle_of(*tile as usize);
+                speaker.at(S::KICK as usize, ground(at), 1.1, 0.92 + (tile % 5) as f32 * 0.04);
+                shakes.0.push(((1.0 - at.distance(me.at) / 6.0).max(0.0) * 0.7, 0.15));
             }
             News::Shatter(tile) => speaker.at(S::GLASS as usize, ground(r.place.middle_of(*tile as usize)), 0.6, 0.9 + (tile % 7) as f32 * 0.04),
             News::Died { at, kind: Some(kind), .. } if kind.is_dead() => speaker.at(S::GROAN as usize, ground(*at), 0.9, 1.5 + (at.x.fract() * 0.3).abs()),
@@ -312,7 +321,9 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::Cures => (S::CLICK, 0.9, 1.6),
             Fx::Cured => (S::CURED, 1.0, 1.0),
             Fx::Turned => (S::DEAD, 1.0, 0.8),
-            Fx::Full | Fx::Locked => (S::DENY, 1.0, 1.0),
+            Fx::Inside(true) => (S::CLONK, 0.8, 0.8),
+            Fx::Inside(false) => (S::CLONK, 0.7, 1.15),
+            Fx::Full | Fx::Locked | Fx::Held(_) => (S::DENY, 1.0, 1.0),
             Fx::Healed | Fx::Raised => (S::HEALED, 0.8, 1.0),
             Fx::Level(_) => (S::LEVEL, 0.9, 1.0),
             Fx::Calls if me.at_exit(&r.place).is_some_and(|i| r.place.exits[i].way == Way::Sewer) => (S::CLONK, 0.8, 1.0),

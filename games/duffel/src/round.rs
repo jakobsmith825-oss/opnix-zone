@@ -7,9 +7,10 @@
 use crate::{
     chart,
     city::{City, Did, News},
+    job::STREET_DOOR,
     kit::{Kit, Outcome},
     pages::RESULT,
-    place::Place,
+    place::{Place, Tile},
     ride::RIDE_SECONDS,
     shots::{Landed, Shot, Who, fly},
     walker::{Autopilot, Busy, Drive, End, Fx, Hands, Pose, State, Walker},
@@ -125,6 +126,14 @@ impl Round {
             bot: None, seed: None, map: false, cursor: Vec2::ZERO, rode: 0.0, rode_before: 0.0, here: 0.0, on_road: false, sent_now: 0, title: Vec2::ZERO, after: 0.0, over: 0.0, last: None,
         }
     }
+    /// Whether what is looked at is in the house: then one looks out of somebody's eyes.
+    pub fn indoors(&self) -> bool {
+        self.place.in_house(self.watched().0)
+    }
+    /// Where that is on a map: whoever is in the house is at its door in the street.
+    pub fn on_map(&self, at: Vec2) -> Vec2 {
+        if self.place.in_house(at) { self.city.job.sites[STREET_DOOR] } else { at }
+    }
     /// Whom one looks at: oneself, or after that a friend who is still in there.
     pub fn watched(&self) -> (Vec2, Option<u8>) {
         if self.me.state == State::Gone && self.after > 2.0 && let Some((id, p)) = self.others.iter().find(|(_, p)| p.state != State::Gone) {
@@ -178,8 +187,12 @@ fn hands(play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Pla
     let step = Vec2::new(play.step.x, -play.step.y);
     let mut hands = Hands {
         step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK), home: play.hit(HOME), holster: play.hit(HOLSTER),
-        draw: DRAW.iter().position(|d| play.hit(*d)), aim: Vec2::ZERO, point: None,
+        draw: DRAW.iter().position(|d| play.hit(*d)), aim: Vec2::ZERO, point: None, pitch: None,
     };
+    if me.outside.is_some() {
+        by_eye(&mut hands, play, menu, settings, me, place, city, dt);
+        return hands;
+    }
     if !menu.device.is_pad() {
         // (As far on the ground as the mouse went on a screen 1080 pixels high.)
         hands.aim = Vec2::new(play.look.x, -play.look.y) * (VIEW_METRES / 1080.0 / LOOK_A_PIXEL);
@@ -212,6 +225,37 @@ fn hands(play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Pla
         hands.point = Some(step.normalize() * 6.0);
     }
     hands
+}
+
+/// In the house one looks out of one's own eyes: what aimed turns the head, and ahead is where one looks.
+#[expect(clippy::too_many_arguments, reason = "as the one it is a part of")]
+fn by_eye(hands: &mut Hands, play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Place, city: &City, dt: f32) {
+    /// Slower while one aims steadily.
+    const STEADY: f32 = 0.55;
+    /// A pad is helped towards whoever is so near to where it aims, in radians, so much of the way in a second.
+    const HELP: (f32, f32) = (0.16, 5.0);
+    const CHEST_METRES: f32 = 1.35;
+    let look = play.look * (1.0 - (1.0 - STEADY) * me.focus);
+    // (Yaw grows to the left of who looks along it.)
+    let (mut yaw, mut pitch) = (me.yaw() - look.x, me.pitch + look.y);
+    if menu.device.is_pad() && (hands.fire || hands.focus || look != Vec2::ZERO) {
+        let wide = HELP.0 * settings.get("aim_help");
+        let off = |at: Vec2| crate::walker::turn(yaw, (at.x - me.at.x).atan2(at.y - me.at.y));
+        let meant = city.bodies.iter().filter(|b| b.mood != crate::city::Mood::Dead && b.at.distance(me.at) < 20.0 && off(b.at).abs() < wide && place.sees(me.at, b.at)).map(|b| b.at).min_by(|a, b| off(*a).abs().total_cmp(&off(*b).abs()));
+        if let Some(at) = meant {
+            let k = (HELP.1 * dt).min(1.0);
+            let level = ((CHEST_METRES - crate::shots::EYE_METRES) / at.distance(me.at).max(0.5)).atan();
+            (yaw, pitch) = (yaw + off(at) * k, pitch + (level - pitch) * k * 0.5);
+        }
+    }
+    let ahead = crate::shots::ahead(yaw);
+    // Left and right of that, and to and fro.
+    hands.step = ahead.perp() * hands.step.x + ahead * -hands.step.y;
+    // (What bursts is thrown as far as one sees, or to where one looks at the floor.)
+    const FAR_METRES: f32 = 17.0;
+    let wall = place.ray(me.at, me.at + ahead * FAR_METRES, Tile::stops_shots).map_or(FAR_METRES, |(far, _)| far);
+    let floor = if pitch < -0.05 { crate::shots::EYE_METRES / (-pitch).tan() } else { FAR_METRES };
+    (hands.aim, hands.point, hands.pitch) = (Vec2::ZERO, Some(ahead * wall.min(floor).max(1.5)), Some(pitch));
 }
 
 #[expect(clippy::too_many_arguments, reason = "a system asks for what it needs")]
@@ -249,7 +293,7 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
 
     // This player.
     if play.hit(MAP) {
-        (r.map, r.cursor) = (!r.map, r.me.at);
+        (r.map, r.cursor) = (!r.map, r.on_map(r.me.at));
     }
     let mut hands = match &mut r.bot {
         Some(bot) => bot.hands(&r.me, &r.place, &r.city, &r.others, dt),
@@ -258,7 +302,7 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
     // (With the map open, what aims moves the cursor on it, and what fires puts a waypoint there. Legs go on.)
     if r.map && r.bot.is_none() {
         r.cursor = (r.cursor + chart::steps(&play, &menu, &settings, time.delta_secs()) * r.place.metres()).clamp(Vec2::ZERO, Vec2::splat(r.place.metres()));
-        (hands.aim, hands.point, hands.fire, hands.focus, hands.touch, hands.home) = (Vec2::ZERO, None, false, false, false, false);
+        (hands.aim, hands.point, hands.pitch, hands.fire, hands.focus, hands.touch, hands.home) = (Vec2::ZERO, None, None, false, false, false, false);
         hands.holds &= r.me.busy != Busy::No;
         if play.hit(FIRE) || play.hit(TOUCH) {
             let on = chart::pin(r, &room);
@@ -807,7 +851,7 @@ mod tests {
         a.city.bodies.retain(|b| b.kind == Kind::Nest);
         a.city.bodies[0].health = 0.01;
         let to = nest.at - a.me.at;
-        let fire = crate::shots::Fire { at: a.me.at, yaw: to.x.atan2(to.y), reach: 5.0, arm: crate::items::Arm::plain(crate::items::RIFLE), spread: 0.0, seed: 1 };
+        let fire = crate::shots::Fire { at: a.me.at, yaw: to.x.atan2(to.y), reach: 5.0, arm: crate::items::Arm::plain(crate::items::RIFLE), spread: 0.0, seed: 1, rise: None };
         a.heard.push((0, Did::Fire(fire)));
         (0..10).for_each(|_| { a.go(Hands::default()); });
         assert_eq!(a.city.nests().count(), 0);
@@ -834,10 +878,11 @@ mod tests {
                 let from = place.stand_near(at, 1.5, &mut oz_core::rng::Rng::new(1)).unwrap();
                 let to = at - from;
                 city.bodies.retain(|b| b.id == city.job.boss);
-                let fire = crate::shots::Fire { at: from, yaw: to.x.atan2(to.y), reach: 5.0, arm, spread: 0.0, seed: 1 };
+                let fire = crate::shots::Fire { at: from, yaw: to.x.atan2(to.y), reach: 5.0, arm, spread: 0.0, seed: 1, rise: None };
                 city.step(&mut place, &who, vec![(0, Did::Fire(fire))], 0.05);
                 (0..5).for_each(|_| { city.step(&mut place, &who, Vec::new(), 0.05); });
             } else {
+                city.bodies.retain(|b| !place.in_house(b.at));
                 while let Some(site) = city.job.next_site() {
                     city.step(&mut place, &who, vec![(0, Did::Job(site as u8))], 0.05);
                 }
@@ -852,6 +897,89 @@ mod tests {
                 assert!(news.iter().any(|n| matches!(n, News::Opened { loot: Loot::Bag(r), .. } if *r >= Rarity::Rare)));
             }
         }
+    }
+
+    /// A hostage: in at the door, through every room, and back to where one went in. Nobody gets them out as
+    /// long as somebody still stands there.
+    #[test]
+    fn a_hostage_is_saved_and_one_is_back_in_the_street() {
+        use crate::{city::Loot, job::{HOSTAGE, Task}, walker::Busy};
+        let mut saved = 0;
+        for seed in 0..26 {
+            let mut a = Alone::new(seed, &Kit::default());
+            if a.city.job.task != Task::Rescue {
+                continue;
+            }
+            a.quiet = false;
+            a.city.bodies.retain(|b| a.place.in_house(b.at));
+            let many = a.city.captors(&a.place);
+            assert!((5..=22).contains(&many), "seed {seed}: {many}");
+            let street = a.place.stand_near(a.city.job.sites[STREET_DOOR], 1.2, &mut oz_core::rng::Rng::new(1)).unwrap();
+            (a.me.at, a.me.health) = (street, 1e9);
+            assert_eq!(a.me.at_hand(&a.place, &a.city, &[]), Busy::Enter);
+            a.go(Hands { touch: true, holds: true, ..default() });
+            (0..8).for_each(|_| { a.go(Hands { holds: true, ..default() }); });
+            assert!(a.me.outside == Some(street) && a.place.in_house(a.me.at), "seed {seed}");
+            // Too soon.
+            a.heard.push((0, Did::Job(HOSTAGE as u8)));
+            a.go(Hands::default());
+            assert!(!a.city.job.paid && a.place.in_house(a.me.at));
+            let bag = a.me.at + Vec2::new(0.3, 0.0);
+            a.city.drops.push(crate::city::Drop { id: 901, at: bag, loot: Loot::Bag(crate::items::Rarity::Exotic) });
+            let mut bot = Autopilot::default();
+            for _ in 0..4000 {
+                let hands = bot.hands(&a.me, &a.place, &a.city, &[], 0.1);
+                a.me.medkits = 0;
+                a.me.guns.iter_mut().flatten().for_each(|g| g.spare = 90);
+                a.go(hands);
+                if a.city.job.paid {
+                    break;
+                }
+            }
+            assert!(a.city.job.paid && a.city.captors(&a.place) == 0, "seed {seed}: {} of {many} left, at {} towards {}, {:?} {:?} {:?} {:?}", a.city.captors(&a.place), a.me.at, a.place.house.hostage, a.me.busy, a.me.at_hand(&a.place, &a.city, &[]), a.me.held(), a.city.bodies.iter().filter(|b| b.mood != crate::city::Mood::Dead).map(|b| (b.at, b.health, a.place.clear_shot(a.me.at, b.at))).collect::<Vec<_>>());
+            assert!(a.me.outside.is_none() && a.me.at.distance(street) < 3.0 && a.me.jobs == 1);
+            // The pay lies in the street, and so does the bag that was left in there, unless it was taken.
+            assert!(a.city.drops.iter().all(|d| !matches!(d.loot, Loot::Bag(_) | Loot::Key) || !a.place.in_house(d.at)));
+            assert!(a.me.key || a.city.drops.iter().any(|d| d.loot == Loot::Key && d.at.distance(a.city.job.sites[STREET_DOOR]) < 4.0));
+            assert_ne!(a.me.at_hand(&a.place, &a.city, &[]), Busy::Enter);
+            saved += 1;
+        }
+        assert!(saved >= 6, "only {saved} of 26 districts have a hostage");
+    }
+
+    /// Where the dead walk, they are in the house as well: in rooms of their own, and never with the hostage.
+    #[test]
+    fn the_dead_are_in_the_house_too() {
+        let (mut houses, mut haunted) = (0, 0);
+        for seed in 0..60 {
+            let a = Alone::new(seed, &Kit::default());
+            if a.city.job.task != crate::job::Task::Rescue {
+                continue;
+            }
+            let dead: Vec<_> = a.city.bodies.iter().filter(|b| b.kind.is_dead() && a.place.in_house(b.at)).map(|b| b.at).collect();
+            assert!(a.city.outbreak() || dead.is_empty(), "seed {seed}");
+            assert!(dead.iter().all(|at| a.place.house.room(*at) != Some(a.place.house.cell)), "seed {seed}");
+            houses += a.city.outbreak() as u32;
+            haunted += !dead.is_empty() as u32;
+        }
+        assert!(houses > 3 && haunted * 10 >= houses * 9, "{haunted} of {houses}");
+    }
+
+    /// One can leave the house again without the hostage, and is where one was.
+    #[test]
+    fn one_can_leave_the_house() {
+        use crate::{job::Task, walker::Busy};
+        let seed = (0..).find(|s| Alone::new(*s, &Kit::default()).city.job.task == Task::Rescue).unwrap();
+        let mut a = Alone::new(seed, &Kit::default());
+        a.me.at = a.city.job.sites[STREET_DOOR];
+        let hold = |a: &mut Alone| {
+            a.go(Hands { touch: true, holds: true, ..default() });
+            (0..8).for_each(|_| { a.go(Hands { holds: true, ..default() }); });
+        };
+        hold(&mut a);
+        assert!(a.me.outside.is_some() && a.me.at_hand(&a.place, &a.city, &[]) == Busy::Exit);
+        hold(&mut a);
+        assert!(a.me.outside.is_none() && a.me.at.distance(a.city.job.sites[STREET_DOOR]) < 0.5 && !a.city.job.paid);
     }
 
     /// What the host has to work out in a frame, at the worst of it.

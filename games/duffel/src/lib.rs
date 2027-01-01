@@ -10,6 +10,7 @@ pub mod board;
 pub mod chart;
 pub mod city;
 pub mod heard;
+pub mod house;
 pub mod items;
 pub mod job;
 pub mod kit;
@@ -36,21 +37,21 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 8;
+pub const BUILD: u32 = 9;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
     id: "duffel",
     tagline: "GO IN. FILL THE BAG. GET OUT",
     port: 27_683,
-    version: 5,
+    version: 6,
     endless: false,
     most: 4,
     accent: Vec3::new(1.0, 0.72, 0.25),
     deeds: &[
         Deed { id: "fire", title: "FIRE", about: "WHERE THE CROSSHAIR IS. THE WIDER IT STANDS OPEN, THE MORE SHOTS STRAY", keys: [Some(Bind::Mouse(MouseButton::Left)), None], pad: Some(G::RightTrigger2) },
         Deed { id: "focus", title: "AIM", about: "SLOWER, BUT SHOTS STRAY HALF AS MUCH AND YOU SEE FARTHER", keys: [Some(Bind::Mouse(MouseButton::Right)), None], pad: Some(G::LeftTrigger2) },
-        Deed { id: "touch", title: "SEARCH", about: "HOLD IT: LOOK THROUGH THINGS, DO THE JOB, CUT THE VAULT OPEN, TAKE OR SWAP STASH BAGS, HELP OR CURE A FRIEND. AT A VAN: ON TO THE NEXT DISTRICT", keys: [key(KeyCode::KeyE), None], pad: Some(G::South) },
+        Deed { id: "touch", title: "SEARCH", about: "HOLD IT: LOOK THROUGH THINGS, DO THE JOB, KICK DOORS IN, CUT THE VAULT OPEN, TAKE OR SWAP STASH BAGS, HELP OR CURE A FRIEND. AT A VAN: ON TO THE NEXT DISTRICT", keys: [key(KeyCode::KeyE), None], pad: Some(G::South) },
         Deed { id: "run", title: "RUN", about: "UNTIL YOU ARE OUT OF BREATH. IT CAN BE HEARD", keys: [key(KeyCode::ShiftLeft), None], pad: Some(G::LeftThumb) },
         Deed { id: "reload", title: "RELOAD", about: "BY ITSELF TOO, WHEN THE MAGAZINE IS EMPTY", keys: [key(KeyCode::KeyR), None], pad: Some(G::West) },
         Deed { id: "heal", title: "MEDKIT", about: "TAKES A MOMENT. DO NOT FIRE WHILE YOU DO IT", keys: [key(KeyCode::KeyQ), None], pad: Some(G::East) },
@@ -136,6 +137,37 @@ fn words() -> oz_arcade::script::Words {
         let r = &mut *w.resource_mut::<round::Round>();
         if let Some(b) = r.place.buildings.iter().find(|b| b.trade == place::Trade::Vault) {
             (r.me.at, r.me.aim) = (r.place.vault.door_at + b.front * 1.6, -b.front * 5.0);
+        }
+    }));
+    // `rescue`: to the door of the house with the hostage. `rescue 1`: into it. `rescue 2`: to the hostage, with nobody
+    // left. `rescue 3 n`: into that room of it. `rescue 4`: in front of the first shut door.
+    words.0.push(("rescue", |w, n| {
+        let r = &mut *w.resource_mut::<round::Round>();
+        if r.city.job.task != job::Task::Rescue {
+            return warn!("no hostage in this district: try another seed");
+        }
+        let street = r.city.job.sites[job::STREET_DOOR];
+        let what = n.first().map_or(0, |n| *n as usize);
+        r.me.outside = (what > 0).then_some(street);
+        let house = &r.place.house;
+        let rng = &mut oz_core::rng::Rng::new(4);
+        let to = |from: Vec2, to: Vec2| (from, (to - from).normalize_or(Vec2::Y) * 4.0);
+        (r.me.at, r.me.aim) = match what {
+            0 => (street, Vec2::Y * 4.0),
+            1 => (house.entry, Vec2::NEG_Y * 4.0),
+            2 => to((0..30).filter_map(|_| r.place.stand_in_room(&house.rooms[house.cell], rng)).min_by(|a, b| (a.distance(house.hostage) - 2.4).abs().total_cmp(&(b.distance(house.hostage) - 2.4).abs())).unwrap_or(house.entry), house.hostage),
+            3 => {
+                let room = &house.rooms[n.get(1).map_or(1, |n| *n as usize).min(house.rooms.len() - 1)];
+                to((0..30).filter_map(|_| r.place.stand_in_room(room, rng)).max_by(|a, b| a.distance(room.lot.middle()).total_cmp(&b.distance(room.lot.middle()))).unwrap_or(house.entry), room.lot.middle())
+            }
+            _ => {
+                let d = house.doors.iter().min_by(|a, b| a.at.distance(house.entry).total_cmp(&b.at.distance(house.entry)));
+                let d = d.copied().map_or((house.entry, house.front), |d| (if house.room(d.at + d.through()) == Some(0) { d.at + d.through() * 1.3 } else { d.at - d.through() * 1.3 }, d.at));
+                to(d.0, d.1)
+            }
+        };
+        if what == 2 {
+            r.city.bodies.retain(|b| !r.place.in_house(b.at));
         }
     }));
     words.0.push(("iron", |w, _| w.resource_mut::<round::Round>().me.health = 1e6));

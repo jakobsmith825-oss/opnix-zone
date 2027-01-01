@@ -3,17 +3,19 @@
 //! What never moves is built once in [`crate::art`]. Everything else is asked for anew in every
 //! frame. What a player could not see from where they stand is not shown: roofs hide rooms, and
 //! people behind corners fade.
+//!
+//! In the house with the hostage it is the same world out of one's own eyes: see `by_eye`.
 
 use crate::{
     art::{self, GUN_HIGH, KERB, LAMP, up},
     city::{Body, Kind as Who_, Loot, Mood, News},
     items::{Arm, Load, Rarity, What, gun},
-    job::Task,
+    job::{STREET_DOOR, Task},
     kit::Kit,
     pages::BAGS,
-    place::{EXIT_METRES, Find, Kind, Place, Tile, Trade, Way},
+    place::{EXIT_METRES, Find, Kind, Place, TILE, Tile, Trade, Way},
     round::{Round, VIEW_METRES},
-    shots::{Hit, Shot, Who, ahead},
+    shots::{EYE_METRES, Hit, Shot, Who, ahead},
     walker::{Busy, Fx, Pose, State},
 };
 use oz_arcade::{
@@ -61,8 +63,15 @@ struct Flash {
 
 #[derive(Resource, Default)]
 pub struct Scene {
-    /// Which city is built, and how many roofs it has.
-    built: Option<(u64, usize)>,
+    /// Which city is built, how many roofs it has, and whether it is its house that stands there now.
+    built: Option<(u64, usize, bool)>,
+    /// By door of the house: how far it is open, and to which side.
+    swung: Vec<(f32, f32)>,
+    /// By room of it: how much its lamps give.
+    lit: Vec<f32>,
+    /// Still dark from the way in or out, 1..0; and how far the gun was thrown back.
+    dark: f32,
+    kick: f32,
     shaped: bool,
     /// By building: how much of its roof is gone, 0..1.
     lifted: Vec<f32>,
@@ -95,6 +104,11 @@ fn sick_air() -> Air {
 }
 fn air() -> Air {
     Air { name: "dusk".into(), sky: Arc::new(evening), sun_from: SUN, sun: Vec3::new(1.0, 0.62, 0.42), lux: 5_500.0, fill: 11.0, fog: Vec3::new(0.10, 0.08, 0.15), fog_far: 210.0, shadow_far: 60.0 }
+}
+
+/// In the house there is no evening: what light there is comes from its lamps.
+fn house_air() -> Air {
+    Air { name: "house".into(), sky: Arc::new(|d: Vec3| Vec3::new(0.10, 0.09, 0.11) * (0.7 + 0.5 * d.y)), sun_from: Vec3::Y, sun: Vec3::ONE, lux: 0.0, fill: 15.0, fog: Vec3::new(0.018, 0.015, 0.017), fog_far: 60.0, shadow_far: 20.0 }
 }
 
 /// What somebody wears.
@@ -162,6 +176,8 @@ pub enum Stance {
     Bent,
     /// Hands over the head.
     Scared,
+    /// On the floor, hands behind the back.
+    Tied,
     /// Both arms out, for whoever is in front.
     Reaches,
     Lies,
@@ -194,11 +210,14 @@ pub fn person(easel: &mut Easel, ground: f32, d: &Dress, f: &Figure) {
         base.translation.y += 0.17;
         base = base * Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2)).with_translation(Vec3::new(0.0, 0.0, 0.9));
     }
+    if f.stance == Stance::Tied {
+        base.translation.y -= 0.66 * base.scale.y;
+    }
     const STRIDE: f32 = 1.35;
     let swing = (f.walked / STRIDE * PI).sin() * if f.stance == Stance::Lies { 0.15 } else { 0.62 };
     let mut put = |name: &str, at: Transform, tint: Vec3| easel.put(name, base * at, Paint::Tint(tint));
     for (x, way) in [(-0.11, 1.0), (0.11, -1.0)] {
-        put("leg", Transform::from_xyz(x, 0.80, 0.0).with_rotation(Quat::from_rotation_x(swing * way)), d.trousers);
+        put("leg", Transform::from_xyz(x, 0.80, 0.0).with_rotation(Quat::from_rotation_x(if f.stance == Stance::Tied { -1.5 } else { swing * way })), d.trousers);
     }
     let bend = if f.stance == Stance::Bent { 0.75 } else { 0.10 };
     // (Above the hips, everything leans.)
@@ -223,6 +242,7 @@ pub fn person(easel: &mut Easel, ground: f32, d: &Dress, f: &Figure) {
     let shoulders = [Vec3::new(-0.29, 1.24, 0.0), Vec3::new(0.29, 1.24, 0.0)];
     let hands = match (f.stance, f.arm) {
         (Stance::Scared, _) => [Vec3::new(-0.13, 1.72, 0.06), Vec3::new(0.13, 1.72, 0.06)],
+        (Stance::Tied, _) => [Vec3::new(-0.10, 0.92, -0.22), Vec3::new(0.10, 0.92, -0.22)],
         (Stance::Bent, _) => {
             let s = (f.time * 11.0).sin() * 0.09;
             [Vec3::new(-0.16, 1.15 + s, 0.42), Vec3::new(0.16, 1.15 - s, 0.42)]
@@ -273,22 +293,37 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     }
     let r = &*r;
     let place = &r.place;
-    if s.built.map(|b| b.0) != Some(place.seed) {
-        if let Some((_, roofs)) = s.built {
+    let indoors = room.playing() && r.indoors() && r.city.ride <= 0.0;
+    if s.built.map(|b| (b.0, b.2)) != Some((place.seed, indoors)) {
+        if let Some((_, roofs, _)) = s.built {
             (0..roofs).for_each(|i| easel.forget(&format!("roof{i}")));
         }
-        art::city(easel, place);
-        for (i, b) in place.buildings.iter().enumerate() {
-            easel.shape(format!("roof{i}"), art::roof(b));
+        if indoors {
+            art::house(easel, place);
+        } else {
+            art::city(easel, place);
+            for (i, b) in place.buildings.iter().enumerate() {
+                easel.shape(format!("roof{i}"), art::roof(b));
+            }
         }
-        s.built = Some((place.seed, place.buildings.len()));
-        easel.air = Some(if r.city.outbreak() { sick_air() } else { air() });
+        // (Through the door: it was dark a moment before, and light comes back slowly.)
+        if s.built.is_some_and(|b| b.0 == place.seed) {
+            s.dark = 1.0;
+        }
+        s.built = Some((place.seed, if indoors { 0 } else { place.buildings.len() }, indoors));
+        easel.air = Some(if indoors { house_air() } else if r.city.outbreak() { sick_air() } else { air() });
+        // (Doors that were open already do not swing once more.)
+        s.swung = (0..place.house.doors.len()).map(|i| (if place.is_shut(i) { 0.0 } else { 1.0 }, 1.0)).collect();
+        s.lit = vec![0.0; place.house.rooms.len()];
         (s.lifted, s.focus) = (vec![0.0; place.buildings.len()], None);
         s.seen.clear();
         s.flashes.clear();
         sparks.clear();
     }
-    easel.dim = 1.0;
+    s.dark = (s.dark - dt * 1.7).max(0.0);
+    let going = if room.playing() && matches!(r.me.busy, Busy::Enter | Busy::Exit) { r.me.done } else { 0.0 };
+    easel.dim = 1.0 - s.dark.max(going).clamp(0.0, 1.0).powi(2);
+    easel.wider = 0.0;
     if shell.page() == Some(Page::Game(BAGS)) {
         bench(s, &kit, easel, sparks, now, dt);
         return;
@@ -330,6 +365,15 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     let back = Vec3::new(0.0, 1.0, if on { TILT } else { 0.85 }).normalize();
     let target = up(focus, 0.6) + jolt;
     easel.eye = Transform::from_translation(target + back * far).looking_at(target, Vec3::NEG_Z);
+    if indoors {
+        let skin = friend.unwrap_or(room.me);
+        by_eye(s, r, easel, watched, friend, player(room.color(skin), skin), shake, now, dt);
+    }
+    // (What is in the house and what is in the city lies side by side, but nobody sees one from the other.)
+    let near = |focus: Vec2, at: Vec2, more: f32| place.in_house(at) == indoors && (indoors || near(focus, at, more));
+    if indoors {
+        rooms(s, r, easel, sparks, watched, dt);
+    }
 
     // ---- Houses --------------------------------------------------------------------------------
     let aim = me.at + me.aim;
@@ -418,6 +462,14 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     }
     // The job.
     for (i, at) in r.city.job.open().filter(|(_, at)| near(focus, *at, 2.0)) {
+        if r.city.job.task == Task::Rescue {
+            let house = &place.house;
+            let to = house.rooms[house.cell].lot.middle() - at;
+            let worn = Dress { jacket: Vec3::new(0.62, 0.60, 0.55), trousers: Vec3::new(0.12, 0.17, 0.28), skin: SKINS[place.seed as usize % 4], hair: HAIRS[place.seed as usize / 4 % 5], hat: None, scarf: Some(Vec3::new(0.5, 0.05, 0.04)), vest: false, size: 1.0 / TALLER, eyes: None };
+            person(easel, KERB, &worn, &Figure { at, yaw: to.x.atan2(to.y) + (now * 2.3).sin() * 0.05, walked: 0.0, stance: Stance::Tied, arm: None, bags: 0, time: now });
+            easel.lamp(up(at + to.normalize_or_zero() * 0.9, 2.2), WORK.lerp(Vec3::ONE, 0.4), 120.0 + 40.0 * pulse, 5.0);
+            continue;
+        }
         let shape = match (r.city.job.task, i) {
             (Task::Radios, _) => "radio",
             (_, 0) => "case",
@@ -427,6 +479,15 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         easel.put(shape, Transform::from_translation(ground), Paint::Own);
         easel.put_light("zone", Transform::from_translation(ground + Vec3::Y * 0.06).with_scale(Vec3::new(1.2, 1.8, 1.2)), Paint::Light(WORK * (0.8 + pulse)));
         easel.lamp(ground + Vec3::Y * 1.9, WORK, 220.0 + 140.0 * pulse, 6.0);
+    }
+    // The door behind which the hostage is.
+    if r.city.job.task == Task::Rescue && !r.city.job.paid {
+        let at = r.city.job.sites[STREET_DOOR];
+        if near(focus, at, 2.0) {
+            let ground = up(at, high(place, at));
+            easel.put_light("zone", Transform::from_translation(ground + Vec3::Y * 0.06).with_scale(Vec3::new(1.5, 2.2, 1.5)), Paint::Light(WORK * (0.8 + pulse)));
+            easel.lamp(ground + Vec3::Y * 2.1, WORK, 300.0 + 160.0 * pulse, 7.0);
+        }
     }
     // The steel door.
     if place.vault_is_shut() && near(focus, place.vault.door_at, 3.0) {
@@ -443,7 +504,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     }
 
     // The van that brought one here, and the gate it did not reach.
-    if let Some(a) = &place.approach {
+    if let Some(a) = place.approach.as_ref().filter(|_| !indoors) {
         let van = a.start + Vec2::new(2.75, 0.25);
         let hood = up(van - Vec2::Y * 2.2, 1.4);
         easel.put("van", Transform::from_translation(up(van, 0.0)).with_rotation(Quat::from_rotation_y(std::f32::consts::PI)), Paint::Own);
@@ -520,10 +581,13 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
             easel.put_light("zone", Transform::from_translation(up(b.at, high(place, b.at) + 0.10)).with_scale(Vec3::new(0.95, 1.6, 0.95)), Paint::Light(ring));
             easel.lamp(up(b.at, 2.2), ring, 200.0, 6.0);
         }
+        if indoors {
+            worn.size /= TALLER;
+        }
         person(easel, high(place, b.at), &worn, &Figure { at: b.at, yaw: b.yaw, walked: b.walked, stance, arm, bags: b.bags as usize, time: now });
         easel.sheer = 0.0;
         // Whoever is after somebody is easy to tell from whoever is not.
-        if matches!(b.mood, Mood::Fights) && *k > 0.5 {
+        if matches!(b.mood, Mood::Fights) && *k > 0.5 && !indoors {
             easel.put_light("zone", Transform::from_translation(up(b.at, high(place, b.at) + 0.08)).with_scale(Vec3::new(0.66, 1.6, 0.66)), Paint::Light(Vec3::new(1.0, 0.08, 0.05) * 1.6));
         }
     }
@@ -533,16 +597,22 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     }
     for (id, p) in others.iter().filter(|(_, p)| !matches!(p.state, State::Gone | State::Turned)) {
         let color = room.color(*id);
+        // (Nobody sees the one out of whose eyes one looks; nor who is in the house, from the street.)
+        if indoors && (*id == room.me && playing || Some(*id) == friend) || place.in_house(p.at) != indoors || indoors && p.at.distance(watched) < 0.45 {
+            continue;
+        }
         let hidden = r.city.free && eyes.is_some_and(|from| !place.sees(from, p.at)) && Some(*id) != friend && *id != room.me;
         if hidden {
             continue;
         }
         let stance = match (p.state, p.busy) {
             (State::Down, _) => Stance::Lies,
-            (_, Busy::Search(_) | Busy::Take(_) | Busy::Raise(_) | Busy::Heal | Busy::Job(_) | Busy::Drill | Busy::Cure(_)) => Stance::Bent,
+            (_, Busy::Search(_) | Busy::Take(_) | Busy::Raise(_) | Busy::Heal | Busy::Job(_) | Busy::Drill | Busy::Cure(_) | Busy::Enter | Busy::Exit) => Stance::Bent,
             _ => Stance::Stands,
         };
-        person(easel, high(place, p.at), &player(color, *id), &Figure { at: p.at, yaw: p.yaw, walked: p.walked, stance, arm: (!p.empty).then_some(p.arm), bags: p.bags as usize, time: now });
+        let worn = player(color, *id);
+        let worn = Dress { size: if indoors { worn.size / TALLER } else { worn.size }, ..worn };
+        person(easel, high(place, p.at), &worn, &Figure { at: p.at, yaw: p.yaw, walked: p.walked, stance, arm: (!p.empty).then_some(p.arm), bags: p.bags as usize, time: now });
         // A ring under everyone's feet, to be found again in a crowd.
         easel.put_light("zone", Transform::from_translation(up(p.at, high(place, p.at) + 0.08)).with_scale(Vec3::new(0.70, 1.6, 0.70)), Paint::Light(color * if *id == room.me { 1.6 } else { 0.9 }));
         easel.lamp(up(p.at + ahead(p.yaw) * 1.2, 2.2), Vec3::new(1.0, 0.92, 0.82), 240.0, 8.0);
@@ -583,7 +653,17 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
             News::Fire(who, f) if *who != Who::Player(room.me) || !on => fired.push((*who, *f)),
             News::Shatter(tile) => {
                 let at = up(place.middle_of(*tile as usize), 1.4);
-                if near(focus, place.middle_of(*tile as usize), 2.0) {
+                if let Some(i) = place.house.doors.iter().position(|d| d.tiles.contains(&(*tile as usize))) {
+                    if indoors {
+                        // Splinters, and it flies open away from whoever is closer.
+                        let d = &place.house.doors[i];
+                        let who = others.iter().map(|(_, p)| p.at).min_by(|a, b| a.distance(d.at).total_cmp(&b.distance(d.at))).unwrap_or(watched);
+                        s.swung[i].1 = if (d.at - who).dot(d.through()) >= 0.0 { 1.0 } else { -1.0 };
+                        sparks.spray(up(d.at, 1.1), up(d.through() * s.swung[i].1, 0.3), Vec3::new(0.30, 0.20, 0.11), 14, 4.5, 0.9);
+                        sparks.puff(up(d.at, 0.5), Vec3::splat(0.06), 5, 0.6);
+                        s.shake = s.shake.max(0.6 - d.at.distance(watched) * 0.06);
+                    }
+                } else if near(focus, place.middle_of(*tile as usize), 2.0) {
                     for _ in 0..3 {
                         let drop = at + Vec3::Y * sparks.rng.range(-0.8, 0.8);
                         sparks.burst(drop, Vec3::new(0.5, 0.75, 0.9), 5, 2.6);
@@ -617,12 +697,16 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     }
     for (who, f) in fired.iter().filter(|(_, f)| near(focus, f.at, 3.0)) {
         let g = gun(f.arm.gun);
-        let tip = up(f.at + ahead(f.yaw) * 0.45, GUN_HIGH + 0.1);
+        let mine = indoors && playing && *who == Who::Player(room.me);
+        let tip = if mine { easel.eye * Vec3::new(0.055, -0.05, -0.48) } else { up(f.at + ahead(f.yaw) * 0.45, GUN_HIGH + 0.1) };
+        if mine {
+            s.kick = (s.kick + 0.35 + g.damage * g.pellets as f32 * 0.008).min(1.4);
+        }
         if g.load != Load::Flame {
             let size = 0.16 + 0.05 * (g.damage * g.pellets as f32 / 30.0).min(4.0);
-            sparks.flash(tip, FIRE * 3.0 + 1.0, size * 1.6, 0.05);
+            sparks.flash(tip, FIRE * 3.0 + 1.0, size * if mine { 0.35 } else { 1.6 }, 0.05);
             sparks.spray(tip, up(ahead(f.yaw), 0.0), FIRE * 2.0, 2, 7.0, 0.25);
-            if g.damage * g.pellets as f32 > 60.0 {
+            if g.damage * g.pellets as f32 > 60.0 && !mine {
                 sparks.puff(tip, Vec3::splat(0.09), 3, 0.35);
             }
             s.flashes.push(Flash { at: tip + Vec3::Y * 0.4, color: Vec3::new(1.0, 0.7, 0.35), power: 500.0, left: 0.06, life: 0.06 });
@@ -659,6 +743,103 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         }
         f.left > 0.0
     });
+}
+
+/// Out of somebody's eyes: where the head is, and what it holds before it.
+#[expect(clippy::too_many_arguments, reason = "as the one it is a part of")]
+fn by_eye(s: &mut Scene, r: &Round, easel: &mut Easel, watched: Vec2, friend: Option<u8>, worn: Dress, shake: f32, now: f32, dt: f32) {
+    /// What is in hand is drawn so small and so near that it never reaches into a wall.
+    const SMALL: f32 = 0.4;
+    /// Aiming steadily: so many degrees less to be seen.
+    const CLOSER_DEGREES: f32 = 18.0;
+    const DOWN_METRES: f32 = 0.45;
+    let me = &r.me;
+    let pose = friend.and_then(|id| r.others.iter().find(|(o, _)| *o == id)).map_or_else(|| me.pose(), |(_, p)| *p);
+    let (pitch, focus) = if friend.is_some() { (0.0, 0.0) } else { (me.pitch, me.focus) };
+    s.kick *= (-dt * 9.0).exp();
+    // (A step every so often, and the head goes with it.)
+    let step = pose.walked * 2.3;
+    let bob = Vec2::new((step * 0.5).sin(), step.sin()) * 0.018 * (1.0 - 0.7 * focus);
+    let down = pose.state == State::Down;
+    let high = if down { DOWN_METRES } else { EYE_METRES };
+    let pitch = (pitch + s.kick * 0.012 + (now * 71.0).sin() * shake * 0.09).clamp(-1.5, 1.5);
+    let yaw = pose.yaw + (now * 57.0).cos() * shake * 0.07;
+    let way = up(ahead(yaw) * pitch.cos(), pitch.sin());
+    let eye = Transform::from_translation(up(watched, high + bob.y)).looking_to(way, Vec3::Y);
+    easel.eye = eye * Transform::from_rotation(Quat::from_rotation_z(if down { 0.35 } else { bob.x * 0.12 }));
+    easel.wider = -CLOSER_DEGREES * focus;
+    // The light on the gun: what one looks at is never quite dark.
+    // (Right in front of a wall it gives less, or that would blind.)
+    const FULL_METRES: f32 = 6.0;
+    let wall = r.place.ray(watched, watched + ahead(yaw) * FULL_METRES, Tile::stops_shots).map_or(FULL_METRES, |(far, _)| far);
+    let power = 1_500.0 * (wall / FULL_METRES).powf(1.6).max(0.03);
+    let from = eye.translation + way * (wall - 0.15).clamp(0.05, 0.5) + eye.right() * 0.05;
+    easel.spot(from, from + way * 6.0, Vec3::new(1.0, 0.95, 0.86), power, 22.0, 0.62);
+    if down || pose.empty || pose.state != State::Up {
+        return;
+    }
+    let busy = !matches!(pose.busy, Busy::No | Busy::Reload);
+    let turning = if friend.is_none() && me.busy == Busy::Reload { (me.done * PI).sin() } else { 0.0 };
+    let low = if busy { 0.34 } else { 0.16 * turning };
+    let two = art::two_hands(pose.arm.gun);
+    let side = 0.17 * (1.0 - focus) + 0.004;
+    let hold = Vec3::new(side + bob.x * 0.6, -0.19 + 0.045 * focus - low + bob.y * 0.5, -0.50 + 0.10 * s.kick);
+    let turn = Quat::from_rotation_x(0.10 * s.kick - 0.9 * low - 0.5 * turning) * Quat::from_rotation_z(-0.6 * turning) * Quat::from_rotation_y(0.05 * (1.0 - focus));
+    // (Guns point along +Z, and one looks along -Z.)
+    let grip = eye * Transform::from_scale(Vec3::splat(SMALL)) * Transform::from_translation(hold).with_rotation(turn) * Transform::from_rotation(Quat::from_rotation_y(PI));
+    easel.airy = true;
+    easel.put(&format!("gun{}", pose.arm.gun), grip, Paint::Tint(pose.arm.rarity.color()));
+    // (In here +X is to the left.)
+    let hands = if two { [(Vec3::new(-0.01, -0.09, -0.02), Vec3::new(-0.16, -0.42, -0.42)), (Vec3::new(0.02, -0.065, 0.33), Vec3::new(0.34, -0.42, -0.30))] } else { [(Vec3::new(-0.01, -0.09, -0.02), Vec3::new(-0.14, -0.42, -0.42)), (Vec3::new(0.035, -0.12, 0.01), Vec3::new(0.32, -0.42, -0.38))] };
+    for (hand, elbow) in hands {
+        easel.put("hand", grip * Transform::from_translation(hand).with_scale(Vec3::splat(0.8)), Paint::Tint(worn.skin));
+        easel.put("arm", grip * along(elbow, hand), Paint::Tint(worn.jacket * 0.85));
+    }
+    easel.airy = false;
+}
+
+/// The lamps of the rooms one can look into, and the doors between them.
+fn rooms(s: &mut Scene, r: &Round, easel: &mut Easel, sparks: &mut Sparks, watched: Vec2, dt: f32) {
+    let house = &r.place.house;
+    // (Light does not stop at walls here, so lamps behind shut doors are left out.)
+    let mut steps = vec![u8::MAX; house.rooms.len()];
+    if let Some(i) = house.room(watched).or_else(|| (0..steps.len()).min_by(|a, b| house.rooms[*a].lot.middle().distance(watched).total_cmp(&house.rooms[*b].lot.middle().distance(watched)))) {
+        steps[i] = 0;
+    }
+    for step in 0..2 {
+        for (_, d) in house.doors.iter().enumerate().filter(|(i, _)| !r.place.is_shut(*i)) {
+            let [Some(a), Some(b)] = [-1.0, 1.0].map(|k| house.room(d.at + d.through() * k * TILE)) else { continue };
+            for (a, b) in [(a, b), (b, a)] {
+                if steps[a] == step {
+                    steps[b] = steps[b].min(step + 1);
+                }
+            }
+        }
+    }
+    for (i, room) in house.rooms.iter().enumerate() {
+        let want = if steps[i] < u8::MAX { 1.0 } else { 0.0 };
+        s.lit[i] += (want - s.lit[i]).clamp(-dt * 3.0, dt * 6.0);
+        // (One of them is about to give up.)
+        let sick = i % 4 == 2 && sparks.rng.chance(0.06);
+        for at in art::lamps_of(room.lot).into_iter().filter(|_| s.lit[i] > 0.02) {
+            easel.lamp(up(at, crate::place::WALL_HIGH - 0.55), art::light_of(room.what), 560.0 * s.lit[i] * if sick { 0.4 } else { 1.0 }, 9.5);
+        }
+    }
+    /// So fast a door flies open, and so far, in radians.
+    const DOOR_SECONDS: f32 = 0.16;
+    const OPEN: f32 = 1.75;
+    for (i, d) in house.doors.iter().enumerate() {
+        let (open, side) = &mut s.swung[i];
+        if !r.place.is_shut(i) {
+            *open = (*open + dt / DOOR_SECONDS).min(1.0);
+        }
+        let along = d.through().perp().abs();
+        let hinge = d.at - along * (crate::house::DOOR as f32 * TILE * 0.5 - 0.07);
+        // (From its hinge it reaches along X, or along Z; then it goes to the side that `through` says.)
+        let (yaw, sign) = if d.along_x { (0.0, -1.0) } else { (-FRAC_PI_2, 1.0) };
+        let eased = 1.0 - (1.0 - *open).powi(2);
+        easel.put("leaf", Transform::from_translation(up(hinge, 0.0)).with_rotation(Quat::from_rotation_y(yaw + sign * *side * OPEN * eased)), Paint::Own);
+    }
 }
 
 /// A nest: a heap of flesh that breathes, with roots along the floor; and what of it grows out of the door,
@@ -717,17 +898,27 @@ fn bag(easel: &mut Easel, at: Vec3, turn: f32, tint: Vec3, rarity: Option<Rarity
 }
 
 fn fly(easel: &mut Easel, sparks: &mut Sparks, shot: &Shot, me: u8, dt: f32) {
-    let at = up(shot.at, shot.high());
+    let mut at = up(shot.at, shot.high());
+    let mine = shot.rise.is_some() && shot.by == Who::Player(me);
     let way = shot.vel.normalize_or_zero();
+    // (One's own, in the house: out of the gun and not out of the eyes.)
+    const MEETS_METRES: f32 = 7.0;
+    if mine {
+        at += (up(way.perp() * 0.10, -0.12)) * (1.0 - shot.gone / MEETS_METRES).max(0.0);
+    }
     match shot.load {
         Load::Bullet => {
-            let tail = up(shot.at - way * shot.gone.min(1.7), shot.high());
+            let tail = at - up(way, shot.rise.unwrap_or(0.0)) * shot.gone.min(1.7);
             let color = match shot.by {
                 Who::Player(id) if id == me => Vec3::new(1.0, 0.80, 0.42),
                 Who::Player(_) => Vec3::new(0.7, 0.9, 1.0),
                 Who::Body(_) => Vec3::new(1.0, 0.34, 0.20),
             };
-            sparks.line(tail, at, color * 2.2, 0.045);
+            // (So near to the eye it would be a beam.)
+            const SEEN_FROM_METRES: f32 = 3.0;
+            if !mine || shot.gone > SEEN_FROM_METRES {
+                sparks.line(tail, at, color * 2.2, if mine { 0.02 } else { 0.045 });
+            }
         }
         Load::Flame => {
             let k = (shot.gone / shot.whole).clamp(0.0, 1.0);
@@ -820,7 +1011,7 @@ pub fn map_color(place: &Place, x: i32, y: i32) -> [u8; 4] {
         Tile::Square => [122, 110, 96, 255],
         Tile::Floor => [148, 132, 110, 255],
         Tile::Wall => [24, 25, 32, 255],
-        Tile::Door => [220, 60, 40, 255],
+        Tile::Door | Tile::Shut => [220, 60, 40, 255],
         Tile::Glass => [120, 170, 200, 255],
         Tile::Low | Tile::Cover => [84, 80, 80, 255],
     }

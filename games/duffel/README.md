@@ -13,8 +13,14 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
   what they carry falls when they do. Passers-by only want to get away.
 - **Locked:** gun cases, safes and cash machines open only for who learnt LOCKPICKING, SAFECRACKING or
   HACKING. They hold more than what stands open. Rival looters leave them alone.
-- **The job:** each district has one: take out a gang boss, switch off three radios, or carry a case
-  to a dead drop. It pays every player a rare bag or better, and a van key.
+- **The job:** each district has one: take out a gang boss, switch off three radios, carry a case
+  to a dead drop, or save a hostage. It pays every player a rare bag or better, and a van key.
+- **Save the hostage:** go to the marked door and hold `E` (pad: south). Inside you look out of your own eyes,
+  in a house that is different every time. Kick its doors in with `E`, clear every room (the corner says
+  how many are left), then hold `E` at the hostage. You are back in the street where you went in, and
+  so are your friends, the key and a bag for each. Search the rooms first: freeing them takes you out.
+  A hit in the head counts nearly double. You may leave by the front door and come back. In an outbreak
+  the dead have some of the rooms, and they count too.
 - **Sewers** (green) take you home with all you have, in six seconds.
 - **Vans** (blue) need a van key: from the job, or from somewhere you search. At a van you choose:
   `E` to the next district, where gangs are tougher and loot is better, or `H` home (pad: south,
@@ -98,4 +104,7 @@ Raise `BUILD` in `lib.rs` for every build that is given to players: the main men
 `cargo test -p duffel` lets a bot make whole trips, and has a host and a guest share one city over a
 real socket. `TUNE=1` prints how the trips went. Script words for `OZ_SCRIPT`: `bot`, `seed n`,
 `arm gun rarity`, `call kind x y`, `quiet`, `shop n`, `exit n`, `bags ..`, `hurt n`, `level n`,
-`vankey`, `homekeys n`, `cures n`, `skill n rank`, `locked find`, `turns`, `mate`, `nest metres dying`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`. `job.rs` has the jobs, `ride.rs` the cutscene.
+`vankey`, `homekeys n`, `cures n`, `skill n rank`, `locked find`, `turns`, `mate`, `nest metres dying`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`,
+`rescue 0..4` (street door, hall, hostage, `3 n` room n, a shut door; seeds 1, 5 and 15 have a hostage, 6 and 12
+with the dead in the house). `job.rs` has the jobs, `ride.rs` the cutscene, `house.rs` the house: it stands on
+the same grid beside the city, so that guards, shots and friends work in it as they do outside.

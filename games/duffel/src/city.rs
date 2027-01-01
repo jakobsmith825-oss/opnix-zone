@@ -8,7 +8,7 @@
 use crate::{
     items::{Arm, Class, GUNS, LMG, Load, MARKSMAN, PISTOL, RIFLE, Rarity, SHOTGUN, SMG, gun, roll},
     ride::RIDE_SECONDS,
-    job::{Job, Task, is_kingpin},
+    job::{Job, STREET_DOOR, Task, is_kingpin},
     kit::craft,
     place::{Find, Finder, Place, REACH_METRES, Tile, Trade},
     shots::{Fire, Hit, MUZZLE_METRES, Mark, Shot, Who, ahead, fly},
@@ -31,6 +31,14 @@ const FOLK: usize = 44;
 const FOLK_METRES: (f32, f32) = (27.0, 58.0);
 /// The gangs who have been here all along, and the parties that come looking later.
 const GANGS: usize = 26;
+/// So well a shot is heard from room to room: otherwise all of the house would be at the first door at once.
+const ROOMS_HEAR_METRES: f32 = 9.0;
+const KICK_HEARD_METRES: f32 = 7.0;
+/// For every room but the hall one who guards it, a second one that often, and so many with the hostage.
+const SECOND_CAPTOR: f32 = 0.22;
+const WITH_HOSTAGE: usize = 2;
+/// In an outbreak the dead have that share of the rooms.
+const ROOMS_OF_THE_DEAD: f32 = 0.55;
 const HUNT_FIRST_SECONDS: f32 = 110.0;
 const HUNT_EVERY_SECONDS: f32 = 80.0;
 /// After an alarm, or with their case in somebody's hands, they come sooner.
@@ -246,6 +254,8 @@ pub enum Did {
     Noise(f32),
     /// Began to leave, and can be heard so far away.
     Calls(f32),
+    /// Kicked that door of the house in.
+    Kick(u8),
     /// Finished with this site of the job.
     Job(u8),
     /// Began to cut the vault open; it is open.
@@ -344,7 +354,7 @@ impl City {
         // Gangs hang around where something is to be had, but not where one sets out.
         let mut haunts: Vec<Vec2> = Vec::new();
         for _ in 0..3000 {
-            let spot = place.spots[rng.below(place.spots.len())].at;
+            let spot = place.spots[rng.below(place.street_spots)].at;
             if haunts.len() < GANGS && starts.iter().all(|s| s.distance(spot) > 42.0) && !place.vault.lot.holds(spot) && haunts.iter().all(|h| h.distance(spot) > 26.0) {
                 haunts.push(spot);
             }
@@ -400,6 +410,8 @@ impl City {
             Task::Radios => 3,
             // (Nobody waits at the dead drop.)
             Task::Case => 1,
+            // (They are all inside.)
+            Task::Rescue => 0,
         };
         for site in &job.sites[..sites] {
             for _ in 0..if job.task == Task::Boss { 4 } else { 2 } + (depth as usize / 2).min(3) {
@@ -411,8 +423,27 @@ impl City {
         if job.task == Task::Boss {
             city.job.boss = city.add(Kind::Boss, gang, job.sites[0], &mut rng).id;
         }
+        if job.task == Task::Rescue {
+            for (i, room) in place.house.rooms.iter().enumerate().skip(1) {
+                // (Where the dead walk they got in here too: but not to the hostage, or there would be none.)
+                if outbreak && i != place.house.cell && rng.chance(ROOMS_OF_THE_DEAD) {
+                    for _ in 0..1 + rng.below(3) {
+                        if let Some(at) = place.stand_in_room(room, &mut rng) {
+                            city.add(corpse(depth, &mut rng), DEAD_GANG, at, &mut rng);
+                        }
+                    }
+                    continue;
+                }
+                let more = rng.chance(SECOND_CAPTOR + 0.08 * depth as f32) as usize;
+                for _ in 0..if i == place.house.cell { WITH_HOSTAGE } else { 1 } + more {
+                    if let Some(at) = place.stand_in_room(room, &mut rng) {
+                        city.add(gangster(0.0, depth, &mut rng), gang, at, &mut rng);
+                    }
+                }
+            }
+        }
         for _ in 0..LOOTERS - 2 {
-            let spot = place.spots[rng.below(place.spots.len())].at;
+            let spot = place.spots[rng.below(place.street_spots)].at;
             if starts.iter().all(|s| s.distance(spot) > 50.0) && let Some(at) = place.stand_near(spot, 6.0, &mut rng) {
                 city.add(Kind::Looter, 9, at, &mut rng);
             }
@@ -448,6 +479,10 @@ impl City {
             nests.extend(place.stand_near(b.lot.middle(), 4.0, rng).filter(free));
         }
         nests
+    }
+    /// How many still hold the house.
+    pub fn captors(&self, place: &Place) -> usize {
+        self.bodies.iter().filter(|b| b.mood != Mood::Dead && b.player.is_none() && place.in_house(b.at)).count()
     }
     /// The body of a player who turned.
     pub fn turned(&self, player: u8) -> Option<&Body> {
@@ -528,6 +563,17 @@ impl City {
                 Did::Raise(who) => news.push(News::Raised(who)),
                 Did::Noise(metres) => noises.push((p.at, metres, Who::Player(id))),
                 Did::Calls(metres) => noises.push((p.at, metres, Who::Player(id))),
+                Did::Kick(door) => {
+                    if let Some(tile) = place.house.doors.get(door as usize).map(|d| d.tiles[1])
+                        && place.shatter(tile)
+                    {
+                        noises.push((p.at, KICK_HEARD_METRES, Who::Player(id)));
+                        self.broken.push(tile as u32);
+                        news.push(News::Shatter(tile as u32));
+                    }
+                }
+                // (Nobody walks out past those who still stand there.)
+                Did::Job(_) if self.job.task == Task::Rescue && self.captors(place) > 0 => {}
                 Did::Job(site) => {
                     let before = self.job;
                     let all = self.job.finish(site as usize);
@@ -537,7 +583,21 @@ impl City {
                         host.hunt_in = host.hunt_in.min(ALARM_SECONDS * 3.0);
                     }
                     if all {
-                        self.pay(place, p.at, players.len(), &mut rng, &mut news);
+                        let mut at = p.at;
+                        if self.job.task == Task::Rescue {
+                            // All are in the street again, and so is what was too good to be left in there.
+                            at = self.job.sites[STREET_DOOR];
+                            // (Whoever turned in there too, or nobody could ever cure them; and the hostage runs.)
+                            for b in self.bodies.iter_mut().filter(|b| b.player.is_some() && place.in_house(b.at)) {
+                                b.at = place.stand_near(at, 3.0, &mut rng).unwrap_or(at);
+                            }
+                            let free = place.stand_near(at, 2.5, &mut rng).unwrap_or(at);
+                            self.add(Kind::Folk, rng.below(45) as u8, free, &mut rng).mood = Mood::Flees;
+                            for d in self.drops.iter_mut().filter(|d| place.in_house(d.at) && matches!(d.loot, Loot::Bag(_) | Loot::Key | Loot::Cure)) {
+                                d.at = place.stand_near(at, 2.0, &mut rng).unwrap_or(at);
+                            }
+                        }
+                        self.pay(place, at, players.len(), &mut rng, &mut news);
                     }
                 }
                 Did::Drills => noises.push((p.at, 34.0, Who::Player(id))),
@@ -626,7 +686,9 @@ impl City {
             }
             b.kind != Kind::Folk || near(b.at) < FOLK_METRES.1 + 14.0
         });
-        let Some((_, anyone)) = (!players.is_empty()).then(|| players[rng.below(players.len())]) else { return };
+        // (Who is in the house is out of everybody's reach, and no time goes by for the gangs who look for them.)
+        let out: Vec<Pose> = players.iter().map(|(_, p)| *p).filter(|p| !place.in_house(p.at)).collect();
+        let Some(anyone) = (!out.is_empty()).then(|| out[rng.below(out.len())]) else { return };
         host.folk_in -= dt;
         if host.folk_in < 0.0 && self.bodies.iter().filter(|b| b.kind == Kind::Folk).count() < if self.outbreak() { FOLK_LEFT } else { FOLK } {
             host.folk_in = 0.15;
@@ -739,7 +801,9 @@ impl City {
                 let far = at.distance(b.at);
                 // (Guards are paid to stay where they are: the street is not their business.)
                 let metres = if b.kind == Kind::Guard { metres.min(GUARD_HEARS_METRES) } else { *metres };
-                if *who == Who::Body(b.id) || far > metres {
+                let inside = place.in_house(b.at);
+                let metres = if inside { metres.min(ROOMS_HEAR_METRES) } else { metres };
+                if *who == Who::Body(b.id) || far > metres || inside != place.in_house(*at) {
                     continue;
                 }
                 match b.kind {
@@ -864,7 +928,7 @@ impl City {
                             } else if m.spot.is_some_and(|s| place.reaches(b.at, place.spots[s].at, REACH_METRES + 0.6)) {
                                 (b.mood, m.searching) = (Mood::Searches, 0.0);
                             } else {
-                                let free = |i: &usize| place.spots[*i].find.lock().is_none() && !self.opened.contains(&(*i as u16)) && !taken.contains(i) && place.spots[*i].find != Find::Strongbox && place.spots[*i].at.distance(b.at) < 45.0;
+                                let free = |i: &usize| place.spots[*i].find.lock().is_none() && !self.opened.contains(&(*i as u16)) && !taken.contains(i) && place.spots[*i].find != Find::Strongbox && *i < place.street_spots && place.spots[*i].at.distance(b.at) < 45.0;
                                 let some: Vec<usize> = (0..place.spots.len()).filter(free).collect();
                                 m.spot = (!some.is_empty()).then(|| some[rng.below(some.len())]);
                                 let to = m.spot.map_or(place.crossings[rng.below(place.crossings.len())], |s| place.spots[s].at);
@@ -954,7 +1018,7 @@ impl City {
                         m.mag -= 1;
                         // It aims better the longer it looks.
                         let spread = b.arm.stats().spread + b.kind.nerve().1 / ((1.0 + m.seen * 0.55) * sting(self.depth));
-                        fires.push((Who::Body(b.id), Fire { at: muzzle(place, b.at, b.yaw), yaw: to.x.atan2(to.y), reach: far, arm: b.arm, spread, seed: rng.next_u64() as u32 }));
+                        fires.push((Who::Body(b.id), Fire { at: muzzle(place, b.at, b.yaw), yaw: to.x.atan2(to.y), reach: far, arm: b.arm, spread, seed: rng.next_u64() as u32, rise: None }));
                         m.burst = if m.burst == 0 { if g.auto { 2 + rng.below(4) as u8 } else { 1 + rng.below(2) as u8 } } else { m.burst - 1 };
                         // (Slower than a player's: they are many.)
                         m.trigger = if m.burst == 0 { rng.range(0.6, 1.4) } else { 1.35 / g.per_second };
