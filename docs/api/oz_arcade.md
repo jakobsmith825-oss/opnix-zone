@@ -631,6 +631,7 @@ pub struct Hud {
 * `pub fn lean(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, alpha: f32, text: impl Into<String>, loud: bool, lean: f32)` - The same, but leaning as asked: 0 grows to the right, 0.5 both ways, 1 to the left.
 * `pub fn plate(&mut self, at: At, off: Vec2, size: Vec2, ink: Vec3, alpha: f32, round: f32)` - A filled shape by its top left corner.
 * `pub fn picture(&mut self, at: At, off: Vec2, size: Vec2, alpha: f32, key: u64, paint: impl FnOnce() -> Pixels)` - A picture of pixels by its top left corner. It is made only the first time its key is seen, so what is different needs another key: a hash of what is on it.
+* `pub fn cut(&mut self, part: Rect)` - Of the picture just asked for only this part is shown, in its own pixels: for one that is looked at through a window.
 * `pub fn rim(&mut self, at: At, off: Vec2, size: Vec2, ink: Vec3, alpha: f32, round: f32, thick: f32)` - The edge of a shape by its top left corner, this thick.
 * `pub fn rise(&mut self)` - What is asked for from now on lies over everything so far, words too.
 * `pub fn disc(&mut self, at: At, off: Vec2, radius: f32, ink: Vec3, alpha: f32, ring: f32)` - A circle by its middle: filled, or a ring this thick.
@@ -1493,6 +1494,8 @@ pub struct Item<A> {
     /// On the right of a list row (between arrows if left and right change it), or small on a card.
     pub value: String,
     pub turns: bool,
+    /// Small, before the arrows: that there is more to choose from.
+    pub more: String,
     /// How far along a slider it is.
     pub along: Option<f32>,
     pub locked: bool,
@@ -1506,6 +1509,7 @@ pub struct Item<A> {
 * `pub fn new(label: impl Into<String>, act: A) -> Self`
 * `pub fn value(mut self, value: impl Into<String>) -> Self`
 * `pub fn turns(mut self, value: impl Into<String>) -> Self` - Left and right change it.
+* `pub fn more(mut self, more: impl Into<String>) -> Self`
 * `pub fn along(mut self, k: Option<f32>) -> Self`
 * `pub fn lock(mut self, locked: bool) -> Self`
 * `pub fn color(mut self, color: Vec3) -> Self`
