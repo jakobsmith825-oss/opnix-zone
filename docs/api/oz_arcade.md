@@ -1073,6 +1073,20 @@ pub enum Act {
 ```
 
 ```rust
+pub struct PauseMenu {
+    /// The words for going on, and for beginning the round again.
+    pub on: &'static str,
+    pub again: &'static str,
+    /// Whether one can go straight to the title; if not, the round has to be ended first.
+    pub title: bool,
+    /// What stands beside it, if not the game's `brief`.
+    pub brief: Option<fn(&World) -> Vec<ui::Line>>,
+}
+```
+
+What a game wants otherwise in its pause menu. Put in with `insert_resource`.
+
+```rust
 pub struct Shell {
     /// A page of the game's own that comes up when this round is over.
     pub results: Option<u8>,
@@ -1743,6 +1757,8 @@ pub fn scale(windows: Query<&Window>, mut scale: ResMut<UiScale>)
 ```
 
 Everything is laid out for [`DRAWN_FOR`] and grows with the window.
+(Before the [`crate::hud::Hud`] is measured: laid out for the window as it was, it would be off the screen
+for a moment each time the window changes its size.)
 
 ```rust
 pub fn paint(v: Vec3, a: f32) -> Color

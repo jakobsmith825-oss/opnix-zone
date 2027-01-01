@@ -10,7 +10,8 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 
 - **Search** safes, shelves, crates and dumpsters: hold `E` (pad: south).
 - **Gangs** hold the streets and look for whoever makes noise. **Rival looters** want the same bags;
-  what they carry falls when they do. Passers-by only want to get away.
+  what they carry falls when they do. About half of them mean no harm: they put their hands up and call DON'T SHOOT!
+  The others, and any of those you shoot at, call GIVE ME YOUR BAGS! and mean it. Passers-by only want to get away.
 - **Locked:** gun cases, safes and cash machines open only for who learnt LOCKPICKING, SAFECRACKING or
   HACKING. They hold more than what stands open. Rival looters leave them alone.
 - **The job:** each district has one: take out a gang boss, switch off three radios, carry a case
@@ -22,7 +23,10 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
   the house are asked as well, and may stay until they leave by the front door. Many lamps in there hardly
   work: the flashlight on your gun is `V` (pad: RB).
   A hit in the head counts nearly double. You may leave by the front door and come back. In an outbreak
-  the dead have some of the rooms, and they count too.
+  the dead have at least one of the rooms, never the hostage's; they bite there as anywhere, and they count too.
+- **No two districts in a row are alike:** DOWNTOWN is towers and offices, THE OLD TOWN narrow blocks on cobbles, THE DOCKS
+  a maze of containers in the fog, THE GARDENS houses between woods and parks, THE MARKET stalls everywhere. Each has its own
+  shops, colors, lamps and evening sky.
 - **Sewers** (green) take you home with all you have, in six seconds.
 - **Vans** (blue) need a van key: from the job, or from somewhere you search. You can carry three. At a van you choose:
   `E` to the next district, where gangs are tougher and loot is better, or `H` home (pad: south,
@@ -35,18 +39,23 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 - **Outbreak:** about one district in three belongs to the dead, and to the gangs that fight them for
   it. They crawl out of **nests** inside random houses (three in the first district, up to five further
   in; `N` on the map, red light at the door), and do not stop until you go in and shoot, burn or blow up
-  the nest. Each leaves ammunition, a medkit and a cure. Noise draws them.
-- **Infection:** each bite fills the **infection bar**, and medkits and
-  time do nothing for it: only a cure does (`C`; on a pad the medkit button, with the cures chosen or while you
-  are not hurt). At 100%, while a friend still stands, you turn: your body hunts the others with all they carry still on it. Knock it down
-  and hold `E` with a **cure** (search for them, pharmacies are best), and they are back with
+  the nest. Each leaves ammunition, a medkit and cures; the **last one** leaves three legendary stash bags (one more
+  for each friend), and much XP for everybody. Noise draws them.
+- **Infection:** each bite fills the **infection bar**. It pops up at the bottom after a bite or a cure, and stays from
+  80% on. Medkits and time do nothing for it: only a cure does, a big one for all of it, a small one for 35%.
+- **Cures and medkits** come small and big. Press `Q` (pad: east) for the medkit that fits and `C` for the cure that
+  fits, or **hold `Q` for the wheel** with all four: point with the mouse or the stick, and let go.
+- **Cure a friend:** hold `E` beside anyone who is infected to give them one of yours. At 100%, while a friend still stands, you turn: your body hunts the others with all they carry still on it. Knock it down
+  and hold `E` with a **cure** of either kind (search for them, pharmacies are best), and they are back with
   everything. With nobody else there, a cure you carry saves you once.
 - **The vault** (gold on the map) is walled in and full of guards. Behind its steel door are three
   strongboxes that always hold a rare bag or better. Hold `E` for eight seconds, or use explosives.
 - **Drop things:** turn the mouse wheel (or press `X`) to choose a bag, the van key, a medkit or a cure; `G` drops it.
 - **Swap bags:** with no room left, hold `E` at a bag to swap it for the marked one, your poorest.
-- After 15 minutes a district is closed.
-- You earn XP for staying alive, for searching and for winning fights, and more if you get out. Each
+- After 15 minutes a district is closed. The time left is on the map (`M`) and in the pause menu; three minutes and one
+  minute before the end you are told.
+- You earn XP only for what you do: winning fights, searching, opening locks, finding bags, jobs, nests, the vault, and
+  helping friends; and a share on top if you get out. Each
   level is a stash bag and a skill point.
 - If you die you keep the XP. Bags you carried are lost, and so are guns and parts that came out of a
   bag and were with you. Plain guns are always there again.
@@ -94,6 +103,8 @@ It stands behind all pages about it, with your stash bags on its shelf, just as 
 | Search, take, help up | E (hold) | south |
 | Run | Shift | press left stick |
 | Reload, medkit | R, Q | west, east |
+| Wheel of medkits and cures | hold Q, mouse | hold east, stick |
+| Whole screen | F11, or Alt + Enter | SETTINGS |
 | Take a cure yourself | C | east, with the cures chosen or while not hurt |
 | Next gun, or one of them | F, 1 2 3 | north |
 | Choose a bag, the key, a medkit or a cure | mouse wheel (or X) | d-pad right |
@@ -113,13 +124,13 @@ One machine keeps the city; the others learn its seed and build the same.
 
 ## For whoever works on it
 
-Raise `BUILD` in `lib.rs` for every build that is given to players: the main menu shows it.
+Raise `BUILD` in `lib.rs` for every build that is given to players: the main menu and the pause menu show it.
 
 `cargo test -p duffel` lets a bot make whole trips, and has a host and a guest share one city over a
 real socket. `TUNE=1` prints how the trips went. Script words for `OZ_SCRIPT`: `bot`, `seed n`,
 `arm gun rarity`, `call kind x y`, `quiet`, `shop n`, `exit n`, `bags ..`, `hurt n`, `level n`,
-`vankey n`, `homekeys n`, `cures n`, `infect 0..1`, `loot n`, `den page`, `skill n rank`, `locked find`, `turns`, `mate`, `nest metres dying`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`,
+`vankey n`, `homekeys n`, `cures n`, `doses n`, `looter 0|1 x y` (1: peaceful), `infect 0..1`, `loot n`, `den page`, `skill n rank`, `locked find`, `turns`, `mate`, `nest metres dying`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`,
 `gohome 0|1 seconds` (the way home by sewer or van, so far along), `rescue 0..4` (street door, hall, hostage, `3 n` room n, a shut door; seeds 1, 5 and 15 have a hostage, 6 and 12
-with the dead in the house). `job.rs` has the jobs, `ride.rs` the cutscene between districts, `home.rs` the two ways home, `hideout.rs` the hideout (all its
+with the dead in the house). `job.rs` has the jobs, `quarter.rs` what each kind of district is made of (add one to `ALL` and give it all its values), `wheel.rs` the wheel, `ride.rs` the cutscene between districts, `home.rs` the two ways home, `hideout.rs` the hideout (all its
 furniture is the list `FURNISHED`), `house.rs` the house: it stands on
 the same grid beside the city, so that guards, shots and friends work in it as they do outside.

@@ -15,7 +15,7 @@ pub const WORK_SECONDS: f32 = 3.5;
 /// About so far from where one sets out the door to the hostage is.
 const RESCUE_METRES: f32 = 110.0;
 /// XP for a job, before the district's share on top.
-pub const PAY: f32 = 220.0;
+pub const PAY: f32 = 450.0;
 
 const BOSSES: [&str; 8] = ["MAGPIE", "BIG SUNDAY", "THE DENTIST", "MOTHER RUST", "NINE LIVES", "CORPORAL SMILE", "OLD GASKET", "VELVET"];
 

@@ -81,6 +81,23 @@ pub enum Act {
 const KEYS_TAB: usize = TABS.len();
 const PAD_TAB: usize = TABS.len() + 1;
 
+/// What a game wants otherwise in its pause menu. Put in with `insert_resource`.
+#[derive(Resource)]
+pub struct PauseMenu {
+    /// The words for going on, and for beginning the round again.
+    pub on: &'static str,
+    pub again: &'static str,
+    /// Whether one can go straight to the title; if not, the round has to be ended first.
+    pub title: bool,
+    /// What stands beside it, if not the game's `brief`.
+    pub brief: Option<fn(&World) -> Vec<ui::Line>>,
+}
+impl Default for PauseMenu {
+    fn default() -> Self {
+        Self { on: "GO ON", again: "START AGAIN", title: true, brief: None }
+    }
+}
+
 #[derive(Resource)]
 pub struct Shell {
     /// A page of the game's own that comes up when this round is over.
@@ -327,8 +344,9 @@ fn compose(world: &World, page: Page) -> View<Act> {
             foot.remove(0);
         }
         Page::Pause => {
+            let words = world.resource::<PauseMenu>();
             v.title = if room.online() { "THE GAME GOES ON" } else { "PAUSED" }.into();
-            v.items = vec![it("GO ON", Act::Back), it("HOW TO PLAY", Act::Go(Page::HowTo)), it("SETTINGS", Act::Go(Page::Settings(0)))];
+            v.items = vec![it(words.on, Act::Back), it("HOW TO PLAY", Act::Go(Page::HowTo)), it("SETTINGS", Act::Go(Page::Settings(0)))];
             if let Some(code) = room.code() {
                 v.items.push(it("COPY THE CODE FOR FRIENDS", Act::Copy).value(code));
             }
@@ -336,14 +354,17 @@ fn compose(world: &World, page: Page) -> View<Act> {
                 v.items.push(it("SAY SOMETHING", Act::Go(Page::Typing(Field::Chat))));
             }
             if room.hosting() && !g.endless {
-                v.items.extend([it("START AGAIN", Act::Restart), it("END THIS ROUND", Act::EndRound)]);
+                v.items.extend([it(words.again, Act::Restart), it("END THIS ROUND", Act::EndRound)]);
             }
-            v.items.push(it(if room.online() { "LEAVE THE ROOM" } else { "TO THE TITLE" }, Act::Leave));
+            // (Who cannot end the round can always leave it.)
+            if words.title || g.endless || !room.hosting() {
+                v.items.push(it(if room.online() { "LEAVE THE ROOM" } else { "TO THE TITLE" }, Act::Leave));
+            }
             // (A room is left first, so nobody closes one for the others by accident.)
             if oz_shell::launched() && !room.online() {
                 v.items.push(it(oz_shell::quit_label(), Act::Quit));
             }
-            v.side = (g.brief)(world);
+            v.side = words.brief.unwrap_or(g.brief)(world);
         }
         Page::Sure => {
             let (question, about, _) = shell.doubt.clone().unwrap_or((String::new(), String::new(), Act::None));

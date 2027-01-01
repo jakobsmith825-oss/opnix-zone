@@ -4,7 +4,7 @@
 use crate::{
     chart::{self, arrow},
     art::{GUN_HIGH, hint, up},
-    city::{GANG_NAMES, LOCKDOWN_SECONDS, Loot, Mood, News, STUNNED_SECONDS, ruler},
+    city::{GANG_NAMES, LOCKDOWN_SECONDS, Loot, Mood, News, STUNNED_SECONDS, Shout, ruler},
     items::gun,
     kit::{SLOTS, Skill},
     home,
@@ -39,6 +39,11 @@ struct Lead {
     ink: Vec3,
     kind: Aim,
 }
+/// How long what somebody calls out is to be read, and when there is little time left: seconds.
+const SAYS_SECONDS: f32 = 2.8;
+const LATE_SECONDS: f32 = 180.0;
+const LAST_SECONDS: f32 = 60.0;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Aim {
     Objective,
@@ -57,6 +62,26 @@ fn under_minimap(hud: &Hud, q: Vec2) -> bool {
     (1.0 - q.x) * hud.area.x < (chart::MINI_WIDE + 100.0) * hud.grow() && q.y * hud.area.y < MINI_LOW * hud.grow()
 }
 
+/// How long the bar of the infection is shown after a bite or a cure.
+const INFECTION_SECONDS: f32 = 6.0;
+
+/// A bar like the one for health, in the middle where it is seen; `since` the last bite it stands out more.
+fn infection(hud: &mut Hud, k: f32, since: f32, alpha: f32, now: f32) {
+    const WIDE: f32 = 340.0;
+    const HIGH: f32 = 16.0;
+    const POP_SECONDS: f32 = 0.35;
+    let pop = (1.0 - since / POP_SECONDS).clamp(0.0, 1.0);
+    // (Near the end it beats like a heart.)
+    let ink = if k >= INFECTION_WARNS[1] { INFECTED.lerp(RED, 0.5 + 0.5 * (now * 7.0).sin()) } else { INFECTED };
+    let (wide, y) = (WIDE * (1.0 + 0.10 * pop), -196.0 - 6.0 * pop);
+    hud.plate(At::Bottom, Vec2::new(-wide * 0.5 - 14.0, y), Vec2::new(wide + 28.0, 56.0), Vec3::new(0.02, 0.05, 0.0), 0.78 * alpha, 10.0);
+    hud.rim(At::Bottom, Vec2::new(-wide * 0.5 - 14.0, y), Vec2::new(wide + 28.0, 56.0), ink, (0.35 + 0.65 * pop) * alpha, 10.0, 2.0);
+    lean(hud, At::Bottom, Vec2::new(-wide * 0.5, y + 7.0), 16.0, ink, alpha, "INFECTION", true, 0.0);
+    lean(hud, At::Bottom, Vec2::new(wide * 0.5, y + 7.0), 16.0, ink, alpha, format!("{:.0}%", (k * 100.0).floor()), true, 1.0);
+    hud.plate(At::Bottom, Vec2::new(-wide * 0.5, y + 31.0), Vec2::new(wide, HIGH), Vec3::splat(0.05), 0.9 * alpha, 5.0);
+    hud.plate(At::Bottom, Vec2::new(-wide * 0.5, y + 31.0), Vec2::new(wide * k.clamp(0.0, 1.0), HIGH), ink, 0.95 * alpha, 5.0);
+}
+
 #[derive(Default)]
 pub struct Memo {
     /// How long what was chosen is still named.
@@ -64,6 +89,12 @@ pub struct Memo {
     mark: (f32, bool),
     hurt: Vec<(Vec2, f32)>,
     xp: (u32, f32),
+    /// What looters call out, and for how long it is still to be read.
+    says: Vec<(u16, Shout, f32)>,
+    /// How much time was left a frame ago.
+    left: f32,
+    /// The infection a frame ago, how long its bar is still shown, and how long ago it grew.
+    sick: (f32, f32, f32),
 }
 
 fn clock(seconds: f32) -> String {
@@ -88,7 +119,7 @@ fn loud(hud: &mut Hud, at: At, off: Vec2, size: f32, ink: Vec3, text: impl Into<
 }
 
 fn extra_ink(extra: Extra) -> Vec3 {
-    [GREEN, CURE, NEXT_ONE][extra as usize]
+    [GREEN, CURE, NEXT_ONE, GREEN, CURE][extra as usize]
 }
 
 fn sent(bags: usize) -> String {
@@ -100,10 +131,12 @@ fn found(loot: Loot, depth: u32) -> Option<(String, Vec3)> {
     Some(match loot {
         Loot::Nothing => ("EMPTY".into(), DIM),
         Loot::Ammo => ("AMMUNITION".into(), PALE),
-        Loot::Medkit => ("MEDKIT".into(), GREEN),
+        Loot::Medkit => ("BIG MEDKIT".into(), GREEN),
+        Loot::Bandage => ("SMALL MEDKIT".into(), GREEN),
+        Loot::Dose => ("SMALL CURE: TAKES A PART OF YOUR INFECTION AWAY".into(), CURE),
         Loot::Goods(worth) => (format!("CASH  +${}", crate::city::cash(worth, depth)), GOLD),
         Loot::Key => ("A VAN KEY! A VAN TAKES YOU ON, OR HOME".into(), NEXT_ONE),
-        Loot::Cure => ("A CURE: FOR YOUR INFECTION, OR A FRIEND WHO TURNED".into(), CURE),
+        Loot::Cure => ("BIG CURE: FOR ALL OF YOUR INFECTION, OR A FRIEND WHO TURNED".into(), CURE),
         Loot::Bag(r) => (format!("{} STASH BAG", r.name()), r.color()),
     })
 }
@@ -111,11 +144,16 @@ fn found(loot: Loot, depth: u32) -> Option<(String, Vec3)> {
 #[expect(clippy::too_many_arguments, reason = "a system asks for what it needs")]
 pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, settings: Res<Settings>, easel: Res<Easel>, time: Res<Time>, mut hud: ResMut<Hud>, mut memo: Local<Memo>) {
     if !room.playing() {
-        if shell.page() == Some(Page::Title) {
+        if matches!(shell.page(), Some(Page::Title)) {
             // (Shown although a menu is open.)
             hud.on_page();
             lean(&mut hud, At::BottomRight, Vec2::new(-24.0, -40.0), 15.0, PALE, 0.8, format!("BUILD {}", crate::BUILD), false, 1.0);
         }
+        return;
+    }
+    if shell.page() == Some(Page::Pause) {
+        hud.on_page();
+        lean(&mut hud, At::BottomRight, Vec2::new(-24.0, -40.0), 15.0, PALE, 0.8, format!("BUILD {}", crate::BUILD), false, 1.0);
         return;
     }
     let (me, m, hud, dt) = (&r.me, &mut *memo, &mut *hud, time.delta_secs());
@@ -163,10 +201,15 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             News::Alarm => hud.toast("THE VAULT IS OPEN, AND EVERYBODY KNOWS", RED),
             News::Step => hud.toast(r.city.job.words(r.city.depth), WORK),
             News::Horde => hud.toast("A HORDE LEAVES ITS NEST. IT HAS YOUR SCENT", RED),
-            News::Nest(_, 0) => hud.toast("THE LAST NEST IS GONE. NO MORE OF THEM WILL COME", GREEN),
+            News::Nest(_, 0) => hud.toast("THE LAST NEST IS GONE. IT LEFT LEGENDARY STASH BAGS", GREEN),
             News::Nest(_, left) => hud.toast(format!("NEST DESTROYED. {left} LEFT"), NEST),
             News::Turned(id) if *id != room.me => hud.toast(format!("{} HAS TURNED. CURE THEM", room.name(*id)), RED),
-            News::Cured(id, _) if *id != room.me => hud.toast(format!("{} IS CURED", room.name(*id)), CURE),
+            News::Says(id, shout) => {
+                m.says.retain(|s| s.0 != *id);
+                m.says.push((*id, *shout, SAYS_SECONDS));
+            }
+            News::Eased(id, _) if *id != room.me => hud.toast(format!("{} IS LESS INFECTED NOW", room.name(*id)), CURE),
+            News::Cured(id, ..) if *id != room.me => hud.toast(format!("{} IS CURED", room.name(*id)), CURE),
             News::Hunt => hud.toast("A GANG IS LOOKING FOR YOU", RED),
             News::Raised(id) if *id != room.me => hud.toast(format!("{} IS UP AGAIN", room.name(*id)), GREEN),
             News::Died { who: crate::shots::Who::Player(id), by, .. } if *id != room.me => {
@@ -194,7 +237,9 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             }
             Fx::LaidExtra(extra) => hud.toast(format!("PUT DOWN: {}", extra.name()), extra_ink(*extra)),
             Fx::Turned => hud.toast("INFECTION 100%. YOU ARE ONE OF THEM NOW", RED),
-            Fx::Infected(n) => hud.toast(format!("INFECTION {:.0}%. {}", INFECTION_WARNS[*n] * 100.0, if me.cures > 0 { format!("{}: TAKE A CURE", prompt(cure_button)) } else { "FIND A CURE".into() }), if *n == 0 { NEST } else { RED }),
+            Fx::Infected(n) => hud.toast(format!("INFECTION {:.0}%. {}", INFECTION_WARNS[*n] * 100.0, if me.cures + me.doses > 0 { format!("{}: TAKE A CURE", prompt(cure_button)) } else { "FIND A CURE".into() }), if *n == 0 { NEST } else { RED }),
+            Fx::Eased => hud.toast(format!("INFECTION DOWN TO {:.0}%", me.infection * 100.0), CURE),
+            Fx::Useless(extra) => hud.toast(if me.has(*extra) == 0 { format!("NO {} LEFT", extra.name()) } else { me.useless(*extra).unwrap_or_default().into() }, DIM),
             Fx::Cleansed => hud.toast("THE INFECTION IS GONE", CURE),
             Fx::Cured => hud.toast("CURED. YOU ARE YOURSELF AGAIN", CURE),
             Fx::Laid(rarity) => hud.toast(format!("PUT DOWN: {} STASH BAG", rarity.name()), rarity.color()),
@@ -256,6 +301,20 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         }
     }
 
+    // ---- What somebody says, over their head ------------------------------------------------------------
+    m.says.iter_mut().for_each(|s| s.2 -= dt);
+    m.says.retain(|s| s.2 > 0.0);
+    for (id, shout, left) in &m.says {
+        let Some(b) = r.city.bodies.iter().find(|b| b.id == *id && b.mood != Mood::Dead) else { continue };
+        if let Some(q) = find(hud, up(b.at, 2.5)).filter(|_| r.place.sees(me.at, b.at)) {
+            let ink = if *shout == Shout::Bags { RED } else { GREEN };
+            let k = (left / 0.4).min(1.0);
+            let wide = shout.words().len() as f32 * 10.5 + 24.0;
+            hud.plate(At::Share(q), Vec2::new(-wide * 0.5, -34.0), Vec2::new(wide, 28.0), Vec3::ZERO, 0.75 * k, 6.0);
+            lean(hud, At::Share(q), Vec2::new(0.0, -30.0), 18.0, ink, k, shout.words(), true, 0.5);
+        }
+    }
+
     // ---- What can be looked through ----------------------------------------------------------------
     let here = me.at_hand(&r.place, &r.city, &r.others);
     for (i, spot) in r.place.spots.iter().enumerate().filter(|(i, s)| s.at.distance(me.at) < 8.5 && !r.city.is_open(*i)) {
@@ -282,7 +341,12 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         }),
         Busy::Job(_) if captors > 0 => (format!("FIRST CLEAR THE HOUSE: {captors} LEFT"), Some(r.place.house.hostage)),
         Busy::Job(i) => (r.city.job.deed().into(), Some(r.city.job.sites[i as usize % 3])),
-        Busy::Cure(id) => (format!("CURE {}", room.name(id)), r.city.turned(id).map(|b| b.at)),
+        Busy::Cure(id) => {
+            let friend = r.others.iter().find(|(o, p)| *o == id && p.state == State::Up).map(|(_, p)| p);
+            let share = friend.map_or(1.0, |p| p.infection);
+            let with = me.cure_for(share).map_or("", |e| e.name());
+            (format!("GIVE {} A {with}. INFECTION {:.0}%", room.name(id), share * 100.0), r.city.turned(id).map(|b| b.at).or(friend.map(|p| p.at)))
+        }
         Busy::Drill => ("CUT THE VAULT OPEN".into(), Some(r.place.vault.door_at)),
         Busy::Raise(id) => (format!("HELP {} UP", room.name(id)), r.others.iter().find(|(o, _)| *o == id).map(|(_, p)| p.at)),
         _ => (String::new(), None),
@@ -441,56 +505,66 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     lean(hud, At::TopLeft, Vec2::new(256.0, 27.0), 15.0, PALE, 1.0, format!("{} XP", me.xp()), false, 1.0);
     hud.bar(At::TopLeft, Vec2::new(30.0, 60.0), Vec2::new(226.0, 8.0), share, GOLD);
     let left = LOCKDOWN_SECONDS - r.city.time;
-    let late = left < 180.0;
-    lean(hud, At::Top, Vec2::new(0.0, 16.0), if late { 26.0 } else { 20.0 }, if late { RED } else { PALE }, 0.95, clock(left), true, 0.5);
-    lean(hud, At::Top, Vec2::new(0.0, 48.0), 12.0, if late { RED } else { DIM }, 0.9, if late { "THE ARMY IS CLOSING THE CITY. GET OUT" } else { "UNTIL THE CITY IS CLOSED" }, false, 0.5);
+    // (The clock is on the map; here it only speaks up when it gets late.)
+    let late = left < LATE_SECONDS;
+    for (at, words) in [(LATE_SECONDS, "3 MINUTES LEFT. THE ARMY IS CLOSING THE CITY"), (LAST_SECONDS, "1 MINUTE LEFT. GET OUT")] {
+        if m.left > at && left <= at {
+            hud.toast(words, RED);
+        }
+    }
+    m.left = left;
     // What there is to do: with the map.
     let depth = r.city.depth;
     if r.map {
-        hud.plate(At::TopLeft, Vec2::new(18.0, 88.0), Vec2::new(330.0, 76.0), Vec3::ZERO, 0.5, 8.0);
+        hud.plate(At::TopLeft, Vec2::new(18.0, 88.0), Vec2::new(330.0, 100.0), Vec3::ZERO, 0.5, 8.0);
         lean(hud, At::TopLeft, Vec2::new(30.0, 94.0), 15.0, PALE, 1.0, if is_kingpin(depth) { format!("DISTRICT {depth}: THE KINGPIN'S") } else { format!("DISTRICT {depth}   KINGPIN AT {}", (depth / KINGPIN_AT + 1) * KINGPIN_AT) }, true, 0.0);
         lean(hud, At::TopLeft, Vec2::new(30.0, 117.0), 14.0, if job.paid { DIM } else { WORK }, 1.0, if r.on_road { "FIGHT YOUR WAY INTO THE CITY".into() } else { job.words(depth) }, false, 0.0);
         let nests = r.city.nests().count();
         if nests > 0 {
-            hud.plate(At::TopLeft, Vec2::new(18.0, 164.0), Vec2::new(330.0, 26.0), Vec3::ZERO, 0.5, 8.0);
-            lean(hud, At::TopLeft, Vec2::new(30.0, 165.0), 14.0, NEST, 1.0, format!("NESTS TO DESTROY: {nests}"), false, 0.0);
+            hud.plate(At::TopLeft, Vec2::new(18.0, 188.0), Vec2::new(330.0, 26.0), Vec3::ZERO, 0.5, 8.0);
+            lean(hud, At::TopLeft, Vec2::new(30.0, 189.0), 14.0, NEST, 1.0, format!("NESTS TO DESTROY: {nests}"), false, 0.0);
         }
         let keys = if me.keys > 0 { format!("VAN KEYS: YOU HAVE {}. ON BY VAN, OR HOME", me.keys) } else if key { "VAN KEY: A FRIEND HAS ONE".into() } else { "VAN KEY: DO THE JOB, OR SEARCH".into() };
         lean(hud, At::TopLeft, Vec2::new(30.0, 139.0), 14.0, if key { NEXT_ONE } else { DIM }, 1.0, keys, false, 0.0);
+        lean(hud, At::TopLeft, Vec2::new(30.0, 161.0), 14.0, if late { RED } else { PALE }, 1.0, format!("THE CITY CLOSES IN {}", clock(left)), false, 0.0);
     }
     if m.xp.1 > 0.0 {
-        lean(hud, At::TopLeft, Vec2::new(30.0, if r.map { 200.0 } else { 90.0 }), 18.0, GOLD, m.xp.1.min(1.0), format!("+{} XP", m.xp.0), true, 0.0);
+        lean(hud, At::TopLeft, Vec2::new(30.0, if r.map { 224.0 } else { 90.0 }), 18.0, GOLD, m.xp.1.min(1.0), format!("+{} XP", m.xp.0), true, 0.0);
     }
 
     let health = me.health / me.perks.health;
     let sick = health < 0.35;
-    hud.plate(At::BottomLeft, Vec2::new(18.0, -112.0), Vec2::new(270.0, 94.0), Vec3::ZERO, 0.5, 8.0);
-    loud(hud, At::BottomLeft, Vec2::new(30.0, -106.0), 28.0, if sick { RED } else { PALE }, format!("{:.0}", me.health.ceil()));
-    hud.bar(At::BottomLeft, Vec2::new(94.0, -94.0), Vec2::new(180.0, 12.0), health, if sick { RED } else { Vec3::new(0.85, 0.25, 0.22).lerp(GREEN, health) });
-    hud.bar(At::BottomLeft, Vec2::new(94.0, -74.0), Vec2::new(180.0, 5.0), me.breath / me.full_breath(), Vec3::new(0.45, 0.75, 1.0));
-    word(hud, At::BottomLeft, Vec2::new(30.0, -50.0), 15.0, if me.medkits > 0 { GREEN } else { DIM }, format!("{}  MEDKITS {}", prompt(HEAL), me.medkits));
-    if me.cures > 0 || r.city.outbreak() {
-        word(hud, At::BottomLeft, Vec2::new(170.0, -50.0), 15.0, if me.cures > 0 { CURE } else { DIM }, format!("{}  CURES {}", prompt(cure_button), me.cures));
+    // (Cures have a line of their own, as soon as there is something to cure.)
+    let cures = me.cures + me.doses > 0 || me.infection > 0.0 || r.city.outbreak();
+    let lift = if cures { -24.0 } else { 0.0 };
+    hud.plate(At::BottomLeft, Vec2::new(18.0, -112.0 + lift), Vec2::new(270.0, 94.0 - lift), Vec3::ZERO, 0.5, 8.0);
+    loud(hud, At::BottomLeft, Vec2::new(30.0, -106.0 + lift), 28.0, if sick { RED } else { PALE }, format!("{:.0}", me.health.ceil()));
+    hud.bar(At::BottomLeft, Vec2::new(94.0, -94.0 + lift), Vec2::new(180.0, 12.0), health, if sick { RED } else { Vec3::new(0.85, 0.25, 0.22).lerp(GREEN, health) });
+    hud.bar(At::BottomLeft, Vec2::new(94.0, -74.0 + lift), Vec2::new(180.0, 5.0), me.breath / me.full_breath(), Vec3::new(0.45, 0.75, 1.0));
+    // Medicine, line by line: big ones, small ones, and around what would be dropped a rim.
+    let lines = [(HEAL, "MEDKITS", [Extra::Medkit, Extra::Bandage], -50.0 + lift), (cure_button, "CURES", [Extra::Cure, Extra::Dose], -50.0)];
+    for (button, name, both, y) in lines.into_iter().take(1 + cures as usize) {
+        word(hud, At::BottomLeft, Vec2::new(30.0, y), 14.0, if both.iter().any(|e| me.has(*e) > 0) { extra_ink(both[0]) } else { DIM }, format!("{}  {name}", prompt(button)));
+        for (extra, x, size) in [(both[0], 140.0, "BIG"), (both[1], 200.0, "SMALL")] {
+            word(hud, At::BottomLeft, Vec2::new(x, y), 14.0, if me.has(extra) > 0 { extra_ink(extra) } else { DIM }, format!("{size} {}", me.has(extra)));
+            if me.marked == Some(extra) {
+                hud.rim(At::BottomLeft, Vec2::new(x - 6.0, y - 3.0), Vec2::new(if size == "BIG" { 52.0 } else { 74.0 }, 24.0), Vec3::ONE, 0.9, 7.0, 2.0);
+            }
+        }
     }
-    // How far the bites have brought one: it stays until a cure.
-    let infected = me.infection > 0.0 || r.city.outbreak();
-    if infected {
-        let far = me.infection >= INFECTION_WARNS[1];
-        // (Near the end it beats like a heart.)
-        let ink = if far { INFECTED.lerp(RED, 0.5 + 0.5 * (time.elapsed_secs() * 7.0).sin()) } else if me.infection > 0.0 { INFECTED } else { DIM };
-        hud.plate(At::BottomLeft, Vec2::new(18.0, -156.0), Vec2::new(270.0, 40.0), Vec3::ZERO, 0.5, 8.0);
-        word(hud, At::BottomLeft, Vec2::new(30.0, -152.0), 14.0, ink, "INFECTION");
-        lean(hud, At::BottomLeft, Vec2::new(274.0, -152.0), 14.0, ink, 1.0, format!("{:.0}%", (me.infection * 100.0).floor()), true, 1.0);
-        hud.bar(At::BottomLeft, Vec2::new(30.0, -130.0), Vec2::new(244.0, 8.0), me.infection, ink);
-    }
-    let purse = if infected { -44.0 } else { 0.0 };
     if me.cash > 0 {
-        hud.plate(At::BottomLeft, Vec2::new(18.0, -146.0 + purse), Vec2::new(130.0, 28.0), Vec3::ZERO, 0.5, 8.0);
-        lean(hud, At::BottomLeft, Vec2::new(30.0, -142.0 + purse), 18.0, GOLD, 1.0, format!("${}", me.cash), true, 0.0);
+        hud.plate(At::BottomLeft, Vec2::new(18.0, -146.0 + lift), Vec2::new(130.0, 28.0), Vec3::ZERO, 0.5, 8.0);
+        lean(hud, At::BottomLeft, Vec2::new(30.0, -142.0 + lift), 18.0, GOLD, 1.0, format!("${}", me.cash), true, 0.0);
     }
-    if let Some(m) = me.marked.filter(|m| *m != Extra::Key) {
-        let (x, wide) = if m == Extra::Medkit { (24.0, 134.0) } else { (163.0, 119.0) };
-        hud.rim(At::BottomLeft, Vec2::new(x, -53.0), Vec2::new(wide, 26.0), Vec3::ONE, 0.9, 7.0, 2.0);
+    // How far the bites have brought one: pops up with each, goes away again, and stays when it gets serious.
+    let wheel = r.wheel.filter(|w| w.open());
+    let (before, shown, since) = m.sick;
+    let grew = me.infection > before + 1e-4;
+    let changed = grew || me.infection < before - 1e-4;
+    let keeps = me.infection >= INFECTION_WARNS[1] || wheel.is_some() && me.infection > 0.0;
+    m.sick = (me.infection, if changed || keeps { INFECTION_SECONDS } else { (shown - dt).max(0.0) }, if grew { 0.0 } else { since + dt });
+    if m.sick.1 > 0.0 && me.state == State::Up && !r.map {
+        infection(hud, me.infection, m.sick.2, (m.sick.1 / 0.5).min(1.0), time.elapsed_secs());
     }
     // What one carries home: the reason for all of it.
     let wide = me.perks.bags as f32 * 46.0;
@@ -619,6 +693,15 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         return;
     }
 
+    // ---- The wheel of medicine ---------------------------------------------------------------------
+    if let Some(w) = &wheel {
+        if !indoors {
+            chart::minimap(&r, &room, hud);
+        }
+        crate::wheel::draw(hud, w, me, extra_ink, menu.device.is_pad());
+        return;
+    }
+
     // ---- What is chosen -------------------------------------------------------------------------------
     m.picks -= dt;
     let choose = if menu.device.is_pad() { prompt(PICK) } else { "SCROLL".into() };
@@ -639,7 +722,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         } else if me.seconds < HINT_SECONDS || r.on_road && r.here < HINT_SECONDS {
             lean(hud, At::Bottom, Vec2::new(0.0, -128.0), 17.0, PALE, 0.95, if r.on_road { "THE VAN IS DONE FOR. GET THROUGH THE THREE BARRICADES".into() } else { format!("DO THE JOB FOR A VAN KEY, OR FILL YOUR BAGS AND LEAVE BY SEWER.  {}: MAP", prompt(MAP)) }, false, 0.5);
         } else if let Some(id) = r.city.bodies.iter().filter(|b| b.at.distance(me.at) < 14.0).find_map(|b| b.player) {
-            let words = if me.cures > 0 { format!("KNOCK {} DOWN, THEN HOLD {} TO CURE THEM. THEY LIE FOR {STUNNED_SECONDS:.0} SECONDS", room.name(id), prompt(TOUCH)) } else { format!("{} NEEDS A CURE. SEARCH FOR ONE: PHARMACIES ARE BEST", room.name(id)) };
+            let words = if me.cures > 0 { format!("KNOCK {} DOWN, THEN HOLD {} TO CURE THEM. THEY LIE FOR {STUNNED_SECONDS:.0} SECONDS", room.name(id), prompt(TOUCH)) } else { format!("{} NEEDS A BIG CURE. SEARCH FOR ONE: PHARMACIES ARE BEST", room.name(id)) };
             lean(hud, At::Bottom, Vec2::new(0.0, -98.0), 15.0, CURE, 0.95, words, false, 0.5);
         } else if me.bags.len() >= me.perks.bags {
             lean(hud, At::Bottom, Vec2::new(0.0, -98.0), 14.0, PALE, 0.9, format!("BAGS FULL.  {choose}: CHOOSE   {}: DROP", prompt(LAY)), false, 0.5);
@@ -649,7 +732,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     const ARRIVAL_SECONDS: f32 = 4.0;
     if r.here < ARRIVAL_SECONDS && !r.map {
         let k = ((ARRIVAL_SECONDS - r.here) / 0.6).min(1.0);
-        lean(hud, At::Middle, Vec2::new(0.0, -210.0), 52.0, GOLD, k, if r.on_road { format!("THE ROAD TO DISTRICT {depth}") } else { format!("DISTRICT {depth}") }, true, 0.5);
+        lean(hud, At::Middle, Vec2::new(0.0, -210.0), 52.0, GOLD, k, if r.on_road { format!("THE ROAD TO {}", r.place.quarter.name()) } else { format!("DISTRICT {depth}: {}", r.place.quarter.name()) }, true, 0.5);
         let held = format!("{} HOLD IT. WORSE GANGS, BETTER LOOT", GANG_NAMES[ruler(r.city.seed) as usize]);
         if r.city.outbreak() {
             lean(hud, At::Middle, Vec2::new(0.0, -108.0), 24.0, CURE, k, "OUTBREAK: DESTROY THE NESTS, OR THE DEAD KEEP COMING", true, 0.5);

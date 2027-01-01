@@ -5,7 +5,7 @@
 //! were always at the bottom, and furnished by its [`Trade`].
 
 use oz_arcade::prelude::*;
-use crate::house::{House, STRIP};
+use crate::{house::{House, STRIP}, quarter::Quarter};
 use oz_core::rng::Rng;
 use std::{cmp::Reverse, collections::BinaryHeap};
 
@@ -13,8 +13,7 @@ use std::{cmp::Reverse, collections::BinaryHeap};
 pub const TILE: f32 = 0.5;
 /// How many blocks there are each way.
 const BLOCKS: usize = 6;
-/// Tiles: the least and the most a block measures, a pavement, and the road between two of them.
-const BLOCK: (i32, i32) = (68, 92);
+/// Tiles: a pavement, and the road between two of them. (How large blocks are is up to the [`Quarter`].)
 const WALK: i32 = 6;
 const ROAD: i32 = 16;
 const ALLEY: i32 = 7;
@@ -411,6 +410,7 @@ const EXITS: [(&str, Way); 5] = [("NORTH SEWER", Way::Sewer), ("BAKERY VAN", Way
 
 pub struct Place {
     pub seed: u64,
+    pub quarter: Quarter,
     /// Tiles each way, with the house beside the city; and without it, which is what a map shows.
     pub side: i32,
     pub land: i32,
@@ -442,6 +442,16 @@ pub struct Place {
 /// How wide somebody is, from the middle.
 pub const BODY: f32 = 0.38;
 
+/// What is on a block that has no houses.
+#[derive(Clone, Copy)]
+enum What {
+    Park,
+    Square,
+    CarPark,
+    Yard,
+    Fortress,
+}
+
 impl Place {
     /// A city one is in from the start.
     pub fn new(seed: u64) -> Self {
@@ -450,11 +460,13 @@ impl Place {
     /// With `road`, one has to fight one's way into it first.
     pub fn of(seed: u64, road: bool) -> Self {
         let mut rng = Rng::new(seed ^ 0xd0ff);
+        let quarter = Quarter::of(seed);
+        let (least, most) = quarter.block();
         let mut cut = || -> Vec<(i32, i32)> {
             let mut at = RIM + ROAD + WALK;
             (0..BLOCKS)
                 .map(|_| {
-                    let long = BLOCK.0 + 2 * rng.below(((BLOCK.1 - BLOCK.0) / 2 + 1) as usize) as i32;
+                    let long = least + 2 * rng.below(((most - least) / 2 + 1) as usize) as i32;
                     let from = at;
                     at += long + ROAD + 2 * WALK;
                     (from, from + long)
@@ -466,7 +478,7 @@ impl Place {
         let land = town + if road { APPROACH } else { 0 };
         let side = land + STRIP;
         let mut p = Self {
-            seed, side, land, town, approach: None, house: default(), street_spots: 0, tiles: vec![Tile::Road; (side * side) as usize], free: Vec::new(), buildings: Vec::new(), props: Vec::new(), spots: Vec::new(), exits: Vec::new(), starts: Vec::new(), crossings: Vec::new(),
+            seed, quarter, side, land, town, approach: None, house: default(), street_spots: 0, tiles: vec![Tile::Road; (side * side) as usize], free: Vec::new(), buildings: Vec::new(), props: Vec::new(), spots: Vec::new(), exits: Vec::new(), starts: Vec::new(), crossings: Vec::new(),
             panes: Vec::new(), blocks: Vec::new(), greens: Vec::new(), vault: default(),
         };
         p.fill(Lot { x0: land, y0: 0, x1: side, y1: side }, Tile::Wall);
@@ -487,18 +499,24 @@ impl Place {
         let mut trades: Vec<Trade> = Vec::new();
         let mut blocks: Vec<usize> = (0..BLOCKS * BLOCKS).collect();
         shuffle(&mut blocks, &mut rng);
+        let many = quarter.blocks();
+        let mix: Vec<(What, usize)> = [(What::Fortress, 1), (What::Park, many.parks), (What::Square, many.squares), (What::CarPark, many.car_parks), (What::Yard, many.yards)].into_iter().flat_map(|(what, many)| (0..many).map(move |i| (what, i % 2))).collect();
         for (n, block) in blocks.into_iter().enumerate() {
             let ((x0, x1), (y0, y1)) = (xs[block % BLOCKS], ys[block / BLOCKS]);
             let lot = Lot { x0, y0, x1, y1 };
             p.fill(Lot { x0: x0 - WALK, y0: y0 - WALK, x1: x1 + WALK, y1: y1 + WALK }, Tile::Walk);
             p.blocks.push(lot);
-            match n {
-                0..=2 => p.park(lot, &mut rng),
-                3..=4 => p.square(lot, &mut rng),
-                5..=6 => p.car_park(lot, &mut rng),
-                7..=9 => p.yard(lot, &mut rng),
-                10 => p.fortress(lot, &mut rng),
-                _ => p.houses(lot, &mut trades, &mut rng),
+            // (Every other park is a wood, every other square a bazaar, every other yard full to the brim.)
+            match mix.get(n) {
+                Some((What::Park, 0)) => p.park(lot, &mut rng),
+                Some((What::Park, _)) => p.grove(lot, &mut rng),
+                Some((What::Square, 0)) => p.square(lot, &mut rng),
+                Some((What::Square, _)) => p.bazaar(lot, &mut rng),
+                Some((What::CarPark, _)) => p.car_park(lot, &mut rng),
+                Some((What::Yard, 0)) => p.yard(lot, &mut rng),
+                Some((What::Yard, _)) => p.stacks(lot, &mut rng),
+                Some((What::Fortress, _)) => p.fortress(lot, &mut rng),
+                None => p.houses(lot, &mut trades, &mut rng),
             }
             p.pavement(lot, &mut rng);
         }
@@ -756,6 +774,73 @@ impl Place {
         }
     }
 
+    /// A wood in the middle of the city: one path that bends, and trees wherever there is room.
+    fn grove(&mut self, lot: Lot, rng: &mut Rng) {
+        self.fill(lot, Tile::Grass);
+        self.greens.push(lot);
+        let f = Self::whole(lot);
+        let (w, d) = (f.wide(), f.deep());
+        let (bend, swing) = (rng.range(0.0, 6.0), rng.range(6.0, 12.0));
+        for v in 0..d {
+            let middle = w / 2 + ((v as f32 / d as f32 * 5.0 + bend).sin() * swing) as i32;
+            for u in middle - 3..=middle + 3 {
+                self.lay(f, u, v, Tile::Square);
+            }
+            if v % 22 == 11 {
+                self.stand(f, Kind::StreetLamp, middle + 5, v, 0, rng);
+                self.stand(f, Kind::Bench, middle - 6, v, 1, rng);
+            }
+        }
+        for _ in 0..260 {
+            let (u, v) = (3 + rng.below((w - 6) as usize) as i32, 3 + rng.below((d - 6) as usize) as i32);
+            let grass = (-3..=3).all(|j| (-3..=3).all(|i| { let (x, y) = f.tile(u + i, v + j); self.tile(x, y) == Tile::Grass }));
+            if grass {
+                self.stand(f, Kind::Tree, u, v, 0, rng);
+            }
+        }
+    }
+
+    /// Row after row of stalls, back to back, with crates and tables between them.
+    fn bazaar(&mut self, lot: Lot, rng: &mut Rng) {
+        self.fill(lot, Tile::Square);
+        let f = Self::whole(lot);
+        let (w, d) = (f.wide(), f.deep());
+        for v in (7..d - 12).step_by(15) {
+            for u in (6..w - 9).step_by(10) {
+                if (u + 2 - w / 2).abs() < 6 {
+                    continue;
+                }
+                if rng.chance(0.72) {
+                    self.stand(f, Kind::Kiosk, u, v, 2, rng);
+                    self.stand(f, Kind::Kiosk, u, v + 4, 0, rng);
+                } else if rng.chance(0.5) {
+                    self.stand(f, Kind::Crate, u, v + 1, 0, rng);
+                    self.stand(f, Kind::Table, u + 4, v + 4, 0, rng);
+                }
+            }
+            self.stand(f, Kind::StreetLamp, w / 2 + if v % 2 == 0 { 5 } else { -5 }, v + 11, 0, rng);
+        }
+    }
+
+    /// Containers side by side with narrow ways between them: nowhere does one see far.
+    fn stacks(&mut self, lot: Lot, rng: &mut Rng) {
+        self.fill(lot, Tile::Alley);
+        let f = Self::whole(lot);
+        let (w, d) = (f.wide(), f.deep());
+        for (row, v) in (5..d - 10).step_by(9).enumerate() {
+            for u in (4 + 7 * (row as i32 % 2)..w - 14).step_by(16) {
+                match rng.below(8) {
+                    0 => { self.stand(f, Kind::Crate, u + 2, v, 0, rng); self.stand(f, Kind::Crate, u + 7, v + 1, 0, rng); }
+                    1 => { self.stand(f, Kind::StreetLamp, u + 5, v + 2, 0, rng); }
+                    _ => { self.stand(f, Kind::Container, u, v, 0, rng); }
+                }
+            }
+        }
+        for (u, v) in [(2, 2), (w - 3, 2), (2, d - 3), (w - 3, d - 3)] {
+            self.stand(f, Kind::StreetLamp, u, v, 0, rng);
+        }
+    }
+
     fn car_park(&mut self, lot: Lot, rng: &mut Rng) {
         self.fill(lot, Tile::Road);
         let f = Self::whole(lot);
@@ -902,8 +987,8 @@ impl Place {
                     (Lot { y0: lot.y0 + from, y1: lot.y0 + to, x0: lot.x0 + near, x1: lot.x0 + far }, if row == 0 { 3 } else { 1 })
                 };
                 if trades.is_empty() {
-                    // Every trade once before any comes again, and a few more towers.
-                    *trades = Trade::OPEN.iter().copied().chain([Trade::Tower; 4]).collect();
+                    // Every trade once before any comes again, and more of what this quarter is known for.
+                    *trades = Trade::OPEN.iter().copied().chain(self.quarter.more().iter().flat_map(|(trade, many)| std::iter::repeat_n(*trade, *many))).collect();
                     shuffle(trades, rng);
                 }
                 let trade = trades.pop().unwrap_or(Trade::Tower);
@@ -926,7 +1011,7 @@ impl Place {
         let sign = trade.signs()[rng.below(trade.signs().len())];
         if trade == Trade::Tower {
             self.fill(f.lot, Tile::Wall);
-            self.buildings.push(Building { lot: f.lot, trade, sign, front: f.out(), door: f.middle(w / 2, 0, 1, 1), high: 5.0 + rng.range(0.0, 2.5), dice, lamps: Vec::new() });
+            self.buildings.push(Building { lot: f.lot, trade, sign, front: f.out(), door: f.middle(w / 2, 0, 1, 1), high: self.quarter.towers().0 + rng.range(0.0, self.quarter.towers().1), dice, lamps: Vec::new() });
             return;
         }
         self.fill(f.lot, Tile::Floor);
@@ -1077,6 +1162,9 @@ impl Place {
                     (_, 3) => Kind::Bin,
                     _ => Kind::Tree,
                 };
+                if kind == Kind::Tree && !rng.chance(self.quarter.trees()) {
+                    continue;
+                }
                 let kind = if bus && i == 4 { Kind::BusStop } else { kind };
                 // (Money at every other corner, for those who can talk to machines.)
                 let kind = if i == 2 && rng.chance(0.4) { Kind::CashMachine } else { kind };
@@ -1094,7 +1182,7 @@ impl Place {
                     for at in (two[0] + ROAD / 2 + 6..two[1] - ROAD / 2 - 14).step_by(12) {
                         for kerb in [-ROAD / 2, ROAD / 2 - 4] {
                             let (x, y) = if upright { (lane + kerb, at) } else { (at, lane + kerb) };
-                            if rng.chance(0.30) && !turf(self, x as f32, y as f32) {
+                            if rng.chance(self.quarter.cars()) && !turf(self, x as f32, y as f32) {
                                 self.stand(Self::whole(Lot { x0: 0, y0: 0, x1: self.side, y1: self.side }), Kind::Car, x, y, if upright { 2 * rng.below(2) } else { 1 + 2 * rng.below(2) }, rng);
                             }
                         }

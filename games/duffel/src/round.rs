@@ -11,9 +11,11 @@ use crate::{
     kit::{Kit, Outcome},
     pages::RESULT,
     place::{Place, Tile},
+    quarter::Quarter,
     ride::RIDE_SECONDS,
     shots::{Landed, Shot, Who, fly},
     walker::{Autopilot, Busy, Drive, End, Fx, Hands, Pose, State, Walker},
+    wheel::{self, Turn, Wheel},
 };
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use oz_arcade::{controls::Menu, prelude::*};
@@ -96,6 +98,8 @@ pub struct Round {
     /// Always the same city, for scripts.
     pub seed: Option<u64>,
     pub map: bool,
+    /// The wheel of medicine, while its button is down.
+    pub wheel: Option<Wheel>,
     /// Where on the map the cursor is, in metres of the city.
     pub cursor: Vec2,
     /// Seconds since the van drove off, while it does; and in the frame before.
@@ -128,7 +132,7 @@ impl Round {
         let place = Place::new(TITLE_SEED);
         Self {
             no: 0, city: City::new(&place, 1, false, TITLE_SEED, 1), newest: None, known: false, me: Walker::new(&place, kit, 0, 0), place, others: Vec::new(), shots: Vec::new(), fx: Vec::new(), news: Vec::new(), landed: Vec::new(),
-            bot: None, seed: None, map: false, cursor: Vec2::ZERO, rode: 0.0, rode_before: 0.0, home_before: 0.0, here: 0.0, on_road: false, sent_now: 0, title: Vec2::ZERO, after: 0.0, over: 0.0, last: None,
+            bot: None, seed: None, map: false, wheel: None, cursor: Vec2::ZERO, rode: 0.0, rode_before: 0.0, home_before: 0.0, here: 0.0, on_road: false, sent_now: 0, title: Vec2::ZERO, after: 0.0, over: 0.0, last: None,
         }
     }
     /// Whether what is looked at is in the house: then one looks out of somebody's eyes.
@@ -181,7 +185,12 @@ impl Round {
 
 /// Where the van goes from here.
 pub fn next_seed(seed: u64, depth: u32) -> u64 {
-    seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(17) ^ depth as u64
+    let mut next = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(17) ^ depth as u64;
+    // (Never to one that looks like this.)
+    while Quarter::of(next) == Quarter::of(seed) {
+        next = next.wrapping_add(0x9e37_79b9);
+    }
+    next
 }
 
 /// What is counted over all trips; a new character begins them anew.
@@ -191,7 +200,7 @@ pub const RECORDS: [&str; 6] = ["trips", "homes", "kills", "jobs", "deepest", "l
 fn hands(play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Place, city: &City, dt: f32) -> Hands {
     let step = Vec2::new(play.step.x, -play.step.y);
     let mut hands = Hands {
-        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK) as i32, home: play.hit(HOME), holster: play.hit(HOLSTER), light: play.hit(LIGHT), cure: play.hit(CURES),
+        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK) as i32, home: play.hit(HOME), holster: play.hit(HOLSTER), light: play.hit(LIGHT), cure: play.hit(CURES), take: None,
         draw: DRAW.iter().position(|d| play.hit(*d)), aim: Vec2::ZERO, point: None, pitch: None,
     };
     if me.outside.is_some() {
@@ -286,7 +295,7 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
     if r.no != room.round() {
         // Another city each time.
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_micros() as u64);
-        (r.no, r.after, r.over, r.newest, r.last, r.map) = (room.round(), 0.0, 0.0, None, None, false);
+        (r.no, r.after, r.over, r.newest, r.last, r.map, r.wheel) = (room.round(), 0.0, 0.0, None, None, false, None);
         r.others.clear();
         r.known = false;
         if room.hosting() {
@@ -317,7 +326,21 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
     }
     let mut hands = match &mut r.bot {
         Some(bot) => bot.hands(&r.me, &r.place, &r.city, &r.others, dt),
-        None => hands(&play, &menu, &settings, &r.me, &r.place, &r.city, time.delta_secs()),
+        None => {
+            // (With a menu in front, a button that goes up there means nothing here.)
+            r.wheel = r.wheel.filter(|_| shell.as_ref().is_none_or(|s| !s.busy()));
+            // (The map has the mouse and the sticks for itself: there the button only ever is pressed shortly.)
+            let mut play = play.clone();
+            let presses = (play.hit(HEAL), play.held(HEAL) && !r.map);
+            let turn = wheel::turn(&mut r.wheel, &mut play, presses, &menu, &settings, &r.me, time.delta_secs());
+            let open = r.wheel.is_some_and(|w| w.open());
+            let mut hands = hands(&play, &menu, &settings, &r.me, &r.place, &r.city, time.delta_secs());
+            // (A question is answered at once.)
+            hands.heal = if r.me.asks.is_some() { hands.heal } else { turn == Turn::Tapped };
+            hands.take = if let Turn::Takes(extra) = turn { Some(extra) } else { None };
+            hands.fire &= !open;
+            hands
+        }
     };
     if r.bot.is_none() && !r.map {
         hands.pick += notches;
@@ -450,6 +473,8 @@ fn settle(r: &mut Round, end: End, room: &Room, kit: &mut Kit, profile: &mut Pro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{city::{Loot, Shout, Temper}, items::{Arm, Rarity}, shots::Fire};
+    use oz_core::rng::Rng;
     use oz_arcade::pair::{Pair, once};
 
     fn dress(w: &mut World) {
@@ -500,7 +525,7 @@ mod tests {
         pair.until(300, frame, |p| p.guest.resource::<Round>().me.state == State::Turned && p.host.resource::<Round>().city.turned(guest).is_some() && p.guest.resource::<Round>().city.turned(guest).is_some());
         (0..40).for_each(|_| pair.until(5, frame, |_| true));
         assert!(pair.host.resource::<Round>().city.turned(guest).is_some(), "the turned body is gone");
-        pair.host.resource_mut::<Room>().say(&Did::Cures(guest));
+        pair.host.resource_mut::<Room>().say(&Did::Cures(guest, false));
         pair.until(300, frame, |p| p.guest.resource::<Round>().me.state == State::Up);
         let back = pair.guest.resource::<Round>();
         assert!(back.me.bags == [crate::items::Rarity::Exotic] && back.me.keys == 1 && back.me.infection == 0.0 && back.me.end.is_none());
@@ -787,13 +812,155 @@ mod tests {
         assert!(a.me.state == State::Down && a.me.infection == 0.3);
     }
 
+    /// Small ones do less, and sooner; a short press takes the one that fits, and the wheel the one that is meant.
+    #[test]
+    fn nobody_gets_xp_for_standing_around() {
+        let mut a = Alone::new(3, &Kit::default());
+        for _ in 0..1200 {
+            a.go(Hands::default());
+        }
+        assert_eq!(a.me.xp(), 0);
+        // (But for looking through things.)
+        let i = (0..a.place.street_spots).find(|i| a.place.spots[*i].find.lock().is_none() && a.place.stand_near(a.place.spots[*i].at, 1.2, &mut Rng::new(1)).is_some_and(|at| a.place.reaches(at, a.place.spots[*i].at, 1.4))).unwrap();
+        a.me.at = a.place.stand_near(a.place.spots[i].at, 1.2, &mut Rng::new(1)).unwrap();
+        for n in 0..80 {
+            a.go(Hands { touch: n == 0, holds: true, ..default() });
+        }
+        assert!(a.me.xp() > 5, "{} XP for a search", a.me.xp());
+    }
+
+    #[test]
+    fn a_peaceful_looter_is_one_until_shot_at() {
+        let shots = |a: &Alone| a.city.bodies.iter().map(|b| (b.temper, b.mood)).collect::<Vec<_>>();
+        for (temper, shout) in [(Temper::Peaceful, Shout::Peace), (Temper::Hostile, Shout::Bags)] {
+            let mut a = Alone::new(3, &Kit::default());
+            a.city.bodies.clear();
+            (a.quiet, a.me.health) = (false, 1e6);
+            let at = a.place.stand_near(a.me.at + Vec2::X * 5.0, 1.5, &mut Rng::new(4)).unwrap();
+            a.city.call_looter(temper, at);
+            let id = a.city.bodies[0].id;
+            a.city.bodies[0].yaw = (a.me.at.x - at.x).atan2(a.me.at.y - at.y);
+            let (mut said, mut hit) = (Vec::new(), false);
+            // (One who stands with their back to somebody needs a while.)
+            for _ in 0..if temper == Temper::Peaceful { 30 } else { 130 } {
+                if hit {
+                    break;
+                }
+                a.city.bodies.retain(|b| b.id == id);
+                for n in a.city.step(&mut a.place, &[(0, a.me.pose())], Vec::new(), 0.1) {
+                    match n {
+                        News::Says(_, s) => said.push(s),
+                        News::Hurt { who: Who::Player(0), .. } => hit = true,
+                        _ => {}
+                    }
+                }
+            }
+            assert_eq!(said, [shout], "{:?}", shots(&a));
+            assert_eq!(hit, temper == Temper::Hostile, "{temper:?}");
+            if temper == Temper::Peaceful {
+                let b = &a.city.bodies[0];
+                let to = b.at - a.me.at;
+                let arm = Arm::plain(crate::items::PISTOL);
+                let fire = Fire { at: b.at - to.normalize() * 1.5, yaw: to.x.atan2(to.y), reach: 20.0, arm, spread: 0.0, seed: 1, rise: None };
+                let mut news = a.city.step(&mut a.place, &[(0, a.me.pose())], vec![(0, Did::Fire(fire))], 0.1);
+                for _ in 0..3 {
+                    news.extend(a.city.step(&mut a.place, &[(0, a.me.pose())], Vec::new(), 0.1));
+                }
+                assert!(news.iter().any(|n| matches!(n, News::Says(_, Shout::Bags))) && a.city.bodies[0].temper == Temper::Hostile, "{:?}", shots(&a));
+            }
+        }
+    }
+
+    #[test]
+    fn a_friend_is_cured_on_their_feet() {
+        let mut a = Alone::new(3, &Kit::default());
+        let mut friend = a.me.pose();
+        friend.infection = 0.9;
+        (a.me.cures, a.me.doses) = (0, 1);
+        let others = [(1u8, friend)];
+        let mut told = Vec::new();
+        for n in 0..80 {
+            let (_, dids) = a.me.step(&a.place, &a.city, &others, &Hands { touch: n == 0, holds: true, ..default() }, 0.1);
+            told.extend(dids);
+        }
+        assert!(told.iter().any(|d| matches!(d, Did::Cures(1, true))) && a.me.doses == 0, "{told:?}");
+        // And on the other side of it.
+        a.me.infection = 0.9;
+        a.me.hear(&News::Eased(0, true), &[], true);
+        assert!((a.me.infection - 0.55).abs() < 0.01, "{}", a.me.infection);
+        a.me.hear(&News::Eased(0, false), &[], true);
+        assert_eq!(a.me.infection, 0.0);
+    }
+
+    #[test]
+    fn the_last_nest_pays() {
+        let seed = (0..200).find(|s| crate::city::is_outbreak(*s, 1)).unwrap();
+        let mut a = Alone::new(seed, &Kit::default());
+        let nests: Vec<Vec2> = a.city.nests().map(|b| b.at).collect();
+        assert!(nests.len() >= 3);
+        for (i, at) in nests.iter().enumerate() {
+            let before = a.city.drops.iter().filter(|d| d.loot == Loot::Bag(Rarity::Legendary)).count();
+            let rocket = Arm { rarity: Rarity::Exotic, ..Arm::plain((crate::items::GUNS.len() - 1) as u8) };
+            for _ in 0..40 {
+                if a.city.nests().all(|b| b.at != *at) {
+                    break;
+                }
+                let fire = Fire { at: *at + Vec2::X * 0.1, yaw: 0.0, reach: 0.2, arm: rocket, spread: 0.0, seed: 1, rise: None };
+                for dids in [vec![(0, Did::Fire(fire))], vec![], vec![]] {
+                    a.city.step(&mut a.place, &[(0, a.me.pose())], dids, 0.1);
+                }
+            }
+            let more = a.city.drops.iter().filter(|d| d.loot == Loot::Bag(Rarity::Legendary)).count() - before;
+            let last = i + 1 == nests.len();
+            assert!(if last { more >= 3 } else { more < 3 }, "nest {i} of {}: {more} legendary bags", nests.len());
+        }
+    }
+
+    #[test]
+    fn small_and_big_medicine() {
+        use crate::walker::Extra;
+        let mut a = Alone::new(3, &Kit::default());
+        let full = a.me.perks.health;
+        let time = |a: &mut Alone, hands: Hands| {
+            a.go(hands);
+            let busy = a.me.busy;
+            let mut frames = 0;
+            while a.me.busy == busy && busy != Busy::No {
+                a.go(Hands::default());
+                frames += 1;
+            }
+            frames
+        };
+        (a.me.medkits, a.me.bandages, a.me.cures, a.me.doses) = (1, 2, 1, 2);
+        // A scratch: the small one. Nearly dead: the big one. None of those left: the small one again.
+        let mut took = Vec::new();
+        for health in [full - 10.0, 10.0, 10.0] {
+            a.me.health = health;
+            took.push(time(&mut a, Hands { heal: true, ..default() }));
+        }
+        assert!((a.me.medkits, a.me.bandages) == (0, 0) && took[0] < took[1] && took[2] < took[1]);
+        // (A little comes back by itself meanwhile.)
+        assert!((39.0..47.0).contains(&a.me.health), "{}", a.me.health);
+        // The small cure takes a part, the big one all of it.
+        a.me.infection = 0.8;
+        time(&mut a, Hands { take: Some(Extra::Dose), ..default() });
+        assert!((0.44..0.46).contains(&a.me.infection) && (a.me.doses, a.me.cures) == (1, 1));
+        time(&mut a, Hands { take: Some(Extra::Cure), ..default() });
+        assert!(a.me.infection == 0.0 && (a.me.doses, a.me.cures) == (1, 0));
+        // What one does not need, or has not got, is not used up, and one is told.
+        for extra in [Extra::Dose, Extra::Cure, Extra::Medkit] {
+            assert!(a.go(Hands { take: Some(extra), ..default() }).contains(&Fx::Useless(extra)));
+        }
+        assert!(a.me.doses == 1 && a.me.busy == Busy::No);
+    }
+
     /// Medkits, cures and the key can be put down like bags, and do not jump back into the pocket.
     #[test]
     fn everything_can_be_put_down() {
         use crate::walker::Extra;
         let mut a = Alone::new(3, &Kit { keys: 1, ..default() });
         a.me.bags = vec![crate::items::Rarity::Rare];
-        (a.me.cures, a.me.medkits) = (1, 2);
+        (a.me.cures, a.me.medkits, a.me.bandages) = (1, 2, 0);
         let mut seen = Vec::new();
         for _ in 0..4 {
             a.go(Hands { pick: 1, ..default() });

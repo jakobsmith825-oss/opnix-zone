@@ -14,7 +14,7 @@ use crate::{
 };
 use bevy::{
     prelude::*,
-    window::{CursorGrabMode, CursorOptions, PresentMode, PrimaryWindow, WindowMode, WindowResolution},
+    window::{CursorGrabMode, CursorOptions, Monitor, PresentMode, PrimaryMonitor, PrimaryWindow, WindowMode, WindowResolution},
 };
 
 /// A game's own systems for a frame, after hands, room and menus. They run in menus too:
@@ -37,6 +37,7 @@ pub fn furnish(app: &mut App) {
         .insert_resource(room)
         .insert_resource(ClearColor(Color::BLACK))
         .init_resource::<Shell>()
+        .init_resource::<shell::PauseMenu>()
         .init_resource::<crate::snap::Snaps>()
         .init_resource::<shell::Heard>()
         .init_resource::<controls::Menu>()
@@ -65,8 +66,8 @@ pub fn run(game: &'static Game, plugin: impl FnOnce(&mut App)) {
     app.add_plugins((easel::EaselPlugin, SparksPlugin, HudPlugin, SpeakerPlugin))
         .configure_sets(Update, GameSet.after(shell::run))
         .add_systems(Startup, ui::overlay)
-        .add_systems(PreUpdate, (room::poll, controls::read).chain().after(oz_shell::Deaf))
-        .add_systems(Update, (shell::run, around.after(GameSet), window, ui::scale, ui::slide))
+        .add_systems(PreUpdate, (full_by_key, room::poll, controls::read).chain().after(oz_shell::Deaf))
+        .add_systems(Update, (shell::run, around.after(GameSet), window, roomy, ui::slide))
         .add_systems(PostUpdate, controls::shake)
         .add_systems(Last, keep.run_if(on_message::<AppExit>.or_else(on_message::<oz_shell::Leave>)));
     plugin(&mut app);
@@ -84,6 +85,55 @@ fn mode(settings: &Settings) -> WindowMode {
 }
 fn present(settings: &Settings) -> PresentMode {
     if settings.on("vsync") { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync }
+}
+
+/// F11, and Alt with Enter as everywhere else: the whole screen, and back. In menus and while playing.
+fn full_by_key(mut keys: ResMut<ButtonInput<KeyCode>>, mut settings: ResMut<Settings>) {
+    let by_enter = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]) && keys.just_pressed(KeyCode::Enter);
+    if by_enter || keys.just_pressed(KeyCode::F11) {
+        let full = settings.on("fullscreen");
+        settings.set("fullscreen", !full as u8 as f32);
+        settings.save();
+    }
+    if by_enter {
+        // (It chooses nothing in a menu.)
+        keys.clear_just_pressed(KeyCode::Enter);
+    }
+}
+
+/// How much of the screen a window takes at most, and how long after it left the whole screen that is looked at:
+/// the system needs a moment to give it its size back.
+const ROOMY: f32 = 0.92;
+const SETTLES_SECONDS: f32 = 0.5;
+
+/// A window that is larger than the screen it is on is made to fit. (With everything enlarged, as on most
+/// laptops, 1280 x 720 may be more than there is: its lower edge and its frame would be out of reach.)
+fn roomy(time: Res<Time<Real>>, mut windows: Query<&mut Window, With<PrimaryWindow>>, monitors: Query<(&Monitor, Has<PrimaryMonitor>)>, mut since: Local<f32>, mut asked: Local<Option<bool>>) {
+    let Ok(mut w) = windows.single_mut() else { return };
+    // (Who asks for a size gets it.)
+    if *asked.get_or_insert_with(|| std::env::var("OZ_SIZE").is_ok()) {
+        return;
+    }
+    if w.mode != WindowMode::Windowed {
+        *since = 0.0;
+        return;
+    }
+    let was = *since;
+    *since += time.delta_secs().min(0.1);
+    if was < SETTLES_SECONDS && *since >= SETTLES_SECONDS
+        && let Some((screen, _)) = monitors.iter().max_by_key(|(_, first)| *first)
+        && let Some(size) = fitting(w.physical_size(), UVec2::new(screen.physical_width, screen.physical_height))
+    {
+        w.resolution.set_physical_resolution(size.x, size.y);
+        w.position = WindowPosition::Centered(MonitorSelection::Current);
+    }
+}
+
+/// The size for a window that is too large for its screen, in the same shape; none if it fits.
+fn fitting(window: UVec2, screen: UVec2) -> Option<UVec2> {
+    let most = screen.as_vec2() * ROOMY;
+    let share = (most / window.as_vec2().max(Vec2::ONE)).min_element();
+    (share < 1.0 && screen.min_element() > 0).then(|| (window.as_vec2() * share).as_uvec2())
 }
 
 /// The window's settings as they change, and the pointer held while playing.
@@ -144,5 +194,19 @@ fn around(mut hud: ResMut<Hud>, room: Res<Room>, settings: Res<Settings>, play: 
             hud.word(At::Middle, Vec2::new(-90.0, y), 20.0, room.color(s.id), s.name.clone());
             hud.word(At::Middle, Vec2::new(150.0, y), 16.0, Vec3::splat(0.8), if s.here { format!("{} MS", s.ping) } else { "LINE BROKEN".into() });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_fits_its_screen() {
+        assert_eq!(fitting(UVec2::new(1280, 720), UVec2::new(1920, 1080)), None);
+        // (A laptop that shows everything half as large again.)
+        let size = fitting(UVec2::new(1920, 1080), UVec2::new(1920, 1080)).unwrap();
+        assert!(size.x < 1800 && size.y < 1000 && (size.x as f32 / size.y as f32 - 16.0 / 9.0).abs() < 0.01);
+        assert_eq!(fitting(UVec2::new(1280, 720), UVec2::ZERO), None, "a screen that does not say how large it is");
     }
 }

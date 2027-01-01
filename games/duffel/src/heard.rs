@@ -1,7 +1,7 @@
 //! What it sounds like. Every sound is a recipe: struck tones and moving noise.
 
 use crate::{
-    city::{Loot, Mood, News},
+    city::{Loot, Mood, News, Shout},
     home,
     place::Way,
     items::{Load, Rarity, gun},
@@ -16,7 +16,7 @@ use oz_arcade::{
     prelude::*,
     song::{Beat, DORIAN, Lead, MINOR, PHRYGIAN, PLAIN, Pad, Song},
 };
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 /// Name: seconds, how much of the place comes back with it, for how long, and what it is made of.
 macro_rules! sounds {
@@ -28,6 +28,69 @@ macro_rules! sounds {
         pub static SOUNDS: &[Noise] = &[$(Noise { seconds: $seconds, make: $make, wet: $wet, tail: $tail }),*];
     };
 }
+
+/// One sound of a word: how long, where the mouth rings (Hz), how much voice and how much breath is in it.
+struct Phone(f32, [f32; 3], f32, f32);
+
+/// A mouth in code. `tune`: the pitch, in even steps; `rasp`: how torn the voice is, 0..1.
+fn talk(m: &mut Mix, words: &[Phone], tune: &[f32], rasp: f32) {
+    let rate = oz_arcade::song::RATE as f32;
+    let long: f32 = words.iter().map(|p| p.0).sum();
+    // (Nobody's mouth jumps: everything glides to where it has to be next.)
+    const GLIDE_SECONDS: f32 = 0.014;
+    let glide = 1.0 - (-1.0 / (GLIDE_SECONDS * rate)).exp();
+    let (mut hz, mut voice, mut breath) = (words[0].1, 0.0, 0.0);
+    let (mut rings, mut phase, mut turn, mut strong) = ([[0.0f32; 2]; 3], 0.0f32, 0u32, 1.0f32);
+    let (mut at, mut until) = (0, words[0].0);
+    for i in 0..((long * rate) as usize).min(m.out.len()) {
+        let t = i as f32 / rate;
+        while t > until && at + 1 < words.len() {
+            at += 1;
+            until += words[at].0;
+        }
+        let Phone(_, to, v, b) = &words[at];
+        (voice, breath) = (voice + (v - voice) * glide, breath + (b - breath) * glide);
+        for (hz, to) in hz.iter_mut().zip(to) {
+            *hz += (to - *hz) * glide;
+        }
+        let along = t / long * (tune.len() - 1) as f32;
+        let step = (along as usize).min(tune.len() - 2);
+        let pitch = (tune[step] + (tune[step + 1] - tune[step]) * (along - step as f32)) * (1.0 + 0.012 * (TAU * 5.5 * t).sin());
+        phase += pitch / rate;
+        if phase > 1.0 {
+            phase -= 1.0;
+            turn += 1;
+            strong = if turn % 2 == 0 { 1.0 - rasp * 0.45 } else { 1.0 };
+        }
+        // The cord opens slowly and snaps shut.
+        let cord = (if phase < 0.6 { (PI * phase / 0.6).sin().powi(2) } else { 0.0 } - if (0.56..0.64).contains(&phase) { 0.9 } else { 0.0 }) * strong;
+        let noise = m.rng.range(-1.0, 1.0);
+        let source = cord * voice * (1.0 + rasp * noise * 0.5) + noise * breath * 0.5;
+        let mut out = 0.0;
+        for ((ring, hz), (loud, wide)) in rings.iter_mut().zip(hz).zip([(1.0, 90.0), (0.85, 110.0), (0.55, 190.0)]) {
+            // (A bell that rings at `hz` and dies within `wide` hertz.)
+            let r = (-PI * wide / rate).exp();
+            let now = (1.0 - r) * source + 2.0 * r * (TAU * hz / rate).cos() * ring[0] - r * r * ring[1];
+            *ring = [now, ring[0]];
+            out += now * loud;
+        }
+        let edge = (t * 60.0).min(1.0) * ((long - t) * 30.0).clamp(0.0, 1.0);
+        m.out[i] += ((out * 5.0 + source * 0.05) * (1.0 + rasp * 1.5)).tanh() * 0.5 * edge;
+    }
+}
+
+#[rustfmt::skip]
+const GIVE_ME_YOUR_BAGS: &[Phone] = &[
+    Phone(0.04, [250.0, 2000.0, 2600.0], 0.15, 0.0), Phone(0.02, [300.0, 2000.0, 2700.0], 0.3, 1.0), Phone(0.08, [400.0, 1900.0, 2550.0], 1.0, 0.0), Phone(0.05, [300.0, 1100.0, 2300.0], 0.5, 0.25),
+    Phone(0.07, [250.0, 1000.0, 2200.0], 0.5, 0.0), Phone(0.12, [280.0, 2250.0, 2900.0], 1.0, 0.0),
+    Phone(0.05, [270.0, 2200.0, 3000.0], 0.8, 0.0), Phone(0.13, [480.0, 850.0, 2400.0], 1.0, 0.0), Phone(0.08, [350.0, 1150.0, 1600.0], 0.8, 0.0),
+    Phone(0.06, [200.0, 800.0, 2200.0], 0.12, 0.0), Phone(0.015, [400.0, 1200.0, 2300.0], 0.5, 0.7), Phone(0.30, [720.0, 1700.0, 2450.0], 1.2, 0.0), Phone(0.05, [250.0, 1900.0, 2500.0], 0.15, 0.0), Phone(0.02, [300.0, 1900.0, 2600.0], 0.2, 0.8), Phone(0.16, [300.0, 1800.0, 5200.0], 0.3, 1.3),
+];
+#[rustfmt::skip]
+const DONT_SHOOT: &[Phone] = &[
+    Phone(0.03, [250.0, 1700.0, 2600.0], 0.12, 0.0), Phone(0.015, [300.0, 1800.0, 3200.0], 0.3, 0.9), Phone(0.10, [560.0, 1000.0, 2400.0], 1.1, 0.0), Phone(0.08, [420.0, 820.0, 2300.0], 1.0, 0.0), Phone(0.07, [280.0, 1600.0, 2500.0], 0.5, 0.0), Phone(0.05, [280.0, 1700.0, 2600.0], 0.0, 0.0),
+    Phone(0.15, [350.0, 2300.0, 3300.0], 0.0, 1.5), Phone(0.26, [320.0, 1150.0, 2300.0], 1.2, 0.0), Phone(0.05, [300.0, 1700.0, 2600.0], 0.0, 0.0), Phone(0.03, [400.0, 2600.0, 4200.0], 0.0, 1.2),
+];
 
 /// A shot: a crack, a body under it, and air after it.
 fn bang(m: &mut Mix, low: f32, crack: f32, long: f32, loud: f32) {
@@ -79,6 +142,9 @@ sounds! {
     HOWL: 3.0, 0.7, 2.4, |m| for (from, low) in [(0.0, 62.0), (0.35, 83.0), (0.8, 55.0)] { m.each(from, move |t, n| { let p = TAU * (low * t + 10.0 * (t * 0.9).min(1.4)) + 1.8 * (TAU * 3.1 * t).sin(); ((p.sin() + 0.7 * (2.0 * p).sin() + 0.5 * (3.0 * p).sin() + n * 0.4) * 1.5).tanh() * 0.17 * (t * 2.0).min(1.0) * ((2.1 - t) * 1.4).clamp(0.0, 1.0) }); };
     BITE: 0.35, 0.2, 0.4, |m| { m.strike(0.0, 0.5, &[(130.0, 0.8, 30.0)]); for i in 0..4 { m.sweep(0.02 + i as f32 * 0.045, |t| 0.6 * (-t * 60.0).exp(), |_| 1500.0 - i as f32 * 240.0, 0.6); } };
     CURED: 1.6, 0.5, 1.6, |m| { m.sweep(0.0, |t| 0.35 * (-t * 14.0).exp(), |t| (4200.0 - 3000.0 * t).max(600.0), 0.5); for (i, n) in [-12.0, 0.0, 7.0, 11.0, 14.0].into_iter().enumerate() { m.bell(0.15 + i as f32 * 0.11, semis(n), 0.18, 2.6); } };
+    // What looters call out.
+    BAGS: 1.35, 0.25, 0.6, |m| talk(m, GIVE_ME_YOUR_BAGS, &[165.0, 190.0, 185.0, 250.0, 215.0, 140.0], 0.75);
+    PEACE: 0.95, 0.25, 0.6, |m| talk(m, DONT_SHOOT, &[215.0, 270.0, 250.0, 330.0, 240.0], 0.15);
     GRUNT: 0.4, 0.3, 0.6, |m| m.each(0.0, |t, n| { let p = TAU * (150.0 * t - 90.0 * t * t); ((p.sin() + 0.7 * (2.0 * p).sin() + 0.4 * (3.0 * p).sin() + n * 0.5) * 1.4).tanh() * 0.36 * (t * 50.0).min(1.0) * (-t * 9.0).exp() });
     // Steel on steel, and the engine of a van that has had enough.
     DRILL: 1.0, 0.3, 0.5, |m| { m.each(0.0, |t, n| { let p = TAU * (310.0 + 30.0 * (TAU * 9.0 * t).sin()) * t; ((p.sin() + 0.6 * (2.7 * p).sin() + n * 0.8) * 1.6).tanh() * 0.26 * (t * 20.0).min(1.0) * ((1.0 - t) * 12.0).min(1.0) }); };
@@ -265,7 +331,13 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             }
             News::Bite(at) => speaker.at(S::BITE as usize, ground(*at), 0.8, 0.9 + (at.y.fract() * 0.25).abs()),
             News::Turned(_) => speaker.play_as(S::HOWL as usize, 0.8, 1.35),
-            News::Cured(_, at) => speaker.at(S::CURED as usize, ground(*at), 1.0, 1.0),
+            News::Says(id, shout) => {
+                if let Some(b) = r.city.bodies.iter().find(|b| b.id == *id) {
+                    // (Everybody has a voice of their own.)
+                    speaker.at(if *shout == Shout::Bags { S::BAGS } else { S::PEACE } as usize, ground(b.at), 1.3, 0.90 + (id % 6) as f32 * 0.045);
+                }
+            }
+            News::Cured(_, at, _) => speaker.at(S::CURED as usize, ground(*at), 1.0, 1.0),
             News::Hunt => speaker.play_as(S::ALARM as usize, 0.7, 1.0),
             News::Alarm => speaker.at(S::ALARM as usize, ground(r.place.vault.door_at), 1.2, 1.5),
             News::Step => speaker.play_as(S::FINE as usize, 0.7, 1.0),
@@ -332,7 +404,7 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::Struck(true) => (S::KILL, 0.7, 1.0),
             Fx::Found(Loot::Bag(r)) => (if *r >= Rarity::Legendary { S::GOLD } else if *r >= Rarity::Rare { S::FINE } else { S::COMMON }, 0.8, 1.0),
             Fx::Found(Loot::Ammo) => (S::AMMO, 0.8, 1.0),
-            Fx::Found(Loot::Medkit) => (S::RUSTLE, 0.9, 1.2),
+            Fx::Found(Loot::Medkit | Loot::Bandage) => (S::RUSTLE, 0.9, 1.2),
             Fx::Found(Loot::Goods(_)) => (S::COINS, 0.7, 1.0),
             Fx::Found(Loot::Key) => (S::GOLD, 0.8, 1.2),
             Fx::Laid(_) => (S::RUSTLE, 0.9, 0.8),
@@ -342,19 +414,20 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::Done => (S::LEVEL, 1.0, 1.1),
             Fx::Onward(_) => (S::AWAY, 0.9, 1.0),
             Fx::Found(Loot::Nothing) => (S::RUSTLE, 0.5, 0.8),
-            Fx::Found(Loot::Cure) => (S::HEALED, 0.8, 1.3),
+            Fx::Found(Loot::Cure | Loot::Dose) => (S::HEALED, 0.8, 1.3),
             Fx::LaidExtra(_) => (S::COINS, 0.7, 0.7),
             Fx::Cures => (S::CLICK, 0.9, 1.6),
             Fx::Cured => (S::CURED, 1.0, 1.0),
             Fx::Infected(n) => (S::HOWL, 0.5, 1.5 - 0.2 * *n as f32),
             Fx::Cleansed => (S::CURED, 0.9, 1.1),
+            Fx::Eased => (S::HEALED, 0.8, 1.25),
             Fx::Turned => (S::DEAD, 1.0, 0.8),
             Fx::Inside(true) => (S::CLONK, 0.8, 0.8),
             Fx::Inside(false) => (S::CLONK, 0.7, 1.15),
             Fx::Light(on) => (S::CLICK, 0.6, if *on { 1.5 } else { 1.2 }),
             Fx::Asks => (S::ACCEPT, 0.9, 1.0),
             Fx::Declined => (S::BACK, 0.9, 1.0),
-            Fx::Full | Fx::Locked | Fx::Held(_) => (S::DENY, 1.0, 1.0),
+            Fx::Full | Fx::Locked | Fx::Held(_) | Fx::Useless(_) => (S::DENY, 1.0, 1.0),
             Fx::Healed | Fx::Raised => (S::HEALED, 0.8, 1.0),
             Fx::Level(_) => (S::LEVEL, 0.9, 1.0),
             Fx::Calls if me.at_exit(&r.place).is_some_and(|i| r.place.exits[i].way == Way::Sewer) => (S::CLONK, 0.8, 1.0),

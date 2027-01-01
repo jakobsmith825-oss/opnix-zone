@@ -19,12 +19,14 @@ pub mod kit;
 pub mod pages;
 pub mod pictures;
 pub mod place;
+pub mod quarter;
 pub mod ride;
 pub mod round;
 pub mod scene;
 pub mod shelf;
 pub mod shots;
 pub mod walker;
+pub mod wheel;
 
 use bevy::{input::gamepad::GamepadButton as G, prelude::*};
 use heard::S;
@@ -32,7 +34,7 @@ use oz_arcade::{
     app::{self, GameSet, playing},
     game::{Deed, Game},
     room::Room,
-    shell::{Act, Page},
+    shell::{Act, Page, PauseMenu},
 };
 use oz_input::bind::Bind;
 
@@ -48,7 +50,7 @@ pub static GAME: Game = Game {
     id: "duffel",
     tagline: "GO IN. FILL THE BAG. GET OUT",
     port: 27_683,
-    version: 8,
+    version: 9,
     endless: false,
     most: 4,
     accent: Vec3::new(1.0, 0.72, 0.25),
@@ -58,7 +60,7 @@ pub static GAME: Game = Game {
         Deed { id: "touch", title: "SEARCH", about: "HOLD IT: LOOK THROUGH THINGS, DO THE JOB, KICK DOORS IN, CUT THE VAULT OPEN, TAKE OR SWAP STASH BAGS, HELP OR CURE A FRIEND. AT A VAN: ON TO THE NEXT DISTRICT", keys: [key(KeyCode::KeyE), None], pad: Some(G::South) },
         Deed { id: "run", title: "RUN", about: "UNTIL YOU ARE OUT OF BREATH. IT CAN BE HEARD", keys: [key(KeyCode::ShiftLeft), None], pad: Some(G::LeftThumb) },
         Deed { id: "reload", title: "RELOAD", about: "BY ITSELF TOO, WHEN THE MAGAZINE IS EMPTY", keys: [key(KeyCode::KeyR), None], pad: Some(G::West) },
-        Deed { id: "heal", title: "MEDKIT", about: "TAKES A MOMENT. DO NOT FIRE WHILE YOU DO IT", keys: [key(KeyCode::KeyQ), None], pad: Some(G::East) },
+        Deed { id: "heal", title: "HEAL, OR HOLD FOR ALL", about: "SHORT: THE MEDKIT THAT FITS. HOLD: A WHEEL WITH SMALL AND BIG MEDKITS AND CURES. DO NOT FIRE WHILE YOU TAKE ONE", keys: [key(KeyCode::KeyQ), None], pad: Some(G::East) },
         Deed { id: "next", title: "NEXT GUN", about: "WHEN YOU CARRY MORE THAN ONE", keys: [key(KeyCode::KeyF), None], pad: Some(G::North) },
         Deed { id: "slot1", title: "PRIMARY", about: "", keys: [key(KeyCode::Digit1), None], pad: None },
         Deed { id: "slot2", title: "SECOND PRIMARY", about: "", keys: [key(KeyCode::Digit2), None], pad: None },
@@ -69,7 +71,7 @@ pub static GAME: Game = Game {
         Deed { id: "home", title: "VAN: DRIVE HOME", about: "AT A VAN, WITH A KEY: ENDS THE TRIP, AND YOU KEEP ALL YOU HAVE", keys: [key(KeyCode::KeyH), None], pad: Some(G::RightThumb) },
         Deed { id: "holster", title: "HOLSTER", about: "PUTS ALL GUNS AWAY: YOU RUN FASTER, AND LONGER. FIRE OR AIM TO DRAW AGAIN", keys: [key(KeyCode::KeyZ), None], pad: Some(G::LeftTrigger) },
         Deed { id: "light", title: "FLASHLIGHT", about: "IN THE HOUSE WITH THE HOSTAGE: ON AND OFF. MANY LAMPS THERE HARDLY WORK", keys: [key(KeyCode::KeyV), None], pad: Some(G::RightTrigger) },
-        Deed { id: "cure", title: "CURE YOURSELF", about: "TAKES ALL INFECTION AWAY. ON A PAD: THE BUTTON FOR MEDKITS, WITH THE CURES MARKED OR WHEN YOU ARE NOT HURT", keys: [key(KeyCode::KeyC), None], pad: None },
+        Deed { id: "cure", title: "CURE YOURSELF", about: "TAKES THE CURE THAT FITS. ON A PAD: HOLD THE BUTTON FOR MEDKITS", keys: [key(KeyCode::KeyC), None], pad: None },
     ],
     options: &[],
     songs: heard::SONGS,
@@ -97,6 +99,8 @@ pub fn run() {
             .init_resource::<shelf::Shelf>()
             .add_systems(Update, (round::run.run_if(playing), round::idle.run_if(not(|room: Res<Room>| room.playing())), scene::draw, board::show, heard::play).chain().in_set(GameSet));
         app.insert_resource(words());
+        // (The only way back to the title is to end the raid.)
+        app.insert_resource(PauseMenu { on: "CONTINUE RAID", again: "RESTART RAID", title: false, brief: Some(pages::raid) });
         oz_arcade::snap::develop(app, pictures::all);
     });
 }
@@ -121,6 +125,12 @@ fn words() -> oz_arcade::script::Words {
         r.city.call(kinds[n.first().map_or(1, |n| *n as usize).min(8)], at);
     }));
     words.0.push(("quiet", |w, _| w.resource_mut::<round::Round>().city.bodies.clear()));
+    // `looter 1 6 0`: one who wants no trouble (0: one who does), so many metres to the right and down.
+    words.0.push(("looter", |w, n| {
+        let r = &mut *w.resource_mut::<round::Round>();
+        let temper = if n.first() == Some(&1.0) { city::Temper::Peaceful } else { city::Temper::Hostile };
+        r.city.call_looter(temper, r.me.at + Vec2::new(n.get(1).copied().unwrap_or(6.0), n.get(2).copied().unwrap_or(0.0)));
+    }));
     // `exit 0`: to that way out. `shop 3`: into the first shop of that trade, by its number.
     words.0.push(("exit", |w, n| {
         let r = &mut *w.resource_mut::<round::Round>();
@@ -196,6 +206,8 @@ fn words() -> oz_arcade::script::Words {
         let mut kit = w.resource_mut::<kit::Kit>();
         (0..(n.first().map_or(20, |n| *n as usize)).min(kit::STASH)).for_each(|p| kit.stash[p] = things.next());
     }));
+    // `doses 2`: small cures.
+    words.0.push(("doses", |w, n| w.resource_mut::<round::Round>().me.doses = n.first().map_or(1, |n| *n as u8)));
     // `infect 0.6`: so far gone.
     words.0.push(("infect", |w, n| w.resource_mut::<round::Round>().me.infection = n.first().copied().unwrap_or(0.5)));
     words.0.push(("cures", |w, n| w.resource_mut::<round::Round>().me.cures = n.first().map_or(1, |n| *n as u8)));

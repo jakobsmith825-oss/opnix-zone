@@ -27,8 +27,18 @@ const BREATH_SECONDS: f32 = 5.0;
 const HEALS_AFTER_SECONDS: f32 = 7.0;
 const HEALS_TO: f32 = 0.45;
 const HEALS_PER_SECOND: f32 = 6.0;
+/// What a medkit gives back, and for how long it keeps one busy: the big one, and the small one.
 const MEDKIT: f32 = 65.0;
 const MEDKIT_SECONDS: f32 = 2.4;
+const BANDAGE: f32 = 30.0;
+const BANDAGE_SECONDS: f32 = 1.1;
+/// So much infection a small cure takes away. (The big one: all of it.)
+const DOSE: f32 = 0.35;
+/// A friend who is infected this much is helped before anything else in reach.
+const URGENT: f32 = 0.5;
+const DOSE_SECONDS: f32 = 1.1;
+pub const MOST_BANDAGES: u8 = 4;
+pub const MOST_DOSES: u8 = 3;
 pub const MOST_MEDKITS: u8 = 4;
 pub const MOST_CURES: u8 = 3;
 const CURE_SECONDS: f32 = 2.2;
@@ -65,8 +75,16 @@ const RAISE_SECONDS: f32 = 3.0;
 const TAKE_SECONDS: f32 = 0.35;
 /// How far the crosshair can be from oneself.
 const AIM_METRES: (f32, f32) = (1.5, 17.0);
-/// XP a second, and how much more for every minute one is still alive.
-const XP: (f32, f32) = (2.0, 0.35);
+/// XP is for what one does, never for being there: for each thing looked through, and for one that was locked; for
+/// a bag in it (and as much again for every step it is rarer); for the vault, and for helping others.
+const SEARCH_XP: f32 = 12.0;
+const LOCK_XP: f32 = 45.0;
+const BAG_XP: f32 = 20.0;
+const VAULT_XP: f32 = 150.0;
+const RAISE_XP: f32 = 60.0;
+const CURE_XP: f32 = 80.0;
+/// For everybody, once the last nest is gone.
+const NESTS_XP: f32 = 400.0;
 /// A share of all XP on top, for getting out.
 pub const OUT_BONUS: f32 = 0.4;
 
@@ -190,6 +208,8 @@ pub struct Hands {
     pub light: bool,
     /// A cure, for oneself.
     pub cure: bool,
+    /// This one, from the wheel.
+    pub take: Option<Extra>,
 }
 
 /// What happened to this player, for eyes and ears.
@@ -216,8 +236,11 @@ pub enum Fx {
     Cured,
     /// The infection went past so much of [`INFECTION_WARNS`].
     Infected(usize),
-    /// A cure for oneself: no infection any more.
+    /// A cure for oneself: no infection any more; or less of it.
     Cleansed,
+    Eased,
+    /// Wanted to take this, and has none or does not need it.
+    Useless(Extra),
     /// Gave a friend the cure.
     Cures,
     /// Pulled at something one cannot open.
@@ -281,14 +304,42 @@ pub enum Extra {
     Medkit,
     Cure,
     Key,
+    /// The small medkit, and the small cure.
+    Bandage,
+    Dose,
 }
 impl Extra {
-    pub const ALL: [Extra; 3] = [Extra::Medkit, Extra::Cure, Extra::Key];
+    pub const ALL: [Extra; 5] = [Extra::Medkit, Extra::Cure, Extra::Key, Extra::Bandage, Extra::Dose];
+    /// As they stand on the screen.
+    const ORDER: [Extra; 5] = [Extra::Key, Extra::Medkit, Extra::Bandage, Extra::Cure, Extra::Dose];
+    const MOST: [u8; 5] = [MOST_MEDKITS, MOST_CURES, KEYS_ALONG, MOST_BANDAGES, MOST_DOSES];
     pub fn name(self) -> &'static str {
-        ["MEDKIT", "CURE", "VAN KEY"][self as usize]
+        ["BIG MEDKIT", "BIG CURE", "VAN KEY", "SMALL MEDKIT", "SMALL CURE"][self as usize]
+    }
+    /// What it does, in a few words.
+    pub fn does(self) -> String {
+        match self {
+            Extra::Medkit => format!("+{MEDKIT:.0} HEALTH"),
+            Extra::Bandage => format!("+{BANDAGE:.0} HEALTH, QUICK"),
+            Extra::Cure => "INFECTION TO 0%".into(),
+            Extra::Dose => format!("-{:.0}% INFECTION, QUICK", DOSE * 100.0),
+            Extra::Key => "STARTS A VAN".into(),
+        }
+    }
+    pub fn heals(self) -> bool {
+        matches!(self, Extra::Medkit | Extra::Bandage)
+    }
+    /// How long it takes.
+    fn seconds(self, perks: &Perks) -> f32 {
+        match self {
+            Extra::Medkit => MEDKIT_SECONDS / perks.heal,
+            Extra::Bandage => BANDAGE_SECONDS / perks.heal,
+            Extra::Dose => DOSE_SECONDS,
+            Extra::Cure | Extra::Key => CURE_SECONDS,
+        }
     }
     fn loot(self) -> Loot {
-        [Loot::Medkit, Loot::Cure, Loot::Key][self as usize]
+        [Loot::Medkit, Loot::Cure, Loot::Key, Loot::Bandage, Loot::Dose][self as usize]
     }
 }
 
@@ -338,10 +389,15 @@ pub struct Walker {
     pub had_keys: u8,
     /// It is this that goes next, not a bag; and where each was last put down.
     pub marked: Option<Extra>,
-    left: [Option<Vec2>; 3],
+    left: [Option<Vec2>; Extra::ALL.len()],
     /// What the player told the van in whose ring they stand.
     pub drive: Option<Drive>,
     pub cures: u8,
+    /// Small medkits, and small cures.
+    pub bandages: u8,
+    pub doses: u8,
+    /// What is being taken just now, while [`Busy::Heal`] or [`Busy::Inject`].
+    taking: Extra,
     /// 0..1, by bites. Nothing but a cure brings it down.
     pub infection: f32,
     /// Put on the map by hand: stays until it is taken away, or until the next district.
@@ -404,7 +460,7 @@ impl Walker {
         let middle = Vec2::splat(place.town_metres() * 0.5) - at;
         let mut me = Self {
             id, at, vel: Vec2::ZERO, aim: middle.normalize_or(Vec2::Y) * 6.0, pitch: 0.0, outside: None, light: true, asks: None, agreed: false, home: None, walked: 0.0, health: perks.health, breath: BREATH_SECONDS * perks.breath, winded: false, drawn: guns.iter().position(Option::is_some).unwrap_or(0),
-            guns, medkits: 2, bags: Vec::new(), picked: None, swaps: false, keys: kit.takes_keys(), brought_keys: kit.takes_keys(), brought_ammo: kit.takes_ammo(), had_keys: 0, marked: None, left: [None; 3], drive: None, cures: 0, infection: 0.0, holstered: false, waypoint: None, sent: Vec::new(), cash: 0, depth: 1, jobs: 0, waiting: false, perks, busy: Busy::No, done: 0.0, needs: 1.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
+            guns, medkits: 2, bags: Vec::new(), picked: None, swaps: false, keys: kit.takes_keys(), brought_keys: kit.takes_keys(), brought_ammo: kit.takes_ammo(), had_keys: 0, marked: None, left: [None; Extra::ALL.len()], drive: None, cures: 0, bandages: 1, doses: 0, taking: Extra::Medkit, infection: 0.0, holstered: false, waypoint: None, sent: Vec::new(), cash: 0, depth: 1, jobs: 0, waiting: false, perks, busy: Busy::No, done: 0.0, needs: 1.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
             kills: 0, looters: 0, seconds: 0.0, from: (kit.level, kit.xp), told_level: kit.level, waits: 0.0, rng: Rng::new(id as u64 + 77),
         };
         // (What came of scrap goes into the guns.)
@@ -465,11 +521,37 @@ impl Walker {
             Extra::Medkit => self.medkits,
             Extra::Cure => self.cures,
             Extra::Key => self.keys,
+            Extra::Bandage => self.bandages,
+            Extra::Dose => self.doses,
         }
+    }
+    fn count(&mut self, extra: Extra) -> &mut u8 {
+        match extra {
+            Extra::Medkit => &mut self.medkits,
+            Extra::Cure => &mut self.cures,
+            Extra::Key => &mut self.keys,
+            Extra::Bandage => &mut self.bandages,
+            Extra::Dose => &mut self.doses,
+        }
+    }
+    /// Why taking it now would do nothing.
+    pub fn useless(&self, extra: Extra) -> Option<&'static str> {
+        match extra {
+            _ if self.has(extra) == 0 => Some("NONE LEFT"),
+            Extra::Medkit | Extra::Bandage if self.health >= self.perks.health => Some("YOU ARE NOT HURT"),
+            Extra::Cure | Extra::Dose if self.infection <= 0.0 => Some("NO INFECTION"),
+            _ => None,
+        }
+    }
+    /// What a short press takes: the small one where that is enough, or where there is no big one.
+    fn best(&self, heals: bool) -> Option<Extra> {
+        let (small, big, enough) = if heals { (Extra::Bandage, Extra::Medkit, self.perks.health - self.health <= BANDAGE) } else { (Extra::Dose, Extra::Cure, self.infection <= DOSE) };
+        let order = if enough { [small, big] } else { [big, small] };
+        order.into_iter().find(|e| self.useless(*e).is_none())
     }
     /// Whether there is room for one more, and it is not the one just put down.
     fn takes(&self, extra: Extra) -> bool {
-        self.has(extra) < [MOST_MEDKITS, MOST_CURES, KEYS_ALONG][extra as usize] && self.left[extra as usize].is_none()
+        self.has(extra) < Extra::MOST[extra as usize] && self.left[extra as usize].is_none()
     }
     /// Out of the van, in the next district: with all one had, and rested.
     pub fn arrive(&mut self, place: &Place, depth: u32, start: usize) {
@@ -495,6 +577,12 @@ impl Walker {
         });
     }
 
+    /// What one would give a friend who is infected so much: no big one if a small one will do.
+    pub fn cure_for(&self, infection: f32) -> Option<Extra> {
+        let order = if infection > DOSE { [Extra::Cure, Extra::Dose] } else { [Extra::Dose, Extra::Cure] };
+        order.into_iter().find(|e| self.has(*e) > 0)
+    }
+
     /// What E would do here.
     pub fn at_hand(&self, place: &Place, city: &City, others: &[(u8, Pose)]) -> Busy {
         let friend = others.iter().filter(|(_, p)| p.state == State::Down && !city.free).find(|(_, p)| place.reaches(self.at, p.at, REACH_METRES));
@@ -504,7 +592,12 @@ impl Walker {
         let near = |at: Vec2| at.distance(self.at);
         // (Walls are in the way of hands.)
         let reach = |at: Vec2, metres: f32| place.reaches(self.at, at, metres);
-        if self.cures > 0 && let Some(id) = city.bodies.iter().filter(|b| reach(b.at, REACH_METRES + 0.4)).find_map(|b| b.player) {
+        // (Who is nearly lost comes first; who was only scratched, after all there is to find here.)
+        let sick = |least: f32| others.iter().filter(|(id, p)| *id != self.id && !city.free && p.state == State::Up && p.infection >= least && self.cure_for(p.infection).is_some()).find(|(_, p)| reach(p.at, REACH_METRES)).map(|(id, _)| Busy::Cure(*id));
+        if let Some(cure) = sick(URGENT) {
+            return cure;
+        }
+        if self.cure_for(1.0).is_some() && let Some(id) = city.bodies.iter().filter(|b| reach(b.at, REACH_METRES + 0.4)).find_map(|b| b.player) {
             return Busy::Cure(id);
         }
         let rescue = city.job.task == Task::Rescue && !city.job.paid;
@@ -530,7 +623,7 @@ impl Walker {
             return Busy::Take(d.id);
         }
         let spot = place.spots.iter().enumerate().filter(|(i, s)| !city.is_open(*i) && self.perks.opens(s.find.lock()) && reach(s.at, REACH_METRES + 0.5)).min_by(|a, b| near(a.1.at).total_cmp(&near(b.1.at)));
-        spot.map_or(Busy::No, |(i, _)| Busy::Search(i as u16))
+        spot.map(|(i, _)| Busy::Search(i as u16)).or_else(|| sick(0.01)).unwrap_or(Busy::No)
     }
     /// Something in reach that stays shut for who has not learnt to open it.
     pub fn locked_out(&self, place: &Place, city: &City) -> Option<usize> {
@@ -615,7 +708,6 @@ impl Walker {
             }
             return (fx, dids);
         }
-        self.gain((XP.0 + XP.1 * self.seconds / 60.0) * dt);
         let level = self.level().0;
         if level > self.told_level {
             self.told_level = level;
@@ -669,7 +761,7 @@ impl Walker {
             *left = left.filter(|at| at.distance(self.at) < LEFT_METRES);
         }
         // What lies on the ground and weighs nothing is just picked up.
-        if self.waits < 0.0 && let Some(d) = city.drops.iter().find(|d| place.reaches(self.at, d.at, 1.2) && match d.loot { Loot::Ammo => true, Loot::Medkit => self.takes(Extra::Medkit), Loot::Key => self.takes(Extra::Key), Loot::Cure => self.takes(Extra::Cure), _ => false }) {
+        if self.waits < 0.0 && let Some(d) = city.drops.iter().find(|d| place.reaches(self.at, d.at, 1.2) && (d.loot == Loot::Ammo || Extra::ALL.iter().any(|e| e.loot() == d.loot && self.takes(*e)))) {
             self.waits = 0.4;
             dids.push(Did::Take(d.id));
         }
@@ -678,7 +770,7 @@ impl Walker {
         // (With nothing chosen yet, dropping only chooses: so nobody loses a key by mistake.)
         let blind = hands.lay && self.marked.is_none() && self.bags.is_empty();
         if hands.pick != 0 || blind {
-            let extras: Vec<Extra> = [Extra::Key, Extra::Medkit, Extra::Cure].into_iter().filter(|e| self.has(*e) > 0).collect();
+            let extras: Vec<Extra> = Extra::ORDER.into_iter().filter(|e| self.has(*e) > 0).collect();
             let (bags, many) = (self.bags.len(), self.bags.len() + extras.len());
             let now = self.marked.and_then(|m| extras.iter().position(|e| *e == m)).map(|i| i + bags).or((bags > 0).then(|| self.chosen()));
             if many > 0 {
@@ -690,11 +782,7 @@ impl Walker {
         }
         let hands = &Hands { lay: hands.lay && !blind, ..*hands };
         if hands.lay && let Some(extra) = self.marked {
-            match extra {
-                Extra::Medkit => self.medkits -= 1,
-                Extra::Cure => self.cures -= 1,
-                Extra::Key => self.keys -= 1,
-            }
+            *self.count(extra) -= 1;
             self.left[extra as usize] = Some(self.at);
             self.marked = self.marked.filter(|m| self.has(*m) > 0);
             dids.push(Did::Lay(vec![extra.loot()]));
@@ -745,12 +833,15 @@ impl Walker {
             fx.push(Fx::Locked);
         }
         // (A pad has no button left for cures: the one for medkits takes them, if that is meant or needed more.)
-        let instead = self.marked == Some(Extra::Cure) || self.infection >= WORTH_A_CURE && (self.medkits == 0 || self.health >= self.perks.health);
-        let cure = (hands.cure || hands.heal && instead) && self.cures > 0 && self.infection > 0.0;
-        if cure && matches!(self.busy, Busy::No | Busy::Reload | Busy::Leave) {
-            (self.busy, self.done) = (Busy::Inject, 0.0);
-        } else if hands.heal && self.medkits > 0 && self.health < self.perks.health && matches!(self.busy, Busy::No | Busy::Reload | Busy::Leave) {
-            (self.busy, self.done) = (Busy::Heal, 0.0);
+        let instead = matches!(self.marked, Some(Extra::Cure | Extra::Dose)) || self.infection >= WORTH_A_CURE && (self.medkits + self.bandages == 0 || self.health >= self.perks.health);
+        let cure = self.best(false).filter(|_| hands.cure || hands.heal && instead);
+        let wants = hands.take.or(cure).or_else(|| self.best(true).filter(|_| hands.heal));
+        if let Some(extra) = wants && matches!(self.busy, Busy::No | Busy::Reload | Busy::Leave) {
+            if self.useless(extra).is_some() {
+                fx.push(Fx::Useless(extra));
+            } else {
+                (self.busy, self.done, self.taking) = (if extra.heals() { Busy::Heal } else { Busy::Inject }, 0.0, extra);
+            }
         }
         let seconds = match self.busy {
             Busy::No => return,
@@ -783,7 +874,7 @@ impl Walker {
                     self.busy = Busy::No;
                     return;
                 }
-                if self.busy == Busy::Inject { CURE_SECONDS } else { MEDKIT_SECONDS / self.perks.heal }
+                self.taking.seconds(&self.perks)
             }
             Busy::Reload => self.arm().stats().reload_seconds * self.perks.reload,
             Busy::Leave => {
@@ -806,13 +897,21 @@ impl Walker {
             return;
         }
         match std::mem::replace(&mut self.busy, Busy::No) {
-            Busy::Search(spot) => dids.push(Did::Open(spot)),
+            Busy::Search(spot) => {
+                let xp = self.gain(if place.spots[spot as usize].find.lock().is_some() { LOCK_XP } else { SEARCH_XP });
+                fx.push(Fx::Xp(xp));
+                dids.push(Did::Open(spot));
+            }
             Busy::Take(drop) => {
                 self.swaps = self.bags.len() >= self.perks.bags;
                 dids.push(Did::Take(drop));
             }
             Busy::Job(site) => dids.push(Did::Job(site)),
-            Busy::Drill => dids.push(Did::Breach),
+            Busy::Drill => {
+                let xp = self.gain(VAULT_XP);
+                fx.push(Fx::Xp(xp));
+                dids.push(Did::Breach);
+            }
             Busy::Kick(door) => dids.push(Did::Kick(door)),
             Busy::Enter => {
                 self.outside = Some(self.at);
@@ -824,21 +923,29 @@ impl Walker {
             Busy::Exit => self.come_out(fx),
             Busy::Raise(friend) => {
                 dids.push(Did::Raise(friend));
-                self.gain(40.0);
+                let xp = self.gain(RAISE_XP);
+                fx.push(Fx::Xp(xp));
             }
             Busy::Cure(friend) => {
-                self.cures = self.cures.saturating_sub(1);
-                dids.push(Did::Cures(friend));
-                self.gain(60.0);
+                let infection = others.iter().find(|(id, p)| *id == friend && p.state == State::Up).map_or(1.0, |(_, p)| p.infection);
+                let extra = self.cure_for(infection).unwrap_or(Extra::Cure);
+                *self.count(extra) = self.has(extra).saturating_sub(1);
+                dids.push(Did::Cures(friend, extra == Extra::Dose));
+                let xp = self.gain(CURE_XP);
+                fx.push(Fx::Xp(xp));
                 fx.push(Fx::Cures);
             }
             Busy::Inject => {
-                (self.cures, self.infection) = (self.cures.saturating_sub(1), 0.0);
-                fx.push(Fx::Cleansed);
+                let extra = self.taking;
+                *self.count(extra) = self.has(extra).saturating_sub(1);
+                // (Less than a percent is nothing any more.)
+                self.infection = if extra == Extra::Dose && self.infection - DOSE > 0.01 { self.infection - DOSE } else { 0.0 };
+                fx.push(if self.infection > 0.0 { Fx::Eased } else { Fx::Cleansed });
             }
             Busy::Heal => {
-                self.medkits -= 1;
-                self.health = (self.health + MEDKIT).min(self.perks.health);
+                let extra = self.taking;
+                *self.count(extra) = self.has(extra).saturating_sub(1);
+                self.health = (self.health + if extra == Extra::Bandage { BANDAGE } else { MEDKIT }).min(self.perks.health);
                 fx.push(Fx::Healed);
             }
             Busy::Reload => {
@@ -950,10 +1057,10 @@ impl Walker {
         }
     }
 
-    /// Themselves again, after a cure.
-    fn back(&mut self, fx: &mut Vec<Fx>) {
+    /// Themselves again, after a cure. A small one leaves some of it in them.
+    fn back(&mut self, small: bool, fx: &mut Vec<Fx>) {
         (self.state, self.health, self.since_hurt, self.by) = (State::Up, self.health.max(self.perks.health * 0.5), 0.0, None);
-        self.infection = 0.0;
+        self.infection = if small { 1.0 - DOSE } else { 0.0 };
         fx.push(Fx::Cured);
     }
 
@@ -990,7 +1097,7 @@ impl Walker {
                     } else if turns && self.cures > 0 {
                         // Nobody else is there to do it: with the last strength, into one's own arm.
                         self.cures -= 1;
-                        self.back(&mut fx);
+                        self.back(false, &mut fx);
                     } else if helped {
                         (self.state, self.bleeds, self.busy) = (State::Down, BLEEDS_SECONDS, Busy::No);
                         fx.push(Fx::Falls);
@@ -1023,15 +1130,28 @@ impl Walker {
                     fx.push(Fx::Asks);
                 }
             }
-            News::Cured(id, at) if *id == self.id && self.state == State::Turned => {
+            News::Cured(id, at, small) if *id == self.id && self.state == State::Turned => {
                 self.at = *at;
-                self.back(&mut fx);
+                self.back(*small, &mut fx);
+            }
+            News::Eased(id, small) if *id == self.id && self.state == State::Up => {
+                self.infection = if *small && self.infection - DOSE > 0.01 { self.infection - DOSE } else { 0.0 };
+                fx.push(if self.infection > 0.0 { Fx::Eased } else { Fx::Cleansed });
+            }
+            News::Nest(_, 0) if self.state != State::Gone => {
+                let xp = self.gain(NESTS_XP);
+                fx.push(Fx::Xp(xp));
             }
             News::Raised(id) if *id == self.id && self.state == State::Down => {
                 (self.state, self.health, self.since_hurt) = (State::Up, self.perks.health * 0.4, 0.0);
                 fx.push(Fx::Raised);
             }
             News::Opened { by: Some(by), loot, .. } | News::Took { by, loot, .. } if *by == self.id => {
+                // (Not for one that was lying around: it would pay each time it is put down and taken again.)
+                if let (News::Opened { .. }, Loot::Bag(rarity)) = (news, loot) {
+                    let xp = self.gain(BAG_XP * (1 + *rarity as usize) as f32);
+                    fx.push(Fx::Xp(xp));
+                }
                 match loot {
                     Loot::Nothing => {}
                     Loot::Ammo => self.feed(),
@@ -1041,6 +1161,10 @@ impl Walker {
                     Loot::Cure => dids.push(Did::Lay(vec![Loot::Cure])),
                     Loot::Medkit if self.medkits < MOST_MEDKITS => self.medkits += 1,
                     Loot::Medkit => dids.push(Did::Lay(vec![Loot::Medkit])),
+                    Loot::Bandage if self.bandages < MOST_BANDAGES => self.bandages += 1,
+                    Loot::Bandage => dids.push(Did::Lay(vec![Loot::Bandage])),
+                    Loot::Dose if self.doses < MOST_DOSES && self.state == State::Up => self.doses += 1,
+                    Loot::Dose => dids.push(Did::Lay(vec![Loot::Dose])),
                     Loot::Goods(xp) => {
                         self.gain(*xp as f32);
                         self.cash += crate::city::cash(*xp, self.depth);

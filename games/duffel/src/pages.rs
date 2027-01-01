@@ -148,27 +148,42 @@ fn waiting(kit: &Kit) -> String {
     }
 }
 
+/// What a city is about, in as few words as will do.
+const THE_CITY: [&str; 5] = [
+    "DO THE JOB, OR FIND A VAN KEY WHILE YOU SEARCH. VANS LEAD ON OR HOME, SEWERS ONLY HOME.",
+    "THE KINGPIN HOLDS EVERY FIFTH DISTRICT. FURTHER IN: WORSE GANGS, BETTER LOOT.",
+    "XP COMES FROM FIGHTING, SEARCHING AND JOBS. THE VAULT ALWAYS HOLDS RARE BAGS OR BETTER.",
+    "IN AN OUTBREAK, DESTROY EVERY NEST: THE LAST ONE LEAVES LEGENDARY BAGS. CURES WORK ON YOU AND ON FRIENDS.",
+    "IF YOU DIE YOU KEEP YOUR XP, AND LOSE YOUR BAGS, CASH AND BAG GUNS.",
+];
+
+fn the_city() -> Vec<Line> {
+    let mut lines = vec![gap(), big("THE CITY", 20.0, accent())];
+    lines.extend(THE_CITY.iter().flat_map(|words| [line(*words).size(14.0), gap()]));
+    lines.pop();
+    lines
+}
+
+/// How this raid goes, for the pause menu.
+pub fn raid(world: &World) -> Vec<Line> {
+    let r = world.resource::<crate::round::Round>();
+    let left = (crate::city::LOCKDOWN_SECONDS - r.city.time).max(0.0) as u32;
+    let mut lines = vec![
+        big(format!("DISTRICT {}: {}", r.city.depth, r.place.quarter.name()), 20.0, accent()),
+        line(r.city.job.words(r.city.depth)),
+        pair("TIME LEFT", format!("{}:{:02}", left / 60, left % 60)),
+        pair("STASH BAGS", format!("{} OF {}", r.me.bags.len(), r.me.perks.bags)),
+        pair("VAN KEYS", r.me.keys.to_string()),
+        pair("CASH", format!("${}", r.me.cash)),
+        pair("XP THIS RAID", r.me.xp().to_string()),
+    ];
+    lines.extend(the_city());
+    lines
+}
+
 pub fn brief(world: &World) -> Vec<Line> {
     let mut lines = wearing(world.resource::<Kit>());
-    lines.extend([
-        gap(),
-        big("THE CITY", 20.0, accent()),
-        line(format!("THE GOAL: FIVE DISTRICTS IN, THE KINGPIN RUNS IT ALL. GET THERE AND TAKE THEM OUT. DEEPEST SO FAR: DISTRICT {}.", world.resource::<Profile>().get("deepest").max(1))),
-        gap(),
-        line("EACH DISTRICT HAS A JOB. IT PAYS WITH A GOOD STASH BAG AND A VAN KEY. A KEY MAY ALSO TURN UP WHILE YOU SEARCH."),
-        gap(),
-        line("WITH A KEY, A VAN TAKES YOU TO THE NEXT DISTRICT OR HOME, AS YOU LIKE. FURTHER IN: WORSE GANGS, BETTER LOOT, AND A ROAD TO FIGHT THROUGH. EITHER WAY ALL YOUR STASH BAGS GO TO THE HIDEOUT, AND ARE SAFE. A SEWER ONLY LEADS HOME, AND WANTS NO KEY."),
-        gap(),
-        line("THE GUARDED VAULT ALWAYS HOLDS RARE BAGS OR BETTER. CUT ITS DOOR OPEN, OR BLOW IT OPEN."),
-        gap(),
-        line("GUN CASES, SAFES AND CASH MACHINES ARE LOCKED: EACH NEEDS ITS OWN SKILL, AND IS WORTH IT."),
-        gap(),
-        line("SOME DISTRICTS BELONG TO THE DEAD. THEY CRAWL OUT OF NESTS INSIDE HOUSES (N ON THE MAP), UNTIL YOU GO IN AND DESTROY THOSE. EACH BITE RAISES YOUR INFECTION, AND ONLY A CURE TAKES IT AWAY. AT 100% YOU TURN INTO ONE OF THEM. KNOCK A TURNED FRIEND DOWN AND GIVE THEM A CURE: THEY RETURN WITH ALL THEY HAD."),
-        gap(),
-        line("IF YOU DIE YOU KEEP YOUR XP, BUT LOSE YOUR BAGS, YOUR CASH AND ALL THAT CAME OUT OF ONE AND WAS IN YOUR HANDS. EACH DISTRICT IS CLOSED AFTER 15 MINUTES."),
-        gap(),
-        line("GUNS AND PARTS FROM BAGS LAST FOR A NUMBER OF EXTRACTS: COMMON 6, UNCOMMON 5, RARE 4, LEGENDARY 3, GOLD EXOTIC 2. DRIVING ON TO THE NEXT DISTRICT DOES NOT COUNT."),
-    ]);
+    lines.extend(the_city());
     if world.resource::<Room>().online() {
         lines.extend([gap(), line(if world.resource::<Rules>().free { "EVERYONE FOR THEMSELVES: YOU START APART, AND YOU CAN SHOOT EACH OTHER." } else { "TOGETHER: WHO GOES DOWN CAN BE HELPED UP AGAIN BY A FRIEND." })]);
     }

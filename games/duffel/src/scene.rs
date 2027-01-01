@@ -7,13 +7,14 @@
 //! In the house with the hostage it is the same world out of one's own eyes: see `by_eye`.
 
 use crate::{
-    art::{self, GUN_HIGH, KERB, LAMP, up},
-    city::{Body, Kind as Who_, Loot, Mood, News},
+    art::{self, GUN_HIGH, KERB, up},
+    city::{Body, HANDS_UP_SECONDS, Kind as Who_, Loot, Mood, News, Shout},
     items::{Arm, Load, Rarity, What, gun},
     job::{STREET_DOOR, Task},
     kit::Kit,
     pages::{BAGS, RESULT},
     place::{EXIT_METRES, Find, Kind, Place, TILE, Tile, Trade, Way},
+    quarter::Quarter,
     round::{Round, VIEW_METRES},
     shots::{EYE_METRES, Hit, Shot, Who, ahead},
     walker::{Busy, Fx, Pose, State},
@@ -48,6 +49,8 @@ const BLOOD: Vec3 = Vec3::new(0.16, 0.012, 0.01);
 pub const WAY_OUT: Vec3 = Vec3::new(0.25, 1.0, 0.55);
 pub const NEXT_ONE: Vec3 = Vec3::new(0.30, 0.62, 1.0);
 pub const CURE: Vec3 = Vec3::new(0.25, 1.0, 0.85);
+/// How much smaller the small medkit and the small cure are.
+const SMALL_MEDICINE: f32 = 0.62;
 /// Where the dead crawl out of.
 pub const NEST: Vec3 = Vec3::new(1.0, 0.16, 0.42);
 pub const WORK: Vec3 = Vec3::new(1.0, 0.50, 0.14);
@@ -55,8 +58,8 @@ pub const WORK: Vec3 = Vec3::new(1.0, 0.50, 0.14);
 /// What is over one's head: it changes what light there is.
 #[derive(Clone, Copy, PartialEq)]
 enum Sky {
-    Dusk,
-    Sick,
+    Dusk(Quarter),
+    Sick(Quarter),
     House,
     /// Down in the sewer, or in the hideout.
     Under,
@@ -92,6 +95,8 @@ pub struct Scene {
     lifted: Vec<f32>,
     /// By body: how much of it is seen, 0..1.
     seen: HashMap<u16, f32>,
+    /// By looter: how long their hands are still up.
+    hands_up: HashMap<u16, f32>,
     flashes: Vec<Flash>,
     pub shake: f32,
     focus: Option<Vec2>,
@@ -113,12 +118,18 @@ fn evening(d: Vec3) -> Vec3 {
 }
 
 /// Over the dead hangs something green.
-fn sick_air() -> Air {
-    let sky = |d: Vec3| evening(d) * Vec3::new(0.55, 0.80, 0.50);
-    Air { name: "outbreak".into(), sky: Arc::new(sky), sun: Vec3::new(0.78, 0.92, 0.46), lux: 3_600.0, fill: 9.0, fog: Vec3::new(0.075, 0.115, 0.060), fog_far: 130.0, ..air() }
+fn sick_air(quarter: Quarter) -> Air {
+    /// So much is left of the evening this quarter has otherwise.
+    const OWN: f32 = 0.45;
+    let m = quarter.mood();
+    let sick = move |green: Vec3, own: Vec3| green.lerp(own, OWN);
+    let tint = sick(Vec3::new(0.50, 0.82, 0.42), m.sky * 0.8);
+    Air { name: format!("outbreak, {}", m.name), sky: Arc::new(move |d: Vec3| evening(d) * tint), sun: sick(Vec3::new(0.70, 0.95, 0.38), m.sun), lux: 3_600.0, fill: 9.0, fog: sick(Vec3::new(0.065, 0.125, 0.045), m.fog), fog_far: 130.0, ..air(quarter) }
 }
-fn air() -> Air {
-    Air { name: "dusk".into(), sky: Arc::new(evening), sun_from: SUN, sun: Vec3::new(1.0, 0.62, 0.42), lux: 5_500.0, fill: 11.0, fog: Vec3::new(0.10, 0.08, 0.15), fog_far: 210.0, shadow_far: 60.0 }
+/// Every quarter has an evening of its own.
+fn air(quarter: Quarter) -> Air {
+    let m = quarter.mood();
+    Air { name: m.name.into(), sky: Arc::new(move |d: Vec3| evening(d) * m.sky), sun_from: SUN, sun: m.sun, lux: m.lux, fill: m.fill, fog: m.fog, fog_far: m.fog_far, shadow_far: 60.0 }
 }
 
 /// In the house there is no evening: what light there is comes from its lamps.
@@ -254,10 +265,17 @@ pub fn person(easel: &mut Easel, ground: f32, d: &Dress, f: &Figure) {
     if let Some(tint) = d.scarf {
         put("scarf", upper, tint);
     }
-    // What is carried home, across the back.
-    for i in 0..f.bags.min(4) {
-        let at = Transform::from_xyz(0.0, 0.88 + 0.27 * (i % 2) as f32, -0.36 - 0.30 * (i / 2) as f32).with_rotation(Quat::from_rotation_x(-0.2)).with_scale(Vec3::splat(0.82));
+    // What is carried home: all in one duffel bag, slung across the back. The more is in it, the fatter it is.
+    if f.bags > 0 {
+        let full = ((f.bags - 1) as f32 / (BULGES - 1) as f32).min(1.0);
+        let (long, thick) = (0.80 + 0.22 * full, 0.56 + 0.52 * full);
+        const SLANT: f32 = 0.62;
+        let turn = Quat::from_rotation_z(SLANT) * Quat::from_rotation_x(-1.15);
+        // (Its middle; its shape stands on the ground.)
+        let middle = Vec3::new(0.0, 1.10, -0.13 - DUFFEL_RADIUS * thick);
+        let at = Transform::from_translation(middle - turn * Vec3::Y * DUFFEL_RADIUS * thick).with_rotation(turn).with_scale(Vec3::new(long, thick, thick));
         put("duffel", upper * at, Vec3::new(0.16, 0.17, 0.12));
+        put("strap", upper * Transform::from_xyz(0.0, 1.17, 0.0).with_rotation(Quat::from_rotation_z(SLANT + FRAC_PI_2)).with_scale(Vec3::new(1.0, 1.0, 0.60)), Vec3::new(0.07, 0.07, 0.055));
     }
     let shoulders = [Vec3::new(-0.29, 1.24, 0.0), Vec3::new(0.29, 1.24, 0.0)];
     let hands = match (f.stance, f.arm) {
@@ -296,6 +314,10 @@ fn near(focus: Vec2, at: Vec2, more: f32) -> bool {
     d.x < NEAR.x + more && d.y < NEAR.y + more
 }
 
+/// With so many stash bags in it the bag on somebody's back is as fat as it gets; and how thick its shape is.
+const BULGES: usize = 6;
+const DUFFEL_RADIUS: f32 = 0.2;
+
 #[expect(clippy::too_many_arguments, reason = "a system asks for what it needs")]
 pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, shell: Res<Shell>, kit: Res<Kit>, mut easel: ResMut<Easel>, mut sparks: ResMut<Sparks>, mut hud: ResMut<Hud>, settings: Res<Settings>, time: Res<Time>) {
     let (s, easel, sparks) = (&mut *scene, &mut *easel, &mut *sparks);
@@ -322,7 +344,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         } else {
             art::city(easel, place);
             for (i, b) in place.buildings.iter().enumerate() {
-                easel.shape(format!("roof{i}"), art::roof(b));
+                easel.shape(format!("roof{i}"), art::roof(b, place.quarter));
             }
         }
         // (Through the door: it was dark a moment before, and light comes back slowly.)
@@ -352,17 +374,18 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     }
     let sky = match homeward {
         Some((way, t)) if !crate::home::is_outdoors(way, t) => Sky::Under,
-        Some(_) => Sky::Dusk,
+        Some(_) => Sky::Dusk(r.place.quarter),
         None if den.is_some() || shell.page() == Some(Page::Game(BAGS)) => Sky::Under,
         None if indoors => Sky::House,
-        None if r.city.outbreak() => Sky::Sick,
-        None => Sky::Dusk,
+        None if r.city.outbreak() => Sky::Sick(r.place.quarter),
+        None => Sky::Dusk(r.place.quarter),
     };
     if s.sky != Some(sky) {
         s.sky = Some(sky);
-        easel.air = Some(match sky { Sky::Dusk => air(), Sky::Sick => sick_air(), Sky::House => house_air(), Sky::Under => under_air() });
+        easel.air = Some(match sky { Sky::Dusk(quarter) => air(quarter), Sky::Sick(quarter) => sick_air(quarter), Sky::House => house_air(), Sky::Under => under_air() });
     }
-    s.dark = (s.dark - dt * 1.7).max(0.0);
+    // (Every quarter has a sky of its own, and it takes a moment to make: nobody has to watch that.)
+    s.dark = if easel.sky_ready() { (s.dark - dt * 1.7).max(0.0) } else { 1.0 };
     let going = if room.playing() && matches!(r.me.busy, Busy::Enter | Busy::Exit) { r.me.done } else { 0.0 };
     easel.dim = 1.0 - s.dark.max(going).clamp(0.0, 1.0).powi(2);
     easel.wider = 0.0;
@@ -448,7 +471,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         if *lifted > 0.05 {
             for lamp in &b.lamps {
                 easel.lamp(up(*lamp, 2.6), light.lerp(Vec3::ONE, 0.25), 520.0 * *lifted, 11.0);
-                easel.put_light("cube", Transform::from_translation(up(*lamp, 2.95)).with_scale(Vec3::new(1.2, 0.04, 0.16)), Paint::Light(light * 1.4 * *lifted));
+                // (Only its light: the lamp itself hangs on the ceiling one looks through.)
             }
         } else if b.trade != Trade::Tower && near(focus, b.door, 0.0) {
             easel.lamp(up(b.door + b.front * 1.1, 2.1), light, 260.0, 7.5);
@@ -460,7 +483,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
                 let out = ahead(p.yaw) * -1.2;
                 // (A few are broken.)
                 let flicker = if p.dice.is_multiple_of(9) && (now * 13.0 + p.dice as f32).sin() * (now * 5.3).sin() > 0.35 { 0.25 } else { 1.0 };
-                easel.lamp(up(p.at + out, 4.0), LAMP, 430.0 * flicker, 10.5);
+                easel.lamp(up(p.at + out, 4.0), place.quarter.lamp(), 430.0 * flicker, 10.5);
             }
             Kind::Fountain => {
                 for i in 0..2 {
@@ -470,7 +493,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
                 }
             }
             Kind::CashMachine => easel.lamp(up(p.at + ahead(p.yaw) * 0.9, 1.5), Vec3::new(0.25, 0.95, 0.85), 130.0, 4.0),
-            Kind::Kiosk => easel.lamp(up(p.at + ahead(p.yaw) * 1.2, 2.0), LAMP, 200.0, 6.0),
+            Kind::Kiosk => easel.lamp(up(p.at + ahead(p.yaw) * 1.2, 2.0), place.quarter.lamp(), 200.0, 6.0),
             _ => {}
         }
     }
@@ -501,10 +524,11 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         match d.loot {
             Loot::Bag(rarity) => bag(easel, at, d.id as f32, rarity.color() * 0.45 + 0.02, Some(rarity), pulse),
             Loot::Ammo => easel.put("ammo", Transform::from_translation(at).with_rotation(Quat::from_rotation_y(d.id as f32)), Paint::Own),
-            Loot::Medkit => easel.put("medkit", Transform::from_translation(at).with_rotation(Quat::from_rotation_y(d.id as f32)), Paint::Own),
-            Loot::Cure => {
-                easel.put("cure", Transform::from_translation(at).with_rotation(Quat::from_rotation_y(d.id as f32)).with_scale(Vec3::splat(1.25)), Paint::Own);
-                easel.lamp(at + Vec3::Y * 0.9, CURE, 120.0 + 70.0 * pulse, 4.0);
+            Loot::Medkit | Loot::Bandage => easel.put("medkit", Transform::from_translation(at).with_rotation(Quat::from_rotation_y(d.id as f32)).with_scale(Vec3::splat(if d.loot == Loot::Medkit { 1.0 } else { SMALL_MEDICINE })), Paint::Own),
+            Loot::Cure | Loot::Dose => {
+                let size = if d.loot == Loot::Cure { 1.0 } else { SMALL_MEDICINE };
+                easel.put("cure", Transform::from_translation(at).with_rotation(Quat::from_rotation_y(d.id as f32)).with_scale(Vec3::splat(1.25 * size)), Paint::Own);
+                easel.lamp(at + Vec3::Y * 0.9, CURE, (120.0 + 70.0 * pulse) * size, 4.0);
             }
             Loot::Key => {
                 easel.put("key", Transform::from_translation(at + Vec3::Y * (0.75 + 0.12 * pulse)).with_rotation(Quat::from_rotation_y(now * 1.6) * Quat::from_rotation_x(0.6)).with_scale(Vec3::splat(1.8)), Paint::Own);
@@ -607,6 +631,17 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
 
     // ---- Everybody ------------------------------------------------------------------------------
     let eyes = if playing { Some(me.at) } else { friend.map(|_| watched) };
+    for news in &r.news {
+        match news {
+            News::Says(id, Shout::Peace) => drop(s.hands_up.insert(*id, HANDS_UP_SECONDS)),
+            News::Says(id, Shout::Bags) => drop(s.hands_up.remove(id)),
+            _ => {}
+        }
+    }
+    s.hands_up.retain(|_, left| {
+        *left -= dt;
+        *left > 0.0
+    });
     s.seen.retain(|id, _| r.city.bodies.iter().any(|b| b.id == *id));
     for b in r.city.nests().filter(|b| near(focus, b.at, 12.0)) {
         nest(easel, sparks, place, b, now, dt);
@@ -622,11 +657,13 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         let stance = match b.mood {
             Mood::Dead => Stance::Lies,
             _ if b.kind.is_dead() => Stance::Reaches,
+            // (Hands up: they mean no harm.)
+            _ if s.hands_up.contains_key(&b.id) => Stance::Scared,
             Mood::Searches => Stance::Bent,
             Mood::Flees => Stance::Scared,
             _ => Stance::Stands,
         };
-        let arm = (b.kind != Who_::Folk && !b.kind.is_dead()).then_some(b.arm);
+        let arm = (b.kind != Who_::Folk && !b.kind.is_dead() && stance != Stance::Scared).then_some(b.arm);
         // (A friend is still to be known by their color.)
         let mut worn = dress(b);
         if let Some(id) = b.player {
@@ -737,7 +774,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
                 sparks.puff(up(*at, 1.2), BLOOD, 3, 0.2);
                 sparks.spray(up(*at, 1.2), Vec3::Y, BLOOD * 3.0, 6, 3.0, 0.9);
             }
-            News::Cured(_, at) => {
+            News::Cured(_, at, _) => {
                 sparks.hoop(up(*at, 0.3), Vec3::Y, CURE * 1.5, 2.6, 0.8);
                 sparks.burst(up(*at, 1.2), CURE, 24, 5.0);
             }
@@ -787,7 +824,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
             }
             Fx::Turned => hud.flash(Vec3::new(0.35, 0.9, 0.10), 0.35),
             Fx::Infected(_) => hud.flash(Vec3::new(0.45, 0.8, 0.10), 0.22),
-            Fx::Healed | Fx::Raised | Fx::Cured | Fx::Cleansed => sparks.hoop(up(me.at, 0.3), Vec3::Y, Vec3::new(0.3, 1.0, 0.5), 1.6, 0.5),
+            Fx::Healed | Fx::Raised | Fx::Cured | Fx::Cleansed | Fx::Eased => sparks.hoop(up(me.at, 0.3), Vec3::Y, Vec3::new(0.3, 1.0, 0.5), 1.6, 0.5),
             _ => {}
         }
     }

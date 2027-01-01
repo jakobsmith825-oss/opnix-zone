@@ -398,7 +398,7 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Hud>().add_systems(PreUpdate, wipe).add_systems(PostUpdate, show.before(bevy::ui::UiSystems::Prepare));
+        app.init_resource::<Hud>().add_systems(PreUpdate, (crate::ui::scale, wipe).chain()).add_systems(PostUpdate, show.before(bevy::ui::UiSystems::Prepare));
     }
 }
 

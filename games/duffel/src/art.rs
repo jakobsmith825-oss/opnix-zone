@@ -6,6 +6,7 @@ use crate::{
     house::Use,
     items::{GUNS, gun},
     place::{Building, Find, Kind, Place, Prop, TILE, Tile, Trade, WALL_HIGH},
+    quarter::Quarter,
 };
 use oz_arcade::{
     easel::{Surface, around},
@@ -20,13 +21,11 @@ const FORT: Vec3 = Vec3::new(0.17, 0.20, 0.25);
 const DARK: Vec3 = Vec3::new(0.045, 0.045, 0.055);
 const STEEL: Vec3 = Vec3::new(0.32, 0.34, 0.37);
 const PAPER: Vec3 = Vec3::new(0.62, 0.60, 0.55);
-pub const LAMP: Vec3 = Vec3::new(1.0, 0.68, 0.34);
 /// What a pavement is higher than the road.
 pub const KERB: f32 = 0.10;
 /// What is on shelves.
 const GOODS: [Vec3; 8] = [Vec3::new(0.62, 0.10, 0.08), Vec3::new(0.85, 0.52, 0.08), Vec3::new(0.12, 0.35, 0.62), Vec3::new(0.12, 0.45, 0.20), Vec3::new(0.80, 0.74, 0.60), Vec3::new(0.45, 0.14, 0.42), Vec3::new(0.10, 0.45, 0.48), Vec3::new(0.75, 0.30, 0.34)];
 const CARS: [Vec3; 8] = [Vec3::new(0.42, 0.04, 0.035), Vec3::new(0.03, 0.10, 0.28), Vec3::new(0.50, 0.50, 0.52), Vec3::new(0.025, 0.028, 0.035), Vec3::new(0.05, 0.20, 0.13), Vec3::new(0.62, 0.40, 0.05), Vec3::new(0.55, 0.53, 0.47), Vec3::new(0.16, 0.22, 0.28)];
-const BRICKS: [Vec3; 6] = [Vec3::new(0.32, 0.13, 0.09), Vec3::new(0.40, 0.33, 0.24), Vec3::new(0.18, 0.22, 0.27), Vec3::new(0.36, 0.24, 0.17), Vec3::new(0.27, 0.28, 0.27), Vec3::new(0.21, 0.13, 0.15)];
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
@@ -108,6 +107,20 @@ fn floor_of(trade: Trade) -> (Surface, Vec3) {
 pub fn city(easel: &mut Easel, place: &Place) {
     easel.clear();
     let mut rng = Rng::new(place.seed);
+    let bricks = place.quarter.walls();
+    // (Cobbles in the old town, slabs at the docks; and greener where it is greener.)
+    let (road, road_tint) = match place.quarter {
+        Quarter::OldTown => (Surface::Cobble, v(0.165, 0.135, 0.12)),
+        Quarter::Docks => (Surface::Concrete, v(0.115, 0.13, 0.145)),
+        _ => (Surface::Asphalt, v(0.095, 0.10, 0.115)),
+    };
+    let walk = match place.quarter {
+        Quarter::OldTown => v(0.31, 0.25, 0.20),
+        Quarter::Docks => v(0.20, 0.22, 0.24),
+        Quarter::Market => v(0.34, 0.26, 0.24),
+        _ => v(0.27, 0.265, 0.27),
+    };
+    let turf = if place.quarter == Quarter::Gardens { v(0.13, 0.29, 0.075) } else { v(0.12, 0.24, 0.085) };
     // Which building a tile belongs to, once for all.
     let mut whose = vec![u16::MAX; (place.side * place.side) as usize];
     for (i, b) in place.buildings.iter().enumerate() {
@@ -123,10 +136,10 @@ pub fn city(easel: &mut Easel, place: &Place) {
         for x0 in (0..place.side).step_by(PIECE as usize) {
             let mut s = Sculpt::new();
             for (kind, surface, tint, high) in [
-                (Tile::Road, Surface::Asphalt, v(0.095, 0.10, 0.115), 0.0),
-                (Tile::Walk, Surface::Tiles, v(0.27, 0.265, 0.27), KERB),
+                (Tile::Road, road, road_tint, 0.0),
+                (Tile::Walk, Surface::Tiles, walk, KERB),
                 (Tile::Alley, Surface::Concrete, v(0.155, 0.15, 0.15), 0.04),
-                (Tile::Grass, Surface::Turf, v(0.12, 0.24, 0.085), KERB),
+                (Tile::Grass, Surface::Turf, turf, KERB),
                 (Tile::Square, Surface::Cobble, v(0.33, 0.29, 0.26), KERB),
             ] {
                 s.of(surface);
@@ -146,7 +159,7 @@ pub fn city(easel: &mut Easel, place: &Place) {
                     continue;
                 }
                 let vault = b.trade == Trade::Vault;
-                let tint = if vault { FORT } else { BRICKS[b.dice as usize % BRICKS.len()] };
+                let tint = if vault { FORT } else { bricks[b.dice as usize % bricks.len()] };
                 let kinds = if vault { [Surface::Panel; 4] } else { [Surface::Brick, Surface::Plaster, Surface::Concrete, Surface::Brick] };
                 for (x, y, w, h) in merged(place, x0, y0, |x, y| whose(x, y) == i as u16 && place.tile(x, y) == Tile::Wall) {
                     let (c, size) = metre(x, y, w, h);
@@ -377,7 +390,8 @@ fn beyond(easel: &mut Easel, place: &Place, rng: &mut Rng) {
                 continue;
             }
             let c = edge + out * (STREET_METRES + DEEP_METRES * 0.5) + side * (u + wide * 0.5);
-            let tint = BRICKS[rng.below(BRICKS.len())] * 0.7;
+            let bricks = place.quarter.walls();
+            let tint = bricks[rng.below(bricks.len())] * 0.7;
             let mut s = Sculpt::new();
             let size = side.abs() * (wide - 1.6) + out.abs() * DEEP_METRES;
             s.of(Surface::Panel).block(up(c, high * 0.5), up(size, high), tint);
@@ -436,11 +450,12 @@ fn front(s: &mut Sculpt, b: &Building, rng: &mut Rng) {
 }
 
 /// The roof of a building, in its middle, on the ground.
-pub fn roof(b: &Building) -> Sculpt {
+pub fn roof(b: &Building, quarter: Quarter) -> Sculpt {
     let mut s = Sculpt::new();
     let mut rng = Rng::new(b.dice as u64);
     let size = b.lot.size();
-    let tint = if b.trade == Trade::Vault { FORT } else { BRICKS[b.dice as usize % BRICKS.len()] };
+    let bricks = quarter.walls();
+    let tint = if b.trade == Trade::Vault { FORT } else { bricks[b.dice as usize % bricks.len()] };
     let top = b.high + 0.08;
     if b.trade == Trade::Tower {
         s.of(Surface::Panel).block(v(0.0, b.high * 0.5, 0.0), up(size, b.high), tint * 0.8);
@@ -514,7 +529,7 @@ fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
     let mut rng = Rng::new(p.dice as u64 + 1);
     let inside = place.building(p.at);
     let base = if matches!(ground(place, (p.at.x / TILE) as i32, (p.at.y / TILE) as i32), Tile::Road) { 0.0 } else { KERB };
-    let light = inside.map_or(LAMP, |b| place.buildings[b].trade.light());
+    let light = inside.map_or(place.quarter.lamp(), |b| place.buildings[b].trade.light());
     s.at = Transform::from_translation(up(p.at, base)).with_rotation(Quat::from_rotation_y(p.yaw));
     let any = |rng: &mut Rng| GOODS[rng.below(GOODS.len())];
     match p.kind {
@@ -603,7 +618,7 @@ fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
             }
         }
         Kind::GunCase => {
-            s.of(Surface::Panel).block(v(0.0, 0.95, -0.2), v(2.0, 1.9, 0.5), v(0.10, 0.12, 0.10)).glow(0.8).block(v(0.0, 1.88, 0.02), v(1.8, 0.04, 0.05), LAMP);
+            s.of(Surface::Panel).block(v(0.0, 0.95, -0.2), v(2.0, 1.9, 0.5), v(0.10, 0.12, 0.10)).glow(0.8).block(v(0.0, 1.88, 0.02), v(1.8, 0.04, 0.05), place.quarter.lamp());
             for i in 0..6 {
                 s.metal(Surface::Grime).block(v(-0.75 + i as f32 * 0.3, 1.0, 0.1), v(0.07, 1.3, 0.09), DARK * 0.8);
             }
@@ -702,9 +717,9 @@ fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
         Kind::StreetLamp => {
             // (Its arm reaches over the road.)
             s.metal(Surface::Grime).rod(Vec3::ZERO, v(0.0, 4.2, 0.0), 0.07, 0.05, DARK).rod(v(0.0, 4.2, 0.0), v(0.0, 4.35, -1.1), 0.04, 0.04, DARK);
-            s.block(v(0.0, 4.36, -1.2), v(0.26, 0.10, 0.6), DARK).glow(9.0).block(v(0.0, 4.29, -1.2), v(0.2, 0.03, 0.5), LAMP).plain();
-            s.shaft(v(0.0, 4.2, -1.2), v(0.0, 0.2, -1.2), 0.15, 2.3, LAMP * 0.022);
-            s.pool(v(0.0, 0.03 - base, -1.6), Vec3::Y, Vec3::X * 4.2, 4.2, LAMP * 0.22);
+            s.block(v(0.0, 4.36, -1.2), v(0.26, 0.10, 0.6), DARK).glow(9.0).block(v(0.0, 4.29, -1.2), v(0.2, 0.03, 0.5), place.quarter.lamp()).plain();
+            s.shaft(v(0.0, 4.2, -1.2), v(0.0, 0.2, -1.2), 0.15, 2.3, place.quarter.lamp() * 0.022);
+            s.pool(v(0.0, 0.03 - base, -1.6), Vec3::Y, Vec3::X * 4.2, 4.2, place.quarter.lamp() * 0.22);
         }
         Kind::Bench => {
             for i in 0..3 {
@@ -729,8 +744,8 @@ fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
             for (x, z) in [(-1.15, -0.9), (1.15, -0.9), (-1.15, 1.1), (1.15, 1.1)] {
                 s.of(Surface::Grain).rod(v(x, 0.0, z), v(x, 2.3, z), 0.04, 0.04, WOOD * 0.6);
             }
-            s.glow(3.0).ball(v(0.0, 2.1, 0.9), Vec3::splat(0.10), LAMP).plain();
-            s.pool(v(0.0, 0.02, 1.4), Vec3::Y, Vec3::X * 2.6, 2.2, LAMP * 0.25);
+            s.glow(3.0).ball(v(0.0, 2.1, 0.9), Vec3::splat(0.10), place.quarter.lamp()).plain();
+            s.pool(v(0.0, 0.02, 1.4), Vec3::Y, Vec3::X * 2.6, 2.2, place.quarter.lamp() * 0.25);
         }
         Kind::BusStop => {
             s.of(Surface::Panel).block(v(0.0, 2.3, 0.0), v(3.5, 0.08, 1.4), STEEL * 0.6).block(v(0.0, 0.45, 0.2), v(2.4, 0.06, 0.4), STEEL);
@@ -807,6 +822,8 @@ pub fn shapes(easel: &mut Easel) {
         s.of(Surface::Grime).block(v(0.0, 0.402, 0.0), v(0.62, 0.012, 0.03), v(0.5, 0.45, 0.3));
         s.of(Surface::Fabric).ring(v(0.0, 0.37, 0.09), v(0.0, 0.3, 1.0), 0.13, 0.016, white * 0.35).ring(v(0.0, 0.37, -0.09), v(0.0, 0.3, -1.0), 0.13, 0.016, white * 0.35);
     });
+    // What holds it on a back: around the chest, from one shoulder to the other hip once it is turned.
+    add("strap", &|s| { s.of(Surface::Fabric).ring(Vec3::ZERO, Vec3::X, 0.33, 0.022, white); });
     add("ammo", &|s| { s.of(Surface::Chipped).block(v(0.0, 0.13, 0.0), v(0.42, 0.26, 0.26), v(0.12, 0.16, 0.08)).block(v(0.0, 0.27, 0.0), v(0.44, 0.03, 0.28), v(0.08, 0.10, 0.05)).glow(1.2).block(v(0.0, 0.287, 0.0), v(0.26, 0.01, 0.07), v(1.0, 0.72, 0.2)); });
     add("medkit", &|s| { s.of(Surface::Enamel).block(v(0.0, 0.11, 0.0), v(0.42, 0.22, 0.32), Vec3::splat(0.75)).glow(1.6).block(v(0.0, 0.225, 0.0), v(0.22, 0.015, 0.07), v(1.0, 0.08, 0.06)).block(v(0.0, 0.225, 0.0), v(0.07, 0.015, 0.22), v(1.0, 0.08, 0.06)); });
     add("pane", &|s| { s.block(v(0.0, 1.5, 0.0), v(0.03, 2.0, 0.5), white); });

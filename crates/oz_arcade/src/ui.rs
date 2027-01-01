@@ -226,6 +226,8 @@ pub fn overlay(mut commands: Commands) {
 }
 
 /// Everything is laid out for [`DRAWN_FOR`] and grows with the window.
+/// (Before the [`crate::hud::Hud`] is measured: laid out for the window as it was, it would be off the screen
+/// for a moment each time the window changes its size.)
 pub fn scale(windows: Query<&Window>, mut scale: ResMut<UiScale>) {
     let Ok(w) = windows.single() else { return };
     set_scale(&mut scale, fit(w, DRAWN_FOR));
