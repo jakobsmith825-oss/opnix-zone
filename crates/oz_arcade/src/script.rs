@@ -11,7 +11,7 @@ use bevy::{
         gamepad::{GamepadConnection, GamepadConnectionEvent, RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent},
         keyboard::{Key, KeyboardInput},
         ButtonState,
-        mouse::{AccumulatedMouseMotion, MouseButtonInput},
+        mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseButtonInput},
     },
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
@@ -167,6 +167,8 @@ fn step(world: &mut World, script: &mut Script) {
             clicked(world, b, ButtonState::Pressed);
             script.buttons.push((b, (number(2) * 30.0) as u32 + 2));
         }
+        // `scroll -1`: the wheel, one notch towards oneself.
+        "scroll" => world.resource_mut::<AccumulatedMouseScroll>().delta.y += number(1),
         "mouse" => {
             let to = Vec2::new(number(1), number(2));
             point(world, to);

@@ -41,7 +41,7 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
   everything. With nobody else there, a cure you carry saves you once.
 - **The vault** (gold on the map) is walled in and full of guards. Behind its steel door are three
   strongboxes that always hold a rare bag or better. Hold `E` for eight seconds, or use explosives.
-- **Drop things:** `X` marks a bag, a medkit, a cure or the van key, `G` puts it down for a friend.
+- **Drop things:** turn the mouse wheel (or press `X`) to choose a bag, the van key, a medkit or a cure; `G` drops it.
 - **Swap bags:** with no room left, hold `E` at a bag to swap it for the marked one, your poorest.
 - After 15 minutes a district is closed.
 - You earn XP for staying alive, for searching and for winning fights, and more if you get out. Each
@@ -87,7 +87,8 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 | Run | Shift | press left stick |
 | Reload, medkit | R, Q | west, east |
 | Next gun, or one of them | F, 1 2 3 | north |
-| Drop what is marked, mark another | G, X | d-pad left, right |
+| Choose a bag, the key, a medkit or a cure | mouse wheel (or X) | d-pad right |
+| Drop what is chosen | G | d-pad left |
 | At a van: go on, go home | E, H | south, press right stick |
 | Holster all guns, draw again | Z | LB |
 | Flashlight, in the house with the hostage | V | RB |

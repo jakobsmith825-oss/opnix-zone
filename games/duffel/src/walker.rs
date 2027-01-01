@@ -170,7 +170,8 @@ pub struct Hands {
     pub next: bool,
     /// Puts the chosen bag down; chooses another.
     pub lay: bool,
-    pub pick: bool,
+    /// So many things further, or back, among what can be dropped.
+    pub pick: i32,
     /// At a van: home, not onward.
     pub home: bool,
     /// All guns away, or out again.
@@ -653,17 +654,22 @@ impl Walker {
             self.waits = 0.4;
             dids.push(Did::Take(d.id));
         }
-        // One bag after the other, and then all else there is.
+        // One bag after the other, and then all else there is, as it stands on the screen from left to right.
         self.marked = self.marked.filter(|m| self.has(*m) > 0);
-        if hands.pick {
-            let extras: Vec<Extra> = Extra::ALL.into_iter().filter(|e| self.has(*e) > 0).collect();
-            let bags = self.bags.len();
+        // (With nothing chosen yet, dropping only chooses: so nobody loses a key by mistake.)
+        let blind = hands.lay && self.marked.is_none() && self.bags.is_empty();
+        if hands.pick != 0 || blind {
+            let extras: Vec<Extra> = [Extra::Key, Extra::Medkit, Extra::Cure].into_iter().filter(|e| self.has(*e) > 0).collect();
+            let (bags, many) = (self.bags.len(), self.bags.len() + extras.len());
             let now = self.marked.and_then(|m| extras.iter().position(|e| *e == m)).map(|i| i + bags).or((bags > 0).then(|| self.chosen()));
-            if let Some(next) = now.map_or(Some(0), |i| Some(i + 1)).filter(|_| bags + extras.len() > 0).map(|i| i % (bags + extras.len())) {
+            if many > 0 {
+                let step = hands.pick as i64;
+                let next = now.map_or(if step < 0 { -1 } else { 0 }, |i| i as i64 + step).rem_euclid(many as i64) as usize;
                 (self.picked, self.marked) = if next < bags { (Some(next), None) } else { (None, Some(extras[next - bags])) };
                 fx.push(Fx::Picks);
             }
         }
+        let hands = &Hands { lay: hands.lay && !blind, ..*hands };
         if hands.lay && let Some(extra) = self.marked {
             match extra {
                 Extra::Medkit => self.medkits -= 1,

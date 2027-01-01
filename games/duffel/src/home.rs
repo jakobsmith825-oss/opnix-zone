@@ -92,13 +92,12 @@ pub fn is_outdoors(way: Way, t: f32) -> bool {
     way == Way::Van && t < ROAD_SECONDS
 }
 
+/// The few words there are on the way: none on the road, nor on the ladder.
 pub fn words(way: Way, t: f32) -> &'static str {
-    match (way, t) {
-        (_, t) if t > arrives(way) + 1.0 => "HOME. NOBODY FOLLOWED YOU",
-        (Way::Van, t) if t < 2.4 => "OUT OF THERE",
-        (Way::Van, _) => "THIS ONE KEEPS GOING",
-        (_, t) if t < LADDER_SECONDS => "DOWN, AND OUT OF SIGHT",
-        _ => "UNDER THE CITY. DO NOT ASK ABOUT THE SMELL",
+    match way {
+        _ if t > arrives(way) + 1.0 => "HOME SWEET HOME",
+        Way::Sewer if t > LADDER_SECONDS && t < arrives(way) => "UNDER THE CITY. DON'T ASK ABOUT THE SMELL",
+        _ => "",
     }
 }
 

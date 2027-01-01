@@ -15,6 +15,7 @@ use crate::{
     shots::{Landed, Shot, Who, fly},
     walker::{Autopilot, Busy, Drive, End, Fx, Hands, Pose, State, Walker},
 };
+use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use oz_arcade::{controls::Menu, prelude::*};
 
 pub const FIRE: Do = Do::first(0);
@@ -189,7 +190,7 @@ pub const RECORDS: [&str; 6] = ["trips", "homes", "kills", "jobs", "deepest", "l
 fn hands(play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Place, city: &City, dt: f32) -> Hands {
     let step = Vec2::new(play.step.x, -play.step.y);
     let mut hands = Hands {
-        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK), home: play.hit(HOME), holster: play.hit(HOLSTER), light: play.hit(LIGHT),
+        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK) as i32, home: play.hit(HOME), holster: play.hit(HOLSTER), light: play.hit(LIGHT),
         draw: DRAW.iter().position(|d| play.hit(*d)), aim: Vec2::ZERO, point: None, pitch: None,
     };
     if me.outside.is_some() {
@@ -261,8 +262,23 @@ fn by_eye(hands: &mut Hands, play: &Play, menu: &Menu, settings: &Settings, me: 
     (hands.aim, hands.point, hands.pitch) = (Vec2::ZERO, Some(ahead * wall.min(floor).max(1.5)), Some(pitch));
 }
 
+/// How many things further the wheel was turned: towards oneself is on. `turned` keeps what is not a whole notch yet.
+fn notches(wheel: &AccumulatedMouseScroll, turned: &mut f32) -> i32 {
+    /// Touchpads count pixels.
+    const PIXELS_A_NOTCH: f32 = 60.0;
+    let by = -wheel.delta.y / if wheel.unit == MouseScrollUnit::Pixel { PIXELS_A_NOTCH } else { 1.0 };
+    if by * *turned < 0.0 {
+        *turned = 0.0;
+    }
+    *turned += by;
+    let whole = turned.trunc();
+    *turned -= whole;
+    whole as i32
+}
+
 #[expect(clippy::too_many_arguments, reason = "a system asks for what it needs")]
-pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit>, rules: Res<Rules>, shell: Option<ResMut<Shell>>, mut profile: ResMut<Profile>, play: Res<Play>, menu: Res<Menu>, settings: Res<Settings>, time: Res<Time>) {
+pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit>, rules: Res<Rules>, shell: Option<ResMut<Shell>>, mut profile: ResMut<Profile>, play: Res<Play>, menu: Res<Menu>, settings: Res<Settings>, time: Res<Time>, wheel: Option<Res<AccumulatedMouseScroll>>, mut turned: Local<f32>) {
+    let notches = wheel.filter(|_| shell.as_ref().is_none_or(|s| !s.busy())).map_or(0, |w| notches(&w, &mut turned));
     let r = &mut *round;
     r.fx.clear();
     r.landed.clear();
@@ -302,6 +318,9 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
         Some(bot) => bot.hands(&r.me, &r.place, &r.city, &r.others, dt),
         None => hands(&play, &menu, &settings, &r.me, &r.place, &r.city, time.delta_secs()),
     };
+    if r.bot.is_none() && !r.map {
+        hands.pick += notches;
+    }
     // (With the map open, what aims moves the cursor on it, and what fires puts a waypoint there. Legs go on.)
     if r.map && r.bot.is_none() {
         r.cursor = (r.cursor + chart::steps(&play, &menu, &settings, time.delta_secs()) * r.place.metres()).clamp(Vec2::ZERO, Vec2::splat(r.place.metres()));
@@ -599,7 +618,7 @@ mod tests {
         (0..12).for_each(|_| go(&mut me, &mut city, Hands { holds: true, ..default() }));
         assert_eq!(me.bags, [Rare, Legendary]);
         assert!(city.drops.len() == 1 && city.drops[0].loot == Loot::Bag(Common));
-        go(&mut me, &mut city, Hands { pick: true, ..default() });
+        go(&mut me, &mut city, Hands { pick: 1, ..default() });
         go(&mut me, &mut city, Hands { lay: true, ..default() });
         assert!(me.bags == [Rare] && city.drops.iter().any(|d| d.loot == Loot::Bag(Legendary)));
     }
@@ -690,6 +709,22 @@ mod tests {
         assert!((0..8).any(|_| a.go(Hands { fire: true, ..default() }).iter().any(|f| matches!(f, Fx::Fire(_)))));
     }
 
+    /// With empty bags the first press only chooses; and touchpads need some way for a step.
+    #[test]
+    fn nothing_is_dropped_by_mistake() {
+        let mut a = Alone::new(3, &Kit { keys: 1, ..default() });
+        a.go(Hands { lay: true, ..default() });
+        assert!(a.me.key && a.me.marked == Some(crate::walker::Extra::Key));
+        a.go(Hands { lay: true, ..default() });
+        assert!(!a.me.key);
+        let turn = |unit, y| AccumulatedMouseScroll { unit, delta: Vec2::new(0.0, y) };
+        let mut turned = 0.0;
+        assert_eq!(notches(&turn(MouseScrollUnit::Line, -1.0), &mut turned), 1);
+        assert_eq!(notches(&turn(MouseScrollUnit::Line, 2.0), &mut turned), -2);
+        let steps: i32 = (0..13).map(|_| notches(&turn(MouseScrollUnit::Pixel, -10.0), &mut turned)).sum();
+        assert_eq!(steps, 2);
+    }
+
     /// Medkits, cures and the key can be put down like bags, and do not jump back into the pocket.
     #[test]
     fn everything_can_be_put_down() {
@@ -699,12 +734,16 @@ mod tests {
         (a.me.cures, a.me.medkits) = (1, 2);
         let mut seen = Vec::new();
         for _ in 0..4 {
-            a.go(Hands { pick: true, ..default() });
+            a.go(Hands { pick: 1, ..default() });
             seen.push(a.me.marked);
         }
-        assert_eq!(seen, [Some(Extra::Medkit), Some(Extra::Cure), Some(Extra::Key), None]);
+        assert_eq!(seen, [Some(Extra::Key), Some(Extra::Medkit), Some(Extra::Cure), None]);
+        // And back again.
+        a.go(Hands { pick: -1, ..default() });
+        assert_eq!(a.me.marked, Some(Extra::Cure));
+        a.go(Hands { pick: 1, ..default() });
         for _ in 0..4 {
-            a.go(Hands { pick: true, ..default() });
+            a.go(Hands { pick: 1, ..default() });
             a.go(Hands { lay: true, ..default() });
         }
         // (A medkit, the cure, the other medkit, the key: after the last of a kind it begins anew.)

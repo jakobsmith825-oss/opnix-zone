@@ -24,6 +24,10 @@ const RED: Vec3 = Vec3::new(1.0, 0.30, 0.22);
 pub const GREEN: Vec3 = Vec3::new(0.35, 1.0, 0.60);
 pub const GOLD: Vec3 = Vec3::new(1.0, 0.78, 0.30);
 const HINT_SECONDS: f32 = 14.0;
+/// So long after a ride, when the name of the district is gone again, one reads what it brought home.
+const SENT_AFTER_SECONDS: f32 = 4.5;
+/// How long one reads what one just chose.
+const PICKS_SECONDS: f32 = 3.0;
 /// How long a hit is marked, and a hurt.
 const MARK_SECONDS: f32 = 0.16;
 const HURT_SECONDS: f32 = 0.9;
@@ -55,6 +59,10 @@ fn under_minimap(hud: &Hud, q: Vec2) -> bool {
 
 #[derive(Default)]
 pub struct Memo {
+    /// How long what was chosen is still named.
+    picks: f32,
+    /// After a ride between two districts: how long until one reads what it brought home.
+    rode: f32,
     mark: (f32, bool),
     hurt: Vec<(Vec2, f32)>,
     xp: (u32, f32),
@@ -137,16 +145,18 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         for (at, off) in [(At::Top, Vec2::ZERO), (At::Bottom, Vec2::new(0.0, -78.0))] {
             hud.plate(at, off - Vec2::X * 2_000.0, Vec2::new(4_000.0, 78.0), Vec3::ZERO, 1.0, 0.0);
         }
-        lean(hud, At::Bottom, Vec2::new(0.0, -52.0), 20.0, PALE, 0.95, ride::words(t), true, 0.5);
-        if r.sent_now > 0 {
-            lean(hud, At::Top, Vec2::new(0.0, 28.0), 18.0, GOLD, 0.95, sent(r.sent_now), true, 0.5);
-        }
+        m.rode = SENT_AFTER_SECONDS;
         if t > ride::SKIP_AFTER_SECONDS {
-            lean(hud, At::BottomRight, Vec2::new(-24.0, -48.0), 14.0, DIM, 0.9, format!("{}  SKIP", prompt(TOUCH)), false, 1.0);
+            lean(hud, At::BottomRight, Vec2::new(-24.0, -68.0), 14.0, DIM, 0.9, format!("{}  SKIP", prompt(TOUCH)), false, 1.0);
         }
         hud.rise();
         hud.plate(At::Middle, Vec2::splat(-2_000.0), Vec2::splat(4_000.0), Vec3::ZERO, ride::dark(t), 0.0);
         return;
+    }
+    let waited = m.rode > 0.0;
+    m.rode -= dt;
+    if waited && m.rode <= 0.0 && r.sent_now > 0 {
+        hud.toast(sent(r.sent_now), GOLD);
     }
 
     // ---- News -----------------------------------------------------------------------------------
@@ -196,6 +206,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             Fx::Done => hud.toast("JOB DONE. TAKE THE KEY AND THE BAG", WORK),
             Fx::Level(level) => hud.toast(format!("LEVEL {level}: A STASH BAG WAITS AT HOME"), GOLD),
             Fx::Raised => hud.toast("UP AGAIN", GREEN),
+            Fx::Picks => m.picks = PICKS_SECONDS,
             Fx::Falls => hud.toast("YOU ARE DOWN. A FRIEND CAN HELP YOU UP", RED),
             _ => {}
         }
@@ -473,8 +484,8 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         let at = Vec2::new(-wide * 0.5 + i as f32 * 46.0 + 4.0, -56.0);
         match me.bags.get(i) {
             Some(rarity) => {
-                // (The one that goes when a better one comes.)
-                if i == me.chosen() && me.marked.is_none() && (me.bags.len() > 1 || me.bags.len() >= me.perks.bags) {
+                // (The one that is dropped, or goes when a better one comes.)
+                if i == me.chosen() && me.marked.is_none() {
                     hud.rim(At::Bottom, at + Vec2::new(-2.0, -4.0), Vec2::new(42.0, 36.0), Vec3::ONE, 0.9, 8.0, 2.0);
                 }
                 hud.plate(At::Bottom, at + Vec2::new(2.0, 6.0), Vec2::new(34.0, 21.0), rarity.color(), 0.95, 9.0);
@@ -590,20 +601,30 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         return;
     }
 
+    // ---- What is chosen -------------------------------------------------------------------------------
+    m.picks -= dt;
+    let choose = if menu.device.is_pad() { prompt(PICK) } else { "SCROLL".into() };
+    if m.picks > 0.0 && !r.map && me.state == State::Up {
+        let chosen = me.marked.map(|extra| (extra.name().to_string(), extra_ink(extra))).or_else(|| me.bags.get(me.chosen()).map(|bag| (format!("{} STASH BAG", bag.name()), bag.color())));
+        if let Some((name, ink)) = chosen {
+            lean(hud, At::Bottom, Vec2::new(0.0, -122.0), 20.0, ink, 1.0, name, true, 0.5);
+            lean(hud, At::Bottom, Vec2::new(0.0, -94.0), 14.0, PALE, 0.95, format!("{}: DROP   {choose}: CHOOSE ANOTHER", prompt(LAY)), false, 0.5);
+        }
+    }
+
     // ---- What to do -----------------------------------------------------------------------------------
     if settings.on("show_tips") && !r.map && me.state == State::Up {
-        let swaps = format!("{}: DROP THE MARKED BAG   {}: CHOOSE ANOTHER", prompt(LAY), prompt(PICK));
-        if indoors {
+        if m.picks > 0.0 {
+            // (What was just chosen is named below.)
+        } else if indoors {
             lean(hud, At::Bottom, Vec2::new(0.0, -98.0), 14.0, PALE, 0.9, if r.city.job.paid { "THE HOSTAGE IS SAFE. LEAVE BY THE FRONT DOOR".into() } else if captors == 0 { format!("GO TO THE HOSTAGE.  {}: FLASHLIGHT {}", prompt(LIGHT), if me.light { "OFF" } else { "ON" }) } else { format!("{}: KICK DOORS IN, SEARCH.  {}: FLASHLIGHT {}", prompt(TOUCH), prompt(LIGHT), if me.light { "OFF" } else { "ON" }) }, false, 0.5);
         } else if me.seconds < HINT_SECONDS || r.on_road && r.here < HINT_SECONDS {
             lean(hud, At::Bottom, Vec2::new(0.0, -128.0), 17.0, PALE, 0.95, if r.on_road { "THE VAN IS DONE FOR. GET THROUGH THE THREE BARRICADES".into() } else { format!("DO THE JOB FOR A VAN KEY, OR FILL YOUR BAGS AND LEAVE BY SEWER.  {}: MAP", prompt(MAP)) }, false, 0.5);
-        } else if let Some(extra) = me.marked {
-            lean(hud, At::Bottom, Vec2::new(0.0, -98.0), 14.0, extra_ink(extra), 0.95, format!("{}: PUT DOWN A {}   {}: CHOOSE ANOTHER", prompt(LAY), extra.name(), prompt(PICK)), false, 0.5);
         } else if let Some(id) = r.city.bodies.iter().filter(|b| b.at.distance(me.at) < 14.0).find_map(|b| b.player) {
             let words = if me.cures > 0 { format!("KNOCK {} DOWN, THEN HOLD {} TO CURE THEM. THEY LIE FOR {STUNNED_SECONDS:.0} SECONDS", room.name(id), prompt(TOUCH)) } else { format!("{} NEEDS A CURE. SEARCH FOR ONE: PHARMACIES ARE BEST", room.name(id)) };
             lean(hud, At::Bottom, Vec2::new(0.0, -98.0), 15.0, CURE, 0.95, words, false, 0.5);
         } else if me.bags.len() >= me.perks.bags {
-            lean(hud, At::Bottom, Vec2::new(0.0, -98.0), 14.0, PALE, 0.9, swaps, false, 0.5);
+            lean(hud, At::Bottom, Vec2::new(0.0, -98.0), 14.0, PALE, 0.9, format!("BAGS FULL.  {choose}: CHOOSE   {}: DROP", prompt(LAY)), false, 0.5);
         }
     }
     // Which one this is.
