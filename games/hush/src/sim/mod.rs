@@ -4,6 +4,7 @@
 pub mod build;
 pub mod doll;
 pub mod doors;
+pub mod company;
 pub mod dread;
 pub mod far;
 pub mod feat;

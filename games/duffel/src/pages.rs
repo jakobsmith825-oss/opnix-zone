@@ -26,13 +26,15 @@ const RESET: u16 = 4;
 const RESET_YES: u16 = 5;
 const KEY: u16 = 6;
 const LAST: u16 = 7;
+/// Asks before all that is marked is taken apart, and does it.
+const SCRAP_MARKED: u16 = 8;
+const SCRAP_YES: u16 = 9;
 /// By slot: the gun, and then each part.
 const TURN: u16 = 100;
 const EACH: u16 = 5;
 /// By place in the stash.
 const WEAR: u16 = 200;
 const SCRAPS: u16 = 300;
-const SCRAP_YES: u16 = 400;
 /// By rarity, and by skill.
 const OPEN: u16 = 500;
 const LEARN: u16 = 600;
@@ -309,16 +311,30 @@ pub fn page(world: &World, which: u8) -> View<Act> {
         THINGS | SCRAP => {
             let scraps = which == SCRAP;
             v.title = if scraps { "SCRAP" } else { "STASH" }.into();
-            v.sub = if scraps { format!("WHAT YOU CHOOSE IS TAKEN APART. YOU HAVE ${} AND {}", kit.cash, magazines(kit.ammo)) } else { format!("{} OF {STASH}. CHOOSE SOMETHING TO WEAR IT, OR TO TAKE IT OFF", STASH - kit.room()) };
+            v.sub = if scraps { format!("MARK AS MANY AS YOU LIKE, THEN SCRAP THEM TOGETHER. YOU HAVE ${} AND {}", kit.cash, magazines(kit.ammo)) } else { format!("{} OF {STASH}. CHOOSE SOMETHING TO WEAR IT, OR TO TAKE IT OFF", STASH - kit.room()) };
             let mut places: Vec<usize> = (0..STASH).filter(|p| kit.item(*p).is_some()).collect();
             // Guns first, and the best of them.
             places.sort_by_key(|p| kit.item(*p).map(|i| (matches!(i.what, What::Part(_)), std::cmp::Reverse(i.rarity), i.name())));
+            let marked = kit.all_marked();
+            let (dollars, mags) = kit.marked_brings();
+            // (On top, where it is at hand however long the list is.)
+            let above = (scraps && !places.is_empty()) as usize;
+            if above > 0 {
+                v.items.push(Item::new(format!("SCRAP ALL MARKED   {}", marked.len()), Act::Own(SCRAP_MARKED)).value(if marked.is_empty() { "MARK SOMETHING FIRST".into() } else { format!("${dollars}") }).color(MONEY).lock(marked.is_empty()));
+            }
             for p in &places {
                 let Some(item) = kit.item(*p) else { continue };
                 let worn = kit.worn_at(*p);
-                v.items.push(Item::new(item.name(), Act::Own(if scraps { SCRAPS } else { WEAR } + *p as u16)).value(format!("{}{}", if worn.is_some() { "WORN   " } else { "" }, if scraps { format!("${}", scrap(&item).0) } else { extracts(item.left) })).color(item.rarity.color()).mark(worn.is_some()));
+                v.items.push(Item::new(item.name(), Act::Own(if scraps { SCRAPS } else { WEAR } + *p as u16)).value(format!("{}{}{}", if scraps && kit.marked[*p] { "MARKED   " } else { "" }, if worn.is_some() { "WORN   " } else { "" }, if scraps { format!("${}", scrap(&item).0) } else { extracts(item.left) })).color(item.rarity.color()).mark(if scraps { kit.marked[*p] } else { worn.is_some() }));
             }
-            if let Some(p) = places.get(cursor) {
+            if above > 0 && cursor == 0 {
+                const MOST_LINES: usize = 9;
+                v.side = vec![big("MARKED", 24.0, accent()), pair("THEY BRING", format!("${dollars} AND {}", magazines(mags))).color(MONEY), gap()];
+                v.side.extend(marked.iter().take(MOST_LINES).filter_map(|p| kit.item(*p)).map(|i| line(i.name()).color(i.rarity.color())));
+                if marked.len() > MOST_LINES {
+                    v.side.push(line(format!("AND {} MORE", marked.len() - MOST_LINES)));
+                }
+            } else if let Some(p) = places.get(cursor.wrapping_sub(above)) {
                 v.side = kit.item(*p).map(|i| about(kit, i, kit.worn_at(*p))).unwrap_or_default();
                 if let Some(item) = kit.item(*p).filter(|_| scraps) {
                     let (dollars, mags) = scrap(&item);
@@ -479,15 +495,30 @@ pub fn act(world: &mut World, what: u16, by: i32) {
                 note = Some("NO PLACE FOR IT YET. ENCUMBRANCE HELPS".to_string());
             }
         }
-        SCRAPS..SCRAP_YES => {
-            if let Some(item) = kit.item((what - SCRAPS) as usize) {
-                sure = Some((format!("SCRAP {}?", item.name()), format!("FOR ${} AND {}. IT DOES NOT COME BACK", scrap(&item).0, magazines(scrap(&item).1)), what - SCRAPS + SCRAP_YES));
+        SCRAPS..OPEN => {
+            if let Some(marked) = kit.marked.get_mut((what - SCRAPS) as usize) {
+                *marked = !*marked;
             }
         }
-        SCRAP_YES..OPEN => {
-            if let Some((dollars, mags)) = kit.scrap((what - SCRAP_YES) as usize % STASH) {
-                note = Some(format!("+${dollars}, +{}", magazines(mags)));
-            }
+        SCRAP_MARKED => {
+            let marked = kit.all_marked();
+            let (dollars, mags) = kit.marked_brings();
+            let worn = marked.iter().filter(|p| kit.worn_at(**p).is_some()).count();
+            let question = match marked[..] {
+                [] => None,
+                [one] => kit.item(one).map(|i| format!("SCRAP {}?", i.name())),
+                _ => Some(format!("SCRAP {} THINGS?", marked.len())),
+            };
+            let warning = match worn {
+                0 => String::new(),
+                1 => "ONE OF THEM YOU WEAR. ".into(),
+                n => format!("{n} OF THEM YOU WEAR. "),
+            };
+            sure = question.map(|question| (question, format!("{warning}FOR ${dollars} AND {}. NOTHING OF IT COMES BACK", magazines(mags)), SCRAP_YES));
+        }
+        SCRAP_YES => {
+            let (dollars, mags) = kit.scrap_marked();
+            note = Some(format!("+${dollars}, +{}", magazines(mags)));
         }
         OPEN..LEARN => {
             if kit.open(Rarity::of((what - OPEN) as usize)).is_none() {
@@ -575,6 +606,27 @@ mod tests {
         // (A title and one line for each of the two, and the gaps between.)
         assert_eq!(ruined(&kit, &out.worn, true).len(), 6);
         assert!(ruined(&kit, &out.worn, false).is_empty());
+    }
+
+    /// Several are marked, one is not any more; a yes takes apart those that are, and nothing else.
+    #[test]
+    fn what_is_marked_is_scrapped_together() {
+        let mut kit = Kit::default();
+        (0..4).for_each(|p| kit.stash[p] = Some(Thing::new(What::Part(Part::ALL[p % 4]), Rarity::Rare)));
+        let one = scrap(&kit.item(0).unwrap());
+        let mut w = World::new();
+        w.insert_resource(kit);
+        w.insert_resource(Profile::default());
+        w.init_resource::<Shell>();
+        act(&mut w, SCRAP_MARKED, 0);
+        assert!(w.resource::<Shell>().page() != Some(Page::Sure));
+        [0, 1, 2, 1].iter().for_each(|p| act(&mut w, SCRAPS + p, 0));
+        act(&mut w, SCRAP_MARKED, 0);
+        assert!(w.resource::<Kit>().room() == STASH - 4 && w.resource::<Shell>().page() == Some(Page::Sure));
+        act(&mut w, SCRAP_YES, 0);
+        let kit = w.resource::<Kit>();
+        assert!(kit.item(0).is_none() && kit.item(1).is_some() && kit.item(2).is_none() && kit.item(3).is_some());
+        assert!((kit.cash, kit.ammo) == (one.0 * 2, one.1 * 2) && kit.all_marked().is_empty());
     }
 
     /// Nothing is lost by asking; after a yes everything is new, in the save too.

@@ -190,6 +190,8 @@ pub struct Kit {
     /// Van keys at home, and how many of them one means to take along.
     pub keys: u32,
     pub keys_along: u8,
+    /// What is marked in the stash, to be taken apart together. (Not saved.)
+    pub marked: [bool; STASH],
     /// Dollars at home.
     pub cash: u32,
     /// Magazines from scrap: some of them go along on each trip.
@@ -217,7 +219,7 @@ impl PartialEq for Rng2 {
 impl Default for Kit {
     fn default() -> Self {
         // (Two bags to begin with: the first thing one does is to open one.)
-        Self { xp: 0, level: 1, skills: [0; MANY_SKILLS], stash: vec![None; STASH], slots: [Some(Pick::Plain(SMG)), None, None], parts: default(), bags: [2, 0, 0, 0, 0], keys: 0, keys_along: 1, cash: 0, ammo: 0, wares: 0, sold: [false; WARES], last: None, fresh: Vec::new(), openings: (0, 0), rng: Rng2(Rng::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64))) }
+        Self { xp: 0, level: 1, skills: [0; MANY_SKILLS], stash: vec![None; STASH], slots: [Some(Pick::Plain(SMG)), None, None], parts: default(), bags: [2, 0, 0, 0, 0], keys: 0, keys_along: 1, marked: [false; STASH], cash: 0, ammo: 0, wares: 0, sold: [false; WARES], last: None, fresh: Vec::new(), openings: (0, 0), rng: Rng2(Rng::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64))) }
     }
 }
 
@@ -447,6 +449,7 @@ impl Kit {
         missing
     }
     fn throw_away(&mut self, place: usize) {
+        self.marked[place] = false;
         self.take_off(place);
         self.stash[place] = None;
     }
@@ -458,6 +461,18 @@ impl Kit {
         self.cash = (self.cash + dollars).min(MOST_CASH);
         self.ammo = (self.ammo + mags).min(MOST_AMMO);
         Some((dollars, mags))
+    }
+    /// The places of all that is marked.
+    pub fn all_marked(&self) -> Vec<usize> {
+        (0..STASH).filter(|p| self.marked[*p] && self.item(*p).is_some()).collect()
+    }
+    /// What all of it would bring: dollars and magazines.
+    pub fn marked_brings(&self) -> (u32, u32) {
+        self.all_marked().iter().filter_map(|p| self.item(*p)).map(|i| scrap(&i)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+    }
+    /// Takes all of it apart.
+    pub fn scrap_marked(&mut self) -> (u32, u32) {
+        self.all_marked().into_iter().filter_map(|p| self.scrap(p)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
     }
     /// How many magazines go along on the next trip.
     pub fn takes_ammo(&self) -> u32 {

@@ -6,11 +6,10 @@ use super::{
     foe::Foe,
     game::{Field, Fx, Game, Snd},
     hero::Hit,
-    map::ahead,
 };
 use crate::data::{
     arms::Element,
-    foes::{Kind, Missile},
+    foes::Missile,
     perks::Perk,
 };
 use glam::Vec2;
@@ -75,13 +74,6 @@ const PURSE: f32 = 0.05;
 const FINALE_AFTER: f32 = 0.7;
 const FINALE_MIGHT: f32 = 0.6;
 const UPRISING: f32 = 6.0;
-/// How far from one's side whoever walks beside one stands, and when it is lost.
-const AT_YOUR_SIDE: f32 = 2.2;
-const LOST: f32 = 16.0;
-/// How far behind somebody their company turns up, and how wide it is, in metres.
-const STANDS_BEHIND: f32 = 1.4;
-const COMPANY_WIDE: f32 = 0.35;
-const GOES_FOR: f32 = 8.0;
 
 /// What one's skills have in hand at the moment.
 #[derive(Clone, Copy, Debug, Default)]
@@ -429,68 +421,12 @@ impl Game {
             self.foe_shaken(i);
         }
     }
-
-    // ---- somebody with you ---------------------------------------------------------------
-
-    /// Whoever has learned not to be alone is met at the stair. Only where the foes are kept.
-    pub(super) fn meet_company(&mut self) {
-        let before: Vec<u32> = self.beside.drain(..).map(|b| b.1).collect();
-        self.foes.retain(|f| !before.contains(&f.id));
-        if self.away || self.in_town() || self.in_camp() || self.is_gathering() {
-            return;
-        }
-        let level = self.level();
-        for id in self.ids() {
-            let wants = self.with(id, |g| g.sum.has(Perk::Company).then_some((g.body.at, g.body.yaw)));
-            if let Some((hero, yaw)) = wants {
-                let at = self.behind(hero, yaw);
-                let foe = self.add_foe(Kind::HollowSquire, at, level);
-                if let Some(f) = self.foes.iter_mut().find(|f| f.id == foe) {
-                    (f.tame, f.ally) = (true, true);
-                    f.calm();
-                }
-                self.beside.push((id, foe));
-            }
-        }
-    }
-
-    /// A place behind somebody, as far as there is floor: never on the other side of a wall.
-    fn behind(&self, hero: Vec2, yaw: f32) -> Vec2 {
-        self.floor.go(hero, -ahead(yaw) * STANDS_BEHIND, COMPANY_WIDE, false)
-    }
-
-    /// They keep to one's side, and go for what goes for them.
-    pub(super) fn company_step(&mut self, dt: f32) {
-        for (id, foe) in self.beside.clone() {
-            let Some(i) = self.foes.iter().position(|f| f.id == foe && f.alive()) else { continue };
-            if !self.ids().contains(&id) || self.foes[i].quarrel.is_some() {
-                continue;
-            }
-            let at = self.foes[i].at;
-            let prey = self.foes.iter().filter(|f| f.awake() && f.solid() && !f.tame && f.at.distance(at) < GOES_FOR && self.floor.sees(at, f.at)).min_by(|a, b| a.at.distance(at).total_cmp(&b.at.distance(at))).map(|f| f.id);
-            if prey.is_some() {
-                self.foes[i].quarrel = prey;
-                continue;
-            }
-            let (hero, yaw) = self.with(id, |g| (g.body.at, g.body.yaw));
-            let side = hero - ahead(yaw).perp() * 1.2;
-            let far = at.distance(hero);
-            let step = if far > AT_YOUR_SIDE { (side - at).normalize_or_zero() * (far * 1.6).clamp(1.5, 6.0) } else { Vec2::ZERO };
-            let to = self.floor.go(at, step * dt, COMPANY_WIDE, false);
-            let lost = far > LOST || far > 5.0 && to.distance(at) < step.length() * dt * 0.2;
-            let to = if lost { self.behind(hero, yaw) } else { to };
-            let foe = &mut self.foes[i];
-            (foe.pace, foe.at) = (step, to);
-            let look = if step == Vec2::ZERO { yaw } else { super::map::toward(step) };
-            foe.yaw += super::map::turn(foe.yaw, look).clamp(-6.0 * dt, 6.0 * dt);
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{data::skills::SKILLS, sim::{Input, save::Save}};
+    use crate::{data::{foes::Kind, skills::SKILLS}, sim::{Input, save::Save}};
 
     /// Somebody who has learned one thing, on a floor with three before them.
     fn with(perk: Perk) -> Game {

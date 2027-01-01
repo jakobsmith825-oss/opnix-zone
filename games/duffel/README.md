@@ -70,7 +70,7 @@ It stands behind all pages about it, with your stash bags on its shelf, just as 
 - **Shop:** cash is found where you search, most of it in registers, safes and cash machines, and more
   further in. You keep it only if you get out. Five guns are for sale, others after each trip, and they
   are dear: most guns are meant to come out of bags.
-- **Scrap** what you do not need for a little cash and one to three magazines. Up to three magazines go
+- **Scrap** what you do not need: mark as many things as you like, then scrap them together for a little cash and one to three magazines. Up to three magazines go
   along on each trip, one after the other into every gun you carry.
 - **Van keys** wait here too. Take up to three along, and any van is yours from the start. Each drive to the
   next district uses one; die, and all you had with you are gone.

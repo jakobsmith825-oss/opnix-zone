@@ -202,7 +202,7 @@ pub static TIPS: [&str; 32] = [
 ];
 
 pub static FRIENDS: [Said; 9] = [
-    ("Getting together", "One of you takes Play With Friends on the front page, opens the door and reads out the code. The others type it. There is no account, no shop and no company in the middle: the games find each other, and talk to each other."),
+    ("Getting together", "One of you takes Play With Friends on the front page, opens the door and reads out the code. The others type it. There is no account and no shop. Free public services help the games find each other; after that they talk straight to each other."),
     ("Whose story", "The story is the host's. Everyone brings their own delver, and takes home everything they found and learnt."),
     ("Falling", "You do not die at once. You lie there, and a friend can get you up. Clear the ground first: two of you down is much worse than one."),
     ("More of you, more of them", "Each friend brings more of them, and makes all of them tougher. It is not free help. It pays when you do things together: one draws, one breaks, one finishes."),
@@ -224,7 +224,7 @@ pub static STRANGE: [Said; 11] = [
     ("A feud", "Two foes want the same chest. Wait. Then fight the one that is left, which will be tired."),
     ("The stampede", "They are not running at you. They are running from something. Stand by a wall."),
     ("The kneeling", "A bell a long way down, and all of them kneel to it for eleven seconds. You may walk past. You may do worse."),
-    ("Someone beside you", "Old armour, no face. It walks with you for a while and goes for what goes for you. It does not want anything."),
+    ("Someone beside you", "Old armour, no face. It keeps a few steps off and goes for what goes for you. It never raises a hand to you, and it does not want anything."),
 ];
 
 /// Who is in the town: a name, what they are, and what they are good for.

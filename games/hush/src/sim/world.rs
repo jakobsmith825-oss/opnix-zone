@@ -66,6 +66,10 @@ impl Prop {
     }
 }
 
+/// How far off the moth flies, in metres, and how fast it goes round, in radians a second.
+const MOTH_ROUND: f32 = 4.5;
+const MOTH_TURNS: f32 = 0.8;
+
 impl Game {
     pub(super) fn prop_words(&self, i: usize) -> String {
         let p = self.floor.props[i];
@@ -1195,7 +1199,9 @@ impl Game {
         let Some(mut friend) = self.friend else { return };
         friend.left -= dt;
         friend.wait -= dt;
-        let to = self.body.at - self.body.ahead() * 0.6 + self.body.ahead().perp() * 1.1;
+        // Round and round, well clear of one's face, and never into a wall.
+        let round = Vec2::from_angle(friend.left * MOTH_TURNS) * MOTH_ROUND;
+        let to = self.floor.go(self.body.at, round, 0.3, true);
         friend.at += (to - friend.at) * (1.0 - (-3.0 * dt).exp());
         if friend.wait <= 0.0 {
             let next = self.near(friend.at, 11.0).into_iter().filter(|i| self.foes[*i].awake() && self.foes[*i].kind != Kind::Straw && self.floor.sees(friend.at, self.foes[*i].at))
