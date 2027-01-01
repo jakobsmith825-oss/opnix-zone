@@ -19,10 +19,10 @@ const COUGHS: f32 = 3.2;
 const STANDS: f32 = 5.0;
 const WALKS: f32 = 5.7;
 const FADE_SECONDS: f32 = 0.7;
-const METRES_PER_SECOND: f32 = 15.0;
+pub const METRES_PER_SECOND: f32 = 15.0;
 const WALK: f32 = 1.9;
 /// Far from every city.
-const STAGE: Vec3 = Vec3::new(-1200.0, 0.0, 0.0);
+pub const STAGE: Vec3 = Vec3::new(-1200.0, 0.0, 0.0);
 
 /// What happens for the ears.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,27 +61,19 @@ pub fn words(t: f32) -> &'static str {
     }
 }
 
-pub fn draw(r: &Round, room: &Room, easel: &mut Easel, sparks: &mut Sparks, now: f32, dt: f32) {
-    let t = r.rode;
-    let on = |p: Vec3| STAGE + p;
-    let z = driven(t);
+/// The road, and the van on it with somebody who shoots after it: so every ride begins. `ill`: how much it coughs.
+pub fn getaway(easel: &mut Easel, sparks: &mut Sparks, t: f32, z: f32, ill: f32, now: f32, dt: f32) {
     for i in -1..5 {
-        easel.put("road", Transform::from_translation(on(Vec3::Z * (((z / 40.0).floor() + i as f32) * 40.0))), Paint::Own);
+        easel.put("road", Transform::from_translation(STAGE + Vec3::Z * (((z / 40.0).floor() + i as f32) * 40.0)), Paint::Own);
     }
-    let end = driven(STANDS);
-    easel.put("skyline", Transform::from_translation(on(Vec3::Z * (end + 95.0))), Paint::Own);
-
-    // The van, and what is wrong with it.
     let fast = if t < STANDS { 1.0 } else { 0.0 };
-    let ill = if (COUGHS..STANDS).contains(&t) { 1.0 } else { 0.0 };
     let bump = (now * 31.0).sin() * 0.012 * fast + (now * 47.0).sin() * 0.03 * ill;
-    let van = on(Vec3::new(1.6, bump, z));
+    let van = STAGE + Vec3::new(1.6, bump, z);
     easel.put("van", Transform::from_translation(van).with_rotation(Quat::from_rotation_x((now * 38.0).sin() * 0.012 * ill)), Paint::Own);
     let lights = if ill > 0.0 && (now * 19.0).sin() > 0.2 { 0.25 } else { 1.0 };
     easel.lamp(van + Vec3::new(0.0, 0.9, 6.0), Vec3::new(1.0, 0.93, 0.78), 900.0 * lights, 14.0);
     easel.lamp(van + Vec3::new(0.0, 1.1, -3.6), Vec3::new(1.0, 0.12, 0.05), 260.0, 7.0);
-    let hood = van + Vec3::new(0.0, 1.35, 2.2);
-    if t < COUGHS && sparks.rng.chance(dt * 30.0) {
+    if fast > 0.0 && ill == 0.0 && sparks.rng.chance(dt * 30.0) {
         // Dust behind it, and somebody who still shoots after it.
         let aside = sparks.rng.range(-0.8, 0.8);
         sparks.puff(van + Vec3::new(aside, 0.2, -2.8), Vec3::new(0.12, 0.10, 0.09), 1, 0.6);
@@ -91,6 +83,19 @@ pub fn draw(r: &Round, room: &Room, easel: &mut Easel, sparks: &mut Sparks, now:
             sparks.line(from.lerp(to, 0.4), from.lerp(to, 0.55), Vec3::new(1.0, 0.45, 0.2) * 2.0, 0.05);
         }
     }
+}
+
+pub fn draw(r: &Round, room: &Room, easel: &mut Easel, sparks: &mut Sparks, now: f32, dt: f32) {
+    let t = r.rode;
+    let on = |p: Vec3| STAGE + p;
+    let z = driven(t);
+    let end = driven(STANDS);
+    easel.put("skyline", Transform::from_translation(on(Vec3::Z * (end + 95.0))), Paint::Own);
+
+    // The van, and what is wrong with it.
+    let ill = if (COUGHS..STANDS).contains(&t) { 1.0 } else { 0.0 };
+    getaway(easel, sparks, t, z, ill, now, dt);
+    let hood = on(Vec3::new(1.6, 1.35, z + 2.2));
     if t > COUGHS && sparks.rng.chance(dt * if t < STANDS { 60.0 } else { 22.0 }) {
         sparks.puff(hood, Vec3::splat(if t < STANDS { 0.03 } else { 0.12 }), 1, 0.7);
     }

@@ -7,12 +7,13 @@ use crate::{
     city::{GANG_NAMES, LOCKDOWN_SECONDS, Loot, Mood, News, STUNNED_SECONDS, ruler},
     items::gun,
     kit::{SLOTS, Skill},
+    home,
     job::{KINGPIN_AT, STREET_DOOR, Task, is_kingpin},
     place::{EXIT_METRES, Way},
     ride,
-    round::{DRAW, HEAL, HOLSTER, HOME, LAY, MAP, NEXT, PICK, Round, TOUCH},
+    round::{DRAW, HEAL, HOLSTER, HOME, LAY, LIGHT, MAP, NEXT, PICK, Round, TOUCH},
     scene::{CURE, NEST, NEXT_ONE, WORK},
-    walker::{BLEEDS_SECONDS, Busy, Drive, End, Extra, Fx, Pose, State},
+    walker::{Ask, BLEEDS_SECONDS, Busy, Drive, End, Extra, Fx, Pose, State},
 };
 use oz_arcade::{controls::Menu, prelude::*};
 use std::f32::consts::TAU;
@@ -119,6 +120,18 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     let captors = if indoors { r.city.captors(&r.place) } else { 0 };
     let myself = |hud: &Hud, high: f32| if indoors { Some(Vec2::new(0.5, 0.60)) } else { find(hud, up(me.at, high)) };
 
+    if let Some((way, t)) = me.home.filter(|_| me.rides()) {
+        for (at, off) in [(At::Top, Vec2::ZERO), (At::Bottom, Vec2::new(0.0, -78.0))] {
+            hud.plate(at, off - Vec2::X * 2_000.0, Vec2::new(4_000.0, 78.0), Vec3::ZERO, 1.0, 0.0);
+        }
+        lean(hud, At::Bottom, Vec2::new(0.0, -52.0), 20.0, PALE, 0.95, home::words(way, t), true, 0.5);
+        if t > home::SKIP_AFTER_SECONDS {
+            lean(hud, At::BottomRight, Vec2::new(-24.0, -68.0), 14.0, DIM, 0.9, format!("{}  SKIP", prompt(TOUCH)), false, 1.0);
+        }
+        hud.rise();
+        hud.plate(At::Middle, Vec2::splat(-2_000.0), Vec2::splat(4_000.0), Vec3::ZERO, home::dark(way, t), 0.0);
+        return;
+    }
     if r.city.ride > 0.0 {
         let t = r.rode;
         for (at, off) in [(At::Top, Vec2::ZERO), (At::Bottom, Vec2::new(0.0, -78.0))] {
@@ -260,7 +273,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         Busy::Raise(id) => (format!("HELP {} UP", room.name(id)), r.others.iter().find(|(o, _)| *o == id).map(|(_, p)| p.at)),
         _ => (String::new(), None),
     };
-    if me.state == State::Up && let Some(q) = at.and_then(|at| find(hud, up(at, if matches!(here, Busy::Kick(_) | Busy::Exit) { 1.85 } else if indoors { 1.25 } else { 1.7 }))) {
+    if me.state == State::Up && me.asks.is_none() && let Some(q) = at.and_then(|at| find(hud, up(at, if matches!(here, Busy::Kick(_) | Busy::Exit) { 1.85 } else if indoors { 1.25 } else { 1.7 }))) {
         hud.plate(At::Share(q), Vec2::new(-20.0, -46.0), Vec2::new(40.0, 30.0), Vec3::ZERO, 0.75, 6.0);
         lean(hud, At::Share(q), Vec2::new(0.0, -41.0), 17.0, GOLD, 1.0, prompt(TOUCH), true, 0.5);
         lean(hud, At::Share(q), Vec2::new(0.0, -11.0), 15.0, PALE, 1.0, words, false, 0.5);
@@ -524,7 +537,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     } else if me.state == State::Down {
         loud(hud, At::Middle, Vec2::new(0.0, 90.0), 30.0, RED, "YOU ARE DOWN");
         hud.bar(At::Middle, Vec2::new(-110.0, 136.0), Vec2::new(220.0, 8.0), me.bleeds / BLEEDS_SECONDS, RED);
-    } else if !shell.busy() && !r.map && let Some(q) = if indoors { Some(Vec2::splat(0.5)) } else { find(hud, up(me.at + me.aim, GUN_HIGH)) } {
+    } else if !shell.busy() && !r.map && me.asks.is_none() && let Some(q) = if indoors { Some(Vec2::splat(0.5)) } else { find(hud, up(me.at + me.aim, GUN_HIGH)) } {
         // As wide as shots may stray there.
         let a_metre = hud.area.y / crate::round::VIEW_METRES;
         let gap = if indoors { me.spread() * hud.area.y / easel.fov * 0.7 } else { me.spread() * me.aim.length() * a_metre * 0.7 }.clamp(5.0, 70.0);
@@ -558,11 +571,30 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         }
     }
 
+    // ---- A question -----------------------------------------------------------------------------------
+    if let Some(ask) = me.asks {
+        let (title, about, yes, no) = match ask {
+            Ask::Free => ("FREE THE HOSTAGE?", "YOU WILL BE RETURNED TO THE CITY AFTER FREEING THEM.", "FREE THEM", "NOT YET"),
+            Ask::Back => ("THE HOSTAGE IS FREE", "YOUR FRIEND FREED THEM. RETURN TO THE CITY NOW?", "RETURN", "STAY A LITTLE"),
+        };
+        hud.rise();
+        hud.plate(At::Middle, Vec2::new(-290.0, -110.0), Vec2::new(580.0, 220.0), Vec3::splat(0.012), 0.94, 12.0);
+        hud.rim(At::Middle, Vec2::new(-290.0, -110.0), Vec2::new(580.0, 220.0), WORK, 0.9, 12.0, 2.0);
+        lean(hud, At::Middle, Vec2::new(0.0, -90.0), 32.0, WORK, 1.0, title, true, 0.5);
+        lean(hud, At::Middle, Vec2::new(0.0, -34.0), 17.0, PALE, 1.0, about, false, 0.5);
+        lean(hud, At::Middle, Vec2::new(0.0, -8.0), 15.0, DIM, 1.0, "WHAT YOU HAVE NOT SEARCHED IN THE HOUSE STAYS THERE", false, 0.5);
+        for (x, button, text, ink) in [(-140.0, TOUCH, yes, GREEN), (140.0, HEAL, no, PALE)] {
+            hud.plate(At::Middle, Vec2::new(x - 125.0, 34.0), Vec2::new(250.0, 52.0), ink * 0.16, 1.0, 8.0);
+            lean(hud, At::Middle, Vec2::new(x, 48.0), 20.0, ink, 1.0, format!("{}   {text}", prompt(button)), true, 0.5);
+        }
+        return;
+    }
+
     // ---- What to do -----------------------------------------------------------------------------------
     if settings.on("show_tips") && !r.map && me.state == State::Up {
         let swaps = format!("{}: DROP THE MARKED BAG   {}: CHOOSE ANOTHER", prompt(LAY), prompt(PICK));
         if indoors {
-            lean(hud, At::Bottom, Vec2::new(0.0, -98.0), 14.0, PALE, 0.9, if captors == 0 { "FREEING THEM TAKES YOU BACK OUT. SEARCH FIRST".into() } else { format!("{}: KICK DOORS IN, SEARCH. AIM FOR THE HEAD", prompt(TOUCH)) }, false, 0.5);
+            lean(hud, At::Bottom, Vec2::new(0.0, -98.0), 14.0, PALE, 0.9, if r.city.job.paid { "THE HOSTAGE IS SAFE. LEAVE BY THE FRONT DOOR".into() } else if captors == 0 { format!("GO TO THE HOSTAGE.  {}: FLASHLIGHT {}", prompt(LIGHT), if me.light { "OFF" } else { "ON" }) } else { format!("{}: KICK DOORS IN, SEARCH.  {}: FLASHLIGHT {}", prompt(TOUCH), prompt(LIGHT), if me.light { "OFF" } else { "ON" }) }, false, 0.5);
         } else if me.seconds < HINT_SECONDS || r.on_road && r.here < HINT_SECONDS {
             lean(hud, At::Bottom, Vec2::new(0.0, -128.0), 17.0, PALE, 0.95, if r.on_road { "THE VAN IS DONE FOR. GET THROUGH THE THREE BARRICADES".into() } else { format!("DO THE JOB FOR A VAN KEY, OR FILL YOUR BAGS AND LEAVE BY SEWER.  {}: MAP", prompt(MAP)) }, false, 0.5);
         } else if let Some(extra) = me.marked {
@@ -592,7 +624,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         let clear = captors == 0;
         hud.plate(At::TopRight, Vec2::new(-288.0, 16.0), Vec2::new(270.0, 66.0), Vec3::ZERO, 0.6, 8.0);
         lean(hud, At::TopRight, Vec2::new(-30.0, 22.0), 24.0, if clear { GREEN } else { WORK }, 1.0, if clear { "HOUSE CLEAR".into() } else { format!("{captors} LEFT") }, true, 1.0);
-        lean(hud, At::TopRight, Vec2::new(-30.0, 54.0), 14.0, PALE, 1.0, if clear { "FREE THE HOSTAGE" } else { "CLEAR THE HOUSE" }, false, 1.0);
+        lean(hud, At::TopRight, Vec2::new(-30.0, 54.0), 14.0, PALE, 1.0, if r.city.job.paid { "LEAVE BY THE FRONT DOOR" } else if clear { "FREE THE HOSTAGE" } else { "CLEAR THE HOUSE" }, false, 1.0);
     } else {
         chart::minimap(&r, &room, hud);
     }

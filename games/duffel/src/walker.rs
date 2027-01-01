@@ -5,7 +5,8 @@ use crate::{
     city::{City, Did, LOCKDOWN_SECONDS, Loot, News, muzzle},
     items::{Arm, PISTOL, Rarity, SMG, gun},
     kit::{Haul, Kit, Perks, SIDE, SLOTS},
-    job::{PAY, STREET_DOOR, Task, WORK_SECONDS},
+    home,
+    job::{HOSTAGE, PAY, STREET_DOOR, Task, WORK_SECONDS},
     place::{EXIT_METRES, Find, Finder, Place, REACH_METRES, Way},
     ride::{RIDE_SECONDS, SKIP_AFTER_SECONDS},
     shots::{Fire, Who},
@@ -119,6 +120,19 @@ pub struct Pose {
     pub empty: bool,
     /// Where they put a waypoint.
     pub waypoint: Option<Vec2>,
+    /// The flashlight on the gun is on.
+    pub light: bool,
+    /// Got out, and is still on the way home.
+    pub rides: bool,
+}
+
+/// What a player has to say yes to before it happens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// To free the hostage, which ends the time in the house.
+    Free,
+    /// A friend freed them: back to the city?
+    Back,
 }
 
 impl Blend for Pose {
@@ -161,6 +175,8 @@ pub struct Hands {
     pub home: bool,
     /// All guns away, or out again.
     pub holster: bool,
+    /// The flashlight, on or off.
+    pub light: bool,
 }
 
 /// What happened to this player, for eyes and ears.
@@ -205,6 +221,11 @@ pub enum Fx {
     Done,
     /// Went into the house; came out of it.
     Inside(bool),
+    /// The flashlight went on, or off.
+    Light(bool),
+    /// Something wants a yes or a no; and that was no.
+    Asks,
+    Declined,
     /// Would free the hostage, but so many still stand.
     Held(usize),
     /// In the next district.
@@ -271,6 +292,13 @@ pub struct Walker {
     pub pitch: f32,
     /// In the house: where one stood in the street before.
     pub outside: Option<Vec2>,
+    pub light: bool,
+    /// What waits for an answer. Nothing else is done meanwhile.
+    pub asks: Option<Ask>,
+    /// Said yes to freeing the hostage: hands do it by themselves.
+    agreed: bool,
+    /// Got out: which way, and for how many seconds the way home goes on already.
+    pub home: Option<(Way, f32)>,
     pub walked: f32,
     pub health: f32,
     pub breath: f32,
@@ -355,7 +383,7 @@ impl Walker {
         let at = begin(place, id, start);
         let middle = Vec2::splat(place.town_metres() * 0.5) - at;
         let mut me = Self {
-            id, at, vel: Vec2::ZERO, aim: middle.normalize_or(Vec2::Y) * 6.0, pitch: 0.0, outside: None, walked: 0.0, health: perks.health, breath: BREATH_SECONDS * perks.breath, winded: false, drawn: guns.iter().position(Option::is_some).unwrap_or(0),
+            id, at, vel: Vec2::ZERO, aim: middle.normalize_or(Vec2::Y) * 6.0, pitch: 0.0, outside: None, light: true, asks: None, agreed: false, home: None, walked: 0.0, health: perks.health, breath: BREATH_SECONDS * perks.breath, winded: false, drawn: guns.iter().position(Option::is_some).unwrap_or(0),
             guns, medkits: 2, bags: Vec::new(), picked: None, swaps: false, key: kit.takes_key(), brought_key: kit.takes_key(), brought_ammo: kit.takes_ammo(), had_key: false, marked: None, left: [None; 3], drive: None, cures: 0, holstered: false, waypoint: None, sent: Vec::new(), cash: 0, depth: 1, jobs: 0, waiting: false, perks, busy: Busy::No, done: 0.0, needs: 1.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
             kills: 0, looters: 0, seconds: 0.0, from: (kit.level, kit.xp), told_level: kit.level, waits: 0.0, rng: Rng::new(id as u64 + 77),
         };
@@ -373,7 +401,11 @@ impl Walker {
         self.held().map_or(Arm::plain(PISTOL), |h| h.arm)
     }
     pub fn pose(&self) -> Pose {
-        Pose { at: self.at, yaw: self.yaw(), walked: self.walked, arm: self.arm(), state: self.state, busy: self.busy, health: self.health / self.perks.health, bags: self.bags.len() as u8, luck: self.perks.luck, key: self.key, locks: self.perks.locks, empty: self.holstered, waypoint: self.waypoint }
+        Pose { at: self.at, yaw: self.yaw(), walked: self.walked, arm: self.arm(), state: self.state, busy: self.busy, health: self.health / self.perks.health, bags: self.bags.len() as u8, luck: self.perks.luck, key: self.key, locks: self.perks.locks, empty: self.holstered, waypoint: self.waypoint, light: self.light, rides: self.rides() }
+    }
+    /// Whether the way home is still to be seen.
+    pub fn rides(&self) -> bool {
+        self.home.is_some_and(|(way, t)| t < home::whole(way))
     }
     pub fn full_breath(&self) -> f32 {
         BREATH_SECONDS * self.perks.breath
@@ -497,6 +529,10 @@ impl Walker {
     pub fn step(&mut self, place: &Place, city: &City, others: &[(u8, Pose)], hands: &Hands, dt: f32) -> (Vec<Fx>, Vec<Did>) {
         let (mut fx, mut dids) = (Vec::new(), Vec::new());
         if self.state == State::Gone {
+            if let Some((way, t)) = &mut self.home {
+                let seen = (hands.touch || hands.fire) && *t > home::SKIP_AFTER_SECONDS;
+                *t = if seen { t.max(home::whole(*way)) } else { *t + dt };
+            }
             return (fx, dids);
         }
         // (Still in the van, or on the road.)
@@ -519,6 +555,29 @@ impl Walker {
                 self.die(&mut fx, &mut dids);
             }
             return (fx, dids);
+        }
+
+        // (A question stands before everything else.)
+        self.asks = self.asks.filter(|_| self.state == State::Up && self.outside.is_some());
+        let still = Hands::default();
+        let hands = if let Some(ask) = self.asks {
+            if hands.touch {
+                self.asks = None;
+                match ask {
+                    Ask::Free => (self.agreed, self.busy, self.done) = (true, Busy::Job(HOSTAGE as u8), 0.0),
+                    Ask::Back => self.come_out(&mut fx),
+                }
+            } else if hands.heal {
+                self.asks = None;
+                fx.push(Fx::Declined);
+            }
+            &still
+        } else {
+            hands
+        };
+        if hands.light && self.outside.is_some() {
+            self.light = !self.light;
+            fx.push(Fx::Light(self.light));
         }
 
         // The crosshair.
@@ -647,6 +706,9 @@ impl Walker {
             if hands.touch {
                 fx.push(Fx::Held(held));
             }
+        } else if hands.touch && matches!(here, Busy::Job(_)) && city.job.task == Task::Rescue && self.busy != here {
+            (self.asks, self.agreed, self.busy) = (Some(Ask::Free), false, Busy::No);
+            fx.push(Fx::Asks);
         } else if hands.touch && here != Busy::No && !matches!(self.busy, Busy::Search(_) | Busy::Take(_) | Busy::Raise(_) | Busy::Job(_) | Busy::Drill | Busy::Cure(_) | Busy::Enter | Busy::Exit | Busy::Kick(_)) {
             (self.busy, self.done) = (here, 0.0);
             if here == Busy::Drill {
@@ -671,8 +733,9 @@ impl Walker {
             }
             Busy::Kick(_) => KICK_SECONDS,
             Busy::Take(_) | Busy::Raise(_) | Busy::Job(_) | Busy::Drill | Busy::Cure(_) | Busy::Enter | Busy::Exit => {
-                if !hands.holds || here != self.busy {
-                    self.busy = Busy::No;
+                let by_itself = self.agreed && matches!(self.busy, Busy::Job(_));
+                if !hands.holds && !by_itself || here != self.busy {
+                    (self.busy, self.agreed) = (Busy::No, false);
                     return;
                 }
                 match here {
@@ -757,6 +820,7 @@ impl Walker {
             }
             Busy::Leave => {
                 (self.state, self.end) = (State::Gone, Some(End::Out));
+                self.home = exit.map(|e| (e.way, 0.0));
                 self.xp *= 1.0 + OUT_BONUS;
                 fx.push(Fx::Out);
             }
@@ -845,6 +909,7 @@ impl Walker {
 
     /// Out of the house: there again where one went in.
     fn come_out(&mut self, fx: &mut Vec<Fx>) {
+        (self.asks, self.agreed) = (None, false);
         if let Some(at) = self.outside.take() {
             (self.at, self.vel, self.pitch, self.busy) = (at, Vec2::ZERO, 0.0, Busy::No);
             fx.push(Fx::Inside(false));
@@ -908,8 +973,13 @@ impl Walker {
                 self.jobs += 1;
                 let xp = self.gain(PAY);
                 fx.extend([Fx::Done, Fx::Xp(xp)]);
-                // (The hostage is free: that is the way out for everybody in there.)
-                self.come_out(&mut fx);
+                // (The hostage is free. Who said yes to that is out; whoever else is in there is asked first.)
+                if self.agreed || self.state != State::Up {
+                    self.come_out(&mut fx);
+                } else if self.outside.is_some() {
+                    self.asks = Some(Ask::Back);
+                    fx.push(Fx::Asks);
+                }
             }
             News::Cured(id, at) if *id == self.id && self.state == State::Turned => {
                 self.at = *at;
@@ -990,6 +1060,9 @@ impl Autopilot {
     }
 
     pub fn hands(&mut self, me: &Walker, place: &Place, city: &City, others: &[(u8, Pose)], dt: f32) -> Hands {
+        if me.asks.is_some() {
+            return Hands { touch: true, ..default() };
+        }
         let mut hands = Hands::default();
         self.again -= dt;
         let foe = city

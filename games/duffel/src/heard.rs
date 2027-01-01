@@ -2,6 +2,7 @@
 
 use crate::{
     city::{Loot, Mood, News},
+    home,
     place::Way,
     items::{Load, Rarity, gun},
     ride::{self, Cue},
@@ -191,6 +192,30 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
         }
         return;
     }
+    if let Some((way, t)) = me.home.filter(|_| r.watched().1.is_none()) {
+        (speaker.song, speaker.drive) = (1, 0.35);
+        let engine = home::engine(way, t);
+        speaker.hum(ENGINE, engine * 0.9, 1.0 + 0.9 * engine);
+        // (One's own steps: hard on the ladder, and wide in the tunnel.)
+        const STEP_METRES: f32 = 1.1;
+        let steps = |t: f32| (home::walked(way, t) / STEP_METRES).floor();
+        if steps(t) > steps(r.home_before) && t - r.home_before < 1.0 {
+            speaker.play_as(S::STEP as usize, 0.45, 0.85 + 0.12 * (steps(t) % 2.0));
+        }
+        for cue in home::cues(way, r.home_before, t).take(if t - r.home_before < 1.0 { usize::MAX } else { 0 }) {
+            let (sound, volume, pitch, rumble) = match cue {
+                home::Cue::Go => (S::AWAY, 0.8, 1.0, 0.4),
+                home::Cue::Gate => (S::CLONK, 0.9, 0.7, 0.3),
+                home::Cue::Door => (S::CLONK, 0.7, 1.2, 0.2),
+                home::Cue::Hatch => (S::CLONK, 0.9, 0.9, 0.3),
+                home::Cue::Drip => (S::MOVE, 0.7, 1.7, 0.0),
+                home::Cue::Stows => (S::RUSTLE, 0.9, 0.85, 0.15),
+            };
+            speaker.play_as(sound as usize, volume, pitch);
+            shakes.0.push((rumble, 0.15));
+        }
+        return;
+    }
     let ground = |p: Vec2| Vec3::new(p.x, 1.0, p.y);
     let fought = r.city.bodies.iter().any(|b| b.mood == Mood::Fights && b.at.distance(me.at) < 26.0);
     let leaves = me.busy == Busy::Leave;
@@ -323,6 +348,9 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::Turned => (S::DEAD, 1.0, 0.8),
             Fx::Inside(true) => (S::CLONK, 0.8, 0.8),
             Fx::Inside(false) => (S::CLONK, 0.7, 1.15),
+            Fx::Light(on) => (S::CLICK, 0.6, if *on { 1.5 } else { 1.2 }),
+            Fx::Asks => (S::ACCEPT, 0.9, 1.0),
+            Fx::Declined => (S::BACK, 0.9, 1.0),
             Fx::Full | Fx::Locked | Fx::Held(_) => (S::DENY, 1.0, 1.0),
             Fx::Healed | Fx::Raised => (S::HEALED, 0.8, 1.0),
             Fx::Level(_) => (S::LEVEL, 0.9, 1.0),

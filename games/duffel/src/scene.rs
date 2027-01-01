@@ -52,6 +52,16 @@ pub const CURE: Vec3 = Vec3::new(0.25, 1.0, 0.85);
 pub const NEST: Vec3 = Vec3::new(1.0, 0.16, 0.42);
 pub const WORK: Vec3 = Vec3::new(1.0, 0.50, 0.14);
 
+/// What is over one's head: it changes what light there is.
+#[derive(Clone, Copy, PartialEq)]
+enum Sky {
+    Dusk,
+    Sick,
+    House,
+    /// Down in the sewer, or in the hideout.
+    Under,
+}
+
 /// A light that is only there for a moment.
 struct Flash {
     at: Vec3,
@@ -69,6 +79,9 @@ pub struct Scene {
     swung: Vec<(f32, f32)>,
     /// By room of it: how much its lamps give.
     lit: Vec<f32>,
+    /// The way home is shown instead of the city.
+    homeward: bool,
+    sky: Option<Sky>,
     /// Still dark from the way in or out, 1..0; and how far the gun was thrown back.
     dark: f32,
     kick: f32,
@@ -108,7 +121,12 @@ fn air() -> Air {
 
 /// In the house there is no evening: what light there is comes from its lamps.
 fn house_air() -> Air {
-    Air { name: "house".into(), sky: Arc::new(|d: Vec3| Vec3::new(0.10, 0.09, 0.11) * (0.7 + 0.5 * d.y)), sun_from: Vec3::Y, sun: Vec3::ONE, lux: 0.0, fill: 15.0, fog: Vec3::new(0.018, 0.015, 0.017), fog_far: 60.0, shadow_far: 20.0 }
+    Air { name: "house".into(), sky: Arc::new(|d: Vec3| Vec3::new(0.10, 0.09, 0.11) * (0.7 + 0.5 * d.y)), sun_from: Vec3::Y, sun: Vec3::ONE, lux: 0.0, fill: 8.0, fog: Vec3::new(0.018, 0.015, 0.017), fog_far: 60.0, shadow_far: 20.0 }
+}
+
+/// Under the city, and at home: no sky at all.
+fn under_air() -> Air {
+    Air { name: "under".into(), sky: Arc::new(|d: Vec3| Vec3::new(0.030, 0.032, 0.036) * (0.7 + 0.4 * d.y)), sun_from: Vec3::Y, sun: Vec3::ONE, lux: 0.0, fill: 42.0, fog: Vec3::new(0.020, 0.022, 0.020), fog_far: 55.0, shadow_far: 20.0 }
 }
 
 /// What somebody wears.
@@ -284,7 +302,6 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     if !s.shaped {
         s.shaped = true;
         art::shapes(easel);
-        easel.air = Some(air());
         easel.corners = true;
     }
     if !room.playing() {
@@ -311,7 +328,6 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
             s.dark = 1.0;
         }
         s.built = Some((place.seed, if indoors { 0 } else { place.buildings.len() }, indoors));
-        easel.air = Some(if indoors { house_air() } else if r.city.outbreak() { sick_air() } else { air() });
         // (Doors that were open already do not swing once more.)
         s.swung = (0..place.house.doors.len()).map(|i| (if place.is_shut(i) { 0.0 } else { 1.0 }, 1.0)).collect();
         s.lit = vec![0.0; place.house.rooms.len()];
@@ -319,6 +335,23 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         s.seen.clear();
         s.flashes.clear();
         sparks.clear();
+    }
+    // (For as long as nobody is left to look at, one stays at home.)
+    let homeward = r.me.home.filter(|_| room.playing() && r.watched().1.is_none());
+    if s.homeward != homeward.is_some() {
+        (s.homeward, s.dark) = (homeward.is_some(), 1.0);
+        sparks.clear();
+    }
+    let sky = match homeward {
+        Some((way, t)) if !crate::home::is_outdoors(way, t) => Sky::Under,
+        Some(_) => Sky::Dusk,
+        None if indoors => Sky::House,
+        None if r.city.outbreak() => Sky::Sick,
+        None => Sky::Dusk,
+    };
+    if s.sky != Some(sky) {
+        s.sky = Some(sky);
+        easel.air = Some(match sky { Sky::Dusk => air(), Sky::Sick => sick_air(), Sky::House => house_air(), Sky::Under => under_air() });
     }
     s.dark = (s.dark - dt * 1.7).max(0.0);
     let going = if room.playing() && matches!(r.me.busy, Busy::Enter | Busy::Exit) { r.me.done } else { 0.0 };
@@ -330,6 +363,12 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     }
     s.bench = (kit.openings.0, 99.0);
 
+    if let Some((way, t)) = homeward {
+        s.focus = None;
+        easel.dim = 1.0;
+        crate::home::draw(r, way, t, player(room.color(room.me), room.me), kit.bags, easel, sparks, now, dt);
+        return;
+    }
     if room.playing() && r.city.ride > 0.0 {
         s.focus = None;
         crate::ride::draw(r, &room, easel, sparks, now, dt);
@@ -772,9 +811,17 @@ fn by_eye(s: &mut Scene, r: &Round, easel: &mut Easel, watched: Vec2, friend: Op
     // (Right in front of a wall it gives less, or that would blind.)
     const FULL_METRES: f32 = 6.0;
     let wall = r.place.ray(watched, watched + ahead(yaw) * FULL_METRES, Tile::stops_shots).map_or(FULL_METRES, |(far, _)| far);
-    let power = 1_500.0 * (wall / FULL_METRES).powf(1.6).max(0.03);
+    let power = 2_800.0 * (wall / FULL_METRES).powf(2.0).max(0.03);
     let from = eye.translation + way * (wall - 0.15).clamp(0.05, 0.5) + eye.right() * 0.05;
-    easel.spot(from, from + way * 6.0, Vec3::new(1.0, 0.95, 0.86), power, 22.0, 0.62);
+    if pose.light && !down {
+        easel.spot(from, from + way * 6.0, Vec3::new(1.0, 0.95, 0.86), power, 22.0, 0.62);
+    }
+    // (And that of the nearest friend.)
+    let near = r.others.iter().filter(|(id, p)| Some(*id) != friend && p.light && p.state == State::Up && r.place.in_house(p.at)).min_by(|(_, a), (_, b)| a.at.distance(watched).total_cmp(&b.at.distance(watched)));
+    if let Some((_, p)) = near {
+        let from = up(p.at + ahead(p.yaw) * 0.6, GUN_HIGH);
+        easel.spot(from, from + up(ahead(p.yaw), 0.0), Vec3::new(1.0, 0.95, 0.86), 800.0, 18.0, 0.55);
+    }
     if down || pose.empty || pose.state != State::Up {
         return;
     }
@@ -819,10 +866,10 @@ fn rooms(s: &mut Scene, r: &Round, easel: &mut Easel, sparks: &mut Sparks, watch
     for (i, room) in house.rooms.iter().enumerate() {
         let want = if steps[i] < u8::MAX { 1.0 } else { 0.0 };
         s.lit[i] += (want - s.lit[i]).clamp(-dt * 3.0, dt * 6.0);
-        // (One of them is about to give up.)
-        let sick = i % 4 == 2 && sparks.rng.chance(0.06);
+        // (Some are about to give up: in there one wants the flashlight.)
+        let weak = if !art::is_dim(i) { 1.0 } else if sparks.rng.chance(0.07) { 0.05 } else { 0.16 };
         for at in art::lamps_of(room.lot).into_iter().filter(|_| s.lit[i] > 0.02) {
-            easel.lamp(up(at, crate::place::WALL_HIGH - 0.55), art::light_of(room.what), 560.0 * s.lit[i] * if sick { 0.4 } else { 1.0 }, 9.5);
+            easel.lamp(up(at, crate::place::WALL_HIGH - 0.55), art::light_of(room.what), 270.0 * s.lit[i] * weak, 9.5);
         }
     }
     /// So fast a door flies open, and so far, in radians.

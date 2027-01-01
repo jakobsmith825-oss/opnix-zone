@@ -366,7 +366,7 @@ impl Frame {
 }
 
 /// Where a way out leads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Way {
     /// To the next district, for whoever has a key.
     Van,

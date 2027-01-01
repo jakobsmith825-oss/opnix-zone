@@ -17,8 +17,10 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
   to a dead drop, or save a hostage. It pays every player a rare bag or better, and a van key.
 - **Save the hostage:** go to the marked door and hold `E` (pad: south). Inside you look out of your own eyes,
   in a house that is different every time. Kick its doors in with `E`, clear every room (the corner says
-  how many are left), then hold `E` at the hostage. You are back in the street where you went in, and
-  so are your friends, the key and a bag for each. Search the rooms first: freeing them takes you out.
+  how many are left), then press `E` at the hostage. You are asked first, because freeing them takes you back to the street
+  where you went in: search the rooms before you say yes. The key and a bag for each lie there. Friends in
+  the house are asked as well, and may stay until they leave by the front door. Many lamps in there hardly
+  work: the flashlight on your gun is `V` (pad: RB).
   A hit in the head counts nearly double. You may leave by the front door and come back. In an outbreak
   the dead have some of the rooms, and they count too.
 - **Sewers** (green) take you home with all you have, in six seconds.
@@ -27,6 +29,7 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
   press the right stick). Either way all stash bags you carry go to the hideout: nothing takes
   them from you after that, and you have room for more. Driving on uses up the key; going home, by van or by sewer, brings it home with you. The van breaks down before it gets there: the
   road in is held by the gang that has the city, and you fight your way through three barricades.
+  Who goes home by van or sewer sees the way there, and the **hideout** with the bags on its shelf; `E` skips it.
   (Everyone for themselves: no road, all begin at different edges.) Friends go
   on together, but a van home takes only who chose it.
 - **Outbreak:** about one district in three belongs to the dead, and to the gangs that fight them for
@@ -87,6 +90,7 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 | Drop what is marked, mark another | G, X | d-pad left, right |
 | At a van: go on, go home | E, H | south, press right stick |
 | Holster all guns, draw again | Z | LB |
+| Flashlight, in the house with the hostage | V | RB |
 | Map | M | d-pad down |
 | On the map: cursor, waypoint | mouse, left button | right stick, south |
 
@@ -105,6 +109,7 @@ Raise `BUILD` in `lib.rs` for every build that is given to players: the main men
 real socket. `TUNE=1` prints how the trips went. Script words for `OZ_SCRIPT`: `bot`, `seed n`,
 `arm gun rarity`, `call kind x y`, `quiet`, `shop n`, `exit n`, `bags ..`, `hurt n`, `level n`,
 `vankey`, `homekeys n`, `cures n`, `skill n rank`, `locked find`, `turns`, `mate`, `nest metres dying`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`,
-`rescue 0..4` (street door, hall, hostage, `3 n` room n, a shut door; seeds 1, 5 and 15 have a hostage, 6 and 12
-with the dead in the house). `job.rs` has the jobs, `ride.rs` the cutscene, `house.rs` the house: it stands on
+`gohome 0|1 seconds` (the way home by sewer or van, so far along), `rescue 0..4` (street door, hall, hostage, `3 n` room n, a shut door; seeds 1, 5 and 15 have a hostage, 6 and 12
+with the dead in the house). `job.rs` has the jobs, `ride.rs` the cutscene between districts, `home.rs` the two ways home, `hideout.rs` the hideout (all its
+furniture is the list `FURNISHED`), `house.rs` the house: it stands on
 the same grid beside the city, so that guards, shots and friends work in it as they do outside.

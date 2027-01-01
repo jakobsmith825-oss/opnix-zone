@@ -30,6 +30,7 @@ pub const LAY: Do = Do::first(11);
 pub const PICK: Do = Do::first(12);
 pub const HOME: Do = Do::first(13);
 pub const HOLSTER: Do = Do::first(14);
+pub const LIGHT: Do = Do::first(15);
 
 /// How much of the city is seen from top to bottom, in metres.
 pub const VIEW_METRES: f32 = 17.0;
@@ -98,6 +99,8 @@ pub struct Round {
     /// Seconds since the van drove off, while it does; and in the frame before.
     pub rode: f32,
     pub rode_before: f32,
+    /// The same for the way home.
+    pub home_before: f32,
     /// Since one arrived in this district.
     pub here: f32,
     pub on_road: bool,
@@ -123,7 +126,7 @@ impl Round {
         let place = Place::new(TITLE_SEED);
         Self {
             no: 0, city: City::new(&place, 1, false, TITLE_SEED, 1), newest: None, known: false, me: Walker::new(&place, kit, 0, 0), place, others: Vec::new(), shots: Vec::new(), fx: Vec::new(), news: Vec::new(), landed: Vec::new(),
-            bot: None, seed: None, map: false, cursor: Vec2::ZERO, rode: 0.0, rode_before: 0.0, here: 0.0, on_road: false, sent_now: 0, title: Vec2::ZERO, after: 0.0, over: 0.0, last: None,
+            bot: None, seed: None, map: false, cursor: Vec2::ZERO, rode: 0.0, rode_before: 0.0, home_before: 0.0, here: 0.0, on_road: false, sent_now: 0, title: Vec2::ZERO, after: 0.0, over: 0.0, last: None,
         }
     }
     /// Whether what is looked at is in the house: then one looks out of somebody's eyes.
@@ -136,7 +139,7 @@ impl Round {
     }
     /// Whom one looks at: oneself, or after that a friend who is still in there.
     pub fn watched(&self) -> (Vec2, Option<u8>) {
-        if self.me.state == State::Gone && self.after > 2.0 && let Some((id, p)) = self.others.iter().find(|(_, p)| p.state != State::Gone) {
+        if self.me.state == State::Gone && if self.me.home.is_some() { !self.me.rides() } else { self.after > 2.0 } && let Some((id, p)) = self.others.iter().find(|(_, p)| p.state != State::Gone) {
             return (p.at, Some(*id));
         }
         (self.me.at, None)
@@ -186,7 +189,7 @@ pub const RECORDS: [&str; 6] = ["trips", "homes", "kills", "jobs", "deepest", "l
 fn hands(play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Place, city: &City, dt: f32) -> Hands {
     let step = Vec2::new(play.step.x, -play.step.y);
     let mut hands = Hands {
-        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK), home: play.hit(HOME), holster: play.hit(HOLSTER),
+        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK), home: play.hit(HOME), holster: play.hit(HOLSTER), light: play.hit(LIGHT),
         draw: DRAW.iter().position(|d| play.hit(*d)), aim: Vec2::ZERO, point: None, pitch: None,
     };
     if me.outside.is_some() {
@@ -292,7 +295,7 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
     let friends = !r.city.free;
 
     // This player.
-    if play.hit(MAP) {
+    if play.hit(MAP) && r.me.asks.is_none() && r.me.home.is_none() {
         (r.map, r.cursor) = (!r.map, r.on_map(r.me.at));
     }
     let mut hands = match &mut r.bot {
@@ -310,6 +313,7 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
         }
     }
     let me = Who::Player(room.me);
+    r.home_before = r.me.home.map_or(0.0, |h| h.1);
     let (fx, dids) = r.me.step(&r.place, &r.city, &r.others, &hands, dt);
     // (One's own shots are seen at once, not when the host has heard of them.)
     r.shots.extend(fx.iter().filter_map(|fx| if let Fx::Fire(fire) = fx { Some(fire.shots(me)) } else { None }).flatten());
@@ -377,7 +381,7 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
         r.after += dt.max(f32::EPSILON);
     }
     // It is over when nobody is left in there.
-    let gone = r.me.state == State::Gone && room.here().filter(|id| *id != room.me).all(|id| r.others.iter().any(|(other, p)| *other == id && p.state == State::Gone));
+    let gone = r.me.state == State::Gone && !r.me.rides() && room.here().filter(|id| *id != room.me).all(|id| r.others.iter().any(|(other, p)| *other == id && p.state == State::Gone && !p.rides));
     r.over = if gone { r.over + dt } else { 0.0 };
     if r.over > END_SECONDS && room.hosting() {
         room.finish();
@@ -514,7 +518,8 @@ mod tests {
             r.me.bags = vec![crate::items::Rarity::Rare; r.me.perks.bags];
             r.me.depth = 2;
         }
-        pair.until(900, frame, |p| p.host.resource::<Round>().last.is_some() && p.guest.resource::<Round>().last.is_some() && !p.guest.resource::<Room>().playing());
+        // (Each sees the whole way home first.)
+        pair.until(1500, frame, |p| p.host.resource::<Round>().last.is_some() && p.guest.resource::<Round>().last.is_some() && !p.guest.resource::<Room>().playing());
         for w in [&pair.host, &pair.guest] {
             assert!(w.resource::<Round>().last.as_ref().is_some_and(|l| l.end == End::Out));
             // (Once, not again at the end.)
@@ -945,6 +950,57 @@ mod tests {
             saved += 1;
         }
         assert!(saved >= 6, "only {saved} of 26 districts have a hostage");
+    }
+
+    /// The hostage is not free before one says yes, and who did not say it is asked before they leave as well.
+    #[test]
+    fn nobody_leaves_the_house_unasked() {
+        use crate::{job::{HOSTAGE, Task}, walker::Ask};
+        let seed = (0..26).find(|s| Alone::new(*s, &Kit::default()).city.job.task == Task::Rescue).unwrap();
+        let inside = || {
+            let mut a = Alone::new(seed, &Kit::default());
+            a.me.outside = Some(a.city.job.sites[STREET_DOOR]);
+            let rng = &mut oz_core::rng::Rng::new(1);
+            a.me.at = a.place.stand_near(a.place.house.hostage, 1.2, rng).unwrap();
+            a.go(Hands::default());
+            a
+        };
+        let press = Hands { touch: true, holds: true, ..default() };
+        let mut a = inside();
+        a.go(press);
+        assert_eq!(a.me.asks, Some(Ask::Free));
+        // No answer, and no steps nor shots either.
+        let at = a.me.at;
+        (0..60).for_each(|_| { a.go(Hands { holds: true, fire: true, step: Vec2::X, ..default() }); });
+        assert!(a.me.asks.is_some() && !a.city.job.paid && a.me.at.distance(at) < 0.3);
+        // Not yet: and no medkit is used for it.
+        let medkits = a.me.medkits;
+        a.go(Hands { heal: true, ..default() });
+        (0..60).for_each(|_| { a.go(Hands { holds: true, ..default() }); });
+        assert!(a.me.asks.is_none() && !a.city.job.paid && a.me.outside.is_some() && a.me.medkits == medkits && a.me.busy == crate::walker::Busy::No);
+        // And yes: nothing needs to be held for it.
+        a.go(press);
+        a.go(Hands { touch: true, ..default() });
+        (0..60).for_each(|_| { a.go(Hands::default()); });
+        assert!(a.city.job.paid && a.me.outside.is_none() && !a.place.in_house(a.me.at));
+
+        // A friend does it: one may stay, or go.
+        for goes in [true, false] {
+            let mut a = inside();
+            // (Nobody here said yes, so it is as if somebody else did.)
+            a.heard.push((0, Did::Job(HOSTAGE as u8)));
+            (0..3).for_each(|_| { a.go(Hands::default()); });
+            assert!(a.city.job.paid && a.me.asks == Some(Ask::Back) && a.place.in_house(a.me.at));
+            a.go(Hands { touch: goes, heal: !goes, ..default() });
+            assert!(a.me.asks.is_none() && a.me.outside.is_none() == goes && a.place.in_house(a.me.at) != goes);
+            if !goes {
+                a.me.at = a.place.house.entry;
+                (0..3).for_each(|_| { a.go(Hands::default()); });
+                a.go(press);
+                (0..20).for_each(|_| { a.go(Hands { holds: true, ..default() }); });
+                assert!(a.me.outside.is_none(), "no way out of the house afterwards");
+            }
+        }
     }
 
     /// Where the dead walk, they are in the house as well: in rooms of their own, and never with the hostage.

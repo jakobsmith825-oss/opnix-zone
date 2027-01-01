@@ -10,6 +10,8 @@ pub mod board;
 pub mod chart;
 pub mod city;
 pub mod heard;
+pub mod hideout;
+pub mod home;
 pub mod house;
 pub mod items;
 pub mod job;
@@ -37,14 +39,14 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 9;
+pub const BUILD: u32 = 10;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
     id: "duffel",
     tagline: "GO IN. FILL THE BAG. GET OUT",
     port: 27_683,
-    version: 6,
+    version: 7,
     endless: false,
     most: 4,
     accent: Vec3::new(1.0, 0.72, 0.25),
@@ -64,6 +66,7 @@ pub static GAME: Game = Game {
         Deed { id: "pick", title: "CHOOSE WHAT TO DROP", about: "ONE BAG AFTER THE OTHER, THEN MEDKITS, CURES AND THE VAN KEY. THE MARKED BAG IS ALSO THE ONE YOU SWAP", keys: [key(KeyCode::KeyX), None], pad: Some(G::DPadRight) },
         Deed { id: "home", title: "VAN: DRIVE HOME", about: "AT A VAN, WITH A KEY: ENDS THE TRIP, AND YOU KEEP ALL YOU HAVE", keys: [key(KeyCode::KeyH), None], pad: Some(G::RightThumb) },
         Deed { id: "holster", title: "HOLSTER", about: "PUTS ALL GUNS AWAY: YOU RUN FASTER, AND LONGER. FIRE OR AIM TO DRAW AGAIN", keys: [key(KeyCode::KeyZ), None], pad: Some(G::LeftTrigger) },
+        Deed { id: "light", title: "FLASHLIGHT", about: "IN THE HOUSE WITH THE HOSTAGE: ON AND OFF. MANY LAMPS THERE HARDLY WORK", keys: [key(KeyCode::KeyV), None], pad: Some(G::RightTrigger) },
     ],
     options: &[],
     songs: heard::SONGS,
@@ -138,6 +141,13 @@ fn words() -> oz_arcade::script::Words {
         if let Some(b) = r.place.buildings.iter().find(|b| b.trade == place::Trade::Vault) {
             (r.me.at, r.me.aim) = (r.place.vault.door_at + b.front * 1.6, -b.front * 5.0);
         }
+    }));
+    // `gohome 0`: got out by sewer. `gohome 1`: by van. `gohome 1 6`: and is so many seconds on the way already.
+    words.0.push(("gohome", |w, n| {
+        let me = &mut w.resource_mut::<round::Round>().me;
+        let way = if n.first() == Some(&1.0) { place::Way::Van } else { place::Way::Sewer };
+        me.drive = (way == place::Way::Van).then_some(walker::Drive::Home);
+        (me.state, me.end, me.home) = (walker::State::Gone, Some(walker::End::Out), Some((way, n.get(1).copied().unwrap_or(0.0))));
     }));
     // `rescue`: to the door of the house with the hostage. `rescue 1`: into it. `rescue 2`: to the hostage, with nobody
     // left. `rescue 3 n`: into that room of it. `rescue 4`: in front of the first shut door.

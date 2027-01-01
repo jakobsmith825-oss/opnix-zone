@@ -240,6 +240,10 @@ pub fn light_of(what: Use) -> Vec3 {
         _ => v(1.0, 0.74, 0.45),
     }
 }
+/// Whether the lamp of that room of the house is as good as gone. (Never in the hall.)
+pub fn is_dim(room: usize) -> bool {
+    room % 3 == 2
+}
 /// Where the lamps of a room hang: one, or two where it is long.
 pub fn lamps_of(lot: crate::place::Lot) -> Vec<Vec2> {
     const LONG_METRES: f32 = 9.0;
@@ -253,7 +257,7 @@ pub fn house(easel: &mut Easel, place: &Place) {
     easel.clear();
     let h = &place.house;
     let mut rng = Rng::new(place.seed ^ 0x40);
-    for room in &h.rooms {
+    for (i, room) in h.rooms.iter().enumerate() {
         let mut s = Sculpt::new();
         let (floor, floor_tint, wall, wall_tint) = walls_of(room.what);
         let (c, size) = (room.lot.middle(), room.lot.size());
@@ -308,7 +312,7 @@ pub fn house(easel: &mut Easel, place: &Place) {
         // Its lamps, each on a cord.
         for at in lamps_of(room.lot) {
             s.of(Surface::Grime).rod(up(at, WALL_HIGH), up(at, WALL_HIGH - 0.22), 0.012, 0.012, DARK).rod(up(at, WALL_HIGH - 0.30), up(at, WALL_HIGH - 0.20), 0.20, 0.06, DARK * 2.0);
-            s.glow(7.0).ball(up(at, WALL_HIGH - 0.32), Vec3::splat(0.07), light_of(room.what)).plain();
+            s.glow(if is_dim(i) { 1.2 } else { 6.0 }).ball(up(at, WALL_HIGH - 0.32), Vec3::splat(0.07), light_of(room.what)).plain();
         }
         s.plain();
         easel.build(s);
@@ -768,6 +772,7 @@ pub const GUN_HIGH: f32 = 1.16;
 
 /// Everything that is asked for by name, frame by frame. +Z is ahead.
 pub fn shapes(easel: &mut Easel) {
+    crate::hideout::shapes(easel);
     let mut add = |name: &str, make: &dyn Fn(&mut Sculpt)| {
         let mut s = Sculpt::new();
         make(&mut s);
@@ -884,6 +889,39 @@ pub fn shapes(easel: &mut Easel) {
         for (x, z, r) in [(-9.0, 5.0, 1.1), (12.0, -9.0, 1.5), (-14.0, -13.0, 1.7), (16.0, 12.0, 1.2), (-19.0, 14.0, 2.0)] {
             s.of(Surface::Turf).ball(v(x, r * 0.5, z), v(r, r * 0.8, r), v(0.05, 0.09, 0.045));
         }
+    });
+    // A piece of the sewer, along Z: water on the left, a path on the right.
+    add("sewer", &|s| {
+        let long = crate::home::PIECE_METRES;
+        let stone = v(0.15, 0.14, 0.12);
+        s.of(Surface::Stone).block(v(1.35, -0.3, 0.0), v(2.1, 0.6, long), stone * 1.2).block(v(-1.0, -0.8, 0.0), v(2.8, 0.2, long), stone * 0.5);
+        s.wet(Surface::Plain).block(v(-1.0, -0.33, 0.0), v(2.7, 0.06, long), v(0.012, 0.030, 0.018));
+        s.of(Surface::Brick);
+        for x in [-1.0, 1.0] {
+            s.block(v(x * 2.45, 0.6, 0.0), v(0.3, 2.9, long), stone).block_at(Transform::from_xyz(x * 1.92, 2.42, 0.0).with_rotation(Quat::from_rotation_z(x * PI * 0.25)), v(0.3, 1.5, long), stone);
+        }
+        s.block(v(0.0, 2.98, 0.0), v(3.2, 0.3, long), stone);
+        // Ribs, pipes, and a lamp in a cage.
+        for z in [-long * 0.5, 0.0] {
+            s.of(Surface::Stone).block(v(-2.22, 0.9, z + 3.0), v(0.3, 2.4, 0.45), stone * 1.5).block(v(2.22, 0.95, z + 3.0), v(0.3, 1.9, 0.45), stone * 1.5).block(v(0.0, 2.80, z + 3.0), v(3.0, 0.22, 0.45), stone * 1.5);
+        }
+        s.of(Surface::Corroded).rod(v(-2.12, 1.55, -long * 0.5), v(-2.12, 1.55, long * 0.5), 0.13, 0.13, v(0.20, 0.10, 0.06)).rod(v(-2.18, 1.20, -long * 0.5), v(-2.18, 1.20, long * 0.5), 0.07, 0.07, v(0.10, 0.16, 0.13));
+        s.metal(Surface::Grime).ring(v(-2.12, 1.55, 0.6), Vec3::Z, 0.15, 0.04, STEEL * 0.5);
+        s.glow(5.0).ball(v(2.12, 2.0, 0.0), v(0.07, 0.11, 0.07), v(1.0, 0.62, 0.28)).metal(Surface::Grime);
+        for y in [1.90, 2.0, 2.10] {
+            s.ring(v(2.12, y, 0.0), Vec3::Y, 0.11, 0.008, DARK);
+        }
+    });
+    // Where one comes down into it: a ladder under a round hole that the evening shines through.
+    add("sewer_way", &|s| {
+        for z in [-0.24, 0.24] {
+            s.metal(Surface::Grime).rod(v(2.0, 0.0, z), v(2.0, 2.95, z), 0.03, 0.03, v(0.45, 0.33, 0.06));
+        }
+        for i in 0..9 {
+            s.rod(v(2.0, 0.25 + i as f32 * 0.31, -0.24), v(2.0, 0.25 + i as f32 * 0.31, 0.24), 0.018, 0.018, v(0.45, 0.33, 0.06));
+        }
+        s.ring(v(1.25, 2.82, 0.0), Vec3::Y, 0.56, 0.06, STEEL * 0.5).glow(2.2).rod(v(1.25, 2.805, 0.0), v(1.25, 2.825, 0.0), 0.52, 0.52, v(0.45, 0.55, 0.85)).plain();
+        s.shaft(v(1.25, 2.8, 0.0), v(1.25, 0.0, 0.0), 0.5, 0.85, v(0.10, 0.13, 0.20)).pool(v(1.25, 0.01, 0.0), Vec3::Y, Vec3::X * 0.9, 0.9, v(0.10, 0.13, 0.20));
     });
     // The next district, from outside.
     add("skyline", &|s| {
