@@ -19,6 +19,8 @@ pub const COST: [u32; RANKS as usize] = [1, 1, 2, 2, 3];
 const LEADS_ON: u8 = 2;
 
 pub const MANY_SKILLS: usize = 12;
+/// So many van keys go into one pocket.
+pub const KEYS_ALONG: u8 = 3;
 /// A van key at home is one of so many at most.
 const MOST_KEYS: u32 = 99;
 const RARITIES: usize = Rarity::ALL.len();
@@ -164,7 +166,7 @@ pub enum Pick {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Loadout {
     pub slots: [Option<Had>; SLOTS],
-    pub key: bool,
+    pub keys: u8,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Had {
@@ -185,9 +187,9 @@ pub struct Kit {
     pub parts: [[Option<usize>; 4]; SLOTS],
     /// Unopened bags at home, by rarity.
     pub bags: [u32; 5],
-    /// Van keys at home, and whether one of them stays there.
+    /// Van keys at home, and how many of them one means to take along.
     pub keys: u32,
-    pub key_stays: bool,
+    pub keys_along: u8,
     /// Dollars at home.
     pub cash: u32,
     /// Magazines from scrap: some of them go along on each trip.
@@ -215,7 +217,7 @@ impl PartialEq for Rng2 {
 impl Default for Kit {
     fn default() -> Self {
         // (Two bags to begin with: the first thing one does is to open one.)
-        Self { xp: 0, level: 1, skills: [0; MANY_SKILLS], stash: vec![None; STASH], slots: [Some(Pick::Plain(SMG)), None, None], parts: default(), bags: [2, 0, 0, 0, 0], keys: 0, key_stays: false, cash: 0, ammo: 0, wares: 0, sold: [false; WARES], last: None, fresh: Vec::new(), openings: (0, 0), rng: Rng2(Rng::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64))) }
+        Self { xp: 0, level: 1, skills: [0; MANY_SKILLS], stash: vec![None; STASH], slots: [Some(Pick::Plain(SMG)), None, None], parts: default(), bags: [2, 0, 0, 0, 0], keys: 0, keys_along: 1, cash: 0, ammo: 0, wares: 0, sold: [false; WARES], last: None, fresh: Vec::new(), openings: (0, 0), rng: Rng2(Rng::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64))) }
     }
 }
 
@@ -266,9 +268,9 @@ pub struct Haul {
     pub alive: bool,
     pub bags: Vec<Rarity>,
     pub xp: u32,
-    /// Came with a van key; has one in the end.
-    pub brought_key: bool,
-    pub key: bool,
+    /// Came with so many van keys; has so many in the end.
+    pub brought_keys: u8,
+    pub keys: u8,
     /// Dollars.
     pub cash: u32,
     /// So many magazines were taken along.
@@ -285,9 +287,14 @@ pub struct Outcome {
 }
 
 impl Kit {
-    /// Whether a van key goes along on the next trip.
-    pub fn takes_key(&self) -> bool {
-        self.keys > 0 && !self.key_stays
+    /// How many van keys go along on the next trip.
+    pub fn takes_keys(&self) -> u8 {
+        self.keys_along.min(KEYS_ALONG).min(self.keys.min(KEYS_ALONG as u32) as u8)
+    }
+    /// One more or one less of them, and around.
+    pub fn turn_keys(&mut self, by: i32) {
+        let most = self.keys.min(KEYS_ALONG as u32) as i32;
+        self.keys_along = (self.takes_keys() as i32 + by).rem_euclid(most + 1) as u8;
     }
     pub fn perks(&self) -> Perks {
         Perks::of(&self.skills)
@@ -397,7 +404,7 @@ impl Kit {
             let from_bag = if let Some(Pick::Stash(place)) = self.slots[slot] { from(place) } else { None };
             Some(Had { gun: arm.gun, from_bag, parts: self.parts[slot].map(|p| p.and_then(from)) })
         });
-        Loadout { slots, key: self.takes_key() }
+        Loadout { slots, keys: self.takes_keys() }
     }
     /// Puts on again what one had along the last time. What is gone is replaced by what comes closest:
     /// the same thing in another rarity, or a plain gun. Tells what could not be had again as it was.
@@ -433,11 +440,9 @@ impl Kit {
         }
         // (Never without anything in hand.)
         self.slots[0] = self.slots[0].or(Some(Pick::Plain(SMG)));
-        if last.key {
-            self.key_stays = false;
-            if self.keys == 0 {
-                missing.push("VAN KEY");
-            }
+        self.keys_along = last.keys;
+        if self.takes_keys() < last.keys {
+            missing.push("VAN KEY");
         }
         missing
     }
@@ -585,8 +590,8 @@ impl Kit {
         if haul.alive {
             self.deposit(&haul.bags);
         }
-        // (The one that was taken along is no longer here, unless it came back.)
-        self.keys = (self.keys.saturating_sub(haul.brought_key as u32) + (haul.alive && haul.key) as u32).min(MOST_KEYS);
+        // (Those that were taken along are no longer here, unless they came back.)
+        self.keys = (self.keys.saturating_sub(haul.brought_keys as u32) + if haul.alive { haul.keys as u32 } else { 0 }).min(MOST_KEYS);
         out
     }
 
@@ -602,7 +607,8 @@ impl Kit {
             stash: (0..STASH).map(|i| Item::unpack(n(format!("item{i}")))).collect(),
             bags: std::array::from_fn(|i| n(format!("bags{i}")).clamp(0, 9999) as u32),
             keys: n("keys".into()).clamp(0, MOST_KEYS as i64) as u32,
-            key_stays: n("key_stays".into()) == 1,
+            // (Before there were several: one went along, or stayed.)
+            keys_along: if profile.has("keys_along") { n("keys_along".into()).clamp(0, KEYS_ALONG as i64) as u8 } else { (n("key_stays".into()) != 1) as u8 },
             cash: n("cash".into()).clamp(0, MOST_CASH as i64) as u32,
             ammo: n("ammo".into()).clamp(0, MOST_AMMO as i64) as u32,
             wares: n("wares".into()).clamp(0, u32::MAX as i64) as u32,
@@ -617,7 +623,7 @@ impl Kit {
                 let gun = u8::try_from(n(format!("last{slot}_gun")) - 1).ok().filter(|g| (*g as usize) < GUNS.len())?;
                 Some(Had { gun, from_bag: from(n(format!("last{slot}_from"))), parts: std::array::from_fn(|i| from(n(format!("last{slot}_part{i}")))) })
             }),
-            key: n("last_key".into()) == 1,
+            keys: n("last_key".into()).clamp(0, KEYS_ALONG as i64) as u8,
         });
         for slot in 0..SLOTS {
             kit.slots[slot] = match n(format!("slot{slot}")) {
@@ -650,14 +656,14 @@ impl Kit {
         self.stash.iter().enumerate().for_each(|(i, item)| profile.set(&format!("item{i}"), item.map_or(0, |item| item.pack())));
         self.bags.iter().enumerate().for_each(|(i, n)| profile.set(&format!("bags{i}"), *n as i64));
         profile.set("keys", self.keys as i64);
-        profile.set("key_stays", self.key_stays as i64);
+        profile.set("keys_along", self.keys_along as i64);
         profile.set("cash", self.cash as i64);
         profile.set("ammo", self.ammo as i64);
         profile.set("wares", self.wares as i64);
         profile.set("sold", self.sold.iter().enumerate().map(|(i, sold)| (*sold as i64) << i).sum());
         let from = |f: Option<(Rarity, usize)>| f.map_or(0, |(rarity, place)| (place * RARITIES + rarity as usize) as i64 + 1);
         profile.set("last", self.last.is_some() as i64);
-        profile.set("last_key", self.last.is_some_and(|l| l.key) as i64);
+        profile.set("last_key", self.last.map_or(0, |l| l.keys) as i64);
         for slot in 0..SLOTS {
             let had = self.last.and_then(|l| l.slots[slot]);
             profile.set(&format!("last{slot}_gun"), had.map_or(0, |h| h.gun as i64 + 1));
@@ -707,7 +713,7 @@ mod tests {
         let mut profile = Profile::default();
         kit.save(&mut profile);
         assert_eq!(Kit::load(&profile).ammo, 4);
-        kit.settle(&Haul { alive: false, bags: vec![], xp: 0, brought_key: false, key: false, cash: 0, ammo: 3 });
+        kit.settle(&Haul { alive: false, bags: vec![], xp: 0, brought_keys: 0, keys: 0, cash: 0, ammo: 3 });
         assert_eq!(kit.ammo, 1);
     }
 
@@ -730,7 +736,7 @@ mod tests {
         let home = Kit::load(&profile);
         assert_eq!((home.cash, home.wares, home.sold), (kit.cash, kit.wares, kit.sold));
         let before = kit.cash;
-        kit.settle(&Haul { alive: true, bags: vec![], xp: 0, brought_key: false, key: false, cash: 250, ammo: 0 });
+        kit.settle(&Haul { alive: true, bags: vec![], xp: 0, brought_keys: 0, keys: 0, cash: 250, ammo: 0 });
         assert_eq!((kit.cash, kit.sold), (before + 250, [false; WARES]));
     }
 
@@ -757,7 +763,7 @@ mod tests {
     #[test]
     fn a_kit_survives_the_save() {
         let mut kit = full();
-        (kit.keys, kit.key_stays) = (3, true);
+        (kit.keys, kit.keys_along) = (3, 2);
         (0..RANKS).for_each(|_| assert!(kit.learn(Skill::Encumbrance)));
         assert!(kit.learn(Skill::Hacking));
         for place in 0..STASH {
@@ -802,12 +808,12 @@ mod tests {
         assert!(kit.wear(place) && kit.slots[0] == Some(Pick::Stash(place)));
         let left = kit.item(place).unwrap().left;
         let mut home = kit.clone();
-        let out = home.settle(&Haul { alive: true, bags: vec![Rarity::Rare], xp: 0, brought_key: false, key: false, cash: 0, ammo: 0 });
+        let out = home.settle(&Haul { alive: true, bags: vec![Rarity::Rare], xp: 0, brought_keys: 0, keys: 0, cash: 0, ammo: 0 });
         assert!(out == Outcome::default() && home.item(place).unwrap().left == left - 1 && home.bags[2] == 1);
         // (Only getting out counts, and the last time is the last.)
-        let out = (1..left).map(|_| home.settle(&Haul { alive: true, bags: vec![], xp: 0, brought_key: false, key: false, cash: 0, ammo: 0 })).last().unwrap_or(out);
+        let out = (1..left).map(|_| home.settle(&Haul { alive: true, bags: vec![], xp: 0, brought_keys: 0, keys: 0, cash: 0, ammo: 0 })).last().unwrap_or(out);
         assert!(out.worn.len() == 1 && home.item(place).is_none() && home.slots[0] == Some(Pick::Plain(SMG)));
-        let out = kit.settle(&Haul { alive: false, bags: vec![Rarity::Rare], xp: 5000, brought_key: false, key: false, cash: 0, ammo: 0 });
+        let out = kit.settle(&Haul { alive: false, bags: vec![Rarity::Rare], xp: 5000, brought_keys: 0, keys: 0, cash: 0, ammo: 0 });
         assert!(out.lost.len() == 1 && kit.bags[2] == 0 && kit.arm(0).is_some() && !out.levels.is_empty());
         assert_eq!(kit.bags.iter().sum::<u32>() as usize, out.levels.len());
     }
@@ -822,10 +828,10 @@ mod tests {
         let had = (kit.slots, kit.parts);
         assert!(had.1.iter().flatten().flatten().count() > 3);
         kit.stash.iter_mut().flatten().for_each(|item| item.left = 2);
-        let home = Haul { alive: true, bags: vec![], xp: 0, brought_key: true, key: true, cash: 0, ammo: 0 };
+        let home = Haul { alive: true, bags: vec![], xp: 0, brought_keys: 1, keys: 1, cash: 0, ammo: 0 };
         kit.settle(&home);
-        (kit.slots, kit.parts, kit.key_stays) = ([Some(Pick::Plain(SMG)), None, None], default(), true);
-        assert!(kit.wear_last().is_empty() && (kit.slots, kit.parts) == had && kit.takes_key());
+        (kit.slots, kit.parts, kit.keys_along) = ([Some(Pick::Plain(SMG)), None, None], default(), 0);
+        assert!(kit.wear_last().is_empty() && (kit.slots, kit.parts) == had && kit.takes_keys() == 1);
         // Dead: all of it is gone, and nothing that is put on is in two places or not there.
         kit.keys = 1;
         kit.settle(&Haul { alive: false, ..home });
@@ -840,14 +846,22 @@ mod tests {
     /// A key goes along, comes home again, or is gone.
     #[test]
     fn a_van_key_is_kept_or_lost() {
-        let haul = |alive, brought_key, key| Haul { alive, bags: vec![], xp: 0, brought_key, key, cash: 0, ammo: 0 };
+        let haul = |alive, brought_keys, keys| Haul { alive, bags: vec![], xp: 0, brought_keys, keys, cash: 0, ammo: 0 };
         let mut kit = Kit { keys: 1, ..default() };
-        assert!(kit.takes_key());
-        for (h, left) in [(haul(true, true, true), 1), (haul(true, false, true), 2), (haul(true, true, false), 1), (haul(false, true, true), 0), (haul(false, false, true), 0)] {
+        assert_eq!(kit.takes_keys(), 1);
+        for (h, left) in [(haul(true, 1, 1), 1), (haul(true, 0, 1), 2), (haul(true, 1, 0), 1), (haul(true, 0, 3), 4), (haul(true, 3, 2), 3), (haul(false, 2, 3), 1), (haul(false, 0, 2), 1), (haul(false, 1, 1), 0)] {
             kit.settle(&h);
             assert_eq!(kit.keys, left);
         }
-        assert!(!kit.takes_key());
+        assert_eq!(kit.takes_keys(), 0);
+        // Up to three go along, and around: never more than there are.
+        kit.keys = 9;
+        let many: Vec<u8> = (0..5).map(|_| { kit.turn_keys(1); kit.takes_keys() }).collect();
+        assert_eq!(many, [2, 3, 0, 1, 2]);
+        kit.keys = 1;
+        assert_eq!(kit.takes_keys(), 1);
+        kit.turn_keys(-1);
+        assert_eq!(kit.takes_keys(), 0);
     }
 
     #[test]

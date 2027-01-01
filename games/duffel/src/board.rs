@@ -11,9 +11,9 @@ use crate::{
     job::{KINGPIN_AT, STREET_DOOR, Task, is_kingpin},
     place::{EXIT_METRES, Way},
     ride,
-    round::{DRAW, HEAL, HOLSTER, HOME, LAY, LIGHT, MAP, NEXT, PICK, Round, TOUCH},
+    round::{CURES, DRAW, HEAL, HOLSTER, HOME, LAY, LIGHT, MAP, NEXT, PICK, Round, TOUCH},
     scene::{CURE, NEST, NEXT_ONE, WORK},
-    walker::{Ask, BLEEDS_SECONDS, Busy, Drive, End, Extra, Fx, Pose, State},
+    walker::{Ask, BLEEDS_SECONDS, INFECTION_WARNS, Busy, Drive, End, Extra, Fx, Pose, State},
 };
 use oz_arcade::{controls::Menu, prelude::*};
 use std::f32::consts::TAU;
@@ -24,6 +24,8 @@ const RED: Vec3 = Vec3::new(1.0, 0.30, 0.22);
 pub const GREEN: Vec3 = Vec3::new(0.35, 1.0, 0.60);
 pub const GOLD: Vec3 = Vec3::new(1.0, 0.78, 0.30);
 const HINT_SECONDS: f32 = 14.0;
+/// The color of what bites leave.
+const INFECTED: Vec3 = Vec3::new(0.62, 0.90, 0.15);
 /// How long one reads what one just chose.
 const PICKS_SECONDS: f32 = 3.0;
 /// How long a hit is marked, and a hurt.
@@ -101,7 +103,7 @@ fn found(loot: Loot, depth: u32) -> Option<(String, Vec3)> {
         Loot::Medkit => ("MEDKIT".into(), GREEN),
         Loot::Goods(worth) => (format!("CASH  +${}", crate::city::cash(worth, depth)), GOLD),
         Loot::Key => ("A VAN KEY! A VAN TAKES YOU ON, OR HOME".into(), NEXT_ONE),
-        Loot::Cure => ("A CURE, FOR A FRIEND WHO TURNED".into(), CURE),
+        Loot::Cure => ("A CURE: FOR YOUR INFECTION, OR A FRIEND WHO TURNED".into(), CURE),
         Loot::Bag(r) => (format!("{} STASH BAG", r.name()), r.color()),
     })
 }
@@ -118,6 +120,8 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     }
     let (me, m, hud, dt) = (&r.me, &mut *memo, &mut *hud, time.delta_secs());
     let prompt = |a: Do| menu.prompt(&settings, a);
+    // (A pad takes cures with the button for medkits.)
+    let cure_button = if menu.device.is_pad() { HEAL } else { CURES };
     let find = |hud: &Hud, p: Vec3| hud.find(&easel.eye, easel.fov, p);
     // In the house one looks out of one's own eyes: what is oneself is the middle of the picture.
     let indoors = r.indoors();
@@ -189,7 +193,9 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
                 }
             }
             Fx::LaidExtra(extra) => hud.toast(format!("PUT DOWN: {}", extra.name()), extra_ink(*extra)),
-            Fx::Turned => hud.toast("THEY GOT YOU. YOU ARE ONE OF THEM NOW", RED),
+            Fx::Turned => hud.toast("INFECTION 100%. YOU ARE ONE OF THEM NOW", RED),
+            Fx::Infected(n) => hud.toast(format!("INFECTION {:.0}%. {}", INFECTION_WARNS[*n] * 100.0, if me.cures > 0 { format!("{}: TAKE A CURE", prompt(cure_button)) } else { "FIND A CURE".into() }), if *n == 0 { NEST } else { RED }),
+            Fx::Cleansed => hud.toast("THE INFECTION IS GONE", CURE),
             Fx::Cured => hud.toast("CURED. YOU ARE YOURSELF AGAIN", CURE),
             Fx::Laid(rarity) => hud.toast(format!("PUT DOWN: {} STASH BAG", rarity.name()), rarity.color()),
             // (With a road to walk, the ride before it says so.)
@@ -232,6 +238,9 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
                 // (Of who turned: what is left of the thing that has them.)
                 let health = if turned { r.city.turned(*id).map_or(0.0, |b| b.health) } else { p.health };
                 hud.bar(At::Share(q), Vec2::new(-26.0, -4.0), Vec2::new(52.0, 4.0), health, ink);
+                if p.infection > 0.0 && !turned {
+                    hud.bar(At::Share(q), Vec2::new(-26.0, 2.0), Vec2::new(52.0, 3.0), p.infection, INFECTED);
+                }
             }
             // (Out of sight they are among the ways, below.)
         }
@@ -299,7 +308,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             Busy::Reload => ("RELOADING", PALE),
             Busy::Raise(_) => ("HELPING", GREEN),
             Busy::Leave if me.waiting => ("WAITING FOR YOUR FRIENDS", NEXT_ONE),
-            Busy::Cure(_) => ("CURING", CURE),
+            Busy::Cure(_) | Busy::Inject => ("CURING", CURE),
             Busy::Leave if me.drive == Some(Drive::Onward) => ("DRIVING ON", NEXT_ONE),
             Busy::Leave => ("GOING HOME", GREEN),
             Busy::Job(_) if indoors => ("FREEING THE HOSTAGE", WORK),
@@ -363,7 +372,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     // (The job only with the map open: while one plays, the picture is kept clear of it.)
     ways.extend(job.marks().into_iter().filter(|_| r.map).map(|at| Lead { at, name: if job.task == Task::Boss { job.boss_name(r.city.depth) } else { "JOB" }.into(), ink: WORK, kind: Aim::Objective }));
     // (A van is worth showing to whoever can start it.)
-    let key = me.key || !r.city.free && r.others.iter().any(|(_, p)| p.key);
+    let key = me.keys > 0 || !r.city.free && r.others.iter().any(|(_, p)| p.key);
     ways.extend(closest(Way::Van).filter(|_| key).map(|(at, name)| Lead { at, name, ink: NEXT_ONE, kind: Aim::Exit }));
     ways.extend(closest(Way::Sewer).map(|(at, name)| Lead { at, name, ink: GREEN, kind: Aim::Exit }));
     // (One thing after the other.)
@@ -446,7 +455,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             hud.plate(At::TopLeft, Vec2::new(18.0, 164.0), Vec2::new(330.0, 26.0), Vec3::ZERO, 0.5, 8.0);
             lean(hud, At::TopLeft, Vec2::new(30.0, 165.0), 14.0, NEST, 1.0, format!("NESTS TO DESTROY: {nests}"), false, 0.0);
         }
-        let keys = if me.key { "VAN KEY: YOU HAVE IT. ON BY VAN, OR HOME" } else if key { "VAN KEY: A FRIEND HAS IT" } else { "VAN KEY: DO THE JOB, OR SEARCH" };
+        let keys = if me.keys > 0 { format!("VAN KEYS: YOU HAVE {}. ON BY VAN, OR HOME", me.keys) } else if key { "VAN KEY: A FRIEND HAS ONE".into() } else { "VAN KEY: DO THE JOB, OR SEARCH".into() };
         lean(hud, At::TopLeft, Vec2::new(30.0, 139.0), 14.0, if key { NEXT_ONE } else { DIM }, 1.0, keys, false, 0.0);
     }
     if m.xp.1 > 0.0 {
@@ -461,14 +470,26 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     hud.bar(At::BottomLeft, Vec2::new(94.0, -74.0), Vec2::new(180.0, 5.0), me.breath / me.full_breath(), Vec3::new(0.45, 0.75, 1.0));
     word(hud, At::BottomLeft, Vec2::new(30.0, -50.0), 15.0, if me.medkits > 0 { GREEN } else { DIM }, format!("{}  MEDKITS {}", prompt(HEAL), me.medkits));
     if me.cures > 0 || r.city.outbreak() {
-        word(hud, At::BottomLeft, Vec2::new(170.0, -50.0), 15.0, if me.cures > 0 { CURE } else { DIM }, format!("CURES {}", me.cures));
+        word(hud, At::BottomLeft, Vec2::new(170.0, -50.0), 15.0, if me.cures > 0 { CURE } else { DIM }, format!("{}  CURES {}", prompt(cure_button), me.cures));
     }
+    // How far the bites have brought one: it stays until a cure.
+    let infected = me.infection > 0.0 || r.city.outbreak();
+    if infected {
+        let far = me.infection >= INFECTION_WARNS[1];
+        // (Near the end it beats like a heart.)
+        let ink = if far { INFECTED.lerp(RED, 0.5 + 0.5 * (time.elapsed_secs() * 7.0).sin()) } else if me.infection > 0.0 { INFECTED } else { DIM };
+        hud.plate(At::BottomLeft, Vec2::new(18.0, -156.0), Vec2::new(270.0, 40.0), Vec3::ZERO, 0.5, 8.0);
+        word(hud, At::BottomLeft, Vec2::new(30.0, -152.0), 14.0, ink, "INFECTION");
+        lean(hud, At::BottomLeft, Vec2::new(274.0, -152.0), 14.0, ink, 1.0, format!("{:.0}%", (me.infection * 100.0).floor()), true, 1.0);
+        hud.bar(At::BottomLeft, Vec2::new(30.0, -130.0), Vec2::new(244.0, 8.0), me.infection, ink);
+    }
+    let purse = if infected { -44.0 } else { 0.0 };
     if me.cash > 0 {
-        hud.plate(At::BottomLeft, Vec2::new(18.0, -146.0), Vec2::new(130.0, 28.0), Vec3::ZERO, 0.5, 8.0);
-        lean(hud, At::BottomLeft, Vec2::new(30.0, -142.0), 18.0, GOLD, 1.0, format!("${}", me.cash), true, 0.0);
+        hud.plate(At::BottomLeft, Vec2::new(18.0, -146.0 + purse), Vec2::new(130.0, 28.0), Vec3::ZERO, 0.5, 8.0);
+        lean(hud, At::BottomLeft, Vec2::new(30.0, -142.0 + purse), 18.0, GOLD, 1.0, format!("${}", me.cash), true, 0.0);
     }
     if let Some(m) = me.marked.filter(|m| *m != Extra::Key) {
-        let (x, wide) = if m == Extra::Medkit { (24.0, 134.0) } else { (163.0, 88.0) };
+        let (x, wide) = if m == Extra::Medkit { (24.0, 134.0) } else { (163.0, 119.0) };
         hud.rim(At::BottomLeft, Vec2::new(x, -53.0), Vec2::new(wide, 26.0), Vec3::ONE, 0.9, 7.0, 2.0);
     }
     // What one carries home: the reason for all of it.
@@ -493,8 +514,11 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     // Beside the bags, a pocket of its own for the van key.
     let pocket = Vec2::new(wide * 0.5 + 20.0, -66.0);
     hud.plate(At::Bottom, pocket, Vec2::new(54.0, 48.0), Vec3::ZERO, 0.5, 8.0);
-    let ink = if me.key { NEXT_ONE } else { DIM };
-    let faint = if me.key { 1.0 } else { 0.35 };
+    let ink = if me.keys > 0 { NEXT_ONE } else { DIM };
+    let faint = if me.keys > 0 { 1.0 } else { 0.35 };
+    if me.keys > 0 {
+        lean(hud, At::Bottom, pocket + Vec2::new(50.0, 2.0), 13.0, PALE, 1.0, format!("x{}", me.keys), true, 1.0);
+    }
     hud.rim(At::Bottom, pocket + Vec2::new(7.0, 16.0), Vec2::new(16.0, 16.0), ink, faint, 8.0, 3.5);
     hud.plate(At::Bottom, pocket + Vec2::new(23.0, 22.5), Vec2::new(23.0, 3.5), ink, faint, 1.0);
     for x in [34.0, 41.0] {
@@ -538,7 +562,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     // ---- The crosshair ------------------------------------------------------------------------------
     if me.state == State::Turned {
         loud(hud, At::Middle, Vec2::new(0.0, 90.0), 30.0, CURE, "YOU HAVE TURNED");
-        word(hud, At::Middle, Vec2::new(0.0, 130.0), 16.0, PALE, "IT HUNTS YOUR FRIENDS. A CURE BRINGS YOU BACK, WITH ALL YOU HAD");
+        word(hud, At::Middle, Vec2::new(0.0, 130.0), 16.0, PALE, "IT HUNTS YOUR FRIENDS. A FRIEND'S CURE BRINGS YOU BACK, WITH ALL YOU HAD");
     } else if me.state == State::Down {
         loud(hud, At::Middle, Vec2::new(0.0, 90.0), 30.0, RED, "YOU ARE DOWN");
         hud.bar(At::Middle, Vec2::new(-110.0, 136.0), Vec2::new(220.0, 8.0), me.bleeds / BLEEDS_SECONDS, RED);

@@ -32,6 +32,7 @@ pub const PICK: Do = Do::first(12);
 pub const HOME: Do = Do::first(13);
 pub const HOLSTER: Do = Do::first(14);
 pub const LIGHT: Do = Do::first(15);
+pub const CURES: Do = Do::first(16);
 
 /// How much of the city is seen from top to bottom, in metres.
 pub const VIEW_METRES: f32 = 17.0;
@@ -66,9 +67,9 @@ pub struct Last {
     /// Bags that vans took home before.
     pub sent: Vec<crate::items::Rarity>,
     pub lost_bags: usize,
-    /// A van key came home, or was lost; and it was a van that brought one there.
-    pub key: bool,
-    pub lost_key: bool,
+    /// So many van keys came home, or were lost; and it was a van that brought one there.
+    pub keys: u8,
+    pub lost_keys: u8,
     pub by_van: bool,
     /// Dollars brought home, or lost.
     pub cash: u32,
@@ -190,7 +191,7 @@ pub const RECORDS: [&str; 6] = ["trips", "homes", "kills", "jobs", "deepest", "l
 fn hands(play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Place, city: &City, dt: f32) -> Hands {
     let step = Vec2::new(play.step.x, -play.step.y);
     let mut hands = Hands {
-        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK) as i32, home: play.hit(HOME), holster: play.hit(HOLSTER), light: play.hit(LIGHT),
+        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK) as i32, home: play.hit(HOME), holster: play.hit(HOLSTER), light: play.hit(LIGHT), cure: play.hit(CURES),
         draw: DRAW.iter().position(|d| play.hit(*d)), aim: Vec2::ZERO, point: None, pitch: None,
     };
     if me.outside.is_some() {
@@ -429,10 +430,10 @@ pub fn idle(mut round: ResMut<Round>, time: Res<Time>, mut ghost: Local<Option<P
 /// Home, or not: what one had along is counted, and kept.
 fn settle(r: &mut Round, end: End, room: &Room, kit: &mut Kit, profile: &mut Profile) {
     let haul = r.me.haul();
-    let (key, had) = (haul.alive && haul.key, r.me.had_key);
+    let keys = if haul.alive { haul.keys } else { 0 };
     let outcome = kit.settle(&haul);
     let by = r.me.by.filter(|_| end == End::Dead).map(|by| r.name_of(by, room));
-    r.last = Some(Last { end, by, seconds: r.me.seconds, xp: haul.xp, kills: r.me.kills, looters: r.me.looters, depth: r.me.depth, jobs: r.me.jobs, lost_bags: if end == End::Dead { r.me.bags.len() } else { 0 }, bags: haul.bags, sent: r.me.sent.clone(), cash: r.me.cash, outcome, key, lost_key: end == End::Dead && had, by_van: r.me.drive == Some(Drive::Home) });
+    r.last = Some(Last { end, by, seconds: r.me.seconds, xp: haul.xp, kills: r.me.kills, looters: r.me.looters, depth: r.me.depth, jobs: r.me.jobs, lost_bags: if end == End::Dead { r.me.bags.len() } else { 0 }, bags: haul.bags, sent: r.me.sent.clone(), cash: r.me.cash, outcome, keys, lost_keys: if end == End::Dead { r.me.had_keys } else { 0 }, by_van: r.me.drive == Some(Drive::Home) });
     let more = |profile: &mut Profile, key: &str, n: i64| {
         let had = profile.get(key);
         profile.set(key, had + n);
@@ -484,10 +485,10 @@ mod tests {
         pair.host.resource_mut::<Room>().tell(&hit);
         pair.until(200, frame, |p| p.guest.resource::<Round>().me.state == State::Down);
         pair.until(900, frame, |p| p.guest.resource::<Round>().me.state == State::Up);
-        // Bitten to death, a guest walks with the dead; a cure brings them back with all they had.
+        // Bitten once too often, a guest walks with the dead; a cure brings them back with all they had.
         {
             let mut r = pair.guest.resource_mut::<Round>();
-            (r.bot, r.me.health, r.me.key) = (None, 1.0, true);
+            (r.bot, r.me.health, r.me.keys, r.me.infection) = (None, 1e6, 1, 0.9);
             r.me.bags = vec![crate::items::Rarity::Exotic];
         }
         pair.host.resource_mut::<Round>().bot = None;
@@ -502,7 +503,7 @@ mod tests {
         pair.host.resource_mut::<Room>().say(&Did::Cures(guest));
         pair.until(300, frame, |p| p.guest.resource::<Round>().me.state == State::Up);
         let back = pair.guest.resource::<Round>();
-        assert!(back.me.bags == [crate::items::Rarity::Exotic] && back.me.key && back.me.end.is_none());
+        assert!(back.me.bags == [crate::items::Rarity::Exotic] && back.me.keys == 1 && back.me.infection == 0.0 && back.me.end.is_none());
         pair.until(100, frame, |p| p.host.resource::<Round>().city.turned(guest).is_none());
         // The guest has a key: the van waits for both, and then both are in the next district.
         let first = pair.host.resource::<Round>().place.seed;
@@ -512,14 +513,14 @@ mod tests {
             (r.bot, r.me.health) = (None, 1e6);
         }
         pair.guest.resource_mut::<Round>().me.at = van;
-        pair.guest.resource_mut::<Round>().me.key = true;
+        pair.guest.resource_mut::<Round>().me.keys = 2;
         pair.guest.resource_mut::<Round>().me.drive = Some(Drive::Onward);
         pair.until(400, frame, |p| p.guest.resource::<Round>().me.waiting);
         pair.host.resource_mut::<Round>().me.at = van;
         pair.until(1500, frame, |p| p.host.resource::<Round>().city.depth == 2 && p.guest.resource::<Round>().city.depth == 2);
         for w in [&pair.host, &pair.guest] {
             let r = w.resource::<Round>();
-            assert!(r.place.seed == next_seed(first, 1) && r.me.depth == 2 && !r.me.key && r.me.end.is_none() && r.me.at.distance(r.place.starts[0]) < 4.0);
+            assert!(r.place.seed == next_seed(first, 1) && r.me.depth == 2 && r.me.keys <= 1 && r.me.end.is_none() && r.me.at.distance(r.place.starts[0]) < 4.0);
         }
         // What the guest carried is in their hideout by now, written down, and out of their hands.
         let (r, kit) = (pair.guest.resource::<Round>(), pair.guest.resource::<Kit>());
@@ -638,6 +639,10 @@ mod tests {
             Self { city: City::new(&place, 1, false, seed, 1), me: Walker::new(&place, kit, 0, 0), place, heard: Vec::new(), quiet: true }
         }
         fn go(&mut self, hands: Hands) -> Vec<Fx> {
+            // (Whom a test makes too strong to die does not turn either.)
+            if self.me.health > 1e5 {
+                self.me.infection = 0.0;
+            }
             let (mut fx, dids) = self.me.step(&self.place, &self.city, &[], &hands, 0.1);
             self.heard.extend(dids.into_iter().map(|d| (0, d)));
             if self.quiet {
@@ -663,7 +668,7 @@ mod tests {
             let mut a = Alone::new(3, &kit);
             a.me.at = a.place.exits[1].at;
             a.wait(12.0);
-            assert!(a.me.key && a.me.end.is_none() && !a.city.drives());
+            assert!(a.me.keys == 1 && a.me.end.is_none() && !a.city.drives());
             // (First the one, and then the other: the last word counts.)
             a.go(Hands { home: !home, touch: home, ..default() });
             a.wait(2.0);
@@ -671,7 +676,7 @@ mod tests {
             a.wait(8.0);
             assert!(a.me.end.is_none() && !a.city.drives(), "the clock did not begin anew");
             a.wait(2.0);
-            assert_eq!((a.me.end, a.city.drives(), a.me.key), (home.then_some(End::Out), !home, home));
+            assert_eq!((a.me.end, a.city.drives(), a.me.keys), (home.then_some(End::Out), !home, home as u8));
             let mut after = kit.clone();
             after.settle(&a.me.haul());
             assert_eq!(after.keys, home as u32);
@@ -680,7 +685,7 @@ mod tests {
         let mut a = Alone::new(3, &kit);
         a.me.at = a.place.exits[0].at;
         a.wait(7.0);
-        assert!(a.me.end == Some(End::Out) && a.me.haul().key);
+        assert!(a.me.end == Some(End::Out) && a.me.haul().keys == 1);
     }
 
     /// With all guns away one gets farther in the same time, and before one is out of breath; and a pull of
@@ -714,15 +719,72 @@ mod tests {
     fn nothing_is_dropped_by_mistake() {
         let mut a = Alone::new(3, &Kit { keys: 1, ..default() });
         a.go(Hands { lay: true, ..default() });
-        assert!(a.me.key && a.me.marked == Some(crate::walker::Extra::Key));
+        assert!(a.me.keys == 1 && a.me.marked == Some(crate::walker::Extra::Key));
         a.go(Hands { lay: true, ..default() });
-        assert!(!a.me.key);
+        assert_eq!(a.me.keys, 0);
         let turn = |unit, y| AccumulatedMouseScroll { unit, delta: Vec2::new(0.0, y) };
         let mut turned = 0.0;
         assert_eq!(notches(&turn(MouseScrollUnit::Line, -1.0), &mut turned), 1);
         assert_eq!(notches(&turn(MouseScrollUnit::Line, 2.0), &mut turned), -2);
         let steps: i32 = (0..13).map(|_| notches(&turn(MouseScrollUnit::Pixel, -10.0), &mut turned)).sum();
         assert_eq!(steps, 2);
+    }
+
+    /// Three keys go into the pocket, a fourth stays where it is; and a van takes one.
+    #[test]
+    fn keys_are_carried_in_a_stack() {
+        use crate::city::{Drop, Loot};
+        let mut a = Alone::new(3, &Kit::default());
+        (0..4).for_each(|i| a.city.drops.push(Drop { id: 900 + i, at: a.me.at, loot: Loot::Key }));
+        a.wait(6.0);
+        assert!(a.me.keys == 3 && a.city.drops.iter().filter(|d| d.loot == Loot::Key).count() == 1);
+        a.me.at = a.place.exits[1].at;
+        a.go(Hands { touch: true, ..default() });
+        for _ in 0..200 {
+            if a.city.drives() {
+                break;
+            }
+            a.go(Hands::default());
+        }
+        assert!(a.city.drives() && a.me.keys == 2);
+    }
+
+    /// Bites add up, whatever medkits do; only a cure takes them away; and at the end of it one turns.
+    #[test]
+    fn bites_infect_and_cures_help() {
+        let bite = |a: &mut Alone, bite: bool, friend: bool| {
+            let news = News::Hurt { who: Who::Player(0), amount: 26.0, by: Who::Body(1), at: a.me.at, bite };
+            let others: Vec<(u8, Pose)> = friend.then(|| (1, a.me.pose())).into_iter().collect();
+            a.me.hear(&news, &others, true).0
+        };
+        let mut a = Alone::new(3, &Kit::default());
+        bite(&mut a, false, false);
+        assert_eq!(a.me.infection, 0.0);
+        let fx = [bite(&mut a, true, false), bite(&mut a, true, false), bite(&mut a, true, false)].concat();
+        assert!(fx.contains(&Fx::Infected(0)) && (0.5..0.7).contains(&a.me.infection) && a.me.state == State::Up);
+        // A medkit, and time, do nothing for it.
+        let had = a.me.infection;
+        a.go(Hands { heal: true, ..default() });
+        a.wait(20.0);
+        assert!(a.me.infection == had && a.me.health > 50.0);
+        // A cure does; also with the button for medkits, when one is well otherwise.
+        for hands in [Hands { cure: true, ..default() }, Hands { heal: true, ..default() }] {
+            (a.me.cures, a.me.infection, a.me.health) = (1, had, a.me.perks.health);
+            a.go(hands);
+            a.wait(3.0);
+            assert!(a.me.infection == 0.0 && a.me.cures == 0);
+        }
+        // All of it, with a friend there: turned, however well one was. Alone it is the end, or takes a cure.
+        for (friend, cures, state) in [(true, 1, State::Turned), (false, 1, State::Up), (false, 0, State::Gone)] {
+            let mut a = Alone::new(3, &Kit::default());
+            (a.me.infection, a.me.cures) = (0.9, cures);
+            bite(&mut a, true, friend);
+            assert_eq!(a.me.state, state);
+        }
+        // Shot down with some of it in the blood one only falls.
+        (a.me.infection, a.me.health, a.me.state) = (0.3, 1.0, State::Up);
+        bite(&mut a, false, true);
+        assert!(a.me.state == State::Down && a.me.infection == 0.3);
     }
 
     /// Medkits, cures and the key can be put down like bags, and do not jump back into the pocket.
@@ -748,13 +810,13 @@ mod tests {
         }
         // (A medkit, the cure, the other medkit, the key: after the last of a kind it begins anew.)
         a.wait(2.0);
-        assert_eq!((a.me.medkits, a.me.cures, a.me.key, a.me.bags.len(), a.city.drops.len()), (0, 0, false, 1, 4));
+        assert_eq!((a.me.medkits, a.me.cures, a.me.keys, a.me.bags.len(), a.city.drops.len()), (0, 0, 0, 1, 4));
         let was = a.me.at;
         a.me.at = a.place.exits[0].at;
         a.wait(0.2);
         a.me.at = was;
         a.wait(3.0);
-        assert_eq!((a.me.medkits, a.me.cures, a.me.key), (2, 1, true));
+        assert_eq!((a.me.medkits, a.me.cures, a.me.keys), (2, 1, 1));
     }
 
     /// A safe stays shut for who has not learnt it, whatever their machine says.
@@ -984,7 +1046,7 @@ mod tests {
             assert!(a.me.outside.is_none() && a.me.at.distance(street) < 3.0 && a.me.jobs == 1);
             // The pay lies in the street, and so does the bag that was left in there, unless it was taken.
             assert!(a.city.drops.iter().all(|d| !matches!(d.loot, Loot::Bag(_) | Loot::Key) || !a.place.in_house(d.at)));
-            assert!(a.me.key || a.city.drops.iter().any(|d| d.loot == Loot::Key && d.at.distance(a.city.job.sites[STREET_DOOR]) < 4.0));
+            assert!(a.me.keys > 0 || a.city.drops.iter().any(|d| d.loot == Loot::Key && d.at.distance(a.city.job.sites[STREET_DOOR]) < 4.0));
             assert_ne!(a.me.at_hand(&a.place, &a.city, &[]), Busy::Enter);
             saved += 1;
         }

@@ -346,6 +346,8 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::LaidExtra(_) => (S::COINS, 0.7, 0.7),
             Fx::Cures => (S::CLICK, 0.9, 1.6),
             Fx::Cured => (S::CURED, 1.0, 1.0),
+            Fx::Infected(n) => (S::HOWL, 0.5, 1.5 - 0.2 * *n as f32),
+            Fx::Cleansed => (S::CURED, 0.9, 1.1),
             Fx::Turned => (S::DEAD, 1.0, 0.8),
             Fx::Inside(true) => (S::CLONK, 0.8, 0.8),
             Fx::Inside(false) => (S::CLONK, 0.7, 1.15),

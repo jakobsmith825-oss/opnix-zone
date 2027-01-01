@@ -24,7 +24,7 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
   A hit in the head counts nearly double. You may leave by the front door and come back. In an outbreak
   the dead have some of the rooms, and they count too.
 - **Sewers** (green) take you home with all you have, in six seconds.
-- **Vans** (blue) need a van key: from the job, or from somewhere you search. At a van you choose:
+- **Vans** (blue) need a van key: from the job, or from somewhere you search. You can carry three. At a van you choose:
   `E` to the next district, where gangs are tougher and loot is better, or `H` home (pad: south,
   press the right stick). Either way all stash bags you carry go to the hideout: nothing takes
   them from you after that, and you have room for more. Driving on uses up the key; going home, by van or by sewer, brings it home with you. The van breaks down before it gets there: the
@@ -35,8 +35,10 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 - **Outbreak:** about one district in three belongs to the dead, and to the gangs that fight them for
   it. They crawl out of **nests** inside random houses (three in the first district, up to five further
   in; `N` on the map, red light at the door), and do not stop until you go in and shoot, burn or blow up
-  the nest. Each leaves ammunition, a medkit and a cure. Noise draws them. Who is bitten to death gets up as one of them. A player who is, while a friend
-  still stands, turns: their body hunts the others with all they carry still on it. Knock it down
+  the nest. Each leaves ammunition, a medkit and a cure. Noise draws them.
+- **Infection:** each bite fills the **infection bar**, and medkits and
+  time do nothing for it: only a cure does (`C`; on a pad the medkit button, with the cures chosen or while you
+  are not hurt). At 100%, while a friend still stands, you turn: your body hunts the others with all they carry still on it. Knock it down
   and hold `E` with a **cure** (search for them, pharmacies are best), and they are back with
   everything. With nobody else there, a cure you carry saves you once.
 - **The vault** (gold on the map) is walled in and full of guards. Behind its steel door are three
@@ -70,8 +72,8 @@ It stands behind all pages about it, with your stash bags on its shelf, just as 
   are dear: most guns are meant to come out of bags.
 - **Scrap** what you do not need for a little cash and one to three magazines. Up to three magazines go
   along on each trip, one after the other into every gun you carry.
-- **Van keys** wait here too. Take one along and any van is yours from the start; die with it and it is
-  gone.
+- **Van keys** wait here too. Take up to three along, and any van is yours from the start. Each drive to the
+  next district uses one; die, and all you had with you are gone.
 - **Take last loadout** puts on again what you had on the last trip. What is gone is replaced by what
   comes closest, or by a plain gun.
 - **Skills:** twelve, with five ranks each. ENCUMBRANCE is more bags, a sidearm, and at the top a second
@@ -88,6 +90,7 @@ It stands behind all pages about it, with your stash bags on its shelf, just as 
 | Search, take, help up | E (hold) | south |
 | Run | Shift | press left stick |
 | Reload, medkit | R, Q | west, east |
+| Take a cure yourself | C | east, with the cures chosen or while not hurt |
 | Next gun, or one of them | F, 1 2 3 | north |
 | Choose a bag, the key, a medkit or a cure | mouse wheel (or X) | d-pad right |
 | Drop what is chosen | G | d-pad left |
@@ -111,7 +114,7 @@ Raise `BUILD` in `lib.rs` for every build that is given to players: the main men
 `cargo test -p duffel` lets a bot make whole trips, and has a host and a guest share one city over a
 real socket. `TUNE=1` prints how the trips went. Script words for `OZ_SCRIPT`: `bot`, `seed n`,
 `arm gun rarity`, `call kind x y`, `quiet`, `shop n`, `exit n`, `bags ..`, `hurt n`, `level n`,
-`vankey`, `homekeys n`, `cures n`, `skill n rank`, `locked find`, `turns`, `mate`, `nest metres dying`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`,
+`vankey n`, `homekeys n`, `cures n`, `infect 0..1`, `skill n rank`, `locked find`, `turns`, `mate`, `nest metres dying`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`,
 `gohome 0|1 seconds` (the way home by sewer or van, so far along), `rescue 0..4` (street door, hall, hostage, `3 n` room n, a shut door; seeds 1, 5 and 15 have a hostage, 6 and 12
 with the dead in the house). `job.rs` has the jobs, `ride.rs` the cutscene between districts, `home.rs` the two ways home, `hideout.rs` the hideout (all its
 furniture is the list `FURNISHED`), `house.rs` the house: it stands on

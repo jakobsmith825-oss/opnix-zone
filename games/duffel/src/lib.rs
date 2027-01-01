@@ -39,14 +39,14 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 13;
+pub const BUILD: u32 = 14;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
     id: "duffel",
     tagline: "GO IN. FILL THE BAG. GET OUT",
     port: 27_683,
-    version: 7,
+    version: 8,
     endless: false,
     most: 4,
     accent: Vec3::new(1.0, 0.72, 0.25),
@@ -67,6 +67,7 @@ pub static GAME: Game = Game {
         Deed { id: "home", title: "VAN: DRIVE HOME", about: "AT A VAN, WITH A KEY: ENDS THE TRIP, AND YOU KEEP ALL YOU HAVE", keys: [key(KeyCode::KeyH), None], pad: Some(G::RightThumb) },
         Deed { id: "holster", title: "HOLSTER", about: "PUTS ALL GUNS AWAY: YOU RUN FASTER, AND LONGER. FIRE OR AIM TO DRAW AGAIN", keys: [key(KeyCode::KeyZ), None], pad: Some(G::LeftTrigger) },
         Deed { id: "light", title: "FLASHLIGHT", about: "IN THE HOUSE WITH THE HOSTAGE: ON AND OFF. MANY LAMPS THERE HARDLY WORK", keys: [key(KeyCode::KeyV), None], pad: Some(G::RightTrigger) },
+        Deed { id: "cure", title: "CURE YOURSELF", about: "TAKES ALL INFECTION AWAY. ON A PAD: THE BUTTON FOR MEDKITS, WITH THE CURES MARKED OR WHEN YOU ARE NOT HURT", keys: [key(KeyCode::KeyC), None], pad: None },
     ],
     options: &[],
     songs: heard::SONGS,
@@ -182,6 +183,8 @@ fn words() -> oz_arcade::script::Words {
     }));
     words.0.push(("iron", |w, _| w.resource_mut::<round::Round>().me.health = 1e6));
     // `cures 2`: has so many. `skill 10 3`: that one, that good, from now on. `homekeys 2`: so many at home.
+    // `infect 0.6`: so far gone.
+    words.0.push(("infect", |w, n| w.resource_mut::<round::Round>().me.infection = n.first().copied().unwrap_or(0.5)));
     words.0.push(("cures", |w, n| w.resource_mut::<round::Round>().me.cures = n.first().map_or(1, |n| *n as u8)));
     words.0.push(("skill", |w, n| {
         let mut kit = w.resource_mut::<kit::Kit>();
@@ -245,7 +248,7 @@ fn words() -> oz_arcade::script::Words {
             r.me.at = at;
         }
     }));
-    words.0.push(("vankey", |w, _| w.resource_mut::<round::Round>().me.key = true));
+    words.0.push(("vankey", |w, n| w.resource_mut::<round::Round>().me.keys = n.first().map_or(1, |n| *n as u8)));
     words.0.push(("lies", |w, n| {
         let r = &mut *w.resource_mut::<round::Round>();
         let at = r.me.at + Vec2::new(1.0, 0.4);

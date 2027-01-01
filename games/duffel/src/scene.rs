@@ -661,7 +661,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         }
         let stance = match (p.state, p.busy) {
             (State::Down, _) => Stance::Lies,
-            (_, Busy::Search(_) | Busy::Take(_) | Busy::Raise(_) | Busy::Heal | Busy::Job(_) | Busy::Drill | Busy::Cure(_) | Busy::Enter | Busy::Exit) => Stance::Bent,
+            (_, Busy::Search(_) | Busy::Take(_) | Busy::Raise(_) | Busy::Heal | Busy::Inject | Busy::Job(_) | Busy::Drill | Busy::Cure(_) | Busy::Enter | Busy::Exit) => Stance::Bent,
             _ => Stance::Stands,
         };
         let worn = player(color, *id);
@@ -786,7 +786,8 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
                 sparks.burst(up(me.at, 1.2), WORK, 30, 6.0);
             }
             Fx::Turned => hud.flash(Vec3::new(0.35, 0.9, 0.10), 0.35),
-            Fx::Healed | Fx::Raised | Fx::Cured => sparks.hoop(up(me.at, 0.3), Vec3::Y, Vec3::new(0.3, 1.0, 0.5), 1.6, 0.5),
+            Fx::Infected(_) => hud.flash(Vec3::new(0.45, 0.8, 0.10), 0.22),
+            Fx::Healed | Fx::Raised | Fx::Cured | Fx::Cleansed => sparks.hoop(up(me.at, 0.3), Vec3::Y, Vec3::new(0.3, 1.0, 0.5), 1.6, 0.5),
             _ => {}
         }
     }
