@@ -109,6 +109,7 @@ pass that on to whoever asked for the build. Never send an old file out of `dist
 | Everything a small game needs around its rules: rooms, menus, settings, HUD, drawing by asking, songs, scripts for pictures and films | `crates/oz_arcade` |
 | A game that is not a shooter, start to finish | `games/slipstone`; on `oz_arcade`: `games/ledge`, and with a town, folk and a story: `games/ripcord`; on `oz_engine`: `games/hush` |
 | A game made of nodes and scripts instead of Rust; what a node, a script word or a tool for one can do | `gos-engine/core`, `gos-engine/editor`, [docs/GOS_ENGINE.md](docs/GOS_ENGINE.md) |
+| Surfaces that weather (cracks, puddles, moss), trees, plants and boulders in an `oz_arcade` game | `oz_arcade::{weather, wild}` |
 | The smallest whole game | `crates/oz_engine/examples/first_game.rs` |
 
 [`docs/api`](docs/api/README.md) lists every public item of every crate, generated from the source

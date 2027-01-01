@@ -20,6 +20,15 @@ pub const DIM: Vec3 = Vec3::new(0.67, 0.72, 0.79);
 /// behind it is kept out. Less, and nothing can be read over a bright sky.
 pub(crate) const GLASS: Vec3 = Vec3::new(0.0, 0.004, 0.012);
 pub(crate) const PANEL: f32 = 0.72;
+/// The edge of what is soft: this thick, and no stronger than that.
+const THIN: f32 = 1.5;
+const FAINT: f32 = 0.14;
+
+/// What a heading throws: a second one in the color of the game, or only a breath of dark.
+fn title_shadow(faces: &Faces, accent: Vec3, far: f32) -> TextShadow {
+    if faces.soft { TextShadow { offset: Vec2::new(0.0, far * 0.6), color: paint(Vec3::ZERO, 0.45) } } else { TextShadow { offset: Vec2::splat(far), color: paint(accent * 0.55, 1.0) } }
+}
+
 /// Letters under a list and in its rows.
 const NOTE_PIXELS: f32 = 13.0;
 
@@ -250,7 +259,7 @@ pub fn text(faces: &Faces, words: impl Into<String>, size: f32, color: Vec3, lou
 pub fn cap(row: &mut ChildSpawnerCommands, faces: &Faces, button: &str, what: &str) {
     row.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(7.0), ..default() }).with_children(|r| {
         r.spawn((
-            Node { border_radius: BorderRadius::all(Val::Px(6.0)), min_width: Val::Px(26.0), height: Val::Px(24.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, padding: UiRect::horizontal(Val::Px(7.0)), border: UiRect::bottom(Val::Px(3.0)), ..default() },
+            Node { border_radius: faces.round(6.0), min_width: Val::Px(26.0), height: Val::Px(24.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, padding: UiRect::horizontal(Val::Px(7.0)), border: UiRect::bottom(Val::Px(3.0)), ..default() },
             BackgroundColor(paint(INK, 0.95)),
             BorderColor::all(paint(INK * 0.45, 1.0)),
         ))
@@ -294,10 +303,10 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, snaps: &Snaps, view: &Vie
             // Heading.
             page.spawn(Node { flex_direction: FlexDirection::Column, height: Val::Px(if view.logo { 150.0 } else if view.big_sub { 104.0 } else { 78.0 }), ..default() }).with_children(|head| {
                 if view.logo {
-                    head.spawn((text(faces, view.title.clone(), 92.0, INK, true), TextShadow { offset: Vec2::new(5.0, 5.0), color: paint(a * 0.55, 1.0) }));
-                    head.spawn((Node { width: Val::Px(560.0), height: Val::Px(6.0), margin: UiRect::vertical(Val::Px(4.0)), ..default() }, BackgroundColor(paint(a, 1.0))));
+                    head.spawn((text(faces, view.title.clone(), 92.0, INK, true), title_shadow(faces, a, 5.0)));
+                    head.spawn((Node { border_radius: if faces.soft { BorderRadius::MAX } else { BorderRadius::ZERO }, width: Val::Px(if faces.soft { 120.0 } else { 560.0 }), height: Val::Px(6.0), margin: UiRect::vertical(Val::Px(4.0)), ..default() }, BackgroundColor(paint(a, 1.0))));
                 } else {
-                    head.spawn((text(faces, view.title.clone(), 44.0, INK, true), TextShadow { offset: Vec2::new(3.0, 3.0), color: paint(a * 0.55, 1.0) }));
+                    head.spawn((text(faces, view.title.clone(), 44.0, INK, true), title_shadow(faces, a, 3.0)));
                 }
                 if !view.sub.is_empty() {
                     head.spawn((text(faces, view.sub.clone(), if view.big_sub { 30.0 } else { 17.0 }, a.lerp(INK, 0.35), false), TextShadow { offset: Vec2::splat(1.5), color: paint(Vec3::ZERO, 0.7) }));
@@ -308,7 +317,7 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, snaps: &Snaps, view: &Vie
                     let (before, after) = view.turners.clone();
                     row.spawn((Press::Turn(-1), Button, Node::default())).with_children(|c| cap(c, faces, &before, ""));
                     for (n, (name, on)) in view.tabs.iter().enumerate() {
-                        row.spawn((Press::Tab(n), Button, Node { border_radius: BorderRadius::all(Val::Px(6.0)), padding: UiRect::axes(Val::Px(16.0), Val::Px(7.0)), ..default() }, BackgroundColor(if *on { paint(a, 1.0) } else { paint(GLASS, PANEL) }))).with_child(text(faces, name.clone(), 15.0, if *on { Vec3::ZERO } else { INK }, false));
+                        row.spawn((Press::Tab(n), Button, Node { border_radius: faces.round(6.0), padding: UiRect::axes(Val::Px(16.0), Val::Px(7.0)), ..default() }, BackgroundColor(if *on { paint(a, 1.0) } else { paint(GLASS, PANEL) }))).with_child(text(faces, name.clone(), 15.0, if *on { Vec3::ZERO } else { INK }, false));
                     }
                     row.spawn((Press::Turn(1), Button, Node::default())).with_children(|c| cap(c, faces, &after, ""));
                 });
@@ -349,7 +358,7 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, snaps: &Snaps, view: &Vie
                     }
                 }
                 if !view.side.is_empty() {
-                    body.spawn((Node { border_radius: BorderRadius::right(Val::Px(10.0)), flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), flex_grow: 1.0, flex_basis: Val::Px(0.0), min_width: Val::Px(280.0), align_self: if view.low { AlignSelf::FlexEnd } else { AlignSelf::FlexStart }, padding: UiRect::all(Val::Px(20.0)), border: UiRect::left(Val::Px(4.0)), ..default() }, BackgroundColor(paint(GLASS, PANEL)), BorderColor::all(paint(a, 1.0)))).with_children(|side| {
+                    body.spawn((Node { border_radius: if faces.soft { faces.round(12.0) } else { BorderRadius::right(Val::Px(10.0)) }, flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), flex_grow: 1.0, flex_basis: Val::Px(0.0), min_width: Val::Px(280.0), align_self: if view.low { AlignSelf::FlexEnd } else { AlignSelf::FlexStart }, padding: UiRect::all(Val::Px(20.0)), border: if faces.soft { UiRect::all(Val::Px(THIN)) } else { UiRect::left(Val::Px(4.0)) }, ..default() }, BackgroundColor(paint(GLASS, PANEL)), BorderColor::all(if faces.soft { paint(INK, FAINT) } else { paint(a, 1.0) }))).with_children(|side| {
                         for l in &view.side {
                             words(side, faces, l);
                         }
@@ -369,7 +378,7 @@ pub(crate) fn hints<A>(foot: &mut ChildSpawnerCommands, faces: &Faces, view: &Vi
         if button.is_empty() {
             foot.spawn(text(faces, what.clone(), 17.0, Vec3::new(1.0, 0.72, 0.25), false));
         } else {
-            foot.spawn((Press::Foot(n), Button, Node { border_radius: BorderRadius::all(Val::Px(8.0)), padding: UiRect { left: Val::Px(5.0), right: Val::Px(12.0), top: Val::Px(4.0), bottom: Val::Px(4.0) }, ..default() }, BackgroundColor(paint(GLASS, PANEL)))).with_children(|c| cap(c, faces, button, what));
+            foot.spawn((Press::Foot(n), Button, Node { border_radius: faces.round(8.0), padding: UiRect { left: Val::Px(5.0), right: Val::Px(12.0), top: Val::Px(4.0), bottom: Val::Px(4.0) }, ..default() }, BackgroundColor(paint(GLASS, PANEL)))).with_children(|c| cap(c, faces, button, what));
         }
     }
 }
@@ -378,9 +387,9 @@ pub(crate) fn hints<A>(foot: &mut ChildSpawnerCommands, faces: &Faces, view: &Vi
 fn lessons<A>(body: &mut ChildSpawnerCommands, faces: &Faces, view: &View<A>) {
     body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), width: Val::Percent(100.0), ..default() },)).with_children(|list| {
         for (button, what, more) in &view.caps {
-            list.spawn((Node { border_radius: BorderRadius::all(Val::Px(9.0)), height: Val::Px(if view.caps.len() > 8 { 43.0 } else { 52.0 }), align_items: AlignItems::Center, column_gap: Val::Px(20.0), padding: UiRect::horizontal(Val::Px(14.0)), ..default() }, BackgroundColor(paint(GLASS, PANEL)))).with_children(|r| {
+            list.spawn((Node { border_radius: faces.round(9.0), height: Val::Px(if view.caps.len() > 8 { 43.0 } else { 52.0 }), align_items: AlignItems::Center, column_gap: Val::Px(20.0), padding: UiRect::horizontal(Val::Px(14.0)), ..default() }, BackgroundColor(paint(GLASS, PANEL)))).with_children(|r| {
                 r.spawn(Node { width: Val::Px(210.0), flex_shrink: 0.0, justify_content: JustifyContent::Center, ..default() }).with_children(|c| {
-                    c.spawn((Node { border_radius: BorderRadius::all(Val::Px(8.0)), height: Val::Px(34.0), min_width: Val::Px(40.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, padding: UiRect::horizontal(Val::Px(12.0)), border: UiRect::bottom(Val::Px(4.0)), ..default() }, BackgroundColor(paint(INK, 0.95)), BorderColor::all(paint(INK * 0.45, 1.0)))).with_child(text(faces, button.clone(), 17.0, Vec3::splat(0.01), false));
+                    c.spawn((Node { border_radius: faces.round(8.0), height: Val::Px(34.0), min_width: Val::Px(40.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, padding: UiRect::horizontal(Val::Px(12.0)), border: UiRect::bottom(Val::Px(4.0)), ..default() }, BackgroundColor(paint(INK, 0.95)), BorderColor::all(paint(INK * 0.45, 1.0)))).with_child(text(faces, button.clone(), 17.0, Vec3::splat(0.01), false));
                 });
                 r.spawn(Node { width: Val::Px(230.0), flex_shrink: 0.0, ..default() }).with_child(text(faces, what.clone(), 21.0, view.accent.lerp(INK, 0.5), true));
                 r.spawn(text(faces, more.clone(), 15.0, INK, false));
@@ -391,7 +400,7 @@ fn lessons<A>(body: &mut ChildSpawnerCommands, faces: &Faces, view: &View<A>) {
 
 pub fn words(to: &mut ChildSpawnerCommands, faces: &Faces, l: &Line) {
     if let Some(k) = l.bar {
-        to.spawn((Node { border_radius: BorderRadius::all(Val::Px(5.0)), width: Val::Percent(100.0), height: Val::Px(10.0), margin: UiRect::vertical(Val::Px(3.0)), ..default() }, BackgroundColor(paint(INK, 0.12)))).with_child((Node { border_radius: BorderRadius::all(Val::Px(5.0)), width: Val::Percent(k * 100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(paint(l.color, 1.0))));
+        to.spawn((Node { border_radius: faces.round(5.0), width: Val::Percent(100.0), height: Val::Px(10.0), margin: UiRect::vertical(Val::Px(3.0)), ..default() }, BackgroundColor(paint(INK, 0.12)))).with_child((Node { border_radius: faces.round(5.0), width: Val::Percent(k * 100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(paint(l.color, 1.0))));
     } else if l.text.is_empty() && l.right.is_empty() {
         to.spawn(Node { height: Val::Px(l.size), ..default() });
     } else if l.right.is_empty() {
@@ -409,8 +418,9 @@ fn row<A>(list: &mut ChildSpawnerCommands, faces: &Faces, item: &Item<A>, i: usi
     list.spawn((
         Choice(i),
         Button,
-        Node { border_radius: BorderRadius::all(Val::Px(7.0)), height: Val::Px(39.0), align_items: AlignItems::Center, padding: UiRect { left: Val::Px(if on { 22.0 } else { 14.0 }), right: Val::Px(14.0), ..default() }, column_gap: Val::Px(12.0), ..default() },
+        Node { border_radius: if faces.soft { BorderRadius::MAX } else { faces.round(7.0) }, border: UiRect::all(Val::Px(if faces.soft { THIN } else { 0.0 })), height: Val::Px(39.0), align_items: AlignItems::Center, padding: UiRect { left: Val::Px(if on { 22.0 } else { 14.0 }), right: Val::Px(14.0), ..default() }, column_gap: Val::Px(12.0), ..default() },
         BackgroundColor(if on { paint(a, 1.0) } else { paint(GLASS, PANEL) }),
+        BorderColor::all(paint(INK, if on { 0.5 } else { FAINT })),
     ))
     .with_children(|r| {
         if let Some(c) = item.color {
@@ -422,7 +432,7 @@ fn row<A>(list: &mut ChildSpawnerCommands, faces: &Faces, item: &Item<A>, i: usi
             let shade = if on { paint(Vec3::ZERO, 0.22) } else { paint(INK, 0.10) };
             let value = if on { Vec3::ZERO } else { a.lerp(INK, 0.4) };
             let arrow = |r: &mut ChildSpawnerCommands, by: i32| {
-                r.spawn((Press::Step(i, by), Button, Node { border_radius: BorderRadius::all(Val::Px(6.0)), width: Val::Px(34.0), height: Val::Px(37.0), flex_shrink: 0.0, align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, BackgroundColor(shade)))
+                r.spawn((Press::Step(i, by), Button, Node { border_radius: faces.round(6.0), width: Val::Px(34.0), height: Val::Px(37.0), flex_shrink: 0.0, align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, BackgroundColor(shade)))
                     .with_child(text(faces, if by < 0 { "<" } else { ">" }, 17.0, value, false));
             };
             r.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, flex_shrink: 0.0, ..default() }).with_children(|r| {
@@ -452,7 +462,7 @@ fn cell<A>(grid: &mut ChildSpawnerCommands, faces: &Faces, item: &Item<A>, i: us
             grid.spawn((
                 Choice(i),
                 Button,
-                Node { border_radius: BorderRadius::all(Val::Px(8.0)), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)), row_gap: Val::Px(4.0), ..node },
+                Node { border_radius: faces.round(8.0), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)), row_gap: Val::Px(4.0), ..node },
                 BackgroundColor(if on { paint(a, 1.0) } else { paint(GLASS, PANEL) }),
                 BorderColor::all(if item.marked { paint(a, 1.0) } else { Color::NONE }),
             ))
@@ -467,7 +477,7 @@ fn cell<A>(grid: &mut ChildSpawnerCommands, faces: &Faces, item: &Item<A>, i: us
             });
         }
         Shape::Swatches(_) => {
-            grid.spawn((Choice(i), Button, Node { border_radius: BorderRadius::all(Val::Px(12.0)), ..node }, BackgroundColor(paint(GLASS, if on { 0.9 } else { PANEL })), BorderColor::all(if on { paint(INK, 1.0) } else if item.marked { paint(a, 1.0) } else { Color::NONE }))).with_children(|c| {
+            grid.spawn((Choice(i), Button, Node { border_radius: faces.round(12.0), ..node }, BackgroundColor(paint(GLASS, if on { 0.9 } else { PANEL })), BorderColor::all(if on { paint(INK, 1.0) } else if item.marked { paint(a, 1.0) } else { Color::NONE }))).with_children(|c| {
                 if item.locked {
                     c.spawn(text(faces, "?", 26.0, DIM, true));
                 } else {
@@ -476,7 +486,7 @@ fn cell<A>(grid: &mut ChildSpawnerCommands, faces: &Faces, item: &Item<A>, i: us
             });
         }
         _ => {
-            grid.spawn((Choice(i), Button, Node { border_radius: BorderRadius::all(Val::Px(7.0)), ..node }, BackgroundColor(if on { paint(a, 1.0) } else { paint(GLASS, PANEL) }), BorderColor::all(Color::NONE))).with_child(text(faces, item.label.clone(), if item.label.len() > 1 { 13.0 } else { 20.0 }, if on { Vec3::ZERO } else { INK }, false));
+            grid.spawn((Choice(i), Button, Node { border_radius: faces.round(7.0), ..node }, BackgroundColor(if on { paint(a, 1.0) } else { paint(GLASS, PANEL) }), BorderColor::all(Color::NONE))).with_child(text(faces, item.label.clone(), if item.label.len() > 1 { 13.0 } else { 20.0 }, if on { Vec3::ZERO } else { INK }, false));
         }
     }
 }

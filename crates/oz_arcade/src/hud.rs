@@ -94,7 +94,8 @@ pub struct Hud {
     flash: (Vec3, f32),
     toasts: Vec<(String, Vec3, f32)>,
     pictures: HashMap<u64, Handle<Image>>,
-    coming: Vec<(u64, Pixels)>,
+    /// Those with a true beside them are smoothed when they are shown smaller or turned.
+    coming: Vec<(u64, Pixels, bool)>,
 }
 
 impl Hud {
@@ -158,11 +159,34 @@ impl Hud {
     #[allow(clippy::too_many_arguments)]
     pub fn picture(&mut self, at: At, off: Vec2, size: Vec2, alpha: f32, key: u64, paint: impl FnOnce() -> Pixels) {
         if !self.pictures.contains_key(&key) && !self.coming.iter().any(|c| c.0 == key) {
-            self.coming.push((key, paint()));
+            self.coming.push((key, paint(), false));
         }
         self.plate(at, off, size, Vec3::ONE, alpha, 0.0);
         if let Some(p) = self.plates.last_mut() {
             p.picture = Some(key);
+        }
+    }
+    /// An arrowhead by its middle, with soft corners: it points to the right, turned by so much.
+    pub fn dart(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, alpha: f32, turn: f32) {
+        /// Its name among the pictures.
+        const KEY: u64 = 0x6461_7274_6461_7274;
+        if !self.pictures.contains_key(&KEY) && !self.coming.iter().any(|c| c.0 == KEY) {
+            self.coming.push((KEY, dart(), true));
+        }
+        let s = Vec2::splat(size * self.grow);
+        self.plates.push(Plate { at: self.place(at, off) - s * 0.5, size: s, color: [ink.x, ink.y, ink.z, alpha * self.clear], round: 0.0, turn, ring: 0.0, layer: self.layer, picture: Some(KEY), part: None });
+    }
+    /// The picture just asked for is smoothed rather than shown in squares.
+    pub fn smooth(&mut self) {
+        let key = self.plates.last().and_then(|p| p.picture);
+        if let Some(c) = self.coming.iter_mut().find(|c| Some(c.0) == key) {
+            c.2 = true;
+        }
+    }
+    /// The corners of the picture or shape just asked for are this round.
+    pub fn rounded(&mut self, round: f32) {
+        if let Some(p) = self.plates.last_mut() {
+            p.round = round * self.grow;
         }
     }
     /// Of the picture just asked for only this part is shown, in its own pixels: for one that is looked at
@@ -248,6 +272,31 @@ impl Hud {
     }
 }
 
+/// The arrowhead of [`Hud::dart`], white.
+fn dart() -> Pixels {
+    const SIDE: u32 = 96;
+    const ROUND: f32 = 0.10;
+    // (A triangle with a notch behind, each as how far a point is outside of it.)
+    let corners = [Vec2::new(0.84, 0.5), Vec2::new(0.20, 0.16), Vec2::new(0.34, 0.5), Vec2::new(0.20, 0.84)];
+    let far = |p: Vec2| {
+        let (mut near, mut inside) = (f32::MAX, false);
+        for i in 0..corners.len() {
+            let (a, b) = (corners[i], corners[(i + 1) % corners.len()]);
+            let k = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+            near = near.min(p.distance(a + (b - a) * k));
+            if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+                inside = !inside;
+            }
+        }
+        if inside { -near } else { near }
+    };
+    let all = (0..SIDE * SIDE).map(|i| {
+        let p = (Vec2::new((i % SIDE) as f32, (i / SIDE) as f32) + 0.5) / SIDE as f32;
+        [255, 255, 255, (((ROUND - far(p)) * SIDE as f32 * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0) as u8]
+    });
+    Pixels { size: UVec2::splat(SIDE), all: all.collect() }
+}
+
 /// More plates than one layer ever has.
 const LAYER: i32 = 100_000;
 
@@ -323,11 +372,11 @@ fn show(
         h.pictures.clear();
         had.1.clear();
     }
-    for (key, p) in h.coming.drain(..) {
+    for (key, p, smooth) in h.coming.drain(..) {
         let mut pixels: Vec<u8> = p.all.into_iter().flatten().collect();
         pixels.resize((p.size.x * p.size.y * 4) as usize, 0);
         let mut image = Image::new(Extent3d { width: p.size.x.max(1), height: p.size.y.max(1), depth_or_array_layers: 1 }, TextureDimension::D2, pixels, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
-        image.sampler = ImageSampler::nearest();
+        image.sampler = if smooth { ImageSampler::linear() } else { ImageSampler::nearest() };
         h.pictures.insert(key, images.add(image));
     }
     let (words, plates) = (&h.words, &h.plates);
@@ -375,19 +424,18 @@ fn show(
         over.set_if_neq(ZIndex(p.layer * LAYER + shade.0 as i32));
         (node.left, node.top, node.width, node.height) = (Val::Px(p.at.x), Val::Px(p.at.y), Val::Px(p.size.x.max(0.0)), Val::Px(p.size.y.max(0.0)));
         node.border = UiRect::all(Val::Px(p.ring));
+        node.border_radius = faces.round(p.round);
+        at.rotation = Rot2::radians(p.turn);
         match p.picture.and_then(|key| h.pictures.get(&key)) {
             Some(image) => {
                 *picture = ImageNode::new(image.clone()).with_mode(NodeImageMode::Stretch).with_color(ink(p.color));
                 picture.rect = p.part;
                 (fill.0, *edge) = (Color::NONE, BorderColor::all(Color::NONE));
-                at.rotation = Rot2::IDENTITY;
                 continue;
             }
             None => picture.color = Color::NONE,
         }
         (fill.0, *edge) = if p.ring > 0.0 { (Color::NONE, BorderColor::all(ink(p.color))) } else { (ink(p.color), BorderColor::all(Color::NONE)) };
-        node.border_radius = BorderRadius::all(Val::Px(p.round));
-        at.rotation = Rot2::radians(p.turn);
     }
     // (New ones appear a frame later: they must not count as shown.)
     let (n, m) = (slots.iter().count(), shades.iter().count());

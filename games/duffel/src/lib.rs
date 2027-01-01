@@ -45,7 +45,7 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 17;
+pub const BUILD: u32 = 18;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
@@ -103,6 +103,7 @@ pub fn run() {
         app.insert_resource(words());
         // (The only way back to the title is to end the raid.)
         app.insert_resource(PauseMenu { on: "CONTINUE RAID", again: "RESTART RAID", title: false, brief: Some(pages::raid) });
+        oz_arcade::face::soften(app);
         oz_arcade::snap::develop(app, pictures::all);
     });
 }

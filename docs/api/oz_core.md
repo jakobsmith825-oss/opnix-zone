@@ -2443,6 +2443,8 @@ pub struct Face {
     /// The size, in pixels, at which every letter is a whole number of them wide, or 0. There all
     /// upright lines can be sharp and all gaps even at once.
     pub sharp_at: f32,
+    /// Lines end in a half circle rather than a clean cut.
+    pub round: bool,
 }
 ```
 
@@ -2450,6 +2452,8 @@ How a font is made of the letters here.
 
 * `pub const PLAIN: Self` - For words.
 * `pub const HEAVY: Self` - For headings and what is meant to stand out.
+* `pub const ROUND: Self` - Soft and friendly, for what is seen at any size: words, and headings.
+* `pub const ROUND_HEAVY: Self`
 * `pub const CODE: Self` - For code.
 * `pub fn build(&self, family: &str) -> Vec<u8>` - The font file.
 

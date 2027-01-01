@@ -463,14 +463,22 @@ pub struct Faces {
     pub text: Handle<Font>,
     /// Heavy and leaning: titles and clocks.
     pub loud: Handle<Font>,
+    /// Soft corners and thin edges everywhere, to go with round letters. See [`soften`].
+    pub soft: bool,
 }
 ```
+
+```rust
+pub fn soften(app: &mut App)
+```
+
+For a game that wants it soft: round letters, round corners, thin edges. Call it after the app is made.
 
 ```rust
 pub fn long(text: &str, tall: f32, loud: bool) -> f32
 ```
 
-How wide words are in one of the two faces, when they are this tall.
+How wide words are in one of the two usual faces (not the soft ones), when they are this tall.
 
 ```rust
 pub fn install(app: &mut App)
@@ -641,6 +649,9 @@ pub struct Hud {
 * `pub fn lean(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, alpha: f32, text: impl Into<String>, loud: bool, lean: f32)` - The same, but leaning as asked: 0 grows to the right, 0.5 both ways, 1 to the left.
 * `pub fn plate(&mut self, at: At, off: Vec2, size: Vec2, ink: Vec3, alpha: f32, round: f32)` - A filled shape by its top left corner.
 * `pub fn picture(&mut self, at: At, off: Vec2, size: Vec2, alpha: f32, key: u64, paint: impl FnOnce() -> Pixels)` - A picture of pixels by its top left corner. It is made only the first time its key is seen, so what is different needs another key: a hash of what is on it.
+* `pub fn dart(&mut self, at: At, off: Vec2, size: f32, ink: Vec3, alpha: f32, turn: f32)` - An arrowhead by its middle, with soft corners: it points to the right, turned by so much.
+* `pub fn smooth(&mut self)` - The picture just asked for is smoothed rather than shown in squares.
+* `pub fn rounded(&mut self, round: f32)` - The corners of the picture or shape just asked for are this round.
 * `pub fn cut(&mut self, part: Rect)` - Of the picture just asked for only this part is shown, in its own pixels: for one that is looked at through a window.
 * `pub fn rim(&mut self, at: At, off: Vec2, size: Vec2, ink: Vec3, alpha: f32, round: f32, thick: f32)` - The edge of a shape by its top left corner, this thick.
 * `pub fn rise(&mut self)` - What is asked for from now on lies over everything so far, words too.

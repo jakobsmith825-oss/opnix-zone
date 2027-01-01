@@ -56,13 +56,13 @@ pub fn first(was: usize, cursor: usize, count: usize, loose: bool) -> usize {
     (if loose { was } else { was.clamp((row + 1).saturating_sub(ROWS), row) }).min(most) * ACROSS
 }
 
-fn glass(high: Val, wide: Val) -> (Node, BackgroundColor) {
-    (Node { width: wide, height: high, border_radius: BorderRadius::all(Val::Px(10.0)), padding: UiRect::all(Val::Px(PAD)), flex_direction: FlexDirection::Column, overflow: Overflow::clip(), ..default() }, BackgroundColor(paint(GLASS, PANEL + 0.06)))
+fn glass(faces: &Faces, high: Val, wide: Val) -> (Node, BackgroundColor) {
+    (Node { width: wide, height: high, border_radius: faces.round(10.0), padding: UiRect::all(Val::Px(PAD)), flex_direction: FlexDirection::Column, overflow: Overflow::clip(), ..default() }, BackgroundColor(paint(GLASS, PANEL + 0.06)))
 }
 
 fn chip(to: &mut ChildSpawnerCommands, faces: &Faces, press: Press, words: &str, on: bool, accent: Vec3, high: f32, bare: bool) {
     let back = if on { paint(accent, 1.0) } else if bare { Color::NONE } else { paint(INK, 0.13) };
-    to.spawn((press, Button, Node { border_radius: BorderRadius::all(Val::Px(6.0)), height: Val::Px(high), padding: UiRect::horizontal(Val::Px(8.0)), align_items: AlignItems::Center, ..default() }, BackgroundColor(back)))
+    to.spawn((press, Button, Node { border_radius: faces.round(6.0), height: Val::Px(high), padding: UiRect::horizontal(Val::Px(8.0)), align_items: AlignItems::Center, ..default() }, BackgroundColor(back)))
         .with_child(text(faces, words, if bare { 14.0 } else { SMALL }, if on { Vec3::ZERO } else { INK }, false));
 }
 
@@ -71,7 +71,7 @@ fn tile<A>(faces: &Faces, snaps: &Snaps, item: &Item<A>, on: bool, accent: Vec3,
     let color = item.color.unwrap_or(Vec3::splat(0.5));
     let picture = item.picture.as_ref().and_then(|p| snaps.get(p));
     tile.insert((
-        Node { width: Val::Px(size), height: Val::Px(size), border: UiRect::all(Val::Px(3.0)), border_radius: BorderRadius::all(Val::Px(8.0)), align_items: AlignItems::Center, justify_content: JustifyContent::Center, flex_shrink: 0.0, ..default() },
+        Node { width: Val::Px(size), height: Val::Px(size), border: UiRect::all(Val::Px(3.0)), border_radius: faces.round(8.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, flex_shrink: 0.0, ..default() },
         BackgroundColor(paint(GLASS.lerp(color, if on { 0.42 } else if item.locked { 0.03 } else { 0.16 }), 0.88)),
         BorderColor::all(if on { paint(INK, 1.0) } else if item.marked { paint(accent, 1.0) } else { paint(INK, if item.locked { 0.10 } else { 0.28 }) }),
     ))
@@ -96,7 +96,7 @@ fn tile<A>(faces: &Faces, snaps: &Snaps, item: &Item<A>, on: bool, accent: Vec3,
             t.spawn(corner(true, true)).with_child((text(faces, number.to_string(), SMALL, INK, true), shadow()));
         }
         if !item.more.is_empty() {
-            t.spawn((Node { padding: UiRect::horizontal(Val::Px(4.0)), border_radius: BorderRadius::all(Val::Px(4.0)), ..corner(true, true) }, BackgroundColor(paint(accent, 1.0)))).with_child(text(faces, item.more.clone(), SMALL, Vec3::ZERO, false));
+            t.spawn((Node { padding: UiRect::horizontal(Val::Px(4.0)), border_radius: faces.round(4.0), ..corner(true, true) }, BackgroundColor(paint(accent, 1.0)))).with_child(text(faces, item.more.clone(), SMALL, Vec3::ZERO, false));
         }
         if !item.value.is_empty() {
             t.spawn(corner(false, false)).with_child((text(faces, item.value.clone(), SMALL, INK, false), shadow()));
@@ -125,11 +125,11 @@ pub(crate) fn draw<A>(commands: &mut Commands, faces: &Faces, snaps: &Snaps, vie
     let page = Node { width: Val::Percent(100.0), height: Val::Percent(100.0), position_type: PositionType::Absolute, flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::Center, row_gap: Val::Px(8.0), ..default() };
     commands.spawn((Sheet, UiTargetCamera(camera), page)).with_children(|page| {
         // What this is, what is looked for, and the kinds.
-        page.spawn(glass(Val::Auto, Val::Px(ALL))).with_children(|top| {
+        page.spawn(glass(faces, Val::Auto, Val::Px(ALL))).with_children(|top| {
             top.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, margin: UiRect::bottom(Val::Px(9.0)), ..default() }).with_children(|row| {
                 row.spawn(Node { flex_basis: Val::Px(0.0), flex_grow: 1.0, ..default() }).with_child(text(faces, view.title.clone(), 30.0, INK, true));
                 let (looks, ink) = if pack.typing { (format!("{}_", pack.search), INK) } else if pack.search.is_empty() { (format!("SEARCH [{}]", pack.keys.0), INK) } else { (format!("{}   [{}]", pack.search, pack.keys.0), a) };
-                row.spawn((Press::Search, Button, Node { width: Val::Px(270.0), height: Val::Px(34.0), border: UiRect::all(Val::Px(2.0)), border_radius: BorderRadius::all(Val::Px(6.0)), padding: UiRect::horizontal(Val::Px(11.0)), align_items: AlignItems::Center, overflow: Overflow::clip(), ..default() }, BackgroundColor(paint(INK, 0.16)), BorderColor::all(if pack.typing { paint(a, 1.0) } else { Color::NONE })))
+                row.spawn((Press::Search, Button, Node { width: Val::Px(270.0), height: Val::Px(34.0), border: UiRect::all(Val::Px(2.0)), border_radius: faces.round(6.0), padding: UiRect::horizontal(Val::Px(11.0)), align_items: AlignItems::Center, overflow: Overflow::clip(), ..default() }, BackgroundColor(paint(INK, 0.16)), BorderColor::all(if pack.typing { paint(a, 1.0) } else { Color::NONE })))
                     .with_child(text(faces, looks, 16.0, ink, false));
                 row.spawn(Node { flex_basis: Val::Px(0.0), flex_grow: 1.0, justify_content: JustifyContent::FlexEnd, ..default() }).with_child(text(faces, pack.corner.clone(), 17.0, a.lerp(INK, 0.25), false));
             });
@@ -142,7 +142,7 @@ pub(crate) fn draw<A>(commands: &mut Commands, faces: &Faces, snaps: &Snaps, vie
             });
         });
         page.spawn(Node { width: Val::Px(ALL), height: Val::Px(HIGH), column_gap: Val::Px(8.0), ..default() }).with_children(|body| {
-            body.spawn(glass(Val::Percent(100.0), Val::Px(WIDE))).with_children(|left| {
+            body.spawn(glass(faces, Val::Percent(100.0), Val::Px(WIDE))).with_children(|left| {
                 left.spawn(Node { flex_wrap: FlexWrap::Wrap, align_content: AlignContent::FlexStart, column_gap: Val::Px(GAP), row_gap: Val::Px(GAP), flex_grow: 1.0, ..default() }).with_children(|grid| {
                     if view.items.is_empty() {
                         grid.spawn(text(faces, pack.empty.clone(), 17.0, INK, false));
@@ -165,7 +165,7 @@ pub(crate) fn draw<A>(commands: &mut Commands, faces: &Faces, snaps: &Snaps, vie
                     }
                 });
             });
-            body.spawn(glass(Val::Percent(100.0), Val::Auto)).insert(Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), row_gap: Val::Px(3.0), ..glass(Val::Percent(100.0), Val::Auto).0 }).with_children(|right| {
+            body.spawn(glass(faces, Val::Percent(100.0), Val::Auto)).insert(Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), row_gap: Val::Px(3.0), ..glass(faces, Val::Percent(100.0), Val::Auto).0 }).with_children(|right| {
                 let picture = view.items.get(cursor).and_then(|i| i.picture.as_ref()).and_then(|p| snaps.get(&format!("{p}{LARGE}")).or(snaps.get(p)));
                 if let Some(picture) = picture {
                     right.spawn(Node { justify_content: JustifyContent::Center, flex_shrink: 0.0, ..default() }).with_child((ImageNode::new(picture.clone()), Node { width: Val::Px(136.0), height: Val::Px(136.0), ..default() }));

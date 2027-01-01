@@ -311,15 +311,20 @@ pub struct Face {
     /// The size, in pixels, at which every letter is a whole number of them wide, or 0. There all
     /// upright lines can be sharp and all gaps even at once.
     pub sharp_at: f32,
+    /// Lines end in a half circle rather than a clean cut.
+    pub round: bool,
 }
 
 impl Face {
     /// For words.
-    pub const PLAIN: Self = Self { weight: 84.0, flat: 0.88, air: 56.0, wide: 0.93, even: false, sharp_at: 14.0 };
+    pub const PLAIN: Self = Self { weight: 84.0, flat: 0.88, air: 56.0, wide: 0.93, even: false, sharp_at: 14.0, round: false };
     /// For headings and what is meant to stand out.
-    pub const HEAVY: Self = Self { weight: 116.0, flat: 0.86, air: 50.0, wide: 0.95, even: false, sharp_at: 14.0 };
+    pub const HEAVY: Self = Self { weight: 116.0, flat: 0.86, air: 50.0, wide: 0.95, even: false, sharp_at: 14.0, round: false };
+    /// Soft and friendly, for what is seen at any size: words, and headings.
+    pub const ROUND: Self = Self { weight: 94.0, flat: 1.0, air: 62.0, wide: 0.84, even: false, sharp_at: 0.0, round: true };
+    pub const ROUND_HEAVY: Self = Self { weight: 136.0, flat: 1.0, air: 54.0, wide: 0.86, even: false, sharp_at: 0.0, round: true };
     /// For code.
-    pub const CODE: Self = Self { weight: 78.0, flat: 0.9, air: 48.0, wide: 1.0, even: true, sharp_at: 14.0 };
+    pub const CODE: Self = Self { weight: 78.0, flat: 0.9, air: 48.0, wide: 1.0, even: true, sharp_at: 14.0, round: false };
 
     /// How wide everything is in an even font, and how much of it a letter may fill.
     const CELL: f32 = 600.0;
@@ -342,6 +347,10 @@ impl Face {
         let of = |list: &[(char, &'static str)]| list.iter().find(|(c, _)| *c == ch).map(|(_, t)| *t);
         let text = self.even.then(|| of(CODE)).flatten().or_else(|| of(CLEAR)).or_else(|| of(LETTERS))?;
         Some(read(text))
+    }
+
+    fn lines(&self, paths: &[Path], half: f32) -> Vec<Contour> {
+        if self.round { outline(paths, half, Vec2::ZERO) } else { cut(paths, half, self.flat) }
     }
 
     /// The font file.
@@ -368,7 +377,7 @@ impl Face {
                 let by = (l + h) * 0.5 * (squeeze - 1.0);
                 p.points.iter_mut().for_each(|p| p.x += by);
             }
-            let mut contours = cut(&paths, half, self.flat);
+            let mut contours = self.lines(&paths, half);
             let edge = contours.iter().flatten().fold((i16::MAX, i16::MIN), |(l, h), p| (l.min(p.0), h.max(p.0)));
             let ink = f32::from(edge.1 - edge.0);
             let (left, advance) = if self.even {

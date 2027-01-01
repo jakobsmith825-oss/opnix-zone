@@ -14,7 +14,7 @@ use crate::{
 use oz_arcade::{controls::Menu, hud::Pixels, prelude::*};
 
 /// Tiles for a pixel of the map, and how wide it is drawn.
-const MAP_TILES: i32 = 2;
+const MAP_TILES: i32 = 1;
 const MAP_WIDE: f32 = 600.0;
 /// The small one: how wide it is drawn, how far it stands from the corner, and how much of the city it shows.
 pub const MINI_WIDE: f32 = 220.0;
@@ -123,14 +123,11 @@ pub fn steps(play: &Play, menu: &Menu, settings: &Settings, dt: f32) -> Vec2 {
 /// A filled arrowhead by its middle, that way. (Things hung from a share of the screen are not moved apart
 /// when all is drawn larger; so that is done here.)
 pub fn arrow(hud: &mut Hud, at: At, off: Vec2, way: Vec2, size: f32, ink: Vec3, alpha: f32) {
-    const SLICES: usize = 9;
+    /// The shape leaves some air around it.
+    const AIR: f32 = 1.5;
     let grown = if matches!(at, At::Share(_)) { hud.grow() } else { 1.0 };
-    for (size, ink, alpha) in [(size + 7.0, Vec3::splat(0.01), alpha * 0.75), (size, ink, alpha)] {
-        for i in 0..SLICES {
-            let k = (i as f32 + 0.5) / SLICES as f32;
-            // (The tip a little past the middle, so that it turns around what it stands for.)
-            hud.tick(at, (off + way * size * (0.62 - k)) * grown, Vec2::new(size / SLICES as f32 + 0.8, size * 0.95 * k), ink, alpha, way.y.atan2(way.x));
-        }
+    for (size, ink, alpha) in [(size + 3.5, Vec3::splat(0.01), alpha * 0.75), (size, ink, alpha)] {
+        hud.dart(at, off * grown, size * AIR, ink, alpha, way.y.atan2(way.x));
     }
 }
 
@@ -157,7 +154,7 @@ fn badge(hud: &mut Hud, at: At, off: Vec2, s: &Spot, size: f32) {
     lean(hud, at, off - Vec2::Y * tall * 0.62, tall, dark, 1.0, letter, true, 0.5);
 }
 
-/// The city from above, a pixel for a few tiles.
+/// The city from above, a pixel for a tile, so that even thin walls are on it.
 fn picture(place: &Place) -> (u64, u32) {
     (place.seed ^ 0x3a9 ^ (place.land as u64) << 48, (place.land / MAP_TILES) as u32)
 }
@@ -173,6 +170,8 @@ pub fn map(r: &Round, room: &Room, menu: &Menu, settings: &Settings, hud: &mut H
     hud.plate(At::Middle, Vec2::splat(-half - 12.0), Vec2::new(MAP_WIDE + 24.0, MAP_WIDE + 24.0), Vec3::splat(0.01), 0.90, 10.0);
     let (key, side) = picture(place);
     hud.picture(At::Middle, Vec2::splat(-half), Vec2::splat(MAP_WIDE), 1.0, key, || paint(place, side));
+    hud.smooth();
+    hud.rounded(6.0);
     hud.rise();
     let on = |p: Vec2| p / place.metres() * MAP_WIDE - half;
     let over = hovered(r, room);
@@ -243,6 +242,8 @@ pub fn minimap(r: &Round, room: &Room, hud: &mut Hud) {
     let (key, side) = picture(place);
     let pixels = side as f32 / place.metres();
     hud.picture(At::TopRight, MINI_OFF, Vec2::splat(MINI_WIDE), 0.92, key, || paint(place, side));
+    hud.smooth();
+    hud.rounded(7.0);
     hud.cut(Rect::from_corners(seen.min * pixels, seen.max * pixels));
     hud.rise();
     // (What matters stays at the rim when it is farther away.)
