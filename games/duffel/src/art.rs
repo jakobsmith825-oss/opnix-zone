@@ -110,7 +110,6 @@ fn floor_of(trade: Trade) -> (Surface, Vec3) {
 pub fn city(easel: &mut Easel, place: &Place) -> Vec<land::Tree> {
     easel.clear();
     let mut rng = Rng::new(place.seed);
-    let bricks = place.quarter.walls();
     // (Cobbles in the old town, slabs at the docks; and greener where it is greener.)
     let (road, road_tint) = match place.quarter {
         Quarter::OldTown => (Surface::Cobble, v(0.215, 0.185, 0.160)),
@@ -162,23 +161,6 @@ pub fn city(easel: &mut Easel, place: &Place) -> Vec<land::Tree> {
                 for (x, y, w, h) in merged(place, x0, y0, |x, y| whose(x, y) == i as u16) {
                     let (c, size) = metre(x, y, w, h);
                     s.block(up(c, KERB - 0.2), up(size, 0.4), tint);
-                }
-                if b.trade == Trade::Tower {
-                    continue;
-                }
-                let vault = b.trade == Trade::Vault;
-                let tint = if vault { FORT } else { bricks[b.dice as usize % bricks.len()] };
-                let kinds = if vault { [Surface::Panel; 4] } else { [Surface::Brick, Surface::Plaster, Surface::Concrete, Surface::Brick] };
-                for (x, y, w, h) in merged(place, x0, y0, |x, y| whose(x, y) == i as u16 && place.tile(x, y) == Tile::Wall) {
-                    let (c, size) = metre(x, y, w, h);
-                    s.of(kinds[b.dice as usize / 8 % 4]).block(up(c, WALL_HIGH * 0.5), up(size, WALL_HIGH), tint);
-                    // What one sees of a wall from above.
-                    s.of(Surface::Concrete).block(up(c, WALL_HIGH + 0.03), up(size, 0.06), v(0.056, 0.053, 0.048));
-                }
-                for (x, y, w, h) in merged(place, x0, y0, |x, y| whose(x, y) == i as u16 && place.tile(x, y) == Tile::Glass) {
-                    let (c, size) = metre(x, y, w, h);
-                    let thin = Vec2::new(if w > h { size.x } else { 0.22 }, if w > h { 0.22 } else { size.y });
-                    s.of(Surface::Chipped).block(up(c, 0.25), up(thin, 0.5), tint * 0.7).block(up(c, WALL_HIGH - 0.12), up(thin, 0.24), v(0.05, 0.05, 0.055));
                 }
             }
             // The barricade around it all.
@@ -240,6 +222,37 @@ pub fn city(easel: &mut Easel, place: &Place) -> Vec<land::Tree> {
     }
     pieces.into_values().chain(cars.into_values()).for_each(|s| easel.build(s));
     trees
+}
+
+/// The walls of a building one can go into, around the middle of its lot. They are put there anew in every frame, for they
+/// fade where they would hide somebody. (A tower is one piece with its roof.)
+pub fn walls(place: &Place, b: &Building) -> Sculpt {
+    let mut s = Sculpt::still();
+    let bricks = place.quarter.walls();
+    let vault = b.trade == Trade::Vault;
+    let tint = if vault { FORT } else { bricks[b.dice as usize % bricks.len()] };
+    let kind = if vault { Surface::Panel } else { [Surface::Brick, Surface::Plaster, Surface::Concrete, Surface::Brick][b.dice as usize / 8 % 4] };
+    let middle = b.lot.middle();
+    let inside = |x: i32, y: i32| (b.lot.x0..b.lot.x1).contains(&x) && (b.lot.y0..b.lot.y1).contains(&y);
+    let metre = |(x, y, w, h): (i32, i32, i32, i32)| (Vec2::new(x as f32 + w as f32 * 0.5, y as f32 + h as f32 * 0.5) * TILE - middle, Vec2::new(w as f32, h as f32) * TILE);
+    let from = |v: i32| v.div_euclid(PIECE) * PIECE;
+    for y0 in (from(b.lot.y0)..b.lot.y1).step_by(PIECE as usize) {
+        for x0 in (from(b.lot.x0)..b.lot.x1).step_by(PIECE as usize) {
+            for lies in merged(place, x0, y0, |x, y| inside(x, y) && place.tile(x, y) == Tile::Wall) {
+                let (c, size) = metre(lies);
+                s.of(kind).block(up(c, WALL_HIGH * 0.5), up(size, WALL_HIGH), tint);
+                // What one sees of a wall from above.
+                s.of(Surface::Concrete).block(up(c, WALL_HIGH + 0.03), up(size, 0.06), v(0.056, 0.053, 0.048));
+            }
+            for lies in merged(place, x0, y0, |x, y| inside(x, y) && place.tile(x, y) == Tile::Glass) {
+                let (c, size) = metre(lies);
+                let thin = Vec2::new(if size.x > size.y { size.x } else { 0.22 }, if size.x > size.y { 0.22 } else { size.y });
+                s.of(Surface::Chipped).block(up(c, 0.25), up(thin, 0.5), tint * 0.7).block(up(c, WALL_HIGH - 0.12), up(thin, 0.24), v(0.05, 0.05, 0.055));
+            }
+        }
+    }
+    sign(&mut s, b);
+    s
 }
 
 /// The stones along every pavement.
@@ -452,7 +465,7 @@ fn beyond(easel: &mut Easel, place: &Place, rng: &mut Rng) {
     }
 }
 
-/// Its sign, an awning, and the light that falls out of the door.
+/// What lies before its door: a mat, the light that falls out, a board; before a vault, two posts.
 fn front(s: &mut Sculpt, b: &Building, rng: &mut Rng) {
     let light = b.trade.light();
     if b.trade == Trade::Tower {
@@ -463,24 +476,14 @@ fn front(s: &mut Sculpt, b: &Building, rng: &mut Rng) {
     s.at = Transform::from_translation(up(b.door, 0.0)).with_rotation(Quat::from_rotation_y(yaw));
     // (+Z is out into the street.)
     if b.trade == Trade::Vault {
-        // No awning, no offers: a sign, and red lamps.
-        s.of(Surface::Panel).block(v(0.0, 2.75, 0.30), v(6.0, 0.8, 0.35), DARK).glow(3.0).block(v(0.0, 3.20, 0.34), v(6.0, 0.05, 0.12), light);
         for x in [-2.6, 2.6] {
-            s.glow(4.0).block(v(x, 2.1, 0.22), v(0.14, 0.5, 0.1), v(1.0, 0.10, 0.05)).plain().of(Surface::Concrete).block(v(x, 0.45, 1.6), v(0.5, 0.9, 0.5), v(0.5, 0.36, 0.05));
+            s.of(Surface::Concrete).block(v(x, 0.45, 1.6), v(0.5, 0.9, 0.5), v(0.5, 0.36, 0.05));
         }
         s.plain();
         s.at = Transform::IDENTITY;
         return;
     }
-    s.of(Surface::Fabric);
-    let stripes = !b.dice.is_multiple_of(3);
-    for i in 0..8 {
-        let tint = if stripes && i % 2 == 0 { PAPER } else { light * 0.32 };
-        s.block_at(Transform::from_xyz(-1.75 + i as f32 * 0.5, 2.42, 0.62).with_rotation(Quat::from_rotation_x(0.28)), v(0.5, 0.05, 1.05), tint);
-    }
-    s.of(Surface::Chipped).block(v(0.0, 2.92, 0.32), v(4.4, 0.62, 0.16), DARK);
-    s.glow(3.2).block(v(0.0, 3.25, 0.34), v(4.3, 0.05, 0.10), light).block(v(0.0, 2.60, 0.42), v(4.3, 0.04, 0.05), light);
-    s.plain().of(Surface::Fabric).block(v(0.0, KERB + 0.01, 0.75), v(1.7, 0.03, 0.95), light * 0.16);
+    s.of(Surface::Fabric).block(v(0.0, KERB + 0.01, 0.75), v(1.7, 0.03, 0.95), light * 0.16);
     s.plain();
     s.at = Transform::IDENTITY;
     s.pool(up(b.door + b.front * 1.6, KERB + 0.02), Vec3::Y, up(b.front * 3.4, 0.0), 3.4, light * 0.20);
@@ -489,6 +492,29 @@ fn front(s: &mut Sculpt, b: &Building, rng: &mut Rng) {
         let at = b.door + b.front * 1.6 + side * 1.9;
         s.block_at(Transform::from_translation(up(at, 0.45)).with_rotation(Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-0.2)), v(0.55, 0.8, 0.05), DARK);
     }
+}
+
+/// What hangs over its door: a sign and an awning; on a vault, a sign and red lamps. It fades with the walls.
+fn sign(s: &mut Sculpt, b: &Building) {
+    let light = b.trade.light();
+    s.at = Transform::from_translation(up(b.door - b.lot.middle(), 0.0)).with_rotation(Quat::from_rotation_y(b.front.x.atan2(b.front.y)));
+    if b.trade == Trade::Vault {
+        s.of(Surface::Panel).block(v(0.0, 2.75, 0.30), v(6.0, 0.8, 0.35), DARK).glow(3.0).block(v(0.0, 3.20, 0.34), v(6.0, 0.05, 0.12), light);
+        for x in [-2.6, 2.6] {
+            s.glow(4.0).block(v(x, 2.1, 0.22), v(0.14, 0.5, 0.1), v(1.0, 0.10, 0.05));
+        }
+    } else {
+        s.of(Surface::Fabric);
+        let stripes = !b.dice.is_multiple_of(3);
+        for i in 0..8 {
+            let tint = if stripes && i % 2 == 0 { PAPER } else { light * 0.32 };
+            s.block_at(Transform::from_xyz(-1.75 + i as f32 * 0.5, 2.42, 0.62).with_rotation(Quat::from_rotation_x(0.28)), v(0.5, 0.05, 1.05), tint);
+        }
+        s.of(Surface::Chipped).block(v(0.0, 2.92, 0.32), v(4.4, 0.62, 0.16), DARK);
+        s.glow(3.2).block(v(0.0, 3.25, 0.34), v(4.3, 0.05, 0.10), light).block(v(0.0, 2.60, 0.42), v(4.3, 0.04, 0.05), light);
+    }
+    s.plain();
+    s.at = Transform::IDENTITY;
 }
 
 /// The roof of a building, in its middle, on the ground.

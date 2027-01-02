@@ -48,7 +48,7 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 24;
+pub const BUILD: u32 = 25;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
@@ -172,6 +172,23 @@ fn words() -> oz_arcade::script::Words {
         let r = &mut *w.resource_mut::<round::Round>();
         if let Some(lot) = r.place.greens.get(n.first().map_or(0, |n| *n as usize)) {
             r.me.at = r.place.stand_near(lot.middle(), 4.0, &mut oz_core::rng::Rng::new(1)).unwrap_or(lot.middle());
+        }
+    }));
+    // `awning 2`: under the awning of the third shop.
+    words.0.push(("awning", |w, n| {
+        let r = &mut *w.resource_mut::<round::Round>();
+        if let Some(b) = r.place.buildings.iter().filter(|b| b.trade != place::Trade::Tower).nth(n.first().map_or(0, |n| *n as usize)) {
+            r.me.at = b.door + b.front * 0.8;
+        }
+    }));
+    // `behind 1 3`: right behind the fourth tower (0: a house one can go into), where it hides one.
+    words.0.push(("behind", |w, n| {
+        let r = &mut *w.resource_mut::<round::Round>();
+        let (tower, which) = (n.first() == Some(&1.0), n.get(1).map_or(0, |n| *n as usize));
+        let place = &r.place;
+        let spots = place.buildings.iter().filter(|b| (b.trade == place::Trade::Tower) == tower).map(|b| b.lot.middle() - Vec2::Y * (b.lot.size().y * 0.5 + 0.7));
+        if let Some(at) = spots.filter(|at| place.fits_at(*at)).nth(which) {
+            r.me.at = at;
         }
     }));
     words.0.push(("car", |w, n| {

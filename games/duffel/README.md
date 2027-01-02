@@ -138,7 +138,7 @@ Raise `BUILD` in `lib.rs` for every build that is given to players: the main men
 real socket. `TUNE=1` prints how the trips went. Script words for `OZ_SCRIPT`: `bot`, `seed n`,
 `arm gun rarity`, `call kind x y`, `quiet`, `shop n`, `exit n`, `bags ..`, `hurt n`, `level n`,
 `vankey n`, `homekeys n`, `cures n`, `doses n`, `looter 0|1 x y` (1: peaceful), `infect 0..1`, `loot n`, `den page`, `skill n rank`, `locked find`, `turns`, `mate`, `nest metres dying`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`,
-`gohome 0|1 seconds` (the way home by sewer or van, so far along), `rescue 0..4` (street door, hall, hostage, `3 n` room n, a shut door; seeds 1, 5 and 15 have a hostage, 6 and 12
+`behind 0|1 n` (right behind a house or a tower), `awning n` (under that of a shop), `gohome 0|1 seconds` (the way home by sewer or van, so far along), `rescue 0..4` (street door, hall, hostage, `3 n` room n, a shut door; seeds 1, 5 and 15 have a hostage, 6 and 12
 with the dead in the house), `cast row metres turned` (people side by side right before the camera: 0 all kinds, 1 what they do, 2 the dead, 3 how they go, 4 how they fall), `pace` (milliseconds a frame since it was last asked, in the log).
 `looks.rs` has what people are made of: clothes that are one skin over bones, heads, hair, hats and hands. `people.rs` moves them: each `Stance` is a `Posture`, and steps follow from how
 far somebody really went, so nothing of it is sent over the net. `job.rs` has the jobs, `quarter.rs` what each kind of district is made of (add one to `ALL` and give it all its values), `wheel.rs` the wheel, `ride.rs` the cutscene between districts, `home.rs` the two ways home, `hideout.rs` the hideout (all its

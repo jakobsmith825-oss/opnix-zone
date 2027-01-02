@@ -100,6 +100,8 @@ pub struct Scene {
     shaped: bool,
     /// By building: how much of its roof is gone, 0..1.
     lifted: Vec<f32>,
+    /// How much is taken from each house, because somebody is behind it.
+    faded: Vec<f32>,
     trees: Vec<crate::land::Tree>,
     /// By body: how much of it is seen, 0..1.
     seen: HashMap<u16, f32>,
@@ -183,7 +185,7 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
     let indoors = room.playing() && r.indoors() && r.city.ride <= 0.0;
     if s.built.map(|b| (b.0, b.2)) != Some((place.seed, indoors)) {
         if let Some((_, roofs, _)) = s.built {
-            (0..roofs).for_each(|i| easel.forget(&format!("roof{i}")));
+            (0..roofs).for_each(|i| ["roof", "walls"].iter().for_each(|what| easel.forget(&format!("{what}{i}"))));
         }
         if indoors {
             art::house(easel, place);
@@ -191,6 +193,9 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
             s.trees = art::city(easel, place);
             for (i, b) in place.buildings.iter().enumerate() {
                 easel.shape(format!("roof{i}"), art::roof(b, place.quarter));
+                if b.trade != Trade::Tower {
+                    easel.shape(format!("walls{i}"), art::walls(place, b));
+                }
             }
         }
         // (Through the door: it was dark a moment before, and light comes back slowly.)
@@ -201,7 +206,7 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
         // (Doors that were open already do not swing once more.)
         s.swung = (0..place.house.doors.len()).map(|i| (if place.is_shut(i) { 0.0 } else { 1.0 }, 1.0)).collect();
         s.lit = vec![0.0; place.house.rooms.len()];
-        (s.lifted, s.focus) = (vec![0.0; place.buildings.len()], None);
+        (s.lifted, s.faded, s.focus) = (vec![0.0; place.buildings.len()], vec![0.0; place.buildings.len()], None);
         s.seen.clear();
         s.flashes.clear();
         sparks.clear();
@@ -308,6 +313,8 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
     }
 
     // ---- Houses --------------------------------------------------------------------------------
+    /// So much is taken from a house somebody is behind. (More than from a tree: one looks through a roof, a wall and a floor.)
+    const SHEER: f32 = 0.9;
     let aim = me.at + me.aim;
     for (i, b) in place.buildings.iter().enumerate() {
         let half = b.lot.size() * 0.5;
@@ -317,11 +324,18 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
         let open = b.trade != Trade::Tower && (b.lot.holds(watched) || playing && b.lot.holds(aim) && place.sees(me.at, aim));
         let lifted = &mut s.lifted[i];
         *lifted += ((open as u8 as f32) - *lifted).clamp(-dt * 5.0, dt * 6.0);
+        let faded = &mut s.faded[i];
+        *faded += (b.hides(watched, easel.eye.translation) * SHEER - *faded).clamp(-dt * 3.0, dt * 4.0);
+        let stands = Transform::from_translation(up(b.lot.middle(), 0.0));
         if *lifted < 0.98 {
-            easel.sheer = *lifted;
-            easel.put(&format!("roof{i}"), Transform::from_translation(up(b.lot.middle(), 0.0)), Paint::Own);
-            easel.sheer = 0.0;
+            easel.sheer = lifted.max(*faded);
+            easel.put(&format!("roof{i}"), stands, Paint::Own);
         }
+        if b.trade != Trade::Tower {
+            easel.sheer = *faded;
+            easel.put(&format!("walls{i}"), stands, Paint::Own);
+        }
+        easel.sheer = 0.0;
         let light = b.trade.light();
         if *lifted > 0.05 {
             for lamp in &b.lamps {
