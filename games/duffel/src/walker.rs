@@ -2,8 +2,9 @@
 //! what it did.
 
 use crate::{
-    city::{City, Did, LOCKDOWN_SECONDS, Loot, News, muzzle},
-    items::{Arm, PISTOL, Rarity, SMG, gun},
+    city::{City, Did, Kind, LOCKDOWN_SECONDS, Loot, News, muzzle},
+    goals::{Count, Station, Step, Tally, reached},
+    items::{Arm, LEECH_HEALTH, MIDAS_DOLLARS, PISTOL, Power, Rarity, SMG, gun},
     kit::{Haul, KEYS_ALONG, Kit, Perks, SIDE, SLOTS},
     home,
     job::{HOSTAGE, PAY, STREET_DOOR, Task, WORK_SECONDS},
@@ -292,7 +293,9 @@ pub enum Fx {
     Onward(u32),
     Out,
     Dead,
-    Step(bool),
+    Foot(bool),
+    /// A step of a challenge is done.
+    Step(Step),
 }
 
 /// A gun in a pocket or in the hand.
@@ -459,6 +462,10 @@ pub struct Walker {
     pub kills: u32,
     pub looters: u32,
     pub seconds: f32,
+    /// What was counted on this trip for the challenges, what there was before it, and what is reached already.
+    pub tally: Tally,
+    before: Tally,
+    steps: Vec<Step>,
     /// Level and XP one came with.
     from: (u32, u32),
     told_level: u32,
@@ -476,7 +483,7 @@ fn begin(place: &Place, id: u8, start: usize) -> Vec2 {
 
 impl Walker {
     pub fn new(place: &Place, kit: &Kit, id: u8, start: usize) -> Self {
-        let perks = kit.perks();
+        let (perks, clinic) = (kit.perks(), kit.built[Station::Clinic as usize]);
         let mut guns: [Option<Held>; SLOTS] = std::array::from_fn(|slot| kit.arm(slot).map(|arm| Held::new(arm, kit.left(slot))));
         if guns.iter().all(Option::is_none) {
             guns[0] = Some(Held::new(Arm::plain(SMG), None));
@@ -486,11 +493,11 @@ impl Walker {
         let middle = Vec2::splat(place.town_metres() * 0.5) - at;
         let mut me = Self {
             id, at, vel: Vec2::ZERO, aim: middle.normalize_or(Vec2::Y) * 6.0, pitch: 0.0, outside: None, light: true, asks: None, agreed: false, home: None, walked: 0.0, health: perks.health, breath: BREATH_SECONDS * perks.breath, winded: false, drawn: guns.iter().position(Option::is_some).unwrap_or(0),
-            guns, medkits: 2, bags: Vec::new(), picked: None, swaps: false, keys: kit.takes_keys(), brought_keys: kit.takes_keys(), brought_ammo: kit.takes_ammo(), had_keys: 0, marked: None, left: [None; Extra::ALL.len()], drive: None, cures: 0, bandages: 1, doses: 0, taking: Extra::Medkit, infection: 0.0, holstered: false, waypoint: None, sent: Vec::new(), cash: 0, depth: 1, jobs: 0, waiting: false, perks, busy: Busy::No, done: 0.0, needs: 1.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
-            kills: 0, looters: 0, seconds: 0.0, from: (kit.level, kit.xp), told_level: kit.level, waits: 0.0, rng: Rng::new(id as u64 + 77),
+            guns, medkits: (2 + (clinic >= 3) as u8).min(MOST_MEDKITS), bags: Vec::new(), picked: None, swaps: false, keys: kit.takes_keys(), brought_keys: kit.takes_keys(), brought_ammo: kit.takes_ammo(), had_keys: 0, marked: None, left: [None; Extra::ALL.len()], drive: None, cures: 0, bandages: 1 + (clinic >= 1) as u8, doses: (clinic >= 2) as u8, taking: Extra::Medkit, infection: 0.0, holstered: false, waypoint: None, sent: Vec::new(), cash: 0, depth: 1, jobs: 0, waiting: false, perks, busy: Busy::No, done: 0.0, needs: 1.0, state: State::Up, end: None, by: None, bleeds: 0.0, trigger: 0.0, let_go: true, heat: 0.0, focus: 0.0, since_hurt: 99.0, xp: 0.0,
+            kills: 0, looters: 0, seconds: 0.0, tally: default(), before: kit.tally, steps: Vec::new(), from: (kit.level, kit.xp), told_level: kit.level, waits: 0.0, rng: Rng::new(id as u64 + 77),
         };
         // (What came of scrap goes into the guns.)
-        (0..me.brought_ammo).for_each(|_| me.feed());
+        (0..me.brought_ammo + kit.worth(Station::Armory) as u32).for_each(|_| me.feed());
         me
     }
     pub fn yaw(&self) -> f32 {
@@ -541,7 +548,25 @@ impl Walker {
     }
     pub fn haul(&self) -> Haul {
         let alive = self.end == Some(End::Out);
-        Haul { alive, bags: if alive { self.bags.clone() } else { Vec::new() }, xp: self.xp(), brought_keys: self.brought_keys, keys: self.keys, cash: if alive { self.cash } else { 0 }, ammo: self.brought_ammo }
+        Haul { alive, bags: if alive { self.bags.clone() } else { Vec::new() }, xp: self.xp(), brought_keys: self.brought_keys, keys: self.keys, cash: if alive { self.cash } else { 0 }, ammo: self.brought_ammo, tally: self.tally }
+    }
+    /// All that counts for the challenges, this trip included.
+    pub fn counted(&self) -> Tally {
+        self.before.with(&self.tally)
+    }
+    /// What the gun in hand makes of a kill.
+    fn feeds_on(&mut self, fx: &mut Vec<Fx>) {
+        let most = self.perks.health;
+        let Some(h) = &mut self.guns[self.drawn] else { return };
+        match gun(h.arm.gun).power {
+            Some(Power::Refill) => h.mag = h.arm.stats().mag,
+            Some(Power::Leech) if self.state == State::Up => {
+                self.health = self.health.max((self.health + LEECH_HEALTH).min(most));
+                fx.push(Fx::Healed);
+            }
+            Some(Power::Midas) => self.cash += (MIDAS_DOLLARS * worth(self.depth)) as u32,
+            _ => {}
+        }
     }
     fn gain(&mut self, xp: f32) -> u32 {
         let xp = xp * self.perks.xp * worth(self.depth);
@@ -757,6 +782,11 @@ impl Walker {
             self.told_level = level;
             fx.push(Fx::Level(level));
         }
+        self.tally.add(Count::Deepest, self.depth);
+        for step in reached(&self.before, &self.counted()).into_iter().filter(|s| !self.steps.contains(s)).collect::<Vec<_>>() {
+            self.steps.push(step);
+            fx.push(Fx::Step(step));
+        }
 
         self.act(place, city, others, hands, dt, &mut fx, &mut dids);
         self.walk(place, hands, dt, &mut fx, &mut dids);
@@ -792,7 +822,7 @@ impl Walker {
         // (As far apart as the feet one sees come down: half of both their steps.)
         let step = crate::people::stride(if runs { RUN } else { WALK }) * 0.5;
         if (self.walked / step).floor() > (before / step).floor() {
-            fx.push(Fx::Step(runs));
+            fx.push(Fx::Foot(runs));
             if runs {
                 dids.push(Did::Noise(11.0 * self.perks.loud));
             }
@@ -955,6 +985,7 @@ impl Walker {
             }
             Busy::Job(site) => dids.push(Did::Job(site)),
             Busy::Drill => {
+                self.tally.add(Count::Vaults, 1);
                 let xp = self.gain(VAULT_XP);
                 fx.push(Fx::Xp(xp));
                 dids.push(Did::Breach);
@@ -1115,6 +1146,12 @@ impl Walker {
     pub fn hear(&mut self, news: &News, others: &[(u8, Pose)], friends: bool) -> (Vec<Fx>, Vec<Did>) {
         let (mut fx, mut dids) = (Vec::new(), Vec::new());
         let me = Who::Player(self.id);
+        // (What is too much for one alone counts for the whole team.)
+        if let News::Died { by: Some(by), kind: Some(kind @ (Kind::Nest | Kind::Boss)), .. } = news
+            && self.state != State::Gone && (*by == me || friends && matches!(by, Who::Player(_)))
+        {
+            self.tally.add(if *kind == Kind::Nest { Count::Nests } else { Count::Bosses }, 1);
+        }
         match news {
             News::Hurt { who, amount, by, at, bite } if *who == me && self.state == State::Up => {
                 // (Who lives here shoots at many things, and not as well as they think.)
@@ -1161,12 +1198,15 @@ impl Walker {
                 if xp > 0 {
                     self.kills += 1;
                     self.looters += (*kind == Some(crate::city::Kind::Looter)) as u32;
+                    self.tally.kill(*kind, self.arm().gun);
+                    self.feeds_on(&mut fx);
                     let xp = self.gain(xp as f32);
                     fx.push(Fx::Xp(xp));
                 }
             }
             News::Done(_) if self.state != State::Gone => {
                 self.jobs += 1;
+                self.tally.add(Count::Jobs, 1);
                 let xp = self.gain(PAY);
                 fx.extend([Fx::Done, Fx::Xp(xp)]);
                 // (The hostage is free. Who said yes to that is out; whoever else is in there is asked first.)

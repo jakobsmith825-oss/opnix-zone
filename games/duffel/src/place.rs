@@ -325,11 +325,33 @@ pub struct Building {
     pub lamps: Vec<Vec2>,
 }
 
+/// How much of whoever stands there is behind a block for an eye up there, 0..1: from `low` to `top` on the ground, and so tall.
+pub fn hides(low: Vec2, top: Vec2, tall: f32, who: Vec2, eye: Vec3) -> f32 {
+    /// Feet, belly and head, in metres.
+    const BODY: [f32; 3] = [0.1, 1.0, 1.9];
+    let behind = |high: f32| {
+        // (The part of the line to the eye that is over the lot, and under the top of the house.)
+        let way = Vec2::new(eye.x, eye.z) - who;
+        let (mut from, mut to) = (0.0f32, ((tall - high) / (eye.y - high).max(0.1)).clamp(0.0, 1.0));
+        for (at, way, low, top) in [(who.x, way.x, low.x, top.x), (who.y, way.y, low.y, top.y)] {
+            if way.abs() < 1e-4 {
+                if !(low..top).contains(&at) {
+                    return false;
+                }
+                continue;
+            }
+            let (a, b) = ((low - at) / way, (top - at) / way);
+            (from, to) = (from.max(a.min(b)), to.min(a.max(b)));
+        }
+        from < to
+    };
+    BODY.iter().filter(|high| behind(**high)).count() as f32 / BODY.len() as f32
+}
+
 impl Building {
     /// How much of whoever stands outside there is behind it for an eye up there: 0 is nothing, 1 is all of them.
     pub fn hides(&self, who: Vec2, eye: Vec3) -> f32 {
-        /// Feet, belly and head, in metres; and what stands along the edge of a roof.
-        const BODY: [f32; 3] = [0.1, 1.0, 1.9];
+        /// What stands along the edge of a roof, in metres.
         const EDGE_METRES: f32 = 0.65;
         /// How far the awning over a door reaches, to each side and out.
         const AWNING_METRES: Vec2 = Vec2::new(2.2, 1.4);
@@ -340,24 +362,8 @@ impl Building {
         if self.trade != Trade::Tower && off.perp_dot(self.front).abs() < AWNING_METRES.x && (0.0..AWNING_METRES.y).contains(&off.dot(self.front)) {
             return 1.0;
         }
-        let (low, top) = (self.lot.middle() - self.lot.size() * 0.5, self.lot.middle() + self.lot.size() * 0.5);
-        let behind = |high: f32| {
-            // (The part of the line to the eye that is over the lot, and under the top of the house.)
-            let way = Vec2::new(eye.x, eye.z) - who;
-            let (mut from, mut to) = (0.0f32, ((self.high + EDGE_METRES - high) / (eye.y - high).max(0.1)).clamp(0.0, 1.0));
-            for (at, way, low, top) in [(who.x, way.x, low.x, top.x), (who.y, way.y, low.y, top.y)] {
-                if way.abs() < 1e-4 {
-                    if !(low..top).contains(&at) {
-                        return false;
-                    }
-                    continue;
-                }
-                let (a, b) = ((low - at) / way, (top - at) / way);
-                (from, to) = (from.max(a.min(b)), to.min(a.max(b)));
-            }
-            from < to
-        };
-        BODY.iter().filter(|high| behind(**high)).count() as f32 / BODY.len() as f32
+        let half = self.lot.size() * 0.5;
+        hides(self.lot.middle() - half, self.lot.middle() + half, self.high + EDGE_METRES, who, eye)
     }
 }
 

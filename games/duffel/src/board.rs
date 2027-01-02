@@ -6,7 +6,8 @@ use crate::{
     art::{GUN_HIGH, hint, up},
     city::{GANG_NAMES, LOCKDOWN_SECONDS, Loot, Mood, News, STUNNED_SECONDS, Shout, ruler},
     items::gun,
-    kit::{SLOTS, Skill},
+    goals::GOALS,
+    kit::{Kit, SLOTS, Skill},
     home,
     job::{KINGPIN_AT, STREET_DOOR, Task, is_kingpin},
     place::{EXIT_METRES, Way},
@@ -57,7 +58,20 @@ const RIM: Vec2 = Vec2::new(0.40, 0.32);
 /// (Below, tips are written.)
 const RIM_BELOW: f32 = 0.265;
 /// So far down and to the left the corner of the minimap reaches, with room for a name.
-const MINI_LOW: f32 = chart::MINI_WIDE + 50.0;
+const MINI_LOW: f32 = chart::MINI_WIDE + 50.0 + FOLLOWS_TALL;
+/// The challenge one looks out for stands under it.
+const FOLLOWS_TALL: f32 = 42.0;
+/// How far the challenge is that one looks out for.
+fn follows(r: &Round, kit: &Kit, hud: &mut Hud) {
+    let Some(goal) = kit.follows.and_then(|g| GOALS.get(g as usize)) else { return };
+    let (words, share) = goal.stands(&r.me.counted());
+    let at = Vec2::new(-chart::MINI_WIDE - 22.0, chart::MINI_WIDE + 26.0);
+    let wide = chart::MINI_WIDE + 8.0;
+    hud.plate(At::TopRight, at, Vec2::new(wide, FOLLOWS_TALL - 4.0), Vec3::ZERO, 0.6, 8.0);
+    lean(hud, At::TopRight, at + Vec2::new(10.0, 6.0), 13.0, GOLD, 1.0, goal.name, true, 0.0);
+    lean(hud, At::TopRight, at + Vec2::new(wide - 10.0, 6.0), 13.0, PALE, 1.0, words, false, 1.0);
+    hud.bar(At::TopRight, at + Vec2::new(10.0, 26.0), Vec2::new(wide - 20.0, 5.0), share, GOLD);
+}
 fn under_minimap(hud: &Hud, q: Vec2) -> bool {
     (1.0 - q.x) * hud.area.x < (chart::MINI_WIDE + 100.0) * hud.grow() && q.y * hud.area.y < MINI_LOW * hud.grow()
 }
@@ -142,7 +156,7 @@ fn found(loot: Loot, depth: u32) -> Option<(String, Vec3)> {
 }
 
 #[expect(clippy::too_many_arguments, reason = "a system asks for what it needs")]
-pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, settings: Res<Settings>, easel: Res<Easel>, time: Res<Time>, mut hud: ResMut<Hud>, mut memo: Local<Memo>) {
+pub fn show(r: Res<Round>, kit: Res<Kit>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, settings: Res<Settings>, easel: Res<Easel>, time: Res<Time>, mut hud: ResMut<Hud>, mut memo: Local<Memo>) {
     if !room.playing() {
         if matches!(shell.page(), Some(Page::Title)) {
             // (Shown although a menu is open.)
@@ -250,6 +264,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             Fx::Done if r.city.job.task == Task::Rescue => hud.toast("HOSTAGE SAVED. TAKE THE KEY AND THE BAG", WORK),
             Fx::Done => hud.toast("JOB DONE. TAKE THE KEY AND THE BAG", WORK),
             Fx::Level(level) => hud.toast(format!("LEVEL {level}: A STASH BAG WAITS AT HOME"), GOLD),
+            Fx::Step(step) => hud.toast(format!("{}: {} IS YOURS", step.goal().name, step.prize().name()), step.prize().color()),
             Fx::Emptied => hud.toast("YOU WERE GONE TOO LONG: YOUR THINGS LIE WHERE YOU STOOD", RED),
             Fx::Raised => hud.toast("UP AGAIN", GREEN),
             Fx::Picks => m.picks = PICKS_SECONDS,
@@ -605,8 +620,8 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         let tall = 88.0 + if many > 1 { 24.0 } else { 0.0 };
         hud.plate(At::BottomRight, Vec2::new(-288.0, -18.0 - tall), Vec2::new(270.0, tall), Vec3::ZERO, 0.5, 8.0);
         let top = -18.0 - tall;
-        hud.plate(At::BottomRight, Vec2::new(-288.0, top + 6.0), Vec2::new(5.0, tall - 12.0), h.arm.rarity.color(), 1.0, 2.0);
-        lean(hud, At::BottomRight, Vec2::new(-274.0, top + 8.0), 17.0, h.arm.rarity.color(), 1.0, g.name, true, 0.0);
+        hud.plate(At::BottomRight, Vec2::new(-288.0, top + 6.0), Vec2::new(5.0, tall - 12.0), h.arm.color(), 1.0, 2.0);
+        lean(hud, At::BottomRight, Vec2::new(-274.0, top + 8.0), 17.0, h.arm.color(), 1.0, g.name, true, 0.0);
         let low = h.mag as f32 <= h.arm.stats().mag as f32 * 0.25;
         if me.holstered {
             lean(hud, At::BottomRight, Vec2::new(-30.0, top + 34.0), 22.0, NEXT_ONE, 1.0, "HOLSTERED", true, 1.0);
@@ -624,7 +639,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             for (n, slot) in (0..SLOTS).filter(|s| me.guns[*s].is_some()).enumerate() {
                 let Some(other) = &me.guns[slot] else { continue };
                 let drawn = slot == me.drawn;
-                lean(hud, At::BottomRight, Vec2::new(-274.0 + n as f32 * 86.0, top + 86.0), 12.0, other.arm.rarity.color(), if drawn { 1.0 } else { 0.55 }, format!("{} {}", if menu.device.is_pad() { prompt(NEXT) } else { prompt(DRAW[slot]) }, gun(other.arm.gun).name.split(' ').next().unwrap_or("")), drawn, 0.0);
+                lean(hud, At::BottomRight, Vec2::new(-274.0 + n as f32 * 86.0, top + 86.0), 12.0, other.arm.color(), if drawn { 1.0 } else { 0.55 }, format!("{} {}", if menu.device.is_pad() { prompt(NEXT) } else { prompt(DRAW[slot]) }, gun(other.arm.gun).name.split(' ').next().unwrap_or("")), drawn, 0.0);
             }
         }
     }
@@ -760,5 +775,6 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         lean(hud, At::TopRight, Vec2::new(-30.0, 54.0), 14.0, PALE, 1.0, if r.city.job.paid { "LEAVE BY THE FRONT DOOR" } else if clear { "FREE THE HOSTAGE" } else { "CLEAR THE HOUSE" }, false, 1.0);
     } else {
         chart::minimap(&r, &room, hud);
+        follows(&r, &kit, hud);
     }
 }

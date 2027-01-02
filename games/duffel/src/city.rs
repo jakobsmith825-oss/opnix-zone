@@ -6,7 +6,7 @@
 //! [publishes]: oz_arcade::room::Room::publish
 
 use crate::{
-    items::{Arm, Class, GUNS, LMG, Load, MARKSMAN, PISTOL, RIFLE, Rarity, SHOTGUN, SMG, gun, roll},
+    items::{Arm, BURN_A_SECOND, BURN_SECONDS, CHAIN_METRES, CHAIN_SHARE, Class, FOUND, Power, LMG, Load, MARKSMAN, PISTOL, RIFLE, Rarity, SHOTGUN, SMG, gun, roll},
     ride::RIDE_SECONDS,
     job::{Job, STREET_DOOR, Task, is_kingpin},
     kit::craft,
@@ -358,6 +358,10 @@ pub enum News {
     Left(u8, Vec2),
     /// They are back, without it.
     Emptied(u8),
+    /// Somebody is on fire, for so many seconds.
+    Burns(u16, f32),
+    /// Lightning jumped from one to another.
+    Arc(Vec2, Vec2),
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -379,6 +383,9 @@ pub struct City {
     host: Host,
 }
 
+/// A fire hurts so often.
+const BURN_EVERY_SECONDS: f32 = 0.5;
+
 #[derive(Clone, Default)]
 struct Host {
     rng: Option<Rng>,
@@ -399,6 +406,8 @@ struct Host {
     bites: Vec<(Who, Who, f32)>,
     /// The van drives.
     drives: bool,
+    /// Who is on fire, through whom, for how long, and until it hurts again.
+    fires: Vec<(u16, Who, f32, f32)>,
 }
 
 impl City {
@@ -1153,6 +1162,11 @@ impl City {
             Who::Player(id) => id as u32,
             Who::Body(id) => 1000 + id as u32,
         };
+        // (Lightning only looks for those who mean harm.)
+        let foe = |who: Who| match who {
+            Who::Player(_) => true,
+            Who::Body(id) => self.bodies.iter().any(|b| b.id == id && b.kind != Kind::Folk && !b.is_peaceful()),
+        };
         let mut hurt = |who: Who, by: Who, amount: f32, at: Vec2| hurts.entry((key(who), key(by))).or_insert((who, by, 0.0, at)).2 += amount;
         for l in landed {
             if l.shot.burst_metres > 0.0 {
@@ -1174,8 +1188,42 @@ impl City {
                 }
             } else if let Hit::Someone(who) = l.hit {
                 hurt(who, l.shot.by, l.shot.damage, l.at);
+                match (l.shot.power, who) {
+                    (Some(Power::Burn), Who::Body(id)) => {
+                        if let Some(fire) = host.fires.iter_mut().find(|f| f.0 == id) {
+                            // (Nine pellets are one fire, and are told once.)
+                            if fire.2 < BURN_SECONDS - 0.5 {
+                                news.push(News::Burns(id, BURN_SECONDS));
+                            }
+                            (fire.1, fire.2) = (l.shot.by, BURN_SECONDS);
+                        } else {
+                            host.fires.push((id, l.shot.by, BURN_SECONDS, BURN_EVERY_SECONDS));
+                            news.push(News::Burns(id, BURN_SECONDS));
+                        }
+                    }
+                    (Some(Power::Chain), _) => {
+                        const JUMPS: usize = 2;
+                        let from = marks.iter().find(|m| m.who == who).map_or(l.at, |m| m.at);
+                        let mut near: Vec<&Mark> = marks.iter().filter(|m| m.who != who && m.who != l.shot.by && m.at.distance(from) < CHAIN_METRES && foe(m.who) && !self.spares(l.shot.by, m.who) && place.clear_shot(from, m.at)).collect();
+                        near.sort_by(|a, b| a.at.distance(from).total_cmp(&b.at.distance(from)));
+                        for m in near.into_iter().take(JUMPS) {
+                            hurt(m.who, l.shot.by, l.shot.damage * CHAIN_SHARE, m.at);
+                            news.push(News::Arc(from, m.at));
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
+        host.fires.retain_mut(|(id, by, left, next)| {
+            let Some(m) = marks.iter().find(|m| m.who == Who::Body(*id)) else { return false };
+            (*left, *next) = (*left - dt, *next - dt);
+            if *next <= 0.0 {
+                *next += BURN_EVERY_SECONDS;
+                hurt(m.who, *by, BURN_A_SECOND * BURN_EVERY_SECONDS, m.at);
+            }
+            *left > 0.0
+        });
         for (who, by, amount, at) in hurts.into_values() {
             self.wound(place, players, &marks, (who, by, amount, at, false), rng, news);
         }
@@ -1382,7 +1430,7 @@ fn arm_of(kind: Kind, depth: u32, rng: &mut Rng) -> Arm {
         Kind::Looter => {
             let rarity = roll(&[0.40, 0.32, 0.18 * rich(depth), 0.08 * rich(depth), 0.02 * rich(depth)], rng);
             // (What bursts stays with the players: it is no fun to be hit by from out of sight.)
-            let fits: Vec<u8> = (0..GUNS.len() as u8).filter(|n| { let g = gun(*n); g.class == Class::Primary && g.from <= rarity && matches!(g.load, Load::Bullet | Load::Flame) }).collect();
+            let fits: Vec<u8> = (0..FOUND).filter(|n| { let g = gun(*n); g.class == Class::Primary && g.from <= rarity && matches!(g.load, Load::Bullet | Load::Flame) }).collect();
             Arm { gun: fits[rng.below(fits.len())], rarity, parts: [None; 4] }
         }
     }

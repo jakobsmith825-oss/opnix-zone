@@ -5,7 +5,7 @@ use crate::{
     board::{DIM, GOLD, GREEN, PALE, lean},
     job::Task,
     items::Rarity,
-    city::Loot,
+    city::{Kind, Loot, Mood},
     place::{Place, Trade, Way},
     round::{FIRE, Round, TOUCH},
     scene::{NEST, NEXT_ONE, WORK, map_color},
@@ -20,6 +20,8 @@ const MAP_WIDE: f32 = 600.0;
 pub const MINI_WIDE: f32 = 220.0;
 const MINI_OFF: Vec2 = Vec2::new(-MINI_WIDE - 18.0, 16.0);
 const MINI_METRES: f32 = 80.0;
+/// An enemy the police scanner hears of.
+const FOE: Vec3 = Vec3::new(1.0, 0.22, 0.16);
 /// How near the cursor has to be to something, as a share of the map.
 const HOVER: f32 = 0.028;
 /// The cursor crosses the whole map with so many radians of looking (a mouse), or in so many seconds (a stick).
@@ -281,6 +283,13 @@ pub fn minimap(r: &Round, room: &Room, hud: &mut Hud) {
                 badge(hud, At::TopRight, at, &s, size);
             }
             Sort::Exit | Sort::Vault | Sort::Nest | Sort::Job => badge(hud, At::TopRight, at, &s, if s.sort == Sort::Job { 11.0 } else { 9.0 }),
+        }
+    }
+    // (What the police scanner at home hears of.)
+    if r.me.state == State::Up {
+        let heard = r.city.bodies.iter().filter(|b| b.mood != Mood::Dead && b.kind != Kind::Folk && b.kind != Kind::Nest && !b.is_peaceful() && b.at.distance(r.me.at) < r.me.perks.scan);
+        for q in heard.map(|b| on(b.at)).filter(|q| inside(*q)) {
+            hud.disc(At::TopRight, MINI_OFF + q, 3.5, FOE, 1.0, 0.0);
         }
     }
     if r.me.state != State::Gone {

@@ -5,7 +5,7 @@
 use crate::{
     cars::{self, Make},
     house::Use,
-    items::{GUNS, gun},
+    items::gun,
     land::{self, Survey},
     people::{RAIL_X, RUNG_METRES},
     place::{Building, Find, Kind, Place, Prop, TILE, Tile, Trade, WALL_HIGH},
@@ -26,6 +26,9 @@ const STEEL: Vec3 = Vec3::new(0.32, 0.34, 0.37);
 const PAPER: Vec3 = Vec3::new(0.62, 0.60, 0.55);
 /// What a pavement is higher than the road.
 pub const KERB: f32 = 0.10;
+/// How much smaller stones and bricks are laid here than elsewhere: as large as next to people they are.
+const PAVED: f32 = 1.7;
+const LAID: f32 = 1.6;
 /// What is on shelves.
 const GOODS: [Vec3; 8] = [Vec3::new(0.36, 0.075, 0.055), Vec3::new(0.50, 0.31, 0.085), Vec3::new(0.10, 0.18, 0.30), Vec3::new(0.11, 0.24, 0.12), Vec3::new(0.50, 0.46, 0.38), Vec3::new(0.21, 0.10, 0.17), Vec3::new(0.10, 0.23, 0.24), Vec3::new(0.38, 0.19, 0.16)];
 /// What cars are painted: mostly silver, white, black and dull, as cars are.
@@ -143,6 +146,7 @@ pub fn city(easel: &mut Easel, place: &Place) -> Vec<land::Tree> {
     for y0 in (0..place.side).step_by(PIECE as usize) {
         for x0 in (0..place.side).step_by(PIECE as usize) {
             let mut s = Sculpt::still();
+            s.finer(PAVED);
             for (kind, surface, tint, high) in [
                 (Tile::Road, road, road_tint, 0.0),
                 (Tile::Walk, Surface::Tiles, walk, KERB),
@@ -211,7 +215,8 @@ pub fn city(easel: &mut Easel, place: &Place) -> Vec<land::Tree> {
     easel.build(s);
     // What stands around, by where it is.
     let (mut pieces, mut cars): (std::collections::BTreeMap<(i32, i32), Sculpt>, std::collections::BTreeMap<(i32, i32), Sculpt>) = Default::default();
-    for p in place.props.iter().filter(|p| !place.in_house(p.at)) {
+    // (Those in buildings are put there one by one, for not all of them are always seen.)
+    for p in place.props.iter().filter(|p| !place.in_house(p.at) && place.building(p.at).is_none()) {
         let key = ((p.at.x / 24.0) as i32, (p.at.y / 24.0) as i32);
         // (Cars are washed now and then, and lamps are painted: no moss on them.)
         let s = if matches!(p.kind, Kind::Car | Kind::StreetLamp) { cars.entry(key).or_default() } else { pieces.entry(key).or_insert_with(Sculpt::still) };
@@ -225,35 +230,72 @@ pub fn city(easel: &mut Easel, place: &Place) -> Vec<land::Tree> {
     trees
 }
 
+/// One thing in a building, where it stands.
+pub fn thing(place: &Place, p: &Prop) -> Sculpt {
+    let mut s = Sculpt::still();
+    prop(&mut s, place, p);
+    s
+}
+
 /// The walls of a building one can go into, around the middle of its lot. They are put there anew in every frame, for they
 /// fade where they would hide somebody. (A tower is one piece with its roof.)
 pub fn walls(place: &Place, b: &Building) -> Sculpt {
     let mut s = Sculpt::still();
+    s.finer(LAID);
+    for lies in walls_of_lot(place, b) {
+        one_wall(&mut s, place, b, &lies);
+    }
+    sign(&mut s, b);
+    s
+}
+
+/// The same in pieces, each with the place of its two corners: for who is within, those fade that stand before the camera.
+pub fn walls_apart(place: &Place, b: &Building) -> Vec<(Vec2, Vec2, Sculpt)> {
+    let mut all: Vec<_> = walls_of_lot(place, b).into_iter().map(|lies| {
+        let mut s = Sculpt::still();
+        s.finer(LAID);
+        one_wall(&mut s, place, b, &lies);
+        let (x, y, w, h) = lies.1;
+        (Vec2::new(x as f32, y as f32) * TILE, Vec2::new((x + w) as f32, (y + h) as f32) * TILE, s)
+    }).collect();
+    let mut s = Sculpt::still();
+    sign(&mut s, b);
+    all.push((b.door, b.door, s));
+    all
+}
+
+/// Where its walls and windows lie: whether it is a window, and its first tile and how many each way.
+type Lies = (bool, (i32, i32, i32, i32));
+
+fn walls_of_lot(place: &Place, b: &Building) -> Vec<Lies> {
+    let inside = |x: i32, y: i32| (b.lot.x0..b.lot.x1).contains(&x) && (b.lot.y0..b.lot.y1).contains(&y);
+    let from = |v: i32| v.div_euclid(PIECE) * PIECE;
+    let mut all = Vec::new();
+    for y0 in (from(b.lot.y0)..b.lot.y1).step_by(PIECE as usize) {
+        for x0 in (from(b.lot.x0)..b.lot.x1).step_by(PIECE as usize) {
+            for (window, tile) in [(false, Tile::Wall), (true, Tile::Glass)] {
+                all.extend(merged(place, x0, y0, |x, y| inside(x, y) && place.tile(x, y) == tile).into_iter().map(|lies| (window, lies)));
+            }
+        }
+    }
+    all
+}
+
+fn one_wall(s: &mut Sculpt, place: &Place, b: &Building, (window, (x, y, w, h)): &Lies) {
     let bricks = place.quarter.walls();
     let vault = b.trade == Trade::Vault;
     let tint = if vault { FORT } else { bricks[b.dice as usize % bricks.len()] };
     let kind = if vault { Surface::Panel } else { [Surface::Brick, Surface::Plaster, Surface::Concrete, Surface::Brick][b.dice as usize / 8 % 4] };
     let middle = b.lot.middle();
-    let inside = |x: i32, y: i32| (b.lot.x0..b.lot.x1).contains(&x) && (b.lot.y0..b.lot.y1).contains(&y);
-    let metre = |(x, y, w, h): (i32, i32, i32, i32)| (Vec2::new(x as f32 + w as f32 * 0.5, y as f32 + h as f32 * 0.5) * TILE - middle, Vec2::new(w as f32, h as f32) * TILE);
-    let from = |v: i32| v.div_euclid(PIECE) * PIECE;
-    for y0 in (from(b.lot.y0)..b.lot.y1).step_by(PIECE as usize) {
-        for x0 in (from(b.lot.x0)..b.lot.x1).step_by(PIECE as usize) {
-            for lies in merged(place, x0, y0, |x, y| inside(x, y) && place.tile(x, y) == Tile::Wall) {
-                let (c, size) = metre(lies);
-                s.of(kind).block(up(c, WALL_HIGH * 0.5), up(size, WALL_HIGH), tint);
-                // What one sees of a wall from above.
-                s.of(Surface::Concrete).block(up(c, WALL_HIGH + 0.03), up(size, 0.06), v(0.056, 0.053, 0.048));
-            }
-            for lies in merged(place, x0, y0, |x, y| inside(x, y) && place.tile(x, y) == Tile::Glass) {
-                let (c, size) = metre(lies);
-                let thin = Vec2::new(if size.x > size.y { size.x } else { 0.22 }, if size.x > size.y { 0.22 } else { size.y });
-                s.of(Surface::Chipped).block(up(c, 0.25), up(thin, 0.5), tint * 0.7).block(up(c, WALL_HIGH - 0.12), up(thin, 0.24), v(0.05, 0.05, 0.055));
-            }
-        }
+    let (c, size) = (Vec2::new(*x as f32 + *w as f32 * 0.5, *y as f32 + *h as f32 * 0.5) * TILE - middle, Vec2::new(*w as f32, *h as f32) * TILE);
+    if *window {
+        let thin = Vec2::new(if size.x > size.y { size.x } else { 0.22 }, if size.x > size.y { 0.22 } else { size.y });
+        s.of(Surface::Chipped).block(up(c, 0.25), up(thin, 0.5), tint * 0.7).block(up(c, WALL_HIGH - 0.12), up(thin, 0.24), v(0.05, 0.05, 0.055));
+    } else {
+        s.of(kind).block(up(c, WALL_HIGH * 0.5), up(size, WALL_HIGH), tint);
+        // What one sees of a wall from above.
+        s.of(Surface::Concrete).block(up(c, WALL_HIGH + 0.03), up(size, 0.06), v(0.056, 0.053, 0.048));
     }
-    sign(&mut s, b);
-    s
 }
 
 /// The stones along every pavement.
@@ -521,6 +563,7 @@ fn sign(s: &mut Sculpt, b: &Building) {
 /// The roof of a building, in its middle, on the ground.
 pub fn roof(b: &Building, quarter: Quarter) -> Sculpt {
     let mut s = Sculpt::still();
+    s.finer(LAID);
     let mut rng = Rng::new(b.dice as u64);
     let size = b.lot.size();
     let bricks = quarter.walls();
@@ -1042,11 +1085,6 @@ pub fn shapes(easel: &mut Easel) {
             s.of(Surface::Grime).block(v(x, -0.6, 0.0), v(0.15, 0.8, 1.6), DARK);
         }
     });
-    for n in 0..GUNS.len() {
-        let mut s = Sculpt::new();
-        weapon(&mut s, n as u8);
-        easel.shape(format!("gun{n}"), s);
-    }
     // What is found in a bag beside guns.
     let mut add = |name: &str, make: &dyn Fn(&mut Sculpt)| {
         let mut s = Sculpt::new();
@@ -1057,66 +1095,6 @@ pub fn shapes(easel: &mut Easel) {
     add("part1", &|s| { s.of(Surface::Tread).block_at(Transform::from_rotation(Quat::from_rotation_x(0.3)), v(0.06, 0.26, 0.09), DARK).metal(Surface::Grime).block(v(0.0, 0.14, 0.0), v(0.08, 0.04, 0.2), STEEL * 0.6); });
     add("part2", &|s| { s.metal(Surface::Grime).block_at(Transform::from_rotation(Quat::from_rotation_x(0.15)), v(0.07, 0.36, 0.13), DARK * 1.3).block(v(0.0, 0.19, 0.03), v(0.05, 0.04, 0.10), v(0.6, 0.42, 0.12)); });
     add("part3", &|s| { s.metal(Surface::Grime).rod(v(0.0, 0.0, -0.2), v(0.0, 0.0, 0.2), 0.05, 0.05, DARK * 1.2).ring(v(0.0, 0.0, 0.12), Vec3::Z, 0.05, 0.008, STEEL); });
-}
-
-/// Its hand is in the middle, and it points along +Z. What takes the light is painted by rarity.
-fn weapon(s: &mut Sculpt, n: u8) {
-    let black = v(0.05, 0.052, 0.06);
-    s.metal(Surface::Grime);
-    let name = gun(n).name;
-    let (long, wide): (f32, f32) = match name {
-        "PISTOL" => (0.26, 0.045),
-        "REVOLVER" => (0.32, 0.045),
-        "MACHINE PISTOL" => (0.30, 0.05),
-        "SMG" => (0.46, 0.055),
-        "MARKSMAN RIFLE" => (1.05, 0.055),
-        "LMG" => (0.95, 0.08),
-        "SHOTGUN" => (0.80, 0.065),
-        "RPG" => (1.15, 0.10),
-        "MINIGUN" => (0.85, 0.16),
-        "FLAMETHROWER" => (0.85, 0.09),
-        "GRENADE LAUNCHER" => (0.62, 0.10),
-        _ => (0.78, 0.06),
-    };
-    let accent = Vec3::ONE;
-    s.block(v(0.0, 0.0, long * 0.25), v(wide, 0.10, long * 0.62), black);
-    // The stripe of its rarity, on top where it is seen.
-    s.of(Surface::Plain).block(v(0.0, 0.055, long * 0.22), v(wide * 0.85, 0.02, long * 0.5), accent).metal(Surface::Grime);
-    s.block_at(Transform::from_xyz(0.0, -0.10, -0.02).with_rotation(Quat::from_rotation_x(0.25)), v(0.045, 0.16, 0.06), black);
-    match name {
-        "MINIGUN" => {
-            for (_, d) in around(6) {
-                let c = v(d.x * 0.07, d.z * 0.07, 0.0);
-                s.rod(c + v(0.0, 0.0, 0.3), c + v(0.0, 0.0, long), 0.022, 0.022, STEEL * 0.6);
-            }
-            s.ring(v(0.0, 0.0, long * 0.9), Vec3::Z, 0.09, 0.015, STEEL);
-        }
-        "RPG" => {
-            s.of(Surface::Chipped).rod(v(0.0, 0.05, -0.55), v(0.0, 0.05, 0.6), 0.075, 0.07, v(0.16, 0.19, 0.10)).rod(v(0.0, 0.05, 0.6), v(0.0, 0.05, 0.72), 0.05, 0.12, v(0.30, 0.10, 0.05)).rod(v(0.0, 0.05, 0.72), v(0.0, 0.05, 0.95), 0.12, 0.01, v(0.30, 0.10, 0.05));
-        }
-        "FLAMETHROWER" => {
-            s.rod(v(0.0, 0.02, 0.3), v(0.0, 0.02, long), 0.04, 0.055, STEEL * 0.5).of(Surface::Chipped).rod(v(-0.12, -0.02, -0.25), v(-0.12, -0.02, 0.2), 0.08, 0.08, v(0.5, 0.12, 0.03)).glow(4.0).ball(v(0.0, 0.0, long + 0.02), Vec3::splat(0.03), v(0.3, 0.5, 1.0));
-        }
-        "GRENADE LAUNCHER" => {
-            s.rod(v(0.0, 0.0, 0.05), v(0.0, 0.0, 0.27), 0.12, 0.12, black * 1.4).rod(v(0.0, 0.02, 0.25), v(0.0, 0.02, long), 0.05, 0.055, STEEL * 0.5);
-        }
-        _ => {
-            s.rod(v(0.0, 0.01, long * 0.5), v(0.0, 0.01, long), 0.018, 0.018, STEEL * 0.5);
-            if long > 0.4 {
-                s.block(v(0.0, -0.02, -long * 0.18), v(wide * 0.8, 0.09, long * 0.3), black * 1.3);
-                s.block_at(Transform::from_xyz(0.0, -0.13, long * 0.22).with_rotation(Quat::from_rotation_x(-0.15)), v(0.04, 0.2, 0.09), black * 1.5);
-            }
-            if name == "LMG" {
-                s.of(Surface::Chipped).block(v(-0.10, -0.08, 0.2), v(0.14, 0.16, 0.2), v(0.12, 0.15, 0.08));
-            }
-            if name == "MARKSMAN RIFLE" {
-                s.rod(v(0.0, 0.11, 0.02), v(0.0, 0.11, 0.3), 0.03, 0.036, black * 1.5);
-            }
-            if name == "SHOTGUN" {
-                s.of(Surface::Grain).block(v(0.0, -0.01, long * 0.62), v(0.07, 0.07, 0.2), WOOD);
-            }
-        }
-    }
 }
 
 /// Where the hands of somebody are who holds this gun, beside its handle.

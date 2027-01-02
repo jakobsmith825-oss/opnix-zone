@@ -77,8 +77,61 @@ impl Kind {
     }
 }
 
+/// What only special guns do, beside shooting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Power {
+    /// A kill fills the magazine.
+    Refill,
+    /// A kill heals.
+    Leech,
+    /// Who is hit burns on.
+    Burn,
+    /// What is hit passes it on to others who stand near.
+    Chain,
+    /// Shots go through people.
+    Pierce,
+    /// A kill pays.
+    Midas,
+}
+/// How much of each.
+pub const LEECH_HEALTH: f32 = 14.0;
+pub const MIDAS_DOLLARS: f32 = 12.0;
+pub const BURN_SECONDS: f32 = 3.0;
+pub const BURN_A_SECOND: f32 = 20.0;
+pub const CHAIN_METRES: f32 = 6.5;
+pub const CHAIN_SHARE: f32 = 0.5;
+/// So many people one shot goes through at most, and what is left of it after each.
+pub const PIERCES: usize = 4;
+pub const PIERCE_LEAVES: f32 = 0.85;
+
+impl Power {
+    pub fn about(self) -> String {
+        match self {
+            Power::Refill => "EVERY KILL FILLS THE MAGAZINE.".into(),
+            Power::Leech => format!("EVERY KILL GIVES YOU {LEECH_HEALTH:.0} HEALTH."),
+            Power::Burn => format!("WHOEVER IT HITS BURNS FOR {BURN_SECONDS:.0} SECONDS."),
+            Power::Chain => "LIGHTNING JUMPS FROM WHOEVER IT HITS TO TWO OTHERS NEARBY.".into(),
+            Power::Pierce => format!("SHOTS GO THROUGH UP TO {PIERCES} ENEMIES."),
+            Power::Midas => format!("EVERY KILL PAYS ${MIDAS_DOLLARS:.0}, AND MORE FURTHER IN."),
+        }
+    }
+    pub fn color(self) -> Vec3 {
+        match self {
+            Power::Refill => Vec3::new(0.95, 0.90, 0.80),
+            Power::Leech => Vec3::new(1.0, 0.28, 0.48),
+            Power::Burn => Vec3::new(1.0, 0.36, 0.06),
+            Power::Chain => Vec3::new(0.30, 0.82, 1.0),
+            Power::Pierce => Vec3::new(0.70, 1.0, 0.40),
+            Power::Midas => Vec3::new(1.0, 0.74, 0.10),
+        }
+    }
+}
+
 pub struct Gun {
     pub name: &'static str,
+    /// The gun it is made from, by name, for its looks and its sound. Empty: it is one of its own.
+    pub made_from: &'static str,
+    pub power: Option<Power>,
     pub kind: Kind,
     pub class: Class,
     pub load: Load,
@@ -110,7 +163,7 @@ pub struct Gun {
 }
 
 const G: Gun = Gun {
-    name: "", kind: Kind::AssaultRifles, class: Class::Primary, load: Load::Bullet, damage: 10.0, per_second: 5.0, auto: true, pellets: 1, mag: 30, spare_mags: 4, reload_seconds: 1.8, spread: 0.03, kick: 0.012,
+    name: "", made_from: "", power: None, kind: Kind::AssaultRifles, class: Class::Primary, load: Load::Bullet, damage: 10.0, per_second: 5.0, auto: true, pellets: 1, mag: 30, spare_mags: 4, reload_seconds: 1.8, spread: 0.03, kick: 0.012,
     metres_per_second: 62.0, range_metres: 26.0, loud_metres: 30.0, burst_metres: 0.0, weight: 0.06, from: Rarity::Common, given_at: None,
 };
 
@@ -128,7 +181,29 @@ pub const GUNS: &[Gun] = &[
     Gun { name: "GRENADE LAUNCHER", kind: Kind::Launchers, load: Load::Grenade, damage: 95.0, per_second: 1.5, auto: false, mag: 6, spare_mags: 2, reload_seconds: 3.4, spread: 0.02, kick: 0.05, metres_per_second: 19.0, range_metres: 24.0, loud_metres: 34.0, burst_metres: 4.0, weight: 0.12, from: Rarity::Legendary, ..G },
     Gun { name: "RPG", kind: Kind::Launchers, load: Load::Rocket, damage: 170.0, per_second: 0.8, auto: false, mag: 1, spare_mags: 5, reload_seconds: 2.6, spread: 0.01, kick: 0.05, metres_per_second: 30.0, range_metres: 45.0, loud_metres: 50.0, burst_metres: 5.5, weight: 0.20, from: Rarity::Exotic, ..G },
     Gun { name: "MINIGUN", kind: Kind::Heavy, damage: 13.0, per_second: 24.0, mag: 200, spare_mags: 1, reload_seconds: 5.0, spread: 0.075, kick: 0.002, range_metres: 28.0, loud_metres: 46.0, weight: 0.28, from: Rarity::Exotic, ..G },
+    // Those from here on are won, never found.
+    Gun { name: "LAST WORD", made_from: "REVOLVER", power: Some(Power::Refill), kind: Kind::Sidearms, class: Class::Sidearm, damage: 42.0, per_second: 2.8, auto: false, mag: 6, spare_mags: 6, reload_seconds: 1.9, spread: 0.015, kick: 0.06, metres_per_second: 80.0, range_metres: 28.0, loud_metres: 34.0, weight: 0.0, from: Rarity::Exotic, ..G },
+    Gun { name: "MERCY", made_from: "SMG", power: Some(Power::Leech), kind: Kind::Smgs, damage: 10.5, per_second: 12.0, mag: 36, spare_mags: 5, reload_seconds: 1.5, spread: 0.045, kick: 0.011, range_metres: 22.0, loud_metres: 24.0, weight: 0.02, from: Rarity::Exotic, ..G },
+    Gun { name: "DRAGON", made_from: "SHOTGUN", power: Some(Power::Burn), kind: Kind::Shotguns, damage: 8.0, per_second: 1.5, auto: false, pellets: 9, mag: 7, spare_mags: 5, reload_seconds: 2.2, spread: 0.13, kick: 0.05, range_metres: 14.0, loud_metres: 34.0, from: Rarity::Exotic, ..G },
+    Gun { name: "STORMCALLER", made_from: "ASSAULT RIFLE", power: Some(Power::Chain), damage: 14.0, per_second: 7.0, mag: 30, spare_mags: 4, reload_seconds: 2.0, spread: 0.025, kick: 0.013, range_metres: 28.0, loud_metres: 34.0, from: Rarity::Exotic, ..G },
+    Gun { name: "LONG GOODBYE", made_from: "MARKSMAN RIFLE", power: Some(Power::Pierce), kind: Kind::Marksman, damage: 56.0, per_second: 1.8, auto: false, mag: 8, spare_mags: 4, reload_seconds: 2.2, spread: 0.005, kick: 0.055, metres_per_second: 100.0, range_metres: 46.0, loud_metres: 40.0, weight: 0.09, from: Rarity::Exotic, ..G },
+    Gun { name: "MIDAS", made_from: "MACHINE PISTOL", power: Some(Power::Midas), kind: Kind::Sidearms, class: Class::Sidearm, damage: 9.5, per_second: 14.0, mag: 24, spare_mags: 6, reload_seconds: 1.2, spread: 0.06, kick: 0.016, range_metres: 18.0, loud_metres: 22.0, weight: 0.0, from: Rarity::Exotic, ..G },
 ];
+/// So many of them are found in the city and in bags; the rest are special.
+pub const FOUND: u8 = 13;
+pub const LAST_WORD: u8 = 13;
+pub const MERCY: u8 = 14;
+pub const DRAGON: u8 = 15;
+pub const STORMCALLER: u8 = 16;
+pub const GOODBYE: u8 = 17;
+pub const MIDAS: u8 = 18;
+
+impl Gun {
+    /// Whose looks and sound it has.
+    pub fn looks(&self) -> &'static str {
+        if self.made_from.is_empty() { self.name } else { self.made_from }
+    }
+}
 pub const PISTOL: u8 = 0;
 pub const SMG: u8 = 1;
 pub const SHOTGUN: u8 = 2;
@@ -222,7 +297,7 @@ impl Item {
             return None;
         }
         let what = match (n >> 1 & 0x7ff) as usize {
-            n if n < GUNS.len() => What::Gun(n as u8),
+            n if n < FOUND as usize => What::Gun(n as u8),
             n if (100..104).contains(&n) => What::Part(Part::ALL[n - 100]),
             _ => return None,
         };
@@ -259,7 +334,7 @@ pub fn open(bag: Rarity, rng: &mut Rng) -> Vec<Item> {
             let rarity = roll(&ODDS[bag as usize], rng);
             // (The first is always a gun: nobody wants to open two bags of grips.)
             let what = if i == 0 || rng.chance(0.3) {
-                let fits: Vec<u8> = (0..GUNS.len() as u8).filter(|n| gun(*n).from <= rarity).collect();
+                let fits: Vec<u8> = (0..FOUND).filter(|n| gun(*n).from <= rarity).collect();
                 // What is only found this rare comes more often.
                 let own: Vec<u8> = fits.iter().copied().filter(|n| gun(*n).from == rarity && rarity > Rarity::Common).collect();
                 let from = if !own.is_empty() && rng.chance(0.6) { &own } else { &fits };
@@ -296,6 +371,14 @@ impl Arm {
     pub const fn plain(gun: u8) -> Self {
         Self { gun, rarity: Rarity::Common, parts: [None; 4] }
     }
+    /// One that never wears out: plain, or special.
+    pub fn own(n: u8) -> Self {
+        Self { rarity: if gun(n).power.is_some() { Rarity::Exotic } else { Rarity::Common }, ..Self::plain(n) }
+    }
+    /// Special guns have a color of their own.
+    pub fn color(&self) -> Vec3 {
+        gun(self.gun).power.map_or(self.rarity.color(), Power::color)
+    }
     pub fn stats(&self) -> Stats {
         let g = gun(self.gun);
         let [sight, grip, mag, muzzle] = self.parts.map(|part| part.map_or(0.0, Part::worth));
@@ -325,7 +408,7 @@ mod tests {
     #[test]
     fn everything_survives_the_save() {
         for rarity in Rarity::ALL {
-            for what in (0..GUNS.len() as u8).map(What::Gun).chain(Part::ALL.map(What::Part)) {
+            for what in (0..FOUND).map(What::Gun).chain(Part::ALL.map(What::Part)) {
                 let item = Item { left: 1, ..Item::new(what, rarity) };
                 assert_eq!(Item::unpack(item.pack()), Some(item));
                 assert_eq!(Item::unpack(Item { left: 2000, ..item }.pack()), Some(Item::new(what, rarity)));
@@ -340,7 +423,7 @@ mod tests {
     #[test]
     fn better_bags_hold_better_things_and_every_gun_comes_out_of_some() {
         let mut rng = Rng::new(1);
-        let mut found = vec![0; GUNS.len()];
+        let mut found = vec![0; FOUND as usize];
         let mut mean = [0.0; 5];
         for bag in Rarity::ALL {
             for _ in 0..3000 {
@@ -357,6 +440,12 @@ mod tests {
         }
         assert!(mean.windows(2).all(|two| two[0] < two[1]), "{mean:?}");
         assert!(found.iter().all(|n| *n > 20), "{found:?}");
+    }
+
+    #[test]
+    fn special_guns_are_never_found() {
+        assert!(GUNS.iter().enumerate().all(|(n, g)| g.power.is_some() == (n >= FOUND as usize) && GUNS.iter().any(|other| other.name == g.looks() && other.power.is_none())));
+        assert_eq!(Item::unpack(Item::new(What::Gun(MERCY), Rarity::Exotic).pack()), None);
     }
 
     #[test]

@@ -9,15 +9,15 @@
 use crate::{
     art::{self, GUN_HIGH, KERB, up},
     city::{Body, HANDS_UP_SECONDS, Kind as Who_, Loot, Mood, News, Shout},
-    items::{Arm, Load, Rarity, What, gun},
+    items::{Arm, Load, Power, Rarity, What, gun},
     job::{STREET_DOOR, Task},
     kit::Kit,
-    pages::{BAGS, MODIFY, RESULT},
+    pages::{BAGS, MODIFY, RESULT, looked_at},
     people::{Crowd, Dress, Figure, GANGS, HAIRS, PLAYERS, SKINS, Stance, TALLER, dress, person, player},
     looks::{Hair, Top},
-    place::{EXIT_METRES, Find, Kind, Place, TILE, Tile, Trade, Way},
+    place::{EXIT_METRES, Find, Kind, Place, TILE, Tile, Trade, WALL_HIGH, Way},
     quarter::Quarter,
-    round::{Round, VIEW_METRES},
+    insides::{self, Insides}, round::{Round, TILT, VIEW_METRES},
     shots::{EYE_METRES, Hit, Shot, Who, ahead},
     walker::{Busy, Fx, Pose, State},
 };
@@ -33,14 +33,16 @@ use std::{
 };
 
 const SUN: Vec3 = Vec3::new(-0.74, 0.60, 0.16);
+/// Colors as a camera takes them: paler than paint, and with deep shadows.
+const FILM: (f32, f32) = (0.84, 1.04);
 /// How much darker the corners of the picture are.
 const VIGNETTE: f32 = 0.55;
-/// How far behind the camera stands for each metre it is up.
-const TILT: f32 = 0.52;
 /// How far one sees people and small things, in metres each way.
 const NEAR: Vec2 = Vec2::new(25.0, 17.0);
 /// Where the bench is on which bags are opened: far below the city.
 const BENCH: Vec3 = Vec3::new(-60.0, -200.0, -60.0);
+/// How long lightning is seen that jumped.
+const ARC_SECONDS: f32 = 0.14;
 /// Until the zip is open, and until all that was in it hangs in the air.
 const ZIP_SECONDS: f32 = 0.8;
 const RISE_SECONDS: f32 = 1.1;
@@ -87,6 +89,9 @@ pub struct Scene {
     built: Option<(u64, usize, bool)>,
     /// By door of the house: how far it is open, and to which side.
     swung: Vec<(f32, f32)>,
+    /// Who burns, and for how many seconds; and lightning that is still to be seen.
+    fires: Vec<(u16, f32)>,
+    arcs: Vec<(Vec3, Vec3, f32)>,
     /// By room of it: how much its lamps give.
     lit: Vec<f32>,
     /// The way home, or the hideout, is shown instead of the city.
@@ -102,6 +107,11 @@ pub struct Scene {
     lifted: Vec<f32>,
     /// How much is taken from each house, because somebody is behind it.
     faded: Vec<f32>,
+    /// What is seen of the buildings' insides, and what stands in them: by building, the numbers of its props.
+    insides: Insides,
+    things: Vec<Vec<usize>>,
+    /// The building somebody is in whom one looks at: its walls one by one, where each stands, and how much is taken from it.
+    apart: Option<(usize, Vec<(Vec2, Vec2, f32)>)>,
     trees: Vec<crate::land::Tree>,
     /// By body: how much of it is seen, 0..1.
     seen: HashMap<u16, f32>,
@@ -156,11 +166,31 @@ fn house_air() -> Air {
 
 /// Under the city, and at home: no sky at all.
 fn under_air() -> Air {
-    Air { name: "under".into(), sky: Arc::new(|d: Vec3| Vec3::new(0.030, 0.032, 0.036) * (0.7 + 0.4 * d.y)), sun_from: Vec3::Y, sun: Vec3::ONE, lux: 0.0, fill: 42.0, fog: Vec3::new(0.020, 0.022, 0.020), fog_far: 55.0, shadow_far: 20.0 }
+    Air { name: "under".into(), sky: Arc::new(|d: Vec3| Vec3::new(0.030, 0.032, 0.036) * (0.7 + 0.4 * d.y)), sun_from: Vec3::Y, sun: Vec3::ONE, lux: 0.0, fill: 58.0, fog: Vec3::new(0.020, 0.022, 0.020), fog_far: 55.0, shadow_far: 20.0 }
 }
 
 fn high(place: &Place, at: Vec2) -> f32 {
     if place.at(at) == Tile::Road { 0.0 } else { KERB }
+}
+
+/// All of the ground that is in the picture, as a rectangle.
+fn ground_seen(eye: &Transform, fov: f32, ratio: f32) -> Rect {
+    /// Looking farther than this, one sees mist.
+    const FAR_METRES: f32 = 48.0;
+    let t = (fov * 0.5).tan();
+    let here = Vec2::new(eye.translation.x, eye.translation.z);
+    let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| {
+        let way = eye.rotation * Vec3::new(x * t * ratio, y * t, -1.0);
+        let flat = Vec2::new(way.x, way.z);
+        let far = if way.y < -1e-3 { eye.translation.y / -way.y * flat.length() } else { f32::MAX };
+        here + flat.normalize_or_zero() * far.min(FAR_METRES)
+    });
+    let (low, high) = corners.iter().fold((corners[0], corners[0]), |(a, b), c| (a.min(*c), b.max(*c)));
+    Rect { min: low, max: high }
+}
+
+fn near_in(seen: &Rect, at: Vec2, more: f32) -> bool {
+    at.x > seen.min.x - more && at.y > seen.min.y - more && at.x < seen.max.x + more && at.y < seen.max.y + more
 }
 
 fn near(focus: Vec2, at: Vec2, more: f32) -> bool {
@@ -177,7 +207,8 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
     if !s.shaped {
         s.shaped = true;
         art::shapes(easel);
-        (easel.corners, easel.fine) = (true, true);
+        insides::shapes(easel);
+        (easel.corners, easel.fine, easel.film) = (true, true, FILM);
         easel.vignette = VIGNETTE;
     }
     let r = &*r;
@@ -186,11 +217,23 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
     if s.built.map(|b| (b.0, b.2)) != Some((place.seed, indoors)) {
         if let Some((_, roofs, _)) = s.built {
             (0..roofs).for_each(|i| ["roof", "walls"].iter().for_each(|what| easel.forget(&format!("{what}{i}"))));
+            s.things.iter().flatten().for_each(|n| easel.forget(&format!("thing{n}")));
         }
+        s.insides.clear();
+        if let Some((i, walls)) = s.apart.take() {
+            (0..walls.len()).for_each(|k| easel.forget(&format!("wall{i}/{k}")));
+        }
+        s.things = vec![Vec::new(); if indoors { 0 } else { place.buildings.len() }];
         if indoors {
             art::house(easel, place);
         } else {
             s.trees = art::city(easel, place);
+            for (n, p) in place.props.iter().enumerate().filter(|(_, p)| !place.in_house(p.at)) {
+                if let Some(i) = place.building(p.at) {
+                    easel.shape(format!("thing{n}"), art::thing(place, p));
+                    s.things[i].push(n);
+                }
+            }
             for (i, b) in place.buildings.iter().enumerate() {
                 easel.shape(format!("roof{i}"), art::roof(b, place.quarter));
                 if b.trade != Trade::Tower {
@@ -249,7 +292,7 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
     s.bench = (kit.openings.0, 99.0);
     if let Some(page) = den {
         s.focus = None;
-        crate::hideout::behind_menu(easel, &mut s.people, page, &mut s.den, player(room.color(room.me), room.me), kit.bags, kit.arm(shelf.slot).filter(|_| page == MODIFY), now, dt);
+        crate::hideout::behind_menu(easel, &mut s.people, page, &mut s.den, player(room.color(room.me), room.me), &kit.home(), kit.arm(shelf.slot).filter(|_| page == MODIFY), looked_at(page, shell.cursor()), now, dt);
         return;
     }
     s.den = None;
@@ -261,7 +304,7 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
     if let Some((way, t)) = homeward {
         s.focus = None;
         easel.dim = 1.0;
-        crate::home::draw(r, way, t, player(room.color(room.me), room.me), kit.bags, easel, &mut s.people, sparks, now, dt);
+        crate::home::draw(r, way, t, player(room.color(room.me), room.me), &kit.home(), easel, &mut s.people, sparks, now, dt);
         return;
     }
     if room.playing() && r.city.ride > 0.0 {
@@ -280,13 +323,15 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
     let me = &r.me;
     let (watched, friend) = r.watched();
     let playing = friend.is_none();
+    /// How much farther off the camera goes while one aims, as a share of its distance.
+    const AIMS: f32 = 0.30;
     let mut want = watched;
     let mut zoom = 1.0;
     if me.state == State::Up {
         want += me.aim * (0.26 + 0.14 * me.focus);
         // (Who looks through a good sight sees farther.)
         let sight = me.held().and_then(|h| h.arm.parts[0]).map_or(0.0, |r| 0.05 + 0.05 * r as u8 as f32);
-        zoom += (0.08 + sight) * me.focus;
+        zoom += (AIMS + sight) * me.focus;
     }
     if !on {
         // (The camera does not swing with every aim: nobody here holds that mouse.)
@@ -309,7 +354,8 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
         by_eye(s, r, easel, watched, friend, player(room.color(skin), skin), shake, now, dt);
     }
     // (What is in the house and what is in the city lies side by side, but nobody sees one from the other.)
-    let near = |focus: Vec2, at: Vec2, more: f32| place.in_house(at) == indoors && (indoors || near(focus, at, more));
+    let seen = ground_seen(&easel.eye, easel.fov, hud.area.x / hud.area.y.max(1.0));
+    let near = |focus: Vec2, at: Vec2, more: f32| place.in_house(at) == indoors && (indoors || near(focus, at, more) || near_in(&seen, at, more));
     if indoors {
         rooms(s, r, easel, sparks, watched, dt);
     }
@@ -317,7 +363,14 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
     // ---- Houses --------------------------------------------------------------------------------
     /// So much is taken from a house somebody is behind. (More than from a tree: one looks through a roof, a wall and a floor.)
     const SHEER: f32 = 0.9;
+    /// And so much from a wall before somebody in a room.
+    const WALL_SHEER: f32 = 0.82;
     let aim = me.at + me.aim;
+    // (A house is no cover from whoever one could see from down there: where one aims, and who is after one.)
+    let mut in_sight: Vec<Vec2> = r.city.bodies.iter().filter(|b| b.mood == Mood::Fights && s.seen.get(&b.id).is_some_and(|k| *k > 0.3) && near(focus, b.at, 0.0)).map(|b| b.at).collect();
+    if playing && me.state == State::Up && me.focus > 0.5 && place.sees(me.at, aim) {
+        in_sight.push(aim);
+    }
     for (i, b) in place.buildings.iter().enumerate() {
         let half = b.lot.size() * 0.5;
         if !near(focus, b.lot.middle(), half.max_element() + 4.0) {
@@ -327,21 +380,56 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
         let lifted = &mut s.lifted[i];
         *lifted += ((open as u8 as f32) - *lifted).clamp(-dt * 5.0, dt * 6.0);
         let faded = &mut s.faded[i];
-        *faded += (b.hides(watched, easel.eye.translation) * SHEER - *faded).clamp(-dt * 3.0, dt * 4.0);
+        let eye = easel.eye.translation;
+        let hides = in_sight.iter().map(|at| b.hides(*at, eye)).fold(b.hides(watched, eye), f32::max);
+        *faded += (hides * SHEER - *faded).clamp(-dt * 3.0, dt * 4.0);
         let stands = Transform::from_translation(up(b.lot.middle(), 0.0));
         if *lifted < 0.98 {
             easel.sheer = lifted.max(*faded);
             easel.put(&format!("roof{i}"), stands, Paint::Own);
         }
         if b.trade != Trade::Tower {
-            easel.sheer = *faded;
-            easel.put(&format!("walls{i}"), stands, Paint::Own);
+            // (Who is in it is not to be hidden by the wall before the camera: that one alone fades.)
+            if b.lot.holds(watched) && s.apart.as_ref().is_none_or(|a| a.0 != i) {
+                if let Some((old, walls)) = s.apart.take() {
+                    (0..walls.len()).for_each(|k| easel.forget(&format!("wall{old}/{k}")));
+                }
+                let walls = art::walls_apart(place, b).into_iter().enumerate().map(|(k, (low, top, shape))| {
+                    easel.shape(format!("wall{i}/{k}"), shape);
+                    (low, top, 0.0)
+                });
+                s.apart = Some((i, walls.collect()));
+            }
+            match &mut s.apart {
+                Some((whose, walls)) if *whose == i => {
+                    for (k, (low, top, gone)) in walls.iter_mut().enumerate() {
+                        let hides = in_sight.iter().chain([&watched]).filter(|at| b.lot.holds(**at)).map(|at| crate::place::hides(*low, *top, WALL_HIGH, *at, eye)).fold(0.0, f32::max);
+                        *gone += (hides.ceil() * WALL_SHEER - *gone).clamp(-dt * 3.0, dt * 5.0);
+                        easel.sheer = gone.max(*faded);
+                        easel.put(&format!("wall{i}/{k}"), stands, Paint::Own);
+                    }
+                }
+                _ => {
+                    easel.sheer = *faded;
+                    easel.put(&format!("walls{i}"), stands, Paint::Own);
+                }
+            }
+            s.insides.look(easel, place, i, watched, KERB, dt);
+            for n in &s.things[i] {
+                let shows = s.insides.shows(place, place.props[*n].at);
+                if shows > 0.04 {
+                    easel.sheer = 1.0 - shows;
+                    easel.put(&format!("thing{n}"), Transform::IDENTITY, Paint::Own);
+                }
+            }
         }
         easel.sheer = 0.0;
         let light = b.trade.light();
-        if *lifted > 0.05 {
+        // (Through a house that stands in the way one sees by its own light what one sees of its inside.)
+        let open = lifted.max(*faded * 0.7);
+        if open > 0.05 && b.trade != Trade::Tower {
             for lamp in &b.lamps {
-                easel.lamp(up(*lamp, 2.6), light.lerp(Vec3::ONE, 0.25), 520.0 * *lifted, 11.0);
+                easel.lamp(up(*lamp, 2.6), light.lerp(Vec3::ONE, 0.25), 520.0 * open, 11.0);
                 // (Only its light: the lamp itself hangs on the ceiling one looks through.)
             }
         } else if b.trade != Trade::Tower && near(focus, b.door, 0.0) {
@@ -394,12 +482,12 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
 
     // ---- What lies about -----------------------------------------------------------------------
     let pulse = 0.5 + 0.5 * (now * 3.2).sin();
-    for (i, spot) in place.spots.iter().enumerate().filter(|(_, spot)| spot.find == Find::Bag && near(focus, spot.at, 1.0)) {
+    for (i, spot) in place.spots.iter().enumerate().filter(|(_, spot)| spot.find == Find::Bag && near(focus, spot.at, 1.0) && s.insides.shows(place, spot.at) > 0.5) {
         if !r.city.is_open(i) {
             bag(easel, up(spot.at, high(place, spot.at)), i as f32, Vec3::new(0.17, 0.18, 0.13), None, pulse);
         }
     }
-    for d in r.city.drops.iter().filter(|d| near(focus, d.at, 1.0)) {
+    for d in r.city.drops.iter().filter(|d| near(focus, d.at, 1.0) && (indoors || s.insides.shows(place, d.at) > 0.5)) {
         let at = up(d.at, high(place, d.at));
         match d.loot {
             Loot::Bag(rarity) => bag(easel, at, d.id as f32, rarity.color() * 0.45 + 0.02, Some(rarity), pulse),
@@ -524,7 +612,8 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
     });
     s.seen.retain(|id, _| r.city.bodies.iter().any(|b| b.id == *id));
     for b in r.city.nests().filter(|b| near(focus, b.at, 12.0)) {
-        nest(easel, sparks, place, b, now, dt);
+        // (From the street one sees what grows out of the door, and not what it grows from.)
+        nest(easel, sparks, place, b, s.insides.shows(place, b.at) > 0.5, now, dt);
     }
     // (Whom the dead would like to get hold of.)
     let prey: Vec<Vec2> = r.others.iter().filter(|(_, p)| p.state == State::Up).map(|(_, p)| p.at).chain([me.at]).collect();
@@ -670,10 +759,41 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
                 let Some(at) = place.spots.get(*spot as usize).map(|s| s.at) else { continue };
                 sparks.hoop(up(at, 0.5), Vec3::Y, rarity.color() * 1.5, 1.6, 0.5);
             }
+            News::Burns(id, seconds) => {
+                s.fires.retain(|f| f.0 != *id);
+                s.fires.push((*id, *seconds));
+            }
+            News::Arc(from, to) if near(focus, *from, 3.0) => {
+                let ink = Power::Chain.color();
+                s.arcs.push((up(*from, 1.2), up(*to, 1.2), ARC_SECONDS));
+                sparks.burst(up(*to, 1.2), ink, 6, 3.0);
+                s.flashes.push(Flash { at: up(from.midpoint(*to), 1.6), color: ink, power: 900.0, left: 0.12, life: 0.12 });
+            }
             News::Gone(at) | News::Left(_, at) => sparks.puff(up(*at, 0.8), Vec3::splat(0.1), 8, 0.8),
             _ => {}
         }
     }
+    s.arcs.retain_mut(|(from, to, left)| {
+        sparks.bolt(*from, *to, Power::Chain.color() * 5.0 * (*left / ARC_SECONDS), 0.07);
+        *left -= dt;
+        *left > 0.0
+    });
+    // Whoever burns, until it is out or they are down.
+    s.fires.retain_mut(|(id, left)| {
+        *left -= dt;
+        let Some(b) = r.city.bodies.iter().find(|b| b.id == *id && b.mood != Mood::Dead) else { return false };
+        if near(focus, b.at, 2.0) {
+            const FLAMES_A_SECOND: f32 = 26.0;
+            if sparks.rng.chance((FLAMES_A_SECOND * dt).min(1.0)) {
+                let off = Vec3::new(sparks.rng.range(-0.3, 0.3), sparks.rng.range(0.3, 1.6), sparks.rng.range(-0.3, 0.3));
+                let size = sparks.rng.range(0.25, 0.5);
+                sparks.flash(up(b.at, 0.0) + off, FIRE * 2.5, size, 0.16);
+                sparks.spray(up(b.at, 0.0) + off, Vec3::Y, FIRE * 2.0, 1, 2.2, 0.5);
+            }
+            easel.lamp(up(b.at, 1.5), FIRE, 260.0, 6.0);
+        }
+        *left > 0.0
+    });
     for (who, f) in fired.iter().filter(|(_, f)| near(focus, f.at, 3.0)) {
         let g = gun(f.arm.gun);
         let id = match who { Who::Player(id) => PLAYERS + *id as u32, Who::Body(id) => *id as u32, };
@@ -707,6 +827,11 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
             Fx::Level(_) => {
                 sparks.hoop(up(me.at, 0.2), Vec3::Y, Vec3::new(1.0, 0.8, 0.3) * 1.5, 3.0, 0.8);
                 sparks.burst(up(me.at, 1.2), Vec3::new(1.0, 0.8, 0.3), 26, 5.0);
+            }
+            Fx::Step(step) => {
+                let ink = step.prize().color();
+                sparks.hoop(up(me.at, 0.2), Vec3::Y, ink * 1.5, 3.4, 0.9);
+                sparks.burst(up(me.at, 1.2), ink, 30, 6.0);
             }
             Fx::Done => {
                 sparks.hoop(up(me.at, 0.2), Vec3::Y, WORK * 1.5, 4.0, 0.9);
@@ -777,7 +902,7 @@ fn by_eye(s: &mut Scene, r: &Round, easel: &mut Easel, watched: Vec2, friend: Op
     // (Guns point along +Z, and one looks along -Z.)
     let grip = eye * Transform::from_scale(Vec3::splat(SMALL)) * Transform::from_translation(hold).with_rotation(turn) * Transform::from_rotation(Quat::from_rotation_y(PI));
     easel.airy = true;
-    easel.put(&format!("gun{}", pose.arm.gun), grip, Paint::Tint(pose.arm.rarity.color()));
+    crate::pictures::in_hand(easel, &pose.arm, grip);
     crate::people::own_hands(easel, grip, pose.arm.gun, &worn);
     easel.airy = false;
 }
@@ -828,14 +953,16 @@ fn rooms(s: &mut Scene, r: &Round, easel: &mut Easel, sparks: &mut Sparks, watch
 
 /// A nest: a heap of flesh that breathes, with roots along the floor; and what of it grows out of the door,
 /// so that the house is known from the street.
-fn nest(easel: &mut Easel, sparks: &mut Sparks, place: &Place, b: &Body, now: f32, dt: f32) {
+fn nest(easel: &mut Easel, sparks: &mut Sparks, place: &Place, b: &Body, seen: bool, now: f32, dt: f32) {
     let foot = up(b.at, high(place, b.at));
     let mut blob = |at: Vec3, size: Vec3, paint: Paint| easel.put("ball", Transform::from_translation(at).with_scale(size), paint);
     // (It beats faster the worse it is hurt.)
     let beat = 0.5 + 0.5 * (now * (2.6 + 6.0 * (1.0 - b.health))).sin();
     let flesh = |i: usize| Paint::Tint(Vec3::new(0.24, 0.035, 0.06) * (0.7 + 0.12 * (i % 5) as f32));
-    blob(foot + Vec3::Y * 0.5, Vec3::new(0.95, 0.85 + 0.10 * beat, 0.95), flesh(4));
-    for i in 0..7 {
+    if seen {
+        blob(foot + Vec3::Y * 0.5, Vec3::new(0.95, 0.85 + 0.10 * beat, 0.95), flesh(4));
+    }
+    for i in 0..if seen { 7 } else { 0 } {
         let way = Vec2::from_angle(i as f32 * 0.9 + 0.3);
         let swell = 0.36 + 0.05 * (now * 2.1 + i as f32 * 1.7).sin();
         blob(foot + up(way * 0.85, 0.28), Vec3::splat(swell), flesh(i));
@@ -850,7 +977,7 @@ fn nest(easel: &mut Easel, sparks: &mut Sparks, place: &Place, b: &Body, now: f3
         }
     }
     easel.lamp(foot + Vec3::Y * 2.0, NEST, 110.0 + 130.0 * beat, 8.0);
-    if sparks.rng.chance(dt * 5.0) {
+    if seen && sparks.rng.chance(dt * 5.0) {
         let from = foot + Vec3::new(sparks.rng.range(-1.2, 1.2), 0.6, sparks.rng.range(-1.2, 1.2));
         sparks.add(oz_arcade::sparks::Spark { at: from, vel: Vec3::Y * 0.7, color: NEST * 1.6, size: 0.035, life: 1.8, ..default() });
     }
@@ -963,7 +1090,7 @@ fn bench(s: &mut Scene, kit: &Kit, easel: &mut Easel, sparks: &mut Sparks, now: 
         let turn = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(now * 0.9 + i as f32 * 2.0) * Quat::from_rotation_x(-0.15));
         let color = item.rarity.color();
         match item.what {
-            What::Gun(g) => easel.put(&format!("gun{g}"), turn.with_scale(Vec3::splat(1.35 * k)), Paint::Tint(color)),
+            What::Gun(g) => crate::pictures::in_hand(easel, &Arm { rarity: item.rarity, ..Arm::plain(g) }, turn.with_scale(Vec3::splat(1.35 * k))),
             What::Part(p) => easel.put(&format!("part{}", p as usize), turn.with_scale(Vec3::splat(2.6 * k)), Paint::Own),
         }
         // Its color stands behind it like a column of light.

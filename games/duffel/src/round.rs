@@ -38,6 +38,8 @@ pub const LIGHT: Do = Do::first(15);
 
 /// How much of the city is seen from top to bottom, in metres.
 pub const VIEW_METRES: f32 = 17.0;
+/// How far behind the camera stands for each metre it is up.
+pub const TILT: f32 = 0.90;
 /// How long the end is looked at before the page about it comes.
 const END_SECONDS: f32 = 3.5;
 /// What [`Play::look`] counts for a pixel, and for a full stick in a second.
@@ -238,6 +240,8 @@ fn hands(play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Pla
     if !menu.device.is_pad() {
         // (As far on the ground as the mouse went on a screen 1080 pixels high.)
         hands.aim = Vec2::new(play.look.x, -play.look.y) * (VIEW_METRES / 1080.0 / LOOK_A_PIXEL);
+        // (One looks at the ground at a slant: what is a metre up the screen is more of one down there.)
+        hands.aim.y *= (1.0 + TILT * TILT).sqrt();
         if settings.on("mouse_flip") {
             hands.aim.y *= -1.0;
         }
@@ -979,6 +983,43 @@ mod tests {
         assert_eq!(a.me.infection, 0.0);
     }
 
+    /// Fire burns on after the shot, and lightning finds the next one, but no citizen.
+    #[test]
+    fn special_guns_do_what_they_say() {
+        use crate::{city::Kind, items::{DRAGON, STORMCALLER}};
+        for (gun, special) in [(DRAGON, true), (crate::items::SHOTGUN, false), (STORMCALLER, true), (crate::items::RIFLE, false)] {
+            let mut a = Alone::new(3, &Kit::default());
+            a.city.bodies.clear();
+            let at = a.me.at;
+            let yaw = (0..16).map(|i| i as f32 * std::f32::consts::TAU / 16.0).find(|y| a.place.clear_shot(at, at + crate::shots::ahead(*y) * 9.0)).unwrap();
+            let way = crate::shots::ahead(yaw);
+            a.city.call(Kind::Boss, at + way * 4.0);
+            a.city.call(Kind::Folk, at + way * 5.5);
+            a.city.call(Kind::Boss, at + way * 7.0);
+            let (near, folk, far) = (a.city.bodies[0].id, a.city.bodies[1].id, a.city.bodies[2].id);
+            let fire = Fire { at: at + way * 0.5, yaw, reach: 8.0, arm: Arm::own(gun), spread: 0.0, seed: 1, rise: None };
+            let (mut burnt, mut arcs, mut hurt) = (0, 0, Vec::new());
+            for i in 0..60 {
+                let dids = if i == 0 { vec![(0, Did::Fire(fire))] } else { vec![] };
+                for news in a.city.step(&mut a.place, &[(0, a.me.pose())], dids, 1.0 / 30.0) {
+                    match news {
+                        News::Burns(..) => burnt += 1,
+                        News::Arc(..) => arcs += 1,
+                        News::Hurt { who: Who::Body(id), by: Who::Player(0), .. } => hurt.push(id),
+                        _ => {}
+                    }
+                }
+            }
+            let hits = |id| hurt.iter().filter(|h| **h == id).count();
+            assert!(hits(near) >= 1 && hits(folk) == 0, "{gun}: {hurt:?}");
+            if gun == DRAGON {
+                assert!(burnt == 1 && hits(near) >= 4, "{burnt} {hurt:?}");
+            } else {
+                assert_eq!((burnt, arcs, hits(far)), (0, (special as usize), special as usize), "{gun}");
+            }
+        }
+    }
+
     #[test]
     fn the_last_nest_pays() {
         let seed = (0..200).find(|s| crate::city::is_outbreak(*s, 1)).unwrap();
@@ -987,7 +1028,7 @@ mod tests {
         assert!(nests.len() >= 3);
         for (i, at) in nests.iter().enumerate() {
             let before = a.city.drops.iter().filter(|d| d.loot == Loot::Bag(Rarity::Legendary)).count();
-            let rocket = Arm { rarity: Rarity::Exotic, ..Arm::plain((crate::items::GUNS.len() - 1) as u8) };
+            let rocket = Arm { rarity: Rarity::Exotic, ..Arm::plain(crate::items::FOUND - 1) };
             for _ in 0..40 {
                 if a.city.nests().all(|b| b.at != *at) {
                     break;

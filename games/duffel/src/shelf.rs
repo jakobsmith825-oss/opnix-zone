@@ -155,7 +155,10 @@ impl Shelf {
         }
         if aim == Aim::Along {
             let mut all: Vec<Entry> = things.into_iter().map(|(p, _)| Entry::Thing(p)).collect();
-            let plain = kit.plain(Kit::class(self.slot)).filter(|n| fits(&[gun(*n).name, "PLAIN", gun(*n).kind.name()])).map(Entry::Plain);
+            // (Special guns first of all, plain ones last.)
+            let special: Vec<Entry> = kit.plain(Kit::class(self.slot)).filter(|n| gun(*n).power.is_some() && fits(&[gun(*n).name, "SPECIAL", gun(*n).kind.name()])).map(Entry::Plain).collect();
+            all.splice(0..0, special);
+            let plain = kit.plain(Kit::class(self.slot)).filter(|n| gun(*n).power.is_none()).filter(|n| fits(&[gun(*n).name, "PLAIN", gun(*n).kind.name()])).map(Entry::Plain);
             all.extend(plain);
             if kit.arm(self.slot).is_some() && search.is_empty() {
                 all.push(Entry::Modify);
@@ -200,7 +203,7 @@ fn belt(kit: &Kit, filled: Option<usize>) -> Vec<Vec<Item<Act>>> {
                 return vec![Item::new("LOCKED", Act::None).lock(true)];
             }
             let Some(arm) = kit.arm(slot) else { return vec![Item::new("", Act::None).lock(true)] };
-            let mut held = Item::new("", Act::None).picture(pictures::of_gun(arm.gun, arm.rarity)).color(arm.rarity.color()).mark(filled == Some(slot));
+            let mut held = Item::new("", Act::None).picture(pictures::of_gun(arm.gun, arm.rarity)).color(arm.color()).mark(filled == Some(slot));
             if let Some(Pick::Stash(place)) = kit.slots[slot] {
                 held = Item { act: Act::Own(pages::WEAR + place as u16), ..held }.value(kit.left(slot).map_or(String::new(), |left| left.to_string()));
             }
@@ -260,7 +263,7 @@ pub fn page(world: &World, aim: Aim, v: &mut View<Act>) {
             Entry::Modify => Item::new("MODIFY", Act::Go(Page::Game(pages::MODIFY))).color(accent()),
             Entry::Plain(n) => {
                 let on = kit.slots[shelf.slot] == Some(Pick::Plain(n));
-                Item::new(gun(n).name, Act::Own(pages::FIT_PLAIN + n as u16)).picture(pictures::of_gun(n, Rarity::Common)).color(Rarity::Common.color()).more(if on { "WORN" } else { "" }).mark(on)
+                Item::new(gun(n).name, Act::Own(pages::FIT_PLAIN + n as u16)).picture(pictures::of_gun(n, Arm::own(n).rarity)).color(Arm::own(n).color()).more(if on { "WORN" } else { "" }).mark(on)
             }
             Entry::Keys if along => Item::new("VAN KEYS", Act::Own(pages::KEY)).picture(pictures::OF_KEY).color(crate::scene::NEXT_ONE).value(format!("{} OF {}", kit.takes_keys(), kit.keys)).mark(kit.takes_keys() > 0),
             Entry::Keys => Item::new("VAN KEYS", Act::Go(Page::Game(pages::LOADOUT))).picture(pictures::OF_KEY).color(crate::scene::NEXT_ONE).value(format!("X{}", kit.keys)),
@@ -294,8 +297,9 @@ pub fn page(world: &World, aim: Aim, v: &mut View<Act>) {
         Some(Entry::Plain(n)) => {
             let on = kit.slots[shelf.slot] == Some(Pick::Plain(n));
             verb = if !on { "PUT ON" } else if shelf.slot == 0 { "" } else { "TAKE OFF" };
-            let arm = kit.arm(shelf.slot).filter(|_| on).unwrap_or(Arm::plain(n));
-            let mut lines = vec![big(gun(n).name, 24.0, Rarity::Common.color()), line("A PLAIN ONE. IT NEVER WEARS OUT.").size(14.0)];
+            let arm = kit.arm(shelf.slot).filter(|_| on).unwrap_or(Arm::own(n));
+            let about = gun(n).power.map_or("A PLAIN ONE. IT NEVER WEARS OUT.".into(), |power| format!("SPECIAL: {} IT NEVER WEARS OUT.", power.about()));
+            let mut lines = vec![big(gun(n).name, 24.0, arm.color()), line(about).size(14.0)];
             lines.extend(pages::numbers(&arm));
             lines
         }
@@ -372,11 +376,11 @@ fn accent() -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::items::GUNS;
+    use crate::items::FOUND;
 
     fn full() -> Kit {
         let mut kit = Kit { keys: 2, ..default() };
-        for n in 0..GUNS.len() {
+        for n in 0..FOUND as usize {
             kit.stash[n] = Some(Thing::new(What::Gun(n as u8), Rarity::Exotic));
         }
         for (i, part) in Part::ALL.into_iter().enumerate() {

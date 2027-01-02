@@ -2,8 +2,9 @@
 //! trip and after it.
 
 use crate::{
+    goals::{GOALS, Prize, Station, Step, TOP_STAGE},
     items::{Item as Thing, Part, Rarity, What, gun},
-    kit::{COST, Kit, MANY_SKILLS, RANKS, SIDE, STASH, Skill, TOP_LEVEL, need, price},
+    kit::{COST, Kit, MANY_SKILLS, RANKS, SIDE, STASH, Skill, TOP_LEVEL, need},
     round::{RECORDS, Round, Rules},
     shelf::{self, Aim, ORDER, Shelf},
     walker::End,
@@ -20,6 +21,9 @@ pub const SCRAP: u8 = 6;
 pub const SHOP: u8 = 7;
 /// Parts go on guns here, at the workbench.
 pub const MODIFY: u8 = 8;
+/// What can be built at home, and what there is to be won.
+pub const UPGRADES: u8 = 9;
+pub const CHALLENGES: u8 = 10;
 
 // What the choices on these pages are called by.
 const RULES: u16 = 1;
@@ -46,6 +50,10 @@ const LEARN_YES: u16 = 700;
 /// By place on the counter.
 const BUY: u16 = 800;
 const BUY_YES: u16 = 900;
+/// By station, and by challenge.
+const BUILD: u16 = 1000;
+const BUILD_YES: u16 = 1100;
+const FOLLOW: u16 = 1200;
 
 pub(crate) const MONEY: Vec3 = Vec3::new(1.0, 0.80, 0.35);
 
@@ -57,6 +65,19 @@ fn accent() -> Vec3 {
 }
 pub(crate) fn magazines(n: u32) -> String {
     if n == 1 { "1 MAGAZINE".into() } else { format!("{n} MAGAZINES") }
+}
+/// The station that is looked at on this page, so that it can be shown.
+pub(crate) fn looked_at(page: u8, cursor: usize) -> Option<Station> {
+    Station::ALL.get(cursor).copied().filter(|_| page == UPGRADES)
+}
+/// Steps of challenges that were reached, and what they brought.
+fn steps(reached: &[Step]) -> Vec<Line> {
+    if reached.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![gap(), big("CHALLENGES DONE", 20.0, accent())];
+    lines.extend(reached.iter().map(|s| pair(s.goal().name, s.prize().name()).color(s.prize().color())));
+    lines
 }
 /// How many more times one gets out with something.
 pub(crate) fn extracts(left: i32) -> String {
@@ -84,7 +105,7 @@ fn wearing(kit: &Kit) -> Vec<Line> {
     let mut lines = vec![big("CURRENT LOADOUT", 20.0, accent())];
     for slot in ORDER {
         let text = match kit.arm(slot) {
-            Some(arm) => pair(gun(arm.gun).name, kit.left(slot).map_or("NEVER WEARS OUT".into(), extracts)).color(arm.rarity.color()),
+            Some(arm) => pair(gun(arm.gun).name, kit.left(slot).map_or("NEVER WEARS OUT".into(), extracts)).color(arm.color()),
             None if kit.opens(slot) => pair(slot_name(slot), "EMPTY"),
             None => continue,
         };
@@ -130,8 +151,8 @@ pub(crate) fn last_time(kit: &Kit) -> Vec<Line> {
     };
     for slot in ORDER {
         let Some(had) = last.slots[slot] else { continue };
-        let rarity = had.from_bag.map_or(Rarity::Common, |f| f.0);
-        lines.push(line(gun(had.gun).name).color(rarity.color()));
+        let arm = crate::items::Arm { rarity: had.from_bag.map_or(Rarity::Common, |f| f.0), ..crate::items::Arm::plain(had.gun) };
+        lines.push(line(gun(had.gun).name).color(arm.color()));
         lines.extend(Part::ALL.iter().filter_map(|p| had.parts[*p as usize].map(|(rarity, _)| line(format!("  {}", p.title())).color(rarity.color()).size(14.0))));
     }
     if last.keys > 0 {
@@ -256,6 +277,8 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                 Item::new("SCRAP", Act::Go(Page::Game(SCRAP))).value(if kit.ammo > 0 { magazines(kit.ammo) } else { String::new() }),
                 Item::new("SHOP", Act::Go(Page::Game(SHOP))).value(format!("${}", kit.cash)),
                 Item::new("SKILLS", Act::Go(Page::Game(SKILLS))).value(if kit.points() > 0 { format!("{} POINTS", kit.points()) } else { String::new() }),
+                Item::new("UPGRADES", Act::Go(Page::Game(UPGRADES))).value(format!("{} OF {}", kit.built.iter().map(|n| *n as u32).sum::<u32>(), Station::ALL.len() * TOP_STAGE as usize)),
+                Item::new("CHALLENGES", Act::Go(Page::Game(CHALLENGES))).value(format!("{} OF {} DONE", GOALS.iter().map(|g| g.next(&kit.tally).unwrap_or(g.steps.len())).sum::<usize>(), GOALS.iter().map(|g| g.steps.len()).sum::<usize>())),
                 Item::new("RESET CHARACTER", Act::Own(RESET)).color(DANGER),
             ];
             // (Short, so that one sees the hideout above it: what else there is to know comes with each choice.)
@@ -277,7 +300,7 @@ pub fn page(world: &World, which: u8) -> View<Act> {
             let shop = kit.shop();
             for (i, item) in shop.iter().enumerate() {
                 let sold = kit.sold[i];
-                v.items.push(Item::new(item.name(), Act::Own(BUY + i as u16)).value(if sold { "SOLD".into() } else { format!("${}", price(item)) }).color(item.rarity.color()).lock(sold || kit.cash < price(item)));
+                v.items.push(Item::new(item.name(), Act::Own(BUY + i as u16)).value(if sold { "SOLD".into() } else { format!("${}", kit.asks(item)) }).color(item.rarity.color()).lock(sold || kit.cash < kit.asks(item)));
             }
             if let Some(item) = shop.get(cursor) {
                 v.side = about(kit, *item, None);
@@ -295,6 +318,44 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                     v.side.push(line(item.rarity.name()).color(item.rarity.color()).size(13.0));
                 }
                 v.items.push(Item::new("CURRENT LOADOUT", Act::Go(Page::Game(LOADOUT))));
+            }
+        }
+        UPGRADES => {
+            (v.title, v.sub) = ("UPGRADES".into(), format!("YOU HAVE ${}. WHAT YOU BUILD STAYS", kit.cash));
+            for station in Station::ALL {
+                let stage = kit.built[station as usize];
+                let item = Item::new(station.name(), Act::Own(BUILD + station as u16)).mark(stage > 0).lock(kit.may_build(station).is_err());
+                v.items.push(item.value(station.costs(stage).map_or("TOP LEVEL".into(), |cost| if stage == 0 { format!("${cost}") } else { format!("LEVEL {stage}   ${cost}") })));
+            }
+            if let Some(station) = looked_at(UPGRADES, cursor) {
+                let stage = kit.built[station as usize];
+                v.side = vec![big(station.name(), 24.0, accent()), line(station.about()), pair("LEVEL", format!("{stage} OF {TOP_STAGE}")), bar(stage as f32 / TOP_STAGE as f32, accent()), pair("NOW", station.does(stage))];
+                if stage < TOP_STAGE {
+                    v.side.push(pair("NEXT", station.does(stage + 1)).color(crate::board::GREEN));
+                }
+                if let Err(why) = kit.may_build(station).or_else(|why| if stage < TOP_STAGE { Err(why) } else { Ok(0) }) {
+                    v.side.push(line(why).color(DANGER));
+                }
+            }
+        }
+        CHALLENGES => {
+            (v.title, v.sub) = ("CHALLENGES".into(), "THEY COUNT EVEN IF YOU DIE. CHOOSE ONE TO SEE IT IN THE CITY".into());
+            for (i, goal) in GOALS.iter().enumerate() {
+                let item = Item::new(goal.name, Act::Own(FOLLOW + i as u16)).value(goal.stands(&kit.tally).0).mark(kit.follows == Some(i as u8));
+                v.items.push(if let Some(next) = goal.next(&kit.tally) { item.color(goal.steps[next].1.color()) } else { item });
+            }
+            if let Some(goal) = GOALS.get(cursor) {
+                let (words, share) = goal.stands(&kit.tally);
+                v.side = vec![big(goal.name, 24.0, accent()), line(goal.about), pair("SO FAR", words), bar(share, accent())];
+                let next = goal.next(&kit.tally).unwrap_or(goal.steps.len());
+                for (i, (needs, prize)) in goal.steps.iter().enumerate() {
+                    v.side.push(pair(format!("{needs}{}", if i < next { ", DONE" } else { "" }), prize.name()).color(prize.color()));
+                }
+                for (_, prize) in goal.steps {
+                    if let Prize::Gun(n) = prize && let Some(power) = gun(*n).power {
+                        v.side.push(line(format!("{}: {} IT NEVER WEARS OUT.", gun(*n).name, power.about())).size(14.0));
+                    }
+                }
             }
         }
         THINGS | SCRAP | LOADOUT | MODIFY => shelf::page(world, shelf::Aim::of(which), &mut v),
@@ -353,6 +414,10 @@ fn result(world: &World) -> View<Act> {
     side.push(pair(if out { "XP, WITH 40% FOR GETTING OUT" } else { "XP" }, format!("+{}", last.xp)));
     if last.cash > 0 {
         side.push(pair("CASH", if out { format!("+${}", last.cash) } else { format!("${} LOST", last.cash) }).color(MONEY));
+    }
+    side.extend(steps(&last.outcome.steps));
+    if !last.outcome.kept.is_empty() {
+        side.push(pair("KEPT LIKE NEW BY THE TOOL SHOP", last.outcome.kept.len().to_string()).color(crate::board::GREEN));
     }
     side.extend(ruined(kit, &last.outcome.worn, out));
     side.extend([gap(), big(format!("LEVEL {}", kit.level), 20.0, accent()), bar(if kit.level >= TOP_LEVEL { 1.0 } else { kit.xp as f32 / need(kit.level) as f32 }, accent())]);
@@ -429,7 +494,7 @@ pub fn act(world: &mut World, what: u16, by: i32) {
         RESPEC => sure = Some(("TAKE ALL SKILL POINTS BACK?".to_string(), "EVERY SKILL STARTS FROM NOTHING. GUNS YOU CAN NO LONGER CARRY STAY AT HOME".to_string(), RESPEC_YES)),
         RESPEC_YES => kit.respec(),
         RESET => {
-            let about = format!("LEVEL {}, SKILLS, CASH, {} THINGS IN THE STASH, {} STASH BAGS, VAN KEYS AND YOUR RECORDS ARE GONE FOR GOOD. SETTINGS STAY", kit.level, STASH - kit.room(), kit.bags.iter().sum::<u32>());
+            let about = format!("LEVEL {}, SKILLS, CASH, UPGRADES, CHALLENGES, {} THINGS IN THE STASH, {} STASH BAGS, VAN KEYS AND YOUR RECORDS ARE GONE FOR GOOD. SETTINGS STAY", kit.level, STASH - kit.room(), kit.bags.iter().sum::<u32>());
             sure = Some(("START OVER WITH A NEW CHARACTER?".to_string(), about, RESET_YES));
         }
         RESET_YES => {
@@ -485,10 +550,30 @@ pub fn act(world: &mut World, what: u16, by: i32) {
             }
         }
         BUY..BUY_YES => match kit.may_buy((what - BUY) as usize) {
-            Ok(item) => sure = Some((format!("BUY {} FOR ${}?", item.name(), price(&item)), format!("{}. ${} ARE LEFT AFTER THAT", item.rarity.name(), kit.cash - price(&item)), what - BUY + BUY_YES)),
+            Ok(item) => sure = Some((format!("BUY {} FOR ${}?", item.name(), kit.asks(&item)), format!("{}. ${} ARE LEFT AFTER THAT", item.rarity.name(), kit.cash - kit.asks(&item)), what - BUY + BUY_YES)),
             Err(why) => note = Some(why),
         },
-        BUY_YES.. => {
+        BUILD..BUILD_YES => {
+            if let Some(station) = Station::ALL.get((what - BUILD) as usize) {
+                match kit.may_build(*station) {
+                    Ok(cost) => {
+                        let next = kit.built[*station as usize] + 1;
+                        sure = Some((format!("BUILD {} {next} FOR ${cost}?", station.name()), format!("{}. ${} ARE LEFT AFTER THAT", station.does(next), kit.cash - cost), what - BUILD + BUILD_YES));
+                    }
+                    Err(why) => note = Some(why),
+                }
+            }
+        }
+        BUILD_YES..FOLLOW => {
+            if let Some(station) = Station::ALL.get((what - BUILD_YES) as usize) && kit.build(*station) {
+                note = Some(format!("{}: {}", station.name(), station.does(kit.built[*station as usize])));
+            }
+        }
+        FOLLOW.. => {
+            let which = Some((what - FOLLOW) as u8);
+            kit.follows = if kit.follows == which { None } else { which };
+        }
+        BUY_YES..BUILD => {
             if kit.buy((what - BUY_YES) as usize) {
                 note = Some("IT IS IN YOUR STASH".to_string());
             }
@@ -553,6 +638,26 @@ mod tests {
         assert!(w.resource::<Kit>().points() == 4 && w.resource::<Kit>().skills[skill as usize] == 1);
     }
 
+    /// A station is asked for first, then paid for once; a challenge is followed, and not any more.
+    #[test]
+    fn stations_are_built_after_a_yes() {
+        let mut w = World::new();
+        w.init_resource::<Shelf>();
+        w.insert_resource(Kit { cash: 600, follows: None, ..default() });
+        w.insert_resource(Profile::default());
+        w.init_resource::<Shell>();
+        let clinic = Station::Clinic as u16;
+        act(&mut w, BUILD + clinic, 0);
+        assert!(w.resource::<Kit>().cash == 600 && w.resource::<Shell>().page() == Some(Page::Sure));
+        act(&mut w, BUILD_YES + clinic, 0);
+        act(&mut w, BUILD_YES + clinic, 0);
+        assert!(w.resource::<Kit>().cash == 100 && w.resource::<Kit>().built[clinic as usize] == 1);
+        act(&mut w, FOLLOW + 3, 0);
+        assert_eq!(w.resource::<Kit>().follows, Some(3));
+        act(&mut w, FOLLOW + 3, 0);
+        assert_eq!(w.resource::<Kit>().follows, None);
+    }
+
     /// What fell to pieces is said once, by name; so is what will the next time.
     #[test]
     fn what_is_ruined_is_shown() {
@@ -561,7 +666,7 @@ mod tests {
         kit.stash[0] = Some(Thing { left: 1, ..Thing::new(What::Gun(RIFLE), Rarity::Exotic) });
         kit.stash[1] = Some(Thing { left: 2, ..Thing::new(What::Part(Part::ALL[0]), Rarity::Rare) });
         assert!(kit.wear(0) && kit.wear(1));
-        let out = kit.settle(&crate::kit::Haul { alive: true, bags: vec![], xp: 0, brought_keys: 0, keys: 0, cash: 0, ammo: 0 });
+        let out = kit.settle(&crate::kit::Haul { alive: true, bags: vec![], xp: 0, brought_keys: 0, keys: 0, cash: 0, ammo: 0, tally: default() });
         assert!(out.worn.len() == 1 && kit.item(0).is_none() && kit.item(1).is_some());
         // (A title and one line for each of the two, and the gaps between.)
         assert_eq!(ruined(&kit, &out.worn, true).len(), 6);

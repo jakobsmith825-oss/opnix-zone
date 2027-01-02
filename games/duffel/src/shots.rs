@@ -2,7 +2,7 @@
 //! same way, from the one [`Fire`] that was said; only the host's hurt anybody.
 
 use crate::{
-    items::{Arm, Load, gun},
+    items::{Arm, Load, PIERCE_LEAVES, PIERCES, Power, gun},
     place::{Place, Tile},
 };
 use oz_arcade::prelude::*;
@@ -60,6 +60,9 @@ pub struct Shot {
     pub damage: f32,
     pub burst_metres: f32,
     pub rise: Option<f32>,
+    pub power: Option<Power>,
+    /// Whom it went through already.
+    pub through: [Option<Who>; PIERCES],
 }
 
 impl Shot {
@@ -87,7 +90,7 @@ impl Fire {
             let reach = if g.load == Load::Grenade { fire.reach.clamp(3.0, stats.range_metres) } else { stats.range_metres * rng.range(0.94, 1.06) };
             Shot {
                 by, load: g.load, at: fire.at, vel: ahead(fire.yaw + stray) * g.metres_per_second * rng.range(0.94, 1.06), left_metres: reach, gone: 0.0, whole: reach, damage: stats.damage,
-                burst_metres: g.burst_metres, rise: fire.rise.map(|r| r + fire.spread * (rng.unit() + rng.unit() - 1.0)),
+                burst_metres: g.burst_metres, rise: fire.rise.map(|r| r + fire.spread * (rng.unit() + rng.unit() - 1.0)), power: g.power, through: [None; PIERCES],
             }
         })
     }
@@ -147,7 +150,7 @@ pub fn fly(shots: &mut Vec<Shot>, place: &Place, marks: &[Mark], spares: impl Fn
         }
         let mut head = false;
         if !lobbed {
-            for m in marks.iter().filter(|m| m.who != by && !spares(by, m.who)) {
+            for m in marks.iter().filter(|m| m.who != by && !s.through.contains(&Some(m.who)) && !spares(by, m.who)) {
                 let along = (m.at - from).dot(dir).clamp(0.0, long);
                 let radius = m.radius + if s.load == Load::Flame { 0.25 + s.gone * 0.06 } else { 0.0 };
                 let over = aimed.is_some() && high(along) > TALL_METRES;
@@ -184,6 +187,15 @@ pub fn fly(shots: &mut Vec<Shot>, place: &Place, marks: &[Mark], spares: impl Fn
         }
         // (A little back, so that a burst is not inside a wall.)
         landed.push(Landed { shot: *s, at: from + dir * (far - 0.12).max(0.0), hit });
+        // (Through somebody, and on from there with the next step. The last one stops it.)
+        if let (Hit::Someone(who), Some(Power::Pierce)) = (hit, s.power)
+            && let Some(free) = s.through[..PIERCES - 1].iter_mut().find(|t| t.is_none())
+        {
+            *free = Some(who);
+            (s.at, s.damage) = (from + dir * far, s.damage * PIERCE_LEAVES);
+            (s.gone, s.left_metres) = (s.gone - (long - far), s.left_metres + (long - far));
+            return true;
+        }
         false
     });
     landed
@@ -203,7 +215,8 @@ mod tests {
         let p = Place::new(1);
         let at = p.starts[0];
         let yaw = [0.0, 0.5, 1.0, -0.5].map(|half| half * std::f32::consts::PI).into_iter().find(|y| p.clear_shot(at, at + ahead(*y) * 8.0)).unwrap();
-        for n in 0..GUNS.len() as u8 {
+        // (One goes through them, and lands a second time.)
+        for n in (0..GUNS.len() as u8).filter(|n| gun(*n).power != Some(Power::Pierce)) {
             let g = gun(n);
             let mark = Mark { who: Who::Body(4), at: at + ahead(yaw) * 5.0, radius: 0.45 };
             let me = Mark { who: Who::Player(0), at, radius: 0.45 };
@@ -216,6 +229,22 @@ mod tests {
             assert!(shots.is_empty() && landed.len() == g.pellets as usize);
             let hit = landed.iter().filter(|l| l.hit == Hit::Someone(Who::Body(4))).count();
             assert!(if g.load == Load::Grenade { landed[0].at.distance(mark.at) < 6.0 } else { hit == landed.len() }, "{} landed {landed:?}", g.name);
+        }
+    }
+
+    /// Only one gun does that: four in a row are hit once each, the fifth is not.
+    #[test]
+    fn some_shots_go_through_people() {
+        let p = Place::new(1);
+        let at = p.starts[0];
+        let yaw = [0.0, 0.5, 1.0, -0.5].map(|half| half * std::f32::consts::PI).into_iter().find(|y| p.clear_shot(at, at + ahead(*y) * 8.0)).unwrap();
+        let marks: Vec<Mark> = (0..5).map(|i| Mark { who: Who::Body(i), at: at + ahead(yaw) * (2.0 + 1.2 * i as f32), radius: 0.45 }).collect();
+        for (n, many) in [(crate::items::GOODBYE, 4), (crate::items::MARKSMAN, 1)] {
+            let mut shots: Vec<_> = fire(n, at, yaw).shots(Who::Player(0)).collect();
+            let landed: Vec<Landed> = (0..60).flat_map(|_| fly(&mut shots, &p, &marks, |_, _| false, &mut Vec::new(), 1.0 / 30.0)).collect();
+            let hit: Vec<Hit> = landed.iter().map(|l| l.hit).collect();
+            assert_eq!(hit, (0..many).map(|i| Hit::Someone(Who::Body(i))).collect::<Vec<_>>());
+            assert!(shots.is_empty() && landed.windows(2).all(|two| two[1].shot.damage < two[0].shot.damage));
         }
     }
 

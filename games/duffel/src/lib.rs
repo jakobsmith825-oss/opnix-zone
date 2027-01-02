@@ -10,10 +10,13 @@ pub mod board;
 pub mod cars;
 pub mod chart;
 pub mod city;
+pub mod goals;
+pub mod guns;
 pub mod heard;
 pub mod hideout;
 pub mod home;
 pub mod house;
+pub mod insides;
 pub mod items;
 pub mod job;
 pub mod kit;
@@ -49,7 +52,7 @@ const fn key(k: KeyCode) -> Option<Bind> {
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
 /// Only the same builds play together: what they tell each other changes from one to the next.
-pub const BUILD: u16 = 27;
+pub const BUILD: u16 = 28;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
@@ -278,20 +281,30 @@ fn words() -> oz_arcade::script::Words {
         w.resource_mut::<round::Round>().me.perks = perks;
     }));
     words.0.push(("homekeys", |w, n| w.resource_mut::<kit::Kit>().keys = n.first().map_or(1, |n| *n as u32)));
+    // `built 2`: every station of the hideout, that far. `tally 60`: so many of everything that is counted.
+    words.0.push(("built", |w, n| w.resource_mut::<kit::Kit>().built = [n.first().map_or(1, |n| *n as u8).min(goals::TOP_STAGE); goals::MANY_STATIONS]));
+    words.0.push(("tally", |w, n| w.resource_mut::<kit::Kit>().tally = goals::Tally([n.first().map_or(60, |n| *n as u32); goals::MANY_COUNTS])));
     // `cash 500`: so much at home, and in the pocket.
     words.0.push(("cash", |w, n| {
         let dollars = n.first().map_or(500, |n| *n as u32);
         w.resource_mut::<kit::Kit>().cash = dollars;
         w.resource_mut::<round::Round>().me.cash = dollars;
     }));
-    // `worn 9 4 1`: has that gun on, that rare, for so many more extracts.
+    // `worn 9 4 1`: has that gun on, that rare, for so many more extracts. `worn 9 4 1 3`: with all four parts, that rare.
     words.0.push(("worn", |w, n| {
         let mut kit = w.resource_mut::<kit::Kit>();
         let n = |i: usize, or: usize| n.get(i).map_or(or, |n| *n as usize);
         let thing = |what, rarity, left| Some(items::Item { left, ..items::Item::new(what, rarity) });
-        kit.stash[0] = thing(items::What::Gun(n(0, 0).min(items::GUNS.len() - 1) as u8), items::Rarity::of(n(1, 3)), n(2, 1) as i32);
+        kit.stash[0] = thing(items::What::Gun(n(0, 0).min(items::FOUND as usize - 1) as u8), items::Rarity::of(n(1, 3)), n(2, 1) as i32);
         kit.stash[1] = thing(items::What::Part(items::Part::ALL[0]), items::Rarity::Rare, 1);
         kit.stash[2] = thing(items::What::Part(items::Part::ALL[1]), items::Rarity::Uncommon, 2);
+        if n(3, 9) < 5 {
+            for (i, part) in items::Part::ALL.into_iter().enumerate() {
+                kit.stash[i + 1] = thing(items::What::Part(part), items::Rarity::of(n(3, 0)), 2);
+            }
+            (0..5).for_each(|i| { kit.wear(i); });
+            return;
+        }
         (0..3).for_each(|i| { kit.wear(i); });
         // (And two more sights and a grip in the stash.)
         for (place, part) in [(3, 0), (4, 0), (5, 1)] {

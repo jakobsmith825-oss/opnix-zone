@@ -223,8 +223,8 @@ impl Tree {
     /// How much it hides who stands there: 0 is not at all, 1 is all of them. It leans away from the camera, as everything
     /// high does in the picture.
     pub fn hides(&self, who: Vec2) -> f32 {
-        const CROWN_METRES: Vec2 = Vec2::new(1.5, 2.0);
-        const LEAN_METRES: f32 = 1.5;
+        const CROWN_METRES: Vec2 = Vec2::new(1.5, 2.3);
+        const LEAN_METRES: f32 = 2.9 * crate::round::TILT;
         let off = (who - (self.at - Vec2::Y * LEAN_METRES)) / CROWN_METRES;
         (2.0 - off.length() * 1.5).clamp(0.0, 1.0)
     }

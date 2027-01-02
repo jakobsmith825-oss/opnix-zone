@@ -446,7 +446,7 @@ struct Hold {
 }
 
 fn hold(n: u8) -> Hold {
-    match gun(n).name {
+    match gun(n).looks() {
         "RPG" => Hold { at: v(-0.17, 1.44, 0.20), front: Some((0.20, 0.0)), side: 0.35 },
         "MINIGUN" => Hold { at: v(-0.12, 0.98, 0.22), front: Some((0.24, 0.10)), side: 0.55 },
         "FLAMETHROWER" | "LMG" => Hold { at: v(-0.12, 1.14, 0.24), front: Some((0.27, -0.05)), side: 0.55 },
@@ -907,7 +907,7 @@ fn draw(easel: &mut Easel, d: &Dress, f: &Figure, p: &Posture, scale: f32) {
         easel.put("strap", on_chest * Transform::from_xyz(0.0, 1.24, 0.0).with_rotation(rz(SLANT + FRAC_PI_2)).with_scale(v(1.0, 0.76, 0.54)), Paint::Tint(v(0.07, 0.07, 0.055)));
     }
     if let Some(arm) = f.arm.filter(|_| matches!(f.stance, Stance::Stands | Stance::Loads)) {
-        easel.put(&format!("gun{}", arm.gun), root * Transform::from_translation(p.gun).with_rotation(p.aim), Paint::Tint(arm.rarity.color()));
+        crate::pictures::in_hand(easel, &arm, root * Transform::from_translation(p.gun).with_rotation(p.aim));
     }
 }
 

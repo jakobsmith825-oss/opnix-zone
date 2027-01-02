@@ -6,7 +6,8 @@
 
 use crate::{
     art::up,
-    items::{Arm, Rarity},
+    goals::{MANY_STATIONS, Station, TOP_STAGE},
+    items::{Arm, FOUND, GUNS, Rarity},
     pages, pictures,
     home::{LADDER_HIGH, LADDER_Z},
     people::{Crowd, Dress, Figure, PLAYERS, RAIL_X, person},
@@ -44,6 +45,20 @@ const STEEL: Vec3 = Vec3::new(0.32, 0.34, 0.37);
 const WARM: Vec3 = Vec3::new(1.0, 0.70, 0.38);
 const GOLD: Vec3 = Vec3::new(1.0, 0.66, 0.18);
 
+/// So many guns are won, not found.
+pub const SPECIAL: usize = GUNS.len() - FOUND as usize;
+
+/// How it is at home, as far as one can see it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Home {
+    /// Unopened bags, by rarity: they lie on the shelf.
+    pub bags: [u32; 5],
+    /// How far each station is built.
+    pub built: [u8; MANY_STATIONS],
+    /// Which special guns hang on the wall.
+    pub won: [bool; SPECIAL],
+}
+
 /// What can stand, lie or hang in the hideout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Piece {
@@ -65,13 +80,18 @@ pub enum Piece {
     PunchBag,
     /// A bag of light, on a wall.
     Neon,
+    /// What one had built, this far. At 0 there are only lines on the floor where it will be.
+    Built(Station, u8),
 }
 
 impl Piece {
     const ALL: [Piece; 14] = [Piece::Workbench, Piece::Shelf, Piece::Bed, Piece::Lockers, Piece::Sofa, Piece::Television, Piece::CoffeeTable, Piece::Rug, Piece::MapTable, Piece::Fridge, Piece::Plant, Piece::Crates, Piece::PunchBag, Piece::Neon];
 
     fn shape(self) -> String {
-        format!("den_{self:?}")
+        match self {
+            Piece::Built(station, stage) => format!("den_{station:?}{stage}"),
+            _ => format!("den_{self:?}"),
+        }
     }
     /// How much of the floor it takes, in metres: nothing for what hangs or lies flat.
     pub fn size(self) -> Vec2 {
@@ -88,6 +108,12 @@ impl Piece {
             Piece::Plant => Vec2::splat(0.5),
             Piece::Crates => Vec2::new(1.7, 1.1),
             Piece::PunchBag => Vec2::splat(0.5),
+            Piece::Built(Station::Tools, _) => Vec2::new(0.86, 0.72),
+            Piece::Built(Station::Clinic, _) => Vec2::new(1.3, 0.6),
+            Piece::Built(Station::Armory, _) => Vec2::new(1.4, 0.7),
+            Piece::Built(Station::Scanner, _) => Vec2::new(1.5, 0.75),
+            Piece::Built(Station::Gym, _) => Vec2::new(1.5, 1.9),
+            Piece::Built(Station::Market, _) => Vec2::new(1.9, 1.0),
             Piece::Rug | Piece::Neon => Vec2::ZERO,
         }
     }
@@ -99,6 +125,10 @@ impl Piece {
             Piece::Television => Some((Vec3::new(0.0, 1.1, 1.0), Vec3::new(0.35, 0.60, 1.0), 170.0, 4.5)),
             Piece::Neon => Some((Vec3::new(0.0, 0.0, 0.9), GOLD, 300.0, 6.0)),
             Piece::Bed => Some((Vec3::new(0.95, 1.1, -0.8), WARM, 130.0, 4.0)),
+            Piece::Built(Station::Clinic, 1..) => Some((Vec3::new(0.0, 1.7, 0.9), Vec3::new(0.75, 1.0, 0.95), 150.0, 4.0)),
+            Piece::Built(Station::Scanner, 1..) => Some((Vec3::new(0.0, 1.4, 0.8), Vec3::new(0.30, 1.0, 0.55), 110.0, 3.5)),
+            Piece::Built(Station::Market, 1..) => Some((Vec3::new(0.0, 2.0, 1.0), Vec3::new(1.0, 0.35, 0.85), 220.0, 5.0)),
+            Piece::Built(Station::Armory, 2..) => Some((Vec3::new(0.0, 1.9, 0.9), WARM, 110.0, 3.5)),
             _ => None,
         }
     }
@@ -143,13 +173,41 @@ pub const FURNISHED: [Fitting; 15] = [
     stands(Piece::Plant, 8.4, 2.4, 0.0),
     stands(Piece::Crates, -8.0, 0.6, FRAC_PI_2),
     stands(Piece::PunchBag, 8.1, -5.2, 0.0),
-    stands(Piece::Plant, -3.3, -6.0, 1.0),
+    stands(Piece::Plant, 3.02, -6.15, 1.0),
 ];
+
+/// Where each station has its place.
+fn plot(station: Station) -> Fitting {
+    let piece = Piece::Built(station, 0);
+    match station {
+        Station::Tools => stands(piece, 1.38, -6.08, 0.0),
+        Station::Clinic => stands(piece, 8.65, -4.2, -FRAC_PI_2),
+        Station::Armory => stands(piece, -2.95, -6.08, 0.0),
+        Station::Scanner => stands(piece, -0.9, 0.35, 0.0),
+        Station::Gym => stands(piece, -2.9, 2.6, 0.0),
+        Station::Market => stands(piece, -8.4, 3.6, FRAC_PI_2),
+    }
+}
 
 /// How it is arranged now. All that shows the hideout asks here, so that it is the same place on the way
 /// home and behind the menu.
-pub fn arranged() -> &'static [Fitting] {
-    &FURNISHED
+pub fn arranged(home: &Home) -> Vec<Fitting> {
+    let built = Station::ALL.map(|s| Fitting { piece: Piece::Built(s, home.built[s as usize].min(TOP_STAGE)), ..plot(s) });
+    FURNISHED.into_iter().chain(built).collect()
+}
+
+/// From where one looks at a station, and where to: from before it, a little to the side.
+fn view_of(station: Station) -> (Vec3, Vec3) {
+    let at = plot(station);
+    let (front, high) = match station {
+        Station::Scanner | Station::Gym => (Vec3::new(1.5, 2.1, 2.9), 0.6),
+        Station::Market => (Vec3::new(-0.9, 2.0, 3.6), 1.0),
+        _ => (Vec3::new(0.5, 1.9, 3.3), 1.0),
+    };
+    let turned = Quat::from_rotation_y(at.yaw);
+    // (The menu lies over the left of it, so it is looked at from further left.)
+    let aside = turned * Vec3::X * -0.95;
+    (up(at.at, 0.0) + turned * front + aside, up(at.at, high) + aside)
 }
 
 /// From where it is seen behind a page of the menu, and towards what: each has a corner of its own.
@@ -161,17 +219,19 @@ pub fn view(page: u8) -> (Vec3, Vec3) {
         pages::SCRAP => (v(-3.4, 2.3, 4.4), v(-8.2, 0.8, 0.3)),
         pages::SHOP => (v(1.3, 2.4, 1.3), v(-1.3, 0.8, -2.2)),
         pages::SKILLS => (v(3.9, 2.2, -2.6), v(7.0, 1.3, -5.0)),
+        // (What was won hangs over the workbench.)
+        pages::CHALLENGES => (v(-1.9, 2.3, -2.5), v(-1.9, 2.75, -6.2)),
         // (The menu lies over the left of it.)
         _ => (EYE, v(-2.1, 0.7, -3.0)),
     }
 }
 
 #[expect(clippy::too_many_arguments, reason = "a picture of all there is")]
-/// Behind the menu: the van is in, and whoever lives here stands at the map, or looks at the gun on the `bench`. `seen` is where the picture was
+/// Behind the menu: the van is in, and whoever lives here stands at the map, or looks at the gun on the `bench`. `station`: one that is looked at just now. `seen` is where the picture was
 /// taken from before, and glides to where the page wants it.
-pub fn behind_menu(easel: &mut Easel, crowd: &mut Crowd, page: u8, seen: &mut Option<(Vec3, Vec3)>, worn: Dress, stash: [u32; 5], bench: Option<Arm>, now: f32, dt: f32) {
+pub fn behind_menu(easel: &mut Easel, crowd: &mut Crowd, page: u8, seen: &mut Option<(Vec3, Vec3)>, worn: Dress, home: &Home, bench: Option<Arm>, station: Option<Station>, now: f32, dt: f32) {
     const GLIDE: f32 = 3.5;
-    draw(easel, DEN, arranged(), stash, 0.0, now);
+    draw(easel, DEN, &arranged(home), home, 0.0, now);
     crate::cars::put_van(easel, Transform::from_translation(DEN + up(Vec2::new(GATE.x, PARKS_Z), 0.0)), 0.0);
     if let Some(arm) = bench {
         // (It turns a little this way and that, so that one sees all of it; and a light of its own is on it.)
@@ -182,7 +242,7 @@ pub fn behind_menu(easel: &mut Easel, crowd: &mut Crowd, page: u8, seen: &mut Op
         let at = Vec2::new(DEN.x - 0.6, DEN.z - 2.65);
         person(easel, crowd, &worn, &Figure { who: PLAYERS, at, ..default() }, now, dt);
     }
-    let (to, k) = (view(page), 1.0 - (-dt * GLIDE).exp());
+    let (to, k) = (station.map_or(view(page), view_of), 1.0 - (-dt * GLIDE).exp());
     let (eye, looks) = seen.map_or(to, |was| (was.0.lerp(to.0, k), was.1.lerp(to.1, k)));
     *seen = Some((eye, looks));
     let drift = v((now * 0.21).sin() * 0.25, (now * 0.17).sin() * 0.06, 0.0);
@@ -200,8 +260,15 @@ fn slot(n: usize) -> Vec3 {
 }
 const SLOTS: usize = 12;
 
+/// Where the nth special gun hangs, over the workbench, and how large it is there.
+fn trophy(n: usize) -> Vec3 {
+    const ROW: usize = 3;
+    v(-1.55 + (n % ROW) as f32 * 0.95, [3.24, 2.86][n / ROW % 2], -6.40)
+}
+const TROPHY: f32 = 0.42;
+
 /// All of it, with the middle of its floor at `stage`. `open`: how far the gate is up.
-pub fn draw(easel: &mut Easel, stage: Vec3, fittings: &[Fitting], stash: [u32; 5], open: f32, now: f32) {
+pub fn draw(easel: &mut Easel, stage: Vec3, fittings: &[Fitting], home: &Home, open: f32, now: f32) {
     easel.put("den", Transform::from_translation(stage), Paint::Own);
     // (It rolls up: what is left of it hangs from the top.)
     let gate = Transform::from_translation(stage + up(GATE, GATE_SIZE.y)).with_scale(v(1.0, 1.0 - 0.96 * open, 1.0));
@@ -220,11 +287,15 @@ pub fn draw(easel: &mut Easel, stage: Vec3, fittings: &[Fitting], stash: [u32; 5
         }
         if f.piece == Piece::Shelf {
             // (The best ones first: they are what one wants to see.)
-            let bags = (0..5).rev().flat_map(|i| std::iter::repeat_n(i, stash[i] as usize));
+            let bags = (0..5).rev().flat_map(|i| std::iter::repeat_n(i, home.bags[i] as usize));
             for (n, rarity) in bags.take(SLOTS).enumerate() {
                 easel.put("duffel", at * Transform::from_translation(slot(n)).with_rotation(Quat::from_rotation_y(0.12 * ((n * 7 % 5) as f32 - 2.0))).with_scale(Vec3::splat(0.78)), Paint::Tint(Rarity::of(rarity).color() * 0.7 + 0.03));
             }
         }
+    }
+    for (i, _) in home.won.iter().enumerate().filter(|(_, won)| **won) {
+        let at = Transform::from_translation(stage + trophy(i)).with_scale(Vec3::splat(TROPHY));
+        pictures::on_bench(easel, &Arm::own(FOUND + i as u8), at);
     }
     easel.lamp(stage + v(4.9, 3.0, 2.0), WARM, 1_000.0, 11.0);
     easel.lamp(stage + v(-5.6, 3.3, -0.8), v(0.80, 0.90, 1.0), 800.0, 11.0);
@@ -249,6 +320,12 @@ pub fn shapes(easel: &mut Easel) {
     });
     for piece in Piece::ALL {
         add(piece.shape(), &|s| furniture(s, piece));
+    }
+    for station in Station::ALL {
+        for stage in 0..=TOP_STAGE {
+            let piece = Piece::Built(station, stage);
+            add(piece.shape(), &|s| if stage == 0 { lines(s, piece.size()) } else { built(s, station, stage) });
+        }
     }
 }
 
@@ -317,6 +394,196 @@ fn garage(s: &mut Sculpt) {
         s.of(Surface::Paper).block(v(x, y, -d + 0.02), v(0.56, 0.8, 0.02), tint).block(v(x, y + 0.1, -d + 0.035), v(0.34, 0.34, 0.01), v(0.75, 0.68, 0.50));
     }
     s.of(Surface::Enamel).rod(v(2.25, 2.75, -d), v(2.25, 2.75, -d + 0.06), 0.24, 0.24, Vec3::splat(0.6)).plain().block(v(2.25, 2.82, -d + 0.07), v(0.02, 0.15, 0.01), DARK).block(v(2.31, 2.75, -d + 0.07), v(0.12, 0.02, 0.01), DARK);
+}
+
+/// Chalk on the floor: something will stand here.
+fn lines(s: &mut Sculpt, size: Vec2) {
+    const WIDE: f32 = 0.05;
+    let chalk = v(0.50, 0.46, 0.30);
+    s.of(Surface::Chipped);
+    for side in [-0.5, 0.5] {
+        s.block(v(0.0, 0.006, side * (size.y - WIDE)), v(size.x, 0.008, WIDE), chalk);
+        s.block(v(side * (size.x - WIDE), 0.006, 0.0), v(WIDE, 0.008, size.y - WIDE * 2.0), chalk);
+    }
+    for turn in [-0.5, 0.5] {
+        s.block_at(Transform::from_xyz(0.0, 0.006, 0.0).with_rotation(Quat::from_rotation_y(turn * FRAC_PI_2)), v(0.42, 0.006 + turn * 0.004, WIDE), chalk);
+    }
+}
+
+/// A station: whatever it has at one level it still has at the next.
+fn built(s: &mut Sculpt, station: Station, stage: u8) {
+    let red = v(0.42, 0.06, 0.04);
+    match station {
+        Station::Tools => {
+            // A chest of drawers on wheels; then a grinder on it; then a whole board of tools.
+            s.of(Surface::Panel).block(v(0.0, 0.52, 0.0), v(0.80, 0.80, 0.62), red);
+            for i in 0..4 {
+                s.metal(Surface::Grime).block(v(0.0, 0.24 + i as f32 * 0.19, 0.317), v(0.72, 0.15, 0.02), red * 1.5).block(v(0.0, 0.28 + i as f32 * 0.19, 0.335), v(0.40, 0.025, 0.03), STEEL);
+            }
+            for (x, z) in [(-0.32, -0.22), (0.32, -0.22), (-0.32, 0.22), (0.32, 0.22)] {
+                s.of(Surface::Tread).rod(v(x - 0.03, 0.06, z), v(x + 0.03, 0.06, z), 0.06, 0.06, DARK);
+            }
+            s.of(Surface::Tread).block(v(0.0, 0.93, 0.0), v(0.82, 0.03, 0.64), DARK);
+            if stage >= 2 {
+                s.metal(Surface::Panel).rod(v(-0.16, 1.14, 0.02), v(0.16, 1.14, 0.02), 0.095, 0.095, v(0.10, 0.28, 0.16)).block(v(0.0, 1.0, 0.02), v(0.22, 0.12, 0.2), v(0.10, 0.28, 0.16));
+                for x in [-0.23, 0.23] {
+                    s.of(Surface::Concrete).rod(v(x - 0.03, 1.14, 0.02), v(x + 0.03, 1.14, 0.02), 0.13, 0.13, Vec3::splat(0.36));
+                }
+            }
+            if stage >= 3 {
+                s.of(Surface::Planks).block(v(0.0, 1.78, -0.33), v(0.80, 0.90, 0.04), WOOD * 1.1);
+                for i in 0..5 {
+                    let (x, long) = (-0.30 + i as f32 * 0.15, 0.34 - 0.05 * (i % 3) as f32);
+                    s.metal(Surface::Grime).block(v(x, 1.98 - long * 0.3, -0.29), v(0.035, long, 0.03), STEEL * 1.3).block(v(x, 2.02, -0.285), v(0.085, 0.07, 0.03), STEEL);
+                    s.of(Surface::Chipped).block(v(x, 1.55, -0.29), v(0.05, 0.20, 0.035), if i % 2 == 0 { v(0.60, 0.42, 0.04) } else { red });
+                }
+                s.glow(4.0).block(v(0.0, 2.27, -0.22), v(0.70, 0.03, 0.06), v(0.88, 0.94, 1.0)).plain();
+            }
+        }
+        Station::Clinic => {
+            // A cabinet with a cross; then bottles in it and a drip; then a fridge for the cures, glowing.
+            let white = v(0.58, 0.62, 0.60);
+            s.of(Surface::Enamel).block(v(-0.28, 0.48, 0.0), v(0.70, 0.96, 0.5), white).plain().block(v(-0.28, 0.50, 0.255), v(0.012, 0.86, 0.01), DARK);
+            s.of(Surface::Enamel).block(v(-0.28, 1.62, -0.10), v(0.70, 0.70, 0.30), white);
+            for size in [v(0.32, 0.10, 0.02), v(0.10, 0.32, 0.02)] {
+                s.glow(2.2).block(v(-0.28, 1.64, 0.062 + size.x * 0.01), size, v(0.85, 0.06, 0.05)).plain();
+            }
+            s.metal(Surface::Grime).block(v(-0.28, 0.98, 0.0), v(0.74, 0.03, 0.54), STEEL);
+            if stage >= 2 {
+                for (i, tint) in [v(0.10, 0.45, 0.30), v(0.55, 0.30, 0.05), v(0.12, 0.25, 0.55), v(0.55, 0.50, 0.45)].into_iter().enumerate() {
+                    let x = -0.54 + i as f32 * 0.16;
+                    s.of(Surface::Enamel).rod(v(x, 0.99, 0.10), v(x, 1.13 + 0.03 * (i % 2) as f32, 0.10), 0.05, 0.05, tint).rod(v(x, 1.12, 0.10), v(x, 1.20, 0.10), 0.025, 0.025, Vec3::splat(0.7));
+                }
+                s.metal(Surface::Grime).rod(v(0.50, 0.0, 0.12), v(0.50, 1.85, 0.12), 0.016, 0.016, STEEL).rod(v(0.38, 1.85, 0.12), v(0.62, 1.85, 0.12), 0.012, 0.012, STEEL).rod(v(0.36, 0.03, 0.12), v(0.64, 0.03, 0.12), 0.02, 0.02, STEEL);
+                s.glow(0.5).ball(v(0.60, 1.66, 0.12), v(0.07, 0.13, 0.03), v(0.55, 0.10, 0.10)).plain();
+            }
+            if stage >= 3 {
+                s.of(Surface::Enamel).block(v(0.35, 0.42, -0.06), v(0.48, 0.84, 0.44), v(0.20, 0.23, 0.25)).glow(2.4).block(v(0.35, 0.45, 0.168), v(0.36, 0.62, 0.012), v(0.10, 0.55, 0.50)).plain();
+                for i in 0..6 {
+                    let (x, y) = (0.24 + (i % 3) as f32 * 0.11, 0.24 + (i / 3) as f32 * 0.30);
+                    s.glow(3.5).rod(v(x, y, 0.19), v(x, y + 0.16, 0.19), 0.028, 0.028, v(0.25, 1.0, 0.60)).plain();
+                }
+            }
+        }
+        Station::Armory => {
+            // Ammunition boxes; then a rack with rifles; then a steel safe full of it beside them.
+            let olive = v(0.13, 0.17, 0.08);
+            for (x, y, z) in [(-0.45, 0.13, 0.06), (-0.45, 0.39, 0.02), (0.0, 0.13, 0.08), (-0.02, 0.39, 0.06)] {
+                s.metal(Surface::Chipped).block(v(x, y, z), v(0.40, 0.25, 0.24), olive * (1.0 + y)).block(v(x, y + 0.125, z), v(0.42, 0.03, 0.26), olive * 0.7).block(v(x, y + 0.155, z), v(0.14, 0.03, 0.04), STEEL);
+                s.of(Surface::Plain).block(v(x, y, z + 0.123), v(0.20, 0.06, 0.006), v(0.62, 0.50, 0.10));
+            }
+            if stage >= 2 {
+                s.of(Surface::Planks).block(v(-0.22, 1.45, -0.31), v(0.94, 1.5, 0.05), WOOD * 0.8).block(v(-0.22, 0.78, -0.20), v(0.94, 0.06, 0.22), WOOD).block(v(-0.22, 1.72, -0.24), v(0.94, 0.07, 0.10), WOOD);
+                for i in 0..4 {
+                    let x = -0.58 + i as f32 * 0.24;
+                    s.metal(Surface::Grime).rod(v(x, 1.20, -0.20), v(x, 2.02, -0.22), 0.016, 0.016, STEEL * 0.7).block(v(x, 1.32, -0.20), v(0.05, 0.34, 0.07), DARK * 1.5).block(v(x + 0.0, 1.20, -0.13), v(0.04, 0.10, 0.10), DARK * 1.4);
+                    s.of(Surface::Planks).block(v(x, 0.98, -0.19), v(0.05, 0.34, 0.11), WOOD * 1.2);
+                }
+            }
+            if stage >= 3 {
+                s.metal(Surface::Panel).block(v(0.49, 0.90, 0.0), v(0.40, 1.8, 0.62), v(0.10, 0.12, 0.14)).block(v(0.49, 0.90, 0.315), v(0.33, 1.68, 0.02), v(0.15, 0.17, 0.20));
+                s.ring(v(0.49, 1.0, 0.36), Vec3::Z, 0.085, 0.014, STEEL * 1.4).rod(v(0.49, 1.0, 0.32), v(0.49, 1.0, 0.37), 0.02, 0.02, STEEL);
+                s.glow(3.0).ball(v(0.49, 1.26, 0.33), Vec3::splat(0.018), v(0.2, 1.0, 0.3)).plain();
+            }
+        }
+        Station::Scanner => {
+            // A radio on a desk; then screens; then a mast with a dish.
+            s.of(Surface::Planks).block(v(0.0, 0.72, 0.0), v(1.5, 0.06, 0.72), WOOD * 0.8);
+            for x in [-0.66, 0.66] {
+                s.metal(Surface::Grime).block(v(x, 0.35, 0.0), v(0.06, 0.69, 0.62), STEEL * 0.5);
+            }
+            s.metal(Surface::Panel).block(v(-0.42, 0.88, -0.05), v(0.50, 0.26, 0.34), DARK * 1.8).glow(2.6).block(v(-0.42, 0.93, 0.126), v(0.30, 0.07, 0.01), v(0.25, 1.0, 0.45)).plain();
+            for i in 0..4 {
+                s.metal(Surface::Plain).rod(v(-0.60 + i as f32 * 0.12, 0.81, 0.12), v(-0.60 + i as f32 * 0.12, 0.81, 0.15), 0.022, 0.022, STEEL);
+            }
+            s.metal(Surface::Grime).rod(v(-0.62, 1.01, -0.14), v(-0.70, 1.55, -0.18), 0.008, 0.004, STEEL);
+            if stage >= 2 {
+                for (x, turn) in [(0.08, 0.15), (0.50, -0.20)] {
+                    let at = |off: Vec3| Transform::from_xyz(x, 1.02, -0.08).with_rotation(Quat::from_rotation_y(turn)) * Transform::from_translation(off);
+                    s.of(Surface::Panel).block_at(at(Vec3::ZERO), v(0.40, 0.32, 0.20), DARK * 1.5).block_at(at(v(0.0, -0.20, 0.0)), v(0.16, 0.10, 0.14), DARK);
+                    s.glow(1.8).block_at(at(v(0.0, 0.0, 0.103)), v(0.33, 0.25, 0.01), v(0.05, 0.30, 0.16)).glow(4.0).block_at(at(v(-0.06, 0.04, 0.110)), v(0.03, 0.03, 0.01), v(1.0, 0.20, 0.12)).block_at(at(v(0.09, -0.05, 0.110)), v(0.03, 0.03, 0.01), v(1.0, 0.20, 0.12)).plain();
+                }
+            }
+            if stage >= 3 {
+                s.metal(Surface::Grime).rod(v(0.70, 0.0, -0.31), v(0.70, 2.05, -0.31), 0.022, 0.018, STEEL).rod(v(0.70, 1.92, -0.31), v(0.58, 2.00, -0.10), 0.05, 0.24, STEEL * 1.3).rod(v(0.58, 2.00, -0.10), v(0.52, 2.04, 0.02), 0.01, 0.01, STEEL);
+                s.glow(5.0).ball(v(0.70, 2.08, -0.31), Vec3::splat(0.028), v(1.0, 0.12, 0.08)).plain();
+            }
+        }
+        Station::Gym => {
+            // A mat with dumbbells; then a bench with a bar over it; then twice the iron, and a rack of it.
+            s.of(Surface::Tread).block(v(0.0, 0.012, 0.0), v(1.5, 0.024, 1.9), v(0.05, 0.06, 0.08));
+            let bell = |s: &mut Sculpt, x: f32, y: f32, z: f32, size: f32| {
+                s.metal(Surface::Grime).rod(v(x - 0.14, y, z), v(x + 0.14, y, z), 0.016, 0.016, STEEL);
+                for side in [-1.0, 1.0] {
+                    s.rod(v(x + side * 0.09, y, z), v(x + side * 0.17, y, z), size, size, DARK * 1.8);
+                }
+            };
+            bell(s, 0.48, 0.094, 0.72, 0.07);
+            bell(s, 0.50, 0.094, 0.50, 0.07);
+            bell(s, -0.50, 0.104, 0.74, 0.08);
+            if stage >= 2 {
+                s.of(Surface::Fabric).block(v(0.0, 0.45, 0.10), v(0.30, 0.09, 1.2), v(0.34, 0.05, 0.04));
+                for z in [-0.38, 0.58] {
+                    s.metal(Surface::Grime).block(v(0.0, 0.21, z), v(0.06, 0.40, 0.06), STEEL * 0.7).block(v(0.0, 0.05, z), v(0.46, 0.05, 0.06), STEEL * 0.7);
+                }
+                for x in [-0.42, 0.42] {
+                    s.rod(v(x, 0.02, -0.58), v(x, 1.10, -0.58), 0.026, 0.026, STEEL * 0.8).block(v(x, 1.0, -0.54), v(0.05, 0.05, 0.12), STEEL);
+                }
+                s.rod(v(-0.74, 1.05, -0.52), v(0.74, 1.05, -0.52), 0.014, 0.014, STEEL * 1.5);
+                let plates = if stage >= 3 { 3 } else { 1 };
+                for side in [-1.0, 1.0] {
+                    for i in 0..plates {
+                        let x = side * (0.54 + i as f32 * 0.07);
+                        s.of(Surface::Tread).rod(v(x - 0.022, 1.05, -0.52), v(x + 0.022, 1.05, -0.52), 0.21 - i as f32 * 0.03, 0.21 - i as f32 * 0.03, [DARK * 1.4, v(0.45, 0.06, 0.04), v(0.55, 0.40, 0.04)][i]).metal(Surface::Grime);
+                    }
+                }
+            }
+            if stage >= 3 {
+                for y in [0.22, 0.52] {
+                    s.metal(Surface::Grime).block(v(-0.58, y, -0.10), v(0.28, 0.03, 0.80), STEEL * 0.6);
+                    for i in 0..3 {
+                        bell(s, -0.58, y + 0.085, -0.38 + i as f32 * 0.28, 0.07);
+                    }
+                }
+                for z in [-0.48, 0.28] {
+                    s.metal(Surface::Grime).block(v(-0.70, 0.30, z), v(0.04, 0.58, 0.04), STEEL * 0.6);
+                }
+            }
+        }
+        Station::Market => {
+            // A counter of crates with a phone; then a till and goods; then a roof of cloth and a sign.
+            let pink = v(1.0, 0.25, 0.75);
+            s.of(Surface::Planks).block(v(-0.45, 0.42, 0.10), v(0.88, 0.84, 0.60), v(0.20, 0.15, 0.09)).block(v(0.47, 0.42, 0.10), v(0.90, 0.84, 0.60), v(0.16, 0.13, 0.09)).block(v(0.0, 0.87, 0.10), v(1.88, 0.06, 0.70), WOOD * 1.1);
+            for x in [-0.45, 0.47] {
+                s.of(Surface::Chipped).block(v(x, 0.42, 0.408), v(0.90, 0.10, 0.02), v(0.10, 0.08, 0.05));
+            }
+            s.of(Surface::Panel).block(v(-0.66, 0.95, 0.12), v(0.22, 0.10, 0.20), red).block(v(-0.66, 1.03, 0.12), v(0.28, 0.05, 0.07), red * 1.4);
+            s.glow(2.5).ball(v(-0.60, 0.99, 0.225), Vec3::splat(0.014), v(0.2, 1.0, 0.3)).plain();
+            if stage >= 2 {
+                s.metal(Surface::Panel).block(v(0.60, 1.02, 0.05), v(0.34, 0.24, 0.30), v(0.12, 0.12, 0.14)).block_at(Transform::from_xyz(0.60, 1.18, 0.02).with_rotation(Quat::from_rotation_x(-0.5)), v(0.28, 0.14, 0.04), v(0.16, 0.16, 0.19)).glow(2.5).block_at(Transform::from_xyz(0.60, 1.19, 0.045).with_rotation(Quat::from_rotation_x(-0.5)), v(0.20, 0.06, 0.012), v(0.25, 1.0, 0.45)).plain();
+                for i in 0..5 {
+                    let (x, y) = (-0.28 + (i % 3) as f32 * 0.17 + (i / 3) as f32 * 0.08, 0.93 + (i / 3) as f32 * 0.062);
+                    s.of(Surface::Paper).block(v(x, y, 0.16), v(0.15, 0.055, 0.075), v(0.16, 0.34, 0.16)).block(v(x, y, 0.16), v(0.035, 0.060, 0.080), v(0.55, 0.50, 0.36));
+                }
+            }
+            if stage >= 3 {
+                for x in [-0.90, 0.90] {
+                    s.metal(Surface::Grime).rod(v(x, 0.0, -0.42), v(x, 2.25, -0.42), 0.025, 0.025, STEEL * 0.7).rod(v(x, 0.90, 0.38), v(x, 1.98, 0.38), 0.022, 0.022, STEEL * 0.7);
+                }
+                let slope = Quat::from_rotation_x(0.33);
+                for i in 0..8 {
+                    let x = -0.84 + i as f32 * 0.24;
+                    s.of(Surface::Fabric).block_at(Transform::from_xyz(x, 2.12, 0.0).with_rotation(slope), v(0.235, 0.03, 1.0), if i % 2 == 0 { v(0.30, 0.05, 0.20) } else { v(0.50, 0.46, 0.42) });
+                }
+                // (A dollar out of light.)
+                s.glow(5.0);
+                for (a, b) in [((0.11, 0.15), (-0.11, 0.15)), ((-0.11, 0.15), (-0.11, 0.0)), ((-0.11, 0.0), (0.11, 0.0)), ((0.11, 0.0), (0.11, -0.15)), ((0.11, -0.15), (-0.11, -0.15)), ((0.0, 0.22), (0.0, -0.22))] {
+                    s.rod(v(a.0, 1.55 + a.1, -0.40), v(b.0, 1.55 + b.1, -0.40), 0.016, 0.016, pink);
+                }
+                s.plain();
+            }
+        }
+    }
 }
 
 fn furniture(s: &mut Sculpt, piece: Piece) {
@@ -457,6 +724,7 @@ fn furniture(s: &mut Sculpt, piece: Piece) {
             }
             s.rod(c(-0.52, 0.06), c(0.52, 0.06), 0.016, 0.016, v(0.35, 0.85, 1.0));
         }
+        Piece::Built(station, stage) => built(s, station, stage),
     }
 }
 
@@ -466,12 +734,13 @@ mod tests {
 
     #[test]
     fn nothing_stands_in_anything_else() {
-        for (i, f) in FURNISHED.iter().enumerate().filter(|(_, f)| f.piece.size() != Vec2::ZERO) {
+        let all = arranged(&Home::default());
+        for (i, f) in all.iter().enumerate().filter(|(_, f)| f.piece.size() != Vec2::ZERO) {
             let turned = (f.yaw / FRAC_PI_2).round() as i32 % 2 != 0;
             let half = if turned { f.piece.size().yx() } else { f.piece.size() } * 0.5;
             assert!((f.at.abs() + half).cmple(HALF + 0.03).all(), "{:?} is in a wall", f.piece);
             assert!(!f.blocks(HATCH, 0.7) && !f.blocks(SHELF, 0.3), "{:?} is in the way", f.piece);
-            for other in &FURNISHED[i + 1..] {
+            for other in &all[i + 1..] {
                 for (x, z) in (0..5).flat_map(|x| (0..5).map(move |z| (x, z))) {
                     let at = f.at + half * Vec2::new(x as f32 * 0.5 - 1.0, z as f32 * 0.5 - 1.0);
                     assert!(!other.blocks(at, 0.01), "{:?} and {:?}", f.piece, other.piece);

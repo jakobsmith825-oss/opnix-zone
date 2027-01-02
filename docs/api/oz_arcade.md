@@ -312,6 +312,7 @@ A shape put together from simple ones, each with a color, a surface, or its own 
 
 * `pub fn new() -> Self`
 * `pub fn still() -> Self` - A new one that stands outside and never moves: all of it gets the weather of [`Easel::land`].
+* `pub fn finer(&mut self, times: f32) -> &mut Self` - The grain of all its surfaces is this many times as fine as on a wall: for what is small and looked at closely.
 * `pub fn of(&mut self, surface: Surface) -> &mut Self` - What follows is made of this.
 * `pub fn metal(&mut self, surface: Surface) -> &mut Self` - What follows is made of this, and polished: it takes its color from what is around it.
 * `pub fn wet(&mut self, surface: Surface) -> &mut Self` - The same, but wet, or polished: lamps are mirrored in it.
@@ -422,6 +423,8 @@ pub struct Easel {
     pub fov: f32,
     /// 0..1: brightness of the picture, for fades.
     pub dim: f32,
+    /// How strong colors are, and how far light and dark are apart: 1 is as usual.
+    pub film: (f32, f32),
     /// The part of the window the world is drawn in, as shares of it: its corner and its size.
     /// None is all of it.
     pub frame: Option<Rect>,
@@ -1553,6 +1556,8 @@ pub struct Speaker {
     /// Which of the game's songs (or [`SILENCE`]), and how much of its drums (0..1).
     pub song: usize,
     pub drive: f32,
+    /// Which song is likely to be wanted next: it is made while there is time, and then begins at once.
+    pub soon: Option<usize>,
     /// Quieter under menus.
     pub hush: bool,
     /// How far a sound carries, in metres, at half its loudness.

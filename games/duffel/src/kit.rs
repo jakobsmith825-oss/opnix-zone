@@ -1,7 +1,9 @@
 //! What stays when one comes home: the stash, what one takes along next time, level and skills.
 //! All of it is kept in the [`Profile`].
 
-use crate::items::{Arm, Class, GUNS, Item, PISTOL, Part, Rarity, SMG, What, gun, open};
+use crate::goals::{Count, GOALS, MANY_STATIONS, Prize, Station, Step, TOP_STAGE, Tally, reached};
+use crate::hideout::Home;
+use crate::items::{Arm, Class, FOUND, GUNS, Item, PISTOL, Part, Rarity, SMG, What, gun, open};
 use crate::place::Lock;
 use oz_arcade::prelude::*;
 use oz_core::rng::Rng;
@@ -116,6 +118,8 @@ pub struct Perks {
     pub pace: f32,
     /// By [`Lock`]: how good one is at it; 0 is not at all.
     pub locks: [u8; 3],
+    /// How far enemies are seen on the small map, in metres.
+    pub scan: f32,
 }
 
 impl Perks {
@@ -138,6 +142,7 @@ impl Perks {
             loud: 1.0 - 0.12 * r(Skill::LightFeet),
             pace: 1.0 + 0.02 * r(Skill::LightFeet),
             locks: Lock::ALL.map(|lock| skills[Skill::against(lock) as usize].min(RANKS)),
+            scan: 0.0,
         }
     }
     /// Whether one gets into it at all.
@@ -200,6 +205,11 @@ pub struct Kit {
     pub wares: u32,
     pub sold: [bool; WARES],
     pub last: Option<Loadout>,
+    /// How far each [`Station`] of the hideout is built.
+    pub built: [u8; MANY_STATIONS],
+    /// All that was ever counted for the [`GOALS`], and which of them the player looks out for.
+    pub tally: Tally,
+    pub follows: Option<u8>,
     /// What the last bag held, to be looked at.
     pub fresh: Vec<Item>,
     /// How many were opened since the game began, and of which kind the last was.
@@ -219,7 +229,7 @@ impl PartialEq for Rng2 {
 impl Default for Kit {
     fn default() -> Self {
         // (Two bags to begin with: the first thing one does is to open one.)
-        Self { xp: 0, level: 1, skills: [0; MANY_SKILLS], stash: vec![None; STASH], slots: [Some(Pick::Plain(SMG)), None, None], parts: default(), bags: [2, 0, 0, 0, 0], keys: 0, keys_along: 1, marked: [false; STASH], cash: 0, ammo: 0, wares: 0, sold: [false; WARES], last: None, fresh: Vec::new(), openings: (0, 0), rng: Rng2(Rng::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64))) }
+        Self { xp: 0, level: 1, skills: [0; MANY_SKILLS], stash: vec![None; STASH], slots: [Some(Pick::Plain(SMG)), None, None], parts: default(), bags: [2, 0, 0, 0, 0], keys: 0, keys_along: 1, marked: [false; STASH], cash: 0, ammo: 0, wares: 0, sold: [false; WARES], last: None, built: [0; MANY_STATIONS], tally: Tally::default(), follows: Some(0), fresh: Vec::new(), openings: (0, 0), rng: Rng2(Rng::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64))) }
     }
 }
 
@@ -277,6 +287,8 @@ pub struct Haul {
     pub cash: u32,
     /// So many magazines were taken along.
     pub ammo: u32,
+    /// What was counted on the way.
+    pub tally: Tally,
 }
 
 /// What came of it, for the page after.
@@ -286,6 +298,10 @@ pub struct Outcome {
     pub levels: Vec<(u32, Rarity)>,
     pub lost: Vec<Item>,
     pub worn: Vec<Item>,
+    /// What would have worn a little, but did not: the [`Station::Tools`] did that.
+    pub kept: Vec<Item>,
+    /// Steps of challenges that were reached. They are paid already.
+    pub steps: Vec<Step>,
 }
 
 impl Kit {
@@ -299,12 +315,60 @@ impl Kit {
         self.keys_along = (self.takes_keys() as i32 + by).rem_euclid(most + 1) as u8;
     }
     pub fn perks(&self) -> Perks {
-        Perks::of(&self.skills)
+        let of = Perks::of(&self.skills);
+        Perks { xp: of.xp * (1.0 + self.worth(Station::Gym)), scan: self.worth(Station::Scanner), ..of }
     }
-    /// Plain guns everybody of this level has.
+    /// What a station does as it is now, as a number.
+    pub fn worth(&self, station: Station) -> f32 {
+        station.worth(self.built[station as usize])
+    }
+    /// Whether it can be built further, for how much, or why not.
+    pub fn may_build(&self, station: Station) -> Result<u32, String> {
+        match station.costs(self.built[station as usize]) {
+            None => Err("AS GOOD AS IT GETS".into()),
+            Some(cost) if cost > self.cash => Err(format!("YOU NEED ${} MORE", cost - self.cash)),
+            Some(cost) => Ok(cost),
+        }
+    }
+    pub fn build(&mut self, station: Station) -> bool {
+        let Ok(cost) = self.may_build(station) else { return false };
+        self.cash -= cost;
+        self.built[station as usize] += 1;
+        true
+    }
+    /// What a ware costs who has this black market.
+    pub fn asks(&self, item: &Item) -> u32 {
+        // (In whole tens.)
+        (price(item) as f32 * (1.0 - self.worth(Station::Market)) / 10.0).round() as u32 * 10
+    }
+    /// Adds what was counted, and pays for every step that was reached by it.
+    pub fn count(&mut self, more: &Tally) -> Vec<Step> {
+        let before = self.tally;
+        self.tally = before.with(more);
+        let steps = reached(&before, &self.tally);
+        for step in &steps {
+            match step.prize() {
+                Prize::Cash(dollars) => self.cash = (self.cash + dollars).min(MOST_CASH),
+                Prize::Bag(bag) => self.bags[bag as usize] += 1,
+                // (Whose it is, is known by what was counted.)
+                Prize::Gun(_) => {}
+            }
+        }
+        steps
+    }
+    /// Whether this special gun was won.
+    pub fn won(&self, n: u8) -> bool {
+        GOALS.iter().any(|g| g.steps.iter().any(|(needs, prize)| *prize == Prize::Gun(n) && self.tally.get(g.count) >= *needs))
+    }
+    /// What the hideout looks like now.
+    pub fn home(&self) -> Home {
+        Home { bags: self.bags, built: self.built, won: std::array::from_fn(|i| self.won(FOUND + i as u8)) }
+    }
+    /// Guns that never wear out: what everybody of this level has, and special ones that were won.
     pub fn plain(&self, class: Class) -> impl Iterator<Item = u8> {
-        let level = self.level;
-        (0..GUNS.len() as u8).filter(move |n| gun(*n).class == class && gun(*n).given_at.is_some_and(|at| at <= level))
+        let (level, won) = (self.level, self.home().won);
+        let has = move |n: u8| if n < FOUND { gun(n).given_at.is_some_and(|at| at <= level) } else { won[(n - FOUND) as usize] };
+        (0..GUNS.len() as u8).filter(move |n| gun(*n).class == class && has(*n))
     }
     pub fn class(slot: usize) -> Class {
         if slot == SIDE { Class::Sidearm } else { Class::Primary }
@@ -322,7 +386,7 @@ impl Kit {
     }
     pub fn arm(&self, slot: usize) -> Option<Arm> {
         let (gun, rarity) = match self.slots[slot].filter(|_| self.opens(slot))? {
-            Pick::Plain(n) => (n, Rarity::Common),
+            Pick::Plain(n) => (n, Arm::own(n).rarity),
             Pick::Stash(place) => match self.item(place)? {
                 Item { what: What::Gun(n), rarity, .. } => (n, rarity),
                 _ => return None,
@@ -570,7 +634,7 @@ impl Kit {
                 _ => Rarity::Legendary,
             };
             // (No gun twice.)
-            let fits: Vec<u8> = (0..GUNS.len() as u8).filter(|n| gun(*n).from <= rarity && !had.contains(n)).collect();
+            let fits: Vec<u8> = (0..FOUND).filter(|n| gun(*n).from <= rarity && !had.contains(n)).collect();
             let n = fits[rng.below(fits.len())];
             had.push(n);
             Item::new(What::Gun(n), rarity)
@@ -579,8 +643,8 @@ impl Kit {
     /// Whether that one can be bought, or why not.
     pub fn may_buy(&self, ware: usize) -> Result<Item, String> {
         let Some(item) = self.shop().get(ware).copied().filter(|_| !self.sold[ware]) else { return Err("THAT ONE IS SOLD".into()) };
-        if self.cash < price(&item) {
-            return Err(format!("YOU NEED ${} MORE", price(&item) - self.cash));
+        if self.cash < self.asks(&item) {
+            return Err(format!("YOU NEED ${} MORE", self.asks(&item) - self.cash));
         }
         if self.room() == 0 {
             return Err("THE STASH IS FULL: SCRAP SOMETHING FIRST".into());
@@ -589,9 +653,10 @@ impl Kit {
     }
     pub fn buy(&mut self, ware: usize) -> bool {
         let Ok(item) = self.may_buy(ware) else { return false };
+        let dollars = self.asks(&item);
         let Some(free) = self.stash.iter_mut().find(|place| place.is_none()) else { return false };
         *free = Some(item);
-        self.cash -= price(&item);
+        self.cash -= dollars;
         self.sold[ware] = true;
         true
     }
@@ -605,12 +670,21 @@ impl Kit {
         self.ammo = self.ammo.saturating_sub(haul.ammo);
         (self.wares, self.sold) = (self.wares.wrapping_add(1), default());
         let mut out = Outcome { levels: self.gain(haul.xp), ..default() };
+        // (Who dies keeps what they did, as they keep their XP.)
+        let mut tally = haul.tally;
+        tally.add(Count::Homes, haul.alive as u32);
+        out.steps = self.count(&tally);
+        let spares = self.worth(Station::Tools);
         for place in 0..STASH {
             let Some(slot) = self.worn_at(place) else { continue };
             if !self.opens(slot) {
                 continue;
             }
             let Some(item) = &mut self.stash[place] else { continue };
+            if haul.alive && self.rng.0.chance(spares) {
+                out.kept.push(*item);
+                continue;
+            }
             item.left -= haul.alive as i32;
             let item = *item;
             if !haul.alive {
@@ -648,8 +722,19 @@ impl Kit {
             ammo: n("ammo".into()).clamp(0, MOST_AMMO as i64) as u32,
             wares: n("wares".into()).clamp(0, u32::MAX as i64) as u32,
             sold: std::array::from_fn(|i| n("sold".into()) >> i & 1 == 1),
+            built: std::array::from_fn(|i| n(format!("built{i}")).clamp(0, TOP_STAGE as i64) as u8),
+            tally: Tally(std::array::from_fn(|i| n(format!("tally{i}")).clamp(0, u32::MAX as i64) as u32)),
+            follows: if profile.has("follows") { u8::try_from(n("follows".into()) - 1).ok().filter(|g| (*g as usize) < GOALS.len()) } else { Some(0) },
             ..default()
         };
+        if !profile.has("tally0") {
+            // (From before there were challenges: what is known of that time counts, and is paid.)
+            let mut past = Tally::default();
+            for (what, key) in [(Count::Kills, "kills"), (Count::Jobs, "jobs"), (Count::Homes, "homes"), (Count::Deepest, "deepest")] {
+                past.add(what, n(key.into()).clamp(0, u32::MAX as i64) as u32);
+            }
+            kit.count(&past);
+        }
         let place = |n: i64| usize::try_from(n - 1).ok().filter(|p| *p < STASH);
         // (Rarity and place in one number; 0 is none.)
         let from = |n: i64| (n > 0).then(|| (Rarity::of((n - 1) as usize % RARITIES), ((n - 1) as usize / RARITIES).min(STASH - 1)));
@@ -697,6 +782,9 @@ impl Kit {
         profile.set("wares", self.wares as i64);
         profile.set("sold", self.sold.iter().enumerate().map(|(i, sold)| (*sold as i64) << i).sum());
         let from = |f: Option<(Rarity, usize)>| f.map_or(0, |(rarity, place)| (place * RARITIES + rarity as usize) as i64 + 1);
+        self.built.iter().enumerate().for_each(|(i, n)| profile.set(&format!("built{i}"), *n as i64));
+        self.tally.0.iter().enumerate().for_each(|(i, n)| profile.set(&format!("tally{i}"), *n as i64));
+        profile.set("follows", self.follows.map_or(0, |g| g as i64 + 1));
         profile.set("last", self.last.is_some() as i64);
         profile.set("last_key", self.last.map_or(0, |l| l.keys) as i64);
         for slot in 0..SLOTS {
@@ -721,6 +809,74 @@ impl Kit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stations_cost_what_they_say_and_last() {
+        let mut kit = Kit { cash: 1_500, ..default() };
+        let cost = kit.may_build(Station::Clinic).unwrap();
+        assert!(kit.build(Station::Clinic) && !kit.build(Station::Clinic) && !kit.build(Station::Market));
+        assert_eq!((kit.cash, kit.built[Station::Clinic as usize]), (1_500 - cost, 1));
+        kit.cash = MOST_CASH;
+        Station::ALL.iter().for_each(|s| while kit.build(*s) {});
+        assert_eq!(kit.built, [TOP_STAGE; MANY_STATIONS]);
+        assert!(kit.shop().iter().all(|i| kit.asks(i) < price(i)) && kit.perks().xp > 1.0 && kit.perks().scan > 0.0);
+        let mut profile = Profile::default();
+        kit.save(&mut profile);
+        assert_eq!(Kit::load(&profile).built, kit.built);
+        // One sets out with more.
+        let place = crate::place::Place::new(3);
+        let (rich, poor) = (crate::walker::Walker::new(&place, &kit, 0, 0), crate::walker::Walker::new(&place, &Kit::default(), 0, 0));
+        assert!(rich.medkits > poor.medkits && rich.bandages > poor.bandages && rich.doses > poor.doses);
+        assert_eq!(rich.held().unwrap().spare, poor.held().unwrap().spare + 3 * 30);
+    }
+
+    /// What wears out is now and then spared, as often as it is said; what never wears out is not in it.
+    #[test]
+    fn the_tool_shop_spares_things() {
+        let mut kit = Kit { built: [TOP_STAGE; MANY_STATIONS], rng: Rng2(Rng::new(5)), ..default() };
+        let mut kept = 0;
+        for _ in 0..400 {
+            kit.stash[0] = Some(Item::new(What::Gun(SMG), Rarity::Rare));
+            kit.slots[0] = Some(Pick::Stash(0));
+            kept += kit.settle(&Haul { alive: true, bags: vec![], xp: 0, brought_keys: 0, keys: 0, cash: 0, ammo: 0, tally: default() }).kept.len();
+        }
+        assert!((150..250).contains(&kept), "{kept}");
+    }
+
+    #[test]
+    fn challenges_pay_once_and_guns_won_stay() {
+        use crate::items::MERCY;
+        let mut kit = Kit::default();
+        let mut tally = Tally::default();
+        (0..40).for_each(|_| tally.kill(None, SMG));
+        assert!(!kit.fit_plain(0, MERCY));
+        let trip = |tally| Haul { alive: false, bags: vec![], xp: 0, brought_keys: 0, keys: 0, cash: 0, ammo: 0, tally };
+        let steps = kit.settle(&trip(tally)).steps;
+        assert!(steps.len() == 1 && steps[0].prize() == Prize::Gun(MERCY) && kit.won(MERCY));
+        assert!(kit.fit_plain(0, MERCY) && kit.left(0).is_none() && kit.arm(0).unwrap().rarity == Rarity::Exotic);
+        assert!(kit.settle(&trip(default())).steps.is_empty());
+        // It is still on after the game was closed, and is taken again with the last loadout.
+        let mut profile = Profile::default();
+        kit.save(&mut profile);
+        let mut home = Kit::load(&profile);
+        assert!(home.slots[0] == Some(Pick::Plain(MERCY)) && home.tally == kit.tally);
+        home.fit_plain(0, SMG);
+        assert!(home.wear_last().is_empty() && home.slots[0] == Some(Pick::Plain(MERCY)));
+    }
+
+    /// A save from before there were challenges: what was done counts, and pays a single time.
+    #[test]
+    fn what_was_done_before_counts() {
+        let mut profile = Profile::default();
+        for (key, n) in [("level", 5), ("kills", 300), ("homes", 4), ("deepest", 3)] {
+            profile.set(key, n);
+        }
+        let kit = Kit::load(&profile);
+        assert_eq!((kit.cash, kit.bags[Rarity::Legendary as usize], kit.won(crate::items::MERCY)), (1_300, 1, true));
+        kit.save(&mut profile);
+        let again = Kit::load(&profile);
+        assert_eq!((again.cash, again.bags), (kit.cash, kit.bags));
+    }
 
     #[test]
     fn nothing_stays_on_in_a_slot_that_closes() {
@@ -758,7 +914,7 @@ mod tests {
         let mut profile = Profile::default();
         kit.save(&mut profile);
         assert_eq!(Kit::load(&profile).ammo, 4);
-        kit.settle(&Haul { alive: false, bags: vec![], xp: 0, brought_keys: 0, keys: 0, cash: 0, ammo: 3 });
+        kit.settle(&Haul { alive: false, bags: vec![], xp: 0, brought_keys: 0, keys: 0, cash: 0, ammo: 3, tally: default() });
         assert_eq!(kit.ammo, 1);
     }
 
@@ -781,7 +937,7 @@ mod tests {
         let home = Kit::load(&profile);
         assert_eq!((home.cash, home.wares, home.sold), (kit.cash, kit.wares, kit.sold));
         let before = kit.cash;
-        kit.settle(&Haul { alive: true, bags: vec![], xp: 0, brought_keys: 0, keys: 0, cash: 250, ammo: 0 });
+        kit.settle(&Haul { alive: true, bags: vec![], xp: 0, brought_keys: 0, keys: 0, cash: 250, ammo: 0, tally: default() });
         assert_eq!((kit.cash, kit.sold), (before + 250, [false; WARES]));
     }
 
@@ -863,12 +1019,12 @@ mod tests {
         assert!(kit.wear(place) && kit.slots[0] == Some(Pick::Stash(place)));
         let left = kit.item(place).unwrap().left;
         let mut home = kit.clone();
-        let out = home.settle(&Haul { alive: true, bags: vec![Rarity::Rare], xp: 0, brought_keys: 0, keys: 0, cash: 0, ammo: 0 });
+        let out = home.settle(&Haul { alive: true, bags: vec![Rarity::Rare], xp: 0, brought_keys: 0, keys: 0, cash: 0, ammo: 0, tally: default() });
         assert!(out == Outcome::default() && home.item(place).unwrap().left == left - 1 && home.bags[2] == 1);
         // (Only getting out counts, and the last time is the last.)
-        let out = (1..left).map(|_| home.settle(&Haul { alive: true, bags: vec![], xp: 0, brought_keys: 0, keys: 0, cash: 0, ammo: 0 })).last().unwrap_or(out);
+        let out = (1..left).map(|_| home.settle(&Haul { alive: true, bags: vec![], xp: 0, brought_keys: 0, keys: 0, cash: 0, ammo: 0, tally: default() })).last().unwrap_or(out);
         assert!(out.worn.len() == 1 && home.item(place).is_none() && home.slots[0] == Some(Pick::Plain(SMG)));
-        let out = kit.settle(&Haul { alive: false, bags: vec![Rarity::Rare], xp: 5000, brought_keys: 0, keys: 0, cash: 0, ammo: 0 });
+        let out = kit.settle(&Haul { alive: false, bags: vec![Rarity::Rare], xp: 5000, brought_keys: 0, keys: 0, cash: 0, ammo: 0, tally: default() });
         assert!(out.lost.len() == 1 && kit.bags[2] == 0 && kit.arm(0).is_some() && !out.levels.is_empty());
         assert_eq!(kit.bags.iter().sum::<u32>() as usize, out.levels.len());
     }
@@ -883,7 +1039,7 @@ mod tests {
         let had = (kit.slots, kit.parts);
         assert!(had.1.iter().flatten().flatten().count() > 3);
         kit.stash.iter_mut().flatten().for_each(|item| item.left = 2);
-        let home = Haul { alive: true, bags: vec![], xp: 0, brought_keys: 1, keys: 1, cash: 0, ammo: 0 };
+        let home = Haul { alive: true, bags: vec![], xp: 0, brought_keys: 1, keys: 1, cash: 0, ammo: 0, tally: default() };
         kit.settle(&home);
         (kit.slots, kit.parts, kit.keys_along) = ([Some(Pick::Plain(SMG)), None, None], default(), 0);
         assert!(kit.wear_last().is_empty() && (kit.slots, kit.parts) == had && kit.takes_keys() == 1);
@@ -901,7 +1057,7 @@ mod tests {
     /// A key goes along, comes home again, or is gone.
     #[test]
     fn a_van_key_is_kept_or_lost() {
-        let haul = |alive, brought_keys, keys| Haul { alive, bags: vec![], xp: 0, brought_keys, keys, cash: 0, ammo: 0 };
+        let haul = |alive, brought_keys, keys| Haul { alive, bags: vec![], xp: 0, brought_keys, keys, cash: 0, ammo: 0, tally: default() };
         let mut kit = Kit { keys: 1, ..default() };
         assert_eq!(kit.takes_keys(), 1);
         for (h, left) in [(haul(true, 1, 1), 1), (haul(true, 0, 1), 2), (haul(true, 1, 0), 1), (haul(true, 0, 3), 4), (haul(true, 3, 2), 3), (haul(false, 2, 3), 1), (haul(false, 0, 2), 1), (haul(false, 1, 1), 0)] {

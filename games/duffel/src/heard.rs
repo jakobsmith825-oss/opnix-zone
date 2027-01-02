@@ -15,7 +15,7 @@ use oz_arcade::{
     controls::Shakes,
     prelude::*,
     speaker::SILENCE,
-    song::{Beat, DORIAN, Lead, PHRYGIAN, PLAIN, Pad, Song},
+    song::{Beat, DORIAN, HARMONIC, Lead, MINOR, PHRYGIAN, PLAIN, Pad, Song},
 };
 use std::f32::consts::{PI, TAU};
 
@@ -181,17 +181,15 @@ pub static HUMS: &[Noise] = &[
 pub(crate) static MENU_RECORD: &[u8] = include_bytes!("../music/measured_ostinato.ogg");
 /// Only there, and for whoever gets out with what they have: in the city there is music in a fight alone.
 const MENU_SONG: usize = 0;
-const FIGHT_SONG: usize = 1;
 /// A fight is over when there was none for so long.
 const CALMS_SECONDS: f32 = 7.0;
 
-/// What is played now: in a raid or not, how one's own ended, and whether there is a fight.
-fn song(raid: bool, end: Option<End>, fight: bool) -> usize {
+/// What is played now: in a raid or not, how one's own ended, and the song of the fight there is.
+fn song(raid: bool, end: Option<End>, fight: Option<usize>) -> usize {
     match end {
         _ if !raid => MENU_SONG,
         Some(End::Out) => MENU_SONG,
-        _ if fight => FIGHT_SONG,
-        _ => SILENCE,
+        _ => fight.unwrap_or(SILENCE),
     }
 }
 
@@ -213,11 +211,81 @@ pub static SONGS: &[Song] = &[
         lead: Lead::Saw, arp: [0, 0, 4, 0, 2, 0, 5, 4], arp_voice: Lead::Square, beat: Beat::Break, grit: 0.75, pump: true, seed: 53, pad: Pad::Organ,
         other: Some(([6, 7, 1, 2], ["c.c.e.c.", "d.d.f.d.", "e-c-a---", "b-------"])), ..PLAIN
     },
+    // By day shift and by night: seven for fights in the street, no two with the same beat and the same tune.
+    Song {
+        name: "HOT PAVEMENT", bpm: 104.0, key: 43, scale: DORIAN, chords: [1, 1, 4, 4, 1, 1, 5, 4],
+        tune: ["a..ac.a.", "..5.7.a.", "d..df.d.", "..c.a.7.", "a..ac.e.", "..d.c.a.", "b..b.d.b", "a.7.5..."],
+        lead: Lead::Brass, arp: [0, 3, 0, 4, 0, 3, 6, 4], arp_voice: Lead::Organ, beat: Beat::Funk, grit: 0.7, seed: 61, pad: Pad::Organ, swing: 0.22,
+        other: Some(([6, 7, 1, 1], ["c---a-c-", "d---b-d-", "e-d-c-a-", "a---...."])), ..PLAIN
+    },
+    Song {
+        name: "NINE MILLIMETERS", bpm: 142.0, key: 41, scale: HARMONIC, chords: [1, 1, 6, 5, 1, 1, 4, 5],
+        tune: ["a-----c-", "b-a-7-a-", "c-----a-", "7---5---", "a-----e-", "d-c-b-c-", "d---f---", "e-----7-"],
+        lead: Lead::Bell, arp: [0, 2, 4, 2, 7, 4, 2, 4], arp_voice: Lead::Pluck, beat: Beat::Trap, grit: 0.85, seed: 62, pad: Pad::Choir,
+        other: Some(([6, 7, 1, 5], ["c-c-e---", "d-d-f---", "e-g-e-c-", "b---7---"])), ..PLAIN
+    },
+    Song {
+        name: "RED LIGHT RUN", bpm: 132.0, key: 45, scale: MINOR, chords: [1, 6, 3, 7, 1, 6, 4, 5],
+        tune: ["a-a-c-e-", "--c-a---", "g-g-e-c-", "--d-b---", "a-a-c-e-", "--f-e-c-", "d-f-a---", "--e-b---"],
+        lead: Lead::Saw, arp: [0, 4, 7, 4, 2, 4, 7, 9], arp_voice: Lead::Saw, beat: Beat::Wave, grit: 0.6, pump: true, seed: 63, pad: Pad::Warm,
+        other: Some(([4, 7, 3, 6], ["f---d-f-", "g---d-b-", "e-g-c---", "c-e-a---"])), ..PLAIN
+    },
+    Song {
+        name: "ROLL THE SHUTTERS", bpm: 118.0, key: 38, scale: PHRYGIAN, chords: [1, 1, 1, 2, 1, 1, 7, 2],
+        tune: ["a.......", "a...b.a.", "a.......", "7...5...", "a.......", "c...b.a.", "7.7.....", "b.b.a..."],
+        lead: Lead::Square, arp: [0, 0, 0, 1, 0, 0, 4, 3], arp_voice: Lead::Marimba, beat: Beat::Factory, grit: 1.0, pump: true, seed: 64, pad: Pad::Glass,
+        other: Some(([1, 2, 1, 7], ["e.e.d.e.", "f.f.e.d.", "e.c.a...", "7.b....."])), ..PLAIN
+    },
+    Song {
+        name: "GETAWAY ON STRINGS", bpm: 112.0, key: 40, scale: HARMONIC, chords: [1, 4, 1, 5, 1, 4, 5, 1],
+        tune: ["a-c-e-c-", "d-f-a-f-", "e-d-c-b-", "7---b---", "a-c-e-g-", "f-e-d-c-", "b-d-7-b-", "a-------"],
+        lead: Lead::String, arp: [0, 4, 2, 4, 7, 4, 2, 4], arp_voice: Lead::String, beat: Beat::Drums, grit: 0.5, seed: 65, pad: Pad::Warm,
+        other: Some(([6, 3, 4, 5], ["c-----e-", "g-e-c---", "f-----d-", "e-7-----"])), ..PLAIN
+    },
+    Song {
+        name: "BAGS FULL", bpm: 122.0, key: 42, scale: DORIAN, chords: [1, 4, 1, 4, 3, 4, 7, 1],
+        tune: ["..a.c.a.", "..d.f.d.", "e...c.a.", "..f.d.c.", "..c.e.c.", "..d.f.a.", "g.f.d.b.", "a......."],
+        lead: Lead::Pluck, arp: [0, 7, 0, 4, 0, 7, 2, 4], arp_voice: Lead::Chip, beat: Beat::House, grit: 0.65, pump: true, seed: 66, pad: Pad::Glass, swing: 0.1,
+        other: Some(([6, 7, 1, 1], ["c-e-c-e-", "d-f-d-f-", "e---a---", "--e-c-a-"])), ..PLAIN
+    },
+    // Where the dead are: slow and low.
+    Song {
+        name: "NOBODY HOME", bpm: 92.0, key: 36, scale: PHRYGIAN, chords: [1, 1, 2, 2, 1, 1, 7, 2],
+        tune: ["a-------", "----b-a-", "b-------", "----d-b-", "a---e---", "d-c-b---", "7-------", "b---a---"],
+        lead: Lead::Organ, arp: [0, 4, 1, 4, 0, 4, 3, 1], arp_voice: Lead::Bell, beat: Beat::Half, grit: 0.9, seed: 67, pad: Pad::Choir,
+        other: Some(([6, 2, 7, 1], ["c---a---", "b---f---", "d---7---", "a-------"])), ..PLAIN
+    },
+    Song {
+        name: "THEY KEEP COMING", bpm: 150.0, key: 38, scale: HARMONIC, chords: [1, 1, 5, 5, 6, 6, 4, 5],
+        tune: ["a.a.a.c.", "b.a.7...", "b.b.b.d.", "c.b.7...", "c.c.c.e.", "d.c.a...", "f.e.d.c.", "b.7.b..."],
+        lead: Lead::Square, arp: [0, 2, 4, 7, 4, 2, 4, 2], arp_voice: Lead::Chip, beat: Beat::Break, grit: 0.9, pump: true, seed: 68, pad: Pad::Choir,
+        other: Some(([1, 2, 4, 5], ["e-----c-", "f-----d-", "a-f-d-f-", "e---7---"])), ..PLAIN
+    },
+    // For whoever has more health than all the others.
+    Song {
+        name: "THE BIG ONE", bpm: 138.0, key: 37, scale: HARMONIC, chords: [1, 1, 6, 6, 4, 4, 5, 5],
+        tune: ["a---a-c-", "b-a-e---", "c---c-e-", "d-c-a---", "f---f-a-", "g-f-d---", "e---b-d-", "e-------"],
+        lead: Lead::Brass, arp: [0, 0, 7, 0, 4, 0, 7, 9], arp_voice: Lead::Saw, beat: Beat::Trance, grit: 1.0, pump: true, seed: 69, pad: Pad::Choir,
+        other: Some(([6, 7, 1, 5], ["c-e-g-e-", "d-f-a-f-", "e-----c-", "b-----7-"])), ..PLAIN
+    },
 ];
+
+/// The songs for a fight in the street, where the dead are, and against a boss, by their place in [`SONGS`].
+const STREET: &[usize] = &[1, 2, 3, 4, 5, 6, 7];
+const DEAD: &[usize] = &[8, 9, 7];
+const BOSS: &[usize] = &[10];
+/// A fight that goes on for so long gets another song.
+const LONG_SECONDS: f32 = 100.0;
+
+/// Another one of these, and not the one that was heard last if there is a choice.
+fn another(of: &[usize], last: usize, dice: u64) -> usize {
+    let fresh: Vec<usize> = of.iter().copied().filter(|n| *n != last).collect();
+    fresh.get(dice as usize % fresh.len().max(1)).copied().unwrap_or(last)
+}
 
 fn shot(speaker: &mut Speaker, fire: &Fire, mine: bool) {
     let g = gun(fire.arm.gun);
-    let sound = match (g.load, g.name) {
+    let sound = match (g.load, g.looks()) {
         (Load::Flame, _) => return,
         (Load::Grenade, _) => S::THUMP,
         (Load::Rocket, _) => S::WHOOSH,
@@ -238,6 +306,10 @@ fn shot(speaker: &mut Speaker, fire: &Fire, mine: bool) {
 pub struct Memo {
     /// How long the fight still sounds on.
     hot: f32,
+    /// Its song, for how long it has been heard, and the one that comes next.
+    fight: usize,
+    heard: f32,
+    next: Option<usize>,
     flame: f32,
     tick: f32,
     /// Until the next of the dead is heard.
@@ -258,7 +330,7 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
         speaker.play(match best { Rarity::Common | Rarity::Uncommon => S::COMMON, Rarity::Rare => S::FINE, _ => S::GOLD } as usize);
         shakes.0.push((0.2 + 0.18 * best as u8 as f32, 0.25));
     }
-    (speaker.song, speaker.drive) = (song(room.playing(), me.end, false), 1.0);
+    (speaker.song, speaker.drive) = (song(room.playing(), me.end, None), 1.0);
     if !room.playing() {
         // (Behind brick, when the hideout is shown.)
         speaker.hum(TOWN, if scene.homeward { 0.10 } else { 0.25 }, if scene.homeward { 0.7 } else { 1.0 });
@@ -305,7 +377,23 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
     let fought = r.city.bodies.iter().any(|b| b.mood == Mood::Fights && b.at.distance(me.at) < 26.0);
     let leaves = me.busy == Busy::Leave;
     m.hot = if fought { CALMS_SECONDS } else { (m.hot - dt).max(0.0) };
-    speaker.song = song(true, me.end, m.hot > 0.0);
+    let boss = r.city.bodies.iter().any(|b| b.kind == crate::city::Kind::Boss && b.mood != Mood::Dead && b.at.distance(me.at) < 40.0);
+    let list = if boss { BOSS } else if r.city.outbreak() { DEAD } else { STREET };
+    let dice = (time.elapsed_secs_f64() * 1000.0) as u64 ^ r.place.seed;
+    let next = *m.next.get_or_insert_with(|| another(list, m.fight, dice));
+    // (Somebody large came along, or it is another district: then something else is called for.)
+    if !list.contains(&next) {
+        m.next = Some(another(list, m.fight, dice));
+    }
+    if m.hot <= 0.0 {
+        m.heard = f32::MAX;
+    } else if m.heard > LONG_SECONDS || boss != BOSS.contains(&m.fight) && m.heard > CALMS_SECONDS {
+        (m.fight, m.heard, m.next) = (m.next.unwrap_or(next), 0.0, None);
+    } else {
+        m.heard += dt;
+    }
+    speaker.soon = m.next;
+    speaker.song = song(true, me.end, (m.hot > 0.0).then_some(m.fight));
     speaker.hum(TOWN, if indoors { 0.14 } else { 0.55 }, if indoors { 0.7 } else { 1.0 });
     let van = r.place.exits.iter().filter(|e| e.way == Way::Van).map(|e| e.at.distance(me.at)).fold(f32::MAX, f32::min);
     speaker.hum(ENGINE, (1.0 - van / 22.0).max(0.0).powi(2) * 0.5, if leaves { 1.0 + me.done * 0.6 } else { 1.0 });
@@ -446,12 +534,13 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::Declined => (S::BACK, 0.9, 1.0),
             Fx::Full | Fx::Locked | Fx::Held(_) | Fx::Useless(_) => (S::DENY, 1.0, 1.0),
             Fx::Healed | Fx::Raised => (S::HEALED, 0.8, 1.0),
+            Fx::Step(_) => (S::LEVEL, 0.9, 1.25),
             Fx::Level(_) => (S::LEVEL, 0.9, 1.0),
             Fx::Calls if me.at_exit(&r.place).is_some_and(|i| r.place.exits[i].way == Way::Sewer) => (S::CLONK, 0.8, 1.0),
             Fx::Calls => (S::HORN, 0.8, 1.0),
             Fx::Out => (S::CLONK, 1.0, 0.8),
             Fx::Dead | Fx::Falls => (S::DEAD, 1.0, 1.0),
-            Fx::Step(runs) => (S::STEP, if *runs { 0.42 } else { 0.22 }, 0.92 + (me.walked * 0.37).fract() * 0.16),
+            Fx::Foot(runs) => (S::STEP, if *runs { 0.42 } else { 0.22 }, 0.92 + (me.walked * 0.37).fract() * 0.16),
             Fx::Xp(_) | Fx::Fire(_) | Fx::Emptied => continue,
         };
         speaker.play_as(sound as usize, volume, pitch);
@@ -472,8 +561,19 @@ mod tests {
 
     #[test]
     fn the_menu_song_is_for_the_menu_and_for_who_got_out() {
-        assert_eq!(song(false, None, false), MENU_SONG);
-        assert_eq!((song(true, None, false), song(true, None, true)), (SILENCE, FIGHT_SONG));
-        assert_eq!((song(true, Some(End::Dead), false), song(true, Some(End::Out), true)), (SILENCE, MENU_SONG));
+        assert_eq!(song(false, None, None), MENU_SONG);
+        assert_eq!((song(true, None, None), song(true, None, Some(3))), (SILENCE, 3));
+        assert_eq!((song(true, Some(End::Dead), None), song(true, Some(End::Out), Some(3))), (SILENCE, MENU_SONG));
+    }
+
+    #[test]
+    fn no_fight_sounds_like_the_one_before() {
+        for list in [STREET, DEAD, BOSS] {
+            assert!(list.iter().all(|n| *n != MENU_SONG && *n < SONGS.len()));
+            for (last, dice) in list.iter().flat_map(|n| (0..20).map(move |d| (*n, d))) {
+                let next = another(list, last, dice);
+                assert!(list.contains(&next) && (next != last || list.len() == 1));
+            }
+        }
     }
 }

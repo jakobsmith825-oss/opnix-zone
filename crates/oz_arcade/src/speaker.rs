@@ -46,6 +46,8 @@ pub struct Speaker {
     /// Which of the game's songs (or [`SILENCE`]), and how much of its drums (0..1).
     pub song: usize,
     pub drive: f32,
+    /// Which song is likely to be wanted next: it is made while there is time, and then begins at once.
+    pub soon: Option<usize>,
     /// Quieter under menus.
     pub hush: bool,
     /// How far a sound carries, in metres, at half its loudness.
@@ -315,13 +317,14 @@ fn jukebox(
     }
     let (want, on) = (speaker.song, settings.get("music") > 0.0);
     if box_.songs.len() > 2 {
-        box_.songs.retain(|s, _| *s == want || playing.iter().any(|(_, p, _)| p.song == *s));
+        box_.songs.retain(|s, _| *s == want || speaker.soon == Some(*s) || playing.iter().any(|(_, p, _)| p.song == *s));
     }
     if let Some(record) = box_.records.get(&want).cloned() {
         box_.songs.entry(want).or_insert_with(|| vec![record]);
     }
     // (While it is silent there is time to make one that may be wanted at once.)
-    let next = if want == SILENCE && box_.songs.len() < 2 { (0..game().songs.len()).find(|n| !box_.songs.contains_key(n) && !box_.records.contains_key(n)).unwrap_or(want) } else { want };
+    let soon = speaker.soon.filter(|n| (want == SILENCE || box_.songs.contains_key(&want)) && !box_.records.contains_key(n));
+    let next = if let Some(n) = soon { n } else if want == SILENCE && box_.songs.len() < 2 { (0..game().songs.len()).find(|n| !box_.songs.contains_key(n) && !box_.records.contains_key(n)).unwrap_or(want) } else { want };
     if on && !box_.songs.contains_key(&next) && box_.making.is_none() && let Some(song) = box_.learnt.get(&next).or_else(|| game().songs.get(next)).copied() {
         let desk = Desk::default();
         box_.making = Some((next, desk.clone()));

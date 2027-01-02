@@ -182,11 +182,11 @@ fn ease(k: f32) -> f32 {
     k * k * (3.0 - 2.0 * k)
 }
 
-/// `stash`: how many bags of each rarity are at home now, those one brings along included.
+/// `home`: how it is there now, with the bags one brings along on the shelf already.
 #[expect(clippy::too_many_arguments, reason = "a picture of all there is")]
-pub fn draw(r: &Round, way: Way, t: f32, worn: Dress, stash: [u32; 5], easel: &mut Easel, crowd: &mut Crowd, sparks: &mut Sparks, now: f32, dt: f32) {
+pub fn draw(r: &Round, way: Way, t: f32, worn: Dress, home: &hideout::Home, easel: &mut Easel, crowd: &mut Crowd, sparks: &mut Sparks, now: f32, dt: f32) {
     if t > arrives(way) {
-        den(r, way, t - arrives(way), worn, stash, easel, crowd, sparks, now, dt);
+        den(r, way, t - arrives(way), worn, home, easel, crowd, sparks, now, dt);
     } else if way == Way::Van {
         // The same getaway as ever. Then the camera stays where it is, and the van does not.
         const STAYS: f32 = 2.7;
@@ -240,16 +240,17 @@ fn tunnel(r: &Round, t: f32, worn: Dress, easel: &mut Easel, crowd: &mut Crowd, 
 }
 
 #[expect(clippy::too_many_arguments, reason = "as the one it is a part of")]
-fn den(r: &Round, way: Way, t: f32, worn: Dress, mut stash: [u32; 5], easel: &mut Easel, crowd: &mut Crowd, sparks: &mut Sparks, now: f32, dt: f32) {
+fn den(r: &Round, way: Way, t: f32, worn: Dress, home: &hideout::Home, easel: &mut Easel, crowd: &mut Crowd, sparks: &mut Sparks, now: f32, dt: f32) {
     let on = |p: Vec3| DEN + p;
     let stows = stowing(way);
     // (What is still on one's back is not on the shelf.)
     let stowed = t > stows + STOWS_SECONDS * 0.6;
+    let mut home = *home;
     if !stowed {
-        r.me.bags.iter().for_each(|b| stash[*b as usize] = stash[*b as usize].saturating_sub(1));
+        r.me.bags.iter().for_each(|b| home.bags[*b as usize] = home.bags[*b as usize].saturating_sub(1));
     }
     let open = if way == Way::Van { ease(t / GATE_SECONDS) * (1.0 - ease((t - SHUT.0) / (SHUT.1 - SHUT.0))) } else { 0.0 };
-    hideout::draw(easel, DEN, hideout::arranged(), stash, open, now);
+    hideout::draw(easel, DEN, &hideout::arranged(&home), &home, open, now);
 
     if way == Way::Van {
         // In from the dark, and slower and slower.
@@ -302,6 +303,7 @@ mod tests {
 
     #[test]
     fn both_ways_end_at_the_shelf() {
+        let full = hideout::Home::default();
         for way in [Way::Van, Way::Sewer] {
             let (at, _) = along(path(way), inside(way, whole(way)));
             assert!(at.distance(SHELF) < 0.01, "{way:?}: {at}");
@@ -311,7 +313,7 @@ mod tests {
             // Nobody walks through the furniture, nor through the van.
             for i in 0..200 {
                 let (at, _) = along(path(way), i as f32 * 0.1);
-                assert!(hideout::FURNISHED.iter().all(|f| !f.blocks(at, 0.25)), "{way:?} at {at}");
+                assert!(hideout::arranged(&full).iter().all(|f| !f.blocks(at, 0.25)), "{way:?} at {at}");
                 assert!((at - Vec2::new(GATE.x, PARKS_Z)).abs().cmpge(Vec2::new(1.3, 2.7)).any());
             }
         }

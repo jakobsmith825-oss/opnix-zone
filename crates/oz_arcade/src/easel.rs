@@ -86,6 +86,8 @@ pub struct Sculpt {
     wet: bool,
     still: bool,
     glow: f32,
+    /// How much finer the grain of its surfaces is than on walls.
+    finer: f32,
     /// Everything added is placed in here first.
     pub at: Transform,
     /// Which bones each place goes along with, if it bends.
@@ -97,7 +99,7 @@ pub type Holders = Arc<dyn Fn(Vec3) -> [(u16, f32); 4] + Send + Sync>;
 
 impl Default for Sculpt {
     fn default() -> Self {
-        Self { solid: HashMap::new(), shine: Skin::default(), mist: Skin::default(), shown: Vec::new(), walls: Vec::new(), surface: Surface::Plain, metal: false, wet: false, still: false, glow: 0.0, at: Transform::IDENTITY, bones: None }
+        Self { solid: HashMap::new(), shine: Skin::default(), mist: Skin::default(), shown: Vec::new(), walls: Vec::new(), surface: Surface::Plain, metal: false, wet: false, still: false, glow: 0.0, finer: 1.0, at: Transform::IDENTITY, bones: None }
     }
 }
 
@@ -112,6 +114,11 @@ impl Sculpt {
     /// A new one that stands outside and never moves: all of it gets the weather of [`Easel::land`].
     pub fn still() -> Self {
         Self { still: true, ..Self::default() }
+    }
+    /// The grain of all its surfaces is this many times as fine as on a wall: for what is small and looked at closely.
+    pub fn finer(&mut self, times: f32) -> &mut Self {
+        self.finer = times.max(0.01);
+        self
     }
     /// What follows is made of this.
     pub fn of(&mut self, surface: Surface) -> &mut Self {
@@ -409,14 +416,14 @@ impl Sculpt {
     }
 
     fn meshes(self, pictures: &mut Pictures, masonry: &mut Masonry, images: &mut Assets<Image>) -> Vec<(Stuff, Mesh)> {
-        let mut out: Vec<_> = self.solid.into_iter().map(|(layer, (s, skin))| (layer, skin.mesh(s))).collect();
+        let mut out: Vec<_> = self.solid.into_iter().map(|(layer, (s, skin))| (layer, skin.mesh(s, self.finer))).collect();
         for (layer, skin) in [(SHINES, self.shine), (MIST, self.mist)] {
             if !skin.positions.is_empty() {
-                out.push((layer, skin.mesh(Surface::Plain)));
+                out.push((layer, skin.mesh(Surface::Plain, 1.0)));
             }
         }
         for (picture, shown) in self.shown {
-            let mut mesh = shown.skin.mesh(Surface::Plain);
+            let mut mesh = shown.skin.mesh(Surface::Plain, 1.0);
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, shown.uv);
             out.push((pictures.number(&picture, images) << PICTURE_BIT, mesh));
         }
@@ -437,9 +444,9 @@ impl Sculpt {
 
 impl Skin {
     /// Textures are laid on from whichever side a face looks to, in metres.
-    fn mesh(self, surface: Surface) -> Mesh {
+    fn mesh(self, surface: Surface, finer: f32) -> Mesh {
         let (mut uv, mut tangents) = (Vec::new(), Vec::new());
-        let tile = surface.tile();
+        let tile = surface.tile() / finer;
         for (p, n) in self.positions.iter().zip(&self.normals) {
             let (a, p) = (Vec3::from(*n).abs(), Vec3::from(*p));
             let (u, v, t) = if a.y > a.x && a.y > a.z { (p.x, p.z, Vec3::X) } else if a.x > a.z { (p.z, -p.y, Vec3::Z) } else { (p.x, -p.y, Vec3::X) };
@@ -670,7 +677,7 @@ pub struct Easel {
     building: Vec<Sculpt>,
     clearing: bool,
     materials: HashMap<Key, Handle<StandardMaterial>>,
-    grains: HashMap<u32, (Handle<Image>, Handle<Image>)>,
+    grains: HashMap<u32, [Handle<Image>; 3]>,
     weathered: HashMap<Key, Handle<WeatherMaterial>>,
     weather: Option<Weather>,
     noise: Option<Handle<Image>>,
@@ -694,6 +701,8 @@ pub struct Easel {
     pub fov: f32,
     /// 0..1: brightness of the picture, for fades.
     pub dim: f32,
+    /// How strong colors are, and how far light and dark are apart: 1 is as usual.
+    pub film: (f32, f32),
     /// The part of the window the world is drawn in, as shares of it: its corner and its size.
     /// None is all of it.
     pub frame: Option<Rect>,
@@ -832,8 +841,8 @@ impl Easel {
     fn prepare(&mut self, stuffs: impl Iterator<Item = Stuff>, images: &mut Assets<Image>) {
         let wanted: std::collections::BTreeSet<u32> = stuffs.filter(|s| (s & STILL_BIT != 0 || self.fine) && s & BRICK_BIT == 0).map(|s| (s % WET) | (s & STILL_BIT)).filter(|s| !self.grains.contains_key(s) && s % WET != 0 && ((s % WET) as usize) < Surface::ALL.len()).collect();
         let made: Vec<_> = std::thread::scope(|scope| wanted.into_iter().map(|s| (s, scope.spawn(move || grain(Surface::ALL[(s % WET) as usize], FINE, s & STILL_BIT != 0)))).collect::<Vec<_>>().into_iter().filter_map(|(s, t)| Some((s, t.join().ok()?))).collect());
-        for (s, (color, normal)) in made {
-            self.grains.insert(s, (images.add(color), images.add(normal)));
+        for (s, maps) in made {
+            self.grains.insert(s, maps.map(|m| images.add(m)));
         }
     }
 
@@ -849,19 +858,18 @@ impl Easel {
             self.grains
                 .entry(if still != 0 { (key.2 % WET) | STILL_BIT } else { key.2 })
                 .or_insert_with(|| {
-                    let (color, normal) = grain(*s, if still != 0 || fine { FINE } else { oz_core::texture::SIZE }, still != 0);
-                    (images.add(color), images.add(normal))
+                    grain(*s, if still != 0 || fine { FINE } else { oz_core::texture::SIZE }, still != 0).map(|m| images.add(m))
                 })
                 .clone()
         });
         let shiny = matches!(Surface::ALL.get(key.2 as usize % WET as usize), Some(Surface::Tiles | Surface::Panel | Surface::Lino | Surface::Sheet | Surface::Tread | Surface::Asphalt));
-        let base = StandardMaterial { base_color: linear(c), base_color_texture: grain.as_ref().map(|g| g.0.clone()), normal_map_texture: grain.map(|g| g.1), perceptual_roughness: if key.2 >= WET { 0.16 } else if shiny { 0.38 } else { 0.72 }, reflectance: if key.2 >= WET { 0.75 } else { 0.35 }, ..default() };
+        let base = StandardMaterial { base_color: linear(c), base_color_texture: grain.as_ref().map(|g| g[0].clone()), normal_map_texture: grain.as_ref().map(|g| g[1].clone()), metallic_roughness_texture: grain.filter(|_| fine).map(|g| g[2].clone()), perceptual_roughness: if key.2 >= WET { 0.16 } else if fine && key.2 != 0 { 0.95 } else if shiny { 0.38 } else { 0.72 }, reflectance: if key.2 >= WET { 0.75 } else { 0.35 }, ..default() };
         let mut made = match (key.0, key.2) {
             (_, MIST) => StandardMaterial { unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Add, cull_mode: None, ..default() },
             (0, SHINES) | (1, _) => StandardMaterial { base_color: linear(c), unlit: true, fog_enabled: false, ..default() },
             (2, _) => StandardMaterial { base_color: linear(c), unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Add, cull_mode: None, ..default() },
             (3, _) => StandardMaterial { metallic: 0.85, perceptual_roughness: 0.28, ..base },
-            _ if metal => StandardMaterial { cull_mode: Some(Face::Back), metallic: 0.9, perceptual_roughness: 0.30, ..base },
+            _ if metal => StandardMaterial { cull_mode: Some(Face::Back), metallic: 0.9, perceptual_roughness: if fine && key.2 != 0 { 0.42 } else { 0.30 }, ..base },
             _ => StandardMaterial { cull_mode: Some(Face::Back), ..base },
         };
         if let Some((_, image)) = picture.checked_sub(1).and_then(|i| self.pictures.0.get(i)) {
@@ -876,6 +884,8 @@ impl Easel {
     }
 }
 
+/// How much of its roughness the shiniest spot of a surface loses.
+const GLOSS: f32 = 0.80;
 /// So many texels each way for what weather has been at.
 const FINE: usize = 512;
 /// And so much lighter its colors are.
@@ -902,14 +912,17 @@ fn even(detail: &mut [[u8; 4]], size: usize) {
     }
 }
 
-/// The color and the relief of a surface.
-fn grain(s: Surface, size: usize, still: bool) -> (Image, Image) {
+/// The color of a surface, its relief, and how rough each spot of it is.
+fn grain(s: Surface, size: usize, still: bool) -> [Image; 3] {
     let mut maps = oz_core::texture::generate_at(s, size);
     if still && (s.loose() || s == Surface::Tiles) {
         even(&mut maps.detail, size);
     }
+    // (How much each spot of it shines: smooth where it is worn or wet, dull in the joints. Red is not used, green is
+    // how rough it is, blue how much of a metal.)
+    let rough: Vec<[u8; 4]> = maps.detail.iter().map(|p| [255, 255 - (p[3] as f32 * GLOSS) as u8, 255, 255]).collect();
     let opaque: Vec<[u8; 4]> = maps.detail.iter().map(|p| [p[0], p[1], p[2], 255]).collect();
-    (with_mips(opaque.into_flattened(), size, TextureFormat::Rgba8UnormSrgb), with_mips(maps.normal.into_flattened(), size, TextureFormat::Rgba8Unorm))
+    [with_mips(opaque.into_flattened(), size, TextureFormat::Rgba8UnormSrgb), with_mips(maps.normal.into_flattened(), size, TextureFormat::Rgba8Unorm), with_mips(rough.into_flattened(), size, TextureFormat::Rgba8Unorm)]
 }
 
 fn hang(commands: &mut Commands, easel: &mut Easel, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, weathers: &mut Assets<WeatherMaterial>, images: &mut Assets<Image>, old: &Query<Entity, With<Built>>) {
@@ -1183,6 +1196,7 @@ pub fn still(draw: impl FnOnce(&mut Easel), root: Entity, commands: &mut Command
 
 fn set_up(mut commands: Commands, mut easel: ResMut<Easel>) {
     easel.dim = 1.0;
+    easel.film = (1.0, 1.0);
     easel.eye = Transform::from_xyz(0.0, 2.0, 8.0);
     basics(&mut easel);
     commands.spawn((
@@ -1277,7 +1291,7 @@ fn develop(
     mut eyes: Query<(Entity, &mut Projection, &mut ColorGrading, &mut Camera), With<Eye>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut map: ResMut<DirectionalLightShadowMap>,
-    mut had: Local<Option<(bool, f32)>>,
+    mut had: Local<Option<(bool, f32, (f32, f32))>>,
 ) {
     let Ok(window) = windows.single() else { return };
     for (e, mut projection, mut grade, mut camera) in &mut eyes {
@@ -1319,10 +1333,13 @@ fn develop(
         if grade.global.exposure != light {
             grade.global.exposure = light;
         }
-        if settings.is_changed() || *had != Some((easel.corners, easel.vignette)) {
-            *had = Some((easel.corners, easel.vignette));
+        if settings.is_changed() || *had != Some((easel.corners, easel.vignette, easel.film)) {
+            *had = Some((easel.corners, easel.vignette, easel.film));
             let q = settings.pick("quality");
-            grade.global.post_saturation = 1.1 * settings.get("color");
+            grade.global.post_saturation = 1.1 * settings.get("color") * easel.film.0;
+            grade.shadows.contrast = easel.film.1;
+            grade.midtones.contrast = easel.film.1;
+            grade.highlights.contrast = easel.film.1;
             if q > 0 {
                 commands.entity(e).insert(Hdr);
             } else {

@@ -67,6 +67,9 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
   to take it away.
 - **Holster** all guns to run a fifth faster, and nearly twice as long. Fire or aim to draw.
 
+- **The camera** looks at the city at an angle, and moves back while you aim. Buildings that stand between it and you
+  fade, but what is in them you see only through doors and windows, from where you stand.
+
 ## Hideout
 
 It stands behind all pages about it, with your stash bags on its shelf, just as you see it when you come home.
@@ -94,6 +97,12 @@ It stands behind all pages about it, with your stash bags on its shelf, just as 
 - **Skills:** twelve, with five ranks each. ENCUMBRANCE is more bags, a sidearm, and at the top a second
   primary. There are not enough points for all; RESPEC gives them back.
   The game asks before it spends any.
+- **Upgrades:** six things to build in the hideout, three levels each, paid with cash. Each level does something for
+  you, and you see it standing there.
+- **Challenges:** 36 of them, and each one pays when it is done. The page shows how far you are.
+- **Special guns** have powers no other gun has. Each is the prize of one challenge, is never found, and never wears out.
+- **Modify weapons:** every rarity of sight, grip, magazine and muzzle is a make of its own, and is seen on the gun
+  wherever the gun is seen.
 - **Reset character** starts over at level 1, without stash, skills or records. It asks first.
 
 ## Buttons
@@ -134,8 +143,9 @@ The whole of it is `crash.txt` beside the save.
 
 - **Behind the menus** (`show.rs`) a looter with a plain gun holds a crossing against the infected and a gang, with the same
   rules as in a raid. Every 50 seconds it is another crossing and another gun. It is silent: there the music plays.
-- **The music** plays in the menus and the hideout, and in a raid from the moment one has got out. In the city a fight alone has music, of its own.
-  It is a recording, `music/measured_ostinato.ogg` ("Measured Ostinato", made by this fork's owner with Suno).
+- **The music** plays in the menus and the hideout, and in a raid from the moment one has got out. In the city a fight alone has music, of its own: seven songs for the
+  streets, two more for districts of the dead, one for bosses, and never the same twice in a row (`heard.rs`).
+  The song of the menus is a recording, `music/measured_ostinato.ogg` ("Measured Ostinato", made by this fork's owner with Suno).
   It is the only sound in DUFFEL that is not made by code. `Speaker::learn_record` puts a recording in the place of a song.
 
 Raise `BUILD` in `lib.rs` for every build that is given to players: the main menu and the pause menu show it.
@@ -146,6 +156,8 @@ real socket. `TUNE=1` prints how the trips went. Script words for `OZ_SCRIPT`: `
 `vankey n`, `homekeys n`, `cures n`, `doses n`, `looter 0|1 x y` (1: peaceful), `infect 0..1`, `loot n`, `den page`, `skill n rank`, `locked find`, `turns`, `mate`, `nest metres dying`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`,
 `behind 0|1 n` (right behind a house or a tower), `awning n` (under that of a shop), `onward` (to the next district at once), `gohome 0|1 seconds` (the way home by sewer or van, so far along), `rescue 0..4` (street door, hall, hostage, `3 n` room n, a shut door; seeds 1, 5 and 15 have a hostage, 6 and 12
 with the dead in the house), `cast row metres turned` (people side by side right before the camera: 0 all kinds, 1 what they do, 2 the dead, 3 how they go, 4 how they fall), `pace` (milliseconds a frame since it was last asked, in the log).
+`guns.rs` has all guns and what is put on them, cut from outlines; `PICTURES=dir cargo test -p duffel --lib everything_has_a_picture` writes their pictures.
+`insides.rs` has what one sees of rooms from outside, `goals.rs` the upgrades and challenges.
 `looks.rs` has what people are made of: clothes that are one skin over bones, heads, hair, hats and hands. `people.rs` moves them: each `Stance` is a `Posture`, and steps follow from how
 far somebody really went, so nothing of it is sent over the net. `job.rs` has the jobs, `quarter.rs` what each kind of district is made of (add one to `ALL` and give it all its values), `wheel.rs` the wheel, `ride.rs` the cutscene between districts, `home.rs` the two ways home, `hideout.rs` the hideout (all its
 furniture is the list `FURNISHED`), `house.rs` the house: it stands on
