@@ -48,14 +48,15 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 25;
+/// Only the same builds play together: what they tell each other changes from one to the next.
+pub const BUILD: u16 = 26;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
     id: "duffel",
     tagline: "GO IN. FILL THE BAG. GET OUT",
     port: 27_683,
-    version: 9,
+    version: BUILD,
     endless: false,
     most: 4,
     accent: Vec3::new(1.0, 0.72, 0.25),

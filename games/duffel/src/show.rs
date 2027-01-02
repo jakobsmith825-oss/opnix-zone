@@ -117,6 +117,7 @@ fn corner(place: &Place, rng: &mut Rng) -> Option<Vec2> {
 
 /// Goes on for as long as nobody plays.
 pub fn run(mut round: ResMut<Round>, room: Res<Room>, time: Res<Time>) {
+    oz_arcade::crash::doing("IN THE MENUS".into());
     step(&mut round, room.me, time.delta_secs().min(0.05));
 }
 

@@ -18,7 +18,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 const ROAD_SECONDS: f32 = 4.8;
 const LADDER_SECONDS: f32 = 2.9;
 const TUNNEL_SECONDS: f32 = 4.4;
-const DEN_SECONDS: f32 = 9.2;
+const DEN_SECONDS: f32 = 10.0;
 /// From here on it can be skipped.
 pub const SKIP_AFTER_SECONDS: f32 = 0.8;
 const FADE_SECONDS: f32 = 0.35;

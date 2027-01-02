@@ -17,6 +17,7 @@ use crate::{
     walker::{Autopilot, Busy, Drive, End, Fx, Hands, Pose, State, Walker},
     wheel::{self, Turn, Wheel},
 };
+use std::collections::HashMap;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use oz_arcade::{controls::Menu, prelude::*};
 
@@ -113,6 +114,9 @@ pub struct Round {
     pub sent_now: usize,
     /// What is played behind the menus.
     pub show: Option<crate::show::Show>,
+    /// The host: how everybody else was seen last, and whose things lie in the street because they were gone.
+    seen: HashMap<u8, Pose>,
+    emptied: Vec<u8>,
     /// Seconds since this player's end, and since everybody's.
     pub after: f32,
     over: f32,
@@ -131,7 +135,7 @@ impl Round {
         let place = Place::new(TITLE_SEED);
         Self {
             no: 0, city: City::new(&place, 1, false, TITLE_SEED, 1), newest: None, known: false, me: Walker::new(&place, kit, 0, 0), place, others: Vec::new(), shots: Vec::new(), fx: Vec::new(), news: Vec::new(), landed: Vec::new(),
-            bot: None, seed: None, map: false, wheel: None, cursor: Vec2::ZERO, rode: 0.0, rode_before: 0.0, home_before: 0.0, here: 0.0, on_road: false, sent_now: 0, show: None, after: 0.0, over: 0.0, last: None,
+            bot: None, seed: None, map: false, wheel: None, cursor: Vec2::ZERO, rode: 0.0, rode_before: 0.0, home_before: 0.0, here: 0.0, on_road: false, sent_now: 0, show: None, seen: HashMap::new(), emptied: Vec::new(), after: 0.0, over: 0.0, last: None,
         }
     }
     /// Whether what is looked at is in the house: then one looks out of somebody's eyes.
@@ -141,6 +145,29 @@ impl Round {
     /// Where that is on a map: whoever is in the house is at its door in the street.
     pub fn on_map(&self, at: Vec2) -> Vec2 {
         if self.place.in_house(at) { self.city.job.sites[STREET_DOOR] } else { at }
+    }
+    /// The host looks who is gone without having got out or died: what they had is there for the others.
+    fn miss(&mut self, room: &mut Room) {
+        let here: Vec<u8> = room.here().collect();
+        self.emptied.retain(|id| {
+            let back = here.contains(id);
+            if back {
+                room.tell(&News::Emptied(*id));
+            }
+            !back
+        });
+        let gone: Vec<u8> = self.seen.keys().copied().filter(|id| !here.contains(id)).collect();
+        for (id, pose) in gone.into_iter().filter_map(|id| Some((id, self.seen.remove(&id)?))) {
+            if pose.load != default() {
+                self.city.abandon(&self.place, &pose);
+                self.emptied.push(id);
+                room.tell(&News::Left(id, pose.at));
+            }
+        }
+        // (On the road nobody is anywhere yet.)
+        if self.city.ride <= 0.0 {
+            self.seen.extend(self.others.iter().copied());
+        }
     }
     /// Whom one looks at: oneself, or after that a friend who is still in there.
     pub fn watched(&self) -> (Vec2, Option<u8>) {
@@ -170,6 +197,8 @@ impl Round {
             self.me = Walker::new(&self.place, kit, me, start);
             self.me.depth = depth;
         }
+        // (What a robot had in mind was somewhere in the district before.)
+        self.bot = self.bot.take().map(|_| default());
         self.shots.clear();
         (self.map, self.here) = (false, 0.0);
         self.known = true;
@@ -311,6 +340,8 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_micros() as u64);
         (r.no, r.after, r.over, r.newest, r.last, r.map, r.wheel) = (room.round(), 0.0, 0.0, None, None, false, None);
         r.others.clear();
+        r.seen.clear();
+        r.emptied.clear();
         r.known = false;
         if room.hosting() {
             r.enter(&mut kit, &mut profile, room.me, (r.seed.unwrap_or(seed), 1), rules.free, room.here().count());
@@ -382,6 +413,7 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
 
     // The city.
     if room.hosting() {
+        r.miss(&mut room);
         let dids = room.hear::<Did>();
         let mut players = r.others.clone();
         players.push((room.me, r.me.pose()));
@@ -394,11 +426,14 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
             r.enter(&mut kit, &mut profile, room.me, next, r.city.free, players.len());
             room.pose(&r.me.pose());
             players.retain(|(id, _)| *id == room.me);
+            r.seen.clear();
         }
         room.publish(|| r.city.told(&players));
     } else if let Some(newest) = &r.newest {
         r.city.follow(newest, dt);
     }
+
+    oz_arcade::crash::doing(format!("DISTRICT {} OF CITY {}, {:?}, {} PEOPLE, {} THINGS ON THE GROUND, {} SHOTS{}{}", r.city.depth, r.city.seed, r.me.state, r.city.bodies.len(), r.city.drops.len(), r.shots.len(), if r.city.ride > 0.0 { ", ON THE ROAD" } else { "" }, if r.me.home.is_some() { ", GOING HOME" } else { "" }));
 
     r.rode_before = r.rode;
     r.rode = if r.city.ride > 0.0 { RIDE_SECONDS - r.city.ride } else { 0.0 };
@@ -569,6 +604,38 @@ mod tests {
             assert_eq!(w.resource::<Kit>().bags[4] as usize, gold);
             assert!(w.resource::<Kit>().bags[2] >= 2 && w.resource::<Profile>().get("homes") == 1);
         }
+    }
+
+    /// Who closes the game leaves all they had for the others; who comes back does not have it twice.
+    #[test]
+    fn who_is_gone_leaves_everything_there() {
+        use crate::{city::Loot, items::Rarity};
+        let mut pair = Pair::new(&crate::GAME, dress);
+        for w in [&mut pair.host, &mut pair.guest] {
+            w.resource_mut::<Round>().bot = None;
+        }
+        pair.until(300, frame, |p| p.host.resource::<Round>().others.len() == 1 && p.host.resource::<Round>().city.ride <= 0.0 && p.guest.resource::<Round>().known);
+        {
+            let mut r = pair.guest.resource_mut::<Round>();
+            (r.me.keys, r.me.medkits, r.me.bandages, r.me.cures, r.me.doses, r.me.health) = (2, 1, 0, 1, 1, 1e6);
+            r.me.bags = vec![Rarity::Exotic, Rarity::Common];
+        }
+        pair.host.resource_mut::<Round>().me.health = 1e6;
+        let at = pair.guest.resource::<Round>().me.at;
+        pair.until(300, frame, |p| p.host.resource::<Round>().others[0].1.load.loot().len() == 7);
+        let before = pair.host.resource::<Round>().city.drops.len();
+        let (token, port) = (pair.guest.resource::<Settings>().token, pair.host.resource::<Room>().port().unwrap());
+        pair.guest.resource_mut::<Room>().leave();
+        pair.until(300, frame, |p| p.host.resource::<Round>().city.drops.len() >= before + 7);
+        let r = pair.host.resource::<Round>();
+        let near = |loot: Loot| r.city.drops.iter().filter(|d| d.loot == loot && d.at.distance(at) < 6.0).count();
+        assert!(near(Loot::Bag(Rarity::Exotic)) == 1 && near(Loot::Key) >= 2 && near(Loot::Cure) >= 1 && near(Loot::Dose) >= 1 && near(Loot::Medkit) >= 1);
+        // The same one again, whose game still has all of it.
+        assert_eq!(pair.guest.resource::<Settings>().token, token);
+        pair.guest.resource_scope(|w, mut room: Mut<Room>| room.join(&format!("127.0.0.1:{port}"), &mut w.resource_mut::<Settings>()));
+        pair.until(600, frame, |p| p.guest.resource::<Round>().me.bags.is_empty() && p.guest.resource::<Round>().me.keys == 0);
+        (0..30).for_each(|_| pair.until(5, frame, |_| true));
+        assert!(pair.host.resource::<Round>().city.drops.len() <= before + 8, "it lies there twice");
     }
 
     /// Whole trips by themselves, over and over: most get somewhere, and none breaks anything.
@@ -1369,7 +1436,7 @@ mod tests {
         kit.skills = std::array::from_fn(|_| rng.below(6) as u8);
         let (seed, depth) = (n * 7 + 1, 1 + (n % 11) as u32);
         let place = Place::of(seed, depth > 1);
-        let mut a = Alone { city: City::new(&place, 1, n % 5 == 0, seed, depth), me: Walker::new(&place, &kit, 0, 0), place, heard: Vec::new(), quiet: false };
+        let mut a = Alone { city: City::new(&place, 1, n.is_multiple_of(5), seed, depth), me: Walker::new(&place, &kit, 0, 0), place, heard: Vec::new(), quiet: false };
         let mut h = Hands::default();
         for step in 0..2500 {
             let some = |rng: &mut Rng, k: f32| rng.chance(k);
@@ -1396,7 +1463,7 @@ mod tests {
                 a.me.bags = (0..rng.below(5)).map(|_| Rarity::of(rng.below(5))).collect();
                 a.me.infection = rng.range(0.0, 1.0);
             }
-            a.go(h.clone());
+            a.go(h);
             if a.me.end.is_some() || matches!(a.me.state, State::Turned) && rng.chance(0.02) {
                 // (Another one comes, into the same city.)
                 a.me = Walker::new(&a.place, &kit, 0, 0);

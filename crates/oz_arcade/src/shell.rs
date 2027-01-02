@@ -3,6 +3,7 @@
 
 use crate::{
     clipboard,
+    crash,
     controls::{COMMON, Do, Menu},
     face::Faces,
     game::game,
@@ -59,6 +60,8 @@ pub enum Act {
     Found(usize),
     LookAround,
     Copy,
+    /// Why the game stopped by itself the last time.
+    Report,
     Begin,
     Ready,
     Leave,
@@ -223,6 +226,10 @@ fn compose(world: &World, page: Page) -> View<Act> {
             (v.title, v.sub, v.logo, v.clear) = (g.title.into(), g.tagline.into(), true, true);
             v.items = vec![it("PLAY", Act::Alone), it("PLAY WITH FRIENDS", Act::Go(Page::Online))];
             v.items.extend(g.extras.iter().map(|(s, a)| it(s, *a)));
+            // (Not beside QUIT, which would be under the same finger once this is gone.)
+            if crash::crashed() {
+                v.items.push(it("COPY CRASH REPORT", Act::Report));
+            }
             v.items.extend([it("HOW TO PLAY", Act::Go(Page::HowTo)), it("SETTINGS", Act::Go(Page::Settings(0))), it(oz_shell::quit_label(), Act::Quit)]);
             foot.pop();
         }
@@ -447,6 +454,13 @@ fn act(world: &mut World, what: Act, by: i32) {
                     Act::Copy => {
                         if let Some(code) = room.code().map(String::from) {
                             shell.say(if clipboard::copy(&code) { "COPIED. SEND IT TO A FRIEND" } else { "COULD NOT COPY IT HERE" });
+                        }
+                    }
+                    Act::Report if once => {
+                        let copied = crash::report().is_some_and(|r| clipboard::copy(&r));
+                        shell.say(if copied { "COPIED. PASTE IT TO WHOEVER MADE THE GAME" } else { "COULD NOT COPY IT. IT IS IN CRASH.TXT BESIDE THE SAVE" });
+                        if copied {
+                            crash::told();
                         }
                     }
                     Act::Begin if once => room.start(START_IN),

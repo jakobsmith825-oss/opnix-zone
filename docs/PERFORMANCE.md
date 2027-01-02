@@ -198,6 +198,15 @@ trousers are three skins over fifteen bones instead of seventeen loose pieces. W
 and 18.7 ms instead of 16.7 and 16.4 with the software renderer: a tenth more, for twelve. Fingers, eyes and fine faces are
 only there within nine metres of the camera; coarser clothes for far away would be the next thing to try.
 
+**What is not on the screen still costs, and is still held** (DUFFEL). With a room of its own on the screen (hideout, tunnel,
+van ride) the whole city behind it was drawn as well: `Easel::elsewhere` hides it, and a frame in the tunnel took 48 ms instead
+of 1262 with the software renderer. Meshes of an easel are gone from memory once the graphics card has them, and graphics
+memory is asked for in small pieces (`app::sparing`): after ten districts two players' programs held 3.4 GB each where the
+host had held 5.4 after twelve, with the software renderer, which counts the card's memory too.
+
+**The engine ends the program at the first graphics error of any kind, without a word.** `oz_arcade::crash` bears the small
+ones, lowers QUALITY when the card's memory is full, and writes all of it down.
+
 **Be sure which program is measured.** `packaging/build-appimage.sh` does not leave its program in `release/`: what lay there was
 the old one, and two runs of the same thing looked like a fine result. Compare the pictures of both runs as well.
 

@@ -666,10 +666,11 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
                 sparks.burst(up(*at, 1.2), CURE, 24, 5.0);
             }
             News::Opened { spot, loot: Loot::Bag(rarity), .. } => {
-                let at = place.spots[*spot as usize].at;
+                // (It may be from the district one has just left, which had other containers.)
+                let Some(at) = place.spots.get(*spot as usize).map(|s| s.at) else { continue };
                 sparks.hoop(up(at, 0.5), Vec3::Y, rarity.color() * 1.5, 1.6, 0.5);
             }
-            News::Gone(at) => sparks.puff(up(*at, 0.8), Vec3::splat(0.1), 8, 0.8),
+            News::Gone(at) | News::Left(_, at) => sparks.puff(up(*at, 0.8), Vec3::splat(0.1), 8, 0.8),
             _ => {}
         }
     }

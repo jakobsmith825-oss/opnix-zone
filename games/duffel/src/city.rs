@@ -354,6 +354,10 @@ pub enum News {
     Step,
     Done(Vec2),
     Alarm,
+    /// A player is gone from the game, and what they had lies there.
+    Left(u8, Vec2),
+    /// They are back, without it.
+    Emptied(u8),
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1265,6 +1269,13 @@ impl City {
         }
     }
 
+    /// A player is suddenly gone: all they had lies where they stood.
+    pub fn abandon(&mut self, place: &Place, pose: &Pose) {
+        let mut rng = self.host.rng.take().unwrap_or_else(|| Rng::new(self.seed));
+        let at = place.stand_near(pose.at, 2.0, &mut rng).unwrap_or(pose.at);
+        self.lay(place, at, &pose.load.loot(), &mut rng);
+        self.host.rng = Some(rng);
+    }
     fn lay(&mut self, place: &Place, at: Vec2, loot: &[Loot], rng: &mut Rng) {
         for loot in loot.iter().filter(|l| **l != Loot::Nothing) {
             self.host.next = self.host.next.wrapping_add(1);

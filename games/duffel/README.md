@@ -124,6 +124,11 @@ All of them can be changed under SETTINGS.
 
 PLAY WITH FRIENDS: up to four in one city, as friends or everyone for themselves (the host chooses).
 One machine keeps the city; the others learn its seed and build the same.
+Everybody needs the same build: with another one the room says so. Whoever closes the game or loses the line for good
+leaves their stash bags, keys and medicine where they stood, and does not have them any more when they come back.
+
+If the game stops by itself, the main menu offers **COPY CRASH REPORT** at the next start: paste it to whoever works on it.
+The whole of it is `crash.txt` beside the save.
 
 ## For whoever works on it
 

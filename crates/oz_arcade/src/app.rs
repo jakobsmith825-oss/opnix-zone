@@ -1,7 +1,7 @@
 //! Puts a game together and runs it.
 
 use crate::{
-    controls, easel, face,
+    controls, crash, easel, face,
     game::{Game, game, install},
     hud::{At, Hud, HudPlugin},
     room::{self, Room},
@@ -13,7 +13,9 @@ use crate::{
     ui,
 };
 use bevy::{
+    log::LogPlugin,
     prelude::*,
+    render::{RenderPlugin, settings::{MemoryHints, WgpuSettings}},
     window::{CursorGrabMode, CursorOptions, Monitor, PresentMode, PrimaryMonitor, PrimaryWindow, WindowMode, WindowResolution},
 };
 
@@ -49,6 +51,7 @@ pub fn furnish(app: &mut App) {
 pub fn run(game: &'static Game, plugin: impl FnOnce(&mut App)) {
     install(game);
     crate::save::KEEPING.store(true, std::sync::atomic::Ordering::Relaxed);
+    crash::begin();
     let settings = Settings::load();
     let size = std::env::var("OZ_SIZE").ok().and_then(|s| {
         let (w, h) = s.split_once('x')?;
@@ -60,7 +63,9 @@ pub fn run(game: &'static Game, plugin: impl FnOnce(&mut App)) {
     }
     (pane.mode, pane.present_mode) = (mode(&settings), present(&settings));
     let mut app = App::new();
-    app.add_plugins(oz_shell::frame::plugins(pane, default())).add_plugins(oz_shell::ShellPlugin);
+    let log = LogPlugin { custom_layer: crash::layer, ..default() };
+    app.add_plugins(oz_shell::frame::plugins(pane, log).set(sparing())).add_plugins(oz_shell::ShellPlugin);
+    crash::install(&mut app);
     face::install(&mut app);
     furnish(&mut app);
     app.add_plugins((easel::EaselPlugin, SparksPlugin, HudPlugin, SpeakerPlugin))
@@ -72,7 +77,14 @@ pub fn run(game: &'static Game, plugin: impl FnOnce(&mut App)) {
         .add_systems(Last, keep.run_if(on_message::<AppExit>.or_else(on_message::<oz_shell::Leave>)));
     plugin(&mut app);
     script::install(&mut app);
-    app.run();
+    if app.run().is_success() {
+        crash::end();
+    }
+}
+
+/// Graphics memory is asked for in small pieces: much of it stays empty otherwise, and not everybody has much.
+fn sparing() -> RenderPlugin {
+    RenderPlugin { render_creation: WgpuSettings { memory_hints: MemoryHints::MemoryUsage, ..default() }.into(), ..default() }
 }
 
 fn keep(settings: Res<Settings>, profile: Res<Profile>) {

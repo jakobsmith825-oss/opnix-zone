@@ -243,6 +243,45 @@ pub fn shake(
 ```
 
 
+## `oz_arcade::crash`
+
+What is written down while a game runs, so that when it stops by itself the next start can say why.
+
+`log.txt` beside the save: which build, which graphics card, every error, and every few seconds how it is
+doing. A run that ended as it should says so in its last line. If it does not, the file is kept as
+`crash.txt` and the main menu offers to copy it.
+
+```rust
+pub fn write(text: &str)
+```
+
+One line for the log. Safe from anywhere, also while the program falls over.
+
+```rust
+pub fn doing(words: String)
+```
+
+What the game is doing right now (which level, how many of what), for the next line about how it goes.
+
+```rust
+pub fn crashed() -> bool
+```
+
+Whether the run before stopped by itself and its report was not copied yet.
+
+```rust
+pub fn report() -> Option<String>
+```
+
+The report of that run, short enough for a message, for whoever can mend it.
+
+```rust
+pub fn told()
+```
+
+It was copied: the menu need not offer it again.
+
+
 ## `oz_arcade::easel`
 
 Drawing by asking. Games build shapes once ([`Sculpt`]), then say each frame what stands
@@ -397,6 +436,9 @@ pub struct Easel {
     pub gloom: f32,
     /// What is put down from now on throws no shadow: what somebody holds before their own eyes.
     pub airy: bool,
+    /// The camera is somewhere else: nothing that was built is seen. Far away is not enough, for all that lies
+    /// in the direction somebody looks is drawn, however small.
+    pub elsewhere: bool,
     // and private fields
 }
 ```
@@ -1072,6 +1114,8 @@ pub enum Act {
     Found(usize),
     LookAround,
     Copy,
+    /// Why the game stopped by itself the last time.
+    Report,
     Begin,
     Ready,
     Leave,
@@ -1562,10 +1606,14 @@ pub struct Pack<A> {
     pub empty: String,
     /// What one has on, in groups; the first of each is the large one.
     pub belt: Vec<Vec<Item<A>>>,
+    /// Keeps the middle of the picture free, for something that stands there: fewer rows, and all of it low.
+    pub stage: bool,
 }
 ```
 
 What such a page has besides its things.
+
+* `pub fn rows(&self) -> usize` - So many rows are in sight.
 
 ```rust
 pub const ACROSS: usize = 9;
@@ -1584,7 +1632,13 @@ pub const LARGE: &str = "/large";
 What [`Item::picture`] is called where it is shown large.
 
 ```rust
-pub fn first(was: usize, cursor: usize, count: usize, loose: bool) -> usize
+pub fn first(
+    was: usize,
+    cursor: usize,
+    count: usize,
+    rows: usize,
+    loose: bool,
+) -> usize
 ```
 
 The first thing to show: a whole row. Keys keep the cursor in sight; the mouse moves it only with the wheel.

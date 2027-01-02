@@ -140,6 +140,8 @@ pub struct Pose {
     pub luck: f32,
     /// Has a van key.
     pub key: bool,
+    /// What lies there if they are suddenly gone.
+    pub load: Load,
     /// How good they are at each lock.
     pub locks: [u8; 3],
     /// All guns are put away.
@@ -152,6 +154,20 @@ pub struct Pose {
     pub light: bool,
     /// Got out, and is still on the way home.
     pub rides: bool,
+}
+
+/// What somebody carries that is worth picking up: bags of each rarity, and so many of each [`Extra`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Load {
+    bags: [u8; 5],
+    extras: [u8; Extra::ALL.len()],
+}
+impl Load {
+    /// Each thing by itself, the best first.
+    pub fn loot(&self) -> Vec<Loot> {
+        let bags = Rarity::ALL.into_iter().rev().flat_map(|r| (0..self.bags[r as usize]).map(move |_| Loot::Bag(r)));
+        bags.chain(Extra::ALL.into_iter().flat_map(|e| (0..self.extras[e as usize]).map(move |_| e.loot()))).collect()
+    }
 }
 
 /// What a player has to say yes to before it happens.
@@ -225,6 +241,8 @@ pub enum Fx {
     Draw,
     /// Put all guns away.
     Holsters,
+    /// Back after a broken line, without what one had.
+    Emptied,
     Hurt { amount: f32, from: Vec2 },
     /// One's own shot hit somebody; and killed them.
     Struck(bool),
@@ -484,8 +502,18 @@ impl Walker {
     fn arm(&self) -> Arm {
         self.held().map_or(Arm::plain(PISTOL), |h| h.arm)
     }
+    /// All they have on them that others could use.
+    pub fn load(&self) -> Load {
+        // (Who is gone has laid down already what they had.)
+        if self.state == State::Gone {
+            return default();
+        }
+        let mut load = Load { bags: [0; 5], extras: Extra::ALL.map(|e| self.has(e)) };
+        self.bags.iter().for_each(|b| load.bags[*b as usize] += 1);
+        load
+    }
     pub fn pose(&self) -> Pose {
-        Pose { at: self.at, yaw: self.yaw(), walked: self.walked, arm: self.arm(), state: self.state, busy: self.busy, health: self.health / self.perks.health, bags: self.bags.len() as u8, luck: self.perks.luck, key: self.keys > 0, infection: self.infection, locks: self.perks.locks, empty: self.holstered, waypoint: self.waypoint, light: self.light, rides: self.rides() }
+        Pose { load: self.load(), at: self.at, yaw: self.yaw(), walked: self.walked, arm: self.arm(), state: self.state, busy: self.busy, health: self.health / self.perks.health, bags: self.bags.len() as u8, luck: self.perks.luck, key: self.keys > 0, infection: self.infection, locks: self.perks.locks, empty: self.holstered, waypoint: self.waypoint, light: self.light, rides: self.rides() }
     }
     /// Whether the way home is still to be seen.
     pub fn rides(&self) -> bool {
@@ -1156,6 +1184,13 @@ impl Walker {
             News::Eased(id, small) if *id == self.id && self.state == State::Up => {
                 self.infection = if *small && self.infection - DOSE > 0.01 { self.infection - DOSE } else { 0.0 };
                 fx.push(if self.infection > 0.0 { Fx::Eased } else { Fx::Cleansed });
+            }
+            // (The line was broken for too long: others may have it all by now.)
+            News::Emptied(id) if *id == self.id && self.state != State::Gone => {
+                self.bags.clear();
+                (self.picked, self.marked) = (None, None);
+                Extra::ALL.into_iter().for_each(|e| *self.count(e) = 0);
+                fx.push(Fx::Emptied);
             }
             News::Nest(_, 0) if self.state != State::Gone => {
                 let xp = self.gain(NESTS_XP);

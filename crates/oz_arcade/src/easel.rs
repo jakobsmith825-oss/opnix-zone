@@ -830,7 +830,7 @@ impl Easel {
 
     /// The pictures of these surfaces, made side by side: each takes a moment.
     fn prepare(&mut self, stuffs: impl Iterator<Item = Stuff>, images: &mut Assets<Image>) {
-        let wanted: std::collections::BTreeSet<u32> = stuffs.filter(|s| (s & STILL_BIT != 0 || self.fine) && s & BRICK_BIT == 0).map(|s| s % WET | s & STILL_BIT).filter(|s| !self.grains.contains_key(s) && s % WET != 0 && ((s % WET) as usize) < Surface::ALL.len()).collect();
+        let wanted: std::collections::BTreeSet<u32> = stuffs.filter(|s| (s & STILL_BIT != 0 || self.fine) && s & BRICK_BIT == 0).map(|s| (s % WET) | (s & STILL_BIT)).filter(|s| !self.grains.contains_key(s) && s % WET != 0 && ((s % WET) as usize) < Surface::ALL.len()).collect();
         let made: Vec<_> = std::thread::scope(|scope| wanted.into_iter().map(|s| (s, scope.spawn(move || grain(Surface::ALL[(s % WET) as usize], FINE, s & STILL_BIT != 0)))).collect::<Vec<_>>().into_iter().filter_map(|(s, t)| Some((s, t.join().ok()?))).collect());
         for (s, (color, normal)) in made {
             self.grains.insert(s, (images.add(color), images.add(normal)));
@@ -847,7 +847,7 @@ impl Easel {
         let (metal, key) = (key.2 & METAL_BIT != 0, (key.0, key.1, key.2 & !METAL_BIT));
         let grain = Surface::ALL.get(key.2 as usize % WET as usize).filter(|s| **s != Surface::Plain).map(|s| {
             self.grains
-                .entry(if still != 0 { key.2 % WET | STILL_BIT } else { key.2 })
+                .entry(if still != 0 { (key.2 % WET) | STILL_BIT } else { key.2 })
                 .or_insert_with(|| {
                     let (color, normal) = grain(*s, if still != 0 || fine { FINE } else { oz_core::texture::SIZE }, still != 0);
                     (images.add(color), images.add(normal))

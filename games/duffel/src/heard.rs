@@ -442,7 +442,7 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::Out => (S::CLONK, 1.0, 0.8),
             Fx::Dead | Fx::Falls => (S::DEAD, 1.0, 1.0),
             Fx::Step(runs) => (S::STEP, if *runs { 0.42 } else { 0.22 }, 0.92 + (me.walked * 0.37).fract() * 0.16),
-            Fx::Xp(_) | Fx::Fire(_) => continue,
+            Fx::Xp(_) | Fx::Fire(_) | Fx::Emptied => continue,
         };
         speaker.play_as(sound as usize, volume, pitch);
     }

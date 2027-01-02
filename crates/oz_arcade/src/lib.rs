@@ -23,6 +23,7 @@ pub mod app;
 pub mod bricks;
 pub mod clipboard;
 pub mod controls;
+pub mod crash;
 pub mod easel;
 pub mod face;
 pub mod film;
