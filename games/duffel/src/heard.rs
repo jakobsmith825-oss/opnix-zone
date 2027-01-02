@@ -9,11 +9,12 @@ use crate::{
     round::Round,
     scene::Scene,
     shots::{Fire, Hit, Who},
-    walker::{Busy, Fx, State},
+    walker::{End, Busy, Fx, State},
 };
 use oz_arcade::{
     controls::Shakes,
     prelude::*,
+    speaker::SILENCE,
     song::{Beat, DORIAN, Lead, PHRYGIAN, PLAIN, Pad, Song},
 };
 use std::f32::consts::{PI, TAU};
@@ -178,11 +179,21 @@ pub static HUMS: &[Noise] = &[
 
 /// What is heard in the menus: a recording the maker of this game brought along.
 pub(crate) static MENU_RECORD: &[u8] = include_bytes!("../music/measured_ostinato.ogg");
-/// It plays all through the game, and only gives way to the other one in a fight.
+/// Only there, and for whoever gets out with what they have: in the city there is music in a fight alone.
 const MENU_SONG: usize = 0;
 const FIGHT_SONG: usize = 1;
 /// A fight is over when there was none for so long.
 const CALMS_SECONDS: f32 = 7.0;
+
+/// What is played now: in a raid or not, how one's own ended, and whether there is a fight.
+fn song(raid: bool, end: Option<End>, fight: bool) -> usize {
+    match end {
+        _ if !raid => MENU_SONG,
+        Some(End::Out) => MENU_SONG,
+        _ if fight => FIGHT_SONG,
+        _ => SILENCE,
+    }
+}
 
 /// The one song that is not made here.
 pub fn records(mut speaker: ResMut<Speaker>) {
@@ -247,13 +258,14 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
         speaker.play(match best { Rarity::Common | Rarity::Uncommon => S::COMMON, Rarity::Rare => S::FINE, _ => S::GOLD } as usize);
         shakes.0.push((0.2 + 0.18 * best as u8 as f32, 0.25));
     }
-    (speaker.song, speaker.drive) = (MENU_SONG, 0.35);
+    (speaker.song, speaker.drive) = (song(room.playing(), me.end, false), 1.0);
     if !room.playing() {
         // (Behind brick, when the hideout is shown.)
         speaker.hum(TOWN, if scene.homeward { 0.10 } else { 0.25 }, if scene.homeward { 0.7 } else { 1.0 });
         return;
     }
     if r.city.ride > 0.0 {
+        m.hot = 0.0;
         speaker.hum(ENGINE, ride::engine(r.rode) * 0.9, 1.0 + 0.9 * ride::engine(r.rode));
         for cue in ride::cues(r.rode_before, r.rode) {
             let (sound, volume, rumble) = match cue {
@@ -293,9 +305,7 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
     let fought = r.city.bodies.iter().any(|b| b.mood == Mood::Fights && b.at.distance(me.at) < 26.0);
     let leaves = me.busy == Busy::Leave;
     m.hot = if fought { CALMS_SECONDS } else { (m.hot - dt).max(0.0) };
-    if m.hot > 0.0 {
-        (speaker.song, speaker.drive) = (FIGHT_SONG, 1.0);
-    }
+    speaker.song = song(true, me.end, m.hot > 0.0);
     speaker.hum(TOWN, if indoors { 0.14 } else { 0.55 }, if indoors { 0.7 } else { 1.0 });
     let van = r.place.exits.iter().filter(|e| e.way == Way::Van).map(|e| e.at.distance(me.at)).fold(f32::MAX, f32::min);
     speaker.hum(ENGINE, (1.0 - van / 22.0).max(0.0).powi(2) * 0.5, if leaves { 1.0 + me.done * 0.6 } else { 1.0 });
@@ -453,5 +463,17 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
     // Hands in a drawer.
     if matches!(me.busy, Busy::Search(_)) && (me.done * 6.0).fract() < dt * 3.0 {
         speaker.play_as(S::RUSTLE as usize, 0.5, 0.9 + me.done * 0.3);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_song_is_for_the_menu_and_for_who_got_out() {
+        assert_eq!(song(false, None, false), MENU_SONG);
+        assert_eq!((song(true, None, false), song(true, None, true)), (SILENCE, FIGHT_SONG));
+        assert_eq!((song(true, Some(End::Dead), false), song(true, Some(End::Out), true)), (SILENCE, MENU_SONG));
     }
 }

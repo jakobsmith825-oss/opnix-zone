@@ -134,7 +134,7 @@ The whole of it is `crash.txt` beside the save.
 
 - **Behind the menus** (`show.rs`) a looter with a plain gun holds a crossing against the infected and a gang, with the same
   rules as in a raid. Every 50 seconds it is another crossing and another gun. It is silent: there the music plays.
-- **The music** plays from the menu on through raids, the ways home and the hideout; only a fight has music of its own, and after it the first goes on from where it was.
+- **The music** plays in the menus and the hideout, and in a raid from the moment one has got out. In the city a fight alone has music, of its own.
   It is a recording, `music/measured_ostinato.ogg` ("Measured Ostinato", made by this fork's owner with Suno).
   It is the only sound in DUFFEL that is not made by code. `Speaker::learn_record` puts a recording in the place of a song.
 

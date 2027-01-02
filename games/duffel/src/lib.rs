@@ -49,7 +49,7 @@ const fn key(k: KeyCode) -> Option<Bind> {
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
 /// Only the same builds play together: what they tell each other changes from one to the next.
-pub const BUILD: u16 = 26;
+pub const BUILD: u16 = 27;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",

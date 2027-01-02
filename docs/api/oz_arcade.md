@@ -1543,8 +1543,14 @@ pub const TRIALS: usize = 2;
 So many things can be tried out beside each other: a song, and the note one adds to it.
 
 ```rust
+pub const SILENCE: usize = usize::MAX;
+```
+
+For [`Speaker::song`]: no music now.
+
+```rust
 pub struct Speaker {
-    /// Which of the game's songs, and how much of its drums (0..1).
+    /// Which of the game's songs (or [`SILENCE`]), and how much of its drums (0..1).
     pub song: usize,
     pub drive: f32,
     /// Quieter under menus.

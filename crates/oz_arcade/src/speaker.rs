@@ -31,6 +31,9 @@ pub struct Trial {
 /// So many things can be tried out beside each other: a song, and the note one adds to it.
 pub const TRIALS: usize = 2;
 
+/// For [`Speaker::song`]: no music now.
+pub const SILENCE: usize = usize::MAX;
+
 #[derive(Resource, Default)]
 pub struct Speaker {
     /// What is to be tried out next in each place; `Some(None)` ends what is there.
@@ -40,7 +43,7 @@ pub struct Speaker {
     lost: bool,
     queue: Vec<Ask>,
     hums: Vec<(f32, f32)>,
-    /// Which of the game's songs, and how much of its drums (0..1).
+    /// Which of the game's songs (or [`SILENCE`]), and how much of its drums (0..1).
     pub song: usize,
     pub drive: f32,
     /// Quieter under menus.
@@ -317,9 +320,11 @@ fn jukebox(
     if let Some(record) = box_.records.get(&want).cloned() {
         box_.songs.entry(want).or_insert_with(|| vec![record]);
     }
-    if on && !box_.songs.contains_key(&want) && box_.making.is_none() && let Some(song) = box_.learnt.get(&want).or_else(|| game().songs.get(want)).copied() {
+    // (While it is silent there is time to make one that may be wanted at once.)
+    let next = if want == SILENCE && box_.songs.len() < 2 { (0..game().songs.len()).find(|n| !box_.songs.contains_key(n) && !box_.records.contains_key(n)).unwrap_or(want) } else { want };
+    if on && !box_.songs.contains_key(&next) && box_.making.is_none() && let Some(song) = box_.learnt.get(&next).or_else(|| game().songs.get(next)).copied() {
         let desk = Desk::default();
-        box_.making = Some((want, desk.clone()));
+        box_.making = Some((next, desk.clone()));
         std::thread::spawn(move || {
             let layers = render(&song).map(|s| wav(&s, 2));
             *desk.lock().unwrap_or_else(|e| e.into_inner()) = Some(layers);
@@ -331,7 +336,7 @@ fn jukebox(
         }
     }
     // (Until the new one is made the old one plays on.)
-    let want = if box_.songs.contains_key(&want) { want } else { playing.iter().filter(|(_, p, _)| p.level > 0.0).map(|(_, p, _)| p.song).next().unwrap_or(want) };
+    let want = if want == SILENCE || box_.songs.contains_key(&want) { want } else { playing.iter().filter(|(_, p, _)| p.level > 0.0).map(|(_, p, _)| p.song).next().unwrap_or(want) };
     let dt = time.delta_secs().min(0.1);
     let loud = settings.get("music") * 0.62 * awake(&settings, &windows);
     for (e, mut p, sink) in &mut playing {
