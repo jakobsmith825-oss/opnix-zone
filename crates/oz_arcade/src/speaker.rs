@@ -49,6 +49,7 @@ pub struct Speaker {
     pub carry: f32,
     learnt: Vec<(usize, Vec<u8>)>,
     songs: HashMap<usize, Song>,
+    records: Vec<(usize, &'static [u8])>,
 }
 
 impl Speaker {
@@ -61,6 +62,11 @@ impl Speaker {
     /// A song made while the game runs, or changed.
     pub fn learn_song(&mut self, song: usize, what: Song) {
         self.songs.insert(song, what);
+    }
+    /// A recording, as an Ogg Vorbis file, plays from now on where that song would. It has no drums of its own
+    /// to come in: it is heard as it is, and goes round.
+    pub fn learn_record(&mut self, song: usize, ogg: &'static [u8]) {
+        self.records.push((song, ogg));
     }
     /// Tries something out, in place of what is tried out there now. Only the player's volume has
     /// a say in how loud it is, and not how loud they want music or sounds in a game.
@@ -148,7 +154,8 @@ type Desk = Arc<Mutex<Option<[Vec<u8>; 2]>>>;
 struct Jukebox {
     /// Songs that came while it ran.
     learnt: HashMap<usize, Song>,
-    songs: HashMap<usize, [Handle<AudioSource>; 2]>,
+    songs: HashMap<usize, Vec<Handle<AudioSource>>>,
+    records: HashMap<usize, Handle<AudioSource>>,
     making: Option<(usize, Desk)>,
 }
 
@@ -290,7 +297,7 @@ fn jukebox(
 ) {
     let done = box_.making.as_ref().and_then(|(song, desk)| Some((*song, desk.try_lock().ok()?.take()?)));
     if let Some((song, layers)) = done {
-        box_.songs.insert(song, layers.map(|bytes| sources.add(AudioSource { bytes: bytes.into() })));
+        box_.songs.insert(song, layers.map(|bytes| sources.add(AudioSource { bytes: bytes.into() })).into());
         box_.making = None;
     }
     for (n, song) in std::mem::take(&mut speaker.songs) {
@@ -300,9 +307,15 @@ fn jukebox(
         box_.learnt.insert(n, song);
         playing.iter().filter(|(_, p, _)| p.song == n).for_each(|(e, ..)| commands.entity(e).despawn());
     }
+    for (n, ogg) in std::mem::take(&mut speaker.records) {
+        box_.records.insert(n, sources.add(AudioSource { bytes: ogg.into() }));
+    }
     let (want, on) = (speaker.song, settings.get("music") > 0.0);
     if box_.songs.len() > 2 {
         box_.songs.retain(|s, _| *s == want || playing.iter().any(|(_, p, _)| p.song == *s));
+    }
+    if let Some(record) = box_.records.get(&want).cloned() {
+        box_.songs.entry(want).or_insert_with(|| vec![record]);
     }
     if on && !box_.songs.contains_key(&want) && box_.making.is_none() && let Some(song) = box_.learnt.get(&want).or_else(|| game().songs.get(want)).copied() {
         let desk = Desk::default();
@@ -349,6 +362,7 @@ impl Plugin for SpeakerPlugin {
             speaker.queue.clear();
             speaker.learnt.clear();
             speaker.songs.clear();
+            speaker.records.clear();
             speaker.trials = Default::default();
         }).in_set(Emptied));
     }

@@ -1315,6 +1315,13 @@ impl City {
             b.temper = temper;
         }
     }
+    /// Somebody who knows already where there is a fight, and comes.
+    pub fn send(&mut self, kind: Kind, at: Vec2, foe: Vec2) {
+        self.call(kind, at);
+        if let Some(b) = self.bodies.last_mut() {
+            (b.mood, b.mind.foe_at, b.mind.unseen, b.mind.plans) = (Mood::Wary, foe, 1.0, 0.0);
+        }
+    }
     /// For scripts and tests.
     pub fn call(&mut self, kind: Kind, at: Vec2) {
         let mut rng = Rng::new(at.x.to_bits() as u64);

@@ -43,7 +43,7 @@ const END_SECONDS: f32 = 3.5;
 const LOOK_A_PIXEL: f32 = 0.0022;
 pub const LOOK_A_SECOND: Vec2 = Vec2::new(3.6, 2.6);
 /// The city behind the title.
-const TITLE_SEED: u64 = 11;
+pub const TITLE_SEED: u64 = 11;
 
 /// What the host chose.
 #[derive(Resource, Clone, Copy, Default, PartialEq, Debug)]
@@ -111,8 +111,8 @@ pub struct Round {
     pub on_road: bool,
     /// How many bags the last van took to the hideout.
     pub sent_now: usize,
-    /// What the camera behind the title looks at.
-    pub title: Vec2,
+    /// What is played behind the menus.
+    pub show: Option<crate::show::Show>,
     /// Seconds since this player's end, and since everybody's.
     pub after: f32,
     over: f32,
@@ -131,7 +131,7 @@ impl Round {
         let place = Place::new(TITLE_SEED);
         Self {
             no: 0, city: City::new(&place, 1, false, TITLE_SEED, 1), newest: None, known: false, me: Walker::new(&place, kit, 0, 0), place, others: Vec::new(), shots: Vec::new(), fx: Vec::new(), news: Vec::new(), landed: Vec::new(),
-            bot: None, seed: None, map: false, wheel: None, cursor: Vec2::ZERO, rode: 0.0, rode_before: 0.0, home_before: 0.0, here: 0.0, on_road: false, sent_now: 0, title: Vec2::ZERO, after: 0.0, over: 0.0, last: None,
+            bot: None, seed: None, map: false, wheel: None, cursor: Vec2::ZERO, rode: 0.0, rode_before: 0.0, home_before: 0.0, here: 0.0, on_road: false, sent_now: 0, show: None, after: 0.0, over: 0.0, last: None,
         }
     }
     /// Whether what is looked at is in the house: then one looks out of somebody's eyes.
@@ -291,6 +291,7 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
     let r = &mut *round;
     r.fx.clear();
     r.landed.clear();
+    r.show = None;
     if r.no != room.round() {
         // Another city each time.
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_micros() as u64);
@@ -429,25 +430,6 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
     if r.over > END_SECONDS && room.hosting() {
         room.finish();
     }
-}
-
-/// Behind the menus the city goes on without anybody.
-pub fn idle(mut round: ResMut<Round>, time: Res<Time>, mut ghost: Local<Option<Pose>>) {
-    let r = &mut *round;
-    r.fx.clear();
-    let dt = time.delta_secs().min(0.05);
-    // (Down, so that all are awake and nobody shoots at it; it goes from crossing to crossing.)
-    let ghost = ghost.get_or_insert_with(|| Pose { state: State::Down, ..r.me.pose() });
-    ghost.at = r.title;
-    r.news = r.city.step(&mut r.place, &[(0, *ghost)], Vec::new(), dt);
-    for news in &r.news {
-        if let News::Fire(who, fire) = news {
-            r.shots.extend(fire.shots(*who));
-        }
-    }
-    let marks = r.city.marks(&[]);
-    let (city, place) = (&r.city, &r.place);
-    r.landed = fly(&mut r.shots, place, &marks, |a, b| city.spares(a, b), &mut Vec::new(), dt);
 }
 
 /// Home, or not: what one had along is counted, and kept.

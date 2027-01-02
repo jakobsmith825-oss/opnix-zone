@@ -29,6 +29,7 @@ pub mod round;
 pub mod scene;
 pub mod shelf;
 pub mod shots;
+pub mod show;
 pub mod walker;
 pub mod wheel;
 
@@ -47,7 +48,7 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 21;
+pub const BUILD: u32 = 22;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
@@ -100,7 +101,8 @@ pub fn run() {
             .init_resource::<round::Round>()
             .init_resource::<scene::Scene>()
             .init_resource::<shelf::Shelf>()
-            .add_systems(Update, (round::run.run_if(playing), round::idle.run_if(not(|room: Res<Room>| room.playing())), scene::draw, board::show, heard::play).chain().in_set(GameSet));
+            .add_systems(Startup, heard::records)
+            .add_systems(Update, (round::run.run_if(playing), show::run.run_if(not(|room: Res<Room>| room.playing())), scene::draw, board::show, heard::play).chain().in_set(GameSet));
         app.insert_resource(words());
         // (The only way back to the title is to end the raid.)
         app.insert_resource(PauseMenu { on: "CONTINUE RAID", again: "RESTART RAID", title: false, brief: Some(pages::raid) });
@@ -337,6 +339,20 @@ mod tests {
             buttons.dedup();
             assert_eq!(buttons.len(), many);
         }
+    }
+
+    /// The recording can be read, all of it, and begins again at its end.
+    #[cfg(feature = "audio")]
+    #[test]
+    fn the_menu_record_goes_round() {
+        use bevy::audio::{AudioSource, Decodable, Source};
+        const SECONDS: usize = 183;
+        let source = || AudioSource { bytes: super::heard::MENU_RECORD.into() }.decoder();
+        let whole = source().count();
+        let a_second = source().sample_rate().get() as usize * source().channels().get() as usize;
+        assert!(whole.abs_diff(SECONDS * a_second) < a_second, "{whole} samples");
+        let (first, again): (Vec<_>, Vec<_>) = (source().skip(a_second * 5).take(a_second).collect(), source().repeat_infinite().skip(whole + a_second * 5).take(a_second).collect());
+        assert!(first == again && first.iter().any(|v| v.abs() > 0.02));
     }
 
     #[test]

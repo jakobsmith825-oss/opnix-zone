@@ -1513,6 +1513,7 @@ pub struct Speaker {
 
 * `pub fn learn(&mut self, sound: usize, wav: Vec<u8>)` - A sound made while the game runs, as the file [`wav`] makes. Numbers from the end of the game's own list on; one learnt again is another from now on.
 * `pub fn learn_song(&mut self, song: usize, what: Song)` - A song made while the game runs, or changed.
+* `pub fn learn_record(&mut self, song: usize, ogg: &'static [u8])` - A recording, as an Ogg Vorbis file, plays from now on where that song would. It has no drums of its own to come in: it is heard as it is, and goes round.
 * `pub fn audition(&mut self, place: usize, what: Trial)` - Tries something out, in place of what is tried out there now. Only the player's volume has a say in how loud it is, and not how loud they want music or sounds in a game.
 * `pub fn hold(&mut self, place: usize)` - Ends what is tried out there.
 * `pub fn heard(&self, place: usize) -> Option<f32>` - Where what is tried out there has got to, in seconds since it began; none when nothing is.

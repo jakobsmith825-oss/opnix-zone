@@ -176,9 +176,19 @@ pub static HUMS: &[Noise] = &[
     Noise { seconds: 1.0, wet: 0.0, tail: 0.0, make: |m| { m.strike(0.0, 0.9, &[(54.0, 1.0, 14.0)]); m.strike(0.26, 0.6, &[(48.0, 1.0, 16.0)]); } },
 ];
 
+/// What is heard in the menus: a recording the maker of this game brought along.
+pub(crate) static MENU_RECORD: &[u8] = include_bytes!("../music/measured_ostinato.ogg");
+const MENU_SONG: usize = 0;
+
+/// The one song that is not made here.
+pub fn records(mut speaker: ResMut<Speaker>) {
+    speaker.learn_record(MENU_SONG, MENU_RECORD);
+}
+
 pub static SONGS: &[Song] = &[
+    // (Its notes are only the stand-in for the recording.)
     Song {
-        name: "HIDEOUT", bpm: 86.0, key: 45, scale: DORIAN, chords: [1, 1, 4, 4, 6, 7, 1, 1],
+        name: "MEASURED OSTINATO", bpm: 86.0, key: 45, scale: DORIAN, chords: [1, 1, 4, 4, 6, 7, 1, 1],
         tune: ["a---5-7-", "a-----c-", "b---a-6-", "4-------", "a---c---", "b---d-b-", "a-------", "----5-7-"],
         lead: Lead::Pluck, arp: [0, 2, 4, 6, 4, 2, 5, 2], arp_voice: Lead::Bell, beat: Beat::Trap, grit: 0.35, seed: 51, pad: Pad::Warm, swing: 0.3, ..PLAIN
     },
@@ -240,7 +250,7 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
         shakes.0.push((0.2 + 0.18 * best as u8 as f32, 0.25));
     }
     if !room.playing() {
-        speaker.song = 0;
+        speaker.song = MENU_SONG;
         speaker.drive = 0.35;
         // (Behind brick, when the hideout is shown.)
         speaker.hum(TOWN, if scene.homeward { 0.10 } else { 0.25 }, if scene.homeward { 0.7 } else { 1.0 });

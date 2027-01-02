@@ -114,7 +114,8 @@ pub struct Scene {
     /// The zip opened, or something came out: for the ears.
     pub zip: bool,
     pub reveal: Option<Rarity>,
-    title: f32,
+    /// Which act behind the menus was seen last.
+    act: u32,
     /// Everybody in the picture, and how they move.
     people: Crowd,
     /// Instead of the game: that row of people, from so far away and turned so far. For looking at them.
@@ -166,7 +167,7 @@ fn near(focus: Vec2, at: Vec2, more: f32) -> bool {
 }
 
 #[expect(clippy::too_many_arguments, reason = "a system asks for what it needs")]
-pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, shell: Res<Shell>, kit: Res<Kit>, mut easel: ResMut<Easel>, mut sparks: ResMut<Sparks>, mut hud: ResMut<Hud>, settings: Res<Settings>, time: Res<Time>) {
+pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res<Shell>, kit: Res<Kit>, mut easel: ResMut<Easel>, mut sparks: ResMut<Sparks>, mut hud: ResMut<Hud>, settings: Res<Settings>, time: Res<Time>) {
     let (s, easel, sparks) = (&mut *scene, &mut *easel, &mut *sparks);
     let (dt, now) = (time.delta_secs(), time.elapsed_secs());
     (s.zip, s.reveal) = (false, None);
@@ -176,10 +177,6 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         art::shapes(easel);
         (easel.corners, easel.fine) = (true, true);
         easel.vignette = VIGNETTE;
-    }
-    if !room.playing() {
-        s.title += dt;
-        r.title = wander(&r.place, s.title);
     }
     let r = &*r;
     let place = &r.place;
@@ -267,32 +264,37 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     }
 
     // ---- Where one looks from -----------------------------------------------------------------
+    /// Behind the menus somebody else plays: seen from farther off, and not in the middle, where the menu is.
+    const SHOW: (f32, Vec2) = (1.05, Vec2::new(-5.2, 0.4));
     let on = room.playing();
+    if let Some(act) = r.show.as_ref().map(|show| show.act).filter(|act| *act != s.act) {
+        (s.act, s.focus, s.dark) = (act, None, 1.0);
+    }
     let me = &r.me;
     let (watched, friend) = r.watched();
-    let playing = on && friend.is_none();
+    let playing = friend.is_none();
     let mut want = watched;
     let mut zoom = 1.0;
-    if on {
-        if me.state == State::Up {
-            want += me.aim * (0.26 + 0.14 * me.focus);
-            // (Who looks through a good sight sees farther.)
-            let sight = me.held().and_then(|h| h.arm.parts[0]).map_or(0.0, |r| 0.05 + 0.05 * r as u8 as f32);
-            zoom += (0.08 + sight) * me.focus;
-        }
-    } else {
-        want = r.title;
-        zoom = 1.25;
+    if me.state == State::Up {
+        want += me.aim * (0.26 + 0.14 * me.focus);
+        // (Who looks through a good sight sees farther.)
+        let sight = me.held().and_then(|h| h.arm.parts[0]).map_or(0.0, |r| 0.05 + 0.05 * r as u8 as f32);
+        zoom += (0.08 + sight) * me.focus;
     }
-    let k = 1.0 - (-dt * if on { 9.0 } else { 3.0 }).exp();
+    if !on {
+        // (The camera does not swing with every aim: nobody here holds that mouse.)
+        let stage = r.show.as_ref().map_or(watched, |show| show.stage);
+        (zoom, want) = (SHOW.0, stage.lerp(watched, 0.35) + SHOW.1);
+    }
+    let k = 1.0 - (-dt * if on { 9.0 } else { 2.5 }).exp();
     let focus = s.focus.filter(|f| f.distance(want) < 40.0).map_or(want, |f| f.lerp(want, k));
     s.focus = Some(focus);
     s.zoom = if s.zoom == 0.0 { zoom } else { s.zoom + (zoom - s.zoom) * k };
     s.shake = (s.shake - dt * 2.6).max(0.0);
-    let shake = s.shake.powi(2) * settings.get("shake") * 0.55;
+    let shake = s.shake.powi(2) * settings.get("shake") * if on { 0.55 } else { 0.0 };
     let jolt = Vec3::new((now * 71.0).sin(), 0.0, (now * 57.0).cos()) * shake;
     let far = VIEW_METRES * s.zoom / 2.0 / (easel.fov.clamp(0.3, 2.0) * 0.5).tan();
-    let back = Vec3::new(0.0, 1.0, if on { TILT } else { 0.85 }).normalize();
+    let back = Vec3::new(0.0, 1.0, TILT).normalize();
     let target = up(focus, 0.6) + jolt;
     easel.eye = Transform::from_translation(target + back * far).looking_at(target, Vec3::NEG_Z);
     if indoors {
@@ -312,7 +314,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         if !near(focus, b.lot.middle(), half.max_element() + 4.0) {
             continue;
         }
-        let open = on && b.trade != Trade::Tower && (b.lot.holds(watched) || playing && b.lot.holds(aim) && place.sees(me.at, aim));
+        let open = b.trade != Trade::Tower && (b.lot.holds(watched) || playing && b.lot.holds(aim) && place.sees(me.at, aim));
         let lifted = &mut s.lifted[i];
         *lifted += ((open as u8 as f32) - *lifted).clamp(-dt * 5.0, dt * 6.0);
         if *lifted < 0.98 {
@@ -334,7 +336,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         /// Not more than this is taken from a tree: one still sees that it is there.
         const SHEER: f32 = 0.72;
         for tree in s.trees.iter().filter(|t| near(focus, t.at, 6.0)) {
-            easel.sheer = if on { tree.hides(watched).max(tree.hides(aim) * 0.7) * SHEER } else { 0.0 };
+            easel.sheer = tree.hides(watched).max(tree.hides(aim) * 0.7) * SHEER;
             easel.put(&tree.shape, tree.stands, Paint::Own);
         }
         easel.sheer = 0.0;
@@ -435,7 +437,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         easel.put("door", Transform::from_translation(door).with_rotation(Quat::from_rotation_y(if place.vault.along_x { 0.0 } else { FRAC_PI_2 })), Paint::Own);
         easel.lamp(door + Vec3::Y * 2.2 + up(-me.aim.normalize_or_zero() * 1.2, 0.0), Vec3::new(1.0, 0.18, 0.10), 160.0, 5.0);
         let drills = |p: &Pose| p.busy == Busy::Drill;
-        if on && (drills(&me.pose()) || r.others.iter().any(|(_, p)| drills(p))) {
+        if drills(&me.pose()) || r.others.iter().any(|(_, p)| drills(p)) {
             let side = if me.at.distance(place.vault.door_at) < 4.0 { (me.at - place.vault.door_at).normalize_or_zero() } else { Vec2::Y };
             let at = door + up(side * 0.6, 1.1);
             sparks.spray(at, up(side, 0.5), Vec3::new(1.0, 0.7, 0.3) * 2.0, 3, 5.0, 0.8);
@@ -547,10 +549,8 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
             easel.put_light("zone", Transform::from_translation(up(b.at, high(place, b.at) + 0.08)).with_scale(Vec3::new(0.66, 1.6, 0.66)), Paint::Light(Vec3::new(1.0, 0.08, 0.05) * 1.6));
         }
     }
-    let mut others: Vec<(u8, Pose)> = if on { r.others.clone() } else { Vec::new() };
-    if on {
-        others.push((room.me, me.pose()));
-    }
+    let mut others: Vec<(u8, Pose)> = r.others.clone();
+    others.push((room.me, me.pose()));
     for (id, p) in others.iter().filter(|(_, p)| !matches!(p.state, State::Gone | State::Turned)) {
         let color = room.color(*id);
         // (Nobody sees the one out of whose eyes one looks; nor who is in the house, from the street.)
@@ -577,6 +577,9 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         easel.lamp(up(p.at + ahead(p.yaw) * 1.2, 2.2), Vec3::new(1.0, 0.92, 0.82), 240.0, 8.0);
     }
 
+    // (The whole screen flashes only for whoever plays, not under a menu.)
+    let mut flash = |color: Vec3, much: f32| if on { hud.flash(color, much) };
+
     // ---- What flies --------------------------------------------------------------------------------
     for shot in r.shots.iter().filter(|shot| near(focus, shot.at, 4.0)) {
         fly(easel, sparks, shot, room.me, dt);
@@ -589,7 +592,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
             sparks.puff(up(l.at, 0.6), Vec3::splat(0.035), 10, l.shot.burst_metres * 0.5);
             s.flashes.push(Flash { at: up(l.at, 1.4), color: FIRE, power: 4_000.0, left: 0.35, life: 0.35 });
             s.shake = s.shake.max(1.3 - l.at.distance(me.at) * 0.05).min(1.4);
-            hud.flash(FIRE, 0.16 * (1.0 - l.at.distance(me.at) / 14.0).max(0.0));
+            flash(FIRE, 0.16 * (1.0 - l.at.distance(me.at) / 14.0).max(0.0));
             continue;
         }
         match (l.shot.load, l.hit) {
@@ -609,7 +612,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
     let mut fired: Vec<(Who, crate::shots::Fire)> = r.fx.iter().filter_map(|fx| if let Fx::Fire(f) = fx { Some((Who::Player(room.me), *f)) } else { None }).collect();
     for news in &r.news {
         match news {
-            News::Fire(who, f) if *who != Who::Player(room.me) || !on => fired.push((*who, *f)),
+            News::Fire(who, f) if *who != Who::Player(room.me) => fired.push((*who, *f)),
             News::Shatter(tile) => {
                 let at = up(place.middle_of(*tile as usize), 1.4);
                 if let Some(i) = place.house.doors.iter().position(|d| d.tiles.contains(&(*tile as usize))) {
@@ -682,7 +685,7 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
         match fx {
             Fx::Hurt { amount, .. } => {
                 s.shake = s.shake.max(0.35 + amount * 0.015).min(1.2);
-                hud.flash(Vec3::new(0.9, 0.05, 0.03), (0.05 + amount * 0.004).min(0.20));
+                flash(Vec3::new(0.9, 0.05, 0.03), (0.05 + amount * 0.004).min(0.20));
             }
             Fx::Level(_) => {
                 sparks.hoop(up(me.at, 0.2), Vec3::Y, Vec3::new(1.0, 0.8, 0.3) * 1.5, 3.0, 0.8);
@@ -692,8 +695,8 @@ pub fn draw(mut scene: ResMut<Scene>, mut r: ResMut<Round>, room: Res<Room>, she
                 sparks.hoop(up(me.at, 0.2), Vec3::Y, WORK * 1.5, 4.0, 0.9);
                 sparks.burst(up(me.at, 1.2), WORK, 30, 6.0);
             }
-            Fx::Turned => hud.flash(Vec3::new(0.35, 0.9, 0.10), 0.35),
-            Fx::Infected(_) => hud.flash(Vec3::new(0.45, 0.8, 0.10), 0.22),
+            Fx::Turned => flash(Vec3::new(0.35, 0.9, 0.10), 0.35),
+            Fx::Infected(_) => flash(Vec3::new(0.45, 0.8, 0.10), 0.22),
             Fx::Healed | Fx::Raised | Fx::Cured | Fx::Cleansed | Fx::Eased => sparks.hoop(up(me.at, 0.3), Vec3::Y, Vec3::new(0.3, 1.0, 0.5), 1.6, 0.5),
             _ => {}
         }
@@ -843,14 +846,6 @@ fn nest(easel: &mut Easel, sparks: &mut Sparks, place: &Place, b: &Body, now: f3
         easel.put("ball", Transform::from_translation(up(at, 0.12 + 0.42 * k)).with_scale(Vec3::splat(0.34 - 0.03 * k)), flesh(i));
     }
     easel.lamp(up(house.door + house.front * 1.0, 2.2), NEST, 200.0 + 140.0 * beat, 7.0);
-}
-
-/// Behind the title one drifts over the roofs, from crossing to crossing.
-fn wander(place: &Place, t: f32) -> Vec2 {
-    const LEG_SECONDS: f32 = 24.0;
-    let n = place.crossings.len();
-    let (i, k) = ((t / LEG_SECONDS) as usize, (t / LEG_SECONDS).fract());
-    place.crossings[(i * 8 + 9) % n].lerp(place.crossings[(i * 8 + 17) % n], k * k * (3.0 - 2.0 * k))
 }
 
 /// A stash bag on the ground. When it is known how good it is, that shines out of it.

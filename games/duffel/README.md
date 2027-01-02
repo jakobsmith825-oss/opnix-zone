@@ -127,6 +127,11 @@ One machine keeps the city; the others learn its seed and build the same.
 
 ## For whoever works on it
 
+- **Behind the menus** (`show.rs`) a looter with a plain gun holds a crossing against the infected and a gang, with the same
+  rules as in a raid. Every 50 seconds it is another crossing and another gun. It is silent: there the music plays.
+- **The menu music** is a recording, `music/measured_ostinato.ogg` ("Measured Ostinato", made by this fork's owner with Suno).
+  It is the only sound in DUFFEL that is not made by code. `Speaker::learn_record` puts a recording in the place of a song.
+
 Raise `BUILD` in `lib.rs` for every build that is given to players: the main menu and the pause menu show it.
 
 `cargo test -p duffel` lets a bot make whole trips, and has a host and a guest share one city over a
