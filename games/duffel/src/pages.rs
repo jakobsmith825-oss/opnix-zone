@@ -67,8 +67,6 @@ pub(crate) fn needs(slot: usize) -> &'static str {
 pub(crate) fn slot_name(slot: usize) -> &'static str {
     ["PRIMARY", "SECOND PRIMARY", "SIDEARM"][slot]
 }
-/// The slots as they stand on a page.
-
 fn standing(kit: &Kit) -> Vec<Line> {
     let share = if kit.level >= TOP_LEVEL { 1.0 } else { kit.xp as f32 / need(kit.level) as f32 };
     vec![
