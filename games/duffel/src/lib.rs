@@ -45,7 +45,7 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 19;
+pub const BUILD: u32 = 20;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
@@ -62,7 +62,7 @@ pub static GAME: Game = Game {
         Deed { id: "touch", title: "SEARCH", about: "HOLD IT: LOOK THROUGH THINGS, DO THE JOB, KICK DOORS IN, CUT THE VAULT OPEN, TAKE OR SWAP STASH BAGS, HELP OR CURE A FRIEND. AT A VAN: ON TO THE NEXT DISTRICT", keys: [key(KeyCode::KeyE), None], pad: Some(G::South) },
         Deed { id: "run", title: "RUN", about: "UNTIL YOU ARE OUT OF BREATH. IT CAN BE HEARD", keys: [key(KeyCode::ShiftLeft), None], pad: Some(G::LeftThumb) },
         Deed { id: "reload", title: "RELOAD", about: "BY ITSELF TOO, WHEN THE MAGAZINE IS EMPTY", keys: [key(KeyCode::KeyR), None], pad: Some(G::West) },
-        Deed { id: "heal", title: "HEAL, OR HOLD FOR ALL", about: "SHORT: THE MEDKIT THAT FITS. HOLD: A WHEEL WITH SMALL AND BIG MEDKITS AND CURES. DO NOT FIRE WHILE YOU TAKE ONE", keys: [key(KeyCode::KeyQ), None], pad: Some(G::East) },
+        Deed { id: "heal", title: "HEAL, OR HOLD FOR ALL", about: "SHORT: THE MEDKIT THAT FITS. HOLD: A WHEEL WITH SMALL AND BIG MEDKITS AND CURES. THERE, AIM (PAD: DROP) PUTS ONE DOWN. DO NOT FIRE WHILE YOU TAKE ONE", keys: [key(KeyCode::KeyQ), None], pad: Some(G::East) },
         Deed { id: "next", title: "NEXT GUN", about: "WHEN YOU CARRY MORE THAN ONE", keys: [key(KeyCode::KeyF), None], pad: Some(G::North) },
         Deed { id: "slot1", title: "PRIMARY", about: "", keys: [key(KeyCode::Digit1), None], pad: None },
         Deed { id: "slot2", title: "SECOND PRIMARY", about: "", keys: [key(KeyCode::Digit2), None], pad: None },
@@ -73,7 +73,6 @@ pub static GAME: Game = Game {
         Deed { id: "home", title: "VAN: DRIVE HOME", about: "AT A VAN, WITH A KEY: ENDS THE TRIP, AND YOU KEEP ALL YOU HAVE", keys: [key(KeyCode::KeyH), None], pad: Some(G::RightThumb) },
         Deed { id: "holster", title: "HOLSTER", about: "PUTS ALL GUNS AWAY: YOU RUN FASTER, AND LONGER. FIRE OR AIM TO DRAW AGAIN", keys: [key(KeyCode::KeyZ), None], pad: Some(G::LeftTrigger) },
         Deed { id: "light", title: "FLASHLIGHT", about: "IN THE HOUSE WITH THE HOSTAGE: ON AND OFF. MANY LAMPS THERE HARDLY WORK", keys: [key(KeyCode::KeyV), None], pad: Some(G::RightTrigger) },
-        Deed { id: "cure", title: "CURE YOURSELF", about: "TAKES THE CURE THAT FITS. ON A PAD: HOLD THE BUTTON FOR MEDKITS", keys: [key(KeyCode::KeyC), None], pad: None },
     ],
     options: &[],
     songs: heard::SONGS,

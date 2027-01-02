@@ -210,6 +210,8 @@ pub struct Hands {
     pub cure: bool,
     /// This one, from the wheel.
     pub take: Option<Extra>,
+    /// This one is dropped, from the wheel.
+    pub drop: Option<Extra>,
 }
 
 /// What happened to this player, for eyes and ears.
@@ -338,7 +340,7 @@ impl Extra {
             Extra::Cure | Extra::Key => CURE_SECONDS,
         }
     }
-    fn loot(self) -> Loot {
+    pub(crate) fn loot(self) -> Loot {
         [Loot::Medkit, Loot::Cure, Loot::Key, Loot::Bandage, Loot::Dose][self as usize]
     }
 }
@@ -781,8 +783,14 @@ impl Walker {
             }
         }
         let hands = &Hands { lay: hands.lay && !blind, ..*hands };
-        if hands.lay && let Some(extra) = self.marked {
+        if let Some(extra) = hands.drop.filter(|e| self.has(*e) == 0) {
+            fx.push(Fx::Useless(extra));
+        } else if let Some(extra) = hands.drop.or(self.marked.filter(|_| hands.lay)) {
             *self.count(extra) -= 1;
+            // (Whoever drops the one they are using does not get to use it too.)
+            if matches!(self.busy, Busy::Heal | Busy::Inject) && self.taking == extra && self.has(extra) == 0 {
+                self.busy = Busy::No;
+            }
             self.left[extra as usize] = Some(self.at);
             self.marked = self.marked.filter(|m| self.has(*m) > 0);
             dids.push(Did::Lay(vec![extra.loot()]));

@@ -43,8 +43,8 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
   for each friend), and much XP for everybody. Noise draws them.
 - **Infection:** each bite fills the **infection bar**. It pops up at the bottom after a bite or a cure, and stays from
   80% on. Medkits and time do nothing for it: only a cure does, a big one for all of it, a small one for 35%.
-- **Cures and medkits** come small and big. Press `Q` (pad: east) for the medkit that fits and `C` for the cure that
-  fits, or **hold `Q` for the wheel** with all four: point with the mouse or the stick, and let go.
+- **Cures and medkits** come small and big. Press `Q` (pad: east) for what fits best (a cure, if you are infected and
+  not hurt), or **hold `Q` for the wheel** with all four: point with the mouse or the stick, and let go. Right click (pad: d-pad left) drops the one you point at, for a friend.
 - **Cure a friend:** hold `E` beside anyone who is infected to give them one of yours. At 100%, while a friend still stands, you turn: your body hunts the others with all they carry still on it. Knock it down
   and hold `E` with a **cure** of either kind (search for them, pharmacies are best), and they are back with
   everything. With nobody else there, a cure you carry saves you once.
@@ -107,7 +107,8 @@ It stands behind all pages about it, with your stash bags on its shelf, just as 
 | Reload, medkit | R, Q | west, east |
 | Wheel of medkits and cures | hold Q, mouse | hold east, stick |
 | Whole screen | F11, or Alt + Enter | SETTINGS |
-| Take a cure yourself | C | east, with the cures chosen or while not hurt |
+| Drop from the wheel | right click | d-pad left |
+| Take a cure yourself | the wheel, or Q while not hurt | the wheel, or east while not hurt |
 | Next gun, or one of them | F, 1 2 3 | north |
 | Choose a bag, the key, a medkit or a cure | mouse wheel (or X) | d-pad right |
 | Drop what is chosen | G | d-pad left |

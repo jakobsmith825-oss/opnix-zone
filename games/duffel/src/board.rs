@@ -11,7 +11,7 @@ use crate::{
     job::{KINGPIN_AT, STREET_DOOR, Task, is_kingpin},
     place::{EXIT_METRES, Way},
     ride,
-    round::{CURES, DRAW, HEAL, HOLSTER, HOME, LAY, LIGHT, MAP, NEXT, PICK, Round, TOUCH},
+    round::{DRAW, HEAL, HOLSTER, HOME, LAY, LIGHT, MAP, NEXT, PICK, Round, TOUCH},
     scene::{CURE, NEST, NEXT_ONE, WORK},
     walker::{Ask, BLEEDS_SECONDS, INFECTION_WARNS, Busy, Drive, End, Extra, Fx, Pose, State},
 };
@@ -159,7 +159,6 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     let (me, m, hud, dt) = (&r.me, &mut *memo, &mut *hud, time.delta_secs());
     let prompt = |a: Do| menu.prompt(&settings, a);
     // (A pad takes cures with the button for medkits.)
-    let cure_button = if menu.device.is_pad() { HEAL } else { CURES };
     let find = |hud: &Hud, p: Vec3| hud.find(&easel.eye, easel.fov, p);
     // In the house one looks out of one's own eyes: what is oneself is the middle of the picture.
     let indoors = r.indoors();
@@ -237,7 +236,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
             }
             Fx::LaidExtra(extra) => hud.toast(format!("PUT DOWN: {}", extra.name()), extra_ink(*extra)),
             Fx::Turned => hud.toast("INFECTION 100%. YOU ARE ONE OF THEM NOW", RED),
-            Fx::Infected(n) => hud.toast(format!("INFECTION {:.0}%. {}", INFECTION_WARNS[*n] * 100.0, if me.cures + me.doses > 0 { format!("{}: TAKE A CURE", prompt(cure_button)) } else { "FIND A CURE".into() }), if *n == 0 { NEST } else { RED }),
+            Fx::Infected(n) => hud.toast(format!("INFECTION {:.0}%. {}", INFECTION_WARNS[*n] * 100.0, if me.cures + me.doses > 0 { format!("HOLD {}: TAKE A CURE", prompt(HEAL)) } else { "FIND A CURE".into() }), if *n == 0 { NEST } else { RED }),
             Fx::Eased => hud.toast(format!("INFECTION DOWN TO {:.0}%", me.infection * 100.0), CURE),
             Fx::Useless(extra) => hud.toast(if me.has(*extra) == 0 { format!("NO {} LEFT", extra.name()) } else { me.useless(*extra).unwrap_or_default().into() }, DIM),
             Fx::Cleansed => hud.toast("THE INFECTION IS GONE", CURE),
@@ -534,22 +533,21 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
 
     let health = me.health / me.perks.health;
     let sick = health < 0.35;
-    // (Cures have a line of their own, as soon as there is something to cure.)
-    let cures = me.cures + me.doses > 0 || me.infection > 0.0 || r.city.outbreak();
-    let lift = if cures { -24.0 } else { 0.0 };
+    /// How much higher all this stands for the line with what heals.
+    const LIFT: f32 = -24.0;
+    let lift = LIFT;
     hud.plate(At::BottomLeft, Vec2::new(18.0, -112.0 + lift), Vec2::new(270.0, 94.0 - lift), Vec3::ZERO, 0.5, 8.0);
     loud(hud, At::BottomLeft, Vec2::new(30.0, -106.0 + lift), 28.0, if sick { RED } else { PALE }, format!("{:.0}", me.health.ceil()));
     hud.bar(At::BottomLeft, Vec2::new(94.0, -94.0 + lift), Vec2::new(180.0, 12.0), health, if sick { RED } else { Vec3::new(0.85, 0.25, 0.22).lerp(GREEN, health) });
     hud.bar(At::BottomLeft, Vec2::new(94.0, -74.0 + lift), Vec2::new(180.0, 5.0), me.breath / me.full_breath(), Vec3::new(0.45, 0.75, 1.0));
-    // Medicine, line by line: big ones, small ones, and around what would be dropped a rim.
-    let lines = [(HEAL, "MEDKITS", [Extra::Medkit, Extra::Bandage], -50.0 + lift), (cure_button, "CURES", [Extra::Cure, Extra::Dose], -50.0)];
-    for (button, name, both, y) in lines.into_iter().take(1 + cures as usize) {
-        word(hud, At::BottomLeft, Vec2::new(30.0, y), 14.0, if both.iter().any(|e| me.has(*e) > 0) { extra_ink(both[0]) } else { DIM }, format!("{}  {name}", prompt(button)));
-        for (extra, x, size) in [(both[0], 140.0, "BIG"), (both[1], 200.0, "SMALL")] {
-            word(hud, At::BottomLeft, Vec2::new(x, y), 14.0, if me.has(extra) > 0 { extra_ink(extra) } else { DIM }, format!("{size} {}", me.has(extra)));
-            if me.marked == Some(extra) {
-                hud.rim(At::BottomLeft, Vec2::new(x - 6.0, y - 3.0), Vec2::new(if size == "BIG" { 52.0 } else { 74.0 }, 24.0), Vec3::ONE, 0.9, 7.0, 2.0);
-            }
+    // What heals: one button for all of it, and how much there is. Big and small ones are told apart on the wheel.
+    lean(hud, At::BottomLeft, Vec2::new(30.0, -50.0 + lift), 14.0, PALE, 1.0, format!("{}: HEALING ITEMS", prompt(HEAL)), false, 0.0);
+    for (name, both, x, wide) in [("MEDKITS", [Extra::Medkit, Extra::Bandage], 30.0, 92.0), ("CURES", [Extra::Cure, Extra::Dose], 150.0, 76.0)] {
+        let many: u8 = both.iter().map(|e| me.has(*e)).sum();
+        word(hud, At::BottomLeft, Vec2::new(x, -50.0), 15.0, if many > 0 { extra_ink(both[0]) } else { DIM }, format!("{name} {many}"));
+        // (Around what would be dropped a rim.)
+        if me.marked.is_some_and(|m| both.contains(&m)) {
+            hud.rim(At::BottomLeft, Vec2::new(x - 7.0, -53.0), Vec2::new(wide, 25.0), Vec3::ONE, 0.9, 7.0, 2.0);
         }
     }
     if me.cash > 0 {
@@ -698,7 +696,10 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         if !indoors {
             chart::minimap(&r, &room, hud);
         }
-        crate::wheel::draw(hud, w, me, extra_ink, menu.device.is_pad());
+        crate::wheel::draw(hud, w, me, extra_ink, menu.device.is_pad(), &match prompt(crate::wheel::drops_with(menu.device.is_pad())) {
+            button if button == "MOUSE2" => "RIGHT CLICK".into(),
+            button => button,
+        });
         return;
     }
 

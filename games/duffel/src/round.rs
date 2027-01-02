@@ -34,7 +34,6 @@ pub const PICK: Do = Do::first(12);
 pub const HOME: Do = Do::first(13);
 pub const HOLSTER: Do = Do::first(14);
 pub const LIGHT: Do = Do::first(15);
-pub const CURES: Do = Do::first(16);
 
 /// How much of the city is seen from top to bottom, in metres.
 pub const VIEW_METRES: f32 = 17.0;
@@ -200,7 +199,7 @@ pub const RECORDS: [&str; 6] = ["trips", "homes", "kills", "jobs", "deepest", "l
 fn hands(play: &Play, menu: &Menu, settings: &Settings, me: &Walker, place: &Place, city: &City, dt: f32) -> Hands {
     let step = Vec2::new(play.step.x, -play.step.y);
     let mut hands = Hands {
-        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK) as i32, home: play.hit(HOME), holster: play.hit(HOLSTER), light: play.hit(LIGHT), cure: play.hit(CURES), take: None,
+        step, fire: play.held(FIRE), focus: play.held(FOCUS), run: play.held(RUN), reload: play.hit(RELOAD), touch: play.hit(TOUCH), holds: play.held(TOUCH), heal: play.hit(HEAL), next: play.hit(NEXT), lay: play.hit(LAY), pick: play.hit(PICK) as i32, home: play.hit(HOME), holster: play.hit(HOLSTER), light: play.hit(LIGHT), cure: false, take: None, drop: None,
         draw: DRAW.iter().position(|d| play.hit(*d)), aim: Vec2::ZERO, point: None, pitch: None,
     };
     if me.outside.is_some() {
@@ -338,7 +337,8 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
             // (A question is answered at once.)
             hands.heal = if r.me.asks.is_some() { hands.heal } else { turn == Turn::Tapped };
             hands.take = if let Turn::Takes(extra) = turn { Some(extra) } else { None };
-            hands.fire &= !open;
+            hands.drop = if let Turn::Drops(extra) = turn { Some(extra) } else { None };
+            (hands.fire, hands.focus, hands.lay) = (hands.fire && !open, hands.focus && !open, hands.lay && !open);
             hands
         }
     };
@@ -753,6 +753,25 @@ mod tests {
         assert_eq!(notches(&turn(MouseScrollUnit::Line, 2.0), &mut turned), -2);
         let steps: i32 = (0..13).map(|_| notches(&turn(MouseScrollUnit::Pixel, -10.0), &mut turned)).sum();
         assert_eq!(steps, 2);
+    }
+
+    /// From the wheel exactly the one that is meant is dropped, and nobody uses what they dropped.
+    #[test]
+    fn the_wheel_drops_what_is_meant() {
+        use crate::walker::{Busy, Extra};
+        let mut a = Alone::new(3, &Kit { keys: 1, ..default() });
+        let (big, small, keys) = (a.me.medkits, a.me.bandages, a.me.keys);
+        let lies = |a: &Alone| a.city.drops.iter().filter(|d| d.loot == Extra::Bandage.loot() && d.at.distance(a.me.at) < 3.0).count();
+        let before = lies(&a);
+        a.me.health = 20.0;
+        a.go(Hands { take: Some(Extra::Bandage), ..default() });
+        assert_eq!(a.me.busy, Busy::Heal);
+        a.go(Hands { drop: Some(Extra::Bandage), ..default() });
+        assert!((a.me.medkits, a.me.bandages, a.me.keys) == (big, small - 1, keys) && a.me.busy == Busy::No);
+        a.go(Hands::default());
+        assert_eq!(lies(&a), before + 1);
+        assert!(a.go(Hands { drop: Some(Extra::Dose), ..default() }).contains(&Fx::Useless(Extra::Dose)));
+        assert_eq!(lies(&a), before + 1);
     }
 
     /// Three keys go into the pocket, a fourth stays where it is; and a van takes one.
