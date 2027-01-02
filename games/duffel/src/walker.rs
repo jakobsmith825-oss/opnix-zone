@@ -300,6 +300,14 @@ pub enum End {
     Dead,
 }
 
+/// What can be chosen, to be dropped or used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// Which of the bags.
+    Bag(usize),
+    Extra(Extra),
+}
+
 /// What else than bags can be put down, for a friend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extra {
@@ -513,6 +521,14 @@ impl Walker {
         let xp = xp * self.perks.xp * worth(self.depth);
         self.xp += xp;
         xp as u32
+    }
+    /// What is so many further than what is chosen now: one bag after the other, and then all else there is.
+    pub fn choice(&self, further: i32) -> Option<Choice> {
+        let all: Vec<Choice> = (0..self.bags.len()).map(Choice::Bag).chain(Extra::ORDER.into_iter().filter(|e| self.has(*e) > 0).map(Choice::Extra)).collect();
+        let now = self.marked.map(Choice::Extra).or((!self.bags.is_empty()).then(|| Choice::Bag(self.chosen())));
+        let now = now.and_then(|now| all.iter().position(|c| *c == now));
+        let next = now.map_or(if further < 0 { -1 } else { 0 }, |i| i as i64 + further as i64);
+        (!all.is_empty()).then(|| all[next.rem_euclid(all.len() as i64) as usize])
     }
     /// The bag that goes when one has to: what the player chose, or else the poorest.
     pub fn chosen(&self) -> usize {
@@ -772,16 +788,12 @@ impl Walker {
         self.marked = self.marked.filter(|m| self.has(*m) > 0);
         // (With nothing chosen yet, dropping only chooses: so nobody loses a key by mistake.)
         let blind = hands.lay && self.marked.is_none() && self.bags.is_empty();
-        if hands.pick != 0 || blind {
-            let extras: Vec<Extra> = Extra::ORDER.into_iter().filter(|e| self.has(*e) > 0).collect();
-            let (bags, many) = (self.bags.len(), self.bags.len() + extras.len());
-            let now = self.marked.and_then(|m| extras.iter().position(|e| *e == m)).map(|i| i + bags).or((bags > 0).then(|| self.chosen()));
-            if many > 0 {
-                let step = hands.pick as i64;
-                let next = now.map_or(if step < 0 { -1 } else { 0 }, |i| i as i64 + step).rem_euclid(many as i64) as usize;
-                (self.picked, self.marked) = if next < bags { (Some(next), None) } else { (None, Some(extras[next - bags])) };
-                fx.push(Fx::Picks);
-            }
+        if (hands.pick != 0 || blind) && let Some(next) = self.choice(hands.pick) {
+            (self.picked, self.marked) = match next {
+                Choice::Bag(i) => (Some(i), None),
+                Choice::Extra(extra) => (None, Some(extra)),
+            };
+            fx.push(Fx::Picks);
         }
         let hands = &Hands { lay: hands.lay && !blind, ..*hands };
         if let Some(extra) = hands.drop.filter(|e| self.has(*e) == 0) {
@@ -842,9 +854,11 @@ impl Walker {
             fx.push(Fx::Locked);
         }
         // (A pad has no button left for cures: the one for medkits takes them, if that is meant or needed more.)
-        let instead = matches!(self.marked, Some(Extra::Cure | Extra::Dose)) || self.infection >= WORTH_A_CURE && (self.medkits + self.bandages == 0 || self.health >= self.perks.health);
+        let instead = self.infection >= WORTH_A_CURE && (self.medkits + self.bandages == 0 || self.health >= self.perks.health);
+        // (What one chose by hand is what one means; but chosen long ago and of no use now, it does not stand in the way.)
+        let meant = self.marked.filter(|m| hands.heal && *m != Extra::Key);
         let cure = self.best(false).filter(|_| hands.cure || hands.heal && instead);
-        let wants = hands.take.or(cure).or_else(|| self.best(true).filter(|_| hands.heal));
+        let wants = hands.take.or(meant.filter(|m| self.useless(*m).is_none())).or(cure).or_else(|| self.best(true).filter(|_| hands.heal)).or(meant);
         if let Some(extra) = wants && matches!(self.busy, Busy::No | Busy::Reload | Busy::Leave) {
             if self.useless(extra).is_some() {
                 fx.push(Fx::Useless(extra));

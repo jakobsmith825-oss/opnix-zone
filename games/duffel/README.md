@@ -44,13 +44,13 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 - **Infection:** each bite fills the **infection bar**. It pops up at the bottom after a bite or a cure, and stays from
   80% on. Medkits and time do nothing for it: only a cure does, a big one for all of it, a small one for 35%.
 - **Cures and medkits** come small and big. Press `Q` (pad: east) for what fits best (a cure, if you are infected and
-  not hurt), or **hold `Q` for the wheel** with all four: point with the mouse or the stick, and let go. Right click (pad: d-pad left) drops the one you point at, for a friend.
+  not hurt), or **hold `Q` for the wheel** with all four: point with the mouse or the stick, or turn the mouse wheel, and let go. Right click (pad: d-pad left) drops the one you point at, for a friend.
 - **Cure a friend:** hold `E` beside anyone who is infected to give them one of yours. At 100%, while a friend still stands, you turn: your body hunts the others with all they carry still on it. Knock it down
   and hold `E` with a **cure** of either kind (search for them, pharmacies are best), and they are back with
   everything. With nobody else there, a cure you carry saves you once.
 - **The vault** (gold on the map) is walled in and full of guards. Behind its steel door are three
   strongboxes that always hold a rare bag or better. Hold `E` for eight seconds, or use explosives.
-- **Drop things:** turn the mouse wheel (or press `X`) to choose a bag, the van key, a medkit or a cure; `G` drops it.
+- **Drop things:** turn the mouse wheel (or press `X`) to choose a bag, the van key, a medkit or a cure; `G` drops it, and `Q` uses a chosen medkit or cure.
 - **Swap bags:** with no room left, hold `E` at a bag to swap it for the marked one, your poorest.
 - After 15 minutes a district is closed. The time left is on the map (`M`) and in the pause menu; three minutes and one
   minute before the end you are told.

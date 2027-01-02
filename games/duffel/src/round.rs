@@ -271,23 +271,37 @@ fn by_eye(hands: &mut Hands, play: &Play, menu: &Menu, settings: &Settings, me: 
     (hands.aim, hands.point, hands.pitch) = (Vec2::ZERO, Some(ahead * wall.min(floor).max(1.5)), Some(pitch));
 }
 
-/// How many things further the wheel was turned: towards oneself is on. `turned` keeps what is not a whole notch yet.
-fn notches(wheel: &AccumulatedMouseScroll, turned: &mut f32) -> i32 {
+/// What a mouse wheel has turned that is not a whole notch yet, and for how long it is not listened to.
+#[derive(Default)]
+pub struct Turned(f32, f32);
+
+/// How many things further the wheel was turned: towards oneself is on. One at a time, or some would be jumped over:
+/// there are mice, and systems (X11), that tell of one notch twice.
+fn notches(wheel: &AccumulatedMouseScroll, turned: &mut Turned, dt: f32) -> i32 {
     /// Touchpads count pixels.
     const PIXELS_A_NOTCH: f32 = 60.0;
+    /// Nobody turns it on purpose twice within so short a time.
+    const ECHO_SECONDS: f32 = 0.035;
+    turned.1 -= dt;
     let by = -wheel.delta.y / if wheel.unit == MouseScrollUnit::Pixel { PIXELS_A_NOTCH } else { 1.0 };
-    if by * *turned < 0.0 {
-        *turned = 0.0;
+    if turned.1 > 0.0 || by == 0.0 {
+        return 0;
     }
-    *turned += by;
-    let whole = turned.trunc();
-    *turned -= whole;
-    whole as i32
+    if by * turned.0 < 0.0 {
+        turned.0 = 0.0;
+    }
+    turned.0 += by;
+    if turned.0.abs() < 1.0 {
+        return 0;
+    }
+    let way = turned.0.signum() as i32;
+    *turned = Turned(0.0, ECHO_SECONDS);
+    way
 }
 
 #[expect(clippy::too_many_arguments, reason = "a system asks for what it needs")]
-pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit>, rules: Res<Rules>, shell: Option<ResMut<Shell>>, mut profile: ResMut<Profile>, play: Res<Play>, menu: Res<Menu>, settings: Res<Settings>, time: Res<Time>, wheel: Option<Res<AccumulatedMouseScroll>>, mut turned: Local<f32>) {
-    let notches = wheel.filter(|_| shell.as_ref().is_none_or(|s| !s.busy())).map_or(0, |w| notches(&w, &mut turned));
+pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit>, rules: Res<Rules>, shell: Option<ResMut<Shell>>, mut profile: ResMut<Profile>, play: Res<Play>, menu: Res<Menu>, settings: Res<Settings>, time: Res<Time>, wheel: Option<Res<AccumulatedMouseScroll>>, mut turned: Local<Turned>) {
+    let notches = wheel.filter(|_| shell.as_ref().is_none_or(|s| !s.busy())).map_or(0, |w| notches(&w, &mut turned, time.delta_secs()));
     let r = &mut *round;
     r.fx.clear();
     r.landed.clear();
@@ -332,7 +346,7 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
             // (The map has the mouse and the sticks for itself: there the button only ever is pressed shortly.)
             let mut play = play.clone();
             let presses = (play.hit(HEAL), play.held(HEAL) && !r.map);
-            let turn = wheel::turn(&mut r.wheel, &mut play, presses, &menu, &settings, &r.me, time.delta_secs());
+            let turn = wheel::turn(&mut r.wheel, &mut play, presses, notches, &menu, &settings, &r.me, time.delta_secs());
             let open = r.wheel.is_some_and(|w| w.open());
             let mut hands = hands(&play, &menu, &settings, &r.me, &r.place, &r.city, time.delta_secs());
             // (A question is answered at once.)
@@ -343,7 +357,8 @@ pub fn run(mut round: ResMut<Round>, mut room: ResMut<Room>, mut kit: ResMut<Kit
             hands
         }
     };
-    if r.bot.is_none() && !r.map {
+    // (While the wheel of medicine is open, the mouse's own turns that.)
+    if r.bot.is_none() && !r.map && !r.wheel.is_some_and(|w| w.open()) {
         hands.pick += notches;
     }
     // (With the map open, what aims moves the cursor on it, and what fires puts a waypoint there. Legs go on.)
@@ -730,10 +745,14 @@ mod tests {
         a.go(Hands { lay: true, ..default() });
         assert_eq!(a.me.keys, 0);
         let turn = |unit, y| AccumulatedMouseScroll { unit, delta: Vec2::new(0.0, y) };
-        let mut turned = 0.0;
-        assert_eq!(notches(&turn(MouseScrollUnit::Line, -1.0), &mut turned), 1);
-        assert_eq!(notches(&turn(MouseScrollUnit::Line, 2.0), &mut turned), -2);
-        let steps: i32 = (0..13).map(|_| notches(&turn(MouseScrollUnit::Pixel, -10.0), &mut turned)).sum();
+        let mut turned = Turned::default();
+        const LONG: f32 = 0.1;
+        assert_eq!(notches(&turn(MouseScrollUnit::Line, -1.0), &mut turned, LONG), 1);
+        // (Told twice, in one frame or in two, it is still one.)
+        assert_eq!(notches(&turn(MouseScrollUnit::Line, 2.0), &mut turned, LONG), -1);
+        assert_eq!(notches(&turn(MouseScrollUnit::Line, 1.0), &mut turned, 0.007), 0);
+        assert_eq!(notches(&turn(MouseScrollUnit::Line, 1.0), &mut turned, LONG), -1);
+        let steps: i32 = (0..13).map(|_| notches(&turn(MouseScrollUnit::Pixel, -10.0), &mut turned, LONG)).sum();
         assert_eq!(steps, 2);
     }
 
@@ -948,6 +967,16 @@ mod tests {
         assert!((0.44..0.46).contains(&a.me.infection) && (a.me.doses, a.me.cures) == (1, 1));
         time(&mut a, Hands { take: Some(Extra::Cure), ..default() });
         assert!(a.me.infection == 0.0 && (a.me.doses, a.me.cures) == (1, 0));
+        // What was chosen with the mouse's wheel is what the button takes, though another would fit better.
+        (a.me.health, a.me.medkits, a.me.bandages) = (a.me.perks.health - 5.0, 1, 1);
+        a.me.marked = Some(Extra::Medkit);
+        time(&mut a, Hands { heal: true, ..default() });
+        assert_eq!((a.me.medkits, a.me.bandages), (0, 1));
+        // (But a cure nobody needs does not keep anyone from healing.)
+        (a.me.health, a.me.infection, a.me.cures, a.me.marked) = (20.0, 0.0, 1, Some(Extra::Cure));
+        time(&mut a, Hands { heal: true, ..default() });
+        assert_eq!((a.me.bandages, a.me.cures), (0, 1));
+        (a.me.health, a.me.cures, a.me.marked) = (a.me.perks.health, 0, None);
         // What one does not need, or has not got, is not used up, and one is told.
         for extra in [Extra::Dose, Extra::Cure, Extra::Medkit] {
             assert!(a.go(Hands { take: Some(extra), ..default() }).contains(&Fx::Useless(extra)));

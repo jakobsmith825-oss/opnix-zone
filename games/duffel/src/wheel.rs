@@ -22,6 +22,9 @@ const DROPS_SECONDS: f32 = 1.5;
 /// What lies where, from the top on, clockwise: what heals is above and to the left.
 pub const LAID: [Extra; 4] = [Extra::Medkit, Extra::Dose, Extra::Cure, Extra::Bandage];
 
+/// And in which direction that is (right, up).
+const SIDES: [Vec2; 4] = [Vec2::Y, Vec2::X, Vec2::NEG_Y, Vec2::NEG_X];
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Wheel {
     /// Seconds the button is down by now.
@@ -78,6 +81,17 @@ impl Wheel {
         }
         self.meant.filter(|i| self.dropped != Some(*i)).map_or(Turn::Nothing, |i| Turn::Takes(LAID[i]))
     }
+    /// The mouse's own wheel: on, clockwise, to the next one there is any of.
+    fn scrolled(&mut self, notches: i32, me: &Walker) {
+        let many = LAID.len();
+        for _ in 0..notches.unsigned_abs() {
+            let step = if notches > 0 { 1 } else { many - 1 };
+            let from = self.meant.unwrap_or(if notches > 0 { many - 1 } else { 0 });
+            let Some(next) = (1..=many).map(|n| (from + n * step) % many).find(|i| me.has(LAID[*i]) > 0) else { return };
+            // (As if the mouse had gone there: from there it goes on.)
+            (self.meant, self.at) = (Some(next), SIDES[next] * MEANT * 1.6);
+        }
+    }
     /// The mouse went so far (right, up).
     fn moved(&mut self, by: Vec2) {
         self.at = (self.at + by).clamp_length_max(FAR);
@@ -107,7 +121,8 @@ fn side(to: Vec2) -> usize {
 }
 
 /// One frame of the button. While the wheel is open it has the mouse or the sticks for itself: `play` loses them.
-pub fn turn(wheel: &mut Option<Wheel>, play: &mut Play, (hit, held): (bool, bool), menu: &Menu, settings: &Settings, me: &Walker, dt: f32) -> Turn {
+#[expect(clippy::too_many_arguments, reason = "it stands between all of these")]
+pub fn turn(wheel: &mut Option<Wheel>, play: &mut Play, (hit, held): (bool, bool), notches: i32, menu: &Menu, settings: &Settings, me: &Walker, dt: f32) -> Turn {
     if me.state != State::Up || me.asks.is_some() || me.home.is_some() {
         *wheel = None;
         return Turn::Nothing;
@@ -133,6 +148,7 @@ pub fn turn(wheel: &mut Option<Wheel>, play: &mut Play, (hit, held): (bool, bool
             play.step = Vec2::ZERO;
         } else {
             w.moved(look);
+            w.scrolled(notches, me);
         }
         play.look = Vec2::ZERO;
         // (A mouse that is in the middle means nothing: only a thumb has to leave its stick.)
@@ -169,7 +185,7 @@ pub fn draw(hud: &mut Hud, w: &Wheel, me: &Walker, ink: impl Fn(Extra) -> Vec3, 
         hud.disc(At::Middle, Vec2::new(w.at.x, -w.at.y) / FAR * 42.0, 5.0, WHITE, 0.95, 0.0);
     }
     hud.plate(At::Middle, HINTS.min, HINTS.size(), Vec3::ZERO, 0.72, 10.0);
-    crate::board::lean(hud, At::Middle, Vec2::new(0.0, -183.0), 14.0, WHITE, 0.95, if pad { "POINT WITH THE LEFT STICK, THEN LET GO" } else { "POINT WITH THE MOUSE, THEN LET GO" }, false, 0.5);
+    crate::board::lean(hud, At::Middle, Vec2::new(0.0, -183.0), 14.0, WHITE, 0.95, if pad { "POINT WITH THE LEFT STICK, THEN LET GO" } else { "POINT OR SCROLL, THEN LET GO" }, false, 0.5);
     let (ink, words) = match w.droppable().filter(|e| me.has(*e) > 0) {
         Some(extra) => (WHITE, format!("{drop}: DROP THE {}", extra.name())),
         None => (GREY, format!("{drop}: DROP IT FOR A FRIEND")),
@@ -194,6 +210,27 @@ mod tests {
             w.moved(-to * FAR * 2.0);
             assert_ne!(w.meant(), Some(what));
         }
+    }
+
+    /// The mouse's own wheel goes round all there is any of, and the mouse goes on from there.
+    #[test]
+    fn it_can_be_scrolled() {
+        let place = crate::place::Place::new(3);
+        let mut me = Walker::new(&place, &crate::kit::Kit::default(), 0, 0);
+        (me.medkits, me.bandages, me.cures, me.doses) = (1, 1, 1, 0);
+        let mut w = Wheel { held: 1.0, ..default() };
+        let mut seen = Vec::new();
+        for notches in [1, 1, 1, 1, -1, -2] {
+            w.scrolled(notches, &me);
+            w.moved(Vec2::ZERO);
+            seen.extend(w.meant());
+        }
+        assert_eq!(seen, [Extra::Medkit, Extra::Cure, Extra::Bandage, Extra::Medkit, Extra::Bandage, Extra::Medkit]);
+        assert_eq!(w.end(), Turn::Takes(Extra::Medkit));
+        (me.medkits, me.bandages, me.cures) = (0, 0, 0);
+        let mut w = Wheel::default();
+        w.scrolled(3, &me);
+        assert_eq!(w.meant(), None);
     }
 
     /// What was dropped is not taken as well, and the thumb has time to get to the button.

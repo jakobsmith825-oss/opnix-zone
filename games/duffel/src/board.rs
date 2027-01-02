@@ -13,7 +13,7 @@ use crate::{
     ride,
     round::{DRAW, HEAL, HOLSTER, HOME, LAY, LIGHT, MAP, NEXT, PICK, Round, TOUCH},
     scene::{CURE, NEST, NEXT_ONE, WORK},
-    walker::{Ask, BLEEDS_SECONDS, INFECTION_WARNS, Busy, Drive, End, Extra, Fx, Pose, State},
+    walker::{Ask, Choice, BLEEDS_SECONDS, INFECTION_WARNS, Busy, Drive, End, Extra, Fx, Pose, State},
 };
 use oz_arcade::{controls::Menu, prelude::*};
 use std::f32::consts::TAU;
@@ -707,10 +707,22 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     m.picks -= dt;
     let choose = if menu.device.is_pad() { prompt(PICK) } else { "SCROLL".into() };
     if m.picks > 0.0 && !r.map && me.state == State::Up {
-        let chosen = me.marked.map(|extra| (extra.name().to_string(), extra_ink(extra))).or_else(|| me.bags.get(me.chosen()).map(|bag| (format!("{} STASH BAG", bag.name()), bag.color())));
-        if let Some((name, ink)) = chosen {
+        let called = |c: Choice| match c {
+            Choice::Extra(extra) => (format!("{} x{}", extra.name(), me.has(extra)), extra_ink(extra)),
+            Choice::Bag(i) => (format!("{} STASH BAG", me.bags[i].name()), me.bags[i].color()),
+        };
+        /// How far to the side of it stands what comes before and after.
+        const BESIDE: f32 = 130.0;
+        hud.plate(At::Bottom, Vec2::new(-320.0, -126.0), Vec2::new(640.0, 54.0), Vec3::ZERO, 0.45, 8.0);
+        for (further, way) in [(-1, 1.0), (1, 0.0)] {
+            if let Some(other) = me.choice(further).filter(|c| me.choice(0) != Some(*c)) {
+                let (name, ink) = called(other);
+                lean(hud, At::Bottom, Vec2::new(BESIDE * (1.0 - 2.0 * way), -118.0), 14.0, ink, 0.9, if further < 0 { format!("{name}  <") } else { format!(">  {name}") }, false, way);
+            }
+        }
+        if let Some((name, ink)) = me.choice(0).map(called) {
             lean(hud, At::Bottom, Vec2::new(0.0, -122.0), 20.0, ink, 1.0, name, true, 0.5);
-            lean(hud, At::Bottom, Vec2::new(0.0, -94.0), 14.0, PALE, 0.95, format!("{}: DROP   {choose}: CHOOSE ANOTHER", prompt(LAY)), false, 0.5);
+            lean(hud, At::Bottom, Vec2::new(0.0, -94.0), 14.0, PALE, 0.95, if me.marked.is_some_and(|e| e != Extra::Key) { format!("{}: USE   {}: DROP   {choose}: NEXT", prompt(HEAL), prompt(LAY)) } else { format!("{}: DROP   {choose}: NEXT", prompt(LAY)) }, false, 0.5);
         }
     }
 
