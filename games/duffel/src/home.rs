@@ -9,7 +9,7 @@ use crate::{
     place::Way,
     ride,
     round::Round,
-    scene::{Dress, Figure, Stance, person},
+    people::{Crowd, Dress, Figure, PLAYERS, Stance, person},
 };
 use oz_arcade::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -144,9 +144,9 @@ fn ease(k: f32) -> f32 {
 
 /// `stash`: how many bags of each rarity are at home now, those one brings along included.
 #[expect(clippy::too_many_arguments, reason = "a picture of all there is")]
-pub fn draw(r: &Round, way: Way, t: f32, worn: Dress, stash: [u32; 5], easel: &mut Easel, sparks: &mut Sparks, now: f32, dt: f32) {
+pub fn draw(r: &Round, way: Way, t: f32, worn: Dress, stash: [u32; 5], easel: &mut Easel, crowd: &mut Crowd, sparks: &mut Sparks, now: f32, dt: f32) {
     if t > arrives(way) {
-        den(r, way, t - arrives(way), worn, stash, easel, sparks, now, dt);
+        den(r, way, t - arrives(way), worn, stash, easel, crowd, sparks, now, dt);
     } else if way == Way::Van {
         // The same getaway as ever. Then the camera stays where it is, and the van does not.
         const STAYS: f32 = 2.7;
@@ -158,11 +158,12 @@ pub fn draw(r: &Round, way: Way, t: f32, worn: Dress, stash: [u32; 5], easel: &m
         let eye = Vec3::new(-7.0 + 4.0 * k, 2.6 + 0.8 * k, stood);
         easel.eye = Transform::from_translation(ride::STAGE + eye).looking_at(ride::STAGE + Vec3::new(1.4, 1.1, z), Vec3::Y);
     } else {
-        tunnel(r, t, worn, easel, sparks, now, dt);
+        tunnel(r, t, worn, easel, crowd, sparks, now, dt);
     }
 }
 
-fn tunnel(r: &Round, t: f32, worn: Dress, easel: &mut Easel, sparks: &mut Sparks, now: f32, dt: f32) {
+#[expect(clippy::too_many_arguments, reason = "as the one it is a part of")]
+fn tunnel(r: &Round, t: f32, worn: Dress, easel: &mut Easel, crowd: &mut Crowd, sparks: &mut Sparks, now: f32, dt: f32) {
     let on = |p: Vec3| TUNNEL + p;
     let gone = (t - LADDER_SECONDS).max(0.0) * HURRY;
     for i in -2..5 {
@@ -180,7 +181,7 @@ fn tunnel(r: &Round, t: f32, worn: Dress, easel: &mut Easel, sparks: &mut Sparks
     let high = if climbs { 3.1 * (1.0 - ease(t / LADDER_SECONDS)) } else { 0.0 };
     let at = Vec2::new(TUNNEL.x + PATH_X, TUNNEL.z + gone);
     let yaw = if climbs { FRAC_PI_2 } else { FRAC_PI_2 * (1.0 - ease((t - LADDER_SECONDS) / 0.35)) };
-    person(easel, high, &worn, &Figure { at, yaw, walked: walked(Way::Sewer, t), stance: Stance::Stands, arm: None, bags: r.me.bags.len(), time: now });
+    person(easel, crowd, &worn, &Figure { who: PLAYERS, at, ground: high, yaw, stance: if climbs { Stance::Climbs } else { Stance::Stands }, bags: r.me.bags.len(), ..default() }, now, dt);
     if !climbs {
         easel.lamp(up(at + Vec2::Y * 1.6, 1.5), Vec3::new(1.0, 0.94, 0.82), 420.0, 9.0);
     }
@@ -199,7 +200,7 @@ fn tunnel(r: &Round, t: f32, worn: Dress, easel: &mut Easel, sparks: &mut Sparks
 }
 
 #[expect(clippy::too_many_arguments, reason = "as the one it is a part of")]
-fn den(r: &Round, way: Way, t: f32, worn: Dress, mut stash: [u32; 5], easel: &mut Easel, sparks: &mut Sparks, now: f32, dt: f32) {
+fn den(r: &Round, way: Way, t: f32, worn: Dress, mut stash: [u32; 5], easel: &mut Easel, crowd: &mut Crowd, sparks: &mut Sparks, now: f32, dt: f32) {
     let on = |p: Vec3| DEN + p;
     let stows = stowing(way);
     // (What is still on one's back is not on the shelf.)
@@ -232,8 +233,8 @@ fn den(r: &Round, way: Way, t: f32, worn: Dress, mut stash: [u32; 5], easel: &mu
     // (And then they turn around, and look at what is theirs.)
     yaw += PI * ease((t - stows - STOWS_SECONDS) / 0.5);
     if way == Way::Sewer || t > begins {
-        let stance = if works { Stance::Bent } else { Stance::Stands };
-        person(easel, DEN.y + high, &worn, &Figure { at: at + Vec2::new(DEN.x, DEN.z), yaw, walked: walked(way, t + arrives(way)), stance, arm: None, bags: if stowed { 0 } else { r.me.bags.len() }, time: now });
+        let stance = if works { Stance::Works } else if high < -0.05 { Stance::Climbs } else { Stance::Stands };
+        person(easel, crowd, &worn, &Figure { who: PLAYERS, at: at + Vec2::new(DEN.x, DEN.z), ground: DEN.y + high, yaw, stance, bags: if stowed { 0 } else { r.me.bags.len() }, ..default() }, now, dt);
     }
     if stowed && t - dt <= stows + STOWS_SECONDS * 0.6 {
         sparks.puff(on(up(SHELF + Vec2::NEG_Y * 0.9, 1.2)), Vec3::new(0.10, 0.09, 0.07), 5, 0.3);

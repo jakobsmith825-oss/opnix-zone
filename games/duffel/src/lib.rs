@@ -18,7 +18,9 @@ pub mod items;
 pub mod job;
 pub mod kit;
 pub mod land;
+pub mod looks;
 pub mod pages;
+pub mod people;
 pub mod pictures;
 pub mod place;
 pub mod quarter;
@@ -45,7 +47,7 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 20;
+pub const BUILD: u32 = 21;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
@@ -107,6 +109,10 @@ pub fn run() {
     });
 }
 
+/// When `pace` was last asked for: which frame it was, and after how many seconds.
+#[derive(Resource)]
+struct Paced((u32, f32));
+
 /// For `OZ_SCRIPT`.
 fn words() -> oz_arcade::script::Words {
     let mut words = oz_arcade::script::Words::default();
@@ -125,6 +131,17 @@ fn words() -> oz_arcade::script::Words {
         let r = &mut *w.resource_mut::<round::Round>();
         let at = r.me.at + Vec2::new(n.get(1).copied().unwrap_or(6.0), n.get(2).copied().unwrap_or(0.0));
         r.city.call(kinds[n.first().map_or(1, |n| *n as usize).min(8)], at);
+    }));
+    // `cast 0 3.5 0`: everybody side by side before the camera, so many metres away, turned so far.
+    // 1: all that people do; 2: the dead; 3: how they go, at four paces; 4: all ways to fall. `cast`: no more.
+    words.0.push(("cast", |w, n| w.resource_mut::<scene::Scene>().cast = n.first().map(|row| (*row as u8, n.get(1).copied().unwrap_or(3.5), n.get(2).copied().unwrap_or(0.0)))));
+    // `pace`: says in the log how many frames there were since it was last asked, and how long each took.
+    words.0.push(("pace", |w, _| {
+        let now = (w.resource::<bevy::diagnostic::FrameCount>().0, w.resource::<Time<Real>>().elapsed_secs());
+        let was = w.get_resource::<Paced>().map_or((0, 0.0), |p| p.0);
+        let frames = now.0.wrapping_sub(was.0);
+        warn!("pace: {frames} frames, {:.1} ms each", (now.1 - was.1) * 1000.0 / frames.max(1) as f32);
+        w.insert_resource(Paced(now));
     }));
     words.0.push(("quiet", |w, _| w.resource_mut::<round::Round>().city.bodies.clear()));
     // `looter 1 6 0`: one who wants no trouble (0: one who does), so many metres to the right and down.

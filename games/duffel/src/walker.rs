@@ -747,8 +747,9 @@ impl Walker {
         self.at = place.slide(self.at + self.vel * dt);
         let before = self.walked;
         self.walked += was.distance(self.at);
-        const STRIDE: f32 = 1.35;
-        if (self.walked / STRIDE).floor() > (before / STRIDE).floor() {
+        // (As far apart as the feet one sees come down: half of both their steps.)
+        let step = crate::people::stride(if runs { RUN } else { WALK }) * 0.5;
+        if (self.walked / step).floor() > (before / step).floor() {
             fx.push(Fx::Step(runs));
             if runs {
                 dids.push(Did::Noise(11.0 * self.perks.loud));

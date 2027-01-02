@@ -414,7 +414,7 @@ fn beyond(easel: &mut Easel, place: &Place, rng: &mut Rng) {
         for x in [-4.6, 4.6] {
             s.block(v(a.gate.x + x, 2.4, a.gate.y - 0.7), v(0.5, 4.8, 0.5), STEEL);
         }
-        s.plain().glow(2.2).block(v(a.gate.x, 4.7, a.gate.y - 0.7), v(9.4, 0.35, 0.4), crate::scene::GANGS[crate::city::ruler(place.seed) as usize]).plain();
+        s.plain().glow(2.2).block(v(a.gate.x, 4.7, a.gate.y - 0.7), v(9.4, 0.35, 0.4), crate::people::GANGS[crate::city::ruler(place.seed) as usize]).plain();
         easel.build(s);
     }
     for (out, side) in [(Vec2::NEG_Y, Vec2::X), (Vec2::Y, Vec2::X), (Vec2::NEG_X, Vec2::Y), (Vec2::X, Vec2::Y)] {
@@ -850,18 +850,10 @@ fn prop(s: &mut Sculpt, place: &Place, p: &Prop) {
 /// How high the gun is held.
 pub const GUN_HIGH: f32 = 1.16;
 
-/// Rings one above the other, for what stands: how high, half as wide, half as deep, and how far forward each is.
-fn tower(cuts: &[(f32, f32, f32, f32)], square: f32) -> Vec<Vec<Vec3>> {
-    const AROUND: usize = 20;
-    cuts.iter().map(|(y, wide, deep, ahead)| (0..AROUND).map(|i| {
-        let p = cars::rounded(-(i as f32) / AROUND as f32 * PI * 2.0, square);
-        v(p.x * wide, *y, p.y * deep + ahead)
-    }).collect()).collect()
-}
-
 /// Everything that is asked for by name, frame by frame. +Z is ahead.
 pub fn shapes(easel: &mut Easel) {
     crate::hideout::shapes(easel);
+    crate::looks::shapes(easel);
     let mut add = |name: &str, make: &dyn Fn(&mut Sculpt)| {
         let mut s = Sculpt::new();
         make(&mut s);
@@ -870,84 +862,6 @@ pub fn shapes(easel: &mut Easel) {
     let white = Vec3::ONE;
     add("ball", &|s| { s.ball(Vec3::ZERO, Vec3::ONE, white); });
     add("cube", &|s| { s.block(Vec3::ZERO, Vec3::ONE, white); });
-    // (What one wears is white here and dyed where it is put.)
-    add("torso", &|s| {
-        // A jacket: its hem stands off, it is taken in at the waist, and the shoulders slope.
-        const CUTS: [(f32, f32, f32, f32); 11] = [(0.70, 0.176, 0.128, 0.0), (0.72, 0.190, 0.140, 0.0), (0.84, 0.182, 0.134, 0.0), (0.97, 0.172, 0.124, 0.002), (1.10, 0.192, 0.134, 0.006), (1.21, 0.214, 0.140, 0.006), (1.30, 0.222, 0.130, 0.0), (1.36, 0.196, 0.112, -0.004), (1.41, 0.120, 0.090, -0.004), (1.45, 0.080, 0.078, 0.0), (1.48, 0.074, 0.072, 0.006)];
-        s.of(Surface::Fabric).loft(&tower(&CUTS, 2.7), |p| {
-            // (Darker in its folds and under the arms.)
-            let fold = (p.y * 46.0 + p.x * 21.0).sin() * (p.y * 17.0 - p.z * 30.0).sin();
-            white * (0.86 + 0.10 * fold) * (0.72 + 0.28 * ((p.y - 0.70) / 0.55).clamp(0.0, 1.0))
-        });
-        // A zip, a collar, two pockets.
-        s.block(v(0.0, 1.06, 0.137), v(0.014, 0.66, 0.012), white * 0.25).ring(v(0.0, 1.455, 0.0), Vec3::Y, 0.080, 0.020, white * 0.75);
-        for x in [-0.10, 0.10] {
-            s.block(v(x, 0.84, 0.128), v(0.085, 0.010, 0.014), white * 0.35);
-        }
-    });
-    add("vest", &|s| {
-        let (cloth, pouch) = (v(0.055, 0.060, 0.055), v(0.080, 0.082, 0.070));
-        const CUTS: [(f32, f32, f32, f32); 6] = [(0.90, 0.192, 0.150, 0.004), (0.93, 0.202, 0.160, 0.004), (1.10, 0.212, 0.164, 0.006), (1.25, 0.206, 0.160, 0.006), (1.32, 0.160, 0.142, 0.0), (1.335, 0.150, 0.130, 0.0)];
-        s.of(Surface::Fabric).loft(&tower(&CUTS, 3.4), |p| cloth * (0.85 + 0.15 * (p.y * 60.0).sin().signum()));
-        for x in [-0.115, 0.0, 0.115] {
-            s.block(v(x, 1.00, 0.180), v(0.085, 0.14, 0.05), pouch).block(v(x, 1.06, 0.183), v(0.089, 0.045, 0.056), pouch * 0.7);
-        }
-        s.block(v(0.0, 1.14, -0.172), v(0.24, 0.20, 0.05), pouch).block(v(-0.10, 1.20, 0.172), v(0.05, 0.11, 0.035), DARK).rod(v(-0.10, 1.25, 0.172), v(-0.115, 1.42, 0.150), 0.005, 0.004, DARK);
-        for x in [-0.115, 0.115] {
-            s.block_at(Transform::from_xyz(x, 1.375, 0.0).with_rotation(Quat::from_rotation_z(-x * 3.4)), v(0.060, 0.022, 0.215), cloth * 0.8);
-        }
-    });
-    add("head", &|s| {
-        const CUTS: [(f32, f32, f32, f32); 10] = [(1.455, 0.045, 0.045, 0.045), (1.475, 0.062, 0.070, 0.042), (1.51, 0.078, 0.096, 0.030), (1.55, 0.090, 0.110, 0.020), (1.60, 0.098, 0.118, 0.010), (1.65, 0.102, 0.122, 0.002), (1.70, 0.096, 0.114, -0.004), (1.74, 0.074, 0.088, -0.008), (1.762, 0.044, 0.052, -0.010), (1.77, 0.012, 0.014, -0.010)];
-        s.loft(&tower(&CUTS, 2.2), |p| white * if p.y < 1.53 && p.z > 0.05 { 0.88 } else { 1.0 });
-        // Neck, nose, ears.
-        s.rod(v(0.0, 1.40, -0.005), v(0.0, 1.52, 0.0), 0.058, 0.052, white * 0.82).gem(v(0.0, 1.578, 0.130), v(0.014, 0.030, 0.022), white * 0.95);
-        for x in [-0.098, 0.098] {
-            s.ball(v(x, 1.60, 0.0), v(0.012, 0.030, 0.019), white * 0.85);
-        }
-        // (Seen from near only in the house: eyes, brows and a mouth.)
-        for x in [-0.040, 0.040] {
-            s.gem(v(x, 1.612, 0.116), v(0.018, 0.010, 0.010), white * 1.7).gem(v(x, 1.612, 0.1235), v(0.008, 0.009, 0.006), v(0.03, 0.03, 0.04)).block(v(x, 1.634, 0.118), v(0.038, 0.008, 0.012), white * 0.15);
-        }
-        s.block(v(0.0, 1.530, 0.118), v(0.046, 0.007, 0.010), white * 0.40);
-    });
-    add("hair", &|s| {
-        const CUTS: [(f32, f32, f32, f32); 7] = [(1.57, 0.092, 0.060, -0.060), (1.60, 0.106, 0.088, -0.044), (1.65, 0.112, 0.116, -0.018), (1.70, 0.108, 0.126, -0.004), (1.75, 0.088, 0.104, -0.006), (1.785, 0.050, 0.060, -0.012), (1.795, 0.014, 0.016, -0.012)];
-        s.of(Surface::Fabric).loft(&tower(&CUTS, 2.2), |p| white * (0.75 + 0.35 * (p.x * 190.0 + p.z * 60.0).sin().abs()));
-    });
-    add("cap", &|s| {
-        const CUTS: [(f32, f32, f32, f32); 6] = [(1.655, 0.110, 0.130, -0.002), (1.70, 0.112, 0.131, -0.004), (1.745, 0.098, 0.114, -0.008), (1.785, 0.062, 0.072, -0.010), (1.800, 0.030, 0.034, -0.010), (1.803, 0.010, 0.012, -0.010)];
-        s.of(Surface::Fabric).loft(&tower(&CUTS, 2.1), |p| white * if (p.x.atan2(p.z) * 3.0).cos().abs() < 0.10 { 0.72 } else { 1.0 }).ball(v(0.0, 1.805, -0.010), v(0.012, 0.007, 0.012), white * 0.7);
-        // Its peak, curved down at the sides.
-        for (x, turn) in [(-0.058, 0.34), (0.0, 0.0), (0.058, -0.34)] {
-            s.block_at(Transform::from_xyz(x, 1.668 - x.abs() * 0.20, 0.168 - x.abs() * 0.20).with_rotation(Quat::from_rotation_z(turn) * Quat::from_rotation_x(0.16)), v(0.064, 0.010, 0.105), white * 0.72);
-        }
-    });
-    add("helmet", &|s| {
-        const CUTS: [(f32, f32, f32, f32); 8] = [(1.575, 0.118, 0.110, -0.030), (1.60, 0.132, 0.132, -0.020), (1.66, 0.138, 0.156, -0.004), (1.72, 0.130, 0.150, -0.004), (1.78, 0.100, 0.118, -0.006), (1.815, 0.060, 0.070, -0.008), (1.830, 0.026, 0.030, -0.008), (1.832, 0.008, 0.010, -0.008)];
-        s.of(Surface::Chipped).loft(&tower(&CUTS, 2.3), |_| white);
-        s.of(Surface::Grime).block(v(0.0, 1.712, 0.150), v(0.05, 0.045, 0.035), DARK).glow(1.2).block(v(0.0, 1.655, 0.155), v(0.15, 0.035, 0.018), v(1.0, 0.25, 0.1));
-    });
-    add("scarf", &|s| { s.of(Surface::Fabric).ring(v(0.0, 1.475, 0.008), v(0.0, 1.0, 0.12), 0.082, 0.036, white).ring(v(0.0, 1.445, 0.012), v(0.05, 1.0, -0.1), 0.098, 0.034, white * 0.85).block_at(Transform::from_xyz(0.05, 1.36, 0.150).with_rotation(Quat::from_rotation_x(-0.1)), v(0.07, 0.17, 0.022), white * 0.9); });
-    // Legs in two parts, each from its upper joint down.
-    add("thigh", &|s| {
-        const CUTS: [(f32, f32, f32, f32); 5] = [(-0.43, 0.056, 0.060, 0.0), (-0.38, 0.062, 0.066, 0.0), (-0.20, 0.074, 0.080, 0.0), (0.0, 0.088, 0.096, 0.0), (0.06, 0.070, 0.080, 0.0)];
-        s.of(Surface::Fabric).loft(&tower(&CUTS, 2.3), |p| white * (0.88 + 0.12 * (p.y * 50.0 + p.x * 30.0).sin()));
-    });
-    add("shin", &|s| {
-        const CUTS: [(f32, f32, f32, f32); 5] = [(-0.34, 0.055, 0.060, 0.0), (-0.30, 0.050, 0.054, 0.0), (-0.14, 0.058, 0.064, -0.006), (0.0, 0.058, 0.062, 0.0), (0.04, 0.045, 0.050, 0.0)];
-        s.of(Surface::Fabric).loft(&tower(&CUTS, 2.3), |p| white * (0.84 + 0.14 * (p.y * 60.0 - p.x * 30.0).sin()));
-        // A boot.
-        let leather = v(0.040, 0.030, 0.024);
-        s.of(Surface::Grain).ball(v(0.0, -0.355, 0.0), v(0.054, 0.070, 0.066), leather).ball(v(0.0, -0.385, 0.075), v(0.050, 0.038, 0.100), leather).of(Surface::Grime).block(v(0.0, -0.418, 0.045), v(0.098, 0.024, 0.235), leather * 0.5);
-    });
-    // (Half an arm of one metre, along +Z, to be made as long as it is.)
-    add("arm", &|s| { s.of(Surface::Fabric).rod(Vec3::ZERO, Vec3::Z, 0.060, 0.050, white); });
-    add("elbow", &|s| { s.of(Surface::Fabric).ball(Vec3::ZERO, Vec3::splat(0.056), white); });
-    add("shoulder", &|s| { s.of(Surface::Fabric).ball(Vec3::ZERO, v(0.072, 0.068, 0.076), white); });
-    add("hand", &|s| {
-        s.ball(Vec3::ZERO, v(0.040, 0.032, 0.050), white).ball(v(0.0, -0.014, 0.040), v(0.036, 0.022, 0.030), white * 0.92);
-    });
     // The bag it is all about: canvas, two straps, a zip.
     add("duffel", &|s| {
         s.of(Surface::Fabric).rod(v(-0.36, 0.2, 0.0), v(0.36, 0.2, 0.0), 0.2, 0.2, white).ball(v(-0.36, 0.2, 0.0), v(0.09, 0.195, 0.195), white * 0.8).ball(v(0.36, 0.2, 0.0), v(0.09, 0.195, 0.195), white * 0.8);

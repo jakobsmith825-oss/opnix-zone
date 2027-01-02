@@ -7,7 +7,7 @@
 use crate::{
     art::up,
     round::Round,
-    scene::{Figure, Stance, person, player},
+    people::{Crowd, Figure, PLAYERS, person, player},
 };
 use oz_arcade::prelude::*;
 
@@ -85,7 +85,7 @@ pub fn getaway(easel: &mut Easel, sparks: &mut Sparks, t: f32, z: f32, ill: f32,
     }
 }
 
-pub fn draw(r: &Round, room: &Room, easel: &mut Easel, sparks: &mut Sparks, now: f32, dt: f32) {
+pub fn draw(r: &Round, room: &Room, easel: &mut Easel, crowd: &mut Crowd, sparks: &mut Sparks, now: f32, dt: f32) {
     let t = r.rode;
     let on = |p: Vec3| STAGE + p;
     let z = driven(t);
@@ -114,7 +114,7 @@ pub fn draw(r: &Round, room: &Room, easel: &mut Easel, sparks: &mut Sparks, now:
         let step = (t - WALKS) * WALK;
         for (i, (id, p)) in all.iter().enumerate() {
             let at = Vec2::new(STAGE.x - 0.5 - i as f32 * 0.95, STAGE.z + end + 1.2 - (i % 2) as f32 * 0.7 + step);
-            person(easel, 0.0, &player(room.color(*id), *id), &Figure { at, yaw: 0.0, walked: step + i as f32 * 0.4, stance: Stance::Stands, arm: None, bags: p.bags as usize, time: now });
+            person(easel, crowd, &player(room.color(*id), *id), &Figure { who: PLAYERS + *id as u32, at, bags: p.bags as usize, ..default() }, now, dt);
         }
         easel.lamp(up(Vec2::new(STAGE.x - 0.8, STAGE.z + end - 0.5 + step), 2.6), Vec3::new(1.0, 0.85, 0.7), 260.0, 8.0);
     }

@@ -223,6 +223,10 @@ pub struct Body {
 }
 
 impl Body {
+    /// Somebody who is in no city, to be looked at.
+    pub fn sample(kind: Kind, id: u16, gang: u8, temper: Temper) -> Self {
+        Self { id, kind, gang, at: Vec2::ZERO, yaw: 0.0, walked: 0.0, health: 1.0, mood: Mood::Calm, arm: Arm::plain(0), bags: 0, player: None, temper, mind: Mind::default() }
+    }
     /// Somebody who leaves players alone.
     pub fn is_peaceful(&self) -> bool {
         self.kind == Kind::Looter && self.temper == Temper::Peaceful

@@ -8,7 +8,7 @@ use crate::{
     art::up,
     items::Rarity,
     pages,
-    scene::{Dress, Figure, Stance, person},
+    people::{Crowd, Dress, Figure, PLAYERS, person},
 };
 use oz_arcade::{
     easel::{Surface, around},
@@ -162,14 +162,15 @@ pub fn view(page: u8) -> (Vec3, Vec3) {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "a picture of all there is")]
 /// Behind the menu: the van is in, and whoever lives here stands at the map. `seen` is where the picture was
 /// taken from before, and glides to where the page wants it.
-pub fn behind_menu(easel: &mut Easel, page: u8, seen: &mut Option<(Vec3, Vec3)>, worn: Dress, stash: [u32; 5], now: f32, dt: f32) {
+pub fn behind_menu(easel: &mut Easel, crowd: &mut Crowd, page: u8, seen: &mut Option<(Vec3, Vec3)>, worn: Dress, stash: [u32; 5], now: f32, dt: f32) {
     const GLIDE: f32 = 3.5;
     draw(easel, DEN, arranged(), stash, 0.0, now);
     easel.put("van", Transform::from_translation(DEN + up(Vec2::new(GATE.x, PARKS_Z), 0.0)), Paint::Own);
     let at = Vec2::new(DEN.x - 0.6, DEN.z - 2.65);
-    person(easel, 0.0, &worn, &Figure { at, yaw: 0.0, walked: 0.0, stance: Stance::Stands, arm: None, bags: 0, time: now });
+    person(easel, crowd, &worn, &Figure { who: PLAYERS, at, ..default() }, now, dt);
     let (to, k) = (view(page), 1.0 - (-dt * GLIDE).exp());
     let (eye, looks) = seen.map_or(to, |was| (was.0.lerp(to.0, k), was.1.lerp(to.1, k)));
     *seen = Some((eye, looks));
