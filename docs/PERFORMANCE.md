@@ -193,9 +193,13 @@ for a slow machine and the best look is gone before anybody saw it.
 **A test for speed that a busy machine does not fail** counts work: how often memory is asked for, how many hard things
 are asked whether they are in the way, how many models are made (`cost::count`). See `games/coldstart/tests/budget.rs`.
 
-**People as one skin over bones cost no more than people made of parts** (DUFFEL, `looks.rs`). Jacket, sleeves and trousers
-are three skins over fifteen bones instead of seventeen loose pieces; with twelve people in a street a frame took 17.3 ms instead
-of 17.0 with the software renderer. Fingers, eyes and fine faces are only there within nine metres of the camera.
+**People as skins over bones cost a little more than people made of parts** (DUFFEL, `looks.rs`). Jacket, sleeves and
+trousers are three skins over fifteen bones instead of seventeen loose pieces. With twelve people in a street a frame took 17.9
+and 18.7 ms instead of 16.7 and 16.4 with the software renderer: a tenth more, for twelve. Fingers, eyes and fine faces are
+only there within nine metres of the camera; coarser clothes for far away would be the next thing to try.
+
+**Be sure which program is measured.** `packaging/build-appimage.sh` does not leave its program in `release/`: what lay there was
+the old one, and two runs of the same thing looked like a fine result. Compare the pictures of both runs as well.
 
 ## Ideas not tried yet
 
