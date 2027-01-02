@@ -1,8 +1,9 @@
 //! The stash as one looks through it: kind by kind, in some order, with a picture of everything. Scrapping
-//! looks the same, and marks things instead of putting them on; so does choosing what to take along, slot by slot.
+//! looks the same, and marks things instead of putting them on; so does choosing what to take along, slot by slot,
+//! and putting parts on a gun.
 
 use crate::{
-    items::{Arm, Item as Thing, Kind, Rarity, What, gun},
+    items::{Arm, Item as Thing, Kind, Part, Rarity, What, gun},
     kit::{Kit, Pick, SIDE, SLOTS, STASH, scrap},
     pages, pictures,
 };
@@ -49,8 +50,10 @@ pub enum Tab {
 pub enum Aim {
     Look,
     Scrap,
-    /// To put things into one slot.
+    /// To put a gun into one slot.
     Along,
+    /// To put parts on the gun that is in it.
+    Modify,
 }
 
 impl Aim {
@@ -59,8 +62,13 @@ impl Aim {
         match page {
             pages::SCRAP => Aim::Scrap,
             pages::LOADOUT => Aim::Along,
+            pages::MODIFY => Aim::Modify,
             _ => Aim::Look,
         }
+    }
+    /// Goes slot by slot, and not kind by kind.
+    fn by_slot(self) -> bool {
+        matches!(self, Aim::Along | Aim::Modify)
     }
 }
 
@@ -69,7 +77,7 @@ impl Aim {
 pub struct Shelf {
     pub tab: Tab,
     pub order: Order,
-    /// What is being filled, where one chooses what to take along.
+    /// Which slot it is about, where one chooses what to take along or puts parts on.
     pub slot: usize,
 }
 
@@ -86,6 +94,8 @@ pub enum Entry {
     Last,
     /// A gun that is always there.
     Plain(u8),
+    /// On to the workbench.
+    Modify,
 }
 
 /// (Nobody takes bags apart.)
@@ -97,7 +107,7 @@ fn tabs(aim: Aim) -> Vec<Tab> {
 impl Shelf {
     /// The next kind or the last one (`by` is beyond 100), or the nth counted from 1.
     pub fn turn_to(&mut self, by: i32, aim: Aim) {
-        if aim == Aim::Along {
+        if aim.by_slot() {
             let now = ORDER.iter().position(|s| *s == self.slot).unwrap_or(0) as i32;
             let n = if by.abs() > 100 { now + by.signum() } else { by - 1 };
             self.slot = ORDER[n.rem_euclid(SLOTS as i32) as usize];
@@ -116,15 +126,14 @@ impl Shelf {
     /// All there is to see now, in order.
     pub fn entries(&self, kit: &Kit, search: &str, aim: Aim) -> Vec<Entry> {
         let fits = |words: &[&str]| search.split_whitespace().all(|part| words.iter().any(|w| w.contains(part)));
-        if aim == Aim::Along && !kit.opens(self.slot) {
+        if aim.by_slot() && !kit.opens(self.slot) || aim == Aim::Modify && kit.arm(self.slot).is_none() {
             return Vec::new();
         }
-        let tab = if aim == Aim::Along || aim == Aim::Scrap && self.tab == Tab::Bags { Tab::All } else { self.tab };
-        // (Only what goes into this slot; parts once there is a gun for them.)
+        let tab = if aim.by_slot() || aim == Aim::Scrap && self.tab == Tab::Bags { Tab::All } else { self.tab };
+        // (Only what goes into this slot, or on the gun in it.)
         let goes = |i: &Thing| match i.what {
-            _ if aim != Aim::Along => true,
-            What::Gun(n) => gun(n).class == Kit::class(self.slot),
-            What::Part(_) => kit.arm(self.slot).is_some(),
+            What::Gun(n) => aim != Aim::Modify && (aim != Aim::Along || gun(n).class == Kit::class(self.slot)),
+            What::Part(_) => aim != Aim::Along,
         };
         let mut things: Vec<(usize, Thing)> = (0..STASH)
             .filter_map(|p| Some((p, kit.item(p)?)))
@@ -139,12 +148,18 @@ impl Shelf {
             Order::Extracts => things.sort_by_key(|(_, i)| i.left),
             Order::Scrap => things.sort_by_key(|(_, i)| Reverse(scrap(i).0)),
         }
+        if aim == Aim::Modify {
+            // (What is on it comes first, and then part by part.)
+            things.sort_by_key(|(p, i)| (kit.worn_at(*p) != Some(self.slot), if let What::Part(part) = i.what { part as u8 } else { 0 }));
+            return things.into_iter().map(|(p, _)| Entry::Thing(p)).collect();
+        }
         if aim == Aim::Along {
-            things.sort_by_key(|(_, i)| matches!(i.what, What::Part(_)));
-            let guns = things.iter().take_while(|(_, i)| matches!(i.what, What::Gun(_))).count();
             let mut all: Vec<Entry> = things.into_iter().map(|(p, _)| Entry::Thing(p)).collect();
             let plain = kit.plain(Kit::class(self.slot)).filter(|n| fits(&[gun(*n).name, "PLAIN", gun(*n).kind.name()])).map(Entry::Plain);
-            all.splice(guns..guns, plain.collect::<Vec<_>>());
+            all.extend(plain);
+            if kit.arm(self.slot).is_some() && search.is_empty() {
+                all.push(Entry::Modify);
+            }
             if kit.last.is_some() {
                 all.insert(0, Entry::Last);
             }
@@ -175,7 +190,7 @@ fn picture_of(thing: &Thing) -> String {
     }
 }
 
-/// What one has on, slot by slot: the gun and its four parts. Pressing something takes it off.
+/// The guns one has on, slot by slot. Pressing one takes it off.
 fn belt(kit: &Kit, filled: Option<usize>) -> Vec<Vec<Item<Act>>> {
     ORDER
         .into_iter()
@@ -185,16 +200,22 @@ fn belt(kit: &Kit, filled: Option<usize>) -> Vec<Vec<Item<Act>>> {
                 return vec![Item::new("LOCKED", Act::None).lock(true)];
             }
             let Some(arm) = kit.arm(slot) else { return vec![Item::new("", Act::None).lock(true)] };
-            let off = |place: usize| Act::Own(pages::WEAR + place as u16);
             let mut held = Item::new("", Act::None).picture(pictures::of_gun(arm.gun, arm.rarity)).color(arm.rarity.color()).mark(filled == Some(slot));
             if let Some(Pick::Stash(place)) = kit.slots[slot] {
-                held = Item { act: off(place), ..held }.value(kit.left(slot).map_or(String::new(), |left| left.to_string()));
+                held = Item { act: Act::Own(pages::WEAR + place as u16), ..held }.value(kit.left(slot).map_or(String::new(), |left| left.to_string()));
             }
-            let parts = kit.parts[slot].map(|place| match place.and_then(|p| Some((p, kit.item(p)?))) {
-                Some((place, item)) => Item::new("", off(place)).picture(picture_of(&item)).color(item.rarity.color()).value(item.left.to_string()),
-                None => Item::new("", Act::None).lock(true),
-            });
-            [held].into_iter().chain(parts).collect()
+            vec![held]
+        })
+        .collect()
+}
+
+/// The parts on the gun in this slot, a line each.
+fn fitted(kit: &Kit, slot: usize) -> Vec<Line> {
+    Part::ALL
+        .into_iter()
+        .map(|part| match kit.parts[slot][part as usize].and_then(|p| kit.item(p)) {
+            Some(item) => pair(part.title(), item.name()).color(item.rarity.color()),
+            None => pair(part.title(), "NONE"),
         })
         .collect()
 }
@@ -204,18 +225,19 @@ pub fn page(world: &World, aim: Aim, v: &mut View<Act>) {
     let (kit, shell, menu) = (world.resource::<Kit>(), world.resource::<Shell>(), world.resource::<Menu>());
     let shelf = *world.resource::<Shelf>();
     let entries = shelf.entries(kit, &shell.search, aim);
-    let (scraps, along) = (aim == Aim::Scrap, aim == Aim::Along);
+    let (scraps, along, modify) = (aim == Aim::Scrap, aim == Aim::Along, aim == Aim::Modify);
+    let arm = kit.arm(shelf.slot);
     let on = entries.get(shell.cursor().min(entries.len().saturating_sub(1))).copied();
     let (dollars, mags) = kit.marked_brings();
     let marked = kit.all_marked();
     let tabs = tabs(aim);
     let tab = if tabs.contains(&shelf.tab) { shelf.tab } else { Tab::All };
-    v.title = match aim { Aim::Look => "STASH", Aim::Scrap => "SCRAP", Aim::Along => "CURRENT LOADOUT" }.into();
+    v.title = match aim { Aim::Look => "STASH", Aim::Scrap => "SCRAP", Aim::Along => "CURRENT LOADOUT", Aim::Modify => "MODIFY WEAPONS" }.into();
     v.tabs = tabs
         .iter()
         .map(|t| (match t { Tab::All => "ALL", Tab::Of(kind) => kind.name(), Tab::Bags => "BAGS" }.to_string(), *t == tab))
         .collect();
-    if along {
+    if aim.by_slot() {
         v.tabs = ORDER.iter().map(|s| (pages::slot_name(*s).to_string(), *s == shelf.slot)).collect();
     }
     v.items = entries
@@ -225,16 +247,17 @@ pub fn page(world: &World, aim: Aim, v: &mut View<Act>) {
             Entry::Thing(p) => {
                 let Some(item) = kit.item(p) else { return Item::new("", Act::None) };
                 let worn = kit.worn_at(p).is_some();
-                let (chosen, tag) = if scraps && kit.marked[p] { (true, "SCRAP") } else { (worn && !scraps, if worn { "WORN" } else { "" }) };
+                let (chosen, tag) = if scraps && kit.marked[p] { (true, "SCRAP") } else if modify && worn { if kit.worn_at(p) == Some(shelf.slot) { (true, "ON") } else { (false, "IN USE") } } else { (worn && !scraps, if worn { "WORN" } else { "" }) };
                 let (act, value) = match aim {
                     Aim::Scrap => (pages::SCRAPS, format!("${}", scrap(&item).0)),
                     Aim::Look => (pages::WEAR, item.left.to_string()),
-                    Aim::Along => (pages::FIT, item.left.to_string()),
+                    Aim::Along | Aim::Modify => (pages::FIT, item.left.to_string()),
                 };
                 Item::new(item.name(), Act::Own(act + p as u16)).picture(picture_of(&item)).color(item.rarity.color()).value(value).more(tag).mark(chosen)
             }
             Entry::Bags(rarity) => Item::new("STASH BAG", Act::Go(Page::Game(pages::BAGS))).picture(pictures::of_bag(rarity)).color(rarity.color()).value(format!("X{}", kit.bags[rarity as usize])),
             Entry::Last => Item::new("TAKE LAST LOADOUT", Act::Own(pages::LAST)),
+            Entry::Modify => Item::new("MODIFY", Act::Go(Page::Game(pages::MODIFY))).color(accent()),
             Entry::Plain(n) => {
                 let on = kit.slots[shelf.slot] == Some(Pick::Plain(n));
                 Item::new(gun(n).name, Act::Own(pages::FIT_PLAIN + n as u16)).picture(pictures::of_gun(n, Rarity::Common)).color(Rarity::Common.color()).more(if on { "WORN" } else { "" }).mark(on)
@@ -245,7 +268,25 @@ pub fn page(world: &World, aim: Aim, v: &mut View<Act>) {
         .collect();
     let mut verb = "";
     v.side = match on {
-        None => vec![line(if along && !kit.opens(shelf.slot) { pages::needs(shelf.slot) } else { "NOTHING CHOSEN" })],
+        None => vec![line(if aim.by_slot() && !kit.opens(shelf.slot) { pages::needs(shelf.slot) } else { "NOTHING CHOSEN" })],
+        Some(Entry::Modify) => {
+            verb = "TO THE WORKBENCH";
+            let mut lines = vec![big("MODIFY", 24.0, accent()), line("PUT SIGHTS, GRIPS, MAGAZINES AND MUZZLES ON IT AT THE WORKBENCH."), gap()];
+            lines.extend(fitted(kit, shelf.slot));
+            lines
+        }
+        // (What it would do with this on it, or without.)
+        Some(Entry::Thing(p)) if modify => {
+            let on = kit.worn_at(p) == Some(shelf.slot);
+            verb = if on { "TAKE OFF" } else if kit.worn_at(p).is_some() { "MOVE HERE" } else { "PUT ON" };
+            let (Some(item), Some(arm)) = (kit.item(p), arm) else { return };
+            let What::Part(part) = item.what else { return };
+            let mut then = arm;
+            then.parts[part as usize] = (!on).then_some(item.rarity);
+            let mut lines = vec![big(item.name(), 22.0, item.rarity.color()), pair(part.title(), format!("{}, {}", item.rarity.name(), pages::extracts(item.left))).color(item.rarity.color()).size(14.0)];
+            lines.extend(if on { pages::numbers(&arm) } else { pages::compared(&arm, &then) });
+            lines
+        }
         Some(Entry::Last) => {
             verb = "PUT ALL OF IT ON";
             pages::last_time(kit)
@@ -290,6 +331,9 @@ pub fn page(world: &World, aim: Aim, v: &mut View<Act>) {
             if let Some(item) = kit.item(p) {
                 // (Why each thing is gone one day is told where it is worn; here there is a picture instead.)
                 lines.truncate(lines.len().saturating_sub(2));
+                if let (true, What::Gun(_), Some(slot)) = (along, item.what, worn) {
+                    lines.extend(fitted(kit, slot).into_iter().map(|l| l.size(14.0)));
+                }
                 let (dollars, mags) = scrap(&item);
                 lines.push(pair("SCRAP BRINGS", format!("${dollars} AND {}", pages::magazines(mags))).color(pages::MONEY).size(14.0));
             }
@@ -310,9 +354,13 @@ pub fn page(world: &World, aim: Aim, v: &mut View<Act>) {
     }
     v.pack = Some(Box::new(Pack {
         sorts: Order::ALL.iter().map(|o| (o.name().to_string(), *o == shelf.order)).collect(),
-        corner: format!("{}/{STASH}   {}   ${}", STASH - kit.room(), pages::magazines(kit.ammo), kit.cash),
-        empty: if along && !kit.opens(shelf.slot) { pages::needs(shelf.slot) } else if shell.search.is_empty() { "NONE OF THESE YET. THEY COME OUT OF STASH BAGS" } else { "NOTHING IS CALLED THAT" }.into(),
-        belt: belt(kit, along.then_some(shelf.slot)),
+        corner: match arm.filter(|_| modify) {
+            Some(arm) => gun(arm.gun).name.into(),
+            None => format!("{}/{STASH}   {}   ${}", STASH - kit.room(), pages::magazines(kit.ammo), kit.cash),
+        },
+        empty: if aim.by_slot() && !kit.opens(shelf.slot) { pages::needs(shelf.slot) } else if modify && arm.is_none() { "NO GUN HERE YET. CHOOSE ONE IN YOUR CURRENT LOADOUT" } else if modify && shell.search.is_empty() { "NO PARTS YET. THEY COME OUT OF STASH BAGS" } else if shell.search.is_empty() { "NONE OF THESE YET. THEY COME OUT OF STASH BAGS" } else { "NOTHING IS CALLED THAT" }.into(),
+        belt: if modify { Vec::new() } else { belt(kit, along.then_some(shelf.slot)) },
+        stage: modify,
         ..default()
     }));
 }
@@ -324,7 +372,7 @@ fn accent() -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::items::{GUNS, Part};
+    use crate::items::GUNS;
 
     fn full() -> Kit {
         let mut kit = Kit { keys: 2, ..default() };
@@ -364,9 +412,15 @@ mod tests {
         assert!(!guns.is_empty() && guns.iter().all(|n| gun(*n).class == Kit::class(0)));
         assert!(of(&kit, 0).contains(&Entry::Keys) && !of(&kit, 0).contains(&Entry::Last));
         assert!(of(&kit, SIDE).is_empty(), "it is locked");
+        // Parts are put on elsewhere, and what is on comes first there.
+        let parts = |kit: &Kit| Shelf::default().entries(kit, "", Aim::Modify);
+        assert!(of(&kit, 0).contains(&Entry::Modify) && !of(&kit, 0).iter().any(|e| matches!(e, Entry::Thing(p) if *p >= 20)));
+        assert_eq!(parts(&kit).len(), Part::ALL.len());
+        assert!(kit.fit(0, 22));
+        assert_eq!(parts(&kit)[0], Entry::Thing(22));
         kit.stash = vec![None; STASH];
         kit.keys = 0;
-        assert!(of(&kit, 0).iter().all(|e| matches!(e, Entry::Plain(_))));
+        assert!(of(&kit, 0).iter().all(|e| matches!(e, Entry::Plain(_) | Entry::Modify)));
         let mut shelf = Shelf::default();
         shelf.turn_to(-101, Aim::Along);
         assert_eq!((shelf.slot, shelf.tab), (ORDER[SLOTS - 1], Tab::All));
@@ -380,7 +434,7 @@ mod tests {
         let found = |search: &str| Shelf::default().entries(&kit, search, Aim::Look).iter().filter_map(|e| if let Entry::Thing(p) = e { kit.item(*p) } else { None }).map(|i| i.name()).collect::<Vec<_>>();
         assert_eq!(found("FLAME"), ["FLAMETHROWER"]);
         assert_eq!(found("ASSAULT").len(), 2);
-        assert_eq!(found("GOLD PISTOL").len(), 2);
+        assert_eq!(found("EXOTIC PISTOL").len(), 2);
         assert_eq!(found("COMMON SIGHT"), ["IRON SIGHT"]);
     }
 

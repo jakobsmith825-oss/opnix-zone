@@ -1,7 +1,7 @@
 //! What guns and parts look like in the stash: stouter than in the city, so that one tells them apart at the
 //! size of a thumb. They point to +X, and a band on each has the color of its rarity.
 
-use crate::items::{Class, GUNS, Part, Rarity, gun};
+use crate::items::{Arm, Class, GUNS, Part, Rarity, gun};
 use oz_arcade::{prelude::*, snap::snap, tiles::LARGE};
 use oz_core::texture::Surface;
 
@@ -213,6 +213,53 @@ fn part(s: &mut Sculpt, which: Part, rarity: Rarity) {
                 w.barrel((0.08 + i as f32 * 0.13, 0.14 + i as f32 * 0.13), 0.0, 0.16, IRON);
             }
         }
+    }
+}
+
+/// Where parts sit on the nth gun, as x and y in its own measure: the top its sight stands on, what its grip hangs
+/// from, where its magazine is, and the end of its barrel.
+fn mounts(n: u8) -> [Vec2; 4] {
+    let at = |p: [(f32, f32); 4]| p.map(|(x, y)| Vec2::new(x, y));
+    at(match gun(n).name {
+        "PISTOL" => [(0.05, 0.20), (0.22, -0.07), (-0.24, -0.44), (0.44, 0.11)],
+        "REVOLVER" => [(0.0, 0.22), (0.36, 0.02), (-0.02, -0.14), (0.62, 0.12)],
+        "MACHINE PISTOL" => [(0.05, 0.22), (0.27, 0.0), (-0.155, -0.46), (0.52, 0.12)],
+        "SMG" => [(0.05, 0.235), (0.44, 0.03), (0.17, -0.33), (0.68, 0.10)],
+        "SHOTGUN" => [(-0.05, 0.17), (0.52, -0.07), (0.05, -0.14), (0.98, 0.12)],
+        "ASSAULT RIFLE" => [(-0.02, 0.225), (0.46, 0.01), (0.13, -0.28), (1.02, 0.08)],
+        "MARKSMAN RIFLE" => [(0.05, 0.33), (0.40, 0.0), (0.08, -0.18), (1.28, 0.08)],
+        "BURST CARBINE" => [(0.0, 0.31), (0.37, 0.0), (-0.32, -0.33), (0.76, 0.09)],
+        "LMG" => [(-0.05, 0.26), (0.50, 0.02), (0.07, -0.30), (1.12, 0.09)],
+        "FLAMETHROWER" => [(-0.05, 0.16), (0.58, -0.06), (0.02, -0.16), (0.98, 0.08)],
+        "GRENADE LAUNCHER" => [(-0.05, 0.24), (0.62, 0.0), (0.07, -0.18), (0.78, 0.10)],
+        "RPG" => [(0.0, 0.32), (0.48, -0.03), (-0.14, -0.16), (0.60, 0.06)],
+        "MINIGUN" => [(-0.10, 0.40), (0.30, -0.12), (-0.17, -0.42), (0.98, 0.05)],
+        _ => [(0.0, 0.18), (0.30, 0.0), (0.10, -0.20), (0.80, 0.10)],
+    })
+}
+
+/// A gun with all that is on it, as large as life and as fine as its picture, on two feet. It points to +X of `at`.
+pub fn on_bench(easel: &mut Easel, arm: &Arm, at: Transform) {
+    let mut put = |name: String, make: &dyn Fn(&mut Sculpt), at: Transform| {
+        // (Made when it is first looked at: nobody has them all.)
+        if !easel.knows(&name) {
+            let mut s = Sculpt::new();
+            make(&mut s);
+            easel.shape(name.clone(), s);
+        }
+        easel.put(&name, at, Paint::Own);
+    };
+    put(format!("bench {}", of_gun(arm.gun, arm.rarity)), &|s| weapon(s, arm.gun, arm.rarity.color()), at);
+    for (part, on) in Part::ALL.into_iter().zip(mounts(arm.gun)) {
+        let Some(rarity) = arm.parts[part as usize] else { continue };
+        // (Their pictures are as large as those of guns; and each hangs by another end.)
+        let (off, size) = match part {
+            Part::Sight => (Vec2::new(0.0, if rarity == Rarity::Common { 0.06 } else { 0.105 }), Vec3::splat(0.40)),
+            Part::Grip => (Vec2::new(0.0, -0.13), Vec3::new(0.38, 0.38, 0.50)),
+            Part::Magazine => (Vec2::new(0.0, 0.02), Vec3::new(0.58, 0.58, 0.85)),
+            Part::Muzzle => (Vec2::new(0.14, 0.0), Vec3::new(0.34, 0.46, 0.46)),
+        };
+        put(format!("bench {}", of_part(part, rarity)), &|s| self::part(s, part, rarity), at * Transform::from_translation((on + off).extend(0.0)).with_scale(size));
     }
 }
 

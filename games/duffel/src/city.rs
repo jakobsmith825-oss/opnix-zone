@@ -1379,7 +1379,8 @@ fn arm_of(kind: Kind, depth: u32, rng: &mut Rng) -> Arm {
 
 fn bag_of(find: Find, luck: f32, rng: &mut Rng) -> Rarity {
     if find == Find::Strongbox {
-        return roll(&[0.0, 0.0, 0.80 / luck, 0.175, 0.025 * luck], rng);
+        // (What a vault is worth: nothing less than legendary, and about one in three exotic.)
+        return roll(&[0.0, 0.0, 0.0, 0.70 / luck, 0.30 * luck], rng);
     }
     let better = match find {
         Find::Safe => 3.4,

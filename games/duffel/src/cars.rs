@@ -59,11 +59,17 @@ fn cabin(s: &mut Sculpt, cuts: &[(f32, f32, f32, f32)], tint: Vec3) {
 /// How large the wheels of a car are, from their middle.
 const WHEEL_METRES: f32 = 0.33;
 
+/// The dark arch a wheel stands in.
+fn arch(s: &mut Sculpt, at: Vec3, out: f32) {
+    let (x, high) = (Vec3::X * out, Vec3::Y * 0.02);
+    s.plain().rod(at - x * 0.10 + high, at + x * 0.035 + high, WHEEL_METRES + 0.07, WHEEL_METRES + 0.07, Vec3::splat(0.006));
+}
+
+/// A wheel that stands still, in its arch.
 fn wheel(s: &mut Sculpt, at: Vec3, out: f32) {
     const R: f32 = WHEEL_METRES;
     let x = Vec3::X * out;
-    // The arch it stands in.
-    s.plain().rod(at - x * 0.10 + Vec3::Y * 0.02, at + x * 0.035 + Vec3::Y * 0.02, R + 0.07, R + 0.07, Vec3::splat(0.006));
+    arch(s, at, out);
     s.of(Surface::Grime).rod(at - x * 0.14, at + x * 0.06, R, R * 0.94, Vec3::splat(0.05));
     s.metal(Surface::Plain).rod(at + x * 0.05, at + x * 0.068, 0.21, 0.19, Vec3::splat(0.36));
     for i in 0..5 {
@@ -144,6 +150,42 @@ pub fn car(s: &mut Sculpt, make: Make, tint: Vec3) {
     s.plain().block(Vec3::new(0.0, 0.16, 0.0), Vec3::new(1.5, 0.10, 3.9), black * 0.5);
 }
 
+/// Where the wheels of the van are, along it.
+const VAN_AXLES: [f32; 2] = [-1.72, 1.78];
+
+/// One wheel of the van, around its own middle, its outside along +X: it turns, so it is a shape of its own.
+pub fn van_wheel(s: &mut Sculpt) {
+    const R: f32 = WHEEL_METRES;
+    const SPOKES: usize = 5;
+    let (x, steel) = (Vec3::X, Vec3::splat(0.42));
+    s.of(Surface::Grime).rod(x * -0.14, x * 0.06, R, R * 0.94, Vec3::splat(0.05));
+    s.plain().rod(x * 0.05, x * 0.064, 0.225, 0.225, Vec3::splat(0.012));
+    s.metal(Surface::Plain).ring(x * 0.066, Vec3::X, 0.215, 0.016, steel).rod(x * 0.05, x * 0.088, 0.065, 0.050, steel);
+    for i in 0..SPOKES {
+        let a = i as f32 / SPOKES as f32 * TAU;
+        s.block_at(Transform::from_translation(x * 0.072 + Vec3::new(0.0, a.sin(), a.cos()) * 0.13).with_rotation(Quat::from_rotation_x(-a)), Vec3::new(0.020, 0.048, 0.19), steel);
+    }
+    // (White letters on one side of the rubber: by them one sees it turn, however fast.)
+    for i in 0..4 {
+        let a = i as f32 * 0.24;
+        s.plain().block_at(Transform::from_translation(x * 0.060 + Vec3::new(0.0, a.sin(), a.cos()) * 0.265).with_rotation(Quat::from_rotation_x(-a)), Vec3::new(0.016, 0.045, 0.035), Vec3::splat(0.5));
+    }
+    s.plain();
+}
+
+/// The van, there, after so many metres: its wheels have turned as far as that.
+pub fn put_van(easel: &mut Easel, at: Transform, metres: f32) {
+    /// (As fast as they really do, they would seem to stand still or turn backwards in some frames.)
+    const SEEMS: f32 = 0.5;
+    easel.put("van", at, Paint::Own);
+    let turned = Quat::from_rotation_x((metres * SEEMS / WHEEL_METRES).rem_euclid(TAU));
+    for z in VAN_AXLES {
+        for (x, side) in [(1.0, Quat::IDENTITY), (-1.0, Quat::from_rotation_y(std::f32::consts::PI))] {
+            easel.put("van_wheel", at * Transform::from_xyz(x, WHEEL_METRES, z).with_rotation(turned * side), Paint::Own);
+        }
+    }
+}
+
 /// The van that leads out: dark, high, with its lamps on and something green on its roof.
 pub fn van(s: &mut Sculpt) {
     let (tint, glass, black) = (Vec3::new(0.050, 0.056, 0.068), Vec3::new(0.012, 0.018, 0.024), Vec3::splat(0.016));
@@ -157,8 +199,8 @@ pub fn van(s: &mut Sculpt) {
     for x in [-1.0, 1.0] {
         s.block(Vec3::new(x * 1.035, 1.58, 0.85), Vec3::new(0.03, 0.52, 0.86), glass);
         s.ball(Vec3::new(x * 1.20, 1.45, 1.42), Vec3::new(0.10, 0.16, 0.07), tint * 0.8);
-        for z in [-1.72, 1.78] {
-            wheel(s, Vec3::new(x * 1.0, WHEEL_METRES, z), x);
+        for z in VAN_AXLES {
+            arch(s, Vec3::new(x, WHEEL_METRES, z), x);
         }
         s.plain();
         for z in [0.38, 1.34, -0.95] {

@@ -69,7 +69,7 @@ pub fn getaway(easel: &mut Easel, sparks: &mut Sparks, t: f32, z: f32, ill: f32,
     let fast = if t < STANDS { 1.0 } else { 0.0 };
     let bump = (now * 31.0).sin() * 0.012 * fast + (now * 47.0).sin() * 0.03 * ill;
     let van = STAGE + Vec3::new(1.6, bump, z);
-    easel.put("van", Transform::from_translation(van).with_rotation(Quat::from_rotation_x((now * 38.0).sin() * 0.012 * ill)), Paint::Own);
+    crate::cars::put_van(easel, Transform::from_translation(van).with_rotation(Quat::from_rotation_x((now * 38.0).sin() * 0.012 * ill)), z);
     let lights = if ill > 0.0 && (now * 19.0).sin() > 0.2 { 0.25 } else { 1.0 };
     easel.lamp(van + Vec3::new(0.0, 0.9, 6.0), Vec3::new(1.0, 0.93, 0.78), 900.0 * lights, 14.0);
     easel.lamp(van + Vec3::new(0.0, 1.1, -3.6), Vec3::new(1.0, 0.12, 0.05), 260.0, 7.0);

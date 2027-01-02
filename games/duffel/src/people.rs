@@ -151,7 +151,7 @@ impl Stance {
         match self {
             Stance::Lies | Stance::Downed => 0.55,
             Stance::Loads | Stance::Climbs => 0.16,
-            Stance::Stands => 0.22,
+            Stance::Stands => 0.26,
             _ => 0.30,
         }
     }
@@ -175,11 +175,35 @@ pub struct Figure {
     pub health: f32,
     /// Somebody is within reach of their hands.
     pub claws: bool,
+    /// What they climb, if they do.
+    pub ladder: Ladder,
+}
+
+/// From rung to rung. There is one at every whole number of these over the ground of the world.
+pub const RUNG_METRES: f32 = 0.31;
+/// From the middle of a ladder to its sides.
+pub const RAIL_X: f32 = 0.27;
+
+/// A ladder, for whoever is on it.
+#[derive(Clone, Copy, Debug)]
+pub struct Ladder {
+    /// So far before them it stands.
+    pub ahead: f32,
+    /// No foot goes lower or higher than this, and no hand higher than that.
+    pub lowest: f32,
+    pub highest: f32,
+    pub hands: f32,
+}
+
+impl Default for Ladder {
+    fn default() -> Self {
+        Self { ahead: 0.42, lowest: 0.0, highest: f32::MAX, hands: f32::MAX }
+    }
 }
 
 impl Default for Figure {
     fn default() -> Self {
-        Self { who: 0, at: Vec2::ZERO, ground: 0.0, yaw: 0.0, stance: Stance::Stands, arm: None, bags: 0, health: 1.0, claws: false }
+        Self { who: 0, at: Vec2::ZERO, ground: 0.0, yaw: 0.0, stance: Stance::Stands, arm: None, bags: 0, health: 1.0, claws: false, ladder: Ladder::default() }
     }
 }
 
@@ -619,24 +643,43 @@ fn posture(g: &Gait, f: &Figure, scale: f32, now: f32) -> Posture {
             p.fist = [1.0; 2];
         }
         Stance::Climbs => {
-            /// From one rung to the next of the same hand, in metres.
-            const RUNGS: f32 = 0.62;
-            let k = (f.ground / RUNGS).fract();
-            p.pelvis = PELVIS + v(0.03 * (k * TAU).sin(), -0.10, -0.12);
-            p.hips = rz(0.06 * (k * TAU).sin());
-            p.chest = rx(0.06) * rz(-0.08 * (k * TAU).sin());
-            p.head = rx(0.30);
+            // Each hand and each foot holds on to one rung for as long as the body goes past, and then takes
+            // the next but one; a hand goes together with the other foot. All of it follows from how high
+            // they are, so that it is right up and down, and however fast.
+            const HOLDS: f32 = 0.66;
+            /// Where in it they are when they stand on the ground.
+            const BEGINS: f32 = 0.30;
+            let two = RUNG_METRES * 2.0;
+            let climbed = f.ground / two + BEGINS;
+            // So high that one holds, and how far it is on the way to the next, 0 to 1.
+            let limb = |late: f32, rung: f32| {
+                let u = (climbed + late).fract();
+                let u = if u < 0.0 { u + 1.0 } else { u };
+                let on = ((u - HOLDS) / (1.0 - HOLDS)).max(0.0);
+                ((climbed + late - u) * two + (rung + 2.0 * soft(0.0, 1.0, on)) * RUNG_METRES, on)
+            };
+            let ladder = f.ladder;
+            let (here, ahead) = (|high: f32| (high - f.ground) / scale, ladder.ahead / scale);
+            let sways = (climbed * TAU).sin();
+            p.pelvis = PELVIS + v(-0.030 * sways, -0.045, (ahead - 0.47).clamp(-0.12, 0.0));
+            p.hips = rz(0.07 * sways) * rx(0.05);
+            p.chest = ry(0.10 * sways) * rx(0.10) * rz(-0.05 * sways);
+            p.head = rx(-0.16);
             for (i, side) in [(0, -1.0_f32), (1, 1.0)] {
-                // Holds on while the rest goes past, then reaches for the next.
-                let at = |u: f32| if u < 0.62 { mix(-0.5, 0.5, u / 0.62) } else { mix(0.5, -0.5, soft(0.62, 1.0, u)) };
-                let (hand, foot) = (at((k + i as f32 * 0.5).fract()), at((k + 0.5 + i as f32 * 0.5).fract()));
-                p.hands[i] = v(side * 0.19, 1.52 + hand * RUNGS * 0.62, 0.30);
-                p.feet[i] = v(side * 0.13, 0.20 + foot * RUNGS * 0.55, 0.16);
-                p.elbows[i] = v(side, -0.8, -0.3);
-                p.knees[i] = v(side * 0.45, 0.2, 1.0);
-                p.soles[i] = Quat::IDENTITY;
+                let (foot, steps) = limb(i as f32 * 0.5, 1.0 - i as f32);
+                let (hand, reaches) = limb(0.5 - i as f32 * 0.5, 4.0 + i as f32);
+                let (foot, off) = (foot.clamp(ladder.lowest, ladder.highest), (steps * PI).sin());
+                p.feet[i] = v(side * 0.115, here(foot) + ANKLE + 0.012 + 0.02 * off, ahead - 0.095 - 0.10 * off);
+                p.soles[i] = rx(0.10 + 0.35 * off);
+                p.knees[i] = v(side * 0.55, 0.1, 1.0);
+                // (Over the last rung they hold on to the sides.)
+                let sides = soft(-0.25, 0.0, hand - ladder.hands);
+                let lets_go = (reaches * PI).sin();
+                p.hands[i] = v(side * mix(0.17, RAIL_X / scale, sides), here(hand.min(ladder.hands)), ahead - 0.07 * lets_go * (1.0 - sides));
+                p.palms[i] = facing(v(0.0, 0.20, 1.0), v(0.0, 1.0, -0.20)).slerp(facing(v(0.0, 0.10, 1.0), v(side, 0.0, 0.0)), sides);
+                (p.firm[i], p.fist[i]) = (1.0, if lets_go > 0.5 && sides < 0.5 { 0.0 } else { 1.0 });
+                p.elbows[i] = v(side * 0.8, -1.0, -0.25);
             }
-            p.fist = [1.0; 2];
         }
         Stance::Shambles | Stance::Reaches => {
             let (limp, sick) = (sin * goes, (now * 1.1 + seed).sin());

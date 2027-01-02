@@ -20,7 +20,7 @@ impl Rarity {
         Self::ALL[n.min(4)]
     }
     pub fn name(self) -> &'static str {
-        ["COMMON", "UNCOMMON", "RARE", "LEGENDARY", "GOLD EXOTIC"][self as usize]
+        ["COMMON", "UNCOMMON", "RARE", "LEGENDARY", "EXOTIC"][self as usize]
     }
     /// Grey, green, blue, purple, gold.
     pub fn color(self) -> Vec3 {
@@ -124,7 +124,7 @@ pub const GUNS: &[Gun] = &[
     Gun { name: "MACHINE PISTOL", kind: Kind::Sidearms, class: Class::Sidearm, damage: 10.0, per_second: 14.0, mag: 20, spare_mags: 6, reload_seconds: 1.3, spread: 0.07, kick: 0.018, range_metres: 16.0, loud_metres: 24.0, weight: 0.0, from: Rarity::Uncommon, ..G },
     Gun { name: "BURST CARBINE", damage: 24.0, per_second: 6.0, mag: 24, spare_mags: 4, reload_seconds: 1.9, spread: 0.018, kick: 0.016, metres_per_second: 72.0, range_metres: 32.0, loud_metres: 34.0, from: Rarity::Uncommon, ..G },
     Gun { name: "LMG", kind: Kind::Heavy, damage: 18.0, per_second: 11.0, mag: 100, spare_mags: 2, reload_seconds: 4.2, spread: 0.05, kick: 0.006, range_metres: 30.0, loud_metres: 40.0, weight: 0.18, from: Rarity::Rare, ..G },
-    Gun { name: "FLAMETHROWER", kind: Kind::Heavy, load: Load::Flame, damage: 7.0, per_second: 20.0, mag: 120, spare_mags: 2, reload_seconds: 3.0, spread: 0.13, kick: 0.0, metres_per_second: 15.0, range_metres: 9.0, loud_metres: 20.0, weight: 0.12, from: Rarity::Legendary, ..G },
+    Gun { name: "FLAMETHROWER", kind: Kind::Heavy, load: Load::Flame, damage: 7.0, per_second: 20.0, mag: 120, spare_mags: 2, reload_seconds: 3.0, spread: 0.13, kick: 0.0, metres_per_second: 18.0, range_metres: 12.0, loud_metres: 20.0, weight: 0.12, from: Rarity::Legendary, ..G },
     Gun { name: "GRENADE LAUNCHER", kind: Kind::Launchers, load: Load::Grenade, damage: 95.0, per_second: 1.5, auto: false, mag: 6, spare_mags: 2, reload_seconds: 3.4, spread: 0.02, kick: 0.05, metres_per_second: 19.0, range_metres: 24.0, loud_metres: 34.0, burst_metres: 4.0, weight: 0.12, from: Rarity::Legendary, ..G },
     Gun { name: "RPG", kind: Kind::Launchers, load: Load::Rocket, damage: 170.0, per_second: 0.8, auto: false, mag: 1, spare_mags: 5, reload_seconds: 2.6, spread: 0.01, kick: 0.05, metres_per_second: 30.0, range_metres: 45.0, loud_metres: 50.0, burst_metres: 5.5, weight: 0.20, from: Rarity::Exotic, ..G },
     Gun { name: "MINIGUN", kind: Kind::Heavy, damage: 13.0, per_second: 24.0, mag: 200, spare_mags: 1, reload_seconds: 5.0, spread: 0.075, kick: 0.002, range_metres: 28.0, loud_metres: 46.0, weight: 0.28, from: Rarity::Exotic, ..G },

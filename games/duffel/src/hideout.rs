@@ -6,9 +6,10 @@
 
 use crate::{
     art::up,
-    items::Rarity,
-    pages,
-    people::{Crowd, Dress, Figure, PLAYERS, person},
+    items::{Arm, Rarity},
+    pages, pictures,
+    home::{LADDER_HIGH, LADDER_Z},
+    people::{Crowd, Dress, Figure, PLAYERS, RAIL_X, person},
 };
 use oz_arcade::{
     easel::{Surface, around},
@@ -29,6 +30,8 @@ pub const SHELF: Vec2 = Vec2::new(5.2, -4.9);
 /// Where the van stops, by its middle.
 pub const PARKS_Z: f32 = -2.6;
 /// Where all of it is: far from every city, and from the road.
+/// On the workbench, where there is room for a gun.
+const BENCH: Vec3 = Vec3::new(-0.6, 0.95, -5.72);
 pub const DEN: Vec3 = Vec3::new(-1200.0, 0.0, 900.0);
 /// From where one sees all of it.
 pub const EYE: Vec3 = Vec3::new(-0.9, 3.35, 6.0);
@@ -153,6 +156,7 @@ pub fn arranged() -> &'static [Fitting] {
 pub fn view(page: u8) -> (Vec3, Vec3) {
     match page {
         pages::LOADOUT => (v(1.5, 2.0, -2.9), v(-1.5, 1.45, -6.0)),
+        pages::MODIFY => (v(-0.6, 1.38, -4.25), v(-0.6, 1.14, -6.0)),
         pages::THINGS => (v(2.6, 2.1, -2.3), v(4.3, 1.25, -6.0)),
         pages::SCRAP => (v(-3.4, 2.3, 4.4), v(-8.2, 0.8, 0.3)),
         pages::SHOP => (v(1.3, 2.4, 1.3), v(-1.3, 0.8, -2.2)),
@@ -163,14 +167,21 @@ pub fn view(page: u8) -> (Vec3, Vec3) {
 }
 
 #[expect(clippy::too_many_arguments, reason = "a picture of all there is")]
-/// Behind the menu: the van is in, and whoever lives here stands at the map. `seen` is where the picture was
+/// Behind the menu: the van is in, and whoever lives here stands at the map, or looks at the gun on the `bench`. `seen` is where the picture was
 /// taken from before, and glides to where the page wants it.
-pub fn behind_menu(easel: &mut Easel, crowd: &mut Crowd, page: u8, seen: &mut Option<(Vec3, Vec3)>, worn: Dress, stash: [u32; 5], now: f32, dt: f32) {
+pub fn behind_menu(easel: &mut Easel, crowd: &mut Crowd, page: u8, seen: &mut Option<(Vec3, Vec3)>, worn: Dress, stash: [u32; 5], bench: Option<Arm>, now: f32, dt: f32) {
     const GLIDE: f32 = 3.5;
     draw(easel, DEN, arranged(), stash, 0.0, now);
-    easel.put("van", Transform::from_translation(DEN + up(Vec2::new(GATE.x, PARKS_Z), 0.0)), Paint::Own);
-    let at = Vec2::new(DEN.x - 0.6, DEN.z - 2.65);
-    person(easel, crowd, &worn, &Figure { who: PLAYERS, at, ..default() }, now, dt);
+    crate::cars::put_van(easel, Transform::from_translation(DEN + up(Vec2::new(GATE.x, PARKS_Z), 0.0)), 0.0);
+    if let Some(arm) = bench {
+        // (It turns a little this way and that, so that one sees all of it; and a light of its own is on it.)
+        let at = DEN + BENCH + Vec3::Y * 0.44;
+        pictures::on_bench(easel, &arm, Transform::from_translation(at).with_rotation(Quat::from_rotation_y((now * 0.5).sin() * 0.32)).with_scale(Vec3::splat(0.52)));
+        easel.lamp(at + v(0.5, 0.75, 1.1), v(1.0, 0.90, 0.76), 260.0, 4.0);
+    } else {
+        let at = Vec2::new(DEN.x - 0.6, DEN.z - 2.65);
+        person(easel, crowd, &worn, &Figure { who: PLAYERS, at, ..default() }, now, dt);
+    }
     let (to, k) = (view(page), 1.0 - (-dt * GLIDE).exp());
     let (eye, looks) = seen.map_or(to, |was| (was.0.lerp(to.0, k), was.1.lerp(to.1, k)));
     *seen = Some((eye, looks));
@@ -296,8 +307,10 @@ fn garage(s: &mut Sculpt) {
     let h = up(HATCH, 0.0);
     s.rod(h, h + Vec3::Y * 0.012, 0.56, 0.56, Vec3::splat(0.004));
     s.metal(Surface::Grime).ring(h + Vec3::Y * 0.02, Vec3::Y, 0.60, 0.05, v(0.45, 0.33, 0.05)).rod(h + v(-1.25, 0.0, 0.25), h + v(-1.25, 0.07, 0.25), 0.60, 0.60, v(0.12, 0.12, 0.13));
-    for x in [-0.22, 0.22] {
-        s.rod(h + v(x, 0.0, 0.5), h + v(x, 0.8, 0.6), 0.03, 0.03, v(0.60, 0.45, 0.06));
+    // (One comes up between its sides: over the floor it has no rungs.)
+    for x in [-RAIL_X, RAIL_X] {
+        let foot = Vec3::new(HATCH.x + x, 0.0, LADDER_Z);
+        s.rod(foot, foot + Vec3::Y * LADDER_HIGH, 0.026, 0.026, v(0.60, 0.45, 0.06)).ball(foot + Vec3::Y * LADDER_HIGH, Vec3::splat(0.034), v(0.60, 0.45, 0.06));
     }
     // Posters and a clock, so that the walls say that somebody lives here.
     for (x, y, tint) in [(7.6, 2.4, v(0.45, 0.10, 0.08)), (8.3, 2.2, v(0.08, 0.22, 0.34))] {

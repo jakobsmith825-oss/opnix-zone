@@ -49,7 +49,7 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
   and hold `E` with a **cure** of either kind (search for them, pharmacies are best), and they are back with
   everything. With nobody else there, a cure you carry saves you once.
 - **The vault** (gold on the map) is walled in and full of guards. Behind its steel door are three
-  strongboxes that always hold a rare bag or better. Hold `E` for eight seconds, or use explosives.
+  strongboxes that always hold a legendary or an exotic bag. Hold `E` for eight seconds, or use explosives.
 - **Drop things:** turn the mouse wheel (or press `X`) to choose a stash bag or the van key; `G` drops it. Medkits and cures are dropped from the `Q` wheel.
 - **Swap bags:** with no room left, hold `E` at a bag to swap it for the marked one, your poorest.
 - After 15 minutes a district is closed. The time left is on the map (`M`) and in the pause menu; three minutes and one
@@ -76,7 +76,7 @@ It stands behind all pages about it, with your stash bags on its shelf, just as 
   below stands what you wear, slot by slot, and a click there takes it off. The number on each picture is how many
   extracts it lasts. SCRAP looks the same, and shows what each thing brings.
 - **Stash bags** can only be opened here. They hold guns and parts (sight, grip, magazine, muzzle).
-- **Rarity:** common (grey), uncommon (green), rare (blue), legendary (purple), gold exotic (gold).
+- **Rarity:** common (grey), uncommon (green), rare (blue), legendary (purple), exotic (gold).
   The rarer, the stronger, and the sooner it wears out: after 6, 5, 4, 3 and 2 times getting out with
   it. Going on to the next district does not count. About one bag in twenty of those lying around is
   rare or better, more in safes and further in; the vault and the job always pay at least rare.
@@ -129,7 +129,8 @@ One machine keeps the city; the others learn its seed and build the same.
 
 - **Behind the menus** (`show.rs`) a looter with a plain gun holds a crossing against the infected and a gang, with the same
   rules as in a raid. Every 50 seconds it is another crossing and another gun. It is silent: there the music plays.
-- **The menu music** is a recording, `music/measured_ostinato.ogg` ("Measured Ostinato", made by this fork's owner with Suno).
+- **The music** plays from the menu on through raids, the ways home and the hideout; only a fight has music of its own, and after it the first goes on from where it was.
+  It is a recording, `music/measured_ostinato.ogg` ("Measured Ostinato", made by this fork's owner with Suno).
   It is the only sound in DUFFEL that is not made by code. `Speaker::learn_record` puts a recording in the place of a song.
 
 Raise `BUILD` in `lib.rs` for every build that is given to players: the main menu and the pause menu show it.
@@ -138,7 +139,7 @@ Raise `BUILD` in `lib.rs` for every build that is given to players: the main men
 real socket. `TUNE=1` prints how the trips went. Script words for `OZ_SCRIPT`: `bot`, `seed n`,
 `arm gun rarity`, `call kind x y`, `quiet`, `shop n`, `exit n`, `bags ..`, `hurt n`, `level n`,
 `vankey n`, `homekeys n`, `cures n`, `doses n`, `looter 0|1 x y` (1: peaceful), `infect 0..1`, `loot n`, `den page`, `skill n rank`, `locked find`, `turns`, `mate`, `nest metres dying`, `cash n`, `worn gun rarity left`, `site`, `vault`, `lies rarity`, `iron`,
-`behind 0|1 n` (right behind a house or a tower), `awning n` (under that of a shop), `gohome 0|1 seconds` (the way home by sewer or van, so far along), `rescue 0..4` (street door, hall, hostage, `3 n` room n, a shut door; seeds 1, 5 and 15 have a hostage, 6 and 12
+`behind 0|1 n` (right behind a house or a tower), `awning n` (under that of a shop), `onward` (to the next district at once), `gohome 0|1 seconds` (the way home by sewer or van, so far along), `rescue 0..4` (street door, hall, hostage, `3 n` room n, a shut door; seeds 1, 5 and 15 have a hostage, 6 and 12
 with the dead in the house), `cast row metres turned` (people side by side right before the camera: 0 all kinds, 1 what they do, 2 the dead, 3 how they go, 4 how they fall), `pace` (milliseconds a frame since it was last asked, in the log).
 `looks.rs` has what people are made of: clothes that are one skin over bones, heads, hair, hats and hands. `people.rs` moves them: each `Stance` is a `Posture`, and steps follow from how
 far somebody really went, so nothing of it is sent over the net. `job.rs` has the jobs, `quarter.rs` what each kind of district is made of (add one to `ALL` and give it all its values), `wheel.rs` the wheel, `ride.rs` the cutscene between districts, `home.rs` the two ways home, `hideout.rs` the hideout (all its

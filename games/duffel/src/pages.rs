@@ -18,6 +18,8 @@ pub const THINGS: u8 = 4;
 pub const SKILLS: u8 = 5;
 pub const SCRAP: u8 = 6;
 pub const SHOP: u8 = 7;
+/// Parts go on guns here, at the workbench.
+pub const MODIFY: u8 = 8;
 
 // What the choices on these pages are called by.
 const RULES: u16 = 1;
@@ -57,7 +59,7 @@ pub(crate) fn magazines(n: u32) -> String {
     if n == 1 { "1 MAGAZINE".into() } else { format!("{n} MAGAZINES") }
 }
 /// How many more times one gets out with something.
-fn extracts(left: i32) -> String {
+pub(crate) fn extracts(left: i32) -> String {
     if left == 1 { "1 EXTRACT".into() } else { format!("{left} EXTRACTS") }
 }
 /// What a slot that is locked wants.
@@ -154,7 +156,7 @@ fn waiting(kit: &Kit) -> String {
 const THE_CITY: [&str; 5] = [
     "DO THE JOB, OR FIND A VAN KEY WHILE YOU SEARCH. VANS LEAD ON OR HOME, SEWERS ONLY HOME.",
     "THE KINGPIN HOLDS EVERY FIFTH DISTRICT. FURTHER IN: WORSE GANGS, BETTER LOOT.",
-    "XP COMES FROM FIGHTING, SEARCHING AND JOBS. THE VAULT ALWAYS HOLDS RARE BAGS OR BETTER.",
+    "XP COMES FROM FIGHTING, SEARCHING AND JOBS. THE VAULT ALWAYS HOLDS LEGENDARY AND EXOTIC BAGS.",
     "IN AN OUTBREAK, DESTROY EVERY NEST: THE LAST ONE LEAVES LEGENDARY BAGS. CURES WORK ON YOU AND ON FRIENDS.",
     "IF YOU DIE YOU KEEP YOUR XP, AND LOSE YOUR BAGS, CASH AND BAG GUNS.",
 ];
@@ -219,6 +221,20 @@ pub(crate) fn numbers(arm: &crate::items::Arm) -> Vec<Line> {
     lines
 }
 
+/// What it would do as `then`, beside what it does `now`: better is green, worse is red.
+pub(crate) fn compared(now: &crate::items::Arm, then: &crate::items::Arm) -> Vec<Line> {
+    const NOTICED: f32 = 0.002;
+    let (before, mut lines) = (numbers(now), numbers(then));
+    for i in (1..lines.len()).step_by(2) {
+        let more = lines[i].bar.unwrap_or(0.0) - before[i].bar.unwrap_or(0.0);
+        if more.abs() > NOTICED {
+            let ink = if more > 0.0 { crate::board::GREEN } else { DANGER };
+            (lines[i - 1].color, lines[i].color) = (ink, ink);
+        }
+    }
+    lines
+}
+
 pub fn page(world: &World, which: u8) -> View<Act> {
     let kit = world.resource::<Kit>();
     let cursor = world.resource::<Shell>().cursor();
@@ -234,6 +250,7 @@ pub fn page(world: &World, which: u8) -> View<Act> {
             v.items = vec![
                 Item::new("STASH BAGS", Act::Go(Page::Game(BAGS))).value(if bags > 0 { format!("{bags} TO OPEN") } else { String::new() }),
                 Item::new("CURRENT LOADOUT", Act::Go(Page::Game(LOADOUT))),
+                Item::new("MODIFY WEAPONS", Act::Go(Page::Game(MODIFY))),
                 take_last(kit),
                 Item::new("STASH", Act::Go(Page::Game(THINGS))).value(format!("{} OF {STASH}", STASH - kit.room())),
                 Item::new("SCRAP", Act::Go(Page::Game(SCRAP))).value(if kit.ammo > 0 { magazines(kit.ammo) } else { String::new() }),
@@ -280,7 +297,7 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                 v.items.push(Item::new("CURRENT LOADOUT", Act::Go(Page::Game(LOADOUT))));
             }
         }
-        THINGS | SCRAP | LOADOUT => shelf::page(world, shelf::Aim::of(which), &mut v),
+        THINGS | SCRAP | LOADOUT | MODIFY => shelf::page(world, shelf::Aim::of(which), &mut v),
         _ => {
             v.title = "SKILLS".into();
             v.sub = format!("{} POINTS LEFT. ONE COMES WITH EACH LEVEL", kit.points());

@@ -330,6 +330,8 @@ fn jukebox(
             commands.spawn((Playing { song: want, layer, level: 0.0 }, AudioPlayer::new(source.clone()), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0))));
         }
     }
+    // (Until the new one is made the old one plays on.)
+    let want = if box_.songs.contains_key(&want) { want } else { playing.iter().filter(|(_, p, _)| p.level > 0.0).map(|(_, p, _)| p.song).next().unwrap_or(want) };
     let dt = time.delta_secs().min(0.1);
     let loud = settings.get("music") * 0.62 * awake(&settings, &windows);
     for (e, mut p, sink) in &mut playing {
@@ -338,8 +340,14 @@ fn jukebox(
         p.level += (target - p.level).clamp(-dt * 0.9, dt * 0.7);
         if let Some(mut sink) = sink {
             sink.set_volume(Volume::Linear(p.level * loud));
+            // A recording waits where it was, and goes on from there.
+            if wanted && sink.is_paused() {
+                sink.play();
+            } else if !wanted && p.level <= 0.001 && !sink.is_paused() {
+                sink.pause();
+            }
         }
-        if !wanted && p.level <= 0.001 {
+        if !wanted && p.level <= 0.001 && !box_.records.contains_key(&p.song) {
             commands.entity(e).despawn();
         }
     }

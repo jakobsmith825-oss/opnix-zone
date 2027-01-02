@@ -71,7 +71,7 @@ pub fn spots(r: &Round, room: &Room) -> Vec<Spot> {
         let (ink, about) = if e.way == Way::Van { (NEXT_ONE, "NEEDS A VAN KEY. TO THE NEXT DISTRICT, OR HOME") } else { (GREEN, "A WAY HOME. NEEDS NO KEY") };
         add(e.at, Sort::Exit, ink, e.name.into(), about.into());
     }
-    add(place.vault.lot.middle(), Sort::Vault, GOLD, "VAULT".into(), "GUARDED. RARE BAGS OR BETTER INSIDE".into());
+    add(place.vault.lot.middle(), Sort::Vault, GOLD, "VAULT".into(), "GUARDED. LEGENDARY AND EXOTIC BAGS INSIDE".into());
     for b in r.city.nests() {
         add(b.at, Sort::Nest, NEST, "NEST".into(), "THE DEAD CRAWL OUT OF IT UNTIL IT IS DESTROYED".into());
     }

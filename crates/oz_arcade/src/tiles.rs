@@ -26,11 +26,20 @@ pub struct Pack<A> {
     pub empty: String,
     /// What one has on, in groups; the first of each is the large one.
     pub belt: Vec<Vec<Item<A>>>,
+    /// Keeps the middle of the picture free, for something that stands there: fewer rows, and all of it low.
+    pub stage: bool,
+}
+
+impl<A> Pack<A> {
+    /// So many rows are in sight.
+    pub fn rows(&self) -> usize {
+        if self.stage { ROWS / 2 } else { ROWS }
+    }
 }
 
 impl<A> Default for Pack<A> {
     fn default() -> Self {
-        Self { search: String::new(), typing: false, keys: default(), sorts: Vec::new(), corner: String::new(), empty: "NOTHING HERE".into(), belt: Vec::new() }
+        Self { search: String::new(), typing: false, keys: default(), sorts: Vec::new(), corner: String::new(), empty: "NOTHING HERE".into(), belt: Vec::new(), stage: false }
     }
 }
 
@@ -46,14 +55,15 @@ const PAD: f32 = 14.0;
 const WIDE: f32 = ACROSS as f32 * (TILE + GAP) - GAP + 2.0 * PAD;
 /// Of the page: what is chosen stands in a panel beside them.
 const ALL: f32 = WIDE + 8.0 + 340.0;
-const HIGH: f32 = ROWS as f32 * (TILE + GAP) + 2.0 * PAD + 44.0;
 const SMALL: f32 = 13.0;
+/// So much is left free at most, where something stands.
+const STAGE: f32 = 330.0;
 
 /// The first thing to show: a whole row. Keys keep the cursor in sight; the mouse moves it only with the wheel.
-pub fn first(was: usize, cursor: usize, count: usize, loose: bool) -> usize {
-    let most = count.div_ceil(ACROSS).saturating_sub(ROWS);
+pub fn first(was: usize, cursor: usize, count: usize, rows: usize, loose: bool) -> usize {
+    let most = count.div_ceil(ACROSS).saturating_sub(rows);
     let (was, row) = (was / ACROSS, cursor / ACROSS);
-    (if loose { was } else { was.clamp((row + 1).saturating_sub(ROWS), row) }).min(most) * ACROSS
+    (if loose { was } else { was.clamp((row + 1).saturating_sub(rows), row) }).min(most) * ACROSS
 }
 
 fn glass(faces: &Faces, high: Val, wide: Val) -> (Node, BackgroundColor) {
@@ -122,6 +132,8 @@ fn about(to: &mut ChildSpawnerCommands, faces: &Faces, lines: &mut Peekable<std:
 
 pub(crate) fn draw<A>(commands: &mut Commands, faces: &Faces, snaps: &Snaps, view: &View<A>, pack: &Pack<A>, cursor: usize, first: usize, camera: Entity) {
     let a = view.accent;
+    let rows = pack.rows();
+    let high = rows as f32 * (TILE + GAP) + 2.0 * PAD + 44.0;
     let page = Node { width: Val::Percent(100.0), height: Val::Percent(100.0), position_type: PositionType::Absolute, flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::Center, row_gap: Val::Px(8.0), ..default() };
     commands.spawn((Sheet, UiTargetCamera(camera), page)).with_children(|page| {
         // What this is, what is looked for, and the kinds.
@@ -141,13 +153,16 @@ pub(crate) fn draw<A>(commands: &mut Commands, faces: &Faces, snaps: &Snaps, vie
                 row.spawn((Press::Turn(1), Button, Node::default())).with_children(|c| cap(c, faces, &view.turners.1, ""));
             });
         });
-        page.spawn(Node { width: Val::Px(ALL), height: Val::Px(HIGH), column_gap: Val::Px(8.0), ..default() }).with_children(|body| {
+        if pack.stage {
+            page.spawn(Node { flex_grow: 1.0, max_height: Val::Px(STAGE), ..default() });
+        }
+        page.spawn(Node { width: Val::Px(ALL), height: Val::Px(high), column_gap: Val::Px(8.0), ..default() }).with_children(|body| {
             body.spawn(glass(faces, Val::Percent(100.0), Val::Px(WIDE))).with_children(|left| {
                 left.spawn(Node { flex_wrap: FlexWrap::Wrap, align_content: AlignContent::FlexStart, column_gap: Val::Px(GAP), row_gap: Val::Px(GAP), flex_grow: 1.0, ..default() }).with_children(|grid| {
                     if view.items.is_empty() {
                         grid.spawn(text(faces, pack.empty.clone(), 17.0, INK, false));
                     }
-                    for (i, item) in view.items.iter().enumerate().skip(first).take(ACROSS * ROWS) {
+                    for (i, item) in view.items.iter().enumerate().skip(first).take(ACROSS * rows) {
                         tile(faces, snaps, item, i == cursor, a, TILE, None, &mut grid.spawn((Choice(i), Button)));
                     }
                 });
@@ -157,7 +172,7 @@ pub(crate) fn draw<A>(commands: &mut Commands, faces: &Faces, snaps: &Snaps, vie
                         chip(row, faces, Press::Sort(n), name, *on, a, 34.0, false);
                     }
                     row.spawn(Node { flex_grow: 1.0, ..default() });
-                    let below = view.items.len().saturating_sub(first + ACROSS * ROWS);
+                    let below = view.items.len().saturating_sub(first + ACROSS * rows);
                     for (many, by, way) in [(first, -1, "ABOVE"), (below, 1, "BELOW")] {
                         if many > 0 {
                             chip(row, faces, Press::More(by), &format!("{many} {way}"), false, a, 34.0, false);
@@ -167,7 +182,7 @@ pub(crate) fn draw<A>(commands: &mut Commands, faces: &Faces, snaps: &Snaps, vie
             });
             body.spawn(glass(faces, Val::Percent(100.0), Val::Auto)).insert(Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), row_gap: Val::Px(3.0), ..glass(faces, Val::Percent(100.0), Val::Auto).0 }).with_children(|right| {
                 let picture = view.items.get(cursor).and_then(|i| i.picture.as_ref()).and_then(|p| snaps.get(&format!("{p}{LARGE}")).or(snaps.get(p)));
-                if let Some(picture) = picture {
+                if let Some(picture) = picture.filter(|_| !pack.stage) {
                     right.spawn(Node { justify_content: JustifyContent::Center, flex_shrink: 0.0, ..default() }).with_child((ImageNode::new(picture.clone()), Node { width: Val::Px(136.0), height: Val::Px(136.0), ..default() }));
                 }
                 about(right, faces, &mut view.side.iter().peekable());
@@ -200,11 +215,11 @@ mod tests {
         for count in [0, 1, 9, 36, 37, 100] {
             let mut was = 0;
             for cursor in (0..count).chain((0..count).rev()) {
-                was = first(was, cursor, count, false);
+                was = first(was, cursor, count, ROWS, false);
                 assert!(was.is_multiple_of(ACROSS) && (was..was + ACROSS * ROWS).contains(&cursor), "{cursor} of {count}: {was}");
             }
             // The wheel never goes past the end.
-            assert!(first(1000, 0, count, true) <= count.saturating_sub(1));
+            assert!(first(1000, 0, count, ROWS, true) <= count.saturating_sub(1));
         }
     }
 }

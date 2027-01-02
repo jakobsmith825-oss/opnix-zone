@@ -12,7 +12,7 @@ use crate::{
     items::{Arm, Load, Rarity, What, gun},
     job::{STREET_DOOR, Task},
     kit::Kit,
-    pages::{BAGS, RESULT},
+    pages::{BAGS, MODIFY, RESULT},
     people::{Crowd, Dress, Figure, GANGS, HAIRS, PLAYERS, SKINS, Stance, TALLER, dress, person, player},
     looks::{Hair, Top},
     place::{EXIT_METRES, Find, Kind, Place, TILE, Tile, Trade, Way},
@@ -169,7 +169,7 @@ fn near(focus: Vec2, at: Vec2, more: f32) -> bool {
 }
 
 #[expect(clippy::too_many_arguments, reason = "a system asks for what it needs")]
-pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res<Shell>, kit: Res<Kit>, mut easel: ResMut<Easel>, mut sparks: ResMut<Sparks>, mut hud: ResMut<Hud>, settings: Res<Settings>, time: Res<Time>) {
+pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res<Shell>, (kit, shelf): (Res<Kit>, Res<crate::shelf::Shelf>), mut easel: ResMut<Easel>, mut sparks: ResMut<Sparks>, mut hud: ResMut<Hud>, settings: Res<Settings>, time: Res<Time>) {
     let (s, easel, sparks) = (&mut *scene, &mut *easel, &mut *sparks);
     let (dt, now) = (time.delta_secs(), time.elapsed_secs());
     (s.zip, s.reveal) = (false, None);
@@ -223,6 +223,8 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
         (s.homeward, s.dark) = (home, 1.0);
         sparks.clear();
     }
+    // (Under the city, on the road and at home the city itself need not be drawn.)
+    easel.elsewhere = home || shell.page() == Some(Page::Game(BAGS)) || room.playing() && r.city.ride > 0.0;
     let sky = match homeward {
         Some((way, t)) if !crate::home::is_outdoors(way, t) => Sky::Under,
         Some(_) => Sky::Dusk(r.place.quarter),
@@ -247,7 +249,7 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
     s.bench = (kit.openings.0, 99.0);
     if let Some(page) = den {
         s.focus = None;
-        crate::hideout::behind_menu(easel, &mut s.people, page, &mut s.den, player(room.color(room.me), room.me), kit.bags, now, dt);
+        crate::hideout::behind_menu(easel, &mut s.people, page, &mut s.den, player(room.color(room.me), room.me), kit.bags, kit.arm(shelf.slot).filter(|_| page == MODIFY), now, dt);
         return;
     }
     s.den = None;
@@ -463,7 +465,7 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
     if let Some(a) = place.approach.as_ref().filter(|_| !indoors) {
         let van = a.start + Vec2::new(2.75, 0.25);
         let hood = up(van - Vec2::Y * 2.2, 1.4);
-        easel.put("van", Transform::from_translation(up(van, 0.0)).with_rotation(Quat::from_rotation_y(std::f32::consts::PI)), Paint::Own);
+        crate::cars::put_van(easel, Transform::from_translation(up(van, 0.0)).with_rotation(Quat::from_rotation_y(std::f32::consts::PI)), 0.0);
         if near(focus, a.start, 4.0) && sparks.rng.chance(dt * 16.0) {
             sparks.puff(hood, Vec3::splat(0.11), 1, 0.7);
         }
@@ -491,7 +493,7 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
         easel.lamp(up(e.at, 1.6), color, 300.0 * glow, 9.0);
         if e.way == Way::Van {
             let van = e.at + Vec2::new(-2.75, 0.25);
-            easel.put("van", Transform::from_translation(up(van, 0.0)), Paint::Own);
+            crate::cars::put_van(easel, Transform::from_translation(up(van, 0.0)), 0.0);
             easel.lamp(up(van + Vec2::Y * 4.0, 0.9), Vec3::new(1.0, 0.95, 0.8), 350.0, 9.0);
         } else {
             easel.put("manhole", Transform::from_translation(up(e.at, 0.0)), Paint::Own);
@@ -556,7 +558,7 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
             worn.size /= TALLER;
         }
         let claws = stance == Stance::Reaches && prey.iter().any(|p| p.distance(b.at) < CLAWS_METRES);
-        person(easel, &mut s.people, &worn, &Figure { who: b.id as u32, at: b.at, ground: high(place, b.at), yaw: b.yaw, stance, arm, bags: b.bags as usize, health: b.health, claws }, now, dt);
+        person(easel, &mut s.people, &worn, &Figure { who: b.id as u32, at: b.at, ground: high(place, b.at), yaw: b.yaw, stance, arm, bags: b.bags as usize, health: b.health, claws, ..default() }, now, dt);
         easel.sheer = 0.0;
         // Whoever is after somebody is easy to tell from whoever is not.
         if matches!(b.mood, Mood::Fights) && *k > 0.5 && !indoors {
@@ -585,7 +587,7 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
         };
         let worn = player(color, *id);
         let worn = Dress { size: if indoors { worn.size / TALLER } else { worn.size }, ..worn };
-        person(easel, &mut s.people, &worn, &Figure { who: PLAYERS + *id as u32, at: p.at, ground: high(place, p.at), yaw: p.yaw, stance, arm: (!p.empty).then_some(p.arm), bags: p.bags as usize, health: p.health, claws: false }, now, dt);
+        person(easel, &mut s.people, &worn, &Figure { who: PLAYERS + *id as u32, at: p.at, ground: high(place, p.at), yaw: p.yaw, stance, arm: (!p.empty).then_some(p.arm), bags: p.bags as usize, health: p.health, ..default() }, now, dt);
         // A ring under everyone's feet, to be found again in a crowd.
         easel.put_light("zone", Transform::from_translation(up(p.at, high(place, p.at) + 0.08)).with_scale(Vec3::new(0.70, 1.6, 0.70)), Paint::Light(color * if *id == room.me { 1.6 } else { 0.9 }));
         easel.lamp(up(p.at + ahead(p.yaw) * 1.2, 2.2), Vec3::new(1.0, 0.92, 0.82), 240.0, 8.0);
@@ -1054,7 +1056,7 @@ fn parade(s: &mut Scene, easel: &mut Easel, (row, far, turned): (u8, f32, f32), 
 /// For the shelf of all games: somebody with full bags, the van, and what it was all for.
 pub fn portrait(easel: &mut Easel) {
     crate::art::shapes(easel);
-    easel.put("van", Transform::from_xyz(-1.5, 0.0, -1.2).with_rotation(Quat::from_rotation_y(0.5)), Paint::Own);
+    crate::cars::put_van(easel, Transform::from_xyz(-1.5, 0.0, -1.2).with_rotation(Quat::from_rotation_y(0.5)), 0.0);
     let arm = Arm { rarity: Rarity::Legendary, ..Arm::plain(crate::items::RIFLE) };
     person(easel, &mut Crowd::default(), &player(Vec3::new(1.0, 0.72, 0.25), 0), &Figure { at: Vec2::new(0.9, 0.9), yaw: 0.35, arm: Some(arm), bags: 2, ..default() }, 0.0, 0.0);
     for (at, rarity) in [(Vec3::new(2.3, 0.0, 0.3), Rarity::Rare), (Vec3::new(-0.6, 0.0, 1.9), Rarity::Exotic)] {

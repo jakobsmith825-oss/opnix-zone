@@ -866,7 +866,7 @@ fn show(world: &mut World) {
             let n = v.items.len();
             let cursor = shell.cursor().min(n.saturating_sub(1));
             shell.put(cursor);
-            shell.first = if v.pack.is_some() { tiles::first(shell.first, cursor, n, shell.loose) } else { ui::first(shell.first, cursor, n, shell.loose) };
+            shell.first = if let Some(pack) = &v.pack { tiles::first(shell.first, cursor, n, pack.rows(), shell.loose) } else { ui::first(shell.first, cursor, n, shell.loose) };
             // (Pictures may still be on their way.)
             let pictures = if v.pack.is_some() { world.resource::<Snaps>().len() } else { 0 };
             (v, cursor, shell.first, pictures)

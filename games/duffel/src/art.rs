@@ -7,6 +7,7 @@ use crate::{
     house::Use,
     items::{GUNS, gun},
     land::{self, Survey},
+    people::{RAIL_X, RUNG_METRES},
     place::{Building, Find, Kind, Place, Prop, TILE, Tile, Trade, WALL_HIGH},
     quarter::Quarter,
 };
@@ -908,6 +909,7 @@ pub fn shapes(easel: &mut Easel) {
     add("van", &|s| {
         cars::van(s);
     });
+    add("van_wheel", &|s| cars::van_wheel(s));
     // A door of the house: from its hinge along +X.
     add("leaf", &|s| {
         let wide = crate::house::DOOR as f32 * TILE - FRAME_METRES * 2.0;
@@ -982,7 +984,7 @@ pub fn shapes(easel: &mut Easel) {
         let long = crate::home::PIECE_METRES;
         let stone = v(0.15, 0.14, 0.12);
         s.of(Surface::Stone).block(v(1.35, -0.3, 0.0), v(2.1, 0.6, long), stone * 1.2).block(v(-1.0, -0.8, 0.0), v(2.8, 0.2, long), stone * 0.5);
-        s.wet(Surface::Plain).block(v(-1.0, -0.33, 0.0), v(2.7, 0.06, long), v(0.012, 0.030, 0.018));
+        s.of(Surface::Grain).block(v(-1.0, -0.33, 0.0), v(2.7, 0.06, long), v(0.030, 0.052, 0.030));
         s.of(Surface::Brick);
         for x in [-1.0, 1.0] {
             s.block(v(x * 2.45, 0.6, 0.0), v(0.3, 2.9, long), stone).block_at(Transform::from_xyz(x * 1.92, 2.42, 0.0).with_rotation(Quat::from_rotation_z(x * PI * 0.25)), v(0.3, 1.5, long), stone);
@@ -1001,11 +1003,16 @@ pub fn shapes(easel: &mut Easel) {
     });
     // Where one comes down into it: a ladder under a round hole that the evening shines through.
     add("sewer_way", &|s| {
-        for z in [-0.24, 0.24] {
-            s.metal(Surface::Grime).rod(v(2.0, 0.0, z), v(2.0, 2.95, z), 0.03, 0.03, v(0.45, 0.33, 0.06));
+        let (x, paint) = (crate::home::LADDER_X, v(0.45, 0.33, 0.06));
+        for z in [-RAIL_X, RAIL_X] {
+            s.metal(Surface::Grime).rod(v(x, 0.0, z), v(x, 2.95, z), 0.026, 0.026, paint);
+            for y in [0.5, 1.7] {
+                s.rod(v(x, y, z), v(2.3, y, z), 0.016, 0.016, paint);
+            }
         }
-        for i in 0..9 {
-            s.rod(v(2.0, 0.25 + i as f32 * 0.31, -0.24), v(2.0, 0.25 + i as f32 * 0.31, 0.24), 0.018, 0.018, v(0.45, 0.33, 0.06));
+        for i in 1..10 {
+            let y = i as f32 * RUNG_METRES;
+            s.rod(v(x, y, -RAIL_X), v(x, y, RAIL_X), 0.016, 0.016, paint);
         }
         s.ring(v(1.25, 2.82, 0.0), Vec3::Y, 0.56, 0.06, STEEL * 0.5).glow(2.2).rod(v(1.25, 2.805, 0.0), v(1.25, 2.825, 0.0), 0.52, 0.52, v(0.45, 0.55, 0.85)).plain();
         s.shaft(v(1.25, 2.8, 0.0), v(1.25, 0.0, 0.0), 0.5, 0.85, v(0.10, 0.13, 0.20)).pool(v(1.25, 0.01, 0.0), Vec3::Y, Vec3::X * 0.9, 0.9, v(0.10, 0.13, 0.20));

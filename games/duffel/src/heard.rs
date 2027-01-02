@@ -14,7 +14,7 @@ use crate::{
 use oz_arcade::{
     controls::Shakes,
     prelude::*,
-    song::{Beat, DORIAN, Lead, MINOR, PHRYGIAN, PLAIN, Pad, Song},
+    song::{Beat, DORIAN, Lead, PHRYGIAN, PLAIN, Pad, Song},
 };
 use std::f32::consts::{PI, TAU};
 
@@ -178,7 +178,11 @@ pub static HUMS: &[Noise] = &[
 
 /// What is heard in the menus: a recording the maker of this game brought along.
 pub(crate) static MENU_RECORD: &[u8] = include_bytes!("../music/measured_ostinato.ogg");
+/// It plays all through the game, and only gives way to the other one in a fight.
 const MENU_SONG: usize = 0;
+const FIGHT_SONG: usize = 1;
+/// A fight is over when there was none for so long.
+const CALMS_SECONDS: f32 = 7.0;
 
 /// The one song that is not made here.
 pub fn records(mut speaker: ResMut<Speaker>) {
@@ -191,12 +195,6 @@ pub static SONGS: &[Song] = &[
         name: "MEASURED OSTINATO", bpm: 86.0, key: 45, scale: DORIAN, chords: [1, 1, 4, 4, 6, 7, 1, 1],
         tune: ["a---5-7-", "a-----c-", "b---a-6-", "4-------", "a---c---", "b---d-b-", "a-------", "----5-7-"],
         lead: Lead::Pluck, arp: [0, 2, 4, 6, 4, 2, 5, 2], arp_voice: Lead::Bell, beat: Beat::Trap, grit: 0.35, seed: 51, pad: Pad::Warm, swing: 0.3, ..PLAIN
-    },
-    Song {
-        name: "AFTER CLOSING TIME", bpm: 94.0, key: 43, scale: MINOR, chords: [1, 6, 1, 7, 1, 6, 4, 5],
-        tune: ["1---5---", "3-----4-", "5---3-1-", "7-------", "1---5---", "a---6---", "4---6-5-", "5-------"],
-        lead: Lead::Flute, arp: [0, 4, 2, 4, 0, 5, 2, 4], arp_voice: Lead::Marimba, beat: Beat::Half, grit: 0.45, seed: 52, pad: Pad::Glass, swing: 0.2,
-        other: Some(([4, 6, 1, 5], ["a---6-4-", "a---c---", "b---a-5-", "5-------"])), ..PLAIN
     },
     Song {
         name: "LAST VAN OUT", bpm: 126.0, key: 40, scale: PHRYGIAN, chords: [1, 1, 2, 1, 1, 7, 2, 1],
@@ -249,15 +247,13 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
         speaker.play(match best { Rarity::Common | Rarity::Uncommon => S::COMMON, Rarity::Rare => S::FINE, _ => S::GOLD } as usize);
         shakes.0.push((0.2 + 0.18 * best as u8 as f32, 0.25));
     }
+    (speaker.song, speaker.drive) = (MENU_SONG, 0.35);
     if !room.playing() {
-        speaker.song = MENU_SONG;
-        speaker.drive = 0.35;
         // (Behind brick, when the hideout is shown.)
         speaker.hum(TOWN, if scene.homeward { 0.10 } else { 0.25 }, if scene.homeward { 0.7 } else { 1.0 });
         return;
     }
     if r.city.ride > 0.0 {
-        (speaker.song, speaker.drive) = (1, 0.5);
         speaker.hum(ENGINE, ride::engine(r.rode) * 0.9, 1.0 + 0.9 * ride::engine(r.rode));
         for cue in ride::cues(r.rode_before, r.rode) {
             let (sound, volume, rumble) = match cue {
@@ -272,12 +268,10 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
         return;
     }
     if let Some((way, t)) = me.home.filter(|_| r.watched().1.is_none()) {
-        (speaker.song, speaker.drive) = (1, 0.35);
         let engine = home::engine(way, t);
         speaker.hum(ENGINE, engine * 0.9, 1.0 + 0.9 * engine);
         // (One's own steps: hard on the ladder, and wide in the tunnel.)
-        const STEP_METRES: f32 = 1.1;
-        let steps = |t: f32| (home::walked(way, t) / STEP_METRES).floor();
+        let steps = |t: f32| home::steps(way, t).floor();
         if steps(t) > steps(r.home_before) && t - r.home_before < 1.0 {
             speaker.play_as(S::STEP as usize, 0.45, 0.85 + 0.12 * (steps(t) % 2.0));
         }
@@ -298,9 +292,10 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
     let ground = |p: Vec2| Vec3::new(p.x, 1.0, p.y);
     let fought = r.city.bodies.iter().any(|b| b.mood == Mood::Fights && b.at.distance(me.at) < 26.0);
     let leaves = me.busy == Busy::Leave;
-    m.hot = if fought || leaves { 7.0 } else { (m.hot - dt).max(0.0) };
-    speaker.song = if m.hot > 0.0 || r.city.time > crate::city::LOCKDOWN_SECONDS - 180.0 { 2 } else { 1 };
-    speaker.drive = if m.hot > 0.0 { 1.0 } else { 0.3 };
+    m.hot = if fought { CALMS_SECONDS } else { (m.hot - dt).max(0.0) };
+    if m.hot > 0.0 {
+        (speaker.song, speaker.drive) = (FIGHT_SONG, 1.0);
+    }
     speaker.hum(TOWN, if indoors { 0.14 } else { 0.55 }, if indoors { 0.7 } else { 1.0 });
     let van = r.place.exits.iter().filter(|e| e.way == Way::Van).map(|e| e.at.distance(me.at)).fold(f32::MAX, f32::min);
     speaker.hum(ENGINE, (1.0 - van / 22.0).max(0.0).powi(2) * 0.5, if leaves { 1.0 + me.done * 0.6 } else { 1.0 });

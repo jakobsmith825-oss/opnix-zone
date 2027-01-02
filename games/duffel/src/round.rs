@@ -1185,7 +1185,7 @@ mod tests {
             let boxes: Vec<_> = (0..place.spots.len()).filter(|i| place.spots[*i].find == Find::Strongbox).collect();
             for i in boxes {
                 let news = city.step(&mut place, &who, vec![(0, Did::Open(i as u16))], 0.05);
-                assert!(news.iter().any(|n| matches!(n, News::Opened { loot: Loot::Bag(r), .. } if *r >= Rarity::Rare)));
+                assert!(news.iter().any(|n| matches!(n, News::Opened { loot: Loot::Bag(r), .. } if *r >= Rarity::Legendary)));
             }
         }
     }
@@ -1342,5 +1342,72 @@ mod tests {
         let bytes = city.told(&[(0, pose)]);
         eprintln!("a step: {:.2} ms, one in a hundred {:.2} ms; {} bodies near", worst[450], worst[890], bytes.bodies.len());
         assert!(worst[450] < 4.0);
+    }
+
+    /// Buttons at random, everywhere, in many cities and far in: nothing of it may ever end the game.
+    /// (`OZ_SOAK=200`: so many cities. By itself only a few.)
+    #[test]
+    fn no_button_ends_the_game() {
+        let many: u64 = std::env::var("OZ_SOAK").ok().and_then(|n| n.parse().ok()).unwrap_or(4);
+        let next = std::sync::atomic::AtomicU64::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| loop {
+                    let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if n >= many {
+                        return;
+                    }
+                    any_buttons(n + std::env::var("OZ_SOAK_FROM").ok().and_then(|n| n.parse().ok()).unwrap_or(0));
+                });
+            }
+        });
+    }
+    fn any_buttons(n: u64) {
+        use crate::walker::Extra;
+        let mut rng = Rng::new(n ^ 0x5041);
+        let mut kit = Kit { keys: 3, level: 40, ..default() };
+        kit.skills = std::array::from_fn(|_| rng.below(6) as u8);
+        let (seed, depth) = (n * 7 + 1, 1 + (n % 11) as u32);
+        let place = Place::of(seed, depth > 1);
+        let mut a = Alone { city: City::new(&place, 1, n % 5 == 0, seed, depth), me: Walker::new(&place, &kit, 0, 0), place, heard: Vec::new(), quiet: false };
+        let mut h = Hands::default();
+        for step in 0..2500 {
+            let some = |rng: &mut Rng, k: f32| rng.chance(k);
+            if step % 7 == 0 {
+                h = Hands { step: Vec2::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)), fire: some(&mut rng, 0.4), focus: some(&mut rng, 0.2), run: some(&mut rng, 0.4), holds: some(&mut rng, 0.8), ..default() };
+            }
+            h.aim = Vec2::new(rng.range(-2.0, 2.0), rng.range(-2.0, 2.0));
+            (h.touch, h.reload, h.heal, h.next, h.lay) = (some(&mut rng, 0.2), some(&mut rng, 0.03), some(&mut rng, 0.05), some(&mut rng, 0.05), some(&mut rng, 0.05));
+            (h.home, h.holster, h.light, h.pick) = (some(&mut rng, 0.01), some(&mut rng, 0.02), some(&mut rng, 0.02), rng.below(5) as i32 - 2);
+            h.draw = some(&mut rng, 0.05).then(|| rng.below(3));
+            h.take = some(&mut rng, 0.03).then(|| Extra::ALL[rng.below(5)]);
+            h.drop = some(&mut rng, 0.03).then(|| Extra::ALL[rng.below(5)]);
+            h.pitch = a.me.outside.map(|_| rng.range(-1.2, 1.2));
+            if step % 60 == 0 {
+                // (Where there is something to do; and with all one could have.)
+                let places: Vec<Vec2> = a.place.spots.iter().map(|s| s.at).chain(a.place.exits.iter().map(|e| e.at)).chain(a.city.job.sites).collect();
+                let at = places[rng.below(places.len())];
+                if a.place.in_house(at) == a.place.in_house(a.me.at) && let Some(at) = a.place.stand_near(at, 1.5, &mut rng) {
+                    a.me.at = at;
+                }
+                let arm = Arm { gun: rng.below(crate::items::GUNS.len()) as u8, rarity: Rarity::of(rng.below(5)), parts: std::array::from_fn(|_| rng.chance(0.5).then(|| Rarity::of(rng.below(5)))) };
+                a.me.guns[a.me.drawn] = Some(crate::walker::Held::new(arm, Some(2)));
+                (a.me.health, a.me.medkits, a.me.cures, a.me.keys) = (rng.range(1.0, 200.0), rng.below(4) as u8, rng.below(3) as u8, rng.below(4) as u8);
+                a.me.bags = (0..rng.below(5)).map(|_| Rarity::of(rng.below(5))).collect();
+                a.me.infection = rng.range(0.0, 1.0);
+            }
+            a.go(h.clone());
+            if a.me.end.is_some() || matches!(a.me.state, State::Turned) && rng.chance(0.02) {
+                // (Another one comes, into the same city.)
+                a.me = Walker::new(&a.place, &kit, 0, 0);
+            }
+            if a.city.drives() {
+                let (seed, depth) = (next_seed(a.city.seed, a.city.depth), a.city.depth + 1);
+                (a.place, a.city.seed) = (Place::of(seed, true), seed);
+                a.city = City::new(&a.place, 1, a.city.free, seed, depth);
+                a.me.arrive(&a.place, depth, 0);
+            }
+            assert!(a.me.at.is_finite() && a.me.aim.is_finite(), "city {n}, step {step}: {} {}", a.me.at, a.me.aim);
+        }
     }
 }

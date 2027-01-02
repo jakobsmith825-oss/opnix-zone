@@ -174,6 +174,11 @@ fn words() -> oz_arcade::script::Words {
             r.me.at = r.place.stand_near(lot.middle(), 4.0, &mut oz_core::rng::Rng::new(1)).unwrap_or(lot.middle());
         }
     }));
+    // `onward`: the van takes everybody to the next district, now.
+    words.0.push(("onward", |w, _| {
+        let depth = w.resource::<round::Round>().city.depth;
+        w.resource_mut::<Room>().say(&city::Did::Drive(depth));
+    }));
     // `awning 2`: under the awning of the third shop.
     words.0.push(("awning", |w, n| {
         let r = &mut *w.resource_mut::<round::Round>();

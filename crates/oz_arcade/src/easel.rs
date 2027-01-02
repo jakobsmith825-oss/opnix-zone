@@ -447,7 +447,8 @@ impl Skin {
             let t = t.reject_from(Vec3::from(*n)).normalize_or(Vec3::X);
             tangents.push([t.x, t.y, t.z, 1.0]);
         }
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        // (Once it is on the graphics card nobody needs it here: a city of them is hundreds of megabytes.)
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
@@ -707,6 +708,9 @@ pub struct Easel {
     pub gloom: f32,
     /// What is put down from now on throws no shadow: what somebody holds before their own eyes.
     pub airy: bool,
+    /// The camera is somewhere else: nothing that was built is seen. Far away is not enough, for all that lies
+    /// in the direction somebody looks is drawn, however small.
+    pub elsewhere: bool,
 }
 
 impl Easel {
@@ -987,8 +991,8 @@ fn paint(
     mut materials: ResMut<Assets<StandardMaterial>>,
     (mut walls, mut weathers): (ResMut<Assets<BrickMaterial>>, ResMut<Assets<WeatherMaterial>>),
     mut images: ResMut<Assets<Image>>,
-    old: Query<Entity, With<Built>>,
-    mut drawn: Query<(Entity, &Drawn, &Mesh3d, &mut Transform, &mut Visibility), (Without<Lamp>, Without<Eye>, Without<Bone>, Without<Beamer>)>,
+    (old, mut stands): (Query<Entity, With<Built>>, Query<&mut Visibility, (With<Built>, Without<Drawn>, Without<Lamp>)>),
+    mut drawn: Query<(Entity, &Drawn, &Mesh3d, &mut Transform, &mut Visibility), (Without<Built>, Without<Lamp>, Without<Eye>, Without<Bone>, Without<Beamer>)>,
     skins: Query<&Bones>,
     mut bones: Query<&mut Transform, (With<Bone>, Without<Beamer>)>,
     mut rests: ResMut<Assets<SkinnedMeshInverseBindposes>>,
@@ -998,6 +1002,10 @@ fn paint(
     settings: Res<Settings>,
 ) {
     hang(&mut commands, &mut easel, &mut meshes, &mut materials, &mut weathers, &mut images, &old);
+    let seen = if easel.elsewhere { Visibility::Hidden } else { Visibility::Inherited };
+    for mut v in &mut stands {
+        v.set_if_neq(seen);
+    }
     let mut free: HashMap<(AssetId<Mesh>, Key), Vec<Entity>> = HashMap::new();
     for (e, d, mesh, ..) in &drawn {
         free.entry((mesh.0.id(), d.0)).or_default().push(e);

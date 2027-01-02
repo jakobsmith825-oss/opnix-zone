@@ -9,16 +9,16 @@ use crate::{
     place::Way,
     ride,
     round::Round,
-    people::{Crowd, Dress, Figure, PLAYERS, Stance, person},
+    people::{Crowd, Dress, Figure, Ladder, PLAYERS, RUNG_METRES, Stance, person},
 };
 use oz_arcade::prelude::*;
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// On the road; down the ladder; and through the tunnel. After that one is in the hideout.
 const ROAD_SECONDS: f32 = 4.8;
-const LADDER_SECONDS: f32 = 2.3;
-const TUNNEL_SECONDS: f32 = 4.2;
-const DEN_SECONDS: f32 = 8.2;
+const LADDER_SECONDS: f32 = 2.9;
+const TUNNEL_SECONDS: f32 = 4.4;
+const DEN_SECONDS: f32 = 9.2;
 /// From here on it can be skipped.
 pub const SKIP_AFTER_SECONDS: f32 = 0.8;
 const FADE_SECONDS: f32 = 0.35;
@@ -29,17 +29,28 @@ const PARKED: f32 = 2.3;
 const SHUT: (f32, f32) = (2.6, 3.5);
 /// And when whoever it is begins to walk: out of the van, or off the ladder.
 const OUT_OF_VAN: f32 = 2.9;
-const OUT_OF_HATCH: f32 = 1.5;
+const OUT_OF_HATCH: f32 = 2.05;
 /// How long the bags are put away.
 const STOWS_SECONDS: f32 = 1.1;
-const WALK: f32 = 2.7;
-const HURRY: f32 = 3.4;
+const WALK: f32 = 2.2;
+const HURRY: f32 = 2.5;
+/// Nobody is at their pace at once, nor stands at once.
+const SETS_OFF_SECONDS: f32 = 0.7;
+/// Metres a second on a ladder, and how deep one is in the hatch when one is in the hideout.
+const CLIMB: f32 = 0.8;
+const DEPTH: f32 = 1.9;
+/// So far before whoever is on it a ladder stands, and so high one holds on to that in the hatch.
+const AHEAD: f32 = 0.42;
+pub const LADDER_HIGH: f32 = 0.95;
 
 /// Far from every city, and from the road.
 const TUNNEL: Vec3 = Vec3::new(-1200.0, 0.0, 1400.0);
 /// How long one piece of the tunnel is, and where in it one walks.
 pub const PIECE_METRES: f32 = 12.0;
 const PATH_X: f32 = 1.25;
+pub const LADDER_X: f32 = PATH_X + AHEAD;
+/// Where the ladder in the hatch is.
+pub const LADDER_Z: f32 = HATCH.y - AHEAD;
 
 /// What happens for the ears.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,36 +115,65 @@ fn path(way: Way) -> &'static [Vec2] {
     const BY_SEWER: [Vec2; 4] = [HATCH, Vec2::new(1.5, 0.6), Vec2::new(1.9, -3.6), SHELF];
     if way == Way::Van { &BY_VAN } else { &BY_SEWER }
 }
-/// So far along it: where that is, and which way one goes.
+fn length(path: &[Vec2]) -> f32 {
+    path.windows(2).map(|p| p[0].distance(p[1])).sum()
+}
+/// So far along it: where that is, and which way one goes. Corners are cut, as people do.
 fn along(path: &[Vec2], metres: f32) -> (Vec2, f32) {
-    let mut left = metres.max(0.0);
-    for pair in path.windows(2) {
-        let way = pair[1] - pair[0];
-        if left < way.length() {
-            return (pair[0] + way.normalize_or_zero() * left, way.x.atan2(way.y));
+    const CUTS_METRES: f32 = 0.55;
+    let whole = length(path);
+    let metres = metres.clamp(0.0, whole);
+    let point = |metres: f32| {
+        let mut left = metres;
+        for pair in path.windows(2) {
+            let long = pair[0].distance(pair[1]);
+            if left < long {
+                return pair[0].lerp(pair[1], left / long);
+            }
+            left -= long;
         }
-        left -= way.length();
-    }
-    (*path.last().unwrap_or(&Vec2::ZERO), PI)
+        path.last().copied().unwrap_or_default()
+    };
+    let cut = CUTS_METRES.min(metres).min(whole - metres);
+    let (from, to) = (point(metres - cut), point(metres + cut));
+    // (At either end there is no way yet, or none any more: a little further in there is.)
+    let way = point((metres + cut).max(0.05)) - point((metres - cut).min(whole - 0.05));
+    // At the shelf they turn to it.
+    let turns = ease(1.0 - (whole - metres) / 0.6);
+    let heads = way.x.atan2(way.y);
+    (from.midpoint(to), heads + ((PI - heads + PI).rem_euclid(TAU) - PI) * turns)
+}
+/// How far one is after so many seconds, who sets off slowly; and who also stops slowly after `whole` metres.
+fn paced(seconds: f32, speed: f32, whole: f32) -> f32 {
+    let gets = |s: f32| speed * if s < SETS_OFF_SECONDS { s.max(0.0).powi(2) / (2.0 * SETS_OFF_SECONDS) } else { s - SETS_OFF_SECONDS * 0.5 };
+    let ends = whole / speed + SETS_OFF_SECONDS;
+    if seconds < ends * 0.5 { gets(seconds) } else { whole - gets(ends - seconds) }
 }
 fn leaves(way: Way) -> f32 {
     if way == Way::Van { OUT_OF_VAN } else { OUT_OF_HATCH }
 }
 /// When one is at the shelf, after one came into the hideout.
 fn stowing(way: Way) -> f32 {
-    leaves(way) + path(way).windows(2).map(|p| p[0].distance(p[1])).sum::<f32>() / WALK
+    leaves(way) + length(path(way)) / WALK + SETS_OFF_SECONDS
 }
-/// How many metres were walked, or climbed: for steps, and their sound.
-pub fn walked(way: Way, t: f32) -> f32 {
+/// How many metres one walked in the hideout.
+fn inside(way: Way, t: f32) -> f32 {
+    paced(t - arrives(way) - leaves(way), WALK, length(path(way)))
+}
+/// How many metres from the ladder one is in the tunnel.
+fn tunnelled(t: f32) -> f32 {
+    paced(t - LADDER_SECONDS, HURRY, f32::MAX)
+}
+/// How many steps were made, on the ground and on rungs: for their sound.
+pub fn steps(way: Way, t: f32) -> f32 {
+    const STEP_METRES: f32 = 1.05;
     let den = t - arrives(way);
-    if den > 0.0 {
-        (den.min(stowing(way)) - leaves(way)).max(0.0) * WALK
-    } else if way == Way::Van {
-        0.0
-    } else if t < LADDER_SECONDS {
-        t * 2.0
-    } else {
-        LADDER_SECONDS * 2.0 + (t - LADDER_SECONDS) * HURRY
+    let rungs = |seconds: f32| seconds * CLIMB / RUNG_METRES;
+    match way {
+        Way::Van => if den > 0.0 { inside(way, t) / STEP_METRES } else { 0.0 },
+        Way::Sewer if t < LADDER_SECONDS => rungs(t),
+        Way::Sewer if den < 0.0 => rungs(LADDER_SECONDS) + tunnelled(t) / STEP_METRES,
+        Way::Sewer => 1000.0 + rungs(den.min(DEPTH / CLIMB)) + inside(way, t) / STEP_METRES,
     }
 }
 
@@ -165,7 +205,7 @@ pub fn draw(r: &Round, way: Way, t: f32, worn: Dress, stash: [u32; 5], easel: &m
 #[expect(clippy::too_many_arguments, reason = "as the one it is a part of")]
 fn tunnel(r: &Round, t: f32, worn: Dress, easel: &mut Easel, crowd: &mut Crowd, sparks: &mut Sparks, now: f32, dt: f32) {
     let on = |p: Vec3| TUNNEL + p;
-    let gone = (t - LADDER_SECONDS).max(0.0) * HURRY;
+    let gone = tunnelled(t);
     for i in -2..5 {
         let z = i as f32 * PIECE_METRES;
         easel.put("sewer", Transform::from_translation(on(Vec3::Z * z)), Paint::Own);
@@ -178,10 +218,10 @@ fn tunnel(r: &Round, t: f32, worn: Dress, easel: &mut Easel, crowd: &mut Crowd, 
     easel.lamp(on(Vec3::new(PATH_X, 2.9, 0.0)), Vec3::new(0.55, 0.70, 1.0), 380.0, 6.5);
     // Down the ladder, back to the room; then off along the water.
     let climbs = t < LADDER_SECONDS;
-    let high = if climbs { 3.1 * (1.0 - ease(t / LADDER_SECONDS)) } else { 0.0 };
+    let high = (LADDER_SECONDS - t).max(0.0) * CLIMB;
     let at = Vec2::new(TUNNEL.x + PATH_X, TUNNEL.z + gone);
-    let yaw = if climbs { FRAC_PI_2 } else { FRAC_PI_2 * (1.0 - ease((t - LADDER_SECONDS) / 0.35)) };
-    person(easel, crowd, &worn, &Figure { who: PLAYERS, at, ground: high, yaw, stance: if climbs { Stance::Climbs } else { Stance::Stands }, bags: r.me.bags.len(), ..default() }, now, dt);
+    let yaw = if climbs { FRAC_PI_2 } else { FRAC_PI_2 * (1.0 - ease((t - LADDER_SECONDS) / 0.8)) };
+    person(easel, crowd, &worn, &Figure { who: PLAYERS, at, ground: high, yaw, stance: if climbs { Stance::Climbs } else { Stance::Stands }, bags: r.me.bags.len(), ladder: Ladder { ahead: AHEAD, ..default() }, ..default() }, now, dt);
     if !climbs {
         easel.lamp(up(at + Vec2::Y * 1.6, 1.5), Vec3::new(1.0, 0.94, 0.82), 420.0, 9.0);
     }
@@ -214,8 +254,9 @@ fn den(r: &Round, way: Way, t: f32, worn: Dress, mut stash: [u32; 5], easel: &mu
     if way == Way::Van {
         // In from the dark, and slower and slower.
         let left = (1.0 - t / PARKED).clamp(0.0, 1.0);
-        let van = on(Vec3::new(GATE.x, 0.0, PARKS_Z - 15.0 * left * left));
-        easel.put("van", Transform::from_translation(van), Paint::Own);
+        let along = PARKS_Z - 15.0 * left * left;
+        let van = on(Vec3::new(GATE.x, 0.0, along));
+        crate::cars::put_van(easel, Transform::from_translation(van), along);
         let lights = (1.0 - (t - PARKED - 0.3) * 3.0).clamp(0.0, 1.0);
         if lights > 0.0 {
             easel.lamp(van + Vec3::new(0.0, 0.9, 3.9), Vec3::new(1.0, 0.93, 0.78), 700.0 * lights, 10.0);
@@ -227,14 +268,21 @@ fn den(r: &Round, way: Way, t: f32, worn: Dress, mut stash: [u32; 5], easel: &mu
 
     // Whoever it is, on the way to the shelf.
     let begins = leaves(way);
-    let (at, mut yaw) = along(path(way), walked(way, t + arrives(way)));
-    let high = if way == Way::Sewer { -2.3 * (1.0 - ease((t - 0.2) / (OUT_OF_HATCH - 0.3))) } else { 0.0 };
+    let (at, mut yaw) = along(path(way), inside(way, t + arrives(way)));
+    let high = if way == Way::Sewer { (t * CLIMB - DEPTH).min(0.0) } else { 0.0 };
+    // (Up the last rungs they already go ahead, between the sides of the ladder, and out onto the floor.)
+    let ladder = Ladder { ahead: at.y - LADDER_Z, lowest: f32::MIN, highest: 0.0, hands: LADDER_HIGH };
     let works = (stows..stows + STOWS_SECONDS).contains(&t);
+    // (On the ladder they look at the ladder.)
+    if way == Way::Sewer {
+        let gone = inside(way, t + arrives(way));
+        yaw = PI + ((yaw - PI + PI).rem_euclid(TAU) - PI) * ease(gone / 0.8);
+    }
     // (And then they turn around, and look at what is theirs.)
     yaw += PI * ease((t - stows - STOWS_SECONDS) / 0.5);
     if way == Way::Sewer || t > begins {
-        let stance = if works { Stance::Works } else if high < -0.05 { Stance::Climbs } else { Stance::Stands };
-        person(easel, crowd, &worn, &Figure { who: PLAYERS, at: at + Vec2::new(DEN.x, DEN.z), ground: DEN.y + high, yaw, stance, bags: if stowed { 0 } else { r.me.bags.len() }, ..default() }, now, dt);
+        let stance = if works { Stance::Works } else if high < 0.0 { Stance::Climbs } else { Stance::Stands };
+        person(easel, crowd, &worn, &Figure { who: PLAYERS, at: at + Vec2::new(DEN.x, DEN.z), ground: DEN.y + high, yaw, stance, bags: if stowed { 0 } else { r.me.bags.len() }, ladder, ..default() }, now, dt);
     }
     if stowed && t - dt <= stows + STOWS_SECONDS * 0.6 {
         sparks.puff(on(up(SHELF + Vec2::NEG_Y * 0.9, 1.2)), Vec3::new(0.10, 0.09, 0.07), 5, 0.3);
@@ -255,7 +303,7 @@ mod tests {
     #[test]
     fn both_ways_end_at_the_shelf() {
         for way in [Way::Van, Way::Sewer] {
-            let (at, _) = along(path(way), walked(way, whole(way)));
+            let (at, _) = along(path(way), inside(way, whole(way)));
             assert!(at.distance(SHELF) < 0.01, "{way:?}: {at}");
             assert!(arrives(way) + stowing(way) + STOWS_SECONDS < whole(way), "{way:?} is over before the bags are on the shelf");
             assert!(dark(way, 0.0) == 1.0 && dark(way, arrives(way)) > 0.99 && dark(way, 2.0) == 0.0 && dark(way, whole(way)) == 0.0);
