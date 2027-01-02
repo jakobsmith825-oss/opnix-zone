@@ -967,16 +967,6 @@ mod tests {
         assert!((0.44..0.46).contains(&a.me.infection) && (a.me.doses, a.me.cures) == (1, 1));
         time(&mut a, Hands { take: Some(Extra::Cure), ..default() });
         assert!(a.me.infection == 0.0 && (a.me.doses, a.me.cures) == (1, 0));
-        // What was chosen with the mouse's wheel is what the button takes, though another would fit better.
-        (a.me.health, a.me.medkits, a.me.bandages) = (a.me.perks.health - 5.0, 1, 1);
-        a.me.marked = Some(Extra::Medkit);
-        time(&mut a, Hands { heal: true, ..default() });
-        assert_eq!((a.me.medkits, a.me.bandages), (0, 1));
-        // (But a cure nobody needs does not keep anyone from healing.)
-        (a.me.health, a.me.infection, a.me.cures, a.me.marked) = (20.0, 0.0, 1, Some(Extra::Cure));
-        time(&mut a, Hands { heal: true, ..default() });
-        assert_eq!((a.me.bandages, a.me.cures), (0, 1));
-        (a.me.health, a.me.cures, a.me.marked) = (a.me.perks.health, 0, None);
         // What one does not need, or has not got, is not used up, and one is told.
         for extra in [Extra::Dose, Extra::Cure, Extra::Medkit] {
             assert!(a.go(Hands { take: Some(extra), ..default() }).contains(&Fx::Useless(extra)));
@@ -996,16 +986,14 @@ mod tests {
             a.go(Hands { pick: 1, ..default() });
             seen.push(a.me.marked);
         }
-        assert_eq!(seen, [Some(Extra::Key), Some(Extra::Medkit), Some(Extra::Cure), None]);
-        // And back again.
+        // (Only bags and the key: medkits and cures are dropped from their own wheel.)
+        assert_eq!(seen, [Some(Extra::Key), None, Some(Extra::Key), None]);
         a.go(Hands { pick: -1, ..default() });
-        assert_eq!(a.me.marked, Some(Extra::Cure));
-        a.go(Hands { pick: 1, ..default() });
-        for _ in 0..4 {
-            a.go(Hands { pick: 1, ..default() });
-            a.go(Hands { lay: true, ..default() });
+        assert_eq!(a.me.marked, Some(Extra::Key));
+        a.go(Hands { lay: true, ..default() });
+        for extra in [Extra::Medkit, Extra::Cure, Extra::Medkit] {
+            a.go(Hands { drop: Some(extra), ..default() });
         }
-        // (A medkit, the cure, the other medkit, the key: after the last of a kind it begins anew.)
         a.wait(2.0);
         assert_eq!((a.me.medkits, a.me.cures, a.me.keys, a.me.bags.len(), a.city.drops.len()), (0, 0, 0, 1, 4));
         let was = a.me.at;

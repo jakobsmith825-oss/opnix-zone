@@ -48,7 +48,7 @@ const fn key(k: KeyCode) -> Option<Bind> {
 }
 
 /// Which build this is, for the main menu: one more for every one that is given to players.
-pub const BUILD: u32 = 23;
+pub const BUILD: u32 = 24;
 
 pub static GAME: Game = Game {
     title: "DUFFEL",
@@ -71,8 +71,8 @@ pub static GAME: Game = Game {
         Deed { id: "slot2", title: "SECOND PRIMARY", about: "", keys: [key(KeyCode::Digit2), None], pad: None },
         Deed { id: "slot3", title: "SIDEARM", about: "", keys: [key(KeyCode::Digit3), None], pad: None },
         Deed { id: "map", title: "MAP", about: "THE WHOLE CITY. AIM TO MOVE THE CURSOR, FIRE TO PUT A WAYPOINT THERE. YOUR FRIENDS SEE IT TOO", keys: [key(KeyCode::KeyM), None], pad: Some(G::DPadDown) },
-        Deed { id: "lay", title: "DROP", about: "WHAT IS MARKED: A STASH BAG, A MEDKIT, A CURE OR THE VAN KEY. FRIENDS CAN PICK IT UP", keys: [key(KeyCode::KeyG), None], pad: Some(G::DPadLeft) },
-        Deed { id: "pick", title: "CHOOSE AN ITEM", about: "THE MOUSE WHEEL DOES IT TOO, BOTH WAYS: STASH BAGS, VAN KEY, MEDKITS, CURES. DROP IT, OR HEAL WITH IT. THE MARKED BAG IS ALSO THE ONE YOU SWAP", keys: [key(KeyCode::KeyX), None], pad: Some(G::DPadRight) },
+        Deed { id: "lay", title: "DROP", about: "WHAT IS MARKED: A STASH BAG OR THE VAN KEY. FRIENDS CAN PICK IT UP", keys: [key(KeyCode::KeyG), None], pad: Some(G::DPadLeft) },
+        Deed { id: "pick", title: "CHOOSE A BAG", about: "THE MOUSE WHEEL DOES IT TOO, BOTH WAYS: STASH BAGS, THEN THE VAN KEY. THE MARKED BAG IS ALSO THE ONE YOU SWAP", keys: [key(KeyCode::KeyX), None], pad: Some(G::DPadRight) },
         Deed { id: "home", title: "VAN: DRIVE HOME", about: "AT A VAN, WITH A KEY: ENDS THE TRIP, AND YOU KEEP ALL YOU HAVE", keys: [key(KeyCode::KeyH), None], pad: Some(G::RightThumb) },
         Deed { id: "holster", title: "HOLSTER", about: "PUTS ALL GUNS AWAY: YOU RUN FASTER, AND LONGER. FIRE OR AIM TO DRAW AGAIN", keys: [key(KeyCode::KeyZ), None], pad: Some(G::LeftTrigger) },
         Deed { id: "light", title: "FLASHLIGHT", about: "IN THE HOUSE WITH THE HOSTAGE: ON AND OFF. MANY LAMPS THERE HARDLY WORK", keys: [key(KeyCode::KeyV), None], pad: Some(G::RightTrigger) },

@@ -50,7 +50,7 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
   everything. With nobody else there, a cure you carry saves you once.
 - **The vault** (gold on the map) is walled in and full of guards. Behind its steel door are three
   strongboxes that always hold a rare bag or better. Hold `E` for eight seconds, or use explosives.
-- **Drop things:** turn the mouse wheel (or press `X`) to choose a bag, the van key, a medkit or a cure; `G` drops it, and `Q` uses a chosen medkit or cure.
+- **Drop things:** turn the mouse wheel (or press `X`) to choose a stash bag or the van key; `G` drops it. Medkits and cures are dropped from the `Q` wheel.
 - **Swap bags:** with no room left, hold `E` at a bag to swap it for the marked one, your poorest.
 - After 15 minutes a district is closed. The time left is on the map (`M`) and in the pause menu; three minutes and one
   minute before the end you are told.
@@ -110,7 +110,7 @@ It stands behind all pages about it, with your stash bags on its shelf, just as 
 | Drop from the wheel | right click | d-pad left |
 | Take a cure yourself | the wheel, or Q while not hurt | the wheel, or east while not hurt |
 | Next gun, or one of them | F, 1 2 3 | north |
-| Choose a bag, the key, a medkit or a cure | mouse wheel (or X) | d-pad right |
+| Choose a bag or the van key | mouse wheel (or X) | d-pad right |
 | Drop what is chosen | G | d-pad left |
 | At a van: go on, go home | E, H | south, press right stick |
 | Holster all guns, draw again | Z | LB |

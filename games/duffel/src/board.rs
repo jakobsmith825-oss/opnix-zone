@@ -541,14 +541,10 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     hud.bar(At::BottomLeft, Vec2::new(94.0, -94.0 + lift), Vec2::new(180.0, 12.0), health, if sick { RED } else { Vec3::new(0.85, 0.25, 0.22).lerp(GREEN, health) });
     hud.bar(At::BottomLeft, Vec2::new(94.0, -74.0 + lift), Vec2::new(180.0, 5.0), me.breath / me.full_breath(), Vec3::new(0.45, 0.75, 1.0));
     // What heals: one button for all of it, and how much there is. Big and small ones are told apart on the wheel.
-    lean(hud, At::BottomLeft, Vec2::new(30.0, -50.0 + lift), 14.0, PALE, 1.0, format!("{}: HEALING ITEMS", prompt(HEAL)), false, 0.0);
-    for (name, both, x, wide) in [("MEDKITS", [Extra::Medkit, Extra::Bandage], 30.0, 92.0), ("CURES", [Extra::Cure, Extra::Dose], 150.0, 76.0)] {
+    lean(hud, At::BottomLeft, Vec2::new(30.0, -50.0 + lift), 14.0, PALE, 1.0, format!("HOLD {}: HEALING ITEMS", prompt(HEAL)), false, 0.0);
+    for (name, both, x) in [("MEDKITS", [Extra::Medkit, Extra::Bandage], 30.0), ("CURES", [Extra::Cure, Extra::Dose], 150.0)] {
         let many: u8 = both.iter().map(|e| me.has(*e)).sum();
         word(hud, At::BottomLeft, Vec2::new(x, -50.0), 15.0, if many > 0 { extra_ink(both[0]) } else { DIM }, format!("{name} {many}"));
-        // (Around what would be dropped a rim.)
-        if me.marked.is_some_and(|m| both.contains(&m)) {
-            hud.rim(At::BottomLeft, Vec2::new(x - 7.0, -53.0), Vec2::new(wide, 25.0), Vec3::ONE, 0.9, 7.0, 2.0);
-        }
     }
     if me.cash > 0 {
         hud.plate(At::BottomLeft, Vec2::new(18.0, -146.0 + lift), Vec2::new(130.0, 28.0), Vec3::ZERO, 0.5, 8.0);
@@ -708,7 +704,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
     let choose = if menu.device.is_pad() { prompt(PICK) } else { "SCROLL".into() };
     if m.picks > 0.0 && !r.map && me.state == State::Up {
         let called = |c: Choice| match c {
-            Choice::Extra(extra) => (format!("{} x{}", extra.name(), me.has(extra)), extra_ink(extra)),
+            Choice::Key => (format!("VAN KEY x{}", me.keys), NEXT_ONE),
             Choice::Bag(i) => (format!("{} STASH BAG", me.bags[i].name()), me.bags[i].color()),
         };
         /// How far to the side of it stands what comes before and after.
@@ -722,7 +718,7 @@ pub fn show(r: Res<Round>, room: Res<Room>, menu: Res<Menu>, shell: Res<Shell>, 
         }
         if let Some((name, ink)) = me.choice(0).map(called) {
             lean(hud, At::Bottom, Vec2::new(0.0, -122.0), 20.0, ink, 1.0, name, true, 0.5);
-            lean(hud, At::Bottom, Vec2::new(0.0, -94.0), 14.0, PALE, 0.95, if me.marked.is_some_and(|e| e != Extra::Key) { format!("{}: USE   {}: DROP   {choose}: NEXT", prompt(HEAL), prompt(LAY)) } else { format!("{}: DROP   {choose}: NEXT", prompt(LAY)) }, false, 0.5);
+            lean(hud, At::Bottom, Vec2::new(0.0, -94.0), 14.0, PALE, 0.95, format!("{}: DROP   {choose}: NEXT", prompt(LAY)), false, 0.5);
         }
     }
 
