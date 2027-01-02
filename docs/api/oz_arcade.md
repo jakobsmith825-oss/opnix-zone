@@ -425,6 +425,8 @@ pub struct Easel {
     pub dim: f32,
     /// How strong colors are, and how far light and dark are apart: 1 is as usual.
     pub film: (f32, f32),
+    /// Light that goes from one thing to the next, wet ground that mirrors, and air that shines. None is without.
+    pub cinema: Option<Cinema>,
     /// The part of the window the world is drawn in, as shares of it: its corner and its size.
     /// None is all of it.
     pub frame: Option<Rect>,
@@ -455,6 +457,8 @@ pub struct Easel {
 * `pub fn put_bent(&mut self, name: &str, at: Transform, bones: Vec<Transform>, paint: Paint, shadow: bool)` - This frame, a skin made with [`Sculpt::over`] stands here, and each bone is turned and moved so from where it is at rest.
 * `pub fn beam(&mut self, from: Vec3, to: Vec3, thick: f32, paint: Paint)` - A bar of light between two points.
 * `pub fn lamp(&mut self, at: Vec3, color: Vec3, power: f32, reach: f32)` - This frame, light comes from here. The strongest near the camera are kept.
+* `pub fn soft(&mut self, at: Vec3, color: Vec3, power: f32, reach: f32)` - A lamp like [`Easel::lamp`], but so soft that nobody finds it in a puddle: for light that only helps to see.
+* `pub fn haze(&mut self, at: Vec3, color: Vec3, power: f32, reach: f32)` - This frame, the air shines around this place, so far: what a lamp does after rain. It lights nothing by itself, and there has to be [`Easel::cinema`].
 * `pub fn spot(&mut self, at: Vec3, to: Vec3, color: Vec3, power: f32, reach: f32, wide: f32)` - A floodlight that throws shadows, from here to there, `wide` in radians. The first two asked for are lit.
 * `pub fn clear(&mut self)` - Takes down what was built before.
 * `pub fn build(&mut self, sculpt: Sculpt)` - Puts something up to stay.
@@ -1949,6 +1953,31 @@ pub struct Weather { /* private fields */ }
 ```
 
 Weather on top of a material.
+
+
+## `oz_arcade::cinema`
+
+Light that goes from one thing to the next: what the sun shines on lights what stands beside it, wet ground mirrors the
+street, things have a shadow right where they touch, and the air shines around lamps.
+
+It is worked out from the picture, its depth and its normals, after everything solid is drawn and before anything one
+can see through. In two steps: what takes many looks at half the size, then all of it laid over the picture.
+A game asks for it with [`Easel::cinema`](crate::easel::Easel::cinema), and gets it at the two best qualities.
+
+```rust
+pub struct Cinema {
+    /// Light that is thrown back from what is near.
+    pub bounce: f32,
+    /// How deep the shadow right beside a thing is, 0 to 1.
+    pub touch: f32,
+    /// How much of a mirror water is, 0 to 1. (Where it stands says [`Land`](crate::weather::Land).)
+    pub mirror: f32,
+    /// How much the air shines around lamps.
+    pub haze: f32,
+}
+```
+
+How much of each there is. 0 is none of it.
 
 
 ## `oz_arcade::wild`

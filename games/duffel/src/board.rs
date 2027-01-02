@@ -29,6 +29,8 @@ const HINT_SECONDS: f32 = 14.0;
 const INFECTED: Vec3 = Vec3::new(0.62, 0.90, 0.15);
 /// How long one reads what one just chose.
 const PICKS_SECONDS: f32 = 3.0;
+/// How long lost XP stay to be seen.
+const LOSS_SECONDS: f32 = 3.0;
 /// How long a hit is marked, and a hurt.
 const MARK_SECONDS: f32 = 0.16;
 const HURT_SECONDS: f32 = 0.9;
@@ -102,7 +104,7 @@ pub struct Memo {
     picks: f32,
     mark: (f32, bool),
     hurt: Vec<(Vec2, f32)>,
-    xp: (u32, f32),
+    xp: (i32, f32),
     /// What looters call out, and for how long it is still to be read.
     says: Vec<(u16, Shout, f32)>,
     /// How much time was left a frame ago.
@@ -237,7 +239,12 @@ pub fn show(r: Res<Round>, kit: Res<Kit>, room: Res<Room>, menu: Res<Menu>, shel
         match fx {
             Fx::Struck(dead) => m.mark = (MARK_SECONDS * if *dead { 2.0 } else { 1.0 }, *dead),
             Fx::Hurt { from, .. } => m.hurt.push((*from, HURT_SECONDS)),
-            Fx::Xp(xp) => m.xp = (if m.xp.1 > 0.0 { m.xp.0 } else { 0 } + xp, 1.6),
+            Fx::Xp(xp) => m.xp = (if m.xp.1 > 0.0 { m.xp.0.max(0) } else { 0 } + *xp as i32, 1.6),
+            Fx::Wronged(kind, xp) => {
+                // (Gains and losses are never added up: the loss has to be seen.)
+                m.xp = (if m.xp.1 > 0.0 { m.xp.0.min(0) } else { 0 } - *xp as i32, LOSS_SECONDS);
+                hud.toast(if *kind == crate::city::Kind::Folk { "YOU SHOT AN INNOCENT" } else { "THAT LOOTER MEANT NO HARM. NOT ANY MORE" }, RED);
+            }
             Fx::Found(loot) => {
                 if let Some((text, ink)) = found(*loot, r.me.depth) {
                     hud.toast(text, ink);
@@ -544,8 +551,8 @@ pub fn show(r: Res<Round>, kit: Res<Kit>, room: Res<Room>, menu: Res<Menu>, shel
         lean(hud, At::TopLeft, Vec2::new(30.0, 139.0), 14.0, if key { NEXT_ONE } else { DIM }, 1.0, keys, false, 0.0);
         lean(hud, At::TopLeft, Vec2::new(30.0, 161.0), 14.0, if late { RED } else { PALE }, 1.0, format!("THE CITY CLOSES IN {}", clock(left)), false, 0.0);
     }
-    if m.xp.1 > 0.0 {
-        lean(hud, At::TopLeft, Vec2::new(30.0, if r.map { 224.0 } else { 90.0 }), 18.0, GOLD, m.xp.1.min(1.0), format!("+{} XP", m.xp.0), true, 0.0);
+    if m.xp.1 > 0.0 && m.xp.0 != 0 {
+        lean(hud, At::TopLeft, Vec2::new(30.0, if r.map { 224.0 } else { 90.0 }), if m.xp.0 < 0 { 24.0 } else { 18.0 }, if m.xp.0 < 0 { RED } else { GOLD }, m.xp.1.min(1.0), format!("{:+} XP", m.xp.0), true, 0.0);
     }
 
     let health = me.health / me.perks.health;

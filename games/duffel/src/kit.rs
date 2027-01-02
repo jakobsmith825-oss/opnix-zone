@@ -279,7 +279,7 @@ pub fn reward(level: u32) -> Rarity {
 pub struct Haul {
     pub alive: bool,
     pub bags: Vec<Rarity>,
-    pub xp: u32,
+    pub xp: i32,
     /// Came with so many van keys; has so many in the end.
     pub brought_keys: u8,
     pub keys: u8,
@@ -609,8 +609,9 @@ impl Kit {
         }
     }
 
-    pub fn gain(&mut self, xp: u32) -> Vec<(u32, Rarity)> {
-        self.xp += xp;
+    /// (Less than nothing takes from this level only: none is ever lost.)
+    pub fn gain(&mut self, xp: i32) -> Vec<(u32, Rarity)> {
+        self.xp = self.xp.saturating_add_signed(xp);
         let mut news = Vec::new();
         while self.level < TOP_LEVEL && self.xp >= need(self.level) {
             self.xp -= need(self.level);

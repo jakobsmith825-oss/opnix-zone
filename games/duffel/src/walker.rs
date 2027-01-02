@@ -271,6 +271,8 @@ pub enum Fx {
     Raised,
     Level(u32),
     Xp(u32),
+    /// Shot at somebody harmless, and what that cost.
+    Wronged(crate::city::Kind, u32),
     Calls,
     /// Put a bag down, or in exchange for another.
     Laid(Rarity),
@@ -473,6 +475,10 @@ pub struct Walker {
     rng: Rng,
 }
 
+/// What it costs to shoot at a citizen, and at a looter who meant well.
+const FOLK_COSTS_XP: f32 = 100.0;
+const LOOTER_COSTS_XP: f32 = 150.0;
+
 /// How much more all is worth in this district.
 pub fn worth(depth: u32) -> f32 {
     1.0 + 0.25 * (depth.max(1) - 1) as f32
@@ -529,12 +535,13 @@ impl Walker {
     pub fn full_breath(&self) -> f32 {
         BREATH_SECONDS * self.perks.breath
     }
-    pub fn xp(&self) -> u32 {
-        self.xp as u32
+    /// What this trip is worth so far: less than nothing for who shoots at the harmless.
+    pub fn xp(&self) -> i32 {
+        self.xp as i32
     }
     /// The level one would have by now, and how far it is to the next, 0..1.
     pub fn level(&self) -> (u32, f32) {
-        let (mut level, mut xp) = (self.from.0, self.from.1 + self.xp());
+        let (mut level, mut xp) = (self.from.0, self.from.1.saturating_add_signed(self.xp()));
         while level < crate::kit::TOP_LEVEL && xp >= crate::kit::need(level) {
             xp -= crate::kit::need(level);
             level += 1;
@@ -567,6 +574,12 @@ impl Walker {
             Some(Power::Midas) => self.cash += (MIDAS_DOLLARS * worth(self.depth)) as u32,
             _ => {}
         }
+    }
+    /// Takes XP away, and says how much that was. (No level is ever lost: what one had of this one is all there is to take.)
+    fn lose(&mut self, xp: f32) -> u32 {
+        let before = self.xp;
+        self.xp = (before - xp * self.perks.xp * worth(self.depth)).max(-(self.from.1 as f32)).min(before);
+        (before - self.xp).round() as u32
     }
     fn gain(&mut self, xp: f32) -> u32 {
         let xp = xp * self.perks.xp * worth(self.depth);
@@ -1040,7 +1053,7 @@ impl Walker {
             Busy::Leave => {
                 (self.state, self.end) = (State::Gone, Some(End::Out));
                 self.home = exit.map(|e| (e.way, 0.0));
-                self.xp *= 1.0 + OUT_BONUS;
+                self.xp += self.xp.max(0.0) * OUT_BONUS;
                 fx.push(Fx::Out);
             }
             Busy::No => {}
@@ -1203,6 +1216,11 @@ impl Walker {
                     let xp = self.gain(xp as f32);
                     fx.push(Fx::Xp(xp));
                 }
+            }
+            // (Shots at the harmless cost more than any of them is worth.)
+            News::Wronged(id, kind) if *id == self.id => {
+                let xp = self.lose(if *kind == crate::city::Kind::Folk { FOLK_COSTS_XP } else { LOOTER_COSTS_XP });
+                fx.push(Fx::Wronged(*kind, xp));
             }
             News::Done(_) if self.state != State::Gone => {
                 self.jobs += 1;

@@ -76,6 +76,16 @@ impl Weather {
     }
 }
 
+impl Weather {
+    /// Where its map lies (as the shader wants it), and how wet all of it is.
+    pub(crate) fn lies(&self) -> (Vec4, f32) {
+        (self.numbers.land, self.numbers.moss.w)
+    }
+    pub(crate) fn maps(&self) -> crate::cinema::Maps {
+        crate::cinema::Maps { noise: self.noise.clone(), land: self.land.clone() }
+    }
+}
+
 /// How many points the picture of noise has each way.
 const NOISE: usize = 1024;
 

@@ -6,6 +6,7 @@
 use crate::{
     app::playing,
     bricks::{self, BrickMaterial, Bricks, BricksPlugin, Sheets, Through},
+    cinema::{Cinema, CinemaPlugin, Numbers},
     save::Settings,
     sky::{SkyMaps, color, sky_maps, with_mips},
     weather::{Land, Weather, WeatherMaterial, WeatherPlugin},
@@ -646,11 +647,16 @@ struct Beamer;
 #[derive(Component)]
 struct Sun;
 
+/// How large a lamp is, in metres: one that is seen mirrored in wet ground, and one that is not meant to be.
+const BULB: f32 = 0.1;
+const SOFT: f32 = 1.8;
+
 struct Lit {
     at: Vec3,
     color: Vec3,
     power: f32,
     reach: f32,
+    wide: f32,
 }
 
 type Shapes = Vec<(Stuff, Handle<Mesh>)>;
@@ -672,6 +678,7 @@ pub struct Easel {
     rests: HashMap<usize, Handle<SkinnedMeshInverseBindposes>>,
     lamps: Vec<Lit>,
     spots: Vec<(Lit, Vec3, f32)>,
+    hazes: Vec<Lit>,
     /// Darkens corners and where things touch, at the highest quality.
     pub corners: bool,
     building: Vec<Sculpt>,
@@ -703,6 +710,8 @@ pub struct Easel {
     pub dim: f32,
     /// How strong colors are, and how far light and dark are apart: 1 is as usual.
     pub film: (f32, f32),
+    /// Light that goes from one thing to the next, wet ground that mirrors, and air that shines. None is without.
+    pub cinema: Option<Cinema>,
     /// The part of the window the world is drawn in, as shares of it: its corner and its size.
     /// None is all of it.
     pub frame: Option<Rect>,
@@ -767,12 +776,21 @@ impl Easel {
     }
     /// This frame, light comes from here. The strongest near the camera are kept.
     pub fn lamp(&mut self, at: Vec3, color: Vec3, power: f32, reach: f32) {
-        self.lamps.push(Lit { at, color, power, reach });
+        self.lamps.push(Lit { at, color, power, reach, wide: BULB });
+    }
+    /// A lamp like [`Easel::lamp`], but so soft that nobody finds it in a puddle: for light that only helps to see.
+    pub fn soft(&mut self, at: Vec3, color: Vec3, power: f32, reach: f32) {
+        self.lamps.push(Lit { at, color, power, reach, wide: SOFT });
+    }
+    /// This frame, the air shines around this place, so far: what a lamp does after rain. It lights nothing by itself,
+    /// and there has to be [`Easel::cinema`].
+    pub fn haze(&mut self, at: Vec3, color: Vec3, power: f32, reach: f32) {
+        self.hazes.push(Lit { at, color, power, reach, wide: BULB });
     }
     /// A floodlight that throws shadows, from here to there, `wide` in radians. The first two asked
     /// for are lit.
     pub fn spot(&mut self, at: Vec3, to: Vec3, color: Vec3, power: f32, reach: f32, wide: f32) {
-        self.spots.push((Lit { at, color, power, reach }, to, wide));
+        self.spots.push((Lit { at, color, power, reach, wide: BULB }, to, wide));
     }
     /// Takes down what was built before.
     pub fn clear(&mut self) {
@@ -791,6 +809,7 @@ impl Easel {
             self.shapes.insert(name, Shapes::default());
         }
         self.lamps.clear();
+        self.hazes.clear();
         let many = self.queue.len() + self.bent.len();
         self.queue.clear();
         self.bent.clear();
@@ -1010,7 +1029,7 @@ fn paint(
     mut bones: Query<&mut Transform, (With<Bone>, Without<Beamer>)>,
     mut rests: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     mut lamps: Query<(&mut PointLight, &mut Transform, &mut Visibility), (With<Lamp>, Without<Eye>, Without<Bone>, Without<Beamer>)>,
-    mut eyes: Query<&mut Transform, (With<Eye>, Without<Bone>, Without<Beamer>)>,
+    mut eyes: Query<(Entity, &mut Transform), (With<Eye>, Without<Bone>, Without<Beamer>)>,
     mut beamers: Query<(&mut SpotLight, &mut Transform), With<Beamer>>,
     settings: Res<Settings>,
 ) {
@@ -1110,20 +1129,35 @@ fn paint(
         }
     }
     let eye = easel.eye;
-    for mut t in &mut eyes {
+    for (_, mut t) in &mut eyes {
         // (The sky needs the near end some way off; so the eye stands back as far.)
         t.set_if_neq(easel.flat.map_or(eye, |tall| eye * Transform::from_xyz(0.0, 0.0, tall * FLAT_NEAR)));
     }
     let mut lit = std::mem::take(&mut easel.lamps);
     let worth = |l: &Lit| l.power * l.color.max_element() / (4.0 + l.at.distance_squared(eye.translation + eye.forward() * 4.0));
     lit.sort_by(|a, b| worth(b).total_cmp(&worth(a)));
+    // (What hangs in the air is worked out from the picture: at the best qualities, and only as eyes see.)
+    let mut hazes = std::mem::take(&mut easel.hazes);
+    hazes.sort_by(|a, b| worth(b).total_cmp(&worth(a)));
+    let wanted = easel.cinema.filter(|_| settings.pick("quality") >= HIGH && easel.corners && easel.flat.is_none() && easel.frame.is_none() && !plain());
+    for (e, _) in &eyes {
+        match (&wanted, &easel.weather, &easel.air) {
+            (Some(cinema), Some(weather), Some(air)) => {
+                let side = Vec3::new(eye.forward().x, 0.0, eye.forward().z).normalize_or(Vec3::NEG_Z);
+                let sky = [(side + Vec3::Y * 0.12).normalize(), (side * 0.35 + Vec3::Y).normalize()].map(|d| (air.sky)(d) * air.fill * SKY_SHARE);
+                let numbers = Numbers::new(cinema, weather, (air.sun_from, air.lux > 50.0), sky, hazes.iter().map(|l| (l.at, l.color, l.power, l.reach)));
+                commands.entity(e).insert((numbers, weather.maps()));
+            }
+            _ => { commands.entity(e).remove::<(Numbers, crate::cinema::Maps)>(); }
+        }
+    }
     let mut lit = lit.into_iter();
     for (mut light, mut at, mut seen) in &mut lamps {
         match lit.next() {
             Some(l) => {
                 seen.set_if_neq(Visibility::Inherited);
                 at.translation = l.at;
-                (light.color, light.intensity, light.range) = (linear(l.color), l.power * 1000.0, l.reach);
+                (light.color, light.intensity, light.range, light.radius) = (linear(l.color), l.power * 1000.0, l.reach, l.wide);
             }
             // (Out is not enough: a dark lamp is still reckoned with on all it could reach.)
             None => { seen.set_if_neq(Visibility::Hidden); }
@@ -1145,6 +1179,15 @@ fn paint(
             None => {}
         }
     }
+}
+
+/// How light the sky is in water, against how much light it gives.
+const SKY_SHARE: f32 = 0.085;
+
+/// `OZ_CINEMA=0`: without [`Easel::cinema`], to compare pictures and times.
+fn plain() -> bool {
+    static PLAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PLAIN.get_or_init(|| std::env::var("OZ_CINEMA").is_ok_and(|v| v == "0"))
 }
 
 const LAMPS: usize = 14;
@@ -1215,10 +1258,10 @@ fn set_up(mut commands: Commands, mut easel: ResMut<Easel>) {
     ));
     commands.spawn((Sun, DirectionalLight { shadow_depth_bias: 0.03, shadow_normal_bias: 1.4, illuminance: 0.0, ..default() }, Transform::default()));
     for _ in 0..LAMPS {
-        commands.spawn((Lamp, PointLight { intensity: 0.0, radius: 0.1, ..default() }, Transform::default(), Visibility::Hidden));
+        commands.spawn((Lamp, PointLight { intensity: 0.0, radius: BULB, ..default() }, Transform::default(), Visibility::Hidden));
     }
     for _ in 0..BEAMERS {
-        commands.spawn((Beamer, SpotLight { intensity: 0.0, radius: 0.1, shadow_depth_bias: 0.02, ..default() }, Transform::default()));
+        commands.spawn((Beamer, SpotLight { intensity: 0.0, radius: BULB, shadow_depth_bias: 0.02, ..default() }, Transform::default()));
     }
 }
 
@@ -1407,7 +1450,7 @@ pub struct EaselPlugin;
 
 impl Plugin for EaselPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((BricksPlugin, WeatherPlugin)).init_resource::<Easel>()
+        app.add_plugins((BricksPlugin, WeatherPlugin, CinemaPlugin)).init_resource::<Easel>()
             .insert_resource(GlobalAmbientLight::NONE)
             .add_systems(Startup, set_up)
             .add_plugins((SwiftPlugin, SmallPlugin, FrugalPlugin))

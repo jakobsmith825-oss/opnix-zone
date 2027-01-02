@@ -45,6 +45,7 @@ pub mod speaker;
 pub mod tiles;
 pub mod ui;
 pub mod weather;
+pub mod cinema;
 pub mod wild;
 
 /// What most files of a game want.

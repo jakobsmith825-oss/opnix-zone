@@ -265,6 +265,8 @@ struct Mind {
     born: Option<u16>,
     /// Seconds until it has something to say again.
     hush: f32,
+    /// Did nobody any harm, and a player shot at it: that is paid for once.
+    wronged: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -360,6 +362,8 @@ pub enum News {
     Emptied(u8),
     /// Somebody is on fire, for so many seconds.
     Burns(u16, f32),
+    /// This player shot at somebody who did them no harm: a citizen, or a looter who meant well.
+    Wronged(u8, Kind),
     /// Lightning jumped from one to another.
     Arc(Vec2, Vec2),
 }
@@ -1241,6 +1245,9 @@ impl City {
             news.push(News::Hurt { who, amount, by, at, bite });
             let Who::Body(id) = who else { return };
             let Some(b) = self.bodies.iter_mut().find(|b| b.id == id && b.mood != Mood::Dead) else { return };
+            if let Who::Player(player) = by && (b.kind == Kind::Folk || b.is_peaceful()) && !std::mem::replace(&mut b.mind.wronged, true) {
+                news.push(News::Wronged(player, b.kind));
+            }
             let kingpin = if b.kind == Kind::Boss && is_kingpin(self.depth) { 1.8 } else { 1.0 };
             let tough = if b.kind == Kind::Folk { 1.0 } else { tough(self.depth) * kingpin };
             b.health -= amount / (b.kind.health() * tough);

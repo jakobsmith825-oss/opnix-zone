@@ -114,9 +114,9 @@ fn floor_of(trade: Trade) -> (Surface, Vec3) {
 pub fn city(easel: &mut Easel, place: &Place) -> Vec<land::Tree> {
     easel.clear();
     let mut rng = Rng::new(place.seed);
-    // (Cobbles in the old town, slabs at the docks; and greener where it is greener.)
+    // (Cobbles are for squares: roads are asphalt everywhere.)
     let (road, road_tint) = match place.quarter {
-        Quarter::OldTown => (Surface::Cobble, v(0.215, 0.185, 0.160)),
+        Quarter::OldTown => (Surface::Asphalt, v(0.135, 0.128, 0.124)),
         Quarter::Docks => (Surface::Asphalt, v(0.165, 0.168, 0.168)),
         _ => (Surface::Asphalt, v(0.125, 0.124, 0.126)),
     };

@@ -107,7 +107,8 @@ fn close(tiles: u8, far: f32) -> f32 {
     (1.0 - tiles as f32 / far).clamp(0.0, 1.0)
 }
 
-/// How green, bare, wet and unswept every place is.
+/// How green, bare, wet and unswept every place is. It has just rained: water stands on the roads, most of it in the
+/// gutters.
 pub fn land(place: &Place, survey: &Survey) -> Land {
     let f = flora(place.quarter);
     let wide = place.side * FINE;
@@ -124,10 +125,10 @@ pub fn land(place: &Place, survey: &Survey) -> Land {
             let (grass, earth, wet, dust) = match survey.ground[i] {
                 // (Worn through where people cut corners, and along the paths.)
                 Some(Tile::Grass) => (1.0, (cloud - 0.50).max(0.0) * 1.9 + close(walk, 3.0) * (0.62 + 0.4 * wander) + close(wall, 2.0) * 0.25, (wander - 0.35).max(0.0) * 0.9, close(wall, 3.0) * 0.5),
-                Some(Tile::Road) => (0.0, close(walk, 3.0) * 0.50 * cloud + (wander - 0.62).max(0.0) * 0.5, 0.30 + close(walk, 3.0) * 0.42, close(walk, 2.0) * 0.45 + close(wall, 2.0) * 0.3),
-                Some(Tile::Walk) => (close(green, 2.5) * 0.45, close(green, 3.0) * 0.60 + close(wall, 3.0) * 0.40 * cloud, 0.26 + 0.1 * cloud, close(wall, 4.0) * 0.8),
-                Some(Tile::Square) => (close(green, 4.0) * 0.55 + (cloud - 0.55).max(0.0) * 0.9, close(green, 3.5) * 1.05 + (wander - 0.55).max(0.0) * 1.1, 0.30, close(wall, 4.0) * 0.8),
-                Some(Tile::Alley) => ((cloud - 0.6).max(0.0) * 0.8, 0.20 + cloud * 0.30 + close(wall, 4.0) * 0.25, 0.44, 0.35 + close(wall, 5.0) * 0.65),
+                Some(Tile::Road) => (0.0, close(walk, 3.0) * 0.50 * cloud + (wander - 0.62).max(0.0) * 0.5, 0.50 + 0.18 * wander + close(walk, 3.0) * 0.30, close(walk, 2.0) * 0.45 + close(wall, 2.0) * 0.3),
+                Some(Tile::Walk) => (close(green, 2.5) * 0.45, close(green, 3.0) * 0.60 + close(wall, 3.0) * 0.40 * cloud, 0.34 + 0.12 * cloud, close(wall, 4.0) * 0.8),
+                Some(Tile::Square) => (close(green, 4.0) * 0.55 + (cloud - 0.55).max(0.0) * 0.9, close(green, 3.5) * 1.05 + (wander - 0.55).max(0.0) * 1.1, 0.42, close(wall, 4.0) * 0.8),
+                Some(Tile::Alley) => ((cloud - 0.6).max(0.0) * 0.8, 0.20 + cloud * 0.30 + close(wall, 4.0) * 0.25, 0.54, 0.35 + close(wall, 5.0) * 0.65),
                 // Indoors it is only dusty in the corners.
                 _ => (0.0, 0.0, 0.0, close(wall, 2.0) * 0.45),
             };

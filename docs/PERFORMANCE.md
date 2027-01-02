@@ -204,6 +204,10 @@ of 1262 with the software renderer. Meshes of an easel are gone from memory once
 memory is asked for in small pieces (`app::sparing`): after ten districts two players' programs held 3.4 GB each where the
 host had held 5.4 after twelve, with the software renderer, which counts the card's memory too.
 
+**Light that bounces, and wet ground that mirrors** (`oz_arcade::cinema`, DUFFEL at QUALITY HIGH and above) cost 40 ms on top of
+130 with the software renderer, at 1280x720. Bounced light and contact shadows are gathered at half size; mirrors are looked for
+only where the ground is wet. Nobody has measured it on a real card. `OZ_CINEMA=0` turns it off to compare.
+
 **The engine ends the program at the first graphics error of any kind, without a word.** `oz_arcade::crash` bears the small
 ones, lowers QUALITY when the card's memory is full, and writes all of it down.
 

@@ -22,6 +22,7 @@ use crate::{
     walker::{Busy, Fx, Pose, State},
 };
 use oz_arcade::{
+    cinema::Cinema,
     easel::Air,
     prelude::*,
     sky::{fbm, step},
@@ -34,7 +35,9 @@ use std::{
 
 const SUN: Vec3 = Vec3::new(-0.74, 0.60, 0.16);
 /// Colors as a camera takes them: paler than paint, and with deep shadows.
-const FILM: (f32, f32) = (0.84, 1.04);
+const FILM: (f32, f32) = (0.90, 1.03);
+/// How light goes from one thing to the next, and how much of a mirror the streets are.
+const CINEMA: Cinema = Cinema { bounce: 1.3, touch: 0.6, mirror: 1.0, haze: 0.17 };
 /// How much darker the corners of the picture are.
 const VIGNETTE: f32 = 0.55;
 /// How far one sees people and small things, in metres each way.
@@ -208,7 +211,7 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
         s.shaped = true;
         art::shapes(easel);
         insides::shapes(easel);
-        (easel.corners, easel.fine, easel.film) = (true, true, FILM);
+        (easel.corners, easel.fine, easel.film, easel.cinema) = (true, true, FILM, Some(CINEMA));
         easel.vignette = VIGNETTE;
     }
     let r = &*r;
@@ -433,7 +436,8 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
                 // (Only its light: the lamp itself hangs on the ceiling one looks through.)
             }
         } else if b.trade != Trade::Tower && near(focus, b.door, 0.0) {
-            easel.lamp(up(b.door + b.front * 1.1, 2.1), light, 260.0, 7.5);
+            easel.lamp(up(b.door + b.front * 1.1, 2.1), light, 420.0, 8.0);
+            easel.haze(up(b.door + b.front * 0.7, 2.5), light, 190.0, 3.2);
         }
     }
     if !indoors {
@@ -451,7 +455,8 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
                 let out = ahead(p.yaw) * -1.2;
                 // (A few are broken.)
                 let flicker = if p.dice.is_multiple_of(9) && (now * 13.0 + p.dice as f32).sin() * (now * 5.3).sin() > 0.35 { 0.25 } else { 1.0 };
-                easel.lamp(up(p.at + out, 4.0), place.quarter.lamp(), 430.0 * flicker, 10.5);
+                easel.lamp(up(p.at + out, 4.0), place.quarter.lamp(), 760.0 * flicker, 11.5);
+                easel.haze(up(p.at + out, 4.1), place.quarter.lamp(), 430.0 * flicker, 5.0);
             }
             Kind::Fountain => {
                 for i in 0..2 {
@@ -460,7 +465,10 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
                     sparks.add(oz_arcade::sparks::Spark { at: up(p.at, 1.3), vel, color: Vec3::new(0.30, 0.5, 0.65) * 0.6, size: 0.05, life: 0.9, fall: 6.0, tail: 0.04, ..default() });
                 }
             }
-            Kind::CashMachine => easel.lamp(up(p.at + ahead(p.yaw) * 0.9, 1.5), Vec3::new(0.25, 0.95, 0.85), 130.0, 4.0),
+            Kind::CashMachine => {
+                easel.lamp(up(p.at + ahead(p.yaw) * 0.9, 1.5), Vec3::new(0.25, 0.95, 0.85), 190.0, 4.5);
+                easel.haze(up(p.at + ahead(p.yaw) * 0.4, 1.3), Vec3::new(0.25, 0.95, 0.85), 110.0, 2.2);
+            }
             Kind::Kiosk => easel.lamp(up(p.at + ahead(p.yaw) * 1.2, 2.0), place.quarter.lamp(), 200.0, 6.0),
             _ => {}
         }
@@ -679,7 +687,7 @@ pub fn draw(mut scene: ResMut<Scene>, r: Res<Round>, room: Res<Room>, shell: Res
         person(easel, &mut s.people, &worn, &Figure { who: PLAYERS + *id as u32, at: p.at, ground: high(place, p.at), yaw: p.yaw, stance, arm: (!p.empty).then_some(p.arm), bags: p.bags as usize, health: p.health, ..default() }, now, dt);
         // A ring under everyone's feet, to be found again in a crowd.
         easel.put_light("zone", Transform::from_translation(up(p.at, high(place, p.at) + 0.08)).with_scale(Vec3::new(0.70, 1.6, 0.70)), Paint::Light(color * if *id == room.me { 1.6 } else { 0.9 }));
-        easel.lamp(up(p.at + ahead(p.yaw) * 1.2, 2.2), Vec3::new(1.0, 0.92, 0.82), 240.0, 8.0);
+        easel.soft(up(p.at + ahead(p.yaw) * 1.2, 2.2), Vec3::new(1.0, 0.92, 0.82), 240.0, 8.0);
     }
 
     // (The whole screen flashes only for whoever plays, not under a menu.)
@@ -1072,11 +1080,28 @@ fn bench(s: &mut Scene, kit: &Kit, easel: &mut Easel, sparks: &mut Sparks, now: 
     if !opened {
         return;
     }
+    let best = kit.fresh.iter().map(|i| i.rarity).max().unwrap_or(Rarity::Common);
     if before < ZIP_SECONDS && t >= ZIP_SECONDS {
-        let best = kit.fresh.iter().map(|i| i.rarity).max().unwrap_or(Rarity::Common);
         s.reveal = Some(best);
         sparks.blast(c + Vec3::new(0.0, 0.9, 0.1), best.color(), 0.35 + 0.12 * best as u8 as f32);
         sparks.burst(c + Vec3::new(0.0, 0.9, 0.1), best.color(), 20 + 25 * best as usize, 4.0);
+    }
+    // The better the best of it, the longer it goes on: light out of the bag, then rings and a fountain.
+    let since = t - ZIP_SECONDS;
+    let party = [0.0, 0.0, 0.5, 1.5, 3.0][best as usize];
+    if since > 0.0 && since < party {
+        let left = 1.0 - since / party;
+        easel.lamp(c + Vec3::new(0.0, 1.5, 1.0), best.color().lerp(Vec3::ONE, 0.25), 260.0 * (1.0 + best as u8 as f32) * left * left, 9.0);
+        const RING_EVERY_SECONDS: f32 = 0.40;
+        if ((since - dt) / RING_EVERY_SECONDS).floor() < (since / RING_EVERY_SECONDS).floor() {
+            sparks.blast(c + Vec3::new(0.0, 0.9, 0.1), best.color(), 0.3 + 0.5 * left);
+        }
+        for _ in 0..(1 + best as usize) {
+            if sparks.rng.chance(dt * 45.0) {
+                let vel = Vec3::new(sparks.rng.range(-1.3, 1.3), sparks.rng.range(2.6, 4.4), sparks.rng.range(-0.6, 0.9));
+                sparks.add(oz_arcade::sparks::Spark { at: c + Vec3::new(0.0, 0.8, 0.1), vel, color: best.color() * 2.2, size: 0.035, life: 1.5, ..default() });
+            }
+        }
     }
     let k = ((t - ZIP_SECONDS) / RISE_SECONDS).clamp(0.0, 1.0);
     if k <= 0.0 {

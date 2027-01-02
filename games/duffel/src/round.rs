@@ -61,7 +61,7 @@ pub struct Last {
     pub end: End,
     pub by: Option<String>,
     pub seconds: f32,
-    pub xp: u32,
+    pub xp: i32,
     pub kills: u32,
     pub looters: u32,
     /// How many districts were seen, and jobs done.
@@ -921,6 +921,25 @@ mod tests {
     }
 
     #[test]
+    fn shooting_the_harmless_costs_xp_but_never_a_level() {
+        let kit = Kit { level: 4, xp: 130, ..default() };
+        let mut a = Alone::new(3, &kit);
+        a.city.bodies.clear();
+        let me = a.me.id;
+        let mut fx = Vec::new();
+        for kind in [crate::city::Kind::Folk, crate::city::Kind::Looter] {
+            fx.extend(a.me.hear(&News::Wronged(me, kind), &[], true).0);
+            fx.extend(a.me.hear(&News::Wronged(me + 1, kind), &[], true).0);
+        }
+        let lost: Vec<u32> = fx.iter().filter_map(|f| if let Fx::Wronged(_, xp) = f { Some(*xp) } else { None }).collect();
+        // (100 of the 130, and then what is left.)
+        assert_eq!((lost, a.me.xp(), a.me.level()), (vec![100, 30], -130, (4, 0.0)));
+        let mut kit = kit;
+        kit.gain(a.me.xp());
+        assert_eq!((kit.level, kit.xp), (4, 0));
+    }
+
+    #[test]
     fn a_peaceful_looter_is_one_until_shot_at() {
         let shots = |a: &Alone| a.city.bodies.iter().map(|b| (b.temper, b.mood)).collect::<Vec<_>>();
         for (temper, shout) in [(Temper::Peaceful, Shout::Peace), (Temper::Hostile, Shout::Bags)] {
@@ -954,10 +973,13 @@ mod tests {
                 let arm = Arm::plain(crate::items::PISTOL);
                 let fire = Fire { at: b.at - to.normalize() * 1.5, yaw: to.x.atan2(to.y), reach: 20.0, arm, spread: 0.0, seed: 1, rise: None };
                 let mut news = a.city.step(&mut a.place, &[(0, a.me.pose())], vec![(0, Did::Fire(fire))], 0.1);
+                news.extend(a.city.step(&mut a.place, &[(0, a.me.pose())], vec![(0, Did::Fire(fire))], 0.1));
                 for _ in 0..3 {
                     news.extend(a.city.step(&mut a.place, &[(0, a.me.pose())], Vec::new(), 0.1));
                 }
                 assert!(news.iter().any(|n| matches!(n, News::Says(_, Shout::Bags))) && a.city.bodies[0].temper == Temper::Hostile, "{:?}", shots(&a));
+                // (It costs something, and only the first time.)
+                assert_eq!(news.iter().filter(|n| matches!(n, News::Wronged(0, crate::city::Kind::Looter))).count(), 1);
             }
         }
     }

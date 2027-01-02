@@ -411,7 +411,7 @@ fn result(world: &World) -> View<Act> {
     };
     let mut side = vec![big("THIS TRIP", 22.0, accent()), pair("ALIVE FOR", clock_full(last.seconds)), pair("BROUGHT DOWN", if last.looters > 0 { format!("{}, {} OF THEM LOOTERS", last.kills, last.looters) } else { last.kills.to_string() })];
     side.extend([pair("DISTRICT REACHED", last.depth.to_string()), pair("JOBS DONE", last.jobs.to_string())]);
-    side.push(pair(if out { "XP, WITH 40% FOR GETTING OUT" } else { "XP" }, format!("+{}", last.xp)));
+    side.push(pair(if out { "XP, WITH 40% FOR GETTING OUT" } else { "XP" }, format!("{:+}", last.xp)));
     if last.cash > 0 {
         side.push(pair("CASH", if out { format!("+${}", last.cash) } else { format!("${} LOST", last.cash) }).color(MONEY));
     }

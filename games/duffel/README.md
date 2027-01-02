@@ -24,7 +24,7 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
   work: the flashlight on your gun is `V` (pad: RB).
   A hit in the head counts nearly double. You may leave by the front door and come back. In an outbreak
   the dead have at least one of the rooms, never the hostage's; they bite there as anywhere, and they count too.
-- **No two districts in a row are alike:** DOWNTOWN is towers and offices, THE OLD TOWN narrow blocks on cobbles, THE DOCKS
+- **No two districts in a row are alike:** DOWNTOWN is towers and offices, THE OLD TOWN narrow blocks of brick and stone, THE DOCKS
   a maze of containers in the fog, THE GARDENS houses between woods and parks, THE MARKET stalls everywhere. Each has its own
   shops, colors, lamps and evening sky.
 - **Sewers** (green) take you home with all you have, in six seconds.
@@ -57,6 +57,8 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 - You earn XP only for what you do: winning fights, searching, opening locks, finding bags, jobs, nests, the vault, and
   helping friends; and a share on top if you get out. Each
   level is a stash bag and a skill point.
+- **Shooting the harmless costs XP:** 100 for a pedestrian, 150 for a looter who wanted no trouble (more further in, as
+  for everything else). Each counts once. It is shown in red, and never costs you a level.
 - If you die you keep the XP. Bags you carried are lost, and so are guns and parts that came out of a
   bag and were with you. Plain guns are always there again.
 - **Finding the way:** arrows at the rim of the screen point to the ways out and to friends. The job
@@ -69,6 +71,9 @@ What you bring home, you open at home. **The goal: district 5, where the kingpin
 
 - **The camera** looks at the city at an angle, and moves back while you aim. Buildings that stand between it and you
   fade, but what is in them you see only through doors and windows, from where you stand.
+- **The light:** it has just rained. At QUALITY HIGH and above wet roads mirror what stands on them, light bounces from
+  sunlit walls, things touch the ground with a soft shadow, and street lamps glow in the damp air
+  (`crates/oz_arcade/src/cinema.rs`). On a weak graphics card, MEDIUM leaves all four out. `OZ_CINEMA=0` does so too, to compare.
 
 ## Hideout
 
@@ -79,6 +84,7 @@ It stands behind all pages about it, with your stash bags on its shelf, just as 
   below stands what you wear, slot by slot, and a click there takes it off. The number on each picture is how many
   extracts it lasts. SCRAP looks the same, and shows what each thing brings.
 - **Stash bags** can only be opened here. They hold guns and parts (sight, grip, magazine, muzzle).
+  The rarer the best thing in it, the longer the fanfare and the fountain of light.
 - **Rarity:** common (grey), uncommon (green), rare (blue), legendary (purple), exotic (gold).
   The rarer, the stronger, and the sooner it wears out: after 6, 5, 4, 3 and 2 times getting out with
   it. Going on to the next district does not count. About one bag in twenty of those lying around is

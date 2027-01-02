@@ -93,11 +93,64 @@ const DONT_SHOOT: &[Phone] = &[
     Phone(0.15, [350.0, 2300.0, 3300.0], 0.0, 1.5), Phone(0.26, [320.0, 1150.0, 2300.0], 1.2, 0.0), Phone(0.05, [300.0, 1700.0, 2600.0], 0.0, 0.0), Phone(0.03, [400.0, 2600.0, 4200.0], 0.0, 1.2),
 ];
 
+#[rustfmt::skip]
+const AAAH: &[Phone] = &[
+    Phone(0.07, [450.0, 1500.0, 2600.0], 0.2, 0.9), Phone(0.10, [720.0, 1500.0, 2700.0], 1.0, 0.15), Phone(0.62, [960.0, 1620.0, 2900.0], 1.3, 0.12), Phone(0.22, [760.0, 1350.0, 2600.0], 0.7, 0.3), Phone(0.10, [600.0, 1300.0, 2500.0], 0.0, 0.5),
+];
+#[rustfmt::skip]
+const WOAH: &[Phone] = &[
+    Phone(0.08, [320.0, 750.0, 2200.0], 0.8, 0.1), Phone(0.14, [620.0, 1000.0, 2350.0], 1.2, 0.1), Phone(0.40, [780.0, 1220.0, 2500.0], 1.3, 0.15), Phone(0.20, [560.0, 1000.0, 2300.0], 0.5, 0.4),
+];
+#[rustfmt::skip]
+const HELP_ME: &[Phone] = &[
+    Phone(0.07, [600.0, 1800.0, 2600.0], 0.0, 1.1), Phone(0.17, [680.0, 1850.0, 2700.0], 1.3, 0.1), Phone(0.07, [450.0, 1050.0, 2700.0], 0.9, 0.0), Phone(0.05, [300.0, 900.0, 2200.0], 0.0, 0.0), Phone(0.03, [500.0, 1300.0, 2400.0], 0.0, 1.0),
+    Phone(0.06, [270.0, 1100.0, 2200.0], 0.7, 0.0), Phone(0.34, [330.0, 2350.0, 3000.0], 1.3, 0.1), Phone(0.08, [330.0, 2200.0, 2900.0], 0.0, 0.3),
+];
+#[rustfmt::skip]
+const CUT_SHORT: &[Phone] = &[
+    Phone(0.03, [500.0, 1400.0, 2500.0], 0.3, 0.9), Phone(0.20, [880.0, 1500.0, 2700.0], 1.3, 0.2), Phone(0.16, [560.0, 1150.0, 2400.0], 0.8, 0.5), Phone(0.14, [420.0, 1000.0, 2300.0], 0.1, 0.7),
+];
+/// How people scream who run. (Each keeps their own.)
+const SCREAMS: [S; 3] = [S::AAH, S::WAAH, S::HELP];
+
 /// A shot: a crack, a body under it, and air after it.
 fn bang(m: &mut Mix, low: f32, crack: f32, long: f32, loud: f32) {
     m.sweep(0.0, |t| 1.5 * loud * (-t * 60.0).exp(), |_| crack, 0.7);
     m.sweep(0.0, |t| 1.1 * loud * (-t / long * 5.0).exp(), |t| crack * 0.35 * (-t * 14.0).exp() + low * 3.0, 0.8);
     m.each(0.0, |t, _| ((TAU * (low * t + low * 0.05 * (1.0 - (-t * 40.0).exp()))).sin() * 1.8).tanh() * 0.8 * loud * (-t / long * 7.0).exp());
+}
+
+/// Canvas falls open.
+fn flop(m: &mut Mix) {
+    m.sweep(0.0, |t| 0.5 * (-t * 20.0).exp(), |t| 1100.0 * (-t * 9.0).exp() + 200.0, 0.8);
+    m.strike(0.0, 0.5, &[(92.0, 1.0, 18.0), (151.0, 0.4, 26.0)]);
+}
+/// Air that rushes up out of the bag.
+fn rush(m: &mut Mix, loud: f32, long: f32) {
+    m.sweep(0.0, |t| loud * (t / long).min(1.0) * (1.0 - t / (long * 2.0)).max(0.0), |t| 900.0 + 5200.0 * (t / long).min(1.4), 0.35);
+}
+/// Dust of gold: small bells, each where the one before was not.
+fn glitter(m: &mut Mix, from: f32, many: usize) {
+    for i in 0..many {
+        m.strike(from + i as f32 * 0.062, 0.09 * (1.0 - i as f32 / (many as f32 + 4.0)), &[(2600.0 + (i * 733 % 2900) as f32, 0.8, 9.0), (5300.0 + (i * 397 % 1700) as f32, 0.3, 14.0)]);
+    }
+}
+/// Brass. `notes`: when, and how long; `chord`: what all of them play.
+fn fanfare(m: &mut Mix, notes: &[(f32, f32)], chord: &[f32]) {
+    for (from, long) in notes.iter().copied() {
+        for (i, n) in chord.iter().enumerate() {
+            let hz = semis(*n) * (1.0 + 0.0015 * i as f32);
+            m.each(from, move |t, _| {
+                if t > long + 0.25 {
+                    return 0.0;
+                }
+                let loud = (t * 28.0).min(1.0) * (1.0 - ((t - long) / 0.25).max(0.0)).max(0.0) * (0.75 + 0.25 * (-t * 5.0).exp());
+                let p = TAU * hz * t + 0.06 * (TAU * 5.2 * t).sin() * (t * 2.0).min(1.0);
+                // (The harder it is blown, the brighter it is.)
+                (1..8).map(|k| (p * k as f32).sin() / k as f32 * loud.powi(k / 2)).sum::<f32>() * loud * 0.085
+            });
+        }
+    }
 }
 
 sounds! {
@@ -122,8 +175,26 @@ sounds! {
     DRAW: 0.25, 0.2, 0.3, |m| { m.sweep(0.0, |t| 0.3 * (t * 40.0).min(1.0) * (-t * 18.0).exp(), |t| 1300.0 + 2400.0 * t, 0.5); m.strike(0.09, 0.22, &[(1450.0, 0.6, 50.0)]); };
     STEP: 0.14, 0.15, 0.3, |m| { m.sweep(0.0, |t| 0.28 * (-t * 60.0).exp(), |_| 620.0, 0.8); m.strike(0.0, 0.3, &[(110.0, 0.8, 46.0)]); };
     RUSTLE: 0.5, 0.15, 0.3, |m| for i in 0..4 { m.sweep(i as f32 * 0.11, |t| 0.26 * (t * 50.0).min(1.0) * (-t * 24.0).exp(), |t| 2600.0 - 3000.0 * t + i as f32 * 300.0, 0.5); };
-    // The best sound there is: a long zip.
-    ZIP: 0.8, 0.2, 0.5, |m| { m.each(0.0, |t, n| { let rate = 55.0 + 160.0 * t; (TAU * rate * t).sin().max(0.0).powi(3) * n * 0.6 * (t * 14.0).min(1.0) * (1.0 - t / 0.75).max(0.0).sqrt() }); m.sweep(0.0, |t| 0.16 * (1.0 - t / 0.75).max(0.0), |t| 2200.0 + 2600.0 * t, 0.4); };
+    // The best sound there is. Two buckles, and a heavy zip whose teeth run ever faster.
+    ZIP: 0.9, 0.2, 0.5, |m| {
+        for at in [0.0, 0.09] { m.strike(at, 0.34, &[(1900.0, 0.6, 60.0), (3400.0, 0.3, 80.0), (620.0, 0.5, 50.0)]); }
+        for i in 0..46 { let k = i as f32 / 46.0; m.strike(0.20 + 0.56 * k.powf(0.72), 0.05 + 0.07 * k, &[(1500.0 + 1500.0 * k, 0.7, 120.0), (4200.0 + 900.0 * k, 0.4, 160.0)]); }
+        m.sweep(0.20, |t| 0.17 * (t * 9.0).min(1.0) * (1.0 - t / 0.58).max(0.0).sqrt(), |t| 1800.0 + 3600.0 * t, 0.45);
+    };
+    // What was in it, from a dull flop to a fanfare: every rarity adds something to the one before.
+    FLOP: 0.7, 0.3, 0.6, |m| { flop(m); m.bell(0.05, semis(-5.0), 0.15, 7.0); m.bell(0.14, semis(-1.0), 0.13, 7.0); };
+    NICE: 1.1, 0.4, 1.0, |m| { flop(m); for (i, n) in [-5.0, 0.0, 4.0].into_iter().enumerate() { m.bell(0.04 + i as f32 * 0.09, semis(n), 0.18, 4.5); } };
+    GREAT: 1.8, 0.5, 1.6, |m| { flop(m); rush(m, 0.20, 0.5); for (i, n) in [-5.0, 0.0, 4.0, 7.0, 12.0].into_iter().enumerate() { m.bell(0.05 + i as f32 * 0.08, semis(n), 0.18, 3.0); } glitter(m, 0.45, 6); };
+    SUPERB: 2.8, 0.65, 2.3, |m| { flop(m); rush(m, 0.30, 0.8); fanfare(m, &[(0.0, 0.14), (0.16, 0.14), (0.32, 1.5)], &[-12.0, -5.0, 0.0, 4.0]); for (i, n) in [0.0, 4.0, 7.0, 12.0, 16.0].into_iter().enumerate() { m.bell(0.34 + i as f32 * 0.07, semis(n), 0.15, 2.0); } glitter(m, 0.7, 14); };
+    WONDER: 4.2, 0.8, 3.0, |m| {
+        flop(m);
+        rush(m, 0.42, 1.1);
+        m.each(0.0, |t, _| (TAU * (38.0 * t + 1.9 * (1.0 - (-t * 14.0).exp()))).sin() * 0.75 * (-t * 2.2).exp());
+        fanfare(m, &[(0.0, 0.12), (0.14, 0.12), (0.28, 0.12), (0.42, 0.34)], &[-12.0, -5.0, 0.0, 4.0]);
+        fanfare(m, &[(0.80, 2.4)], &[-12.0, -3.0, 2.0, 6.0, 9.0]);
+        for (i, n) in [2.0, 6.0, 9.0, 14.0, 18.0, 21.0, 26.0].into_iter().enumerate() { m.bell(0.82 + i as f32 * 0.075, semis(n), 0.15, 1.4); }
+        glitter(m, 1.2, 32);
+    };
     COMMON: 0.7, 0.4, 0.8, |m| { m.bell(0.0, semis(-5.0), 0.2, 6.0); m.bell(0.08, semis(2.0), 0.2, 6.0); };
     FINE: 1.3, 0.5, 1.4, |m| for (i, n) in [-5.0, 0.0, 4.0, 7.0].into_iter().enumerate() { m.bell(i as f32 * 0.075, semis(n), 0.2, 3.6); };
     GOLD: 2.6, 0.7, 2.4, |m| { for (i, n) in [-12.0, -5.0, 0.0, 4.0, 7.0, 12.0, 16.0].into_iter().enumerate() { m.bell(i as f32 * 0.085, semis(n), 0.17, 1.8); } m.strike(0.0, 0.6, &[(65.4, 1.0, 2.4), (98.0, 0.5, 2.8)]); m.sweep(0.0, |t| 0.18 * (t * 3.0).min(1.0) * (-t * 2.2).exp(), |t| 3000.0 + 2500.0 * t, 0.3); };
@@ -135,8 +206,11 @@ sounds! {
     HORN: 1.1, 0.45, 1.2, |m| for (from, long) in [(0.0, 0.18), (0.27, 0.6)] { m.each(from, move |t, _| { if t > long { return 0.0; } let v: f32 = [349.0, 440.0].iter().map(|hz| ((TAU * hz * t).sin() * 2.5).tanh()).sum(); v * 0.2 * (t * 60.0).min(1.0) * ((long - t) * 30.0).min(1.0) }); };
     AWAY: 2.8, 0.4, 1.4, |m| { m.strike(0.0, 0.7, &[(95.0, 0.9, 14.0), (210.0, 0.5, 22.0)]); m.each(0.25, |t, n| { let p = TAU * (48.0 * t + 22.0 * t * t); ((p.sin() + 0.6 * (2.0 * p).sin() + 0.3 * n) * 1.8).tanh() * 0.4 * (t * 5.0).min(1.0) * (2.5 - t).clamp(0.0, 1.0) }); };
     DEAD: 2.6, 0.7, 2.2, |m| { m.strike(0.0, 0.9, &[(55.0, 1.0, 1.8), (58.3, 0.7, 2.0), (82.4, 0.4, 2.6)]); m.sweep(0.0, |t| 0.4 * (-t * 3.0).exp(), |t| 1300.0 * (-t * 2.0).exp() + 80.0, 0.6); };
-    // Somebody who only wanted a coffee.
-    SCREAM: 0.8, 0.45, 1.0, |m| m.each(0.0, |t, n| { let p = TAU * (720.0 * t + 300.0 * t * t - 520.0 * t * t * t) + 0.9 * (TAU * 7.0 * t).sin(); (p.sin() + 0.5 * (2.0 * p).sin() + 0.25 * (3.0 * p).sin() + n * 0.25) * 0.24 * (t * 30.0).min(1.0) * (1.0 - t / 0.78).max(0.0) });
+    // Those who only wanted a coffee: three of them, and the last word of somebody.
+    AAH: 1.2, 0.5, 1.1, |m| talk(m, AAAH, &[330.0, 590.0, 640.0, 610.0, 560.0, 380.0], 0.35);
+    WAAH: 0.9, 0.5, 1.0, |m| talk(m, WOAH, &[190.0, 330.0, 360.0, 300.0, 170.0], 0.6);
+    HELP: 0.9, 0.5, 1.1, |m| talk(m, HELP_ME, &[360.0, 520.0, 430.0, 560.0, 500.0, 330.0], 0.3);
+    CRY: 0.55, 0.45, 0.9, |m| talk(m, CUT_SHORT, &[420.0, 500.0, 330.0, 170.0], 0.7);
     // The dead: from deep in a throat that has no use for air any more.
     GROAN: 1.7, 0.45, 1.2, |m| m.each(0.0, |t, n| { let p = TAU * (74.0 * t - 9.0 * t * t) + 1.3 * (TAU * 4.3 * t).sin(); ((p.sin() + 0.8 * (2.0 * p).sin() + 0.6 * (3.0 * p).sin() + 0.35 * (5.0 * p).sin() + n * 0.55) * 1.5).tanh() * 0.30 * (t * 4.0).min(1.0) * ((1.65 - t) * 2.2).clamp(0.0, 1.0) });
     SHRIEK: 0.9, 0.5, 1.2, |m| m.each(0.0, |t, n| { let p = TAU * (430.0 * t + 260.0 * t * t) + 2.4 * (TAU * 31.0 * t).sin(); ((p.sin() + 0.6 * (1.5 * p).sin() + n * 0.8) * 1.6).tanh() * 0.26 * (t * 18.0).min(1.0) * ((0.88 - t) * 4.0).clamp(0.0, 1.0) });
@@ -324,10 +398,10 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
     let indoors = room.playing() && r.indoors();
     speaker.carry = if indoors { 6.0 } else { 11.0 };
     if scene.zip {
-        speaker.play(S::ZIP as usize);
+        speaker.play_as(S::ZIP as usize, 1.7, 1.0);
     }
     if let Some(best) = scene.reveal {
-        speaker.play(match best { Rarity::Common | Rarity::Uncommon => S::COMMON, Rarity::Rare => S::FINE, _ => S::GOLD } as usize);
+        speaker.play([S::FLOP, S::NICE, S::GREAT, S::SUPERB, S::WONDER][best as usize] as usize);
         shakes.0.push((0.2 + 0.18 * best as u8 as f32, 0.25));
     }
     (speaker.song, speaker.drive) = (song(room.playing(), me.end, None), 1.0);
@@ -424,7 +498,7 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             }
             News::Shatter(tile) => speaker.at(S::GLASS as usize, ground(r.place.middle_of(*tile as usize)), 0.6, 0.9 + (tile % 7) as f32 * 0.04),
             News::Died { at, kind: Some(kind), .. } if kind.is_dead() => speaker.at(S::GROAN as usize, ground(*at), 0.9, 1.5 + (at.x.fract() * 0.3).abs()),
-            News::Died { who, at, kind: Some(kind), .. } if *who != Who::Player(room.me) => speaker.at(if *kind == crate::city::Kind::Folk { S::SCREAM } else { S::GRUNT } as usize, ground(*at), 0.8, 0.85 + (at.x.fract() * 0.3).abs()),
+            News::Died { who, at, kind: Some(kind), .. } if *who != Who::Player(room.me) => speaker.at(if *kind == crate::city::Kind::Folk { S::CRY } else { S::GRUNT } as usize, ground(*at), 0.8, 0.85 + (at.x.fract() * 0.3).abs()),
             News::Nest(at, _) => {
                 speaker.at(S::BOOM as usize, ground(*at), 1.1, 0.7);
                 speaker.at(S::HOWL as usize, ground(*at), 1.0, 0.75);
@@ -457,7 +531,7 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
     if m.tick < 0.0 {
         m.tick = 1.7;
         if let Some(b) = r.city.bodies.iter().filter(|b| b.mood == Mood::Flees).min_by(|a, b| a.at.distance(me.at).total_cmp(&b.at.distance(me.at))) {
-            speaker.at(S::SCREAM as usize, ground(b.at), 0.4, 0.85 + (b.id % 7) as f32 * 0.06);
+            speaker.at(SCREAMS[b.id as usize % SCREAMS.len()] as usize, ground(b.at), 0.55, 0.88 + (b.id % 7) as f32 * 0.045);
         }
     }
     // A nest beats like a heart, through walls.
@@ -541,6 +615,7 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
             Fx::Out => (S::CLONK, 1.0, 0.8),
             Fx::Dead | Fx::Falls => (S::DEAD, 1.0, 1.0),
             Fx::Foot(runs) => (S::STEP, if *runs { 0.42 } else { 0.22 }, 0.92 + (me.walked * 0.37).fract() * 0.16),
+            Fx::Wronged(..) => (S::DENY, 1.0, 0.7),
             Fx::Xp(_) | Fx::Fire(_) | Fx::Emptied => continue,
         };
         speaker.play_as(sound as usize, volume, pitch);
@@ -558,6 +633,28 @@ pub fn play(r: Res<Round>, scene: Res<Scene>, room: Res<Room>, mut speaker: ResM
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SOUNDS=dir cargo test -p duffel --lib no_sound` also writes them there, to be listened to.
+    #[test]
+    fn no_sound_is_silent_or_broken() {
+        let dir = std::env::var("SOUNDS").ok();
+        for (i, noise) in SOUNDS.iter().enumerate() {
+            let mut m = Mix::new(noise.seconds);
+            (noise.make)(&mut m);
+            let loudest = m.out.iter().fold(0.0f32, |a, s| a.max(s.abs()));
+            assert!(m.out.iter().all(|s| s.is_finite()) && loudest > 0.02, "sound {i}: {loudest}");
+            if let Some(dir) = &dir {
+                let wet = oz_arcade::sfx::space(&m.out, noise.wet, noise.tail);
+                std::fs::write(format!("{dir}/{i:03}.wav"), oz_arcade::song::wav(&wet, 2)).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_better_bag_sounds_for_longer() {
+        let long = [S::FLOP, S::NICE, S::GREAT, S::SUPERB, S::WONDER].map(|s| SOUNDS[s as usize].seconds);
+        assert!(long.windows(2).all(|w| w[0] < w[1]));
+    }
 
     #[test]
     fn the_menu_song_is_for_the_menu_and_for_who_got_out() {
