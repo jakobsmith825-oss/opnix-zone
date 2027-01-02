@@ -351,19 +351,35 @@ impl Kit {
         let fits = |place: &usize| self.item(*place).is_some_and(|item| item.what == What::Part(part)) && self.worn_at(*place).is_none_or(|s| s == slot);
         std::iter::once(None).chain((0..STASH).filter(fits).map(Some)).collect()
     }
-    /// How many of these lie in the stash and are on no gun.
-    pub fn spare(&self, part: Part) -> usize {
-        (0..STASH).filter(|p| self.item(*p).is_some_and(|i| i.what == What::Part(part)) && self.worn_at(*p).is_none()).count()
+    /// Puts a gun or a part from the stash into this very slot, or takes it off if it is there already. From
+    /// another slot it moves over. No where it does not fit, and for a part without a gun to go on.
+    pub fn fit(&mut self, slot: usize, place: usize) -> bool {
+        let Some(item) = self.item(place).filter(|_| slot < SLOTS && self.opens(slot)) else { return false };
+        let fits = match item.what {
+            What::Gun(n) => gun(n).class == Self::class(slot),
+            What::Part(_) => self.arm(slot).is_some(),
+        };
+        if !fits {
+            return false;
+        }
+        let was = self.worn_at(place);
+        self.take_off(place);
+        if was != Some(slot) {
+            match item.what {
+                What::Gun(_) => self.slots[slot] = Some(Pick::Stash(place)),
+                What::Part(part) => self.parts[slot][part as usize] = Some(place),
+            }
+        }
+        true
     }
-    pub fn turn(&mut self, slot: usize, by: i32) {
-        let all = self.choices(slot);
-        let at = all.iter().position(|c| *c == self.slots[slot]).unwrap_or(0) as i32;
-        self.slots[slot] = all[(at + by).rem_euclid(all.len() as i32) as usize];
-    }
-    pub fn turn_part(&mut self, slot: usize, part: Part, by: i32) {
-        let all = self.part_choices(slot, part);
-        let at = all.iter().position(|c| *c == self.parts[slot][part as usize]).unwrap_or(0) as i32;
-        self.parts[slot][part as usize] = all[(at + by).rem_euclid(all.len() as i32) as usize];
+    /// The same for a gun that is always there. The first slot is never empty.
+    pub fn fit_plain(&mut self, slot: usize, n: u8) -> bool {
+        if slot >= SLOTS || !self.opens(slot) || !self.plain(Self::class(slot)).any(|p| p == n) {
+            return false;
+        }
+        let pick = Some(Pick::Plain(n));
+        self.slots[slot] = if self.slots[slot] == pick && slot != 0 { None } else { pick };
+        true
     }
     /// Puts something from the stash where it belongs: a gun in its slot, a part on the first gun
     /// without one. Or takes it off again.
@@ -769,16 +785,26 @@ mod tests {
         assert_eq!((kit.cash, kit.sold), (before + 250, [false; WARES]));
     }
 
+    /// Each thing goes where it is put, is in one place only, and never where it does not belong.
     #[test]
-    fn parts_on_no_gun_are_counted() {
+    fn things_go_into_the_slot_that_was_chosen() {
         let mut kit = Kit::default();
-        let sight = Part::ALL[0];
-        for place in 0..3 {
-            kit.stash[place] = Some(Item::new(What::Part(sight), Rarity::Rare));
+        let (rifle, pistol) = (crate::items::RIFLE, PISTOL);
+        for (place, what) in [What::Gun(rifle), What::Gun(pistol), What::Part(Part::ALL[0])].into_iter().enumerate() {
+            kit.stash[place] = Some(Item::new(what, Rarity::Rare));
         }
-        assert_eq!((kit.spare(sight), kit.spare(Part::ALL[1])), (3, 0));
-        assert!(kit.wear(0));
-        assert_eq!(kit.spare(sight), 2);
+        assert!(!kit.fit(1, 0) && !kit.fit(SIDE, 1) && !kit.fit(0, 1) && !kit.fit(0, 50) && !kit.fit(SLOTS, 0));
+        kit.level = 30;
+        (0..RANKS).for_each(|_| assert!(kit.learn(Skill::Encumbrance)));
+        assert!(!kit.fit(1, 2), "a part without a gun");
+        assert!(kit.fit(1, 0) && kit.fit(1, 2) && kit.fit(SIDE, 1));
+        assert!(kit.worn_at(0) == Some(1) && kit.worn_at(2) == Some(1) && kit.worn_at(1) == Some(SIDE));
+        // Over to another slot, and off.
+        assert!(kit.fit(0, 0) && kit.worn_at(0) == Some(0) && kit.slots[1].is_none());
+        assert!(kit.fit(0, 0) && kit.worn_at(0).is_none() && kit.arm(0).is_some());
+        // Plain ones: the first slot always has one.
+        assert!(kit.fit_plain(0, SMG) && kit.fit_plain(0, SMG) && kit.arm(0).is_some() && !kit.fit_plain(0, pistol));
+        assert!(kit.fit_plain(SIDE, pistol) && kit.fit_plain(SIDE, pistol) && kit.arm(SIDE).is_none());
     }
 
     fn full() -> Kit {

@@ -80,6 +80,8 @@ It stands behind all pages about it, with your stash bags on its shelf, just as 
   The rarer, the stronger, and the sooner it wears out: after 6, 5, 4, 3 and 2 times getting out with
   it. Going on to the next district does not count. About one bag in twenty of those lying around is
   rare or better, more in safes and further in; the vault and the job always pay at least rare.
+- **Current loadout** shows pictures of what you own, and only that, with a tab for each slot: primary,
+  second primary and sidearm. Press something to put it into that slot, again to take it off.
 - **Shop:** cash is found where you search, most of it in registers, safes and cash machines, and more
   further in. You keep it only if you get out. Five guns are for sale, others after each trip, and they
   are dear: most guns are meant to come out of bags.

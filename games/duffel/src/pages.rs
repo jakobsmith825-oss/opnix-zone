@@ -3,9 +3,9 @@
 
 use crate::{
     items::{Item as Thing, Part, Rarity, What, gun},
-    kit::{COST, Kit, MANY_SKILLS, Pick, RANKS, SIDE, SLOTS, STASH, Skill, TOP_LEVEL, need, price},
+    kit::{COST, Kit, MANY_SKILLS, RANKS, SIDE, STASH, Skill, TOP_LEVEL, need, price},
     round::{RECORDS, Round, Rules},
-    shelf::{self, Shelf},
+    shelf::{self, Aim, ORDER, Shelf},
     walker::End,
 };
 use oz_arcade::{prelude::*, shell::{SORT_ACT, TAB_ACT}};
@@ -25,17 +25,18 @@ const RESPEC: u16 = 2;
 const RESPEC_YES: u16 = 3;
 const RESET: u16 = 4;
 const RESET_YES: u16 = 5;
-const KEY: u16 = 6;
-const LAST: u16 = 7;
+pub(crate) const KEY: u16 = 6;
+pub(crate) const LAST: u16 = 7;
 /// Asks before all that is marked is taken apart, and does it.
 pub(crate) const SCRAP_MARKED: u16 = 8;
 const SCRAP_YES: u16 = 9;
-/// By slot: the gun, and then each part.
-const TURN: u16 = 100;
-const EACH: u16 = 5;
+/// By number of the gun: a plain one into the slot that is being filled.
+pub(crate) const FIT_PLAIN: u16 = 100;
 /// By place in the stash.
 pub(crate) const WEAR: u16 = 200;
 pub(crate) const SCRAPS: u16 = 300;
+/// The same, into the slot that is being filled.
+pub(crate) const FIT: u16 = 400;
 /// By rarity, and by skill.
 const OPEN: u16 = 500;
 const LEARN: u16 = 600;
@@ -59,11 +60,14 @@ pub(crate) fn magazines(n: u32) -> String {
 fn extracts(left: i32) -> String {
     if left == 1 { "1 EXTRACT".into() } else { format!("{left} EXTRACTS") }
 }
-fn slot_name(slot: usize) -> &'static str {
+/// What a slot that is locked wants.
+pub(crate) fn needs(slot: usize) -> &'static str {
+    if slot == SIDE { "NEEDS ENCUMBRANCE 1" } else { "NEEDS ENCUMBRANCE 5" }
+}
+pub(crate) fn slot_name(slot: usize) -> &'static str {
     ["PRIMARY", "SECOND PRIMARY", "SIDEARM"][slot]
 }
 /// The slots as they stand on a page.
-const ORDER: [usize; SLOTS] = [0, 1, SIDE];
 
 fn standing(kit: &Kit) -> Vec<Line> {
     let share = if kit.level >= TOP_LEVEL { 1.0 } else { kit.xp as f32 / need(kit.level) as f32 };
@@ -77,7 +81,7 @@ fn standing(kit: &Kit) -> Vec<Line> {
 }
 
 fn wearing(kit: &Kit) -> Vec<Line> {
-    let mut lines = vec![big("YOU TAKE ALONG", 20.0, accent())];
+    let mut lines = vec![big("CURRENT LOADOUT", 20.0, accent())];
     for slot in ORDER {
         let text = match kit.arm(slot) {
             Some(arm) => pair(gun(arm.gun).name, kit.left(slot).map_or("NEVER WEARS OUT".into(), extracts)).color(arm.rarity.color()),
@@ -118,7 +122,7 @@ fn take_last(kit: &Kit) -> Item<Act> {
 }
 
 /// What one had along on the last trip.
-fn last_time(kit: &Kit) -> Vec<Line> {
+pub(crate) fn last_time(kit: &Kit) -> Vec<Line> {
     let mut lines = vec![big("LAST TIME YOU HAD", 20.0, accent())];
     let Some(last) = &kit.last else {
         lines.push(line("NOTHING YET. GO ON A TRIP FIRST."));
@@ -204,7 +208,7 @@ pub(crate) fn about(kit: &Kit, thing: Thing, slot: Option<usize>) -> Vec<Line> {
     lines
 }
 
-fn numbers(arm: &crate::items::Arm) -> Vec<Line> {
+pub(crate) fn numbers(arm: &crate::items::Arm) -> Vec<Line> {
     let (g, s) = (gun(arm.gun), arm.stats());
     let measure = |name: &str, k: f32, words: String| [pair(name, words).size(15.0), bar(k.clamp(0.02, 1.0), accent())];
     let mut lines = Vec::new();
@@ -231,7 +235,7 @@ pub fn page(world: &World, which: u8) -> View<Act> {
             let bags: u32 = kit.bags.iter().sum();
             v.items = vec![
                 Item::new("STASH BAGS", Act::Go(Page::Game(BAGS))).value(if bags > 0 { format!("{bags} TO OPEN") } else { String::new() }),
-                Item::new("WHAT YOU TAKE ALONG", Act::Go(Page::Game(LOADOUT))),
+                Item::new("CURRENT LOADOUT", Act::Go(Page::Game(LOADOUT))),
                 take_last(kit),
                 Item::new("STASH", Act::Go(Page::Game(THINGS))).value(format!("{} OF {STASH}", STASH - kit.room())),
                 Item::new("SCRAP", Act::Go(Page::Game(SCRAP))).value(if kit.ammo > 0 { magazines(kit.ammo) } else { String::new() }),
@@ -275,56 +279,10 @@ pub fn page(world: &World, which: u8) -> View<Act> {
                     v.side.push(pair(item.name(), extracts(item.left)).color(item.rarity.color()).size(19.0));
                     v.side.push(line(item.rarity.name()).color(item.rarity.color()).size(13.0));
                 }
-                v.items.push(Item::new("WHAT YOU TAKE ALONG", Act::Go(Page::Game(LOADOUT))));
+                v.items.push(Item::new("CURRENT LOADOUT", Act::Go(Page::Game(LOADOUT))));
             }
         }
-        LOADOUT => {
-            (v.title, v.sub) = ("WHAT YOU TAKE ALONG".into(), "LEFT AND RIGHT CHOOSE WHAT IS IN EACH PLACE. +2: TWO MORE YOU HAVE NOT PUT ON".into());
-            for slot in ORDER {
-                if !kit.opens(slot) {
-                    v.items.push(Item::new(slot_name(slot), Act::None).value(if slot == SIDE { "NEEDS ENCUMBRANCE 1" } else { "NEEDS ENCUMBRANCE 5" }).lock(true));
-                    continue;
-                }
-                let (text, color) = kit.arm(slot).map_or(("EMPTY", Vec3::splat(0.4)), |arm| (gun(arm.gun).name, arm.rarity.color()));
-                v.items.push(Item::new(slot_name(slot), Act::Own(TURN + slot as u16 * EACH)).turns(text).color(color));
-                if kit.arm(slot).is_none() {
-                    continue;
-                }
-                for part in Part::ALL {
-                    let item = kit.parts[slot][part as usize].and_then(|p| kit.item(p));
-                    let (many, spare) = (kit.part_choices(slot, part).len() - 1, kit.spare(part));
-                    let mut i = Item::new(format!("   {}", part.title()), Act::Own(TURN + slot as u16 * EACH + 1 + part as u16)).turns(item.map_or(if many == 0 { "YOU HAVE NONE" } else { "NOTHING" }, |i| i.name())).lock(many == 0).more(if spare > 0 { format!("+{spare}") } else { String::new() });
-                    if let Some(item) = item {
-                        i = i.color(item.rarity.color());
-                    }
-                    v.items.push(i);
-                }
-            }
-            let keys = if kit.keys == 0 { "YOU HAVE NONE".to_string() } else if kit.takes_keys() == 0 { "ALL STAY HERE".into() } else { format!("TAKE {}", kit.takes_keys()) };
-            v.items.push(Item::new(format!("VAN KEYS   {} HERE", kit.keys), Act::Own(KEY)).turns(keys).color(crate::scene::NEXT_ONE).lock(kit.keys == 0));
-            v.items.push(take_last(kit));
-            // What is under the cursor.
-            if v.items.get(cursor).is_some_and(|i| i.act == Act::Own(KEY)) {
-                v.side = vec![big("VAN KEYS", 24.0, crate::scene::NEXT_ONE), pair("AT HOME", kit.keys.to_string()), line(format!("UP TO {} GO INTO YOUR POCKET. WITH ONE THERE ANY VAN TAKES YOU ON OR HOME, FROM THE FIRST MINUTE.", crate::kit::KEYS_ALONG)), gap(), line("EACH DRIVE TO THE NEXT DISTRICT USES ONE UP. GET OUT AND THE OTHERS COME BACK HERE. DIE AND ALL YOU HAD WITH YOU ARE GONE.")];
-            } else if v.items.get(cursor).is_some_and(|i| i.act == Act::Own(LAST)) {
-                v.side = last_time(kit);
-            } else if let Some(Act::Own(n)) = v.items.get(cursor).map(|i| i.act).filter(|a| matches!(a, Act::Own(TURN..WEAR))) {
-                let (slot, part) = ((n - TURN) / EACH, (n - TURN) % EACH);
-                let slot = slot as usize;
-                let place = if part == 0 { if let Some(Pick::Stash(p)) = kit.slots[slot] { Some(p) } else { None } } else { kit.parts[slot][part as usize - 1] };
-                v.side = match (place.and_then(|p| kit.item(p)), kit.arm(slot)) {
-                    (Some(item), _) => about(kit, item, Some(slot)),
-                    (None, Some(arm)) if part == 0 => {
-                        let mut lines = vec![big(gun(arm.gun).name, 24.0, arm.rarity.color()), line("A PLAIN ONE. IT NEVER WEARS OUT, AND YOU ALWAYS GET ANOTHER.")];
-                        lines.extend(numbers(&arm));
-                        lines
-                    }
-                    (None, _) if part > 0 => vec![big(Part::ALL[part as usize - 1].title(), 24.0, accent()), line(Part::ALL[part as usize - 1].about())],
-                    _ => vec![line("NOTHING HERE")],
-                };
-            }
-        }
-        THINGS | SCRAP => shelf::page(world, which == SCRAP, &mut v),
+        THINGS | SCRAP | LOADOUT => shelf::page(world, shelf::Aim::of(which), &mut v),
         _ => {
             v.title = "SKILLS".into();
             v.sub = format!("{} POINTS LEFT. ONE COMES WITH EACH LEVEL", kit.points());
@@ -442,14 +400,15 @@ pub fn act(world: &mut World, what: u16, by: i32) {
         return;
     }
     if what == TAB_ACT || what == SORT_ACT {
-        let scraps = world.resource::<Shell>().page() == Some(Page::Game(SCRAP));
+        let aim = if let Some(Page::Game(page)) = world.resource::<Shell>().page() { Aim::of(page) } else { Aim::Look };
         let mut shelf = world.resource_mut::<Shelf>();
-        if what == TAB_ACT { shelf.turn_to(by, scraps) } else { shelf.sort_by(by) }
+        if what == TAB_ACT { shelf.turn_to(by, aim) } else { shelf.sort_by(by) }
         world.resource_mut::<Shell>().top();
         return;
     }
     let mut note = None;
     let mut sure = None;
+    let slot = world.resource::<Shelf>().slot;
     let mut kit = world.resource_mut::<Kit>();
     match what {
         RESPEC => sure = Some(("TAKE ALL SKILL POINTS BACK?".to_string(), "EVERY SKILL STARTS FROM NOTHING. GUNS YOU CAN NO LONGER CARRY STAY AT HOME".to_string(), RESPEC_YES)),
@@ -467,11 +426,12 @@ pub fn act(world: &mut World, what: u16, by: i32) {
             note = Some(if missing.is_empty() { "ALL OF IT IS ON AGAIN".to_string() } else { format!("NOT AS IT WAS: {}", missing.join(", ")) });
         }
         KEY => kit.turn_keys(if by == 0 { 1 } else { by }),
-        TURN..WEAR => {
-            let (slot, part) = (((what - TURN) / EACH) as usize, (what - TURN) % EACH);
-            if slot < SLOTS {
-                let by = if by == 0 { 1 } else { by };
-                if part == 0 { kit.turn(slot, by) } else { kit.turn_part(slot, Part::ALL[part as usize - 1], by) }
+        FIT_PLAIN..WEAR => {
+            kit.fit_plain(slot, (what - FIT_PLAIN) as u8);
+        }
+        FIT..OPEN => {
+            if !kit.fit(slot, (what - FIT) as usize) {
+                note = Some("IT DOES NOT GO THERE".to_string());
             }
         }
         WEAR..SCRAPS => {
@@ -479,7 +439,7 @@ pub fn act(world: &mut World, what: u16, by: i32) {
                 note = Some("NO PLACE FOR IT YET. ENCUMBRANCE HELPS".to_string());
             }
         }
-        SCRAPS..OPEN => {
+        SCRAPS..FIT => {
             if let Some(marked) = kit.marked.get_mut((what - SCRAPS) as usize) {
                 *marked = !*marked;
             }
@@ -567,6 +527,7 @@ mod tests {
     #[test]
     fn points_are_only_spent_after_a_yes() {
         let mut w = World::new();
+        w.init_resource::<Shelf>();
         w.insert_resource(Kit { level: 5, ..default() });
         w.insert_resource(Profile::default());
         w.init_resource::<Shell>();
@@ -599,6 +560,7 @@ mod tests {
         (0..4).for_each(|p| kit.stash[p] = Some(Thing::new(What::Part(Part::ALL[p % 4]), Rarity::Rare)));
         let one = crate::kit::scrap(&kit.item(0).unwrap());
         let mut w = World::new();
+        w.init_resource::<Shelf>();
         w.insert_resource(kit);
         w.insert_resource(Profile::default());
         w.init_resource::<Shell>();
@@ -617,6 +579,7 @@ mod tests {
     #[test]
     fn a_character_is_only_reset_after_a_yes() {
         let mut w = World::new();
+        w.init_resource::<Shelf>();
         let mut kit = Kit { level: 9, xp: 50, bags: [3, 2, 1, 1, 0], keys: 2, ..default() };
         assert!(kit.open(Rarity::Rare).is_some() && kit.learn(Skill::Stamina));
         let mut profile = Profile::default();
